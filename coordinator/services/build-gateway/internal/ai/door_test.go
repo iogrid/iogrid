@@ -94,6 +94,8 @@ func (w *world) Await(_ context.Context, ids ...string) bool {
 
 func (w *world) Helps(string) bool { return false }
 
+func (w *world) ForOthers() []string { return nil }
+
 func (w *world) Help(context.Context, string, string, []byte) (*http.Response, error) {
 	panic("nobody asks")
 }

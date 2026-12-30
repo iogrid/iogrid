@@ -40,12 +40,17 @@ pub enum What {
         on: bool,
     },
     /// Programs of ioGrid's customers beside them, each in a virtual machine.
-    Others {
+    Programs {
         /// Or off.
         on: bool,
     },
     /// Help with signing in.
     Help {
+        /// Or off.
+        on: bool,
+    },
+    /// That other people may sign in through this Mac too.
+    HelpOthers {
         /// Or off.
         on: bool,
     },
@@ -193,8 +198,9 @@ mod tests {
         for what in [
             r#"{"do":"look"}"#,
             r#"{"do":"models","on":false}"#,
-            r#"{"do":"others","on":true}"#,
+            r#"{"do":"programs","on":true}"#,
             r#"{"do":"help","on":true}"#,
+            r#"{"do":"help-others","on":true}"#,
             r#"{"do":"let-in"}"#,
             r#"{"do":"take-out","key":"k"}"#,
         ] {
@@ -206,12 +212,26 @@ mod tests {
         let want = [
             What::Look,
             What::Models { on: false },
-            What::Others { on: true },
+            What::Programs { on: true },
             What::Help { on: true },
+            What::HelpOthers { on: true },
             What::LetIn,
             What::TakeOut { key: "k".into() },
         ];
         assert!(heard == want);
+    }
+
+    /// Two switches with one name would both do what is said at the first.
+    #[test]
+    fn no_name_on_the_page_is_there_twice() {
+        let mut names: Vec<&str> = PAGE.split(" id=\"").skip(1).collect();
+        assert!(names.len() > 10);
+        for name in &mut names {
+            *name = name.split('"').next().unwrap();
+        }
+        names.sort_unstable();
+        let twice: Vec<_> = names.windows(2).filter(|two| two[0] == two[1]).collect();
+        assert!(twice.is_empty(), "{twice:?}");
     }
 
     /// The owner reads this before he switches it on.
@@ -227,8 +247,16 @@ mod tests {
             its own: it sees nothing of yours, and it has neither the internet nor your home network. While one \
             runs, it takes processors, memory and disk of this Mac, and builds and AI models wait when they do \
             not fit beside it. When this Mac also builds or shows phones, it takes only programs that end within an \
-            hour. <span id=\"others-free\"> 40 GB of the disk stay free.</span> You can switch it off at any time; \
+            hour. <span id=\"programs-free\"> 40 GB of the disk stay free.</span> You can switch it off at any time; \
             then the program ends within a minute, and all that belongs to it is deleted.";
+        assert!(words.join(" ").contains(text));
+        // And this before the second switch, in this order: what cannot be taken back comes first.
+        let text = "People you do not know sign in to Apple through this Mac. They learn this Mac's serial number, and that \
+            cannot be taken back. Apple may block this Mac, also for you: then iCloud, iMessage and the App Store can stop \
+            working on it. Apple's terms do not provide for this. </p> <p> ioGrid sends them here, at most three new iPhones \
+            a day, and five at the same time together with yours. You learn nothing about these people. One that has not \
+            asked for 30 days loses its place. You see each iPhone below and can remove it. You can switch this off at any \
+            time; then all of them are out at once. </p> <label><input id=\"others-on\"";
         assert!(words.join(" ").contains(text));
     }
 

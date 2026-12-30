@@ -8,7 +8,7 @@
 //   answer   : any number of {"say":"<words>"}\n, then {"ok":true,"code":4}\n without a code
 //              for 0, or {"ok":false,"error":"<why>"}\n. That of `status` also has
 //              "machine":{"account":"al…@example.com","iphone":true,"android":false,"connection":false,
-//              "programs":false,"help":false,
+//              "programs":false,"help":false,"help_others":false,
 //              "update":{"version":"0.1.8","words":"Version 0.1.8 is there. …","can":true}}
 //
 // The other end is daemon/crates/core/src/control.rs.
@@ -44,6 +44,7 @@ enum IogriddIPC {
         ("iphone", "iPhone"), ("android", "Android"), ("connection", "your internet connection"),
         ("programs", "voice and other AI"),
         ("programs_of_others", "programs of other people"), ("help", "help with signing in to Apple"),
+        ("help_others", "help other people sign in to Apple"),
     ]
 
     enum IPCError: Error, CustomStringConvertible {

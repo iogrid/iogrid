@@ -20,6 +20,8 @@ use zeroize::Zeroizing;
 use crate::help::Now;
 use crate::{words, Help, No, ThisMac, FILE, MOST_PHONES};
 
+mod others;
+
 const PLACE: &str = "0123456789abcdef0123456789abcdef";
 const MAC: [u8; 32] = [1; 32];
 const PHONE: [u8; 32] = [2; 32];
@@ -223,7 +225,7 @@ impl Mac {
 
     fn at(&self) -> String {
         let place = self.help.place().borrow().clone();
-        place.map(|p| p.as_str().to_string()).unwrap_or_default()
+        place.map(|p| p.place.as_str().into()).unwrap_or_default()
     }
 
     /// A question of now with a nonce of its own.
@@ -407,7 +409,7 @@ fn make_vectors() {
     let refusals =
         ALL.map(|no| json!({"status": no.status(), "code": no.code(), "body": no.body()}));
     let all = json!({
-        "about": "Read by the tests of both ends: docs/contracts/sign-in-help-v1.md. All bytes are base64url without =. The keys were made for this file and are used nowhere else, and the values are of no Mac.",
+        "about": "Read by the tests of both ends: docs/contracts/sign-in-help-v1.md. All bytes are base64url without =. The keys were made for this file and are used nowhere else, and the values are of no Mac. find is docs/contracts/sign-in-help-find-v1.md: its ticket is made up too, as its 32 bytes say, and ticket_sha256 is in hex.",
         "place": PLACE,
         "mac": {"private_key": encode(&MAC), "public_key": encode(&mac)},
         "phone": {"private_key": encode(&PHONE), "public_key": encode(&phone)},
@@ -433,6 +435,7 @@ fn make_vectors() {
         "answer": {"info": encode(&info), "signed": encode(&signed), "answer": answer, "values": VALUES},
         "wrong_answers": wrong_answers,
         "refusals": refusals,
+        "find": others::find_values(),
     });
     println!("{}", serde_json::to_string_pretty(&all).unwrap());
 }
@@ -695,7 +698,7 @@ async fn off_a_pause_and_taking_out_count_at_once() {
     let phone = public(&PHONE);
     let mac = Mac::on(&[phone]);
     let place = mac.help.place();
-    assert_eq!(place.borrow().as_ref().unwrap().as_str(), PLACE);
+    assert_eq!(place.borrow().as_ref().unwrap().place.as_str(), PLACE);
     mac.paused.store(true, SeqCst);
     assert_eq!(mac.asks(1).await, Err(No::Off));
     assert!(mac.help.see().paused);
@@ -882,7 +885,8 @@ async fn its_file_is_closed_for_everybody_else_and_whole() {
 
     // The same Mac after a new start.
     let again = mac.after_a_new_start();
-    assert_eq!(again.place().borrow().as_ref().unwrap().as_str(), mac.at());
+    let place = again.place().borrow().clone().unwrap();
+    assert_eq!(place.place.as_str(), mac.at());
     assert_eq!(again.see().phones.len(), 1);
 
     // It cannot be written: nobody is let in who would be out again after the next start.

@@ -1,5 +1,7 @@
 # Help with signing in, version 1
 
+This is the Mac of one's own person. An iPhone that has none can [find one](./sign-in-help-find-v1.md) whose owner lets other people in too; sections 3 to 5 hold for it as they stand here.
+
 An iPhone asks the Mac of its own person for nine values that signing in to Apple needs. It asks through ioGrid, and **ioGrid cannot read the answer**. The tests of all ends read [`sign-in-help-v1/vectors.json`](./sign-in-help-v1/vectors.json); this text explains it.
 
 | End | Code |
@@ -121,4 +123,4 @@ The line of [`line-v1`](./line-v1.md), with the field `help` in its `hello`: the
 
 ## 8. Not in version 1
 
-A Mac of somebody else: there is no way to be let in but the QR code at the Mac itself.
+A Mac of somebody else: that is [an addition](./sign-in-help-find-v1.md) of its own, with a switch of its own. While that is off there is no way to be let in but the QR code at the Mac itself.

@@ -51,8 +51,19 @@ func (m *market) run(s *Shop, enough func() bool) {
 	}
 }
 
-// Somebody has paid, and then a file of the connection is missing or wrong. The shop sells
-// nothing and says so. Without the secret of the messages we still read what became of the
+// noKeys makes the gateway one that has no public keys, as it was before there were any.
+func noKeys(gateway *pingtest.Ping) {
+	gateway.SignWith()
+	gateway.Instead(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == wire.EventKeys {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		return r.URL.Path == wire.EventKeys
+	})
+}
+
+// Somebody has paid, and then a file of the connection is missing or wrong, and Ping has no public
+// keys either. The shop sells nothing and says so. Without the secret of the messages we still read what became of the
 // payment, and without the key an operator hears of it, every day until it is right.
 func TestTheConnectionBreaksAfterAPayment(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -64,6 +75,7 @@ func TestTheConnectionBreaksAfterAPayment(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := open(t)
+			noKeys(m.gateway)
 			path := filepath.Join(m.shop.settings.dir, c.file)
 			good, err := os.ReadFile(path)
 			m.must(err)
@@ -541,10 +553,11 @@ func TestRunRaisesItsAlarms(t *testing.T) {
 	}
 }
 
-// Our file with the secret of the messages has the right form and is the wrong one. The log
-// says so, once a minute and not once a message.
+// Our file with the secret of the messages has the right form and is the wrong one, and Ping has
+// no public keys. The log says so, once a minute and not once a message.
 func TestAWrongSecretIsHeardOf(t *testing.T) {
 	m := open(t)
+	noKeys(m.gateway)
 	_, pay := m.buy(1)
 	paid := m.gateway.Pay(pay)
 	write(t, m.shop.settings.dir, "events", pingtest.Key())

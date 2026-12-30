@@ -464,10 +464,10 @@ spec:
     services:
     - name: program-gateway
       port: 8080
-  # An iPhone's way to the Mac of its own person. The path has the place of that Mac, which stands in no log
-  # (docs/contracts/sign-in-help-v1.md), so the edge writes nothing down here either.
+  # An iPhone's way to the Mac that helps it, and to finding one. The path has the place of that Mac, which stands in
+  # no log (docs/contracts/sign-in-help-v1.md), so the edge writes nothing down here either.
   - kind: Rule
-    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$`)
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/sign-in-help/(find|[0-9a-f]{32}/(join|ask))$`)
     middlewares:
     - name: from-outside
     observability:

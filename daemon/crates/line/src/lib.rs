@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub use help::{Helps, Said, Wish};
+pub use help::{Helping, Helps, Said, Wish};
 pub use keep::keep_open;
 pub use share::Share;
 
@@ -116,6 +116,13 @@ pub enum Message {
             deserialize_with = "a_place_or_none"
         )]
         help: Option<Place>,
+        /// Whether it helps other people too (docs/contracts/sign-in-help-find-v1.md). What is no yes is a no.
+        #[serde(
+            default,
+            skip_serializing_if = "std::ops::Not::not",
+            deserialize_with = "a_yes_or_none"
+        )]
+        help_others: bool,
     },
     /// The answer.
     Welcome {
@@ -138,6 +145,10 @@ pub enum Message {
 fn a_place_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Place>, D::Error> {
     let place = serde_json::Value::deserialize(from)?;
     Ok(place.as_str().and_then(|p| p.to_owned().try_into().ok()))
+}
+
+fn a_yes_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(from)? == true)
 }
 
 /// Why the service ends a line.
@@ -207,6 +218,7 @@ mod tests {
                     version,
                     key: k,
                     help,
+                    help_others,
                 } => {
                     let mut said = serde_json::json!({"kind": "hello", "version": version});
                     if let Some(k) = k {
@@ -214,6 +226,9 @@ mod tests {
                     }
                     if let Some(place) = help {
                         said["help"] = place.as_str().into();
+                    }
+                    if *help_others {
+                        said["help_others"] = true.into();
                     }
                     said
                 }
