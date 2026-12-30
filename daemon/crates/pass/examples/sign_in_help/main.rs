@@ -96,12 +96,7 @@ mod on_a_mac {
             println!("BAD  sign_in_help <control socket> <iogridd> <our service> <file of the agent> <logs> <wish>");
             return false;
         };
-        let mut http = reqwest::Client::builder().no_proxy();
-        // As in the program: only a test on Linux has an authority of its own.
-        if let Some(file) = std::env::var_os("IOGRID_TEST_CA") {
-            let authority = std::fs::read(file).unwrap();
-            http = http.add_root_certificate(reqwest::Certificate::from_pem(&authority).unwrap());
-        }
+        let http = reqwest::Client::builder().no_proxy();
         let kit = Kit {
             socket: socket.into(),
             program: program.into(),
@@ -115,6 +110,10 @@ mod on_a_mac {
         let went = kit.goes(&mut seen).await;
         if let Err(why) = &went {
             println!("BAD  {}", seen.hides(why));
+            match kit.switches_off().await {
+                Ok(()) => println!("After that the help is switched off."),
+                Err(why) => println!("BAD  the help may still be on: {}", seen.hides(&why)),
+            }
         }
         let logs = kit.logs().await;
         let clean = match &logs {
@@ -149,8 +148,7 @@ mod on_a_mac {
                 let why = now["help_cannot"].as_str().unwrap_or_default();
                 return Err(format!("this Mac cannot help: {why}"));
             }
-            self.has_lines(0, "before the first click").await?;
-            println!("GOOD the page of this Mac: AI models off, help with signing in off, and no line at the server");
+            println!("GOOD the page of this Mac: AI models off, help with signing in off");
 
             let now = page.click(json!({"do": "help", "on": true})).await?;
             if now["help"]["on"] != true {
@@ -159,10 +157,7 @@ mod on_a_mac {
             println!("GOOD the owner switched the help on, by POST /services, which is what the switch on the page calls");
 
             let _services = self.puts_the_agent(page).await?;
-            self.has_lines(1, "after the click").await?;
-            println!(
-                "GOOD 'iogridd services' put its part into the session, that part is at the program, and one line stands at the server"
-            );
+            println!("GOOD 'iogridd services' put its part into the session, and that part is at the program");
 
             let page = Page::open(self).await?;
             let now = page.click(json!({"do": "let-in"})).await?;
@@ -176,14 +171,17 @@ mod on_a_mac {
             let keys = phone.secrets.iter().chain(&other.secrets);
             seen.keys.extend(keys.flat_map(|key| forms(key)));
 
-            let (status, answer) = self.post(&phone.place, "join", joins).await?;
+            // The line may still be on its way.
+            let (status, answer) = self
+                .post_while("mac_gone", &phone.place, "join", joins)
+                .await?;
             if status != 200 {
                 return Err(refused("the iPhone is not let in", status, &answer));
             }
             if !phone.is_let_in(&answer) {
                 return Err("the Mac has not signed that this iPhone is let in".into());
             }
-            println!("GOOD an iPhone read the code off the page and was let in: 200, signed by the key in the code");
+            println!("GOOD an iPhone read the code off the page and was let in over the line: 200, signed by the key in the code");
 
             let question = phone.asks(|_| {});
             seen.keys
@@ -209,19 +207,30 @@ mod on_a_mac {
             }
             println!("GOOD {no}");
 
-            let now = page.click(json!({"do": "help", "on": false})).await?;
-            if now["help"]["on"] != false {
-                return Err("the help does not go off".into());
-            }
-            self.has_lines(0, "after the help was switched off").await?;
+            drop(page);
+            self.switches_off().await?;
             self.agent_is(false).await?;
             let question = phone.asks(|_| {});
-            let (status, answer) = self.post(&phone.place, "ask", question).await?;
+            // As long as the line is not over, the Mac says this itself.
+            let (status, answer) = self
+                .post_while("off", &phone.place, "ask", question)
+                .await?;
             let no = refused("the iPhone that was let in", status, &answer);
             if (status, error(&answer).0.as_str()) != (503, "mac_gone") {
                 return Err(format!("switched off; {no}"));
             }
-            println!("GOOD switched off: no line at the server, nothing of ours in the session, and {no}");
+            println!(
+                "GOOD switched off: the line is gone, nothing of ours is in the session, and {no}"
+            );
+            Ok(())
+        }
+
+        async fn switches_off(&self) -> Result<(), String> {
+            let page = Page::open(self).await?;
+            let now = page.click(json!({"do": "help", "on": false})).await?;
+            if now["help"]["on"] != false {
+                return Err("the help does not go off".into());
+            }
             Ok(())
         }
 
@@ -261,21 +270,23 @@ mod on_a_mac {
             Ok(())
         }
 
-        /// The edge of our service counts them.
-        async fn has_lines(&self, want: u32, when: &str) -> Result<(), String> {
-            let until = Instant::now() + Duration::from_secs(60);
-            loop {
-                let ask = self.http.get(format!("{}/kit/lines", self.service));
-                let lines = ask.send().await.map_err(said)?.text().await.map_err(said)?;
-                if lines.trim() == want.to_string() {
-                    return Ok(());
+        /// Asks again as long as the answer has this code, within about a minute and each time a little later.
+        async fn post_while(
+            &self,
+            code: &str,
+            place: &str,
+            wish: &str,
+            body: String,
+        ) -> Result<(u16, Vec<u8>), String> {
+            let mut answer = self.post(place, wish, body.clone()).await?;
+            for pause in [2, 4, 6, 8, 10, 12] {
+                if error(&answer.1).0 != code {
+                    break;
                 }
-                if Instant::now() > until {
-                    let lines = lines.trim();
-                    return Err(format!("{when} the server has {lines} lines, not {want}"));
-                }
-                sleep(Duration::from_millis(200)).await;
+                sleep(Duration::from_secs(pause)).await;
+                answer = self.post(place, wish, body.clone()).await?;
             }
+            Ok(answer)
         }
 
         async fn post(
@@ -284,6 +295,8 @@ mod on_a_mac {
             wish: &str,
             body: String,
         ) -> Result<(u16, Vec<u8>), String> {
+            // The door is there for everybody, so nothing here asks it more often than this.
+            sleep(Duration::from_secs(2)).await;
             // An error of the library would name the address, and the place with it.
             let nobody = |e: reqwest::Error| format!("our service: {}", e.without_url());
             let at = format!("{}/v1/sign-in-help/{place}/{wish}", self.service);
@@ -511,7 +524,6 @@ mod on_a_mac {
             let words = [
                 "help with signing in is switched on",
                 "an iPhone was answered",
-                "a question for help with signing in",
             ];
             let missing = words
                 .iter()

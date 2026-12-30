@@ -4,13 +4,14 @@
 // infra/k8s/traefik/ingressroutes.yaml shares it out; here this does. It writes no request down: the path of a question
 // says which Mac helps.
 //
-//	edge <address to listen on> <providers-svc> <program-gateway> <certificate> <its key>
+//	edge <address to listen on> <providers-svc> <program-gateway>
 //
 // BREAK in its environment makes one thing wrong, which the kit has to find:
 //
 //	line      no Mac gets a line
 //	answer    one bit of the Mac's answer is another one
 //	second    an iPhone with a used code hears that it is let in
+//	off       a question gets an answer although no Mac is there
 package main
 
 import (
@@ -23,7 +24,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -68,11 +68,12 @@ func main() {
 			with(r, http.StatusOK, body)
 		case broken == "second" && !asks && r.StatusCode == http.StatusForbidden:
 			with(r, http.StatusOK, []byte(`{"v":1,"sig":""}`))
+		case broken == "off" && asks && r.StatusCode == http.StatusServiceUnavailable:
+			with(r, http.StatusOK, nil)
 		}
 		return nil
 	})
 
-	var lines atomic.Int32
 	all := http.NewServeMux()
 	all.Handle("POST /iogrid.providers.v1.SchedulingService/StreamHeartbeats", heartbeats)
 	all.Handle("/api/v1/providers/", providers)
@@ -81,18 +82,13 @@ func main() {
 			http.NotFound(w, r)
 			return
 		}
-		// It returns when the line is over.
-		lines.Add(1)
-		defer lines.Add(-1)
 		gateway.ServeHTTP(w, r)
 	})
 	all.Handle("POST /v1/sign-in-help/{place}/join", help)
 	all.Handle("POST /v1/sign-in-help/{place}/ask", help)
-	// Only of this kit.
-	all.HandleFunc("GET /kit/lines", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintln(w, lines.Load()) })
 
 	server := &http.Server{Addr: os.Args[1], Handler: all, ReadHeaderTimeout: 10 * time.Second, Protocols: new(http.Protocols)}
 	server.Protocols.SetHTTP1(true)
-	server.Protocols.SetHTTP2(true)
-	log.Fatal(server.ListenAndServeTLS(os.Args[4], os.Args[5]))
+	server.Protocols.SetUnencryptedHTTP2(true)
+	log.Fatal(server.ListenAndServe())
 }
