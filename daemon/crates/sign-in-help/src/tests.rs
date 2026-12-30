@@ -409,7 +409,7 @@ fn make_vectors() {
     let refusals =
         ALL.map(|no| json!({"status": no.status(), "code": no.code(), "body": no.body()}));
     let all = json!({
-        "about": "Read by the tests of both ends: docs/contracts/sign-in-help-v1.md. All bytes are base64url without =. The keys were made for this file and are used nowhere else, and the values are of no Mac.",
+        "about": "Read by the tests of both ends: docs/contracts/sign-in-help-v1.md. All bytes are base64url without =. The keys were made for this file and are used nowhere else, and the values are of no Mac. find is docs/contracts/sign-in-help-find-v1.md: its ticket is made up too, as its 32 bytes say, and ticket_sha256 is in hex.",
         "place": PLACE,
         "mac": {"private_key": encode(&MAC), "public_key": encode(&mac)},
         "phone": {"private_key": encode(&PHONE), "public_key": encode(&phone)},
@@ -435,6 +435,7 @@ fn make_vectors() {
         "answer": {"info": encode(&info), "signed": encode(&signed), "answer": answer, "values": VALUES},
         "wrong_answers": wrong_answers,
         "refusals": refusals,
+        "find": others::find_values(),
     });
     println!("{}", serde_json::to_string_pretty(&all).unwrap());
 }

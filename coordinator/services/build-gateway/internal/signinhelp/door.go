@@ -57,11 +57,12 @@ type answer struct {
 	status     int
 	code, kind string
 	body       []byte
+	retryAfter string // in seconds, "" when it does not say so
 }
 
 func refusal(status int, code, message string) answer {
 	body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": message}})
-	return answer{status, code, words, body}
+	return answer{status: status, code: code, kind: words, body: body}
 }
 
 // The refusals of ours.
@@ -74,6 +75,9 @@ var (
 func (a answer) write(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", a.kind)
 	w.Header().Set("Cache-Control", "no-store")
+	if a.retryAfter != "" {
+		w.Header().Set("Retry-After", a.retryAfter)
+	}
 	w.WriteHeader(a.status)
 	_, _ = w.Write(a.body)
 }
@@ -193,7 +197,7 @@ func passed(what string, resp *http.Response) answer {
 func passes(what string, resp *http.Response, body []byte) answer {
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode == http.StatusOK && kind == kinds[what] {
-		return answer{resp.StatusCode, "answered", kind, body}
+		return answer{status: resp.StatusCode, code: "answered", kind: kind, body: body}
 	}
 	var said struct {
 		Error struct {
@@ -204,5 +208,5 @@ func passes(what string, resp *http.Response, body []byte) answer {
 	if !ok || kind != words || json.Unmarshal(body, &said) != nil || said.Error.Code != code {
 		return macFailed
 	}
-	return answer{resp.StatusCode, code, kind, body}
+	return answer{status: resp.StatusCode, code: code, kind: kind, body: body}
 }

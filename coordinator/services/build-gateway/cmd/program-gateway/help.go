@@ -2,7 +2,7 @@ package main
 
 import (
 	"errors"
-	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/go-chi/chi/v5"
@@ -13,7 +13,8 @@ import (
 
 // findTickets names the setting with the tickets of the iPhones that may find a Mac by themselves
 // (docs/contracts/sign-in-help-find-v1.md, section 3): `<SHA-256 in hex>=<how many iPhones>,<until>`, several with
-// spaces between them, and until as in 2027-01-31T18:00:00Z. Without one no iPhone finds a Mac by itself.
+// spaces between them, and until as in 2027-01-31T18:00:00Z. Without one no iPhone finds a Mac by itself, and a wrong
+// value is none: all speech and all lines of the computers run through this program, so it starts all the same.
 const findTickets = "SIGN_IN_HELP_FIND_TICKETS"
 
 // buildHelp returns the routes for an iPhone that asks the Mac of its own person for help with signing in, or looks for
@@ -29,7 +30,7 @@ func buildHelp(p parts, lines line.Lines) (func(chi.Router), error) {
 	}
 	tickets, err := signinhelp.ReadTickets(os.Getenv(findTickets))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", findTickets, err)
+		p.logger.Error("no iPhone finds a Mac by itself: a setting is wrong", slog.String("setting", findTickets), slog.String("error", err.Error()))
 	}
 	return signinhelp.New(p.logger, lines, tickets, signinhelp.NewStore(p.pool)).Mount, nil
 }

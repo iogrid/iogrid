@@ -32,9 +32,10 @@ const (
 
 	// apart is how far the clock of an iPhone may be from ours.
 	apart = 30 * time.Second
-	// again is how long an iPhone gets the same answer, without a question to a Mac.
-	again = 30 * time.Second
-	// mostInAnHour is how many questions of all iPhones go on to a Mac.
+	// mostInARow is how often one iPhone may ask within a pause: an answer can get lost, and a Mac can go.
+	mostInARow = 3
+	pause      = 30 * time.Second
+	// mostInAnHour is how many questions of one iPhone go on to a Mac.
 	mostInAnHour = 30
 	// letInWithin is what one Mac has. It only writes something down.
 	letInWithin = 4 * time.Second
@@ -73,6 +74,10 @@ func ReadTickets(setting string) (Tickets, error) {
 			return nil, wrong
 		}
 		t := Ticket{}
+		// A shell writes this when the ticket is not there.
+		if Hash(raw) == sha256.Sum256(nil) {
+			return nil, fmt.Errorf("ticket %d is the SHA-256 of nothing", i+1)
+		}
 		if t.Phones, err = strconv.Atoi(many); err != nil || t.Phones < 1 {
 			return nil, wrong
 		}
@@ -87,6 +92,15 @@ func ReadTickets(setting string) (Tickets, error) {
 	return all, nil
 }
 
+// of returns the ticket that a question brings. One that is not there, or is no ticket, is never looked up.
+func (t Tickets) of(s *search) (Ticket, bool) {
+	if s == nil || s.ticket == nil {
+		return Ticket{}, false
+	}
+	its, ok := t[*s.ticket]
+	return its, ok
+}
+
 // Phones are the iPhones that came with a ticket once. Store keeps them.
 type Phones interface {
 	// Mac says whether this iPhone is one of them, and at which place it was last: its hash, if there is one.
@@ -99,10 +113,11 @@ type Phones interface {
 
 // search is a question that has all that it needs.
 type search struct {
-	phone, ticket Hash
-	time          uint64
-	toMac         []byte      // the question without the ticket, and without anything else that is not in the contract
-	signed        func() bool // by the iPhone
+	phone  Hash
+	ticket *Hash // nil without one
+	time   uint64
+	toMac  []byte      // the question without the ticket, and without anything else that is not in the contract
+	signed func() bool // by the iPhone
 }
 
 // readSearch takes a question apart. It is nil when that is none.
@@ -122,9 +137,14 @@ func readSearch(question []byte) *search {
 	if phone == nil || nonce == nil || sig == nil {
 		return nil
 	}
+	var ticket *Hash
+	if its := raw(q.Ticket, 32); its != nil {
+		sum := Hash(sha256.Sum256(its))
+		ticket = &sum
+	}
 	toMac, _ := json.Marshal(map[string]any{"v": 1, "phone": q.Phone, "time": q.Time, "nonce": q.Nonce, "sig": q.Sig})
 	return &search{
-		phone: sha256.Sum256(phone), ticket: sha256.Sum256(raw(q.Ticket, 32)), time: q.Time, toMac: toMac,
+		phone: sha256.Sum256(phone), ticket: ticket, time: q.Time, toMac: toMac,
 		signed: func() bool { return ed25519.Verify(phone, findWords(q.Time, nonce, phone), sig) },
 	}
 }
@@ -143,7 +163,7 @@ func findWords(at uint64, nonce, phone []byte) []byte {
 	return slices.Concat([]byte("iogrid sign-in help 1 find\x00"), binary.BigEndian.AppendUint64(nil, at), nonce, phone)
 }
 
-// finder has the searches of the last moments.
+// finder has what the iPhones have asked.
 type finder struct {
 	tickets Tickets
 	phones  Phones
@@ -151,35 +171,65 @@ type finder struct {
 	others  limiter // for all else: a flood of them shuts out no iPhone with a ticket
 
 	mu    sync.Mutex
-	last  map[Hash]*found // by the iPhone
-	asked int             // how many went on to a Mac in this hour
+	asked map[Hash]*asker // by the iPhone. Only those that came with a ticket get in here, so there are never many
 }
 
-// found is a search of an iPhone, which another one of it waits for.
+// asker is one iPhone. Its times are the newest ones, the oldest of them first.
+type asker struct {
+	calls []time.Time // of all its questions
+	went  []time.Time // of those that went on to a Mac
+	runs  *found      // its search that is not over
+}
+
+// found is a search of an iPhone, which another question of it waits for.
 type found struct {
-	over  chan struct{} // closed: the rest is there
-	place string        // "" when it has none
+	over chan struct{} // closed: the answer is there
 	answer
+}
+
+// untilFree says how long it takes until one more may come, when most may come within this time. 0: now.
+func untilFree(came []time.Time, most int, within time.Duration) time.Duration {
+	if len(came) < most {
+		return 0
+	}
+	return max(0, time.Until(came[len(came)-most].Add(within)))
+}
+
+// withNow keeps the newest ones, and no more than that.
+func withNow(came []time.Time, most int) []time.Time {
+	came = append(came, time.Now())
+	return slices.Clone(came[max(0, len(came)-most):])
+}
+
+// tooOften says how long to wait. Only an iPhone that came with a ticket hears it, or one could try tickets with it.
+func tooOften(wait time.Duration) answer {
+	seconds := int64((wait + time.Second - 1) / time.Second)
+	in := fmt.Sprintf("%d s", seconds)
+	if seconds > 60 {
+		in = fmt.Sprintf("%d min", (seconds+59)/60)
+	}
+	a := refusal(http.StatusTooManyRequests, enough.code, "That was too often. Try again in "+in+".")
+	a.retryAfter = strconv.FormatInt(seconds, 10)
+	return a
 }
 
 func (d *Door) find(w http.ResponseWriter, r *http.Request) {
 	a := d.found(r)
-	d.log.Info("an iPhone looked for a Mac", slog.String("ended", a.code))
+	// Here a limit alone says that. Anybody can come as often as he likes, so what it refuses is in no log.
+	if a.code != enough.code {
+		d.log.Info("an iPhone looked for a Mac", slog.String("ended", a.code))
+	}
 	a.write(w)
 }
 
+// found goes the same way, and says the same, whether there is any ticket at all or not.
 func (d *Door) found(r *http.Request) answer {
 	f := &d.finder
-	if len(f.tickets) == 0 {
-		return noneFree
-	}
 	question, no := read(r)
 	s := readSearch(question)
 	limit := &f.others
-	if s != nil {
-		if _, ok := f.tickets[s.ticket]; ok {
-			limit = &f.limit
-		}
+	if _, ok := f.tickets.of(s); ok {
+		limit = &f.limit
 	}
 	who := sharedserver.Caller(sharedserver.ClientIP(r.Header, r.RemoteAddr))
 	if who == "" {
@@ -201,7 +251,7 @@ func (d *Door) found(r *http.Request) answer {
 	if may, err := f.may(ctx, s); err != nil {
 		d.log.Error("nobody knows whether an iPhone may look for a Mac", slog.String("error", err.Error()))
 		return macFailed
-	} else if !may || len(d.lines.ForOthers()) == 0 {
+	} else if !may {
 		return noneFree
 	}
 	return d.once(ctx, s)
@@ -211,75 +261,77 @@ func (d *Door) found(r *http.Request) answer {
 // ticket get a Mac, their question has to be checked here for Apple's proof that it comes from the app.
 func (f *finder) may(ctx context.Context, s *search) (bool, error) {
 	known, _, err := f.phones.Mac(ctx, s.phone)
-	if known || err != nil {
-		return known, err
+	if err != nil || len(f.tickets) == 0 {
+		return false, err // without any ticket there is nobody, also not who came before
 	}
-	t, ok := f.tickets[s.ticket]
-	if !ok || !time.Now().Before(t.Until) {
-		return false, nil
+	t, ok := f.tickets.of(s)
+	if known || !ok || !time.Now().Before(t.Until) {
+		return known, nil
 	}
-	return f.phones.Add(ctx, s.phone, s.ticket, t.Phones)
+	return f.phones.Add(ctx, s.phone, *s.ticket, t.Phones)
 }
 
-// once searches for this iPhone. Two searches of it at the same time are one, and so is the next one for a moment, as
-// long as the Mac is there: it may only have lost the answer.
+// once searches for this iPhone. Two searches of it at the same time are one: it never gets two places by that.
 func (d *Door) once(ctx context.Context, s *search) answer {
 	f := &d.finder
-	for {
-		f.mu.Lock()
-		last := f.last[s.phone]
-		if last == nil {
-			break
-		}
-		f.mu.Unlock()
+	runs, isNew, no := f.begin(s.phone, len(d.lines.ForOthers()) > 0)
+	switch {
+	case runs == nil:
+		return no
+	case !isNew:
 		select {
-		case <-last.over:
+		case <-runs.over:
+			return runs.answer
 		case <-ctx.Done():
 			return macFailed
 		}
-		if last.place == "" || d.lines.Helps(last.place) {
-			return last.answer
-		}
-		f.forget(s.phone, last)
 	}
-	if f.asked >= mostInAnHour {
-		f.mu.Unlock()
-		return enough
-	}
-	if f.asked++; f.asked == 1 {
-		time.AfterFunc(time.Hour, func() {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			f.asked = 0
-		})
-	}
-	now := &found{over: make(chan struct{}), answer: macFailed}
-	if f.last == nil {
-		f.last = map[Hash]*found{}
-	}
-	f.last[s.phone] = now
-	f.mu.Unlock()
 	defer func() {
-		close(now.over)
-		time.AfterFunc(again, func() { f.forget(s.phone, now) })
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.asked[s.phone].runs = nil
+		close(runs.over)
 	}()
-	now.place, now.answer = d.search(ctx, s)
-	return now.answer
+	runs.answer = d.search(ctx, s)
+	return runs.answer
 }
 
-// forget takes this search out, if it is still the last one of the iPhone.
-func (f *finder) forget(phone Hash, which *found) {
+// begin counts one more question of this iPhone. It returns its search that runs already, or a new one, which the caller
+// has to do. Without a search it says why there is none.
+func (f *finder) begin(phone Hash, isMacThere bool) (runs *found, isNew bool, no answer) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.last[phone] == which {
-		delete(f.last, phone)
+	its := f.asked[phone]
+	if its == nil {
+		its = &asker{}
+		if f.asked == nil {
+			f.asked = map[Hash]*asker{}
+		}
+		f.asked[phone] = its
 	}
+	wait := untilFree(its.calls, mostInARow, pause)
+	if its.runs == nil {
+		wait = max(wait, untilFree(its.went, mostInAnHour, time.Hour))
+	}
+	if wait > 0 {
+		return nil, false, tooOften(wait)
+	}
+	its.calls = withNow(its.calls, mostInARow)
+	switch {
+	case its.runs != nil:
+		return its.runs, false, answer{}
+	case !isMacThere:
+		return nil, false, noneFree
+	}
+	its.went = withNow(its.went, mostInAnHour)
+	its.runs = &found{over: make(chan struct{}), answer: macFailed}
+	return its.runs, true, answer{}
 }
 
 // search asks one Mac after the other, first the one where the iPhone was before. An iPhone has one place: when nobody
 // knows whether a Mac has let it in, no other one is asked, and this one is the first the next time. So each is
 // written down before it is asked, or a crash of ours could give the iPhone a second place.
-func (d *Door) search(ctx context.Context, s *search) (string, answer) {
+func (d *Door) search(ctx context.Context, s *search) answer {
 	phones := d.finder.phones
 	_, before, err := phones.Mac(ctx, s.phone)
 	places := d.lines.ForOthers()
@@ -296,9 +348,9 @@ func (d *Door) search(ctx context.Context, s *search) (string, answer) {
 			break
 		}
 		if a, sure := d.letIn(ctx, place, s.toMac, was(place)); !sure {
-			return "", macFailed
+			return macFailed
 		} else if a.status == http.StatusOK {
-			return place, a
+			return a
 		}
 	}
 	if err == nil && len(before) == len(Hash{}) {
@@ -306,9 +358,9 @@ func (d *Door) search(ctx context.Context, s *search) (string, answer) {
 	}
 	if err != nil {
 		d.log.Error("nobody knows where an iPhone has its place", slog.String("error", err.Error()))
-		return "", macFailed
+		return macFailed
 	}
-	return "", noneFree
+	return noneFree
 }
 
 func placeHash(place string) Hash { return sha256.Sum256([]byte(place)) }

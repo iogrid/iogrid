@@ -1,5 +1,5 @@
-//! iPhones of other people, which come by themselves: `docs/contracts/sign-in-help-find-v1.md`. Its `vectors.json` is
-//! made by [`make_vectors`].
+//! iPhones of other people, which come by themselves: `docs/contracts/sign-in-help-find-v1.md`. Its test values are
+//! `find` in those of sign-in-help-v1.
 
 use std::thread;
 
@@ -7,7 +7,7 @@ use ring::digest::{digest, SHA256};
 
 use super::*;
 
-const TICKET: [u8; 32] = [6; 32];
+const TICKET: &[u8; 32] = b"This ticket is made up: no good.";
 const DAY: u64 = 24 * 60 * 60;
 
 /// What an iPhone with the key `seed` sends, without its ticket.
@@ -62,21 +62,12 @@ impl Mac {
 
 // ---- the vectors ----
 
-fn find_vectors() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../../../docs/contracts/sign-in-help-find-v1/vectors.json"
-    ))
-    .unwrap()
-}
-
-/// Prints the file.
-#[test]
-#[ignore = "it makes the vectors"]
-fn make_vectors() {
+/// The place and the keys are those of the whole file.
+pub(super) fn find_values() -> Value {
     let (here, mac, phone) = (place(PLACE), public(&MAC), public(&PHONE));
     let good = finds(PHONE[0], TIME, NONCE);
     let with_ticket = |mut body: Value| {
-        body["ticket"] = encode(&TICKET).into();
+        body["ticket"] = encode(TICKET).into();
         body
     };
     let changed = |name: &str, value: Value| {
@@ -85,7 +76,14 @@ fn make_vectors() {
         body
     };
     let refused = |name: &str, now: u64, body: Value, no: No| json!({"name": name, "now": now, "body": with_ticket(body).to_string(), "status": no.status(), "code": no.code()});
+    let others_sig = pair(&[9; 32]).sign(&words::find(TIME, &NONCE, &phone));
     let wrong_questions = [
+        refused(
+            "signed with another key",
+            TIME,
+            changed("sig", encode(others_sig.as_ref()).into()),
+            No::Question,
+        ),
         refused(
             "another iPhone was put in on the way",
             TIME,
@@ -139,14 +137,12 @@ fn make_vectors() {
     let sig = encode(pair(&MAC).sign(&joined).as_ref());
     let none_free =
         json!({"error": {"code": "none_free", "message": "No Mac is free now. Try again later."}});
-    let sum = digest(&SHA256, &TICKET);
+    let too_often =
+        json!({"error": {"code": "enough", "message": "That was too often. Try again in 30 s."}});
+    let sum = digest(&SHA256, TICKET);
     let sum: String = sum.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    let all = json!({
-        "about": "Read by the tests of both ends: docs/contracts/sign-in-help-find-v1.md. All bytes are base64url without =, and ticket_sha256 is in hex. The keys and the ticket were made for this file and are used nowhere else.",
-        "place": PLACE,
-        "mac": {"private_key": encode(&MAC), "public_key": encode(&mac)},
-        "phone": {"private_key": encode(&PHONE), "public_key": encode(&phone)},
-        "ticket": encode(&TICKET),
+    json!({
+        "ticket": encode(TICKET),
         "ticket_sha256": sum,
         "question": {
             "time": TIME,
@@ -163,13 +159,15 @@ fn make_vectors() {
         },
         "wrong_questions": wrong_questions,
         "none_free": {"status": 503, "code": "none_free", "body": none_free.to_string()},
-    });
-    println!("{}", serde_json::to_string_pretty(&all).unwrap());
+        "too_often": {"status": 429, "code": "enough", "retry_after": "30", "body": too_often.to_string()},
+    })
 }
 
 #[tokio::test]
 async fn finding_is_as_the_vectors_say() {
-    let v = find_vectors();
+    let v = &vectors()["find"];
+    assert_eq!(*v, find_values());
+    assert_eq!(raw(v, "ticket"), TICKET);
     let q = &v["question"];
     let signed = words::find(TIME, &NONCE, &public(&PHONE));
     assert_eq!(signed, raw(q, "signed"));

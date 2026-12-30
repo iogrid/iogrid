@@ -14,7 +14,7 @@
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
 //	PROGRAM_GATEWAY_VPN             on or off (default): the door for the owner's own devices, see vpn.go
 //	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
-//	SIGN_IN_HELP_FIND_TICKETS       which iPhones may find a Mac by themselves, see help.go. Empty (default): none
+//	SIGN_IN_HELP_FIND_TICKETS       which iPhones may find a Mac by themselves, see help.go. Empty (default) or wrong: none
 package main
 
 import (
