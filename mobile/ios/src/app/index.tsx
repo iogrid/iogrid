@@ -202,7 +202,7 @@ export default function MainScreen() {
       await TunnelControl.startTunnel({
         peerPublicKey: mobile.peerPublicKey,
         peerEndpoint: mobile.peerEndpoint,
-        customerInnerCIDR: mobile.innerIP || '10.66.0.2/32',
+        customerInnerCIDR: mobile.innerCIDR,
         // #701 client browsing fix: full-tunnel must capture BOTH families.
         // IPv4-only (`0.0.0.0/0`) leaves the device's IPv6 traffic on the
         // raw cellular/Wi-Fi interface — on dual-stack or IPv6-only carriers

@@ -37,7 +37,9 @@ const aSession = {
     session_id: 'session',
     peer_public_key: 'key of the home',
     peer_endpoint: '192.0.2.7:51820',
-    inner_ip: '10.66.0.9/32',
+    // Both, as our server sends them: the tunnel starts only with the length behind the address.
+    inner_ip: '10.66.0.9',
+    customer_inner_cidr: '10.66.0.9/32',
   },
 };
 
