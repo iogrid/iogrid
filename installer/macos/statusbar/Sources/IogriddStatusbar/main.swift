@@ -47,6 +47,8 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private var machine: [String]?
     private var hasPage = false
     private var update: IogriddIPC.Update?
+    /// Asks once by itself whether this Mac may do AI work.
+    private var question: Question?
     /// What of that the person has seen in this menu.
     private var seen: [String]? {
         get { UserDefaults.standard.stringArray(forKey: "seen") }
@@ -77,6 +79,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             self?.look()
         }
+        question = Question(service: service)
     }
 
     private func buildMenu() -> NSMenu {
