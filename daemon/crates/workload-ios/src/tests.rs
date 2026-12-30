@@ -3404,6 +3404,7 @@ async fn a_mac_that_only_dozes_takes_nothing() {
     assert_eq!(mac.held(), 0, "held awake for nothing");
     // He opens it: it builds, and on its battery macOS still decides when it sleeps.
     std::fs::remove_file(mac.path("lid-closed")).unwrap();
+    wait_for("the open lid", || !says("cannot_build")).await;
     service.seen().assignments = vec![build(TWO, "true")];
     wait_for("the build", || mac.count("clone") == 1).await;
     wait_for("its hold", || mac.held() == 1).await;
