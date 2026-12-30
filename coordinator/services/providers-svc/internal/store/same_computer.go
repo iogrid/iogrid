@@ -219,17 +219,12 @@ func (p *Provider) had(key []byte) bool {
 	return slices.ContainsFunc(p.before, func(b programBefore) bool { return bytes.Equal(b.Key, key) })
 }
 
-// besides is for a new entry p that has the mark of others: what is known of two computers with this mark holds for p
-// as well. The key of an earlier program that is paired again is the proof that there are two. What the page has said
-// about an old key is done with p.
+// besides is for a new entry p next to others with its mark: what the page has said about an old key is done with it.
 func besides(p *Provider, owned []*Provider) {
 	for _, q := range owned {
-		if len(p.mark) == 0 || !bytes.Equal(q.mark, p.mark) {
-			continue
+		if len(p.mark) > 0 && bytes.Equal(q.mark, p.mark) {
+			q.oldKeySeenAt = time.Time{}
 		}
-		q.twoComputers = q.twoComputers || q.had(p.PublicKey)
-		p.twoComputers = p.twoComputers || q.twoComputers
-		q.oldKeySeenAt = time.Time{}
 	}
 }
 

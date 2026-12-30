@@ -247,7 +247,8 @@ func testSameComputer(t *testing.T, s Store) {
 			p := setUp(t, uuid.NewString(), name, mark)
 			yesToBuilds(t, p)
 			heard(t, p, time.Hour)
-			p, err := s.SetBuildTrust(ctx, p.ID, true, admin, "looked at it", time.Time{})
+			// The console says the time of the question for each Mac. One that has its first key needs none.
+			p, err := s.SetBuildTrust(ctx, p.ID, true, admin, "looked at it", time.Now().UTC())
 			must(t, err)
 			return p
 		}
@@ -470,6 +471,9 @@ func testSameComputer(t *testing.T, s Store) {
 			t.Fatalf("not asked: %+v", q)
 		}
 		must(t, s.OtherComputer(ctx, owner, back.ID))
+		if !get(t, front.ID).twoComputers || !get(t, back.ID).twoComputers {
+			t.Error("his no is not written down")
+		}
 		heard(t, back, 9*time.Hour)
 		heard(t, front, 8*time.Hour)
 
@@ -541,8 +545,21 @@ func testSameComputer(t *testing.T, s Store) {
 			t.Error("the page still tells of it")
 		}
 		heard(t, other, 2*time.Hour)
-		if third := setUp(t, owner, "studio", mark); third.ID == second.ID || third.ID == other.ID {
+		third := setUp(t, owner, "studio", mark)
+		if third.ID == second.ID || third.ID == other.ID {
 			t.Error("an entry was taken without him")
+		}
+		// It holds also when his yes leaves one entry.
+		owner, mark = uuid.NewString(), hardware(uuid.NewString())
+		first = setUp(t, owner, "studio", mark)
+		setUp(t, owner, "studio", mark)
+		must(t, s.OldKeySeen(ctx, first.ID))
+		heard(t, get(t, first.ID), time.Hour)
+		other = setUp(t, owner, "studio", mark)
+		must(t, s.SameComputer(ctx, owner, other.ID, first.ID))
+		heard(t, other, time.Hour)
+		if third = setUp(t, owner, "studio", mark); third.ID == other.ID {
+			t.Error("the second computer is forgotten with his yes")
 		}
 		if err := s.OldKeySeen(ctx, uuid.NewString()); err != nil && !errors.Is(err, ErrNotFound) {
 			t.Error(err)

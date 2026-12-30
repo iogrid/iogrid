@@ -739,14 +739,9 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = $2, maybe_same_as = $3 WHERE id = $1`, pr.ID, pr.mark, nullUUID(pr.sameAs)); err != nil {
 		return fmt.Errorf("keep the mark of the hardware: %w", err)
 	}
-	if was == nil && len(pr.mark) > 0 {
-		for _, q := range append(owned, pr) {
-			if !bytes.Equal(q.mark, pr.mark) {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `UPDATE providers SET two_computers = $2, old_key_seen_at = $3 WHERE id = $1`, q.ID, q.twoComputers, nullTime(q.oldKeySeenAt)); err != nil {
-				return fmt.Errorf("keep that two computers have one mark: %w", err)
-			}
+	if was == nil && len(pr.mark) > 0 { // besides
+		if _, err := tx.Exec(ctx, `UPDATE providers SET old_key_seen_at = NULL WHERE owner_user_id = $1 AND computer_mark = $2`, owner, pr.mark); err != nil {
+			return fmt.Errorf("forget the sign of an old key: %w", err)
 		}
 	}
 	if _, err := tx.Exec(ctx, `
