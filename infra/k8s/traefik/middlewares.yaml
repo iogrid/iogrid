@@ -126,7 +126,8 @@ spec:
     replacement: https://github.com/iogrid/iogrid/releases/download/provider-v${1}/${2}
 
 ---
-# The programs and models for AI on a Mac (docs/adr/0019). iogridd knows the checksum of each file.
+# The programs and models for AI on a Mac (docs/adr/0019), and the disk of the machine for customers' programs there
+# (docs/adr/0025). iogridd knows the checksum of each file.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -135,5 +136,5 @@ metadata:
 spec:
   redirectRegex:
     permanent: false
-    regex: ^https://releases\.iogrid\.org/(ai-mac-[0-9]+)/([A-Za-z0-9._-]+)$
+    regex: ^https://releases\.iogrid\.org/((?:ai-mac|program-machine)-[0-9]+)/([A-Za-z0-9._-]+)$
     replacement: https://github.com/iogrid/iogrid/releases/download/${1}/${2}
