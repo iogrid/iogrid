@@ -49,6 +49,8 @@ nix = { version = "0.31", default-features = false, features = ["event"] }
 
 [dev-dependencies]
 axum = { workspace = true }
+# The trial on a real Mac goes to the internet as iogridd does.
+iogrid-routing = { workspace = true }
 tempfile = "3"
 # The clock of a test stands still while nothing happens.
 tokio = { workspace = true, features = ["test-util"] }

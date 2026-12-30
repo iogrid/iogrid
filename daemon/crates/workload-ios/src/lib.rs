@@ -461,6 +461,18 @@ impl Settings {
         self
     }
 
+    /// Where the launchd service listens that starts the virtual machines, if it is not the one of the installer: a
+    /// trial on a real Mac has its own.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn started_at(mut self, socket: PathBuf) -> Self {
+        // The host of a test has no launchd.
+        if !cfg!(feature = "stand-in-mac") {
+            self.starter = Arc::new(vm_host::Launchd(socket));
+        }
+        self
+    }
+
     /// Whether customers' own programs run here, each in a machine of its own. Without the owner's word none does.
     #[must_use]
     pub fn with_programs(mut self, allowed: bool) -> Self {
