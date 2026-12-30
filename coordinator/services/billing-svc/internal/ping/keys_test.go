@@ -352,7 +352,7 @@ func TestTheSecretAlone(t *testing.T) {
 		t.Errorf("the secret is not enough: %q", s.missing())
 	}
 	if err := s.Event(t.Context(), gateway.Sign(greeting, *now), greeting); err != nil {
-		t.Errorf("a good message: %v", err)
+		t.Fatalf("a good message: %v", err)
 	}
 	stranger := pingtest.New()
 	stranger.SignWith()

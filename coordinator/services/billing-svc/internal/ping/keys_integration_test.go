@@ -255,7 +255,10 @@ func TestAnOlderShopHasItsOwnKeys(t *testing.T) {
 
 	m.gateway = gateway
 	_, two := m.buy(1)
-	m.must(send(gateway, gateway.Pay(two)))
+	paid = gateway.Pay(two)
+	m.must(send(oldGateway, paid)) // it speaks for its own payments alone, and does not know this one
+	m.credit(unit)
+	m.must(send(gateway, paid))
 	m.credit(2 * unit)
 	mu.Lock()
 	defer mu.Unlock()
