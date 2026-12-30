@@ -98,6 +98,47 @@ func TestSetUpAgain_TheOldKeyEnds(t *testing.T) {
 	}
 }
 
+// The first beat of a stream comes after the machine was set up again. The credential was still good when it was opened.
+func TestSetUpAgain_BeforeTheFirstBeat(t *testing.T) {
+	base, st := startGuarded(t, svcToken)
+	mark, ctx := strings.Repeat("c5", 32), context.Background()
+	id, cred := pair(t, base, st, "mac")
+	p, err := st.GetProvider(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := st.IssuePairingToken(ctx, owner, "", time.Minute)
+	if err == nil {
+		err = st.Pair(ctx, tok, &store.Provider{DisplayName: "mac", PublicKey: p.PublicKey, Hardware: store.ReadHardwareMark(mark)})
+	}
+	if err == nil {
+		_, err = st.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC().Add(-time.Hour))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h2 http.Protocols
+	h2.SetUnencryptedHTTP2(true)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	stream := providersv1connect.NewSchedulingServiceClient(&http.Client{Transport: &http.Transport{Protocols: &h2}}, base, connect.WithGRPC()).StreamHeartbeats(ctx)
+	defer func() { _ = stream.CloseRequest() }()
+	stream.RequestHeader().Set("Authorization", "Bearer "+cred)
+	if err := stream.Send(nil); err != nil { // only the headers
+		t.Fatal(err)
+	}
+	// Nothing says from outside that it is open now. If it was not, the answer below is another one.
+	time.Sleep(time.Second)
+	again := setUpAgain(t, st, id, mark)
+	_ = stream.Send(&providersv1.Heartbeat{ProviderId: &commonv1.UUID{Value: id}})
+	if _, err := stream.Receive(); connect.CodeOf(err) != connect.CodeUnauthenticated || !strings.Contains(err.Error(), "set up again") {
+		t.Errorf("the first beat of the program from before: %v", err)
+	}
+	if now, err := st.GetProvider(ctx, id); err != nil || !now.LastSeenAt.Equal(again.LastSeenAt) {
+		t.Errorf("it counts as heard: %+v, %v", now, err)
+	}
+}
+
 // What the other services read of a machine that was trusted and set up again: billing-svc pays what was earned until
 // then, and build-gateway keeps the links.
 func TestSetUpAgain_WhatWasDoneStaysGood(t *testing.T) {
@@ -120,7 +161,7 @@ func TestSetUpAgain_WhatWasDoneStaysGood(t *testing.T) {
 		}
 		return out
 	}
-	trusted, err := st.SetBuildTrust(ctx, p.ID, true, stranger, "looked at it")
+	trusted, err := st.SetBuildTrust(ctx, p.ID, true, stranger, "looked at it", time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +173,27 @@ func TestSetUpAgain_WhatWasDoneStaysGood(t *testing.T) {
 	if got.Trusted || got.TrustedAt != nil || got.Earns || got.EarnedUntil == nil || !got.EarnedUntil.Equal(again.SetUpAt) ||
 		len(got.TrustedBefore) != 1 || !got.TrustedBefore[0].From.Equal(trusted.BuildTrust.At) || !got.TrustedBefore[0].Until.Equal(again.SetUpAt) {
 		t.Errorf("after it was set up again: %+v", got)
+	}
+
+	// The next yes names what somebody has looked at, with a time that we have said.
+	yes := func(looked string) (int, string) {
+		t.Helper()
+		return call(t, http.MethodPut, url, svcToken, `{"trusted":true,"by":"`+stranger+`","reason":"looked again"`+looked+`}`)
+	}
+	for _, looked := range []string{"", `,"looked_at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"`} {
+		if code, body := yes(looked); code != http.StatusConflict || !strings.Contains(body, `"set_up_again"`) || read().Trusted {
+			t.Errorf("a yes with %q: %d %s", looked, code, body)
+		}
+	}
+	if code, body := yes(`,"looked_at":"yesterday"`); code != http.StatusBadRequest {
+		t.Errorf("no time: %d %s", code, body)
+	}
+	at, err := got.SetUpAt.MarshalJSON() // as it stands in the answer
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := yes(`,"looked_at":` + string(at)); code != http.StatusOK || !read().Trusted {
+		t.Errorf("a yes for the program that is there: %d %s", code, body)
 	}
 }
 

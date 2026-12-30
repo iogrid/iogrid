@@ -136,8 +136,9 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	mark := store.ReadHardwareMark(in.ComputerMark)
 	if in.Check || in.ProviderID != "" {
-		if err := h.checkAccount(r.Context(), in.PairingToken, pubKey, in.ProviderID, in.ChangeAccount); err != nil {
+		if err := h.checkAccount(r.Context(), in.PairingToken, pubKey, in.ProviderID, mark, in.ChangeAccount); err != nil {
 			writePairingError(w, r, err)
 			return
 		}
@@ -154,7 +155,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		DisplayName:     in.DisplayName,
 	}
 
-	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr), store.ReadHardwareMark(in.ComputerMark))
+	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr), mark)
 	if err != nil {
 		writePairingError(w, r, err)
 		return

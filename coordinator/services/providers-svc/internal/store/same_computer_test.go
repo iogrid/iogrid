@@ -154,7 +154,7 @@ func testSameComputer(t *testing.T, s Store) {
 		must(t, s.SetPaused(ctx, first.ID, owner, true))
 		_, err = s.AskForCheck(ctx, first.ID, owner, terms)
 		must(t, err)
-		_, err = s.SetBuildTrust(ctx, first.ID, true, admin, "looked at it")
+		_, err = s.SetBuildTrust(ctx, first.ID, true, admin, "looked at it", time.Time{})
 		must(t, err)
 		must(t, s.CreditEarnings(ctx, EarningsEntry{ProviderID: first.ID, WorkloadType: "ios_build", OccurredAt: time.Now().UTC(), Currency: "GRID", Micros: 5}))
 		heard(t, first, time.Minute)
@@ -219,9 +219,16 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 		now := get(t, first.ID)
 		yesToBuilds(t, now)
-		_, err = s.AskForCheck(ctx, first.ID, owner, terms)
+		// A yes for what somebody has looked at before that is none for the program that is there now.
+		before := get(t, first.ID).Check.AskedAt
+		asked, err := s.AskForCheck(ctx, first.ID, owner, terms)
 		must(t, err)
-		_, err = s.SetBuildTrust(ctx, first.ID, true, admin, "looked again")
+		for what, at := range map[string]time.Time{"nothing": {}, "the question of before": before, "the first pairing": first.LastSeenAt, "this moment": time.Now().UTC()} {
+			if _, err := s.SetBuildTrust(ctx, first.ID, true, admin, "looked at "+what, at); !errors.Is(err, ErrLookAgain) || get(t, first.ID).Trusted() {
+				t.Errorf("a yes after a look at %s: %v", what, err)
+			}
+		}
+		_, err = s.SetBuildTrust(ctx, first.ID, true, admin, "looked again", asked.Check.AskedAt)
 		must(t, err)
 		if !get(t, first.ID).Trusted() || !earns(t, first.ID) {
 			t.Error("the new program cannot be marked")
@@ -240,7 +247,7 @@ func testSameComputer(t *testing.T, s Store) {
 			p := setUp(t, uuid.NewString(), name, mark)
 			yesToBuilds(t, p)
 			heard(t, p, time.Hour)
-			p, err := s.SetBuildTrust(ctx, p.ID, true, admin, "looked at it")
+			p, err := s.SetBuildTrust(ctx, p.ID, true, admin, "looked at it", time.Time{})
 			must(t, err)
 			return p
 		}
@@ -268,7 +275,10 @@ func testSameComputer(t *testing.T, s Store) {
 		third := setUp(t, first.OwnerUserID, "studio", mark)
 		good(t, first.ID, []Period{one}, second.SetUpAt)
 		// A yes, and the end of that one.
-		again, err := s.SetBuildTrust(ctx, first.ID, true, admin, "looked again")
+		if _, err := s.SetBuildTrust(ctx, first.ID, true, admin, "looked at the second", second.SetUpAt); !errors.Is(err, ErrLookAgain) {
+			t.Errorf("a yes for the second program falls on the third: %v", err)
+		}
+		again, err := s.SetBuildTrust(ctx, first.ID, true, admin, "looked again", third.SetUpAt)
 		must(t, err)
 		if !earns(t, first.ID) {
 			t.Error("it earns nothing after our look")
@@ -281,7 +291,7 @@ func testSameComputer(t *testing.T, s Store) {
 		good(t, first.ID, []Period{one, two}, fourth.SetUpAt)
 
 		// While ioGrid has stopped it nothing of it is good, and a no of ioGrid ends all of it.
-		_, err = s.SetBuildTrust(ctx, first.ID, false, admin, "it was not in order")
+		_, err = s.SetBuildTrust(ctx, first.ID, false, admin, "it was not in order", time.Time{})
 		must(t, err)
 		good(t, first.ID, nil, never)
 
@@ -392,7 +402,7 @@ func testSameComputer(t *testing.T, s Store) {
 		mark := hardware(uuid.NewString())
 		first := setUp(t, uuid.NewString(), "studio", mark)
 		yesToBuilds(t, first)
-		_, err := s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "looked at it")
+		_, err := s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "looked at it", time.Time{})
 		must(t, err)
 		heard(t, first, time.Hour)
 		before := fmt.Sprintf("%+v", *get(t, first.ID))
@@ -620,6 +630,24 @@ func testSameComputer(t *testing.T, s Store) {
 		if err := s.Pair(ctx, tok, &Provider{DisplayName: "studio", PublicKey: []byte("k"), Hardware: mark}); !errors.Is(err, ErrBlocked) {
 			t.Errorf("set up again: %v, want ErrBlocked", err)
 		}
+		// The installer hears it before it has replaced anything.
+		fine := setUp(t, owner, "garage", hardware(uuid.NewString()))
+		for _, c := range []struct {
+			what, owner string
+			key         []byte
+			mark        HardwareMark
+			want        bool
+		}{
+			{"the stopped one", owner, []byte("k"), mark, true},
+			{"another computer", owner, []byte("k"), hardware(uuid.NewString()), false},
+			{"one without a mark", owner, []byte("k"), "", false},
+			{"the same at another owner", uuid.NewString(), []byte("k"), mark, false},
+			{"one that has an entry by its key", owner, fine.PublicKey, mark, false},
+		} {
+			if got, err := s.StoppedComputer(ctx, c.owner, c.key, c.mark); err != nil || got != c.want {
+				t.Errorf("%s: %v, %v, want %v", c.what, got, err, c.want)
+			}
+		}
 		if pt, err := s.GetPairing(ctx, owner, PairingID(tok)); err != nil || pt.ConsumedAt != nil {
 			t.Errorf("the code is used up: %+v, %v", pt, err)
 		}
@@ -661,7 +689,7 @@ func testSameComputer(t *testing.T, s Store) {
 			t.Error("it is taken")
 		}
 		// Whoever paired the key last is still known: the key is in his hands.
-		if _, err := s.SetBuildTrust(ctx, theirs.ID, true, uuid.NewString(), "x"); !errors.Is(err, ErrPairedAway) {
+		if _, err := s.SetBuildTrust(ctx, theirs.ID, true, uuid.NewString(), "x", time.Time{}); !errors.Is(err, ErrPairedAway) {
 			t.Errorf("a yes for the entry of the other owner: %v", err)
 		}
 	})
@@ -684,7 +712,7 @@ func testSameComputer(t *testing.T, s Store) {
 		owner := uuid.NewString()
 		first := setUp(t, owner, "studio", "")
 		yesToBuilds(t, first)
-		_, err := s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "looked at it")
+		_, err := s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "looked at it", time.Time{})
 		must(t, err)
 		heard(t, first, time.Minute)
 		second := setUp(t, owner, "studio", hardware(uuid.NewString()))

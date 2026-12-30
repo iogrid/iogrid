@@ -117,11 +117,7 @@ pub async fn run_pair(
         display_name: local_display_name(),
         provider_id: cfg.provider_id.clone(),
         change_account,
-        // To ask changes nothing, so it needs none.
-        computer_mark: match check {
-            true => ComputerMark::default(),
-            false => ComputerMark::of_this_computer().await,
-        },
+        computer_mark: ComputerMark::of_this_computer().await,
     };
     if check {
         client.check(&request).await?;

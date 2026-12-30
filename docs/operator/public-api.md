@@ -212,7 +212,7 @@ else. Handlers are in
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
-| `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
+| `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason`, `looked_at` | ADMIN role. The change is in the provider's audit log, with the administrator's id. A yes for a machine that was set up again must name what was looked at |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 
 ### Not published

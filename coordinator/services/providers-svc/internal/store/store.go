@@ -245,8 +245,9 @@ type Store interface {
 	AskForCheck(ctx context.Context, id, by, termsVersion string) (*Provider, error)
 	// SetBuildTrust gives or takes the mark that Provider.Trusted reads, and
 	// writes an audit entry with it. by is the administrator's user id. It is also the
-	// answer to the question of AskForCheck.
-	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error)
+	// answer to the question of AskForCheck. lookedAt is what a yes is about, for a machine that was set up again:
+	// its SetUpAt, or the time of its owner's question since then. ErrLookAgain: it is neither of them.
+	SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string, lookedAt time.Time) (*Provider, error)
 	// Earns reports whether what p has earned is its owner's to have: ioGrid has not stopped it,
 	// and it is trusted, or was until he removed it or paired it with another account. The last
 	// word of an administrator counts, also on a machine that is gone.
@@ -316,6 +317,9 @@ type Store interface {
 	// PairingOwner says to whose account Pair would add the machine with this
 	// key, and changes nothing. ErrTokenInvalid as for Pair.
 	PairingOwner(ctx context.Context, token string, publicKey []byte) (string, error)
+	// StoppedComputer reports whether Pair would say ErrBlocked to a machine of this owner because of its hardware:
+	// the key is a new one, and ioGrid has stopped an entry with this mark.
+	StoppedComputer(ctx context.Context, ownerUserID string, publicKey []byte, mark HardwareMark) (bool, error)
 	// GetPairing returns what became of a token, by its PairingID. Somebody
 	// else's token is ErrNotFound.
 	GetPairing(ctx context.Context, ownerUserID, pairingID string) (PairingToken, error)

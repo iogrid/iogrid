@@ -104,6 +104,24 @@ async fn a_coordinator_from_before_pairs_it_without() {
 }
 
 #[tokio::test]
+async fn the_question_before_has_it_too() {
+    const MAY: (u16, &str) = (200, "{}");
+    let (client, bodies) = coordinator(vec![OLD, MAY]);
+    client.check(&request("ab12")).await.unwrap();
+    assert_eq!(marks(&bodies), [Some("ab12".to_string()), None]);
+    let asked = |b: &Value| b["check"] == true;
+    assert!(bodies.lock().unwrap().iter().all(asked));
+
+    const STOPPED: (u16, &str) = (412, r#"{"error":"this machine was suspended"}"#);
+    let (client, bodies) = coordinator(vec![STOPPED]);
+    match client.check(&request("ab12")).await {
+        Err(IdentityError::Refused { status: 412, .. }) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(marks(&bodies), [Some("ab12".to_string())]);
+}
+
+#[tokio::test]
 async fn a_refusal_stays_a_refusal() {
     const BAD: (u16, &str) = (400, r#"{"error":"the code is no code"}"#);
     let (client, bodies) = coordinator(vec![BAD, BAD]);

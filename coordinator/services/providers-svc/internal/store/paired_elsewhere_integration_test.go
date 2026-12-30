@@ -67,7 +67,7 @@ func TestPairedElsewhere_RemovedThenAnotherOwner(t *testing.T) {
 		if _, err := a.s.AskForCheck(ctx, first.ID, first.OwnerUserID, ownerTerms); err != nil {
 			a.Fatal(err)
 		}
-		if _, err := a.s.SetBuildTrust(ctx, first.ID, true, admin, "yes"); err != nil {
+		if _, err := a.s.SetBuildTrust(ctx, first.ID, true, admin, "yes", time.Time{}); err != nil {
 			a.Fatal(err)
 		}
 		if err := a.s.RemoveProvider(ctx, first.OwnerUserID, first.ID); err != nil {
@@ -83,7 +83,7 @@ func TestPairedElsewhere_RemovedThenAnotherOwner(t *testing.T) {
 		if got := a.get(first.ID); !got.Removed() || got.Trusted() {
 			a.Errorf("A's entry: %+v", got)
 		}
-		if _, err := a.s.SetBuildTrust(ctx, first.ID, true, admin, "late yes"); !errors.Is(err, ErrNotTrustable) {
+		if _, err := a.s.SetBuildTrust(ctx, first.ID, true, admin, "late yes", time.Time{}); !errors.Is(err, ErrNotTrustable) {
 			a.Errorf("a late yes: %v", err)
 		}
 		if err := a.s.RemoveProvider(ctx, first.OwnerUserID, second.ID); !errors.Is(err, ErrNotFound) {
@@ -108,7 +108,7 @@ func TestPairedElsewhere_YesForAMachineThatHasGoneToAnotherOwner(t *testing.T) {
 		if a.get(first.ID).Check.Open() {
 			a.Error("the question for a machine that has gone still waits for a yes")
 		}
-		if _, err := a.s.SetBuildTrust(ctx, first.ID, true, admin, "yes"); err == nil {
+		if _, err := a.s.SetBuildTrust(ctx, first.ID, true, admin, "yes", time.Time{}); err == nil {
 			a.Errorf("the yes counts: trusted %v", a.get(first.ID).Trusted())
 		}
 		if _, err := a.s.AskForCheck(ctx, first.ID, first.OwnerUserID, ownerTerms); err == nil {
@@ -128,7 +128,7 @@ func TestPairedElsewhere_WhoPairedLastCounts(t *testing.T) {
 			if _, err := a.s.AskForCheck(ctx, p.ID, p.OwnerUserID, ownerTerms); err != nil {
 				a.Fatal(err)
 			}
-			if _, err := a.s.SetBuildTrust(ctx, p.ID, true, admin, "yes"); err != nil {
+			if _, err := a.s.SetBuildTrust(ctx, p.ID, true, admin, "yes", time.Time{}); err != nil {
 				a.Fatal(err)
 			}
 			if !a.get(p.ID).Trusted() {
@@ -165,7 +165,7 @@ func TestPairedElsewhere_YesAndPairingAtOnce(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, _ = a.s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "yes")
+			_, _ = a.s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "yes", time.Time{})
 		}()
 		go func() {
 			defer wg.Done()

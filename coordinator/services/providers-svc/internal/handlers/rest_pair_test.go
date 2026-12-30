@@ -307,6 +307,30 @@ func TestPairDaemonREST_SaysThatTheMachineIsSuspended(t *testing.T) {
 	}
 }
 
+// It is a new key, so only the mark says that this computer is a stopped one. The installer has to hear it when it asks,
+// and not after it has replaced the program.
+func TestPairDaemonREST_AStoppedComputerWithANewKey(t *testing.T) {
+	h, mark := newTestHandler(t), strings.Repeat("c4", 32)
+	csr, _ := newDaemonCSRPEM(t)
+	token, _ := issueFor(t, h, "owner-1")
+	_, id, _ := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": csr, "computer_mark": mark})
+	csr, _ = newDaemonCSRPEM(t)
+	token, _ = issueFor(t, h, "owner-1")
+	body := map[string]any{"pairing_token": token, "csr_pem": csr, "computer_mark": mark, "check": true}
+	if status, _, reason := postPair(t, h, body); status != http.StatusOK {
+		t.Errorf("one that is in order: %d %q", status, reason)
+	}
+	if err := h.Store.DeactivateProvider(context.Background(), id, "test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []bool{true, false} {
+		body["check"] = check
+		if status, _, reason := postPair(t, h, body); status != http.StatusPreconditionFailed || !strings.Contains(reason, "suspended or deactivated by iogrid") {
+			t.Errorf("check=%v: %d %q", check, status, reason)
+		}
+	}
+}
+
 // The mark of the hardware comes with a pairing, and nothing that this service says or writes has it (#1075).
 func TestPairDaemonREST_SameComputer(t *testing.T) {
 	var log bytes.Buffer

@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Macs } from "@/components/macs/list";
@@ -138,9 +139,9 @@ describe("one machine", () => {
   };
 
   it.each([
-    [true, "Let it work", "Let it work", "Mac 1 may work now."],
-    [false, "Not yet, and why", "Tell the owner", "Mac 1 may not work yet. Its owner reads why."],
-  ])("sends the answer %s with its reason, and reads the list again", async (trusted, ask, answer, says) => {
+    [{ trusted: true, looked_at: "2026-12-26T08:00:00Z" }, "Let it work", "Let it work", "Mac 1 may work now."],
+    [{ trusted: false }, "Not yet, and why", "Tell the owner", "Mac 1 may not work yet. Its owner reads why."],
+  ])("sends the answer %j with its reason, and reads the list again", async (word, ask, answer, says) => {
     macs = [mac(1, asked("2026-12-26T08:00:00Z"))];
     await open();
     fireEvent.click(button(ask));
@@ -154,8 +155,21 @@ describe("one machine", () => {
     fireEvent.click(sheet.getByRole("button", { name: answer }));
     expect(await screen.findByText(says)).toBeInTheDocument();
     expect(sent).toEqual([
-      { url: `/api/v1/admin/providers/${id(1)}/build-trust`, method: "PUT", body: { trusted, reason: "seen by video" } },
+      { url: `/api/v1/admin/providers/${id(1)}/build-trust`, method: "PUT", body: { ...word, reason: "seen by video" } },
     ]);
+  });
+
+  it("says yes to what the page showed, also when the Mac was set up again and asks anew", async () => {
+    macs = [mac(1, asked("2026-12-26T08:00:00.123456Z"))];
+    await open();
+    fireEvent.click(button("Let it work"));
+    write("seen by video");
+    macs = [mac(1, asked("2026-12-26T09:00:00Z"))];
+    put = Response.json({ code: "set_up_again", message: "the machine was set up again" }, { status: 409 });
+    const says = vi.spyOn(toast, "error");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Let it work" }));
+    await waitFor(() => expect(says).toHaveBeenCalledWith("Nothing has changed: the machine was set up again"));
+    expect(sent.map((s) => s.body)).toEqual([{ trusted: true, reason: "seen by video", looked_at: "2026-12-26T08:00:00.123456Z" }]);
   });
 
   it("takes a yes back, with a reason too", async () => {

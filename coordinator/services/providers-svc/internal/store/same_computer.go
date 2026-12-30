@@ -187,6 +187,33 @@ func sameComputer(p *Provider, owned []*Provider, now time.Time, last lastPairin
 	return it, nil
 }
 
+func (m *memStore) StoppedComputer(_ context.Context, ownerUserID string, publicKey []byte, mark HardwareMark) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	stopped := false
+	for _, q := range m.providers {
+		if q.OwnerUserID == ownerUserID && bytes.Equal(q.PublicKey, publicKey) {
+			return false, nil
+		}
+		stopped = stopped || mark != "" && q.OwnerUserID == ownerUserID && bytes.Equal(q.mark, mark.of(ownerUserID)) && q.Stopped()
+	}
+	return stopped, nil
+}
+
+func (p *pgStore) StoppedComputer(ctx context.Context, ownerUserID string, publicKey []byte, mark HardwareMark) (stopped bool, err error) {
+	owner, err := parseUUID("ownerUserID", ownerUserID)
+	if err != nil || mark == "" {
+		return false, err
+	}
+	err = p.pool.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(computer_mark = $3 AND status IN ('suspended', 'deactivated')) AND NOT bool_or(public_key = $2), FALSE)
+		  FROM providers WHERE owner_user_id = $1`, owner, publicKey, mark.of(owner.String())).Scan(&stopped)
+	if err != nil {
+		return false, fmt.Errorf("look for a stopped machine with this mark: %w", err)
+	}
+	return stopped, nil
+}
+
 // had reports whether an earlier program of this entry had the key.
 func (p *Provider) had(key []byte) bool {
 	return slices.ContainsFunc(p.before, func(b programBefore) bool { return bytes.Equal(b.Key, key) })

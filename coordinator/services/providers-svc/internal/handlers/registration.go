@@ -236,10 +236,16 @@ var errMachineBlocked = connect.NewError(connect.CodeFailedPrecondition,
 // change. providerID is what the machine calls itself; it counts only with the
 // machine's own key. The answer names no account: a code does not entitle
 // anybody to learn who has the machine.
-func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, publicKey []byte, providerID string, change bool) error {
+func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, publicKey []byte, providerID string, mark store.HardwareMark, change bool) error {
 	owner, err := h.Store.PairingOwner(ctx, token, publicKey)
 	if err != nil {
 		return mapPairingErr(err)
+	}
+	switch stopped, err := h.Store.StoppedComputer(ctx, owner, publicKey, mark); {
+	case err != nil:
+		return mapStoreErr(err)
+	case stopped:
+		return errMachineBlocked
 	}
 	if providerID == "" {
 		return nil

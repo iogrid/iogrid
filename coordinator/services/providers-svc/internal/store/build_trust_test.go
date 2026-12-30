@@ -30,7 +30,7 @@ func TestBuildTrust(t *testing.T) {
 	}
 	mark := func(to bool) {
 		t.Helper()
-		got, err := s.SetBuildTrust(ctx, p.ID, to, admin, "agreed with the owner")
+		got, err := s.SetBuildTrust(ctx, p.ID, to, admin, "agreed with the owner", time.Time{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestBuildTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	trusted(false, "suspended")
-	if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "x"); !errors.Is(err, ErrNotTrustable) {
+	if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "x", time.Time{}); !errors.Is(err, ErrNotTrustable) {
 		t.Fatalf("marking a suspended one: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func TestBuildTrust(t *testing.T) {
 	trusted(false, "after the mark was taken")
 
 	for _, id := range []string{uuid.NewString(), "no-uuid"} {
-		if _, err := s.SetBuildTrust(ctx, id, true, admin, "x"); !errors.Is(err, ErrNotFound) {
+		if _, err := s.SetBuildTrust(ctx, id, true, admin, "x", time.Time{}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("unknown provider: %v", err)
 		}
 	}

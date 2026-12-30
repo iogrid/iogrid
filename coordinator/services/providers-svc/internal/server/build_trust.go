@@ -57,21 +57,24 @@ func getBuildTrust(st store.Store) http.HandlerFunc {
 
 // putBuildTrust changes that. gateway-bff calls it for an administrator:
 //
-//	{"trusted": true, "by": "<user id>", "reason": "..."}
+//	{"trusted": true, "by": "<user id>", "reason": "...", "looked_at": "<set_up_at, or the time of the question>"}
+//
+// looked_at says which program somebody has looked at. A yes for a machine that was set up again needs it.
 func putBuildTrust(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Trusted *bool  `json:"trusted"`
-			By      string `json:"by"`
-			Reason  string `json:"reason"`
+			Trusted  *bool     `json:"trusted"`
+			By       string    `json:"by"`
+			Reason   string    `json:"reason"`
+			LookedAt time.Time `json:"looked_at"`
 		}
 		err := json.NewDecoder(r.Body).Decode(&in)
 		in.Reason = strings.TrimSpace(in.Reason)
 		if _, idErr := uuid.Parse(in.By); err != nil || idErr != nil || in.Trusted == nil || in.Reason == "" || len(in.Reason) > 1000 {
-			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"trusted" (true or false), "by" and a "reason" of up to 1000 bytes are needed`)
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"trusted" (true or false), "by" and a "reason" of up to 1000 bytes are needed, and "looked_at" is a time`)
 			return
 		}
-		p, err := st.SetBuildTrust(r.Context(), chi.URLParam(r, "id"), *in.Trusted, in.By, in.Reason)
+		p, err := st.SetBuildTrust(r.Context(), chi.URLParam(r, "id"), *in.Trusted, in.By, in.Reason, in.LookedAt)
 		answerBuildTrust(w, r, st, p, "", false, err)
 	}
 }
@@ -90,6 +93,8 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p 
 		svcauth.Error(w, http.StatusNotFound, "not_found", "no such provider")
 	case errors.Is(err, store.ErrNotTrustable):
 		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the provider is suspended, deactivated, removed by its owner or not paired")
+	case errors.Is(err, store.ErrLookAgain):
+		svcauth.Error(w, http.StatusConflict, "set_up_again", "the machine was set up again since somebody looked at it, and another program is there now: look at it once more")
 	case errors.Is(err, store.ErrPairedAway):
 		svcauth.Error(w, http.StatusConflict, "failed_precondition", "the machine was added to another account since; the mark belongs to its entry there")
 	case err != nil:

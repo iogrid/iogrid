@@ -123,7 +123,7 @@ func testPairing(t *testing.T, s Store) {
 		admin, key := uuid.NewString(), uuid.NewString()
 		mac, other := pair(t, uuid.NewString(), key, "mac"), pair(t, uuid.NewString(), uuid.NewString(), "another mac")
 		for _, p := range []*Provider{mac, other} {
-			if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "agreed with the owner"); err != nil {
+			if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "agreed with the owner", time.Time{}); err != nil {
 				t.Fatal(err)
 			}
 		}

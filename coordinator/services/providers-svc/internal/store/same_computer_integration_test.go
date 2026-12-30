@@ -99,7 +99,7 @@ func TestSameComputer_OldProgramAtTheSameMoment(t *testing.T) {
 				}
 			})
 			wg.Go(func() {
-				if _, err := a.s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "yes"); err != nil {
+				if _, err := a.s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "yes", time.Time{}); err != nil {
 					a.Error(err)
 				}
 			})

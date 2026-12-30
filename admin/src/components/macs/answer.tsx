@@ -73,6 +73,8 @@ function Answer({ mac, kind, onClose, onDone }: { mac: Mac; kind: Kind; onClose:
       await browserApi().put(`/api/v1/admin/providers/${encodeURIComponent(idOf(mac))}/build-trust`, {
         trusted: kind === "yes",
         reason: reason.trim(),
+        // What this page showed. The machine may have been set up again since, and then nobody has looked at it.
+        ...(kind === "yes" && mac.buildCheck?.askedAt ? { looked_at: mac.buildCheck.askedAt } : {}),
       });
       onDone(kind === "yes" ? `${name} may work now.` : kind === "no" ? `${name} may not work yet. Its owner reads why.` : `${name} may not work any more.`);
     } catch (e) {
