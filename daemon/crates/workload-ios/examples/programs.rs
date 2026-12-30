@@ -262,7 +262,8 @@ print("still here")
             let runner = Arc::new(runner_for(RunnerChoice::Off, &settings)?);
             let sum = iogrid_workload_ios::sum_of(disk.as_ref());
             let disk = Disk(disk.into(), sum.map_err(|e| format!("{disk}: {e}"))?);
-            let machines = Arc::new(Programs::beside(&runner, Box::new(disk)));
+            // Whether a macOS can do it is what this trial finds out.
+            let machines = Arc::new(Programs::beside(&runner, Box::new(disk)).on_macos(u32::MAX));
             let home = home();
             let known = async {
                 while !home.refresh().await {

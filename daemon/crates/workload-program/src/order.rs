@@ -159,7 +159,7 @@ pub struct Offer {
     /// Our own models that it could begin with now, see [`OWN_AI`]. The numbers above say nothing about them.
     #[serde(default)]
     pub ai: Vec<String>,
-    /// Only a program that ends by itself. Other work of this computer waits for its end.
+    /// Only a program that ends by itself within an hour. Other work of this computer waits for its end.
     #[serde(default)]
     pub only_ends: bool,
 }

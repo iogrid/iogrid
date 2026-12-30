@@ -103,8 +103,12 @@ function models(now) {
 /** It comes with the models only, so it is there when those are on. */
 function others(now) {
   by("others").hidden = !now.models.on;
-  by("others-on").checked = now.others.on;
-  say(by("others-how"), now.others.on ? now.others.how : "");
+  const { on, cannot, free_gb, how } = now.others;
+  const its = by("others-on");
+  its.checked = on;
+  its.disabled = !on && cannot !== null;
+  say(by("others-free"), `${free_gb} GB of the disk stay free.`);
+  say(by("others-how"), on ? how : (cannot ?? ""));
 }
 
 function help(now) {

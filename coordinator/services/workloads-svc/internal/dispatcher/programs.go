@@ -86,12 +86,16 @@ var waitingForProgram = map[fit]string{
 	noCard:         "no connected computer has a graphics card with so much memory free",
 	noMemory:       "no connected computer has so many processors and so much memory free",
 	noRoom:         "the computers that could run it have no space for its image",
-	onlyEnds:       "the computers that could run it take only programs that end by themselves; it waits for one that takes others too",
+	onlyEnds:       "the computers that could run it also do builds and phones, and take only programs that end within an hour; it waits for one that takes others too",
 	sameHome:       "it waits for a computer of another owner in another home than its other copies",
 	handedBack:     "the computers that could run it have handed it back a moment ago; it waits for another one",
 	fits:           "it waits for a free computer",
 	preparing:      "its computer takes nothing new at the moment",
 }
+
+// endsSoon is the longest program for a computer where something else of its owner waits for the end of all programs
+// (docs/contracts/programs-v1.md, 4). The computer keeps to the same.
+const endsSoon = time.Hour
 
 // programFit is what fits is for a build. It says nothing about the other copies.
 func programFit(m store.Mac, w *store.Workload) fit {
@@ -127,7 +131,7 @@ func programFit(m store.Mac, w *store.Workload) fit {
 		return noMemory
 	case 3*int(p.ImageMiB)+programDiskMiB > has.DiskMiB:
 		return noRoom
-	case p.EndsAfterSecs == 0 && has.OnlyEnds:
+	case has.OnlyEnds && (p.EndsAfterSecs == 0 || p.Ends() > endsSoon):
 		return onlyEnds
 	}
 	return fits

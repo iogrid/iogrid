@@ -421,15 +421,19 @@ async fn what_never_ends_makes_way() {
     it.until(|o| o.polls.last().unwrap()["runs"] == "b,c").await;
     assert_eq!(asks(&it.office.lock()).as_deref(), Some("false"));
 
-    // A service that does not know this yet sends one, and gets it back at once.
+    // A service that does not know this yet sends one, and gets it back at once. So does one that would hold up a
+    // build for hours.
     let more = [
         order("d", "web", json!({})),
+        order("f", "web", json!({"ends_after_secs": 3601})),
         order("e", "web", json!({"ends_after_secs": 3600})),
     ];
     it.office.lock().orders.extend(more);
     let mut back = end;
     back["retry"] = true.into();
-    assert_eq!(it.reports("d").await, [back]);
+    for one in ["d", "f"] {
+        assert_eq!(it.reports(one).await, [back.clone()], "{one}");
+    }
     it.until(|o| ready(o) == 4).await;
     it.until(|o| o.polls.last().unwrap()["runs"] == "b,c,e")
         .await;

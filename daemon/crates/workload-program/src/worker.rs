@@ -426,6 +426,10 @@ fn nothing() -> Offer {
     }
 }
 
+/// The longest program where something else waits for the end of all of them, a build above all. The service keeps
+/// to the same (docs/contracts/programs-v1.md, 4).
+const ENDS_SOON: Duration = Duration::from_secs(3600);
+
 fn fits(order: &Order, offer: &Offer) -> bool {
     if let Some(model) = order.own_ai() {
         return offer.ai.iter().any(|m| m == model);
@@ -435,7 +439,7 @@ fn fits(order: &Order, offer: &Offer) -> bool {
         && (1..=offer.memory_mib).contains(&order.memory_mib)
         && order.card_memory_mib <= offer.card_memory_mib
         && (offer.internet || !order.internet)
-        && (!offer.only_ends || order.ends_after().is_some())
+        && (!offer.only_ends || order.ends_after().is_some_and(|end| end <= ENDS_SOON))
 }
 
 /// The last report. `back`: the fault is here, and nothing of it was ready yet.

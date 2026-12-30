@@ -67,7 +67,7 @@ A run is a workload of the type `WORKLOAD_TYPE_PROGRAM` (6) with the payload `Pr
 A computer gets a run only if all of this is so:
 
 1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.** For a customer's image it also says `program_guard=1` or more: no way from an image into the home of its owner, no words of the customer in its log, no swap and no crash dump ([ADR 0022](../adr/0022-what-keeps-content-from-the-owner.md)). One that does not say so gets our own models only.
-2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB). Images that nobody uses any more count as free space: they go when it is needed. A program without an end goes to none that says `program_stays=false`.
+2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB). Images that nobody uses any more count as free space: they go when it is needed. To one that says `program_stays=false` goes only a program that ends within an hour.
 3. `internet`: its owner has said yes. `checked`: ioGrid has marked it. `country`: providers-svc says so, by its address, not the computer itself.
 4. No other copy of the program is at the same owner or in the same home. A home is known by its address: that of IPv4, or the /48 of IPv6. An owner or an address that is not known counts as the same, and so does an address of IPv4 beside one of IPv6, for a home may have both. When providers-svc does not answer, the last known owner, country and mark stay for this comparison; nobody counts as checked by them.
 5. For a program that stays: it was there in most hours of the last 14 days. Is there none, the best one gets it.
@@ -86,7 +86,7 @@ protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=1
 
 A card is given to one run at a time: while one has it, `program_card_memory_mib=0`.
 
-`&program_stays=false`: it can run a program that ends by itself, and none without an end (`ends_after_secs` 0). Something else of its owner waits for the end of all programs, builds and phones on a Mac above all. Without this word it takes both. A computer gives an order that does not fit back (`owner`, `retry`). Our own models have no end and come all the same: they leave their place to a build.
+`&program_stays=false`: it can run a program that ends by itself within an hour (`ends_after_secs` 1 to 3600), and no other. Something else of its owner waits for the end of all programs, builds and phones on a Mac above all. Without this word it takes both. A computer gives an order that does not fit back (`owner`, `retry`). Our own models have no end and come all the same: they leave their place to a build.
 
 `runs` are the attempts that have not ended there. Only those have a sign of life by the poll: one that has ended, and whose report the service could not take yet, has none any more. Without `runs`, from a program of before, all have one.
 

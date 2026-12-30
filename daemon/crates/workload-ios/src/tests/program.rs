@@ -5,7 +5,7 @@ use iogrid_workload_program::mac::{Machine, Machines, Size as Room};
 use iogrid_workload_program::RunId;
 
 use super::*;
-use crate::program::{name, sum_of, ProgramDisk};
+use crate::program::{name, sum_of, why_no_programs, ProgramDisk};
 
 const MIB: u64 = 1 << 20;
 
@@ -39,7 +39,7 @@ fn programs(mac: &Mac, builds: usize) -> (Arc<Runner>, Programs) {
     };
     settings.max_builds = builds;
     let runner = Arc::new(Runner::new(RunnerKind::Tart, &settings));
-    let programs = Programs::beside(&runner, Kernel::of(mac));
+    let programs = Programs::beside(&runner, Kernel::of(mac)).on_macos(26);
     (runner, programs)
 }
 
@@ -253,6 +253,21 @@ async fn a_program_and_a_build_have_one_room() {
     program.end().await;
 }
 
+/// Where the trial on a real Mac was not green yet, none comes. A Mac that does not tell its macOS is such a one.
+#[tokio::test]
+async fn a_program_needs_a_macos_that_was_tried() {
+    let mac = Mac::without_image();
+    mac.write("machine.img", "a kernel");
+    for (macos, is) in [(0, false), (15, false), (26, true), (27, true)] {
+        let on = programs(&mac, 1).1.on_macos(macos);
+        let free = on.free().await;
+        assert_eq!(free.is_ok(), is, "{macos}");
+        assert_eq!(free.err(), why_no_programs(macos));
+    }
+    let why = "Programs of other people need macOS 26 or newer, and this Mac has 15.";
+    assert_eq!(why_no_programs(15).unwrap(), why);
+}
+
 /// Two places: the second one has what the first leaves.
 #[tokio::test]
 async fn two_at_a_time_share_the_memory() {
@@ -262,7 +277,7 @@ async fn two_at_a_time_share_the_memory() {
     settings.host.memory_gb = 24;
     settings.max_builds = 2;
     let runner = Arc::new(Runner::new(RunnerKind::Tart, &settings));
-    let programs = Programs::beside(&runner, Kernel::of(&mac));
+    let programs = Programs::beside(&runner, Kernel::of(&mac)).on_macos(26);
     // Two of the ten processors stay free, whatever runs beside it.
     let free = programs.free().await.unwrap();
     assert_eq!((free.cpus, free.memory_mib), (4, 20 * 1024));

@@ -28,7 +28,7 @@ type Offer struct {
 	// Guard is how far the program there protects its owner and the customer from each other, 0 if it does not say
 	// (docs/contracts/programs-v1.md, 3).
 	Guard int
-	// OnlyEnds: it takes programs that end by themselves, and none that stays. Our own models come all the same.
+	// OnlyEnds: it takes programs that end by themselves within an hour, and none that stays. Our own models come all the same.
 	OnlyEnds bool
 	// AI are the models that it could begin with now, by our own programs outside of any place for customers'
 	// code (docs/adr/0019). What such an order needs beside the name the computer knows itself.

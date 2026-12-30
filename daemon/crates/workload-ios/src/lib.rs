@@ -84,7 +84,7 @@ use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
-pub use program::forget_programs;
+pub use program::{forget_programs, why_no_programs};
 #[cfg(unix)]
 pub use program::{sum_of, ProgramDisk, Programs};
 pub use statement::{key_in_use, public_key, KEY_FILE};

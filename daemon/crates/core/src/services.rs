@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use iogrid_sign_in_help::{this_mac, Help, Seen};
 use iogrid_ui_bridge::services::{Click, What};
 use iogrid_ui_bridge::{constant_time_eq, BridgeState, DaemonStateView};
-use iogrid_workload_ios::Looks;
+use iogrid_workload_ios::{why_no_programs, Looks};
 use parking_lot::Mutex;
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
@@ -146,6 +146,10 @@ struct Models {
 #[derive(Serialize)]
 struct Others {
     on: bool,
+    /// Why this Mac cannot.
+    cannot: Option<String>,
+    /// What they leave of the disk to its owner, in GB.
+    free_gb: u64,
     how: String,
 }
 
@@ -262,7 +266,12 @@ impl Services {
                 }
                 self.connector.switch_programs(on).await?;
             }
-            What::Others { on } => self.connector.switch_programs_of_others(on).await?,
+            What::Others { on } => {
+                if let Some(why) = why_no_programs(looks.macos).filter(|_| on) {
+                    return Err(why);
+                }
+                self.connector.switch_programs_of_others(on).await?;
+            }
             What::Help { on } => {
                 if let Some(why) = why_no_help(looks, installed).filter(|_| on) {
                     return Err(why);
@@ -327,6 +336,8 @@ impl iogrid_ui_bridge::services::Services for Services {
             },
             others: Others {
                 on: config.programs_of_others,
+                cannot: why_no_programs(looks.macos),
+                free_gb: config.ios_min_free_gb,
                 how: others.concat(),
             },
             help: HelpNow {
@@ -523,6 +534,9 @@ mod tests {
             now["others"]["how"],
             "programs of other people: none: it is busy"
         );
+        // The owner reads how much stays free on his own Mac.
+        assert_eq!(now["others"]["free_gb"], config().ios_min_free_gb);
+        assert!(now["others"]["cannot"].is_null());
         assert_eq!(now["models"]["how"], "ready\nAI models: x");
         assert!(!config().give_space_back);
         until(|| service.services.renewal.is_due()).await;
@@ -533,6 +547,34 @@ mod tests {
         assert_eq!(is(&models(false).await.unwrap()), (false, false));
         assert_eq!(is(&models(true).await.unwrap()), (true, false));
         assert_eq!(stored(), (true, false));
+    }
+
+    /// The page says why, and a click that comes all the same changes nothing. What is on can go off.
+    #[tokio::test]
+    async fn an_older_macos_takes_no_programs_of_others() {
+        let service = Service::new(true);
+        pair(&service);
+        let person = Person::opens(&service).await;
+        person
+            .clicks(&service, What::Models { on: true })
+            .await
+            .unwrap();
+        service.services.page.lock().as_mut().unwrap().looks.macos = 15;
+        let others = |on| person.clicks(&service, What::Others { on });
+        let now = others(true).await.unwrap();
+        let why = "Programs of other people need macOS 26 or newer, and this Mac has 15.";
+        assert_eq!(
+            (&now["others"]["cannot"], &now["wrong"]),
+            (&why.into(), &why.into())
+        );
+        assert_eq!(now["others"]["on"], false);
+        let stored = || DaemonConfig::read(service.dir.path()).unwrap();
+        assert!(!stored().programs_of_others);
+        let mut config = stored();
+        config.programs_of_others = true;
+        config.save().unwrap();
+        let now = others(false).await.unwrap();
+        assert!(now["wrong"].is_null() && !stored().programs_of_others);
     }
 
     #[tokio::test]

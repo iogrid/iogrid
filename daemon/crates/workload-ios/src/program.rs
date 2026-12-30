@@ -39,6 +39,19 @@ pub(crate) fn options(folder: &std::path::Path) -> Result<[String; 3], String> {
     ])
 }
 
+/// Customers' programs come from this macOS on. There the trial on a real Mac was green
+/// (`workload-program/tests/real-mac.sh`); on an older one Softnet is another version, and Apple's process too.
+const FROM_MACOS: u32 = 26;
+
+/// Why a Mac with this macOS takes no program of a customer, for its owner.
+pub fn why_no_programs(macos: u32) -> Option<String> {
+    (macos < FROM_MACOS).then(|| {
+        format!(
+            "Programs of other people need macOS {FROM_MACOS} or newer, and this Mac has {macos}."
+        )
+    })
+}
+
 #[cfg(unix)]
 pub use unix::{forget_programs, sum_of, ProgramDisk, Programs};
 
@@ -62,7 +75,7 @@ mod unix {
     use iogrid_workload_program::RunId;
     use sha2::{Digest, Sha256};
 
-    use super::{name, of_vm, DATA, IMAGE};
+    use super::{name, of_vm, why_no_programs, DATA, IMAGE};
     use crate::images::Images;
     use crate::mac::{self, Blocked};
     use crate::tart::{Tart, COMMAND_LIMIT};
@@ -122,6 +135,7 @@ mod unix {
     pub struct Programs {
         runner: Arc<Runner>,
         disk: Box<dyn ProgramDisk>,
+        macos: u32,
     }
 
     /// A machine that is switched on.
@@ -148,7 +162,15 @@ mod unix {
             Self {
                 runner: Arc::clone(runner),
                 disk,
+                macos: crate::host_macos_major(),
             }
+        }
+
+        /// As if this Mac had that macOS: for tests, and for the trial that shows whether an older one can do it.
+        #[must_use]
+        pub fn on_macos(mut self, macos: u32) -> Self {
+            self.macos = macos;
+            self
         }
 
         /// Where their images lie. It has no name of its own beside the other folders: the installer knows them
@@ -171,6 +193,9 @@ mod unix {
     impl Machines for Programs {
         async fn free(&self) -> Result<Size, String> {
             let runner = &self.runner;
+            if let Some(why) = why_no_programs(self.macos) {
+                return Err(why);
+            }
             if let Some(why) = runner.why_none() {
                 return Err(why.why().into());
             }
