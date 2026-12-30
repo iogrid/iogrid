@@ -266,6 +266,7 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &flushed{ResponseWriter: w}
 	var in io.WriteCloser
+	var short *shorter
 	var loud *louder
 	end := func() error { return nil }
 	err := t.say(ctx, q.Voice, q.Input, func(rate int, sound []byte) (err error) {
@@ -280,14 +281,14 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			end = cmd.Wait
-			loud = newLouder(rate, s.louder[q.Voice])
+			short, loud = newShorter(rate), newLouder(rate, s.louder[q.Voice])
 		}
-		_, err = in.Write(loud.hear(sound))
+		_, err = in.Write(loud.hear(short.hear(sound)))
 		return err
 	})
 	if in != nil {
 		if err == nil {
-			_, err = in.Write(loud.rest())
+			_, err = in.Write(append(loud.hear(short.rest()), loud.rest()...))
 		}
 		_ = in.Close()
 	}

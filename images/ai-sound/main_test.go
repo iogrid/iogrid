@@ -107,8 +107,9 @@ func serve(port string) {
 	log.Fatal(http.Serve(l, nil)) //nolint:gosec // it is a test
 }
 
-// pretendSpeaker speaks as audio.cpp does: a loud second at once, and another one after the call /more. Any
-// field that it does not know is an error.
+// pretendSpeaker speaks as audio.cpp does: a loud second at once, and another one after the call /more. For "Pause" there
+// is a second and a half of silence between them, for "Fade" there is only the silence. Any field that it does not know
+// is an error.
 func pretendSpeaker(port string) {
 	more := make(chan bool)
 	http.HandleFunc("/health", func(http.ResponseWriter, *http.Request) {})
@@ -139,6 +140,11 @@ func pretendSpeaker(port string) {
 		case strings.HasPrefix(q.Input, "Wait"):
 			<-more
 			event(second)
+		case strings.HasPrefix(q.Input, "Pause"), strings.HasPrefix(q.Input, "Fade"):
+			event(`{"type":"speech.audio.delta","audio":"` + base64.StdEncoding.EncodeToString(make([]byte, 3*24000)) + `"}`)
+			if q.Input[0] == 'P' {
+				event(second)
+			}
 		case strings.HasPrefix(q.Input, "Fail"):
 			event(`{"type":"error","error":{"message":"Fail"}}`)
 			return
@@ -519,6 +525,13 @@ func TestSpeakWhileItIsMade(t *testing.T) {
 	if whole := append(first, rest...); err != nil || !bytes.HasSuffix(whole, append(said, end...)) || len(whole) > len(said)+len(end)+4096 {
 		t.Errorf("%d bytes, %v", len(whole), err)
 	}
+	loud := bytes.Repeat([]byte{0x40, 0x1f}, 24000)
+	if _, sound, err := speak(t, url, `{"input":"Pause for a second and a half.","voice":"a","response_format":"wav"}`); err != nil || !bytes.HasSuffix(sound, slices.Concat(loud, make([]byte, 24000), loud, end)) {
+		t.Errorf("a long pause: %d bytes, %v", len(sound), err)
+	}
+	if _, sound, err := speak(t, url, `{"input":"Fade away.","voice":"a","response_format":"wav"}`); err != nil || !bytes.HasSuffix(sound, append(loud, make([]byte, 2*24000*275/1000)...)) {
+		t.Errorf("a long silence at the end: %d bytes, %v", len(sound), err)
+	}
 	for _, text := range []string{"Fail please.", "Break off."} {
 		if status, _, err := speak(t, url, `{"input":"`+text+`","voice":"a","response_format":"wav"}`); status == http.StatusOK && err == nil {
 			t.Errorf("%s: half a sound is taken for a whole one", text)
@@ -622,6 +635,74 @@ func TestSpeakLouderWhileItIsMade(t *testing.T) {
 	for by, right := range map[string]bool{"b=13": true, "b=6.5": true, "b": false, "b=": false, "b=x": false, "b=0": false, "b=-3": false, "b=21": false, "b=NaN": false, "b=Inf": false} {
 		if err := o.raise(by); (err == nil) != right {
 			t.Errorf("-louder %s: %v", by, err)
+		}
+	}
+}
+
+// A long silence becomes a natural one, and every word stays, also a quiet one between two silences.
+func TestShorter(t *testing.T) {
+	const rate = 44100
+	hum := func(seconds, high float64) (b []byte) {
+		for i := range int(math.Round(rate * seconds)) {
+			b = binary.LittleEndian.AppendUint16(b, uint16(int16(high*math.Sin((float64(i)+0.5)*2*math.Pi*233/rate))))
+		}
+		return b
+	}
+	// The silence of a loud voice is as loud as a quiet word of a soft one: only the voice itself tells them apart.
+	for _, high := range []float64{16000, 400} {
+		word, quietWord, silence := hum(0.5, high), hum(0.2, high/30), func(seconds float64) []byte { return hum(seconds, high/1000) }
+		said := slices.Concat(word, silence(1.2), quietWord, silence(1), word, silence(0.6), word, silence(1))
+		// words are the samples of a sound that are no silence, silences the lengths of what is between them, in seconds.
+		split := func(sound []byte) (words []int16, silences []float64) {
+			last, before := 0, 0
+			for i := range len(sound)/2 + 1 {
+				v := 32767
+				if i < len(sound)/2 {
+					v = int(int16(binary.LittleEndian.Uint16(sound[2*i:])))
+				}
+				if float64(max(v, -v)) > high/900 {
+					if i-last > rate/50 {
+						silences = append(silences, math.Round(float64(i-last)/rate*100)/100)
+					}
+					words, last = append(words, int16(v)), i
+				} else if step := v - before; float64(max(step, -step)) > high/900 && i-last > rate/500 {
+					t.Errorf("voice %g: sample %d is a click of %d", high, i, step)
+				}
+				before = v
+			}
+			return words, silences
+		}
+		whole := newShorter(rate)
+		// As long as somebody speaks, and in a quarter of a second after it, nothing is held back.
+		first := whole.hear(said[:3*rate/2])
+		if len(first) != 3*rate/2 {
+			t.Errorf("voice %g: %d bytes of the beginning wait", high, 3*rate/2-len(first))
+		}
+		heard := slices.Concat(first, whole.hear(said[3*rate/2:]), whole.rest())
+		wanted, _ := split(said)
+		words, silences := split(heard)
+		if !slices.Equal(words, wanted) {
+			t.Errorf("voice %g: %d samples of the words are left of %d, or they are others", high, len(words), len(wanted))
+		}
+		if want := []float64{0.5, 0.5, 0.6, 0.28}; !slices.Equal(silences, want) {
+			t.Errorf("voice %g: silences of %v seconds, want %v", high, silences, want)
+		}
+		// The pieces come as they come, also with half a sample at the end.
+		pieces, together := newShorter(rate), []byte(nil)
+		for from, n := 0, 1; from < len(said); from, n = from+n, n*2+1 {
+			n = min(n, len(said)-from)
+			together = append(together, pieces.hear(said[from:from+n])...)
+		}
+		if together = append(together, pieces.rest()...); !bytes.Equal(together, heard) {
+			t.Errorf("voice %g: in pieces it is another sound", high)
+		}
+		// A voice may end in the middle of a piece, and right after a word.
+		for _, all := range [][]byte{said[:2*rate/2+2*100], said[:3*rate/2+2*rate/5+2*7]} {
+			end := newShorter(rate)
+			got := append(end.hear(all), end.rest()...)
+			if want := min(len(all), 2*(rate/2+rate*3/10)); len(got) > want || len(got) < want-2*rate/30 {
+				t.Errorf("voice %g: %d bytes of %d when it ends there", high, len(got), len(all))
+			}
 		}
 	}
 }
