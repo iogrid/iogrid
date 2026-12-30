@@ -635,16 +635,20 @@ print("still here")
             sleep(Duration::from_millis(5)).await;
             offered = here.memory_on_offer().await >= all;
         }
+        let mut took = vec![goes_on.elapsed()];
         let still = !fetch.is_finished();
         fetch.abort();
         let said = fetch.await;
+        took.push(goes_on.elapsed());
         let failed = matches!(said, Ok(Err(_)));
         let cleaned = here.place.clean(&run).await;
+        took.push(goes_on.elapsed());
         let after = here.memory_on_offer().await >= all;
+        took.push(goes_on.elapsed());
         println!(
             "{}",
             json!([all > 0 && (offered || failed) && cleaned.is_ok() && after,
-                format!("still on its way: {still}, on offer meanwhile: {offered}, {said:?}, {cleaned:?}, after it: {after}")])
+                format!("still on its way: {still}, on offer meanwhile: {offered}, {said:?}, {cleaned:?}, after it: {after}, at {took:?}")])
         );
         let left = below(&Programs::images_in(&here.state));
         let left: Vec<_> = left
@@ -671,8 +675,9 @@ print("still here")
                 "of an image that was broken off nothing is left",
             ] {
                 let line = timeout(Duration::from_secs(90), lines.next_line()).await;
-                let line = line.ok().and_then(Result::ok).flatten().unwrap_or_default();
-                let (good, seen) = serde_json::from_str(&line).unwrap_or((false, line));
+                let said = line.as_ref().ok().and_then(|l| l.as_ref().ok()?.as_deref());
+                let said = said.and_then(|line| serde_json::from_str(line).ok());
+                let (good, seen) = said.unwrap_or_else(|| (false, format!("{line:?}")));
                 found.push((what, good, seen));
             }
             Ok::<_, String>(found)
@@ -722,6 +727,7 @@ print("still here")
             STANDS.as_secs()
         );
         for (what, good, seen) in slow.await.map_err(|e| e.to_string())? {
+            println!("      {seen}");
             holds(6, what, good, seen);
         }
         let now = here.place.offer().await;
