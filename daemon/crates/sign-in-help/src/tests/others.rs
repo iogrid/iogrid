@@ -456,11 +456,183 @@ async fn who_is_taken_out_does_not_come_back_by_itself() {
         .join(PLACE, joins(&code, &[20; 32]).as_bytes())
         .unwrap();
     mac.is_answered(20).await.unwrap();
-    // The other one after 30 days.
-    mac.wait(30 * DAY - 1);
+    // The other one stays out, whatever the clock says, and whoever looks meanwhile.
+    for days in [31, 10_000] {
+        mac.wait(days * DAY);
+        assert_eq!(mac.list(), [(key(20), false)]);
+        assert_eq!(mac.comes(PHONE[0]), Err(No::Full));
+    }
+    mac.later.store(0, SeqCst);
     assert_eq!(mac.comes(PHONE[0]), Err(No::Full));
-    mac.wait(1);
+    let body = finds(PHONE[0], mac.now(), rand::random()).to_string();
+    let after = mac.after_a_new_start();
+    assert_eq!(after.let_in(PLACE, body.as_bytes()), Err(No::Full));
+    // On again is a new beginning.
+    mac.help.switch_others(false).unwrap();
+    assert!(!mac.file().to_string().contains(&key(PHONE[0])));
+    mac.help.switch_others(true).unwrap();
     mac.comes(PHONE[0]).unwrap();
+}
+
+/// The owner has said no to this one, whatever he says about other people later.
+#[tokio::test]
+async fn who_was_taken_out_before_the_second_yes_stays_out() {
+    let mac = Mac::on(&[public(&PHONE), public(&[10; 32])]);
+    mac.help.take_out(&key(PHONE[0])).unwrap();
+    assert_eq!(mac.list(), [(key(10), false)]);
+    // Also over a new start in between.
+    for help in [&mac.after_a_new_start(), &*mac.help] {
+        help.switch_others(true).unwrap();
+        let body = finds(PHONE[0], mac.now(), rand::random()).to_string();
+        assert_eq!(help.let_in(PLACE, body.as_bytes()), Err(No::Full));
+    }
+    mac.comes(20).unwrap();
+    // A code lets it in again, and then it is no longer one that was taken out.
+    mac.help.switch_others(false).unwrap();
+    mac.help.take_out(&key(10)).unwrap();
+    let code = mac.help.invite().unwrap();
+    mac.help
+        .join(PLACE, joins(&code, &[10; 32]).as_bytes())
+        .unwrap();
+    assert!(mac.file().get("out").is_none());
+    mac.help.switch_others(true).unwrap();
+    mac.comes(10).unwrap();
+    // With the first switch all of it is gone.
+    mac.help.take_out(&key(10)).unwrap();
+    mac.help.switch(false).unwrap();
+    assert!(!mac.dir.path().join(FILE).exists());
+}
+
+// ---- a Mac that cannot give the values ----
+
+/// Whether it says that it helps other people.
+fn offers(help: &Help) -> bool {
+    help.place().borrow().as_ref().unwrap().others
+}
+
+#[tokio::test]
+async fn who_cannot_say_it_lets_nobody_new_in() {
+    for no in [No::Macos, No::Failed] {
+        let mac = Mac::for_others(&[public(&PHONE)]);
+        let joined = mac.comes(20).unwrap();
+        let mut place = mac.help.place();
+        assert!(place.borrow_and_update().as_ref().unwrap().others);
+
+        // Whoever asks: one of its person, or of somebody else.
+        *mac.framework.says.lock() = Some(no);
+        assert_eq!(mac.asks(1).await, Err(no));
+        assert!(place.has_changed().unwrap() && !offers(&mac.help));
+        assert_eq!(
+            place.borrow_and_update().as_ref().unwrap().place,
+            self::place(PLACE)
+        );
+        assert_eq!(mac.comes(21), Err(No::Full));
+        // Who is in already keeps its place.
+        assert_eq!(mac.comes(20).as_ref(), Ok(&joined));
+        assert_eq!(mac.list().len(), 2);
+        // The switch is as the owner has left it.
+        assert!(mac.help.see().others && mac.file()["others"].is_object());
+        // Once more is no change, and each change opens a new line.
+        assert_eq!(mac.is_answered(20).await, Err(no));
+        assert!(!place.has_changed().unwrap());
+        // A click does not give it the values.
+        mac.help.switch_others(false).unwrap();
+        mac.help.switch_others(true).unwrap();
+        assert!(!offers(&mac.help));
+        assert_eq!(mac.comes(21), Err(No::Full));
+
+        *mac.framework.says.lock() = None;
+        mac.asks(2).await.unwrap();
+        assert!(offers(&mac.help));
+        mac.comes(21).unwrap();
+    }
+}
+
+/// Else one iPhone could shut out all the others.
+#[tokio::test(start_paused = true)]
+async fn what_an_iphone_does_wrong_says_nothing_about_the_mac() {
+    let mac = Mac::for_others(&[public(&PHONE)]);
+    let question = Question {
+        fresh: [0; 32],
+        ..Question::good()
+    };
+    // Nobody can close anything for this key, and the same question comes twice.
+    for _ in 0..2 {
+        let got = mac.help.ask(PLACE, question.body().as_bytes()).await;
+        assert_eq!(got, Err(No::Failed));
+        assert!(offers(&mac.help));
+    }
+    // It answers, but three at the same moment are too many for it.
+    *mac.framework.takes.lock() = Duration::from_secs(4);
+    let (one, two, three) = tokio::join!(mac.asks(11), mac.asks(12), mac.asks(13));
+    assert!(one.is_ok() && two.is_ok());
+    assert_eq!(three, Err(No::Failed));
+    assert!(offers(&mac.help));
+    // With the whole time for itself it does not.
+    *mac.framework.takes.lock() = Duration::from_secs(11);
+    assert_eq!(mac.asks(14).await, Err(No::Failed));
+    assert!(!offers(&mac.help));
+}
+
+/// Nobody new comes, so nobody would find out that it can again.
+#[tokio::test(start_paused = true)]
+async fn it_tries_by_itself_and_waits_longer_each_time() {
+    let mac = Mac::for_others(&[public(&PHONE)]);
+    let help = mac.help.clone();
+    let tries = tokio::spawn(async move { help.try_again().await });
+    let hours = |n: u64| tokio::time::sleep(Duration::from_secs(n * 60 * 60));
+    let asked = || mac.framework.asked.load(SeqCst);
+    // While all is well nobody asks this Mac.
+    hours(24).await;
+    assert_eq!(asked(), 0);
+
+    *mac.framework.says.lock() = Some(No::Failed);
+    mac.asks(1).await.unwrap_err();
+    hours(3).await;
+    let at = mac.framework.at.lock().clone();
+    let waits: Vec<_> = at.windows(2).map(|t| (t[1] - t[0]).as_secs()).collect();
+    assert_eq!(waits[..8], [30, 60, 120, 240, 480, 960, 1800, 1800]);
+    assert!(!offers(&mac.help));
+
+    // Not while the owner wants none of it.
+    let before = asked();
+    mac.paused.store(true, SeqCst);
+    hours(5).await;
+    mac.paused.store(false, SeqCst);
+    mac.help.switch_others(false).unwrap();
+    hours(5).await;
+    assert_eq!(asked(), before);
+    // Whoever switches it on again need not wait for half an hour.
+    mac.help.switch_others(true).unwrap();
+    *mac.framework.says.lock() = None;
+    tokio::time::sleep(Duration::from_secs(29)).await;
+    assert!(!offers(&mac.help) && asked() == before);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(offers(&mac.help) && asked() == before + 1);
+    assert!(mac.help.see().helped.is_none(), "it has helped nobody");
+    mac.comes(20).unwrap();
+    hours(24).await;
+    assert_eq!(asked(), before + 1);
+
+    // The next time it begins anew, also when an iPhone was the first to hear that it can again.
+    for number in [2, 3] {
+        *mac.framework.says.lock() = Some(No::Macos);
+        mac.asks(number).await.unwrap_err();
+        let n = asked();
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        assert_eq!(asked(), n + 1);
+        *mac.framework.says.lock() = None;
+        mac.asks(10 + number).await.unwrap();
+        assert!(offers(&mac.help));
+    }
+    // With the first switch it is over.
+    *mac.framework.says.lock() = Some(No::Macos);
+    mac.asks(4).await.unwrap_err();
+    let n = asked();
+    mac.help.switch(false).unwrap();
+    hours(5).await;
+    assert_eq!(asked(), n);
+    tries.abort();
 }
 
 #[cfg(unix)]

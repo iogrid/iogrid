@@ -333,10 +333,7 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
         ("place", json!(place.to_uppercase())),
         ("helped", json!(place)),
         ("phones", json!([{"key": seed, "day": 1}])),
-        (
-            "others",
-            json!({"phones": [], "out": [[&seed[1..], 1]], "day": 1, "new": 0}),
-        ),
+        ("out", json!([&seed[1..]])),
         ("others", json!({"phones": seed})),
     ] {
         let mut wrong = kept.clone();
