@@ -25,11 +25,7 @@ quiet() { local log="build/$1.log"; shift; "$@" >"$log" 2>&1 || { tail -n 40 "$l
 rm -rf build && mkdir -p build/to-sign
 bash scripts/test-swift.sh
 part "Swift tests"
-node -e "
-const fs = require(\"fs\"), all = JSON.parse(fs.readFileSync(\"app.json\", \"utf8\")), app = all.expo;
-app.extra.accounts = false;
-delete app.ios.associatedDomains;
-fs.writeFileSync(\"app.json\", JSON.stringify(all, null, 2) + \"\\n\");"
+node scripts/without-accounts.mjs
 version="$(plutil -extract expo.version raw app.json)"
 number="$(date -u +%Y%m%d.%H%M)"
 command -v go >/dev/null || quiet brew brew install go
