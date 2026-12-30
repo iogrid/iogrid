@@ -363,13 +363,16 @@ func TestRemoteKeys_SetUpAgain(t *testing.T) {
 			all.Go(func() {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				if i%5 == 0 { // hangs up, and the others learn it all the same
+				if i == 0 { // hangs up, and the others learn it all the same
 					time.AfterFunc(50*time.Millisecond, cancel)
 				}
 				if _, err := Verify(ctx, tok, keys); !errors.Is(err, want) && ctx.Err() == nil {
 					t.Errorf("%s: %v, want %v", when, err, want)
 				}
 			})
+			for i == 0 && calls.Load() == before { // it is the one that asks
+				time.Sleep(time.Millisecond)
+			}
 		}
 		all.Wait()
 		if got := calls.Load() - before; got != 1 {

@@ -387,6 +387,31 @@ func testSameComputer(t *testing.T, s Store) {
 		if pt, err := s.GetPairing(ctx, owner, PairingID(tok)); err != nil || pt.ConsumedAt != nil {
 			t.Errorf("the code is used up: %+v, %v", pt, err)
 		}
+
+		// Also where he has a second entry with that mark, which is in order.
+		owner = uuid.NewString()
+		first = setUp(t, owner, "studio", mark)
+		heard(t, first, 0)
+		second := setUp(t, owner, "studio", mark)
+		if second.ID == first.ID {
+			t.Fatal("a computer that works has lost its entry")
+		}
+		must(t, s.DeactivateProvider(ctx, first.ID, "abuse"))
+		if err := s.Pair(ctx, issue(t, owner), &Provider{DisplayName: "studio", PublicKey: []byte("k"), Hardware: mark}); !errors.Is(err, ErrBlocked) {
+			t.Errorf("set up again beside a second entry: %v, want ErrBlocked", err)
+		}
+	})
+
+	t.Run("one with another name is not asked about", func(t *testing.T) {
+		owner := uuid.NewString()
+		for _, name := range []string{"studio", "studio two"} {
+			heard(t, setUp(t, owner, name, ""), time.Hour)
+		}
+		for _, name := range []string{"garage", "studio 2", ""} {
+			if q := asked(t, setUp(t, owner, name, hardware(uuid.NewString()))); q != nil {
+				t.Errorf("he is asked whether %q is %q", name, q.Name)
+			}
+		}
 	})
 
 	t.Run("one whose key another owner has too is not taken", func(t *testing.T) {
