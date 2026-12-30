@@ -149,6 +149,7 @@ iogrid/
 
 - [RUNBOOKS](./docs/RUNBOOKS.md) — operator how-tos (status-page incident handling, secrets as files)
 - [Public API](./docs/operator/public-api.md) — every method reachable from the internet, who may call it, and how to upgrade a provider daemon
+- [New images](./docs/operator/image-roller.md) — how they get to the cluster, how to hold or roll them by hand
 
 ### 🟢 Live state ([ledger/](./docs/ledger/))
 
