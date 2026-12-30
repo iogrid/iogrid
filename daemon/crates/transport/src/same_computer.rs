@@ -279,7 +279,10 @@ mod tests {
             ("innotek GmbH", "VirtualBox"),
             ("VMware, Inc.", "VMware20,1"),
             ("QEMU", "Standard PC (Q35 + ICH9, 2009)"),
-            ("Parallels International GmbH.", "Parallels ARM Virtual Machine"),
+            (
+                "Parallels International GmbH.",
+                "Parallels ARM Virtual Machine",
+            ),
         ] {
             assert_eq!(of_windows(&guid, &bios(maker, product)), None, "{product}");
         }
@@ -300,13 +303,19 @@ mod tests {
         };
         let id = ("etc/machine-id", "8f14e45fceea467a9575ab2bcd1d7c33\n");
         let board = ("sys/class/dmi/id/sys_vendor", "Dell Inc.\n");
-        let processor = ("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu vme sse2 vmx\n");
+        let processor = (
+            "proc/cpuinfo",
+            "processor\t: 0\nflags\t\t: fpu vme sse2 vmx\n",
+        );
         assert_eq!(is(&[id, board, processor]), number());
         assert_eq!(is(&[id]), number(), "a small board without DMI");
         assert_eq!(is(&[board, processor]), None);
         assert_eq!(is(&[("etc/machine-id", "uninitialized\n"), board]), None);
         for copy in [
-            ("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu vme hypervisor sse2\n"),
+            (
+                "proc/cpuinfo",
+                "processor\t: 0\nflags\t\t: fpu vme hypervisor sse2\n",
+            ),
             ("sys/class/dmi/id/product_name", "KVM Virtual Machine\n"),
             ("sys/class/dmi/id/sys_vendor", "QEMU\n"),
             (".dockerenv", ""),
