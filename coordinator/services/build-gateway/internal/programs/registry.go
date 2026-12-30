@@ -125,6 +125,7 @@ func (r *Registry) Find(ctx context.Context, image, processor string) (Image, er
 		return Image{}, &Fault{"image", "is for " + found.Processor + ", and the order wants " + processor}
 	}
 	var has []string
+	var fault *Fault
 	for _, one := range wanted {
 		at := slices.IndexFunc(m.Manifests, func(d descriptor) bool {
 			return d.Platform != nil && d.Platform.OS == "linux" && d.Platform.Architecture == one && digestForm.MatchString(d.Digest)
@@ -133,10 +134,15 @@ func (r *Registry) Find(ctx context.Context, image, processor string) (Image, er
 			continue
 		}
 		its, _, err := q.manifest(ctx, m.Manifests[at].Digest)
-		if err != nil {
-			return Image{}, err
+		mib := 0
+		if err == nil {
+			mib, err = packed(its)
 		}
-		mib, err := packed(its)
+		// A bad one is left out as long as another one is good. When the registry does not answer, nobody knows.
+		if bad := (*Fault)(nil); errors.As(err, &bad) {
+			fault = cmp.Or(fault, bad)
+			continue
+		}
 		if err != nil {
 			return Image{}, err
 		}
@@ -145,7 +151,7 @@ func (r *Registry) Find(ctx context.Context, image, processor string) (Image, er
 	}
 	switch len(has) {
 	case 0:
-		return Image{}, none
+		return Image{}, cmp.Or(fault, none)
 	case 1:
 		found.Processor = has[0]
 	}

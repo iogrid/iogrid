@@ -78,8 +78,14 @@ func TestAnImageGetsItsDigest(t *testing.T) {
 		digestOf(large), digestOf(one))
 	mac := fmt.Sprintf(`{"manifests":[{"digest":"%s","platform":{"os":"windows","architecture":"amd64"}},{"digest":"%s","platform":{"os":"linux","architecture":"arm64"}}]}`,
 		digestOf("other"), digestOf(large))
+	huge := fmt.Sprintf(`{"config":{"digest":"%s","size":30},"layers":[{"digest":"%s","size":%d}]}`, digestOf(config), digestOf("w"), int64(41)<<30)
+	tooLarge := strings.Replace(both, digestOf(large), digestOf(huge), 1)
+	noneGood := strings.Replace(strings.Replace(both, digestOf(one), digestOf(huge), 1), digestOf(large), digestOf("other"), 1)
 	a := &aRegistry{what: map[string]string{
-		"/v2/app/manifests/both": both, "/v2/app/manifests/mac": mac, "/v2/app/manifests/" + digestOf(large): large,
+		"/v2/app/manifests/too-large": tooLarge, "/v2/app/manifests/none-good": noneGood, "/v2/app/manifests/" + digestOf(huge): huge,
+		"/v2/app/manifests/half-away":           strings.Replace(both, digestOf(large), digestOf("away"), 1),
+		"/v2/app/manifests/" + digestOf("away"): "http://example.test/v2/app/manifests/list",
+		"/v2/app/manifests/both":                both, "/v2/app/manifests/mac": mac, "/v2/app/manifests/" + digestOf(large): large,
 		"/v2/app/manifests/list": list, "/v2/app/manifests/" + digestOf(list): list, "/v2/app/manifests/" + digestOf(one): one,
 		"/v2/app/manifests/latest": one, "/v2/app/blobs/" + digestOf(config): "https://example.test/v2/app/blobs/elsewhere",
 		"/v2/app/blobs/elsewhere": config, "/v2/app/manifests/empty": `{}`, "/v2/app/manifests/html": `<html>`,
@@ -101,10 +107,20 @@ func TestAnImageGetsItsDigest(t *testing.T) {
 		"both":   {Name: "example.test/app@" + digestOf(both), MiB: 5},
 		"mac":    {Name: "example.test/app@" + digestOf(mac), MiB: 5, Processor: "arm64"},
 		"latest": {Name: "example.test/app@" + digestOf(one), MiB: 2, Processor: "arm64"},
+		// One half is not there, or too large for a computer at home: the other one is as good as before.
+		"list":      {Name: "example.test/app@" + digestOf(list), MiB: 2, Processor: "amd64"},
+		"too-large": {Name: "example.test/app@" + digestOf(tooLarge), MiB: 2, Processor: "amd64"},
 	} {
 		if got, err := r.Find(t.Context(), "example.test/app:"+tag, ""); err != nil || got != want {
 			t.Errorf("%s for whatever it has: %+v, %v, want %+v", tag, got, err, want)
 		}
+	}
+	// No half is good: what is wrong with the first. And a registry that does not answer says nothing about a half.
+	if _, err := r.Find(t.Context(), "example.test/app:none-good", ""); err == nil || !strings.Contains(err.Error(), "has 41 GB") {
+		t.Errorf("no good half: %v", err)
+	}
+	if _, err := r.Find(t.Context(), "example.test/app:half-away", ""); !errors.Is(err, errRegistry) {
+		t.Errorf("a half that nobody knows: %v", err)
 	}
 	for image, says := range map[string]string{
 		"example.test/app:none":                 "no such tag",
