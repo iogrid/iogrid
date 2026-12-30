@@ -45,7 +45,7 @@ function Asked({ mac, old, done }: { mac: HomeMac; old: { id: string; name: stri
       <h2 className="h3">Is this the same computer?</h2>
       <p className="soft">
         You added <b>{mac.name}</b>
-        {mac.about.added ? ` ${when(mac.about.added)}` : ""}. <b>{name}</b> has been silent since then: its last sign came {when(old.seen_at)}.
+        {mac.about.added ? ` ${when(mac.about.added)}` : ""}. <b>{name}</b> is silent: its last sign came {when(old.seen_at)}.
       </p>
       <ul className="dots">
         <li>With a yes only the new one stays, and it is called {name}. What the old one earned stays yours.</li>

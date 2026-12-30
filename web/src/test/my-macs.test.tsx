@@ -682,7 +682,7 @@ describe("a computer that may be one he has already", () => {
     two();
     for (const id of [undefined, MAC]) {
       await open({ id });
-      expect(card()).toHaveTextContent(/You added Mac mini \(2\) at \S+( PM)?\. Mac mini has been silent since then: its last sign came on 23 December, \S+( PM)?\./);
+      expect(card()).toHaveTextContent(/You added Mac mini \(2\) at \S+( PM)?\. Mac mini is silent: its last sign came on 23 December, \S+( PM)?\./);
       expect(card()).toHaveTextContent("What the old one earned stays yours.");
       for (const word of [/provider/i, /machine/i, /hardware/i, /\bentry\b/i]) expect(card()).not.toHaveTextContent(word);
     }

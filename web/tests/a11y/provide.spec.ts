@@ -253,7 +253,7 @@ test("WCAG 2.2 AA — is this the same computer?", async ({ page, context }, tes
       programs: { [added!]: { ...program, same_as: { id: old, name: "Studio Mac", seen_at: ago(3000) } }, [old!]: program },
     },
   });
-  await page.route(`**/api/v1/provide/machines/${old}?same_as=${added}`, (r) => r.fulfill({ status: 409, json: { error: { code: "still_at_work", message: "" } } }));
+  await page.route(`**/api/v1/provide/machines/${old}?same_as=${added}`, (r) => r.fulfill({ status: 409, json: { code: "still_at_work", message: "" } }));
   const card = page.getByTestId("same-computer");
   for (const path of ["/macs", `/macs/${added}`]) {
     for (const colorScheme of ["light", "dark"] as const) {
