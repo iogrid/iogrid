@@ -86,6 +86,8 @@ fn tools_in(mac: &Path) -> mac::Tools {
         plutil: program("plutil"),
         tmutil: program("tmutil"),
         caffeinate: program("caffeinate"),
+        pmset: program("pmset"),
+        ioreg: program("ioreg"),
         arch: program("arch"),
         sysctl: program("sysctl"),
         rosetta: mac.join("rosetta-for-linux"),
@@ -122,6 +124,8 @@ impl Mac {
             "plutil",
             "tmutil",
             "caffeinate",
+            "pmset",
+            "ioreg",
             "arch",
             "sysctl",
         ] {
@@ -233,6 +237,13 @@ impl Mac {
         calls.lines().filter(begins).count()
     }
 
+    /// How many programs hold this Mac awake while it waits for work.
+    fn held(&self) -> usize {
+        let ids = std::fs::read_to_string(self.path("waits-awake")).unwrap_or_default();
+        let runs = |id: &&str| Path::new("/proc").join(id).join("exe").exists();
+        ids.lines().filter(runs).count()
+    }
+
     fn path(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
@@ -305,6 +316,7 @@ impl Mac {
             pause: Duration::from_millis(50),
             poll: Duration::from_millis(100),
             check: Duration::from_secs(1),
+            power: Duration::from_millis(200),
             space: Duration::from_millis(200),
             look: Duration::from_secs(20),
             again: Duration::from_secs(60),
@@ -3364,6 +3376,42 @@ async fn a_pause_ends_the_question_that_waits() {
     let polls = service.seen().polls.len();
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(service.seen().polls.len(), polls);
+}
+
+// A MacBook on its battery with the lid closed wakes for a minute now and then and sleeps
+// again in the middle of a build. On the mains it is held awake, but not while it is paused.
+#[tokio::test]
+async fn a_mac_that_only_dozes_takes_nothing() {
+    let mac = Mac::new();
+    mac.write("on-battery", "");
+    mac.write("lid-closed", "");
+    let paused = mac.path("paused");
+    let why = move || paused.exists().then(|| "the owner has paused it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let program = mac.start_runner(runner, &service);
+    service.more_polls(3).await;
+    let says = |what: &str| service.last_poll().contains(what);
+    assert!(
+        says("cannot_build=preparing%3A+it+runs+on+its+battery"),
+        "{}",
+        service.last_poll()
+    );
+    // The order that came all the same goes back at once, to another Mac.
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["retry"], json!(true), "{end}");
+    assert_eq!(mac.count("clone"), 0);
+    assert_eq!(mac.held(), 0, "held awake for nothing");
+    // He opens it: it builds, and on its battery macOS still decides when it sleeps.
+    std::fs::remove_file(mac.path("lid-closed")).unwrap();
+    service.seen().assignments = vec![build(TWO, "true")];
+    wait_for("the build", || mac.count("clone") == 1).await;
+    wait_for("its hold", || mac.held() == 1).await;
+    mac.write("paused", "");
+    wait_for("the pause", || mac.held() == 0).await;
+    std::fs::remove_file(mac.path("paused")).unwrap();
+    wait_for("the end of the pause", || mac.held() == 1).await;
+    drop(program);
 }
 
 // He pauses it while an order is already on its way to it.

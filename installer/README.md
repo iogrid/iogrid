@@ -138,6 +138,9 @@ Good to know:
   ([auto-update/](./auto-update/README.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
+- **A Mac that builds stays awake while it is plugged in,** so that an order finds it. The screen
+  goes dark as before. On battery it sleeps as its owner is used to, and with the lid closed it takes no
+  build then. A pause ends that, too.
 - **The icon at the top of the screen** comes with the `.pkg`. A Mac that was set up in the
   Terminal gets it with the first new version that comes by itself, out of that signed package,
   once: `/Library/Application Support/iogrid/icon` notes that it was there, and whoever throws it
