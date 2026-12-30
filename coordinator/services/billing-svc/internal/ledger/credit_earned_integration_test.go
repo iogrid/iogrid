@@ -22,6 +22,7 @@ import (
 type others struct {
 	home  map[uuid.UUID]uuid.UUID // the first workspace of an owner
 	bad   map[uuid.UUID]bool      // Macs that are stopped or not trusted
+	again map[uuid.UUID]time.Time // and one of them that was trusted until it was set up again
 	dark  map[uuid.UUID]bool      // Macs of which nobody knows
 	away  error                   // identity-svc does not answer
 	first func()                  // runs before the workspace is told
@@ -34,11 +35,11 @@ func (o *others) FirstWorkspace(_ context.Context, owner uuid.UUID) (uuid.UUID, 
 	return o.home[owner], o.away
 }
 
-func (o *others) GoodMac(_ context.Context, mac uuid.UUID) (bool, error) {
+func (o *others) GoodMac(_ context.Context, mac uuid.UUID) (bool, time.Time, error) {
 	if o.dark[mac] {
-		return false, errors.New("no answer")
+		return false, time.Time{}, errors.New("no answer")
 	}
-	return !o.bad[mac], nil
+	return !o.bad[mac], o.again[mac], nil
 }
 
 // earning is a ledger that pays wallets and balances, a customer, and an owner with his workspace.
@@ -211,6 +212,43 @@ func TestWhatDoesNotGoIntoTheBalance(t *testing.T) {
 		clear(o.bad) // an administrator trusts it
 		l.credits(t)
 		l.holds(t, o.home[owner], owner, 3*anHour, 3*anHour)
+	})
+	// The program that was on it was in order, and what it has earned is his, also what is booked a little later.
+	t.Run("a Mac that was set up again", func(t *testing.T) {
+		l, o, customer, owner := earning(t, wide)
+		mac := uuid.New()
+		began := func(build string, ago time.Duration, minutes int) {
+			t.Helper()
+			l.around(t, `UPDATE credit_hold SET created_at = now() - $2::interval WHERE build_id = $1`, build, ago)
+			l.around(t, `UPDATE earning SET closed_at = now() - $2::interval + make_interval(mins => $3 + 1), minutes = $3 WHERE build_id = $1`, build, ago, minutes)
+		}
+		before, across, after := l.charged(t, customer, mac, owner, time.Hour), l.charged(t, customer, mac, owner, time.Hour), l.charged(t, customer, mac, owner, time.Hour)
+		began(before, 5*time.Hour, 60)
+		began(across, 3*time.Hour+30*time.Minute, 60)
+		began(after, 2*time.Hour, 60)
+		o.bad[mac], o.again = true, map[uuid.UUID]time.Time{mac: time.Now().Add(-3 * time.Hour)}
+		for range 2 {
+			l.credits(t)
+			l.holds(t, o.home[owner], owner, 2*anHour, 2*anHour)
+			l.shows(t, owner, Sum{3, 3 * anHour}, map[string]Sum{Credited: {2, 2 * anHour}, Payable: {1, anHour}})
+		}
+		if n := l.count(t, `alarm WHERE kind = 'earning_stays' AND reference = $1 AND text LIKE '%since %when it was set up again%'`, mac.String()); n != 1 {
+			t.Errorf("%d alarms for what the new program has earned", n)
+		}
+		clear(o.bad) // an administrator has looked at the new program
+		l.credits(t)
+		l.holds(t, o.home[owner], owner, 3*anHour, 3*anHour)
+	})
+	t.Run("one that was set up again and has earned nothing since raises no alarm", func(t *testing.T) {
+		l, o, customer, owner := earning(t, wide)
+		mac := uuid.New()
+		l.charged(t, customer, mac, owner, time.Hour)
+		o.bad[mac], o.again = true, map[uuid.UUID]time.Time{mac: time.Now().Add(time.Minute)}
+		l.credits(t)
+		l.holds(t, o.home[owner], owner, anHour, anHour)
+		if n := l.count(t, `alarm`); n != 0 {
+			t.Errorf("%d alarms", n)
+		}
 	})
 	t.Run("nobody knows his workspace", func(t *testing.T) {
 		l, o, customer, owner := earning(t, wide)

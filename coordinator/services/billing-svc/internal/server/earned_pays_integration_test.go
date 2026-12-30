@@ -26,7 +26,9 @@ func (o oneOwner) FirstWorkspace(_ context.Context, owner uuid.UUID) (uuid.UUID,
 	return o.home, nil
 }
 
-func (oneOwner) GoodMac(context.Context, uuid.UUID) (bool, error) { return true, nil }
+func (oneOwner) GoodMac(context.Context, uuid.UUID) (bool, time.Time, error) {
+	return true, time.Time{}, nil
+}
 
 // What the page "Wallet" reads once the earnings are in the balance: one total, nothing in it twice.
 func TestWhatTheWalletReadsOfTheEarned(t *testing.T) {

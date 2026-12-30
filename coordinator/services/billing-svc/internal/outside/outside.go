@@ -71,24 +71,29 @@ func (s *Services) FirstWorkspace(ctx context.Context, owner uuid.UUID) (uuid.UU
 	return workspace.UUID, nil
 }
 
-// GoodMac says whether what a Mac earned goes into its owner's balance.
-func (s *Services) GoodMac(ctx context.Context, mac uuid.UUID) (bool, error) {
+// GoodMac says whether what a Mac earned goes into its owner's balance: all of it, or what it had begun to earn by a
+// time, or with the zero time nothing.
+func (s *Services) GoodMac(ctx context.Context, mac uuid.UUID) (all bool, until time.Time, err error) {
 	if s.providers == "" {
-		return false, errors.New("PROVIDERS_SVC_URL is not set")
+		return false, until, errors.New("PROVIDERS_SVC_URL is not set")
 	}
 	var answer struct {
 		Earns *bool `json:"earns"`
+		// EarnedUntil: the program that was on it until then was in order, and the one since then nobody has looked at.
+		EarnedUntil time.Time `json:"earned_until"`
 	}
-	err := get(ctx, s.askProviders, s.providers+"/internal/v1/providers/"+mac.String()+"/build-trust", &answer)
+	err = get(ctx, s.askProviders, s.providers+"/internal/v1/providers/"+mac.String()+"/build-trust", &answer)
 	switch {
 	case errors.Is(err, errUnknown):
-		return false, nil
+		return false, until, nil
 	case err != nil:
-		return false, fmt.Errorf("ask providers-svc for a Mac: %w", err)
+		return false, until, fmt.Errorf("ask providers-svc for a Mac: %w", err)
 	case answer.Earns == nil:
-		return false, errors.New("providers-svc did not say whether a Mac earns: it is older than billing-svc")
+		return false, until, errors.New("providers-svc did not say whether a Mac earns: it is older than billing-svc")
+	case *answer.Earns:
+		return true, until, nil
 	}
-	return *answer.Earns, nil
+	return false, answer.EarnedUntil, nil
 }
 
 func get(ctx context.Context, client *http.Client, address string, answer any) error {
