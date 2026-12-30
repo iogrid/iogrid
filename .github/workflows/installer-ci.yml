@@ -232,14 +232,16 @@ jobs:
     name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
     needs: phone
     if: ${{ vars.MAC_FILES_FROM != 'iogrid' || !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    runs-on: macos-latest
+    # Each half on a Mac of its own kind: GitHub drops a job that got no Mac within 15 minutes,
+    # and on 30 December a release stood because both halves waited for the same kind.
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: darwin, arch: arm64, target: aarch64-apple-darwin }
-          - { os: darwin, arch: amd64, target: x86_64-apple-darwin }
+          - { os: darwin, arch: arm64, target: aarch64-apple-darwin, mac: macos-latest }
+          - { os: darwin, arch: amd64, target: x86_64-apple-darwin, mac: macos-15-intel }
     env: *build-env
     defaults: *bash
     steps: *build
