@@ -297,6 +297,7 @@ mod on_a_mac {
                     phones.len()
                 ));
             }
+            self.cannot_say_it(&mut phone, ticket, seen).await?;
             page.click(json!({"do": "help-others", "on": false}))
                 .await?;
             let question = phone.asks(|_| {});
@@ -308,6 +309,55 @@ mod on_a_mac {
                 return Err(no);
             }
             println!("GOOD {no}");
+            Ok(())
+        }
+
+        /// The Mac cannot say its values for a while: nobody new comes, and then it finds out by itself that it can again.
+        async fn cannot_say_it(
+            &self,
+            phone: &mut IPhone,
+            ticket: &str,
+            seen: &mut Seen,
+        ) -> Result<(), String> {
+            let mut hides = |phone: &IPhone| {
+                let keys = phone.secrets.iter().flat_map(|key| forms(key));
+                seen.keys.extend(keys);
+            };
+            let mac = std::env::var_os("MADE_UP_MAC").ok_or("only with a stand-in for the Mac")?;
+            let cannot = PathBuf::from(mac).join("cannot");
+            std::fs::write(&cannot, "").map_err(said)?;
+            let question = phone.asks(|_| {});
+            hides(phone);
+            // This answer comes over the line that the Mac gives up because of it.
+            let (status, answer) = self.post(&phone.place, "ask", question).await?;
+            let no = refused("the Mac cannot say it", status, &answer);
+            if (status, error(&answer).0.as_str()) != (502, "mac_failed") {
+                return Err(no);
+            }
+            println!("GOOD {no}");
+
+            let mut next = IPhone::new();
+            let looks = next.looks(Some(ticket));
+            hides(&next);
+            sleep(Duration::from_secs(5)).await;
+            let (status, answer) = self.find(looks).await?;
+            let no = refused("the next iPhone meanwhile", status, &answer);
+            if (status, error(&answer).0.as_str()) != (503, "none_free") {
+                return Err(no);
+            }
+            println!("GOOD {no}");
+
+            std::fs::remove_file(&cannot).map_err(said)?;
+            // It tries again after half a minute, and then its line has to come.
+            sleep(Duration::from_secs(35)).await;
+            let looks = next.looks(None);
+            hides(&next);
+            let (status, answer) = self.find(looks).await?;
+            if status != 200 || !next.finds(&answer) {
+                return Err(refused("the Mac can say it again", status, &answer));
+            }
+            hides(&next);
+            println!("GOOD the Mac found out by itself that it can say it again, and the next iPhone was let in");
             Ok(())
         }
 
