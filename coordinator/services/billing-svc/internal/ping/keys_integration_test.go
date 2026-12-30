@@ -1,0 +1,363 @@
+//go:build integration
+
+package ping
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping/pingtest"
+)
+
+// withoutSecret takes the secret away on both sides, as for a merchant who made his token himself.
+func (m *market) withoutSecret() {
+	m.Helper()
+	m.must(os.Remove(filepath.Join(m.shop.settings.dir, "events")))
+	m.gateway.Secrets = nil
+}
+
+// minute is what Run does each minute.
+func (m *market) minute(said string) string {
+	m.Helper()
+	m.shop.hear(m.Context())
+	said = m.shop.say(m.Context(), said)
+	m.around(m.shop)
+	return said
+}
+
+// sells checks that tokens can be bought here, or that they cannot and the page says so.
+func (m *market) sells(want bool) {
+	m.Helper()
+	if sells, broken, err := m.shop.Offer(m.Context(), m.ws); sells != want || broken == want || err != nil {
+		m.Errorf("sells %v, broken %v, %v, want %v", sells, broken, err, want)
+	}
+	var no *ledger.Refusal
+	if want {
+		return
+	}
+	if _, err := m.shop.Buy(m.Context(), uuid.New(), m.ws, 1, owner); !errors.As(err, &no) || no.Code != NotConnected {
+		m.Errorf("an order: %v", err)
+	}
+	if m.shop.Payable(ledger.TopUp{Shop: m.shop.here()}) {
+		m.Error("somebody is sent to pay, and we could not check any message about it")
+	}
+}
+
+// Nobody ever gave us a secret. The shop asks for the keys, sells and hears.
+func TestWithoutASecretFromTheStart(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	m.sells(false)
+	said := m.minute("nothing")
+	m.sells(true)
+	top, pay := m.buy(3)
+	if !m.shop.Payable(top) {
+		t.Error("nobody can pay what we have just sold")
+	}
+	m.must(m.send(m.gateway.Pay(pay)))
+	m.credit(3 * unit)
+	if kinds := m.allAlarmKinds(); said != "" || kinds != "" {
+		t.Errorf("wrong is %q, and there are the alarms %q", said, kinds)
+	}
+	if n := questions(m.gateway); n != 1 {
+		t.Errorf("Ping was asked %d times for its keys, want once", n)
+	}
+	if log := m.logged.String(); strings.Contains(log, "whpk_") || strings.Contains(log, m.gateway.Endpoint) || strings.Contains(log, "not connected") {
+		t.Errorf("the log says %s", log)
+	}
+}
+
+// Ping is away when we start, and we have no secret. Nothing is sold, no message is taken, and
+// each sender hears that it has to come again. As soon as Ping is back all of it works.
+func TestPingIsAwayAtTheStart(t *testing.T) {
+	m := open(t)
+	_, pay := m.buy(1) // from before the start
+	m.withoutSecret()
+	now := time.Now().Add(-10 * time.Minute) // Ping lists nothing that is yet to come
+	m.shop.now = func() time.Time { return now }
+	m.gateway.Instead(func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusBadGateway); return true })
+	said := "nothing"
+	for range 3 {
+		said = m.minute(said)
+		m.sells(false)
+		now = now.Add(time.Minute)
+	}
+	if n := questions(m.gateway); n != 3 {
+		t.Errorf("%d questions in three minutes, want 3", n)
+	}
+	paid := m.gateway.Pay(pay)
+	body := func() (http.Header, []byte) { _, b := m.gateway.Message(paid); return m.gateway.Sign(b, now), b }
+	h, b := body()
+	if err := m.shop.Event(t.Context(), h, b); err == nil || errors.Is(err, ErrNotFromPing) {
+		t.Errorf("a message that nobody can check: %v", err)
+	}
+	m.credit(0)
+	if kinds := m.allAlarmKinds(); kinds != "" || !strings.Contains(said, "has not told us yet") {
+		t.Errorf("missing is %q, and there are the alarms %q about what no person can bring", said, kinds)
+	}
+
+	m.gateway.Instead(nil)
+	now = now.Add(time.Minute)
+	said = m.minute(said)
+	m.sells(true)
+	h, b = body()
+	m.must(m.shop.Event(t.Context(), h, b))
+	m.credit(unit)
+	log := m.logged.String()
+	if said != "" || strings.Count(log, "were not read") != 1 || strings.Count(log, "not connected to Ping") != 1 || strings.Count(log, "tokens can be bought\"") != 1 {
+		t.Errorf("wrong is %q, and the log says %s", said, log)
+	}
+}
+
+// An answer that is not what we agreed on, and one that says no for good, are alarms, one a day.
+// The keys from before go on.
+func TestABadAnswerWithKeysIsHeardOf(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	now := time.Now()
+	m.shop.now = func() time.Time { return now }
+	m.minute("nothing")
+	_, pay := m.buy(1)
+	noon := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, time.UTC)
+	for i, c := range []struct {
+		status int
+		text   string
+	}{{http.StatusOK, `{"endpointId":"","keys":["whpk_` + strings.Repeat("A", 43) + `="]}`}, {http.StatusForbidden, ""}} {
+		says(m.gateway, c.status, c.text)
+		for range 3 {
+			now = noon.Add(time.Duration(24*(i+1)) * time.Hour)
+			m.shop.keep(t.Context(), m.shop.keys.of(m.shop.here()))
+			noon = noon.Add(time.Minute)
+		}
+		if n := m.alarms("ping_answer"); n != i+1 {
+			t.Errorf("%d alarms, want %d", n, i+1)
+		}
+	}
+	m.sells(true)
+	paid := m.gateway.Pay(pay)
+	_, body := m.gateway.Message(paid)
+	m.must(m.shop.Event(t.Context(), m.gateway.Sign(body, now), body))
+	m.credit(unit)
+}
+
+// All merchants of a gateway can have the same key. A good message to another one, even about
+// a payment with a name of ours, is none to us: we do not even read the payment.
+func TestAMessageToAnotherMerchantWithTheSameKey(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	m.minute("nothing")
+	_, pay := m.buy(1)
+	another := pingtest.New()
+	another.Secrets = nil
+	another.SignWith(m.gateway.Pairs()...)
+	header, body := another.Message(m.gateway.Pay(pay))
+	calls := len(m.gateway.Calls())
+	if err := m.shop.Event(t.Context(), header, body); !errors.Is(err, ErrNotFromPing) {
+		t.Errorf("a message to another merchant: %v", err)
+	}
+	if n := len(m.gateway.Calls()); n != calls {
+		t.Errorf("Ping was asked: %q", m.gateway.Calls()[calls:])
+	}
+	m.credit(0)
+}
+
+// Our file with the secret is wrong. The keys do without it: tokens are sold, and an operator
+// hears of the file all the same, once a day, and not that somebody waits for his credit.
+func TestAWrongFileIsHeardOfWhileTheKeysWork(t *testing.T) {
+	m := open(t)
+	write(t, m.shop.settings.dir, "events", "whsec_c2hvcnQ=")
+	m.sells(false)
+	said := m.minute("nothing")
+	m.sells(true)
+	_, pay := m.buy(1)
+	said = m.minute(said)
+	m.must(m.send(m.gateway.Pay(pay)))
+	m.credit(unit)
+	var text string
+	m.must(m.pool.QueryRow(t.Context(), `SELECT text FROM alarm`).Scan(&text))
+	if kinds := m.allAlarmKinds(); kinds != "ping_broken" || !strings.Contains(text, "a good file events") || strings.Contains(text, "Nobody can buy") || strings.Contains(text, "c2hvcnQ") {
+		t.Errorf("the alarms %q, one says %s", kinds, text)
+	}
+	if log := m.logged.String(); said != "a good file events in IOGRID_PING_DIR" || strings.Count(log, "something of it is wrong") != 1 {
+		t.Errorf("wrong is %q, and the log says %s", said, log)
+	}
+}
+
+// The settings name another shop, and nobody ever had a secret. The older one tells its own keys
+// for its own token, and no token goes to the other address.
+func TestAnOlderShopHasItsOwnKeys(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	old, oldGateway := m.shop.settings, m.gateway
+	m.minute("nothing")
+	_, one := m.buy(1)
+
+	gateway, settings := pingtest.New(), old
+	gateway.PayTo, gateway.Secrets = pingtest.OtherWallet, nil
+	var mu sync.Mutex
+	got := map[string][]string{}
+	hears := func(name string, by *pingtest.Ping) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			if token := r.Header.Get("Authorization"); !slices.Contains(got[name], token) {
+				got[name] = append(got[name], token)
+			}
+			mu.Unlock()
+			by.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	oldAddress := hears("old", oldGateway).URL
+	m.do(`UPDATE ping_shop SET address = $1`, oldAddress)
+	settings.address, settings.wallet, settings.dir = hears("new", gateway).URL, pingtest.OtherWallet, t.TempDir()
+	write(t, settings.dir, "token", gateway.Tokens...)
+	m.shop = NewShop(settings, m.ledger, slog.New(slog.NewTextHandler(m.logged, nil)))
+	m.shop.caller.apart = 0
+	now := time.Now()
+	m.shop.now = func() time.Time { return now }
+	send := func(by *pingtest.Ping, e pingtest.Event) error {
+		_, body := by.Message(e)
+		return m.shop.Event(t.Context(), by.Sign(body, now), body)
+	}
+
+	// Without the token of the older shop nobody can ask it, and its message is nobody's.
+	m.minute("nothing")
+	paid := oldGateway.Pay(one)
+	if err := send(oldGateway, paid); err == nil {
+		t.Error("a message of the old shop was taken without its keys")
+	}
+	first := ledger.TopUp{Shop: ledger.Shop{Address: oldAddress, Wallet: old.wallet}}
+	if m.shop.Payable(first) {
+		t.Error("somebody is sent to pay at a shop that we cannot ask")
+	}
+
+	write(t, settings.dir, "token-"+old.wallet, oldGateway.Tokens...)
+	now = now.Add(time.Minute)
+	m.must(send(oldGateway, paid))
+	m.credit(unit)
+	if !m.shop.Payable(first) {
+		t.Error("a payment of the old shop cannot be paid, though we can ask for it and check its messages")
+	}
+
+	m.gateway = gateway
+	_, two := m.buy(1)
+	m.must(send(gateway, gateway.Pay(two)))
+	m.credit(2 * unit)
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"Bearer " + oldGateway.Tokens[0]}; !slices.Equal(got["old"], want) {
+		t.Error("the old address got another token than its own")
+	}
+	if want := []string{"Bearer " + gateway.Tokens[0]}; !slices.Equal(got["new"], want) {
+		t.Error("the new address got another token than its own")
+	}
+}
+
+// Only the address changes: both shops have one name and one key. Each payment is asked for where
+// it was opened.
+func TestTwoShopsWithTheSameKeys(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	m.minute("nothing")
+	_, first := m.buy(1)
+	asked := map[string][]string{}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked["new"] = append(asked["new"], r.URL.Path)
+		mu.Unlock()
+		m.gateway.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	m.shop.settings.address = srv.URL
+	write(t, m.shop.settings.dir, "token-"+m.shop.settings.wallet, m.gateway.Tokens...)
+	m.minute("nothing")
+	_, second := m.buy(1)
+	for _, one := range []struct {
+		payment string
+		there   bool
+	}{{first, false}, {second, true}} {
+		m.must(m.send(m.gateway.Pay(one.payment)))
+		mu.Lock()
+		if there := slices.Contains(asked["new"], "/v1/payments/"+one.payment); there != one.there {
+			t.Errorf("%s: asked for at the new address: %v", one.payment, there)
+		}
+		mu.Unlock()
+	}
+	m.credit(2 * unit)
+}
+
+// A shop has moved to another address. What the old address said about its keys does not count
+// there any more.
+func TestTheKeysOfAnAddressStayThere(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	m.minute("nothing")
+	_, pay := m.buy(1)
+	old := pingtest.New()
+	old.Endpoint, old.Secrets = m.gateway.Endpoint, nil
+	old.SignWith(m.gateway.Pairs()...)
+	m.gateway.SignWith(pingtest.Pair())
+	srv := httptest.NewServer(m.gateway)
+	defer srv.Close()
+	m.do(`UPDATE ping_shop SET address = $1`, srv.URL)
+	m.shop.settings.address = srv.URL
+	m.minute("nothing")
+	paid := m.gateway.Pay(pay)
+	header, body := old.Message(paid)
+	if err := m.shop.Event(t.Context(), header, body); !errors.Is(err, ErrNotFromPing) {
+		t.Errorf("signed with the key of the old address: %v", err)
+	}
+	m.credit(0)
+	m.must(m.send(paid))
+	m.credit(unit)
+}
+
+// Run does it by itself, from the start and without a secret.
+func TestRunReadsTheKeys(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	m.run(m.shop, func() bool { return strings.Contains(m.logged.String(), "tokens can be bought") })
+	m.sells(true)
+	if log := m.logged.String(); strings.Contains(log, "not connected") || strings.Contains(log, "level=WARN") {
+		t.Errorf("the log says %s", log)
+	}
+	_, pay := m.buy(1)
+	m.must(m.send(m.gateway.Pay(pay)))
+	m.credit(unit)
+}
+
+// Whoever sent a message has hung up. The question of this minute is asked all the same, and the
+// same message is good when it comes again.
+func TestWhoHangsUpTakesNoKeysAway(t *testing.T) {
+	m := open(t)
+	_, pay := m.buy(1)
+	m.withoutSecret()
+	paid := m.gateway.Pay(pay)
+	gone, hangUp := context.WithCancel(t.Context())
+	m.gateway.Instead(func(http.ResponseWriter, *http.Request) bool { hangUp(); return false })
+	header, body := m.gateway.Message(paid)
+	if err := m.shop.Event(gone, header, body); err == nil {
+		t.Error("a message was taken whose sender had gone")
+	}
+	m.gateway.Instead(nil)
+	m.must(m.send(paid))
+	m.credit(unit)
+	if n := questions(m.gateway); n != 1 {
+		t.Errorf("%d questions, want 1", n)
+	}
+}

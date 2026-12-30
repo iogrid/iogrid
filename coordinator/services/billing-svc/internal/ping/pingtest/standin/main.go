@@ -4,6 +4,9 @@
 //	LISTEN_ADDR  where it answers, as in 127.0.0.1:4000
 //	EVENTS       where its signed messages go: https://<our API>/api/v1/webhooks/ping
 //	DIR          where it writes the files "token" and "events" that billing-svc reads
+//	NO_SECRET    when it is set there is no file "events" and no signature v1: billing-svc then
+//	             checks the messages with the public keys that it asks for, as it does for a
+//	             merchant who made his token himself
 //
 // Its page /pay/<payment> is the one of the buyer. What a buyer does not press:
 // POST /do/<payment>/clear, /restricted, /expire, /cancel or /back, which gives the money back.
@@ -64,7 +67,12 @@ func pay(ping *pingtest.Ping, id, how string) pingtest.Event {
 func main() {
 	ping := pingtest.New()
 	ping.Checkout = "http://" + os.Getenv("LISTEN_ADDR") + "/pay/"
-	for name, value := range map[string]string{"token": ping.Tokens[0], "events": ping.Secrets[0]} {
+	files := map[string]string{"token": ping.Tokens[0], "events": ping.Secrets[0]}
+	if os.Getenv("NO_SECRET") != "" {
+		ping.Secrets = nil
+		delete(files, "events")
+	}
+	for name, value := range files {
 		if err := os.WriteFile(filepath.Join(os.Getenv("DIR"), name), []byte(value+"\n"), 0o600); err != nil {
 			log.Fatal(err)
 		}

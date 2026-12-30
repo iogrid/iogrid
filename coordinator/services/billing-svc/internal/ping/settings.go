@@ -13,11 +13,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
@@ -43,7 +45,7 @@ var walletForm = regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{32,44}$`)
 //
 //	address    Ping's, as in https://payments.example.com
 //	wallet     the public address of the wallet that receives
-//	dir        the folder with the files "token" and "events"
+//	dir        the folder with the file "token", and with "events" while Ping and we share a secret
 //	website    ours, to which a buyer comes back
 //	simulated  whether a test payment, for which nobody pays, becomes test credit
 func NewSettings(address, wallet, dir, website string, simulated bool) (Settings, error) {
@@ -72,25 +74,21 @@ func safe(u *url.URL) bool {
 	return u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && here)
 }
 
-// Missing names what the connection to Ping still needs. The files are read each time, and
-// one with wrong content is as good as none: they can come, change and go while the service runs.
-func (s Settings) Missing() []string {
-	var missing []string
+// missing names what the settings lack for a connection to Ping.
+func (s Settings) missing() (missing []string) {
 	for _, setting := range [][2]string{{"IOGRID_PING_URL", s.address}, {"IOGRID_PING_WALLET", s.wallet}, {"WEB_BASE_URL", s.website}} {
 		if setting[1] == "" {
 			missing = append(missing, setting[0])
 		}
 	}
-	return append(missing, s.filesOf(ledger.Shop{Address: s.address, Wallet: s.wallet}).missing()...)
+	return missing
 }
 
-func (s Settings) connected() bool { return len(s.Missing()) == 0 }
+// named reports whether the settings name a shop.
+func (s Settings) named() bool { return s.address != "" && s.wallet != "" }
 
-// broken reports whether this installation is to sell and cannot: the settings name a shop,
-// and something else is missing or wrong.
-func (s Settings) broken() bool { return s.address != "" && s.wallet != "" && !s.connected() }
-
-// files are the two that belong to one shop.
+// files are those that belong to one shop: our key for calls to Ping, and the secrets that Ping
+// signs its messages with, where it still does. Without the second one its public keys do that.
 type files struct{ dir, token, events string }
 
 // filesOf names the files of a shop. "token" and "events" belong to the one that the settings
@@ -103,21 +101,55 @@ func (s Settings) filesOf(shop ledger.Shop) files {
 	return files{s.dir, "token-" + shop.Wallet, "events-" + shop.Wallet}
 }
 
+// sets returns the files of every shop that has some, and of the one that the settings name.
+func (s Settings) sets() ([]files, error) {
+	var all []files
+	if here := s.filesOf(ledger.Shop{Address: s.address, Wallet: s.wallet}); s.named() || s.wallet != "" && (here.has(here.token) || here.has(here.events)) {
+		all = append(all, here)
+	}
+	for _, kind := range []string{"token-", "events-"} {
+		names, err := filepath.Glob(filepath.Join(s.dir, kind+"*"))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			wallet := strings.TrimPrefix(filepath.Base(name), kind)
+			if f := (files{s.dir, "token-" + wallet, "events-" + wallet}); !slices.Contains(all, f) {
+				all = append(all, f)
+			}
+		}
+	}
+	return all, nil
+}
+
+func (f files) has(name string) bool {
+	_, err := os.Stat(filepath.Join(f.dir, name))
+	return err == nil
+}
+
+// missing names the files that somebody has to bring. They are read each time, and one with
+// wrong content is as good as none: they can come, change and go while the service runs. A file
+// with secrets needs not be there; one that is there has to be right.
 func (f files) missing() (missing []string) {
 	if _, err := f.key(); err != nil {
 		missing = append(missing, "a good file "+f.token+" in IOGRID_PING_DIR")
 	}
-	if _, err := f.secrets(); err != nil {
+	if _, err := f.secrets(); err != nil && !errors.Is(err, errNoFile) {
 		missing = append(missing, "a good file "+f.events+" in IOGRID_PING_DIR")
 	}
 	return missing
 }
 
+var errNoFile = errors.New("ping: there is no such file")
+
 // read returns what stands in a mounted file between blanks and line ends, one or two words.
 // No error says what is in it.
 func (f files) read(name string, most int) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(f.dir, name))
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("%w: %q", errNoFile, name)
+	case err != nil:
 		return nil, fmt.Errorf("ping: the file %q cannot be read", name)
 	}
 	if words := strings.Fields(string(raw)); len(words) >= 1 && len(words) <= most {

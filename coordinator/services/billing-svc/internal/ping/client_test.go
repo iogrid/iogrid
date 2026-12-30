@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,6 +72,18 @@ func (a *anytime) Rest(_ context.Context, shop int64, order bool, wait time.Dura
 func clientOf(s Settings) *client {
 	shop := ledger.Shop{Number: 1, Address: s.address, Wallet: s.wallet}
 	return &client{caller: newCaller(&anytime{}), files: s.filesOf(shop), shop: shop, simulated: s.simulated}
+}
+
+// shopOf is a shop that has asked nobody anything yet, and has no database.
+func shopOf(s Settings) *Shop { return NewShop(s, nil, slog.New(slog.DiscardHandler)) }
+
+// checks looks at a message with our file alone.
+func (f files) checks(h http.Header, body []byte, now time.Time) error {
+	m, err := opened(h, body, now)
+	if err != nil {
+		return err
+	}
+	return f.signed(m)
 }
 
 func topUp(t *testing.T, s Settings, units int) ledger.TopUp {
@@ -596,6 +609,8 @@ func TestTheFilesAreReadAtEachUse(t *testing.T) {
 	// A file with something else in it is as good as none, and nobody writes down what it holds.
 	secret := pingtest.Key()
 	short := secretPrefix + "c2hvcnQgYW5kIHNlY3JldA=="
+	shop := shopOf(s)
+	const noKeys = "the keys that Ping signs its messages with, which it has not told us yet"
 	for _, c := range []struct {
 		file  string
 		words []string
@@ -606,15 +621,18 @@ func TestTheFilesAreReadAtEachUse(t *testing.T) {
 	} {
 		write(t, s.dir, "token", fresh)
 		write(t, s.dir, "events", secret, gateway.Secrets[0])
-		if missing := s.Missing(); len(missing) != 0 || !s.connected() || s.broken() {
+		if missing := shop.missing(); len(missing) != 0 || !shop.connected() || shop.broken() {
 			t.Fatalf("missing: %q", missing)
 		}
 		write(t, s.dir, c.file, c.words...)
-		missing := strings.Join(s.Missing(), ", ")
-		if s.connected() || !s.broken() || missing != "a good file "+c.file+" in IOGRID_PING_DIR" {
+		missing, want := strings.Join(shop.missing(), ", "), "a good file "+c.file+" in IOGRID_PING_DIR"
+		if c.file == "events" { // the keys of Ping would do without it
+			want += ", " + noKeys
+		}
+		if shop.connected() || !shop.broken() || missing != want {
 			t.Errorf("%s with %d words: missing: %q", c.file, len(c.words), missing)
 		}
-		for _, err := range []error{ask(), s.filesOf(clientOf(s).shop).signed(gateway.Sign(nil, time.Now()), nil, time.Now())} {
+		for _, err := range []error{ask(), s.filesOf(clientOf(s).shop).checks(gateway.Sign(nil, time.Now()), nil, time.Now())} {
 			if err != nil && (strings.Contains(err.Error(), fresh) || strings.Contains(err.Error(), secret[6:]) || strings.Contains(err.Error(), short[6:])) {
 				t.Errorf("%s: the error says what is in the file: %v", c.file, err)
 			}
@@ -625,7 +643,10 @@ func TestTheFilesAreReadAtEachUse(t *testing.T) {
 		if err := os.Remove(filepath.Join(s.dir, c.file)); err != nil {
 			t.Fatal(err)
 		}
-		if gone := strings.Join(s.Missing(), ", "); gone != missing {
+		if c.file == "events" { // nobody has to bring that one
+			want = noKeys
+		}
+		if gone := strings.Join(shop.missing(), ", "); gone != want || shop.connected() || !shop.broken() {
 			t.Errorf("without the file %s: %q", c.file, gone)
 		}
 	}
@@ -670,8 +691,8 @@ func TestSettings(t *testing.T) {
 		if (err == nil) != c.good {
 			t.Errorf("%q, %q: %v", c.address, c.wallet, err)
 		}
-		if s.connected() || s.broken() != (s.address != "" && s.wallet != "") {
-			t.Errorf("%q, %q: connected without the files: %v, broken: %v", c.address, c.wallet, s.connected(), s.broken())
+		if shop := shopOf(s); shop.connected() || shop.broken() != (s.address != "" && s.wallet != "") {
+			t.Errorf("%q, %q: connected without the files: %v, broken: %v", c.address, c.wallet, shop.connected(), shop.broken())
 		}
 	}
 
@@ -681,14 +702,16 @@ func TestSettings(t *testing.T) {
 		"https://shop.example.com": "", "http://localhost:3000": "", "": "WEB_BASE_URL", "shop.example.com": "WEB_BASE_URL", "http://shop.example.com": "WEB_BASE_URL",
 	} {
 		s, err := NewSettings(good.address, good.wallet, good.dir, website, false)
-		if err != nil || strings.Join(s.Missing(), ", ") != missing || s.broken() != (missing != "") {
-			t.Errorf("%q: missing %q, %v", website, s.Missing(), err)
+		if shop := shopOf(s); err != nil || strings.Join(shop.missing(), ", ") != missing || shop.broken() != (missing != "") {
+			t.Errorf("%q: missing %q, %v", website, shop.missing(), err)
 		}
 	}
 }
 
+// The signature v1, with the secret in our file.
 func TestOnlyPingsOwnMessagesCount(t *testing.T) {
 	gateway, s := connected(t)
+	gateway.SignWith()
 	body := []byte(`{"type":"payment.paid","payment":{"id":"pay_test_1"}}`)
 	now := time.Now()
 	good := gateway.Sign(body, now)
@@ -727,7 +750,7 @@ func TestOnlyPingsOwnMessagesCount(t *testing.T) {
 		"an absurd time":        {gateway.Sign(body, time.Unix(1<<62, 0)), body, false},
 		"no headers whatsoever": {http.Header{}, body, false},
 	} {
-		if err := ours.signed(c.header, c.body, now); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrNotFromPing) {
+		if err := ours.checks(c.header, c.body, now); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrNotFromPing) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -739,17 +762,17 @@ func TestOnlyPingsOwnMessagesCount(t *testing.T) {
 	both := gateway.Sign(body, now)
 	for name, words := range map[string][]string{"the old one": {old}, "the new one": {fresh}, "both": {old, fresh}, "without whsec_": {strings.TrimPrefix(fresh, "whsec_")}} {
 		write(t, s.dir, "events", words...)
-		if err := ours.signed(both, body, now); err != nil {
+		if err := ours.checks(both, body, now); err != nil {
 			t.Errorf("our file holds %s: %v", name, err)
 		}
 	}
 	write(t, s.dir, "events", old, fresh)
-	if err := ours.signed(good, body, now); err != nil {
+	if err := ours.checks(good, body, now); err != nil {
 		t.Errorf("a message from before: %v", err)
 	}
 	for _, words := range [][]string{{}, {secretPrefix + "c2hvcnQ="}, {"not base64 at all!"}} {
 		write(t, s.dir, "events", words...)
-		if err := ours.signed(both, body, now); err == nil || errors.Is(err, ErrNotFromPing) {
+		if err := ours.checks(both, body, now); err == nil || errors.Is(err, ErrNotFromPing) {
 			t.Errorf("a file that holds no secret: %v", err)
 		}
 	}
@@ -763,7 +786,7 @@ func TestTheSignatureOfTheSpecification(t *testing.T) {
 	h.Set("webhook-id", "msg_p5jXN8AQM9LWM0D4loKWxJek")
 	h.Set("webhook-timestamp", "1614265330")
 	h.Set("webhook-signature", "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=")
-	if err := (files{dir: dir, events: "events"}).signed(h, []byte(`{"test": 2432232314}`), time.Unix(1614265330, 0)); err != nil {
+	if err := (files{dir: dir, events: "events"}).checks(h, []byte(`{"test": 2432232314}`), time.Unix(1614265330, 0)); err != nil {
 		t.Error(err)
 	}
 }

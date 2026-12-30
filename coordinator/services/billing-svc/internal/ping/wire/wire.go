@@ -13,9 +13,10 @@ import (
 
 // Paths of the calls. {id} is the one of a payment.
 const (
-	Payments = "/v1/payments"
-	Payment1 = "/v1/payments/{id}"
-	Cancel   = "/v1/payments/{id}/cancel"
+	Payments  = "/v1/payments"
+	Payment1  = "/v1/payments/{id}"
+	Cancel    = "/v1/payments/{id}/cancel"
+	EventKeys = "/v1/event-keys"
 )
 
 // The headers beside the usual ones. The last three come with a signed message.
@@ -32,6 +33,13 @@ const (
 	ChangedBefore = "changedBefore"
 	Cursor        = "cursor"
 )
+
+// KeySet says who signs the messages to one merchant: his name at Ping, and the public keys,
+// the newest one first.
+type KeySet struct {
+	EndpointID string   `json:"endpointId"`
+	Keys       []string `json:"keys"`
+}
 
 // Order asks for a payment.
 type Order struct {
