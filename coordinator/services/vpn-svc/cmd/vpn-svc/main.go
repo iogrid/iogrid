@@ -125,6 +125,9 @@ func main() {
 		ServiceToken: serviceToken,
 		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken),
 	}
+	if pool != nil {
+		access.Traffic = store.NewTraffic(pool)
+	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")
 	if billingURL != "" {

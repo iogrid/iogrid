@@ -19,6 +19,7 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"stays: the number of a row or of a computer, and no person": `
 			vpn_provider_inner_ip_alloc.provider_id vpn_providers.id vpn_session_escrow.session_id vpn_sessions.current_provider_id vpn_sessions.id
 			vpn_sessions.primary_provider_id
+			vpn_traffic.provider_id vpn_traffic.run vpn_traffic.session_id vpn_traffic_hours.provider_id
 		`,
 		"goes: CleanCandidates deletes the addresses that a computer had offered": `
 			ice_candidates.provider_id ice_candidates.session_id

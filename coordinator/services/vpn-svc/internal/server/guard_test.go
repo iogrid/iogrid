@@ -49,11 +49,12 @@ type guardedVPN struct {
 	credA, credB string
 	session      uuid.UUID
 	router       chi.Routes
+	traffic      *told
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New()}
+	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
 		id := uuid.New()
@@ -79,6 +80,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 		}
 		return nil, providerauth.ErrInvalid
 	}}
+	access.Traffic = g.traffic
 	if validator != nil {
 		v := twoKeys{keyOne: g.one, keyTwo: g.two}
 		validator, access.Customers = v, v
@@ -161,6 +163,9 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 			if strings.Contains(route, "/customers/") {
 				wrong = http.StatusForbidden
 			}
+			if strings.Contains(route, "/operator/") {
+				wrong = http.StatusUnauthorized // no customer at all
+			}
 			refused("nobody", "", "", http.StatusUnauthorized)
 			refused("an unknown key", auth, "Bearer made-up", http.StatusUnauthorized)
 			refused("a provider", auth, "Bearer "+g.credA, http.StatusUnauthorized)
@@ -172,7 +177,7 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 20 {
+	if n != 24 {
 		t.Errorf("%d routes checked, want 20: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
