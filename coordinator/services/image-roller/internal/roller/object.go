@@ -41,8 +41,12 @@ type object struct {
 		Annotations     map[string]string
 	}
 	Spec struct {
-		Replicas    *int64
-		Paused      bool
+		Replicas *int64
+		Paused   bool
+		Strategy struct{ Type string }
+		Selector struct {
+			MatchLabels map[string]string `yaml:"matchLabels"`
+		}
 		Template    template
 		JobTemplate struct {
 			Spec struct{ Template template }
@@ -57,7 +61,8 @@ type object struct {
 }
 
 type template struct {
-	Spec struct{ Containers []container }
+	Metadata struct{ Annotations map[string]string }
+	Spec     struct{ Containers []container }
 }
 
 type container struct{ Name, Image string }
@@ -81,6 +86,11 @@ func (o *object) image(name string) string {
 
 func (o *object) note(key string) string { return o.Metadata.Annotations[key] }
 
+// podImage is what the pods of this program are told that they run.
+func (o *object) podImage() string {
+	return o.Spec.JobTemplate.Spec.Template.Metadata.Annotations[podImage]
+}
+
 // ready says what `kubectl rollout status` says: every pod is one of the newest version
 // and takes requests. A CronJob has no pods that anybody waits for.
 func (o *object) ready() bool {
@@ -95,6 +105,9 @@ func (o *object) ready() bool {
 	return s.ObservedGeneration >= o.Metadata.Generation &&
 		s.UpdatedReplicas >= pods && s.Replicas <= s.UpdatedReplicas && s.AvailableReplicas >= s.UpdatedReplicas
 }
+
+// empty says that nobody wants a pod of it.
+func (o *object) empty() bool { return o.Spec.Replicas != nil && *o.Spec.Replicas == 0 }
 
 var digest = regexp.MustCompile(`^@sha256:[0-9a-f]{64}$`)
 

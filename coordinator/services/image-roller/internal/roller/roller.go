@@ -16,13 +16,16 @@ import (
 )
 
 const (
-	// The first look at the cluster and at GitHub is tried again for so long.
-	patience = 8 * time.Minute
-	// A new version of this program has so long to take over (Watch). It is longer than
-	// patience, because GitHub or the API server may be away for a moment.
-	takeOver = 12 * time.Minute
+	// The first look at the cluster and at GitHub is tried again for so long, with pauses
+	// that get longer.
+	patience     = 20 * time.Minute
+	longestPause = time.Minute
 	// A Deployment has so long to get ready, as Kubernetes itself gives it by default.
 	readyTime = 10 * time.Minute
+	// A pod gets its node in seconds. Without one for so long, it waits in vain.
+	nodeTime = 2 * time.Minute
+	// An image that is to blame has been on its node for so long.
+	fairTime = 5 * time.Minute
 	// The image from before has so long to be ready again.
 	backTime = 5 * time.Minute
 	// After this time a run begins with no further workload: what it has begun ends before
@@ -57,6 +60,7 @@ type Roller struct {
 
 	begun   time.Time
 	notDone []string
+	noNode  bool // in this run a pod has found none
 }
 
 // Roll does one round. It replaces itself first: a version that could not do that would
@@ -69,8 +73,8 @@ func (r *Roller) Roll(ctx context.Context) error {
 		if err = r.held(ctx); err != nil {
 			return err
 		}
-		if own, err = r.Cluster.read(ctx, Own); err != nil {
-			return fmt.Errorf("the CronJob %s cannot be read: %w", Own.Name, err)
+		if own, err = r.readOwn(ctx); err != nil {
+			return err
 		}
 		if m, err = r.readMain(ctx); err != nil {
 			return err
@@ -88,7 +92,7 @@ func (r *Roller) Roll(ctx context.Context) error {
 	}
 	r.Log.Info("main is read", slog.String("commit", m.commit), slog.Time("of", m.time))
 
-	installed, late := 0, []Workload{}
+	missing, late := 0, []Workload{}
 	for _, w := range Workloads {
 		if time.Since(r.begun) > beginTime {
 			r.fail(w, errors.New("no time left in this run, the next one goes on"))
@@ -99,9 +103,9 @@ func (r *Roller) Roll(ctx context.Context) error {
 		switch {
 		case isMissing(err):
 			r.Log.Info("is not installed", slog.String("workload", w.Name))
-			continue
+			missing++
 		case errors.As(err, &held):
-			return errors.Join(err, r.result())
+			return errors.Join(fmt.Errorf("stopped at %s: %w", w.Name, err), r.result())
 		case ctx.Err() != nil:
 			return errors.Join(fmt.Errorf("this run was ended at %s", w.Name), err, r.result())
 		case err != nil:
@@ -109,9 +113,8 @@ func (r *Roller) Roll(ctx context.Context) error {
 		case !o.ready():
 			late = append(late, w)
 		}
-		installed++
 	}
-	if installed == 0 {
+	if missing == len(Workloads) {
 		return errors.New("the cluster has none of our workloads")
 	}
 	r.waitForRest(ctx, late)
@@ -133,10 +136,9 @@ func (r *Roller) result() error {
 // patiently tries again what cannot be done yet, each time after twice the pause.
 func (r *Roller) patiently(ctx context.Context, try func() error) error {
 	end := time.Now().Add(patience)
-	for pause := pollTime; ; pause *= 2 {
+	for pause := pollTime; ; pause = min(2*pause, longestPause) {
 		err := try()
-		var held *HeldError
-		if err == nil || errors.As(err, &held) || errors.Is(err, errReplaced) || time.Now().Add(pause).After(end) {
+		if err == nil || !passes(err) || time.Now().Add(pause).After(end) {
 			return err
 		}
 		r.Log.Warn("tried again", slog.Duration("after", pause), slog.String("error", err.Error()))
@@ -191,8 +193,10 @@ func (r *Roller) roll(ctx context.Context, w Workload, m *branch) (*object, erro
 		return nil, err
 	}
 	name := w.Containers[0]
-	var set, undone bool             // what this run has done
-	var since time.Time              // it waits
+	var set bool    // this run has set the image of main
+	var try trial   // how it fares
+	var gone string // why this run has taken it back, and when
+	var back time.Time
 	away := time.Now().Add(awayTime) // the API server may be, until then
 	wait := func() bool {
 		away = time.Now().Add(awayTime + pollTime)
@@ -219,18 +223,21 @@ func (r *Roller) roll(ctx context.Context, w Workload, m *branch) (*object, erro
 
 		var p patch
 		switch {
-		case undone:
-			if !o.ready() {
-				if time.Since(since) < backTime && wait() {
-					continue
-				}
-				return nil, fmt.Errorf("%s did not get ready, and %s from before is not ready either", short(o.note(rollBroken)), short(live))
+		case gone != "" && o.ready():
+			return nil, fmt.Errorf("%s; %s from before is back", gone, short(live))
+
+		case gone != "":
+			if time.Since(back) < backTime && wait() {
+				continue
 			}
-			return nil, fmt.Errorf("%s did not get ready, %s from before is back", short(o.note(rollBroken)), short(live))
+			return nil, fmt.Errorf("%s; %s from before is back and not ready either", gone, short(live))
 
 		case live != want && want != o.note(rollBroken): // main names a new one
 			if o.Spec.Paused {
 				return nil, errors.New("somebody has paused it, it is left alone")
+			}
+			if r.noNode && o.Spec.Strategy.Type == "Recreate" && !o.empty() {
+				return nil, errors.New("its pod ends before the new one begins, and another one has just found no node: the next run goes on")
 			}
 			if err := backwards(o, m); err != nil {
 				return nil, err
@@ -259,37 +266,81 @@ func (r *Roller) roll(ctx context.Context, w Workload, m *branch) (*object, erro
 		case o.Spec.Paused:
 			return nil, errors.New("somebody has paused it, it is left alone")
 
-		case o.Status.ObservedGeneration < o.Metadata.Generation && !since.IsZero() && time.Since(since) >= readyTime:
-			// The image is not to blame: the cluster has not even begun with it.
-			return nil, errors.New("the cluster has not taken up the change yet")
-
-		case since.IsZero() || time.Since(since) < readyTime:
-			if since.IsZero() {
-				since = time.Now()
-			}
-			if !wait() {
-				return nil, fmt.Errorf("%s is not ready yet, the next run goes on: %w", short(live), ctx.Err())
-			}
-			continue
-
 		default:
-			r.Log.Error("does not get ready", slog.String("workload", w.Name), slog.String("image", short(live)), slog.String("back to", short(previous)))
+			placed, why, err := r.Cluster.placed(ctx, o, name)
+			try.look(placed, why, err)
+			over, broken := try.verdict()
+			if !over {
+				if !wait() {
+					return nil, fmt.Errorf("%s is not ready yet, the next run goes on: %w", short(live), ctx.Err())
+				}
+				continue
+			}
 			p = r.setImage(m, previous, name)
 			p.notes[rollPrevious] = nil
-			p.notes[rollBroken] = live
+			if broken {
+				p.notes[rollBroken] = live
+			}
 		}
 
 		switch err := r.write(ctx, w, o, p); {
 		case err == nil:
 			away = time.Now().Add(awayTime)
-			set = set || p.images[name] == want
-			if _, back := p.notes[rollBroken].(string); back {
-				set, undone, since = false, true, time.Now()
+			switch p.images[name] {
+			case "":
+			case want:
+				set = true
+			default:
+				set, back = false, time.Now()
+				if gone = short(live) + " did not get ready"; p.notes[rollBroken] == nil {
+					r.noNode = true
+					gone = fmt.Sprintf("%s was not tried, the next run does it again: %s", short(live), try.why)
+				}
+				r.Log.Error("goes back", slog.String("workload", w.Name), slog.String("to", short(previous)), slog.String("because", gone))
 			}
 		case !passes(err) || time.Now().After(away) || !sleep(ctx, pollTime):
 			return nil, err
 		}
 	}
+}
+
+// trial is how an image fares that is not ready yet. It is only to blame when a pod has
+// had a node: a node that is full or closed takes no pod, whatever its image is.
+type trial struct {
+	begun time.Time
+	lost  time.Time // since then a pod has no node; zero = each has one
+	home  time.Time // since then each has one
+	why   string
+}
+
+func (t *trial) look(placed bool, why string, err error) {
+	now := time.Now()
+	if t.begun.IsZero() {
+		t.begun = now
+	}
+	switch {
+	case err != nil: // nobody knows; what was known before stays
+		if t.why == "" {
+			t.why = "its pods cannot be read: " + err.Error()
+		}
+	case placed:
+		t.lost = time.Time{}
+		if t.home.IsZero() {
+			t.home = now
+		}
+	default:
+		t.home, t.why = time.Time{}, "its pod has no node: "+why
+		if t.lost.IsZero() {
+			t.lost = now
+		}
+	}
+}
+
+func (t *trial) verdict() (over, broken bool) {
+	if !t.lost.IsZero() && time.Since(t.lost) >= nodeTime {
+		return true, false
+	}
+	return time.Since(t.begun) >= readyTime, !t.home.IsZero() && time.Since(t.home) >= fairTime
 }
 
 // setImage is the patch with an image for these containers, and with who sets it.

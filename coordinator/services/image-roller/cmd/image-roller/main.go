@@ -44,7 +44,7 @@ func run(args []string) int {
 		Image:   os.Getenv("POD_IMAGE"),
 		Log:     log,
 	}
-	if len(args) != 1 || r.Pod == "" || r.Image == "" {
+	if len(args) != 1 || r.Pod == "" {
 		log.Error("usage: POD_NAME=<name> POD_IMAGE=<image> image-roller roll|watch")
 		return 2
 	}

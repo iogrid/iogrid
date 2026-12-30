@@ -11,8 +11,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,7 +73,7 @@ func (e *refusal) Error() string { return fmt.Sprintf("the cluster answers %d: %
 // server is away, busy, or somebody else has changed the object in the meantime.
 func passes(err error) bool {
 	var held *HeldError
-	if errors.As(err, &held) {
+	if errors.As(err, &held) || errors.Is(err, errReplaced) {
 		return false
 	}
 	var no *refusal
@@ -102,6 +104,56 @@ func (c *Cluster) hold(ctx context.Context) (string, error) {
 	return ns.note("iogrid.org/roll-hold"), err
 }
 
+// pod is what this program reads of the pods of a Deployment.
+type pod struct {
+	Metadata struct{ DeletionTimestamp *time.Time }
+	Spec     struct {
+		NodeName   string
+		Containers []container
+	}
+	Status struct {
+		Phase      string
+		Conditions []struct{ Type, Status, Message string }
+	}
+}
+
+// placed says whether each pod with the live image has a node, and if not, why, in the
+// words of the scheduler. A pod that has ended, as one that a full node throws out, has
+// been replaced by another one.
+func (c *Cluster) placed(ctx context.Context, o *object, name string) (bool, string, error) {
+	var labels []string
+	for key, value := range o.Spec.Selector.MatchLabels {
+		labels = append(labels, key+"="+value)
+	}
+	slices.Sort(labels)
+	var list struct{ Items []pod }
+	query := url.Values{"labelSelector": {strings.Join(labels, ",")}}
+	if err := c.call(ctx, http.MethodGet, "/api/v1/namespaces/"+namespace+"/pods?"+query.Encode(), nil, &list); err != nil {
+		return false, "", err
+	}
+	found := false
+	for _, p := range list.Items {
+		if p.Metadata.DeletionTimestamp != nil || p.Status.Phase == "Failed" || p.Status.Phase == "Succeeded" ||
+			!slices.Contains(p.Spec.Containers, container{name, o.image(name)}) {
+			continue
+		}
+		found = true
+		if p.Spec.NodeName != "" {
+			continue
+		}
+		for _, is := range p.Status.Conditions {
+			if is.Type == "PodScheduled" {
+				return false, is.Message, nil
+			}
+		}
+		return false, "nobody has looked for one yet", nil
+	}
+	if !found {
+		return false, "the cluster has not made it yet", nil
+	}
+	return true, "", nil
+}
+
 // patch is the one kind of change that this program makes.
 type patch struct {
 	images map[string]string // by the name of the container
@@ -112,7 +164,11 @@ type patch struct {
 // goes with it, and the API server answers 409 for an older one.
 func (c *Cluster) write(ctx context.Context, w Workload, read *object, p patch) error {
 	type fields = map[string]any
-	body := fields{"metadata": fields{"resourceVersion": read.Metadata.ResourceVersion, "annotations": p.notes}}
+	meta := fields{"resourceVersion": read.Metadata.ResourceVersion}
+	if len(p.notes) > 0 {
+		meta["annotations"] = p.notes
+	}
+	body := fields{"metadata": meta}
 	if len(p.images) > 0 {
 		var containers []fields
 		for name, image := range p.images {

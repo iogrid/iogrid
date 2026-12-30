@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,13 +25,15 @@ func img(name string, n int) string { return fmt.Sprintf("%s%s@sha256:%064x", re
 
 // world is a cluster and a GitHub that run in the memory and in the time of the test.
 type world struct {
+	sync.Mutex
 	t       *testing.T
 	live    map[string]map[string]any // by path
 	since   map[string]time.Time      // the last change of a Deployment's pods, by path
 	ns      map[string]any
-	broken  map[string]bool // images whose pods never get ready
-	start   time.Duration   // what the pods of the others need
-	names   map[string]string
+	serves  map[string]string // the image of the pod that takes requests, by path
+	broken  map[string]bool   // images whose pods never get ready
+	start   time.Duration     // what the pods of the others need
+	full    [][2]time.Time    // in these times the node takes no pod
 	files   map[string]string // what main has, by the path under infra/k8s/base
 	commit  string
 	of      time.Time
@@ -46,7 +49,7 @@ type world struct {
 // newWorld has every workload of the list with its first image, in main and live.
 func newWorld(t *testing.T) *world {
 	w := &world{
-		t: t, live: map[string]map[string]any{}, since: map[string]time.Time{}, broken: map[string]bool{},
+		t: t, live: map[string]map[string]any{}, since: map[string]time.Time{}, broken: map[string]bool{}, serves: map[string]string{},
 		start: 20 * time.Second, files: map[string]string{}, commit: strings.Repeat("c", 40), of: time.Now().Add(-time.Hour),
 		ns: map[string]any{"kind": "Namespace", "metadata": map[string]any{"name": namespace}},
 	}
@@ -86,10 +89,15 @@ func (w *world) run(l Workload, image string) {
 		containers = append(containers, map[string]any{"name": c, "image": "other/" + c + ":1"})
 	}
 	pods := map[string]any{"template": map[string]any{"spec": map[string]any{"containers": containers}}}
+	if l.Name == Own.Name {
+		pods["template"].(map[string]any)["metadata"] = map[string]any{"annotations": map[string]any{podImage: image}}
+	}
 	if l.Kind == cronJob {
 		pods = map[string]any{"schedule": "1 * * * *", "jobTemplate": map[string]any{"spec": pods}}
 	} else {
 		pods["replicas"] = 1
+		pods["selector"] = map[string]any{"matchLabels": map[string]any{"app": l.Name}}
+		w.serves[objectPath(l)] = image
 	}
 	w.live[objectPath(l)] = map[string]any{"kind": l.Kind, "spec": pods, "metadata": map[string]any{
 		"name": l.Name, "namespace": namespace, "generation": 1, "resourceVersion": "1",
@@ -169,6 +177,9 @@ func (w *world) change(o map[string]any, path string, patch map[string]any) {
 	if !reflect.DeepEqual(before, copyOf(o["spec"].(map[string]any))) {
 		meta["generation"] = number(meta["generation"]) + 1
 		w.since[path] = time.Now()
+		if strategy, ok := o["spec"].(map[string]any)["strategy"].(map[string]any); ok && strategy["type"] == "Recreate" {
+			w.serves[path] = ""
+		}
 	}
 }
 
@@ -222,16 +233,64 @@ func (w *world) status(o map[string]any, path string) {
 	if o["kind"] != deployment {
 		return
 	}
-	pods, passed := number(spec["replicas"]), time.Since(w.since[path])
+	pods, image := number(spec["replicas"]), w.image(meta["name"].(string))
 	s := map[string]any{"observedGeneration": meta["generation"], "replicas": pods, "updatedReplicas": pods, "availableReplicas": pods}
+	home := w.home(path)
+	if !w.broken[image] && !home.IsZero() && time.Since(home) >= w.start {
+		w.serves[path] = image
+	}
 	switch {
-	case w.since[path].IsZero() && !w.broken[w.image(meta["name"].(string))]:
-	case passed < time.Second: // it has not looked yet
+	case !w.since[path].IsZero() && time.Since(w.since[path]) < time.Second: // it has not looked yet
 		s["observedGeneration"] = number(meta["generation"]) - 1
-	case passed < w.start || w.broken[w.image(meta["name"].(string))]:
+	case pods == 0 || w.serves[path] == image && !w.broken[image]:
+	case w.serves[path] == "":
+		s["availableReplicas"] = 0
+	default:
 		s["replicas"], s["availableReplicas"] = pods+1, pods // the old pod serves
 	}
 	o["status"] = s
+}
+
+// home says since when the newest pod has its node; zero = it has none.
+func (w *world) home(path string) time.Time {
+	at := w.since[path].Add(time.Second)
+	for _, f := range w.full {
+		if at.Before(f[1]) && !f[0].After(time.Now()) { // a pod from before is thrown out
+			at = f[1]
+		}
+	}
+	if at.After(time.Now()) {
+		return time.Time{}
+	}
+	return at
+}
+
+func (w *world) pods(label string) map[string]any {
+	name := strings.TrimPrefix(label, "app=")
+	_, path := w.find(name)
+	image := w.image(name)
+	pod := func(image, node, phase string) map[string]any {
+		return map[string]any{
+			"metadata": map[string]any{"name": "some"},
+			"spec":     map[string]any{"nodeName": node, "containers": []any{map[string]any{"name": name, "image": image}}},
+			"status":   map[string]any{"phase": phase},
+		}
+	}
+	leaves := pod(image, "", "Pending")
+	leaves["metadata"].(map[string]any)["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+	list := []any{pod(image, "", "Failed"), leaves, pod(w.serves[path], "node", "Running")}
+	switch {
+	case w.serves[path] == image || time.Since(w.since[path]) < time.Second:
+	case w.home(path).IsZero():
+		p := pod(image, "", "Pending")
+		p["status"].(map[string]any)["conditions"] = []any{map[string]any{
+			"type": "PodScheduled", "status": "False", "message": "untolerated taint {node.kubernetes.io/disk-pressure: }",
+		}}
+		list = append(list, p)
+	default:
+		list = append(list, pod(image, "node", "Running"))
+	}
+	return map[string]any{"kind": "PodList", "items": list}
 }
 
 func answer(code int, v any) *http.Response {
@@ -248,6 +307,8 @@ type trip func(*http.Request) (*http.Response, error)
 func (f trip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func (w *world) api(r *http.Request) (*http.Response, error) {
+	w.Lock()
+	defer w.Unlock()
 	if err := r.Context().Err(); err != nil {
 		return nil, err
 	}
@@ -268,6 +329,9 @@ func (w *world) api(r *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Path == "/api/v1/namespaces/iogrid" && r.Method == http.MethodGet {
 		return answer(200, w.ns), nil
+	}
+	if r.URL.Path == "/api/v1/namespaces/iogrid/pods" && r.Method == http.MethodGet {
+		return answer(200, w.pods(r.URL.Query().Get("labelSelector"))), nil
 	}
 	if o == nil {
 		return refuse(404, "not found"), nil
@@ -307,7 +371,9 @@ func (w *world) narrow(p map[string]any) {
 	meta := p["metadata"].(map[string]any)
 	only(p, "metadata", "spec")
 	only(meta, "resourceVersion", "annotations")
-	only(meta["annotations"].(map[string]any), rolledFrom, rollPrevious, rollBroken)
+	if notes, ok := meta["annotations"]; ok {
+		only(notes.(map[string]any), rolledFrom, rollPrevious, rollBroken)
+	}
 	if meta["resourceVersion"] == "" || meta["resourceVersion"] == nil {
 		w.t.Errorf("a patch without a resource version: %v", p)
 	}
@@ -316,7 +382,6 @@ func (w *world) narrow(p map[string]any) {
 		if meta, ok := spec["metadata"].(map[string]any); ok {
 			only(meta, "annotations")
 			only(meta["annotations"].(map[string]any), podImage)
-			delete(spec, "metadata")
 		}
 		if list, ok := spec["containers"].([]any); ok {
 			for _, c := range list {
@@ -324,13 +389,18 @@ func (w *world) narrow(p map[string]any) {
 			}
 			return
 		}
-		for _, inner := range spec {
-			spec = inner.(map[string]any)
+		for _, key := range []string{"jobTemplate", "template", "spec"} {
+			if inner, ok := spec[key].(map[string]any); ok {
+				spec = inner
+				break
+			}
 		}
 	}
 }
 
 func (w *world) codeload(r *http.Request) (*http.Response, error) {
+	w.Lock()
+	defer w.Unlock()
 	w.calls++
 	if r.URL.String() != archive || len(r.Header) != 0 {
 		w.t.Errorf("a call to %s with %v", r.URL, r.Header)
@@ -338,7 +408,11 @@ func (w *world) codeload(r *http.Request) (*http.Response, error) {
 	if w.github != nil {
 		return w.github()
 	}
-	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(w.archive()))}, nil
+	return file(w.archive()), nil
+}
+
+func file(content []byte) *http.Response {
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(content))}
 }
 
 func (w *world) archive() []byte {
@@ -367,6 +441,9 @@ func (w *world) archive() []byte {
 
 // roller is this program in a pod with this name that is made now.
 func (w *world) roller(pod string) *Roller {
+	w.t.Helper()
+	own, _ := w.find(Own.Name)
+	template := own["spec"].(map[string]any)["jobTemplate"].(map[string]any)["spec"].(map[string]any)["template"].(map[string]any)
 	return &Roller{
 		Cluster: Cluster{
 			URL: "https://cluster", HTTP: &http.Client{Transport: trip(w.api)},
@@ -374,7 +451,7 @@ func (w *world) roller(pod string) *Roller {
 		},
 		GitHub: &http.Client{Transport: trip(w.codeload), CheckRedirect: NoRedirect},
 		Pod:    pod,
-		Image:  w.image(Own.Name, itself),
+		Image:  template["metadata"].(map[string]any)["annotations"].(map[string]any)[podImage].(string),
 		Log:    slog.New(slog.NewTextHandler(w.t.Output(), nil)),
 	}
 }
