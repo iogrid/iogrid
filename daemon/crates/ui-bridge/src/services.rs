@@ -39,6 +39,11 @@ pub enum What {
         /// Or off.
         on: bool,
     },
+    /// Programs of ioGrid's customers beside them, each in a virtual machine.
+    Others {
+        /// Or off.
+        on: bool,
+    },
     /// Help with signing in.
     Help {
         /// Or off.
@@ -188,6 +193,7 @@ mod tests {
         for what in [
             r#"{"do":"look"}"#,
             r#"{"do":"models","on":false}"#,
+            r#"{"do":"others","on":true}"#,
             r#"{"do":"help","on":true}"#,
             r#"{"do":"let-in"}"#,
             r#"{"do":"take-out","key":"k"}"#,
@@ -200,6 +206,7 @@ mod tests {
         let want = [
             What::Look,
             What::Models { on: false },
+            What::Others { on: true },
             What::Help { on: true },
             What::LetIn,
             What::TakeOut { key: "k".into() },
@@ -215,6 +222,12 @@ mod tests {
             block it: then iCloud, iMessage and the App Store can stop working on it, also for you. Apple's terms \
             do not provide for this. You can switch it off at any time; the serial number cannot be taken back.";
         let words: Vec<&str> = PAGE.split_whitespace().collect();
+        assert!(words.join(" ").contains(text));
+        let text = "Customers of ioGrid run programs of their own on this Mac. Each has a small virtual machine of \
+            its own: it sees nothing of yours, and it has neither the internet nor your home network. While one \
+            runs, it takes processors, memory and disk of this Mac, and builds and AI models wait when they do \
+            not fit beside it. 40 GB of the disk stay free. You can switch it off at any time; then the program ends \
+            at once, and all that belongs to it is deleted.";
         assert!(words.join(" ").contains(text));
     }
 

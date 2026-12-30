@@ -128,7 +128,9 @@ async fn begin(ready_after: Duration, office: Office) -> Trial {
     let base = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let place = Arc::new(MadeUp::new(ready_after));
+    let mut place = MadeUp::new(ready_after);
+    place.ai.push("words".into());
+    let place = Arc::new(place);
     let allowed = Arc::<Mutex<Allowed>>::default();
     let (line, up) = watch::channel(true);
     let now = Arc::clone(&allowed);
@@ -341,6 +343,7 @@ async fn the_owner_takes_his_computer_back() {
     *it.allowed.lock() = Allowed {
         nothing_new: Some("you have paused it".into()),
         nothing_at_all: true,
+        nothing_of_ours: false,
         internet: true,
     };
     let reports = it.reports("a").await;
@@ -359,6 +362,35 @@ async fn the_owner_takes_his_computer_back() {
         }
     };
     timeout(Duration::from_secs(20), wait).await.unwrap();
+}
+
+/// ioGrid's own models leave for a new version of iogridd, and what a customer has begun ends by itself.
+#[tokio::test]
+async fn our_own_end_alone() {
+    let orders = vec![
+        order("a", "iogrid.org/ai/words", json!({})),
+        order("b", "web", json!({})),
+    ];
+    let it = begin(Duration::ZERO, with(orders)).await;
+    it.until(|o| {
+        o.reports
+            .iter()
+            .filter(|(_, b)| b["stage"] == "ready")
+            .count()
+            == 2
+    })
+    .await;
+    *it.allowed.lock() = Allowed {
+        nothing_new: Some("it updates itself".into()),
+        nothing_of_ours: true,
+        ..Allowed::default()
+    };
+    let end = it.reports("a").await.pop().unwrap();
+    assert_eq!(end["failure"], "owner");
+    it.until(|o| o.polls.last().unwrap()["runs"] == "b").await;
+    sleep(Duration::from_millis(500)).await;
+    let last = it.office.lock().polls.last().unwrap()["runs"].clone();
+    assert_eq!(last, "b");
 }
 
 #[tokio::test]

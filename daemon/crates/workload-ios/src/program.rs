@@ -39,7 +39,7 @@ pub(crate) fn options(folder: &std::path::Path) -> Result<[String; 3], String> {
 }
 
 #[cfg(unix)]
-pub use unix::Programs;
+pub use unix::{forget_programs, Programs};
 
 #[cfg(unix)]
 mod unix {
@@ -57,9 +57,9 @@ mod unix {
     use super::{name, of_vm, DATA, IMAGE};
     use crate::images::Images;
     use crate::mac::{self, Blocked};
-    use crate::tart::COMMAND_LIMIT;
+    use crate::tart::{Tart, COMMAND_LIMIT};
     use crate::vm_host::Running;
-    use crate::Runner;
+    use crate::{Runner, Settings};
 
     /// ioGrid's own model needs a moment to leave.
     const LEAVES: Duration = Duration::from_secs(60);
@@ -68,6 +68,42 @@ mod unix {
 
     /// Where the disk is that every such machine starts from. An error says why it is not here, for the owner.
     pub type Disk = Box<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
+
+    /// Deletes all that is here for customers' programs: every machine, also one that still runs, their images, and
+    /// what the machines start from. The owner has switched them off, or never on.
+    pub async fn forget_programs(settings: &Settings) -> Result<(), String> {
+        let images = Tart::new(settings).images;
+        for run in there(&images)? {
+            tracing::info!(%run, "deleting the machine of a program: they are switched off");
+            delete(&images, &run).await?;
+        }
+        for folder in ["programs", "program-machine"] {
+            let folder = images.home.join(folder);
+            if folder.exists() {
+                crate::images::remove(folder).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn there(images: &Images) -> Result<Vec<RunId>, String> {
+        let folder = images.home.join("vms");
+        let names = std::fs::read_dir(&folder).and_then(|all| {
+            let name = |e: io::Result<std::fs::DirEntry>| e.map(|e| e.file_name());
+            all.map(name).collect::<io::Result<Vec<_>>>()
+        });
+        match names {
+            Ok(names) => Ok(names.iter().filter_map(|n| of_vm(n.to_str()?)).collect()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("{}: {e}", folder.display())),
+        }
+    }
+
+    async fn delete(images: &Images, run: &RunId) -> Result<(), String> {
+        // It has been asked to end before, or there is no time for that.
+        let gone = images.delete_vm(&images.home, &name(run), None, "0").await;
+        gone.map_err(|_| "the machine of an old program cannot be deleted".into())
+    }
 
     /// The part of this Mac that programs can have beside its builds and phones.
     pub struct Programs {
@@ -104,6 +140,11 @@ mod unix {
         /// all, and an older one would take a new one for a file of the owner.
         pub fn images_in(state_dir: &Path) -> PathBuf {
             crate::images::home(state_dir).join("programs")
+        }
+
+        /// The same for what every machine starts from.
+        pub fn machine_in(state_dir: &Path) -> PathBuf {
+            crate::images::home(state_dir).join("program-machine")
         }
 
         fn images(&self) -> &Images {
@@ -185,23 +226,11 @@ mod unix {
         }
 
         async fn delete(&self, run: &RunId) -> Result<(), String> {
-            // It has been asked to end before, or there is no time for that.
-            let images = self.images();
-            let gone = images.delete_vm(&images.home, &name(run), None, "0").await;
-            gone.map_err(|_| "the machine of an old program cannot be deleted".into())
+            delete(self.images(), run).await
         }
 
         fn there(&self) -> Result<Vec<RunId>, String> {
-            let folder = self.images().home.join("vms");
-            let names = std::fs::read_dir(&folder).and_then(|all| {
-                let name = |e: io::Result<std::fs::DirEntry>| e.map(|e| e.file_name());
-                all.map(name).collect::<io::Result<Vec<_>>>()
-            });
-            match names {
-                Ok(names) => Ok(names.iter().filter_map(|n| of_vm(n.to_str()?)).collect()),
-                Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-                Err(e) => Err(format!("{}: {e}", folder.display())),
-            }
+            there(self.images())
         }
 
         fn socket(&self, run: &RunId) -> PathBuf {

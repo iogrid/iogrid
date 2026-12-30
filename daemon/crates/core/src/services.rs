@@ -122,6 +122,7 @@ impl Code {
 #[derive(Serialize)]
 struct Now<'a> {
     models: Models,
+    others: Others,
     #[serde(flatten)]
     help: HelpNow<'a>,
     /// What did not work with this click.
@@ -139,6 +140,13 @@ struct Models {
     how: String,
     /// Why the choice does not count yet.
     waits: Option<String>,
+}
+
+/// Programs of other people, which the page shows beside the models only.
+#[derive(Serialize)]
+struct Others {
+    on: bool,
+    how: String,
 }
 
 #[derive(Serialize)]
@@ -254,6 +262,7 @@ impl Services {
                 }
                 self.connector.switch_programs(on).await?;
             }
+            What::Others { on } => self.connector.switch_programs_of_others(on).await?,
             What::Help { on } => {
                 if let Some(why) = why_no_help(looks, installed).filter(|_| on) {
                     return Err(why);
@@ -305,13 +314,20 @@ impl iogrid_ui_bridge::services::Services for Services {
             Err(why) => Some(why),
         };
         let missing = help.on && self.reader.is_missing();
+        let how = self.view.lock().programs.clone();
+        let (others, models): (Vec<_>, Vec<_>) =
+            how.lines().partition(|l| l.starts_with(run_ai::OF_OTHERS));
         let now = Now {
             models: Models {
                 on: config.programs,
                 cannot: why_no_models(&looks),
                 gb: run_ai::disk_gb(looks.memory_gb),
-                how: self.view.lock().programs.clone(),
+                how: models.join("\n"),
                 waits: self.renewal.why_none(),
+            },
+            others: Others {
+                on: config.programs_of_others,
+                how: others.concat(),
             },
             help: HelpNow {
                 help: &help,
@@ -483,6 +499,40 @@ mod tests {
         assert_eq!(is(&help(false).await.unwrap()), (true, false));
         assert_eq!(is(&models(false).await.unwrap()), (false, false));
         assert!(!programs());
+    }
+
+    /// A yes to our own models is none to programs of others, today or later.
+    #[tokio::test]
+    async fn programs_of_others_have_a_switch_of_their_own() {
+        let service = Service::new(true);
+        pair(&service);
+        let config = || DaemonConfig::read(service.dir.path()).unwrap();
+        let stored = || (config().programs, config().programs_of_others);
+        let person = Person::opens(&service).await;
+        let models = |on| person.clicks(&service, What::Models { on });
+        let others = |on| person.clicks(&service, What::Others { on });
+        let is = |now: &Value| (now["models"]["on"] == true, now["others"]["on"] == true);
+        assert_eq!(is(&others(true).await.unwrap()), (false, false));
+        assert_eq!(stored(), (false, false));
+        assert_eq!(is(&models(true).await.unwrap()), (true, false));
+        service.services.view.lock().programs =
+            "ready\nprograms of other people: none: it is busy\nAI models: x".into();
+        let now = others(true).await.unwrap();
+        assert_eq!((is(&now), stored()), ((true, true), (true, true)));
+        assert_eq!(
+            now["others"]["how"],
+            "programs of other people: none: it is busy"
+        );
+        assert_eq!(now["models"]["how"], "ready\nAI models: x");
+        assert!(!config().give_space_back);
+        until(|| service.services.renewal.is_due()).await;
+        // Everything that was here for them goes, also when he switches off both.
+        assert_eq!(is(&others(false).await.unwrap()), (true, false));
+        assert!(config().give_space_back && stored() == (true, false));
+        others(true).await.unwrap();
+        assert_eq!(is(&models(false).await.unwrap()), (false, false));
+        assert_eq!(is(&models(true).await.unwrap()), (true, false));
+        assert_eq!(stored(), (true, false));
     }
 
     #[tokio::test]

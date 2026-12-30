@@ -363,6 +363,36 @@ async fn a_request_goes_in_and_its_answer_comes_out() {
     assert!(matches!(why, Some(Trouble::Gone)));
 }
 
+/// What passes a way on to the machine may keep it open. So a frame says that nobody is there any more.
+#[tokio::test]
+async fn a_way_in_that_is_left_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("s");
+    let machine = tokio::net::UnixListener::bind(&socket).unwrap();
+    let its = async {
+        let (mut its, _) = machine.accept().await.unwrap();
+        its.write_all(&words(&Say::Hello).unwrap()).await.unwrap();
+        let (_, asks) = hears(&mut its).await;
+        assert!(matches!(
+            serde_json::from_slice(&asks),
+            Ok(Ask::Connect(80))
+        ));
+        its.write_all(&words(&Say::Open).unwrap()).await.unwrap();
+        loop {
+            match hears(&mut its).await.0 {
+                Kind::Data => {}
+                last => return last,
+            }
+        }
+    };
+    let ours = async {
+        let mut way = super::talk::connect(&socket, 80).await.unwrap();
+        way.write_all(b"half of a").await.unwrap();
+    };
+    let (last, ()) = tokio::join!(its, ours);
+    assert_eq!(last, Kind::Bye);
+}
+
 async fn hears(its: &mut Its) -> (Kind, Vec<u8>) {
     let mut head = [0; HEAD];
     its.read_exact(&mut head).await.unwrap();

@@ -31,6 +31,12 @@ pub fn is_on(config: &DaemonConfig) -> bool {
         ))
 }
 
+/// Whether customers' programs run here. On a Mac `programs` is the yes to ioGrid's own models, and these need
+/// one of their own.
+pub(crate) fn of_others(config: &DaemonConfig) -> bool {
+    is_on(config) && (cfg!(target_os = "linux") || config.programs_of_others)
+}
+
 /// What the owner reads before anything is known; empty without his yes.
 pub(crate) fn first_words(config: &DaemonConfig) -> String {
     match (config.programs, is_on(config)) {
@@ -41,7 +47,9 @@ pub(crate) fn first_words(config: &DaemonConfig) -> String {
 }
 
 /// What the owner allows at this moment. A program can stay for months, so unlike a build it ends when he
-/// pauses his computer, and its copy goes on elsewhere.
+/// pauses his computer, and its copy goes on elsewhere. Our own models never end by themselves, so a new version
+/// of iogridd would wait for them for ever, and with it every build and phone: they leave for that too, and come
+/// back after it.
 pub(crate) fn allowed(
     yes: bool,
     paused: Option<String>,
@@ -51,19 +59,24 @@ pub(crate) fn allowed(
     let off = (!yes).then(|| "you have switched programs off".to_string());
     Allowed {
         nothing_at_all: off.is_some() || paused.is_some() || renewal.moves(),
+        nothing_of_ours: renewal.why_none().is_some(),
         nothing_new: off.or(paused).or_else(|| renewal.why_none()),
         internet,
     }
 }
 
-/// True until the owner switches programs off. Also when his settings cannot be read, if that is no moment in
-/// which somebody writes them.
-pub(crate) async fn watch_the_yes(state_dir: &Path, yes: &AtomicBool) {
+/// `yes` is true until the owner's settings do not allow `what` any more ([`is_on`], [`of_others`]). Also when
+/// they cannot be read, if that is no moment in which somebody writes them.
+pub(crate) async fn watch_the_yes(
+    state_dir: &Path,
+    yes: &AtomicBool,
+    what: fn(&DaemonConfig) -> bool,
+) {
     let mut unreadable = 0;
     while unreadable < 3 {
         tokio::time::sleep(LOOK).await;
         match DaemonConfig::read(state_dir) {
-            Ok(config) if config.programs => unreadable = 0,
+            Ok(config) if what(&config) => unreadable = 0,
             Ok(_) => break,
             Err(_) => unreadable += 1,
         }
@@ -84,7 +97,7 @@ fn words(state: &str, cards: &[Card]) -> String {
 
 /// What the report says of programs; `None`: there are none here.
 pub(crate) async fn report(config: &DaemonConfig) -> Option<Programs> {
-    if !is_on(config) {
+    if !of_others(config) {
         return None;
     }
     Some(Programs {
@@ -97,9 +110,10 @@ pub(crate) async fn report(config: &DaemonConfig) -> Option<Programs> {
 /// No place has rules for this yet, and it refuses an order that asks for the internet.
 const PLACE_HAS_INTERNET: bool = false;
 
+/// A virtual machine on a Mac has none.
 #[cfg(not(target_os = "linux"))]
 async fn cards() -> Option<Vec<Card>> {
-    None
+    Some(Vec::new())
 }
 
 /// Whether the place is one that is made up, for coordinator/tests/builds. Never so in a release.
@@ -204,7 +218,7 @@ fn spawn_in(
             ends,
         );
         let watch = async {
-            watch_the_yes(&state_dir, &yes).await;
+            watch_the_yes(&state_dir, &yes, is_on).await;
             std::future::pending::<()>().await;
         };
         let work = async {
@@ -267,7 +281,20 @@ mod tests {
         };
         config.save().unwrap();
         let yes = AtomicBool::new(true);
-        let watch = watch_the_yes(folder.path(), &yes);
+        // The other one alone goes too, and the first one stays.
+        let others = AtomicBool::new(true);
+        config.programs_of_others = true;
+        config.save().unwrap();
+        config.programs_of_others = false;
+        let watch = watch_the_yes(folder.path(), &others, |c| c.programs_of_others);
+        tokio::pin!(watch);
+        let soon = tokio::time::timeout(LOOK * 3, &mut watch).await;
+        assert!(soon.is_err() && others.load(Relaxed));
+        config.save().unwrap();
+        watch.await;
+        assert!(!others.load(Relaxed));
+
+        let watch = watch_the_yes(folder.path(), &yes, |c| c.programs);
         tokio::pin!(watch);
         let soon = tokio::time::timeout(LOOK * 5, &mut watch).await;
         assert!(soon.is_err() && yes.load(Relaxed));

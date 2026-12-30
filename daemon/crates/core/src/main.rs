@@ -196,6 +196,11 @@ enum Cmd {
         /// the install command with IOGRID_PROGRAMS=1. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
         programs: Option<bool>,
+        /// Whether customers' own programs run on this Mac beside ioGrid's AI models, each in a virtual machine
+        /// of its own without internet (true or false). Normally not, and only with `--programs true`. Off
+        /// counts at once, on with the next start.
+        #[arg(long, env = "IOGRID_PROGRAMS_OF_OTHERS", value_parser = BoolishValueParser::new())]
+        programs_of_others: Option<bool>,
         /// Whether your own iPhone, iPad or Mac goes into the internet through this computer (true
         /// or false). Normally not. No customer gets in with it. Only here and in the browser on
         /// this computer, so that no website can switch it on. Both count at once.
@@ -489,12 +494,19 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::Configure {
             share_connection,
             programs,
+            programs_of_others,
             own_devices,
         }) => {
             if let Some(yes) = own_devices {
                 println!("{}", let_own_devices(&state_dir, yes)?);
             }
-            run_configure(&state_dir, &cli, share_connection, programs)
+            run_configure(
+                &state_dir,
+                &cli,
+                share_connection,
+                programs,
+                programs_of_others,
+            )
         }
         #[cfg(target_os = "linux")]
         Some(Cmd::PlaceHost {
@@ -850,11 +862,17 @@ fn run_configure(
     cli: &Cli,
     share_connection: Option<bool>,
     programs: Option<bool>,
+    programs_of_others: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
     config.share_connection = share_connection.unwrap_or(config.share_connection);
-    config.programs = programs.unwrap_or(config.programs);
+    config.switch_programs(programs.unwrap_or(config.programs));
+    let of_others = programs_of_others.unwrap_or(config.programs_of_others);
+    if of_others && !config.programs {
+        anyhow::bail!("--programs-of-others needs --programs true: nothing was changed");
+    }
+    config.switch_programs_of_others(of_others);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
@@ -1699,7 +1717,7 @@ mod cli_tests {
         // What is stored beside it says nothing about it.
         let_own_devices(&state, true).unwrap();
         let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
-        run_configure(&state, &cli, None, None).unwrap();
+        run_configure(&state, &cli, None, None, None).unwrap();
         assert!(own_devices::chosen(&state));
     }
 
@@ -1719,7 +1737,7 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None).unwrap();
         assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
         // This one belongs to `configure`, so nothing that starts the program can bring it.
         let share = ["--share-connection", "yes"];
@@ -1728,18 +1746,25 @@ mod cli_tests {
         let Some(Cmd::Configure {
             share_connection,
             programs,
+            programs_of_others,
             ..
         }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
-        assert_eq!(programs, None);
-        run_configure(dir.path(), &cli, share_connection, Some(true)).unwrap();
+        assert_eq!((programs, programs_of_others), (None, None));
+        // On a Mac this is a yes beside the first one, never without it.
+        assert!(run_configure(dir.path(), &cli, None, None, Some(true)).is_err());
+        run_configure(dir.path(), &cli, share_connection, Some(true), None).unwrap();
+        let of_others = || DaemonConfig::read(dir.path()).unwrap().programs_of_others;
+        assert!(!of_others());
+        run_configure(dir.path(), &cli, None, None, Some(true)).unwrap();
+        assert!(of_others());
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
-        assert!(cfg.share_connection && cfg.programs);
+        assert!(cfg.share_connection && cfg.programs && cfg.programs_of_others);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);

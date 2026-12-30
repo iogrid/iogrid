@@ -1779,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "iogrid-program-machine"
-version = "0.1.13"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "iogrid-program-machine",

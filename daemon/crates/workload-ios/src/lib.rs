@@ -85,7 +85,7 @@ use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
 #[cfg(unix)]
-pub use program::Programs;
+pub use program::{forget_programs, Programs};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
@@ -374,6 +374,8 @@ pub struct Settings {
     linux: android::Linux,
     /// Whether the owner allows Android builds.
     android: bool,
+    /// Whether he allows customers' own programs in machines of their own.
+    programs: bool,
     /// What a [`Runner`] with these settings builds for.
     platforms: Vec<Platform>,
     /// When the file of this program was made: another one is another program, also with
@@ -431,6 +433,7 @@ impl Settings {
             guest: images::Guest::default(),
             linux: android::Linux::default(),
             android: false,
+            programs: false,
             platforms: vec![Platform::Ios],
             program: made_at(std::env::current_exe()).unwrap_or(0),
         }
@@ -458,8 +461,35 @@ impl Settings {
         self
     }
 
-    /// What this Mac does for the choice of its owner, or why nothing.
+    /// Whether customers' own programs run here, each in a machine of its own. Without the owner's word none does.
+    #[must_use]
+    pub fn with_programs(mut self, allowed: bool) -> Self {
+        self.programs = allowed;
+        self
+    }
+
+    /// What this Mac does for the choice of its owner, or why nothing. Programs need what a virtual machine needs
+    /// and no image, so they can be alone.
     fn plan(
+        &self,
+        choice: RunnerChoice,
+        host: HostTools,
+    ) -> Result<(RunnerKind, Vec<Platform>), String> {
+        let builds = self.plan_for_builds(choice, host);
+        if builds.is_ok() || !self.programs || choice == RunnerChoice::Native {
+            return builds;
+        }
+        RunnerChoice::Tart.resolve(host)?;
+        self.host.carries_a_phone()?;
+        Ok((RunnerKind::Tart, Vec::new()))
+    }
+
+    /// Why this Mac takes no builds, whatever else it does.
+    pub fn why_no_builds(&self, choice: RunnerChoice) -> Option<String> {
+        self.plan_for_builds(choice, HostTools::detect()).err()
+    }
+
+    fn plan_for_builds(
         &self,
         choice: RunnerChoice,
         host: HostTools,
@@ -693,7 +723,7 @@ pub async fn give_space_back(choice: RunnerChoice, settings: &Settings) -> Resul
     if !settings.android {
         images.forget(Platform::Android).await?;
     }
-    if choice == RunnerChoice::Off && !settings.android {
+    if choice == RunnerChoice::Off && !settings.android && !settings.programs {
         // A Mac without them has 40 MB more. The next yes gets them again.
         if let Err(why) = tools_job::remove().await {
             tracing::warn!(why, "Tart and Softnet stay here");
@@ -745,7 +775,13 @@ impl Runner {
         self
     }
 
-    /// What this Mac builds for others, in the words of the service.
+    /// Whether customers' programs can have a machine here. Not where builds run straight on this Mac: nobody
+    /// counts what such a build takes.
+    pub fn has_machines(&self) -> bool {
+        self.kind == RunnerKind::Tart
+    }
+
+    /// What this Mac builds for others, in the words of the service. Empty: it is here for programs alone.
     pub fn workload_types(&self) -> Vec<&'static str> {
         let word = |platform: &Platform| match platform {
             Platform::Ios => "IOS_BUILD",

@@ -1,0 +1,12 @@
+# The sources of what debian.txt names, for release.sh: SHA-256 of the description of each source package, and its path
+# below https://snapshot.debian.org/archive/. The description has the SHA-256 of all other files of the package.
+fdda8f8dbdf5eb09a1c3c05dadac2f7666c0cc11fadaefec352c796496c01c25 debian-security/20261229T083517Z/pool/updates/main/l/linux/linux_6.12.122-1.dsc
+157c784912981f24499c917b2a25b6aecb9487065156efbcae97f58798e97f36 debian/20261229T083517Z/pool/main/g/grub2/grub2_2.12-9+deb13u4.dsc
+860abb653ecbe01a11bb7e41c9e09a45e83847bffa585f7a3d3c0f9401c9d4bb debian/20261229T083517Z/pool/main/e/e2fsprogs/e2fsprogs_1.47.2-3.dsc
+43e9b2cbebd10fdc598c4ad10217c8202c28de53af6eafc892c8e9b5cbf3a3a5 debian-security/20261229T083517Z/pool/updates/main/u/util-linux/util-linux_2.41.5-0+deb13u1.dsc
+4630a8fd42a075c8a23e6e07cd3c49f5d9467d39dcd55efc2ebf1406f7d1ffca debian/20261229T083517Z/pool/main/l/lvm2/lvm2_2.03.31-2.dsc
+e430b782a396e266f86c32fa779efadebfd40e6a0d10ddbd786fc47905f723b9 debian/20261229T083517Z/pool/main/libs/libselinux/libselinux_3.8.1-1.dsc
+5f317534eff1e33f0a5690a866ba2f2c9399c60ce9b74c89039d4de372420c5c debian-security/20261229T083517Z/pool/updates/main/p/pcre2/pcre2_10.46-1~deb13u3.dsc
+1b3405d671a82d1e20c9d99f52d4336aafe8543b28d04e91b7f1f586d3a667c7 debian/20261229T083517Z/pool/main/s/systemd/systemd_257.13-1~deb13u1.dsc
+cb6af220de216655ec55bb1f5abf3fa8f03e82c9956f120b313056e895c02ea6 debian/20261229T083517Z/pool/main/libc/libcap2/libcap2_2.75-10+deb13u1.dsc
+9d517f8d3de5e02723cae4a72cecb6716c12124650a1a5b64512cea6b5193bb3 debian-security/20261229T083517Z/pool/updates/main/g/glibc/glibc_2.41-12+deb13u6.dsc

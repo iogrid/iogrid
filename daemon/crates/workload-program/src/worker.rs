@@ -45,6 +45,8 @@ pub struct Allowed {
     pub nothing_new: Option<String>,
     /// He wants his computer back: what runs here ends.
     pub nothing_at_all: bool,
+    /// ioGrid's own models end here too, also when a customer's program stays.
+    pub nothing_of_ours: bool,
     /// He has said yes to the use of his line.
     pub internet: bool,
 }
@@ -101,7 +103,7 @@ pub struct Worker<P> {
     line: watch::Receiver<bool>,
     ready: Ready,
     going: Going,
-    runs: HashMap<String, watch::Sender<Option<Why>>>,
+    runs: HashMap<String, Stop>,
     /// What each task does. One that breaks off cannot say it.
     tasks: JoinSet<Over>,
     attempts: HashMap<Id, String>,
@@ -110,6 +112,21 @@ pub struct Worker<P> {
     answered: bool,
     /// Since then this program lives. What an earlier one had has ended before.
     began: Instant,
+}
+
+/// Ends a run.
+struct Stop {
+    /// It is one of ioGrid's own models.
+    ours: bool,
+    why: watch::Sender<Option<Why>>,
+}
+
+impl Stop {
+    /// The first reason counts.
+    fn ask(&self, why: Why) {
+        self.why
+            .send_if_modified(|now| now.is_none() && now.replace(why).is_none());
+    }
 }
 
 /// Why a run ends otherwise than by itself.
@@ -233,7 +250,7 @@ impl<P: Place> Worker<P> {
             });
         }
         for stop in self.runs.values() {
-            stop.send_replace(Some(Why::Shutdown));
+            stop.why.send_replace(Some(Why::Shutdown));
         }
         let all = async { while self.tasks.join_next().await.is_some() {} };
         if timeout(SHUTDOWN, all).await.is_err() {
@@ -273,9 +290,10 @@ impl<P: Place> Worker<P> {
     }
 
     fn owner_wants_it_back(&self) {
-        if (self.allowed)().nothing_at_all {
-            for stop in self.runs.values() {
-                stop.send_if_modified(|why| why.is_none() && why.replace(Why::Owner).is_none());
+        let now = (self.allowed)();
+        for stop in self.runs.values() {
+            if now.nothing_at_all || stop.ours && now.nothing_of_ours {
+                stop.ask(Why::Owner);
             }
         }
     }
@@ -304,9 +322,7 @@ impl<P: Place> Worker<P> {
         if let Some(active) = answer.active {
             for (attempt, stop) in &self.runs {
                 if !active.contains(attempt) {
-                    stop.send_if_modified(|why| {
-                        why.is_none() && why.replace(Why::Service).is_none()
-                    });
+                    stop.ask(Why::Service);
                 }
             }
             if self.ends.len() > ENDS_KEPT {
@@ -343,7 +359,8 @@ impl<P: Place> Worker<P> {
                 continue;
             };
             tracing::info!(%attempt, run = %order.run_id, "took a program");
-            let (stop, stopped) = watch::channel(None);
+            let (why, stopped) = watch::channel(None);
+            let ours = order.own_ai().is_some();
             let run = Run {
                 place: Arc::clone(&self.place),
                 service: self.service.clone(),
@@ -354,14 +371,14 @@ impl<P: Place> Worker<P> {
                 stopped,
             };
             self.going.lock().insert(attempt.clone());
-            self.begin(attempt, stop, run.whole());
+            self.begin(attempt, Stop { ours, why }, run.whole());
         }
     }
 
     fn only_report(&mut self, attempt: String, end: Over) {
-        let (stop, _) = watch::channel(None);
+        let (why, _) = watch::channel(None);
         let (service, name) = (self.service.clone(), attempt.clone());
-        self.begin(attempt, stop, async move {
+        self.begin(attempt, Stop { ours: false, why }, async move {
             report_the_end(&service, &name, &end).await;
             end
         });
@@ -370,7 +387,7 @@ impl<P: Place> Worker<P> {
     fn begin(
         &mut self,
         attempt: String,
-        stop: watch::Sender<Option<Why>>,
+        stop: Stop,
         task: impl std::future::Future<Output = Over> + Send + 'static,
     ) {
         self.runs.insert(attempt.clone(), stop);

@@ -226,3 +226,88 @@ async fn two_at_a_time_share_the_memory() {
     drop((place, other));
     assert_eq!(programs.free().await.unwrap().memory_mib, 20 * 1024);
 }
+
+/// A socket in a longer folder cannot be opened on a Mac, and no program would ever begin there.
+#[test]
+fn the_address_of_a_machine_is_short_enough() {
+    let home = crate::images::home(Path::new("/private/var/lib/iogrid"));
+    let socket = home.join("vms").join(name(&run('a'))).join("control.sock");
+    assert!(socket.as_os_str().len() <= 103, "{socket:?}");
+}
+
+/// The owner has switched them off. A build and its images stay.
+#[tokio::test]
+async fn without_the_owners_yes_nothing_of_programs_is_left() {
+    let mac = Mac::without_image();
+    mac.write("machine.img", "a kernel");
+    let (_runner, on) = programs(&mac, 1);
+    let machine = on.start(&run('a'), &machine(&mac)).await.unwrap();
+    std::mem::forget(machine);
+    let pid = format!("state/tart/vms/{}/pid", name(&run('a')));
+    wait_for("the machine", || mac.path(&pid).exists()).await;
+    let pid = mac.read(&pid);
+    std::fs::create_dir_all(mac.path("state/tart/vms/iogridd-making")).unwrap();
+    for folder in [
+        Programs::images_in(&mac.path("state")),
+        Programs::machine_in(&mac.path("state")),
+    ] {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("of a customer"), "x").unwrap();
+    }
+
+    forget_programs(&mac.settings()).await.unwrap();
+    assert!(!lives(&pid));
+    assert_eq!(mac.left(), ["iogridd-making"]);
+    let mut left: Vec<_> = std::fs::read_dir(mac.path("state/tart"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.retain(|name| name.starts_with("program"));
+    assert_eq!(left, [""; 0]);
+    // Most Macs never had any.
+    forget_programs(&mac.settings()).await.unwrap();
+}
+
+/// A yes to programs is none to builds, and the other way round.
+#[test]
+fn programs_can_be_alone_on_a_mac() {
+    let mac = HostTools {
+        macos_major: 26,
+        apple_silicon: true,
+        xcode: true,
+    };
+    let of = |memory_gb, programs| {
+        let host = Host {
+            memory_gb,
+            cpus: 10,
+        };
+        Settings::new("/nowhere".into(), 1, 2, 40, host).with_programs(programs)
+    };
+    let alone = Ok((RunnerKind::Tart, vec![]));
+    for memory_gb in [8, 16] {
+        assert_eq!(of(memory_gb, true).plan(RunnerChoice::Off, mac), alone);
+        assert!(of(memory_gb, false).plan(RunnerChoice::Off, mac).is_err());
+    }
+    let builds = Ok((RunnerKind::Tart, vec![Platform::Ios]));
+    assert_eq!(of(16, true).plan(RunnerChoice::Tart, mac), builds);
+    // It is too small for the iPhone, and says so to whoever wants that.
+    assert_eq!(of(8, true).plan(RunnerChoice::Tart, mac), alone);
+    assert!(of(8, false).plan(RunnerChoice::Tart, mac).is_err());
+    // Nobody counts what a build takes that runs straight on the Mac.
+    let native = Ok((RunnerKind::Native, vec![Platform::Ios]));
+    assert_eq!(of(16, true).plan(RunnerChoice::Native, mac), native);
+    let runner = |kind| Runner::new(kind, &of(16, true));
+    assert!(runner(RunnerKind::Tart).has_machines() && !runner(RunnerKind::Native).has_machines());
+    // Without a system that carries a virtual machine there is none for a program either.
+    let old = HostTools {
+        macos_major: 14,
+        ..mac
+    };
+    let intel = HostTools {
+        apple_silicon: false,
+        ..mac
+    };
+    for host in [old, intel] {
+        assert!(of(16, true).plan(RunnerChoice::Off, host).is_err());
+    }
+}

@@ -100,6 +100,13 @@ function models(now) {
   );
 }
 
+/** It comes with the models only, so it is there when those are on. */
+function others(now) {
+  by("others").hidden = !now.models.on;
+  by("others-on").checked = now.others.on;
+  say(by("others-how"), now.others.on ? now.others.how : "");
+}
+
 function help(now) {
   const { on, paused, waits, phones, helped } = now.help;
   const its = by("help-on");
@@ -126,9 +133,10 @@ function help(now) {
 }
 
 function show(now) {
-  say(words, now.wrong ?? "Each of the two is off until you switch it on.");
+  say(words, now.wrong ?? "Each of these is off until you switch it on.");
   words.classList.toggle("wrong", now.wrong !== null);
   models(now.models);
+  others(now);
   help(now);
   const first = by("parts").hidden;
   by("parts").hidden = false;
@@ -165,6 +173,7 @@ function wants(what) {
 }
 
 by("models-on").addEventListener("change", (e) => wants({ do: "models", on: e.target.checked }));
+by("others-on").addEventListener("change", (e) => wants({ do: "others", on: e.target.checked }));
 by("help-on").addEventListener("change", (e) => wants({ do: "help", on: e.target.checked }));
 by("let-in").addEventListener("click", () => wants({ do: "let-in" }));
 

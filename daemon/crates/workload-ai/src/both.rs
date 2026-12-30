@@ -15,6 +15,8 @@ pub struct Both {
     programs: Option<Arc<dyn Place>>,
     /// The runs that are with `ai`.
     runs: Mutex<HashSet<RunId>>,
+    /// Why the machines could give nothing the last time.
+    why_none: Mutex<Option<String>>,
 }
 
 impl Both {
@@ -24,7 +26,14 @@ impl Both {
             ai,
             programs,
             runs: Mutex::default(),
+            why_none: Mutex::default(),
         }
+    }
+
+    /// Why no customer's program could come when this Mac was asked the last time, for its owner. The service
+    /// hears only what the Mac has.
+    pub fn why_no_programs(&self) -> Option<String> {
+        self.why_none.lock().clone()
     }
 
     fn of(&self, run: &RunId) -> Result<&Arc<dyn Place>, Trouble> {
@@ -50,7 +59,9 @@ impl Place for Both {
         let Some(programs) = &self.programs else {
             return ai;
         };
-        match (programs.offer().await, ai) {
+        let offer = programs.offer().await;
+        *self.why_none.lock() = offer.as_ref().err().cloned();
+        match (offer, ai) {
             (Ok(offer), Ok(ai)) => Ok(Offer { ai: ai.ai, ..offer }),
             (Err(_), Ok(ai)) => Ok(ai),
             (other, Err(_)) => other,
