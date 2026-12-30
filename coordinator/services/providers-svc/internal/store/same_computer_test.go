@@ -630,6 +630,7 @@ func testSameComputer(t *testing.T, s Store) {
 		if stays.ID == gone.ID {
 			t.Fatal("one entry only")
 		}
+		heard(t, gone, 10*time.Minute) // later than the one on his page
 		must(t, s.RemoveProvider(ctx, owner, gone.ID))
 		heard(t, stays, time.Hour)
 		got := setUp(t, owner, "studio", mark)
