@@ -88,7 +88,7 @@ spec:
           port: 8080
           weight: 1
     # Requests to a customer's own program on somebody's computer, whatever path it has, to the door for AI
-    # (ADR 0014), and of an iPhone to the Mac of its own person. The service has its own limit of time.
+    # (ADR 0014), and of an iPhone to the Mac that helps it. The service has its own limit of time.
     - matches:
         - path:
             type: RegularExpression
@@ -98,7 +98,7 @@ spec:
             value: "^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$"
         - path:
             type: RegularExpression
-            value: "^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$"
+            value: "^/v1/sign-in-help/(find|[0-9a-f]{32}/(join|ask))$"
       timeouts:
         request: 0s
       filters:
