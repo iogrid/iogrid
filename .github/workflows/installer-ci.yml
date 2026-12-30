@@ -330,6 +330,57 @@ jobs:
           XDG_RUNTIME_DIR="$PWD" systemd-analyze --user verify /usr/lib/systemd/user/iogridd.service
       - uses: actions/upload-artifact@v4
         with:
+          name: linux-unsigned
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: The repositories for apt and dnf, on a new system of each kind
+        run: |
+          sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
+          export GNUPGHOME="$RUNNER_TEMP/trial"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --quiet --passphrase '' --quick-generate-key "a trial" rsa3072 sign 1d
+          key=$(gpg --list-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          printf '#!/bin/sh\necho "iogridd 0.0.1 (the version before)"\n' >before && chmod +x before
+          for arch in amd64 arm64; do installer/linux/build.sh 0.0.1 "$arch" before old; done
+          cp -r dist new
+          installer/linux/repo.sh old "$key"
+          installer/linux/repo.sh new "$key"
+          installer/test/linux-repo.sh old new debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 \
+            rockylinux/rockylinux:9 rockylinux/rockylinux:10 almalinux:9 fedora:latest \
+            quay.io/centos/centos:stream10 amazonlinux:2023
+
+  # The key that signs what apt and dnf install as root on every machine is in an environment
+  # that only a tag of a release reaches. This job runs nothing that a package brings.
+  linux-repositories:
+    name: signed for apt and dnf
+    if: github.ref_type == 'tag'
+    needs: linux-packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: linux-packages
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-unsigned
+          path: dist
+      - name: Sign
+        env:
+          KEY: ${{ secrets.LINUX_PACKAGES_KEY }}
+        run: |
+          sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
+          export GNUPGHOME="$RUNNER_TEMP/keys"
+          mkdir -m 700 "$GNUPGHOME"
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$KEY" | gpg --batch --quiet --import
+          installer/linux/repo.sh dist "$(cat installer/linux/key.fingerprint)"
+      - uses: actions/upload-artifact@v4
+        with:
           name: packages-linux
           path: dist/*
           if-no-files-found: error
@@ -510,7 +561,7 @@ jobs:
     if: >-
       ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
       && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
-    needs: [version, lint, build, e2e, linux-packages, mac, build-mac, e2e-mac, macos-package, windows-package]
+    needs: [version, lint, build, e2e, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.

@@ -19,6 +19,16 @@ license: Apache-2.0
 # iogridd calls curl when it pairs.
 depends:
   - curl
+# What a VPN exit needs. The Red Hat family comes without iptables.
+overrides:
+  deb:
+    recommends:
+      - iproute2
+      - iptables
+  rpm:
+    recommends:
+      - iproute
+      - iptables-nft
 
 contents:
   # The same place as installer/install.sh, so that there is never a second copy.
