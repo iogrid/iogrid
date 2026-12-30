@@ -214,7 +214,10 @@ WORK=$(mktemp -d /private/var/tmp/iogrid-trial.XXXXXX)
 # shellcheck disable=SC1091 # made just now
 . "$WORK/installer"
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then echo "made the account" >>"$marker"; fi
+# The installer has no pipefail: to it, a group that is not there is an answer and no fault.
+set +o pipefail
 make_account
+set -o pipefail
 if [ ! -e "$TOOLS" ]; then echo "made the tools" >>"$marker"; fi
 # The same files and checksums as with the install command.
 sh "$installer" vm-tools put
