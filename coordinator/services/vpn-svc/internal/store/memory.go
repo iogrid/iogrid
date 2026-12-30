@@ -587,6 +587,9 @@ func (m *Memory) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.
 	defer m.mu.RUnlock()
 	now := time.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if until := m.paidUntil(customerID); until.After(monthStart) && !until.After(now) {
+		monthStart = until
+	}
 	var total uint64
 	for _, s := range m.sessions {
 		if s.CustomerID == customerID && !s.CreatedAt.Before(monthStart) {

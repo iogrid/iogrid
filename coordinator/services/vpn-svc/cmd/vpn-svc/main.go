@@ -133,6 +133,7 @@ func main() {
 		}
 		defer counts.Close()
 		access.Traffic = store.NewTraffic(counts)
+		go store.MixMonthsEveryDay(ctx, counts, logger)
 	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")

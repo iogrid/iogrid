@@ -276,7 +276,9 @@ type Store interface {
 	// PaidUntil is the end of the last month that a customer has paid, the zero time if there is none.
 	PaidUntil(ctx context.Context, customerID uuid.UUID) (time.Time, error)
 
-	// SumCustomerBytesThisMonth returns total bytes_in + bytes_out
+	// SumCustomerBytesThisMonth is what counts against the free share: of what the computers have measured, and of what
+	// the phone says where none has. What went through during a paid month that is over does not count. It returns
+	// total bytes_in + bytes_out
 	// across every session this customer created since the start of the
 	// current calendar month (UTC). The free-tier quota check on
 	// RequestSession compares this against FreeTierQuotaBytes.

@@ -1,5 +1,5 @@
 -- A month of the VPN without a limit, paid from the balance. The VPN knows a number and no name, the balance knows
--- whose it is, and nothing that is kept here or there says which belongs to which (internal/ledger/vpn.go).
+-- whose it is, and no row here or there names the other one (ADR 0004, section 10, also about what is left).
 
 -- +goose Up
 -- +goose StatementBegin
@@ -28,12 +28,16 @@ ALTER TABLE credit_entry DROP CONSTRAINT IF EXISTS credit_entry_kind_check;
 ALTER TABLE credit_entry ADD CONSTRAINT credit_entry_kind_check
     CHECK (kind IN ('grant', 'topup', 'takeback', 'reserve', 'close', 'refund', 'freeze', 'unfreeze', 'send', 'send_back', 'storage', 'earned', 'vpn'));
 
--- A paid month. Whoever knows the secret behind paid may use it once. When that was is not written down: beside the
+-- A paid month. Whoever knows the fingerprint behind paid may use it once. When that was is not written down: beside the
 -- times of the VPN it would say who it was.
 CREATE TABLE IF NOT EXISTS vpn_month (
     paid  TEXT PRIMARY KEY CHECK (paid ~ '^[0-9a-f]{64}$'),
     claim TEXT CHECK (claim ~ '^[0-9a-f]{64}$') -- empty: nobody has used it
 );
+-- For the same reason the books keep only the day on which a customer of the VPN came, and not when he was last there.
+UPDATE api_key SET created_at = date_trunc('day', created_at, 'UTC'), last_used_at = NULL
+ WHERE label = 'consumer:self-registered' AND (last_used_at IS NOT NULL OR created_at <> date_trunc('day', created_at, 'UTC'));
+
 CREATE OR REPLACE FUNCTION vpn_month_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN

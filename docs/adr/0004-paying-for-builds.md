@@ -491,22 +491,34 @@ The balance also pays for the VPN: a month without a limit, 60 GRID (row `vpn_mo
 of the VPN by itself and asks for no name, and that stays so for whoever pays. So the payment and the VPN are kept apart:
 
 1. The app makes a secret of 32 random bytes and keeps it on the phone until the month is there.
-2. It pays with a fingerprint of the secret, `paid`, through `gateway-bff`, signed in. The ledger writes `vpn` with that
+2. It makes a fingerprint of the secret, `open`, and pays with a fingerprint of that, `paid`, through `gateway-bff`, signed in. The ledger writes `vpn` with that
    reference, and a row of `vpn_month`. The same fingerprint again is the same month, and the buyer never pays more than the
    price that he has seen (`most`).
-3. It shows the secret to `vpn-svc`, with the key of the VPN and without the login. `vpn-svc` makes `paid` of it and a second
-   fingerprint, `claim`, of the secret and the customer together, and asks `billing-svc` to use the month. The first claim wins,
-   the same one again gets the same yes, and any other one is refused.
-4. `vpn-svc` writes the month down under a third fingerprint, `used`, so it counts once. A month begins at the end of the last one.
+3. It shows the secret to `vpn-svc`, with the key of the VPN and without the login. `vpn-svc` makes `open` of it and another
+   fingerprint, `claim`, of the secret and the customer together, and asks `billing-svc` to use the month that `open` opens. So
+   whoever has read `paid`, in the ledger or on its way, can take no month with it. The first claim wins, the same one again gets
+   the same yes, and any other one is refused.
+4. `vpn-svc` writes the month down under one more fingerprint, `used`, so it counts once. A month begins at the end of the last one.
 
 Each step can be repeated, so an answer that is lost costs nobody anything: a saga that only goes forward. What was paid and
 never used can still be used, also when none is sold any more.
 
 **What the databases say.** `billing-svc` knows who paid, and not which customer of the VPN it was; `vpn-svc` knows the
-customer, and not who paid. The three fingerprints cannot be made from each other without the secret, which neither keeps.
-`vpn-svc` writes the last day and no time, and `vpn_month` keeps no time at all. What is left: somebody who has both
-databases, and a day on which one person paid and one customer began, can put the two together. And while the two calls run,
-both come from the same phone: no log of ours may keep them side by side.
+customer, and not who paid. `claim` and `used` cannot be made from what the
+other one keeps without the secret, which neither keeps. A time would say it too, so `vpn_months` has the last day and no time,
+`vpn_month` has none, and the key of a customer of the VPN has the day on which he came and not when he was last there.
+PostgreSQL also keeps the number of the transaction with each row, one count for all databases of a cluster, and the order in
+which the rows came. So `vpn-svc` writes its months anew every day, and `billing-svc` the keys of those customers, each table at
+once and in the order of the fingerprints.
+
+What is left, for somebody who can read both databases:
+- the rows of the current day, until they are written anew;
+- the backups: they keep every change for 30 days, in its order;
+- a day on which one person paid and one customer began;
+- the time at which a connection began (`vpn_sessions`), where somebody connects at once after he has paid.
+
+The two calls come from the same phone within seconds. The edge writes nothing down of the ones of the VPN, they have no trace,
+and PostgreSQL writes no values beside a slow statement (`scripts/check-public-routes.py` keeps the first).
 
 *Rejected:* the id of the customer in the entry, which is simple and makes a list of who uses the VPN; blind signatures, with
 which not even our services at work could put the two together: that needs cryptography that no library of ours has, and can

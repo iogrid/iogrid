@@ -252,6 +252,14 @@ place='PathRegexp(`^/v1/sign-in-help/(find|[0-9a-f]{32}/(join|ask))$`)' down='le
 kept pass "the way to somebody's own Mac that the edge does not write down" ", 0 wrong" "$built && $place" 'observability: {accessLogs: false, tracing: false},'
 kept fail "one that it writes down in its log" "$down" "$built && $place" 'observability: {tracing: false},'
 kept fail "one to somebody's own Mac beside the door for AI" "$down" "$built && ($ai || $place)"
+of_vpn() { # <pass|fail> <name> <text> <rule for vpn-svc> [<more in the route>]
+  expect "$1" "$2" "$3" "$(printf -- "---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{%s match: '%s', priority: 1, services: [{name: vpn-svc}], middlewares: [{name: from-outside}]}]}\n" "${5:-}" "$4")"
+}
+api='Host(`api.iogrid.org`)' silent='observability: {accessLogs: false, tracing: false},'
+of_vpn pass "a paid month that the edge does not write down" ", 0 wrong" "$api"' && (Path(`/v1/vpn/months`) || PathRegexp(`^/v1/vpn/customers/[^/]+/plan$`))' "$silent"
+of_vpn fail "a paid month that it writes down" 'lets the edge write down api.iogrid.org/v1/vpn/months' "$api"' && Path(`/v1/vpn/months`)'
+of_vpn fail "what a customer has, beside his connections" 'lets the edge write down api.iogrid.org/v1/vpn/customers/a/plan' "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/(plan|sessions)$`)'
+of_vpn pass "his connections alone" ", 0 wrong" "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/sessions$`)'
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
 for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
   written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \

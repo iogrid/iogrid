@@ -83,7 +83,7 @@ func respondShareUsed(w http.ResponseWriter, used uint64) {
 	w.WriteHeader(http.StatusTooManyRequests)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"error":       "quota_exceeded",
-		"detail":      "the 2 GiB of this month that are free are used up; a month without a limit is paid in the app",
+		"detail":      "the 2 GiB of this month that are free are used up; they begin anew on the first of the month",
 		"quota_bytes": FreeTierQuotaBytes,
 		"used_bytes":  used,
 		"quota_state": pb.QuotaState_QUOTA_STATE_EXHAUSTED.String(),

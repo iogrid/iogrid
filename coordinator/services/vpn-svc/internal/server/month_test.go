@@ -20,7 +20,8 @@ import (
 // paidMonths is billing-svc: what is paid, and who has used it.
 type paidMonths map[string]string
 
-func (p paidMonths) Claim(_ context.Context, paid, claim string) error {
+func (p paidMonths) Claim(_ context.Context, open, claim string) error {
+	paid := fingerprint("paid", open)
 	by, ok := p[paid]
 	switch {
 	case !ok:
@@ -31,6 +32,9 @@ func (p paidMonths) Claim(_ context.Context, paid, claim string) error {
 	p[paid] = claim
 	return nil
 }
+
+// paidWith is what the app pays with: a fingerprint of the one that opens the month.
+func paidWith(secret string) string { return fingerprint("paid", fingerprint("open", secret)) }
 
 const aSecret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 
@@ -99,7 +103,7 @@ func TestMonth_WhoHasPaidConnectsAlthoughTheFreeShareIsUsed(t *testing.T) {
 	m.use(t, keyOne, aSecret, http.StatusNotFound) // not paid
 	m.connects(t, http.StatusTooManyRequests)
 
-	m.paid[fingerprint("paid", aSecret)] = ""
+	m.paid[paidWith(aSecret)] = ""
 	first := m.use(t, keyOne, aSecret, http.StatusOK)
 	if first.PaidUntil == nil || first.Free != FreeTierQuotaBytes || first.Used != FreeTierQuotaBytes+1 {
 		t.Fatalf("the answer is %+v", first)
@@ -116,7 +120,7 @@ func TestMonth_WhoHasPaidConnectsAlthoughTheFreeShareIsUsed(t *testing.T) {
 	m.use(t, keyTwo, aSecret, http.StatusConflict) // somebody else with the same secret
 
 	another := strings.Repeat("ab", 32)
-	m.paid[fingerprint("paid", another)] = ""
+	m.paid[paidWith(another)] = ""
 	if next := m.use(t, keyOne, another, http.StatusOK); !next.PaidUntil.Equal(first.PaidUntil.AddDate(0, 0, store.MonthDays)) {
 		t.Errorf("the second month ends on %v, the first one on %v", next.PaidUntil, first.PaidUntil)
 	}
@@ -124,23 +128,24 @@ func TestMonth_WhoHasPaidConnectsAlthoughTheFreeShareIsUsed(t *testing.T) {
 
 func TestMonth_NeedsAKeyAndASecret(t *testing.T) {
 	m := bootMonths(t)
-	m.paid[fingerprint("paid", aSecret)] = ""
+	m.paid[paidWith(aSecret)] = ""
 	m.use(t, "", aSecret, http.StatusBadRequest)
 	m.use(t, "made-up", aSecret, http.StatusUnauthorized)
 	m.use(t, keyOne, "", http.StatusBadRequest)
 	m.use(t, keyOne, strings.ToUpper(aSecret), http.StatusBadRequest)
-	if m.paid[fingerprint("paid", aSecret)] != "" {
+	if m.paid[paidWith(aSecret)] != "" {
 		t.Error("a refused call has used the month")
 	}
 }
 
-// The app makes the first of these itself (mobile/iphone, App/Month.swift): it has to be the same there.
+// The app makes what is paid itself (mobile/iphone, App/Month.swift), and billing-svc makes it of what opens the month
+// (ledger.PaidWith): it has to be the same in all three.
 func TestMonth_TheFingerprints(t *testing.T) {
-	if got := fingerprint("paid", aSecret); got != "62e3e280b1baebf5263cdc3e5fb51cc2ff2d3e48e5b8f596644f54e2b84ed6b7" {
+	if got := paidWith(aSecret); got != "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3" {
 		t.Errorf("what is paid is %s", got)
 	}
-	seen := map[string]bool{fingerprint("paid", aSecret): true, fingerprint("used", aSecret): true, fingerprint("whose", "1", aSecret): true, fingerprint("whose", "2", aSecret): true}
-	if len(seen) != 4 {
+	seen := map[string]bool{paidWith(aSecret): true, fingerprint("open", aSecret): true, fingerprint("used", aSecret): true, fingerprint("whose", "1", aSecret): true, fingerprint("whose", "2", aSecret): true}
+	if len(seen) != 5 {
 		t.Error("two fingerprints are the same: one database would name what stands in the other")
 	}
 }

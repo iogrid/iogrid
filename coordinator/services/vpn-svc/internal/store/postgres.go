@@ -874,7 +874,9 @@ func (p *Postgres) SumCustomerBytesThisMonth(ctx context.Context, customerID uui
 		   FROM vpn_sessions s
 		   LEFT JOIN LATERAL (SELECT SUM(v.bytes_in::numeric + v.bytes_out) AS bytes FROM vpn_traffic v WHERE v.session_id = s.id) m ON true
 		  WHERE s.customer_id = $1
-		    AND s.created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC')`,
+		    AND s.created_at >= GREATEST(date_trunc('month', NOW(), 'UTC'),
+		        (SELECT (max(ends_on) + 1)::timestamp AT TIME ZONE 'UTC' FROM vpn_months
+		          WHERE customer_id = $1 AND ends_on < (NOW() AT TIME ZONE 'UTC')::date))`,
 		customerID).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("sum bytes: %w", err)

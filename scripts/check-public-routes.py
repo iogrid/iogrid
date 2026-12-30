@@ -350,9 +350,9 @@ def too_open(rule, service):
 
 
 def of_a_customer(rule):
-    """What a Traefik rule lets through to the program of a customer, or to somebody's own Mac: an example of each for each host."""
+    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN. An example of each for each host."""
     named = {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
-    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/"):
+    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan"):
         for h in sorted(named | {"any.other.host"}):
             if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
                 yield h + path
@@ -577,7 +577,7 @@ def main(files):
                         if ("from-outside", "iogrid") not in through:
                             wrong(f"has no middleware from-outside at {r['match']}")
                     kept = r.get("observability") or {}
-                    if "program-gateway" in to and any(kept.get(k) is not False for k in ("accessLogs", "tracing")):
+                    if {"program-gateway", "vpn-svc"} & set(to) and any(kept.get(k) is not False for k in ("accessLogs", "tracing")):
                         for path in of_a_customer(r["match"]):
                             wrong(f"lets the edge write down {path}, which is a customer's own (observability)")
                     # The mark helps only where a service looks at it, so no service is

@@ -67,13 +67,14 @@ func TestTwentyTapsAtOnceAreOneMonth(t *testing.T) {
 
 func TestAPaidMonthIsUsedByOneCustomer(t *testing.T) {
 	l := fresh(t, wide)
-	paid, hers := finger(), finger()
-	refused(t, l.ClaimVPNMonth(t.Context(), paid, hers), UnknownMonth, "") // nobody has paid it yet
-	l.paysMonth(t, l.funded(t, 250), paid)
+	open, hers := finger(), finger()
+	refused(t, l.ClaimVPNMonth(t.Context(), open, hers), UnknownMonth, "") // nobody has paid it yet
+	l.paysMonth(t, l.funded(t, 250), PaidWith(open))
+	refused(t, l.ClaimVPNMonth(t.Context(), PaidWith(open), hers), UnknownMonth, "") // what stands in the books opens nothing
 
 	won := 0
 	claims := []string{hers, finger(), finger(), finger()}
-	errs := l.atOnce(t, 40, func(i int) error { return l.ClaimVPNMonth(t.Context(), paid, claims[i%4]) })
+	errs := l.atOnce(t, 40, func(i int) error { return l.ClaimVPNMonth(t.Context(), open, claims[i%4]) })
 	var winner string
 	for i, err := range errs {
 		if err == nil {
@@ -89,7 +90,7 @@ func TestAPaidMonthIsUsedByOneCustomer(t *testing.T) {
 	if won != 10 {
 		t.Errorf("the winner heard yes %d times of 10", won)
 	}
-	if err := l.ClaimVPNMonth(t.Context(), paid, winner); err != nil {
+	if err := l.ClaimVPNMonth(t.Context(), open, winner); err != nil {
 		t.Errorf("the same customer again: %v", err)
 	}
 }
@@ -110,9 +111,9 @@ func TestAFrozenBalancePaysNoMonth(t *testing.T) {
 // What is kept of a use says neither when it was nor whose, and nobody can undo it.
 func TestTheDatabaseKeepsAPaidMonth(t *testing.T) {
 	l := fresh(t, wide)
-	paid := finger()
-	l.paysMonth(t, l.funded(t, 250), paid)
-	if err := l.ClaimVPNMonth(t.Context(), paid, finger()); err != nil {
+	open := finger()
+	l.paysMonth(t, l.funded(t, 250), PaidWith(open))
+	if err := l.ClaimVPNMonth(t.Context(), open, finger()); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{`DELETE FROM vpn_month`, `UPDATE vpn_month SET claim = NULL`, `TRUNCATE vpn_month`} {
@@ -122,5 +123,42 @@ func TestTheDatabaseKeepsAPaidMonth(t *testing.T) {
 	}
 	if n := l.count(t, `information_schema.columns WHERE table_name = 'vpn_month'`); n != 2 {
 		t.Errorf("a paid month has %d columns: does the new one say who it was?", n)
+	}
+}
+
+// After a day no key of a customer says when he came, beside whose payment. Other keys stay as they are.
+func TestTheCustomersOfTheVPNAreMixed(t *testing.T) {
+	l := fresh(t, wide)
+	for i := range 40 {
+		label := "consumer:self-registered"
+		if i%4 == 0 {
+			label = "a laptop"
+		}
+		if _, err := l.pool.Exec(t.Context(), `INSERT INTO api_key (id, workspace_id, label, key_hash, last_four, tier) VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, '1234', 'free')`, label, finger()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const all = `SELECT string_agg(k::text, ' ' ORDER BY id) FROM api_key k`
+	var before, after string
+	if err := l.pool.QueryRow(t.Context(), all).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := l.mixVPNCustomers(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.pool.QueryRow(t.Context(), all).Scan(&after); err != nil || after != before {
+		t.Errorf("the keys are not the same: %v", err)
+	}
+	var numbers, others int
+	var inOrder bool
+	if err := l.pool.QueryRow(t.Context(), `
+		SELECT count(DISTINCT number) FILTER (WHERE theirs), count(DISTINCT number) FILTER (WHERE NOT theirs), bool_and(before < key_hash) FILTER (WHERE theirs)
+		FROM (SELECT xmin::text AS number, label LIKE 'consumer:%' AS theirs, key_hash, lag(key_hash, 1, '') OVER (PARTITION BY label ORDER BY ctid) AS before FROM api_key) k`).Scan(&numbers, &others, &inOrder); err != nil {
+		t.Fatal(err)
+	}
+	if numbers != 1 || others != 10 || !inOrder {
+		t.Errorf("the customers have %d numbers, the other keys %d; in the order of the fingerprints: %v", numbers, others, inOrder)
 	}
 }

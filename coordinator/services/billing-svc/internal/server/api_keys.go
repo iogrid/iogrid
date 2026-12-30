@@ -230,12 +230,15 @@ func (h *ApiKeyHandler) ValidateApiKey(
 		}
 	}
 
-	// Best-effort bump last_used_at. Failure here must not block auth.
-	go func() {
-		bg, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = h.Store.TouchApiKeyLastUsed(bg, row.ID)
-	}()
+	// Best-effort bump last_used_at. Failure here must not block auth. Not for a customer of the VPN: beside the time of a
+	// payment it would say who he is.
+	if row.Label != consumerLabel {
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = h.Store.TouchApiKeyLastUsed(bg, row.ID)
+		}()
+	}
 
 	var userID *commonv1.UUID
 	if row.UserID != nil {
@@ -342,6 +345,9 @@ func tierFromString(s string) billingv1.SubscriptionTier {
 // generateAccountNumber produces (#690, the Mullvad model per #569).
 var consumerAccountNumberRe = regexp.MustCompile(`^[0-9]{16}$`)
 
+// consumerLabel is the label of every customer of the VPN: a number that a phone has made up.
+const consumerLabel = "consumer:self-registered"
+
 // consumerWorkspaceNamespace seeds the deterministic UUIDv5 derivation of
 // a consumer account's synthetic workspace id. Fixed forever — changing
 // it would orphan every registered consumer account.
@@ -389,7 +395,8 @@ func (h *ApiKeyHandler) RegisterConsumerAccount(
 	wsID := deriveConsumerWorkspaceID(num)
 	k := store.ApiKey{
 		WorkspaceID: wsID,
-		Label:       "consumer:self-registered",
+		Label:       consumerLabel,
+		CreatedAt:   time.Now().UTC().Truncate(24 * time.Hour), // the day is enough
 		KeyHash:     keyHash,
 		LastFour:    num[len(num)-4:],
 		Tier:        billingv1.SubscriptionTier_SUBSCRIPTION_TIER_UNSPECIFIED.String(),

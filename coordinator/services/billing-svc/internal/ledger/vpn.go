@@ -2,17 +2,18 @@ package ledger
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-// A month of the VPN without a limit. The app makes a secret and pays for a month with its fingerprint. Then it
-// shows the secret to vpn-svc, which makes the same fingerprint of it and asks here whether that is paid. We never
-// see the secret, vpn-svc keeps another fingerprint of it, and a claim is one of the secret and the customer
-// together. So neither of the two databases names the other one's customer, and both side by side say no more than
-// on which day somebody paid and on which day somebody began.
+// A month of the VPN without a limit. The app makes a secret and pays with a fingerprint of a fingerprint of it, paid.
+// Then it shows the secret to vpn-svc, which shows us the first of the two, open. Only that opens the month: whoever has
+// read what is paid, in our books or on its way, can do nothing with it. A claim is a fingerprint of the secret and the
+// customer together, so we never learn who he is, and vpn-svc never learns who has paid (ADR 0004, section 10).
 
 const (
 	vpnMonth = "vpn_month" // the row of the table price
@@ -66,11 +67,17 @@ func (l *Ledger) PayVPNMonth(ctx context.Context, workspace uuid.UUID, paid stri
 	})
 }
 
+// PaidWith is what was paid for a month that open opens. The app makes the same (mobile/iphone, App/Month.swift).
+func PaidWith(open string) string {
+	sum := sha256.Sum256([]byte("ioGrid VPN month, paid\n" + open))
+	return hex.EncodeToString(sum[:])
+}
+
 // ClaimVPNMonth uses a paid month. The same claim again is the same use, whatever became of the answer to the
 // first one, and another one is refused.
-func (l *Ledger) ClaimVPNMonth(ctx context.Context, paid, claim string) error {
+func (l *Ledger) ClaimVPNMonth(ctx context.Context, open, claim string) error {
 	var mine bool
-	err := l.pool.QueryRow(ctx, `UPDATE vpn_month SET claim = coalesce(claim, $2) WHERE paid = $1 RETURNING claim = $2`, paid, claim).Scan(&mine)
+	err := l.pool.QueryRow(ctx, `UPDATE vpn_month SET claim = coalesce(claim, $2) WHERE paid = $1 RETURNING claim = $2`, PaidWith(open), claim).Scan(&mine)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return &Refusal{Code: UnknownMonth, Message: "this month is not paid"}
@@ -80,4 +87,14 @@ func (l *Ledger) ClaimVPNMonth(ctx context.Context, paid, claim string) error {
 		return &Refusal{Code: MonthUsed, Message: "this month was used by somebody else"}
 	}
 	return nil
+}
+
+// mixVPNCustomers writes the keys of all customers of the VPN anew, at once and in the order of their fingerprints.
+// PostgreSQL keeps with each row the number of the transaction that wrote it. Whoever pays and then uses the month for
+// the first time would have an entry here and a key with neighbouring numbers for ever.
+func (l *Ledger) mixVPNCustomers(ctx context.Context) error {
+	_, err := l.pool.Exec(ctx, `
+		WITH gone AS (DELETE FROM api_key WHERE label = 'consumer:self-registered' RETURNING *)
+		INSERT INTO api_key SELECT * FROM gone ORDER BY key_hash`)
+	return err
 }

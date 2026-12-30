@@ -40,15 +40,15 @@ func (d *CreditDeps) payVPNMonth(w http.ResponseWriter, r *http.Request) {
 // claimVPNMonth uses a paid month, for vpn-svc. It works also when none is sold any more: whoever has paid gets it.
 func (d *CreditDeps) claimVPNMonth(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Paid  string `json:"paid"`
+		Open  string `json:"open"`
 		Claim string `json:"claim"`
 	}
 	if !read(w, r, &in) {
 		return
 	}
-	if !fingerprint.MatchString(in.Paid) || !fingerprint.MatchString(in.Claim) {
-		badRequest(w, "paid and claim (64 hex each) are needed")
+	if !fingerprint.MatchString(in.Open) || !fingerprint.MatchString(in.Claim) {
+		badRequest(w, "open and claim (64 hex each) are needed")
 		return
 	}
-	d.answer(w, r, struct{}{}, d.Ledger.ClaimVPNMonth(r.Context(), in.Paid, in.Claim))
+	d.answer(w, r, struct{}{}, d.Ledger.ClaimVPNMonth(r.Context(), in.Open, in.Claim))
 }

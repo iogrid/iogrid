@@ -23,15 +23,15 @@ import (
 )
 
 // A month without a limit is paid at billing-svc from a balance that has an owner with a name, and used here by a
-// customer who is only a number. The app makes a secret and pays with one fingerprint of it. It shows the secret
-// here alone: we ask billing-svc whether that fingerprint is paid and keep another one. The claim that billing-svc
-// keeps is one of the secret and the customer together, so the same customer may ask again and nobody else, and
-// what stands there does not say who he is.
+// customer who is only a number. The app makes a secret, and pays with a fingerprint of a fingerprint of it. It shows
+// the secret here alone: with the first of the two we open the month at billing-svc, and we keep another one. The claim
+// that billing-svc keeps is one of the secret and the customer together, so the same customer may ask again and nobody
+// else, and what stands there does not say who he is.
 
 // Months uses a paid month at billing-svc.
 type Months interface {
 	// Claim returns nil also when this claim has used the month before.
-	Claim(ctx context.Context, paid, claim string) error
+	Claim(ctx context.Context, open, claim string) error
 }
 
 // What Claim says when repeating it changes nothing.
@@ -101,7 +101,10 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
 		return
 	}
-	err = m.months.Claim(r.Context(), fingerprint("paid", in.Secret), fingerprint("whose", customer.String(), in.Secret))
+	// Whoever hangs up now would have a month that is used up and not written down.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	err = m.months.Claim(ctx, fingerprint("open", in.Secret), fingerprint("whose", customer.String(), in.Secret))
 	switch {
 	case errors.Is(err, errNotPaid):
 		respondError(w, http.StatusNotFound, "this month is not paid")
@@ -114,7 +117,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// From here on it is used up at billing-svc. If this fails, the app asks again and gets here again.
-	if _, err := m.st.AddMonth(r.Context(), customer, fingerprint("used", in.Secret)); err != nil {
+	if _, err := m.st.AddMonth(ctx, customer, fingerprint("used", in.Secret)); err != nil {
 		respondFault(w, r, fmt.Errorf("a paid month is not written down: %w", err))
 		return
 	}
@@ -166,8 +169,8 @@ func NewBillingMonths(baseURL, serviceToken string) *BillingMonths {
 
 // Claim implements Months. A "no" is one only with its code: a 404 without it comes from a version of billing-svc
 // that sells no months.
-func (b *BillingMonths) Claim(ctx context.Context, paid, claim string) error {
-	body, err := json.Marshal(map[string]string{"paid": paid, "claim": claim})
+func (b *BillingMonths) Claim(ctx context.Context, open, claim string) error {
+	body, err := json.Marshal(map[string]string{"open": open, "claim": claim})
 	if err != nil {
 		return err
 	}
