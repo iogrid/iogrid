@@ -1,5 +1,7 @@
 # Help with signing in, version 1
 
+This is the Mac of one's own person. An iPhone that has none can [find one](./sign-in-help-find-v1.md) whose owner lets other people in too; sections 3 to 5 hold for it as they stand here.
+
 An iPhone asks the Mac of its own person for nine values that signing in to Apple needs. It asks through ioGrid, and **ioGrid cannot read the answer**. The tests of all ends read [`sign-in-help-v1/vectors.json`](./sign-in-help-v1/vectors.json); this text explains it.
 
 | End | Code |
@@ -112,7 +114,7 @@ ioGrid repeats no question. A question has at most 1 KB, an answer 8 KB. ioGrid'
 | | Keeps |
 |---|---|
 | ioGrid | while the Mac is connected and in memory only: which `place` it is. In the log: that a question came, when, and which row of the table above it ended with. No `place`, no key, no nonce, no address of the iPhone |
-| The Mac | its own key and `place`; the public keys of the iPhones that are let in, with the day; the minute in which it helped last. All of it is gone when the service is switched off or the program is taken away |
+| The Mac | its own key and `place`; the public keys of the iPhones that are let in, with the day, and of those that were removed; the minute in which it helped last. All of it is gone when the service is switched off or the program is taken away |
 | The iPhone | its key, `place`, `mac` |
 
 ## 7. Between ioGrid and the Mac
@@ -121,4 +123,4 @@ The line of [`line-v1`](./line-v1.md), with the field `help` in its `hello`: the
 
 ## 8. Not in version 1
 
-A Mac of somebody else: there is no way to be let in but the QR code at the Mac itself.
+A Mac of somebody else: that is [an addition](./sign-in-help-find-v1.md) of its own, with a switch of its own. While that is off there is no way to be let in but the QR code at the Mac itself.

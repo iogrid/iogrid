@@ -35,7 +35,6 @@ jobs:
           allow-key-files: |
             coordinator/services/identity-svc/internal/auth/fixtures/jwt_test.key
             infra/k8s/overlays/dev/certs/wildcard-tls.yaml
-          xcode-version: '26.5'
           timeout: 1h30m
           max-wait: 90m
       - uses: actions/upload-artifact@v4

@@ -15,7 +15,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use iogrid_line::Place;
+use iogrid_line::Helping;
 use iogrid_sign_in_help::{No, ThisMac, MAX_VALUES};
 use parking_lot::Mutex;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -93,7 +93,7 @@ impl Reader {
         &self,
         mut from: OwnedReadHalf,
         mut to: OwnedWriteHalf,
-        mut place: watch::Receiver<Option<Place>>,
+        mut place: watch::Receiver<Option<Helping>>,
     ) -> io::Result<()> {
         let (wishes, mut wished) = mpsc::channel(1);
         *self.newest.lock() = Some(wishes);

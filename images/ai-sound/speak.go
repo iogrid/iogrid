@@ -36,6 +36,11 @@ func startSpeak(ctx context.Context, o options) (engine, error) {
 	if len(o.voices) == 0 {
 		return nil, errors.New("no -voice is named")
 	}
+	for name := range o.louder {
+		if _, ok := o.voices[name]; !ok {
+			return nil, fmt.Errorf("-louder names %s, and there is no such -voice", name)
+		}
+	}
 	s := &speaker{options: o, free: map[string]chan talker{}, failed: make(chan error, o.atOnce*len(o.voices))}
 	var all chan talker
 	if o.voiceAs != "" {
@@ -261,6 +266,8 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &flushed{ResponseWriter: w}
 	var in io.WriteCloser
+	var short *shorter
+	var loud *louder
 	end := func() error { return nil }
 	err := t.say(ctx, q.Voice, q.Input, func(rate int, sound []byte) (err error) {
 		if in == nil {
@@ -274,11 +281,15 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			end = cmd.Wait
+			short, loud = newShorter(rate), newLouder(rate, s.louder[q.Voice])
 		}
-		_, err = in.Write(sound)
+		_, err = in.Write(loud.hear(short.hear(sound)))
 		return err
 	})
 	if in != nil {
+		if err == nil {
+			_, err = in.Write(append(loud.hear(short.rest()), loud.rest()...))
+		}
 		_ = in.Close()
 	}
 	if err := errors.Join(err, end(), ctx.Err()); err != nil {

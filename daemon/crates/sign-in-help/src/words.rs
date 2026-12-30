@@ -16,6 +16,12 @@ pub(crate) fn joined(place: &Place, phone: &[u8; 32]) -> Vec<u8> {
     [b"iogrid sign-in help 1 joined\0", at(place), phone].concat()
 }
 
+/// What an iPhone signs that looks for a Mac by itself (docs/contracts/sign-in-help-find-v1.md).
+pub(crate) fn find(time: u64, nonce: &[u8; 16], phone: &[u8; 32]) -> Vec<u8> {
+    let time = time.to_be_bytes();
+    [b"iogrid sign-in help 1 find\0", &time[..], nonce, phone].concat()
+}
+
 /// What an iPhone signs when it asks.
 pub(crate) fn ask(place: &Place, time: u64, nonce: &[u8; 16], fresh: &[u8; 32]) -> Vec<u8> {
     let time = time.to_be_bytes();

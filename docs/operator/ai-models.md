@@ -18,7 +18,7 @@ They answer at `/v1/ai/…` in the form of OpenAI's API ([the contract](../contr
 - What is begun counts in full: 1,000 tokens, a minute, 1,000 characters. On a customer's own computer a call is free.
 - The memory of the card is an estimate by the size of the files. Nothing here has been measured on a card yet.
 - `whisper-large-v3` is there on Macs only: it has no image. `cohere-transcribe-2.0` has one for ordinary processors (`images/ai-sound/transcription-processor.Dockerfile`), and none for a card.
-- On a Mac there is no card: the graphics chip shares the memory of the Mac. What each model needs there stands in [`list.rs`](../../daemon/crates/workload-ai/src/list.rs). One listener and ZONOS3 run side by side: with 16 GB of memory every one of the list, with 8 GB `whisper-small.en` alone.
+- On a Mac there is no card: the graphics chip shares the memory of the Mac. What each model needs there stands in [`list.rs`](../../daemon/crates/workload-ai/src/list.rs). One listener and ZONOS3 run side by side: with 16 GB of memory every one of the list, with 8 GB `whisper-small.en` alone. With 16 GB each of the two can run twice, so that two customers talk at the same time ([below](#two-customers-at-the-same-time)).
 - A test compares this table with the one that the door uses (`coordinator/services/build-gateway/internal/ai/models.go`).
 
 ## Where the files come from
@@ -47,7 +47,7 @@ The files under [`images/`](../../images) name each file with its version and it
 
 A Mac runs the same models natively on its graphics chip, and not as images ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md)). Its owner has said yes with `IOGRID_PROGRAMS=1` in front of the install command; iogridd fetches the rest.
 
-1. **The files.** They are releases of their own. `ai-mac-1` has every model file of `list.rs` under the name that it has there, and the first pack from `images/ai-mac/build.sh`. A later one has a newer pack and no models (`PACK` in `list.rs` names both): `images/ai-mac/new-sound.sh` makes it out of the last one when only `ai-sound` has changed, without a Mac. `images/ai-mac/release.sh <folder> <file> ...` fetches and compares them, cuts what is too large for GitHub into pieces (`<name>.part1`, `<name>.part2`), and puts the licences and the sources beside them that have to be given on (`LICENCES.txt`, FFmpeg, LAME). Everything in the folder goes into the release. The first version of iogridd takes the pack, the five files of `zonos3-mini` and one listener: `cohere-transcribe-2.0`, or `whisper-small.en` with 8 GB of memory (`ours` in `daemon/crates/core/src/run_ai.rs`), or what point 5 says. So the release has the files of every listener. A Mac asks for each file on its own: a model whose files are not there yet costs one sentence in `iogridd status`, and the others work. `releases.iogrid.org/ai-mac-1/` leads there (`infra/k8s/traefik/`).
+1. **The files.** They are releases of their own. `ai-mac-1` has every model file of `list.rs` under the name that it has there, and the first pack from `images/ai-mac/build.sh`. A later one has a newer pack and no models (`PACK` in `list.rs` names both): `images/ai-mac/new-sound.sh` makes it out of the last one when only `ai-sound` has changed, without a Mac. The newest is `ai-mac-3`: its `ai-sound` makes the voices louder. `images/ai-mac/release.sh <folder> <file> ...` fetches and compares them, cuts what is too large for GitHub into pieces (`<name>.part1`, `<name>.part2`), and puts the licences and the sources beside them that have to be given on (`LICENCES.txt`, FFmpeg, LAME). Everything in the folder goes into the release. The first version of iogridd takes the pack, the five files of `zonos3-mini` and one listener: `cohere-transcribe-2.0`, or `whisper-small.en` with 8 GB of memory (`ours` in `daemon/crates/core/src/run_ai.rs`), or what point 5 says. So the release has the files of every listener. A Mac asks for each file on its own: a model whose files are not there yet costs one sentence in `iogridd status`, and the others work. `releases.iogrid.org/ai-mac-1/` leads there (`infra/k8s/traefik/`).
 2. **The program.** Order it like the others, with `iogrid.org/ai/<model>` as the image: `"processor": "arm64"`, `"checked": true`, `"port": 8080`, `"ready": "/health"`, no arguments, no settings, no internet, and it stays. Only the workspaces in `BUILD_GATEWAY_PROGRAMS_OURS` can do this.
 3. **The door.** One model may be several programs, for example images on Linux and copies on Macs: `PROGRAM_GATEWAY_AI_MODELS` with `zonos3-mini=<id> zonos3-mini=<other id>`.
    To which computers a customer's words may go: `PROGRAM_GATEWAY_AI_ONLY_ON` with `<workspace>=<computer>,<computer>`, the ids as providers-svc has them, a space between two customers. **A customer who is not in it reaches no computer at all** and gets `503 model_not_ready`; so do ioGrid's own workspaces, and everybody while the setting is empty. When none of the named ones can answer, the call gets `503` and never goes to another one. program-gateway says at its start how many computers each such workspace has: look there after a change.
@@ -69,7 +69,18 @@ The smaller forms lose nothing there: Cohere in 8 bits writes the same text as i
 - Cohere knows 14 languages: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`. Another one is the customer's `400`. Without `language` it finds it out by itself, and `language` in the answer is empty.
 - Its `segments` are pieces of up to 35 seconds, and `avg_logprob` and `no_speech_prob` in them are always 0: it does not say them. Its `words` have their times.
 
-Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.txt` and `models.go`; its server is the same. A new voice of ZONOS3 is one more file and one more line in `list.rs`, and the name in `models.go`. Another engine for speech is another entry with its own command: `ai-sound` works with every server that has OpenAI's call for speech and gives its sound as events.
+Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.txt` and `models.go`; its server is the same. A new voice of ZONOS3 is one more file and one more line in `list.rs`, and the name in `models.go`; and a `-louder` with its number, when it is too quiet (below). Another engine for speech is another entry with its own command: `ai-sound` works with every server that has OpenAI's call for speech and gives its sound as events.
+
+**How loud the voices are.** ZONOS3 gives its voices out quietly, and each one differently. `-louder <voice>=<decibels>` in `list.rs` makes a voice louder while it speaks, always by the same number, and holds back single peaks above 0.84 of full scale. To find the number, measure the sound of the voice without `-louder` (`"response_format": "wav"`, about a minute of speech): `ffmpeg -i raw.wav -af ebur128=peak=true -f null -` says `I: … LUFS`, and what is missing to -16 is the number.
+
+| Voice | As the engine speaks | `-louder` | Then |
+|---|---|---|---|
+| `savannah` | -29.0 to -29.6 LUFS, peaks -8 to -9 dB (three sounds of a Mac) | 13 | -17.1 to -17.9 LUFS, peaks -1.5 dB |
+| `wyatt` | -19.7 LUFS (the same model and voice on a processor, not on a Mac) | 3.7 | -16.0 LUFS, peaks -1.5 dB (with the same steps in ffmpeg) |
+
+`savannah` ends a little below -16, because many of her peaks are held back; 15 would reach it and hold back more.
+
+**Pauses.** ZONOS3 sometimes says nothing for a second or longer between two sentences, also when the text is one piece for it. `ai-sound` makes 0.5 s of every silence over 0.8 s, for each voice, and leaves at most 0.3 s after the last word. Silence is what is 40 decibels below the voice, so nothing has to be set for a new voice.
 
 ## Switching it on
 
@@ -151,7 +162,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://build.iogrid.org/v1/programs  
 
 *Back:* stop the programs of step 6 first, then `replicas: 0` and the three settings back.
 
-**6. The two programs** (2 minutes until they are ready). With a key of `<ours>`. One program for each Mac and model: two Macs of one owner never get two copies of the same program, but they do get two programs.
+**6. The two programs** (2 minutes until they are ready). With a key of `<ours>`. One program for each Mac and model: two Macs of one owner never get two copies of the same program, but they do get two programs. A Mac with 16 GB takes two programs of each of the two models: [two customers at the same time](#two-customers-at-the-same-time).
 
 ```bash
 order() { curl -sS https://build.iogrid.org/v1/programs -H @<file with our key> -H 'Content-Type: application/json' -H "Idempotency-Key: $1-1" \
@@ -193,3 +204,22 @@ Then the same call with a sound of 15 minutes, the longest that is taken, **as a
 **A new version of iogridd** comes to such a Mac like to any other. Our models leave for it, the Mac changes, measures them again and takes them back. For these minutes the calls that may go to this Mac only get `503 model_not_ready`.
 
 **The next Mac:** steps 2 to 4 there, step 6 again with other names, and its ids into `PROGRAM_GATEWAY_AI_MODELS` beside the first ones and its machine into `PROGRAM_GATEWAY_AI_ONLY_ON`.
+
+## Two customers at the same time
+
+A running program belongs to one customer, and a fresh one begins before the first call of another ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md), 15 to 17). So two customers who talk at the same time need two programs of each model, or every call of theirs waits for one to load. A Mac takes two of a model that hears or speaks, if its version of iogridd is newer than 0.1.15 and its memory is enough. `cohere-transcribe-2.0` needs 3,000 MiB and `zonos3-mini` 2,200 MiB, so two of each are 10,400 MiB of the 10,922 that macOS allows for graphics with 16 GB. With 8 GB there is one of each. They need no more disk: both programs read the same files.
+
+Order the second ones like the first ones in step 6, with another name and another `Idempotency-Key`; the image stays the same:
+
+```bash
+second() { curl -sS https://build.iogrid.org/v1/programs -H @<file with our key> -H 'Content-Type: application/json' -H "Idempotency-Key: $1-second-1" \
+  --data-raw "{\"name\":\"$1-second\",\"image\":\"iogrid.org/ai/$1\",\"processor\":\"arm64\",\"stays\":true,\"checked\":true,\"copies\":1,\"port\":8080,\"ready\":\"/health\"}"; }
+second cohere-transcribe-2.0
+second zonos3-mini
+```
+
+Not `"copies": 2` in the first order: two copies of one program never go to the same computer. When both are ready, their ids go into `PROGRAM_GATEWAY_AI_MODELS` beside the first ones, `zonos3-mini=<id> zonos3-mini=<second id>` and the same for the listener, and `program-gateway` is restarted. The Mac still works on one call at a time; a third customer takes turns with one of the two.
+
+With more than one Mac the orders do not say which program goes to which: while one Mac is away, the other takes both programs of a model. That costs nothing but the turn of a customer, and the door finds them where they are.
+
+*Back:* take the second ids out of the setting, restart `program-gateway`, and delete the two programs.

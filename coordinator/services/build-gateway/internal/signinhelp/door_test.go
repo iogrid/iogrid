@@ -69,7 +69,7 @@ type world struct {
 func newWorld(t *testing.T, says func(context.Context) (*http.Response, error)) *world {
 	t.Helper()
 	w := &world{mac: &mac{says: says}}
-	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.mac)
+	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.mac, nil, nil)
 	srv := httptest.NewServer(behindTheServer(w.door.Mount))
 	t.Cleanup(srv.Close)
 	w.url = srv.URL + "/v1/sign-in-help/"
@@ -265,7 +265,7 @@ func TestWhoStopsInTheMiddle(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := New(slog.New(slog.DiscardHandler), &mac{says: no(line.ErrGone)})
+				d := New(slog.New(slog.DiscardHandler), &mac{says: no(line.ErrGone)}, nil, nil)
 				mount := d.Mount
 				switch c.door {
 				case "full":
@@ -317,7 +317,7 @@ func TestTheMacHasATimeOfItsOwn(t *testing.T) {
 					case <-ctx.Done():
 						return nil, ctx.Err()
 					}
-				}})
+				}}, nil, nil)
 				conn, from := connect(t, d.Mount)
 				for i := range 2 {
 					go func() {
@@ -471,7 +471,7 @@ func TestOneAddressIsTheOneThatTheEdgeSaw(t *testing.T) {
 func TestOff(t *testing.T) {
 	r := chi.NewRouter()
 	Off(r)
-	for what := range kinds {
+	for _, what := range []string{"join", "ask"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/sign-in-help/"+place+"/"+what, strings.NewReader("{}")))
 		if w.Code != 503 || !strings.Contains(w.Body.String(), `"mac_gone"`) {

@@ -217,15 +217,15 @@ phones_are on "after a yes"
 if grep -qv "^Getting the tools for Android phones: \|it keeps Android phones away from" "$work/said"; then fail "after a yes: $said"; fi
 [ -u "$tools/softnet" ] || fail "after a yes: no tools"
 question=$(tr -s ' \n' ' ' <"$work/question")
-for words in "$only" "takes 4 GB of memory and up to 4 processors" "8 GB of the disk for good, and 48 GB have to be free" \
+for words in "$only" "takes 4 GB of memory and up to 4 processors" "5 GB of the disk for good, and 45 GB have to be free" \
     "Rosetta" "One runs at a time" "85 % of what a customer pays" "no value today" "has checked this Mac" "administrator rights" \
     "Run Android phones for others on this Mac?"; do
     case "$question" in *"$words"*) ;; *) fail "the question to a small Mac does not name: $words" ;; esac
 done
 case "$question" in *"GB free"* | *"Xcode"* | *"a build"*) fail "the question to a small Mac: $question" ;; esac
-free=47
+free=44
 run darwin-arm64 26 8 "" n ""
-grep -q "This Mac has 47 GB free. Until you make room it runs no phone" "$work/question" \
+grep -q "This Mac has 44 GB free. Until you make room it runs no phone" "$work/question" \
     || fail "the disk of a small Mac is too full, and the question does not say so"
 free=500
 rm -rf "${work:?}/usr"

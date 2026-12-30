@@ -27,12 +27,13 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
+use iogrid_sign_in_help::Seen;
 use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
 use crate::program::{Itself, Program};
-use crate::services::{Secret, Services, PUT_READER};
+use crate::services::{Secret, Services, Window, PUT_READER};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
 /// A question is never longer than this.
@@ -66,6 +67,13 @@ pub enum Ask {
         /// From whoever asks: only he and the page that he opens have it. A new one for each start of this service.
         secret: Secret,
     },
+    /// Is there something that the menu bar app asks this person by itself? And his answer. A yes is the one of
+    /// the page of `Services`.
+    Question {
+        /// What he has pressed.
+        #[serde(default)]
+        yes: Option<bool>,
+    },
     /// Not a question: this one asks macOS for the service, see [`crate::reader`].
     SignInReader {
         /// Of its iogridd.
@@ -95,6 +103,9 @@ pub(crate) struct Line {
     /// With the last line of `status`, for the menu bar app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     machine: Option<Machine>,
+    /// With `question`: what the menu bar app shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<Window>,
 }
 
 /// Whose this machine is, what it does for others and which version it has. The menu bar app
@@ -109,15 +120,17 @@ struct Machine {
     /// ioGrid's AI models.
     #[serde(default)]
     programs: bool,
-    /// Help with signing in.
+    /// Help with signing in, and whether for other people too.
     #[serde(default)]
     help: bool,
+    #[serde(default)]
+    help_others: bool,
     #[serde(flatten)]
     program: Itself,
 }
 
 impl Machine {
-    fn new(config: &DaemonConfig, help: bool, program: Itself) -> Self {
+    fn new(config: &DaemonConfig, help: &Seen, program: Itself) -> Self {
         Self {
             program,
             account: config.account.clone(),
@@ -125,7 +138,8 @@ impl Machine {
             android: config.android_builds,
             connection: config.share_connection,
             programs: config.programs,
-            help,
+            help: help.on,
+            help_others: help.others,
         }
     }
 }
@@ -265,10 +279,14 @@ impl Control {
                            iogridd, may do that";
                 return refuse(&mut to, why).await;
             }
-            tracing::info!(?ask, who, "asked on the control socket");
+            // The app looks for this all day.
+            if !matches!(ask, Ask::Question { yes: None }) {
+                tracing::info!(?ask, who, "asked on the control socket");
+            }
         }
         let mut code = 0;
         let mut machine = None;
+        let mut window = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
@@ -278,8 +296,8 @@ impl Control {
                         say(&mut to, &words).await?;
                     }
                     code = exit;
-                    let help = self.services.help.see().on;
-                    machine = Some(Machine::new(&config, help, self.program.itself()));
+                    let help = self.services.help.see();
+                    machine = Some(Machine::new(&config, &help, self.program.itself()));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -324,6 +342,14 @@ impl Control {
                     say(&mut to, PUT_READER).await?;
                 }
             }
+            Ask::Question { yes: None } => window = self.services.question().await,
+            Ask::Question { yes: Some(yes) } => {
+                let installed = self.people.installed(who);
+                match self.services.answer(yes, installed).await {
+                    Ok(next) => window = next,
+                    Err(why) => return refuse(&mut to, &why).await,
+                }
+            }
             Ask::SignInReader { .. } => {}
             Ask::IosImage { what } => {
                 let config = match DaemonConfig::read(&self.state_dir) {
@@ -357,6 +383,7 @@ impl Control {
             ok: Some(true),
             code: (code != 0).then_some(code),
             machine,
+            window,
             ..Line::default()
         };
         write(&mut to, &end).await
@@ -470,13 +497,13 @@ pub(crate) mod tests {
             let person = if by_me { me } else { me + 1 };
             std::fs::write(dir.path().join("installed-by"), format!("{person}\n")).unwrap();
             let config = DaemonConfig {
-                provider_id: DaemonConfig::read(dir.path()).unwrap().provider_id,
                 state_dir: dir.path().into(),
                 // A port on which nobody listens.
                 ui_listen: "127.0.0.1:9".parse().unwrap(),
                 account: "al…@example.com".into(),
                 android_builds: true,
-                ..DaemonConfig::default()
+                // As the start before has left it.
+                ..DaemonConfig::read(dir.path()).unwrap()
             };
             config.save().unwrap();
             let shutdown = Arc::new(Notify::new());
@@ -530,7 +557,7 @@ pub(crate) mod tests {
             self.scheduler.current() == State::Paused(PauseReason::ManuallyPaused)
         }
 
-        async fn raw(&self, question: &str) -> String {
+        pub(crate) async fn raw(&self, question: &str) -> String {
             let mut connection = UnixStream::connect(self.socket()).await.unwrap();
             connection.write_all(question.as_bytes()).await.unwrap();
             let mut answer = String::new();
@@ -583,6 +610,8 @@ pub(crate) mod tests {
             Ask::Services {
                 secret: Secret::default(),
             },
+            Ask::Question { yes: None },
+            Ask::Question { yes: Some(true) },
             Ask::Update,
             Ask::IosImage { what: image },
         ] {
@@ -600,7 +629,7 @@ pub(crate) mod tests {
         assert!(said[0].contains("does not run"), "{said:?}");
         // The menu bar app reads this too.
         let answer = service.raw("{\"cmd\":\"status\"}\n").await;
-        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"help":false,"#;
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"help":false,"help_others":false,"#;
         assert!(answer.contains(machine), "{answer}");
         // So does the job of root that has put this version here, and it may be an older one: these
         // names stay for ever (docs/adr/0012).

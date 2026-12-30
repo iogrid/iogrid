@@ -13,8 +13,7 @@ name: mac-release
 # "release": it is the source that is built and compared, and signed.sh refuses one that is not on
 # main. The job cannot write into the repository, one of its steps alone gets the key, and there is
 # no action in it but GitHub's own, each by its commit. installer/test/signed.py holds this file to that.
-# "package" needs a Mac, and no key of Apple's: ioGrid lends one, as for the programs in
-# installer-ci.yml. The others wait for a Mac of GitHub. It has too few with an Apple chip at times and
+# All wait for a Mac of GitHub. It has too few with an Apple chip at times and
 # cancels a job that got none within 15 minutes: then start it again with "mac: macos-15-intel".
 # Apple's tools do the same on both.
 # The variable APPLE_TEAM_ID of the repository is the number of our account at Apple; without it
@@ -66,16 +65,12 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
 
+  # What is built here is of main, but it is built: so this job may not write, and the next one builds nothing.
   package:
     name: package ${{ inputs.version || github.event.client_payload.version }}
     if: (inputs.step == 'package' || github.event.action == 'mac-programs-signed') && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: write
-      # For the statement about the package.
-      id-token: write
-      attestations: write
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -91,28 +86,43 @@ jobs:
           OUT: ${{ runner.temp }}/order
           SOURCE: ${{ github.workspace }}/release
           GH_TOKEN: ${{ github.token }}
-      - uses: ./.github/actions/ios-build
+      - run: bash "$RUNNER_TEMP/order/macos/signed.sh" package "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          api-key: ${{ secrets.IOGRID_API_KEY }}
-          project-directory: ${{ runner.temp }}/order
-          command: bash macos/signed.sh package "$VERSION"
-          env: |
-            VERSION=${{ env.VERSION }}
-            TEAM=${{ vars.APPLE_TEAM_ID }}
-          results: |
-            iogrid-unsigned.pkg
-            iogrid-unsigned.pkg.order
-          signed-by: .github/our-macs.pub
-          xcode-version: '26.5'
-          timeout: 20m
-          max-wait: 90m
+          name: mac-package-for-signing
+          path: |
+            ${{ runner.temp }}/order/iogrid-unsigned.pkg
+            ${{ runner.temp }}/order/iogrid-unsigned.pkg.order
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  add:
+    name: for the signing service ${{ inputs.version || github.event.client_payload.version }}
+    needs: package
+    if: (inputs.step == 'package' || github.event.action == 'mac-programs-signed') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # For the statement about the package.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-package-for-signing
+          path: made
       # GitHub signs that this file has made it, on main, so that the signing service can ask for it.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: iogrid-results/iogrid-unsigned.pkg
+          subject-path: made/iogrid-unsigned.pkg
       - run: installer/macos/signed.sh add "$VERSION"
         env:
-          OUT: ${{ github.workspace }}/iogrid-results
+          OUT: ${{ github.workspace }}/made
           GH_TOKEN: ${{ github.token }}
 
   notarize:

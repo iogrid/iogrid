@@ -60,7 +60,7 @@ program -> browser: https://iogrid.org/connect#connected
   token. The server takes a removed one back, and refuses one that is in another account.
 
 **Two switches, iPhone and Android, both off.** They take very different things of a Mac: 50
-to 85 GB against 8 GB. Each one says what it needs, takes and pays. What a Mac can never do is
+to 85 GB against 5 GB. Each one says what it needs, takes and pays. What a Mac can never do is
 grey, with the reason. A Mac below 16 GB is offered one switch, "Android phones": the program
 says `only=phones` behind the "#" from version 0.1.9 on, and without it the page asks for the
 newer program first. The words of the yes are those of the question in the Terminal; a test
@@ -160,9 +160,9 @@ the version:
 
 | Step | Who | From | To |
 |---|---|---|---|
-| 1 | `installer-ci.yml`, on a Mac of ioGrid | the source | `Mac.tar.gz`: both programs, unsigned |
+| 1 | `installer-ci.yml`, on a Mac of GitHub | the source | `Mac.tar.gz`: both programs, unsigned |
 | 2 | the signing service | `Mac.tar.gz` | `Mac-signed.tar.gz`: hardened runtime, time stamp, no entitlements |
-| 3 | `mac-release.yml`, step `package`, on a Mac of ioGrid | `Mac-signed.tar.gz` | `iogrid-unsigned.pkg` |
+| 3 | `mac-release.yml`, step `package`, on a Mac of GitHub | `Mac-signed.tar.gz` | `iogrid-unsigned.pkg` |
 | 4 | the signing service | `iogrid-unsigned.pkg` | `iogrid-signed.pkg`: signed, with a time stamp |
 | 5 | `mac-release.yml`, step `publish` | `iogrid-signed.pkg` | `iogrid.pkg`: accepted by Apple (notarization), with the ticket, for everybody |
 

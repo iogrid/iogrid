@@ -312,11 +312,12 @@ func hasMemory(m store.Mac, w *store.Workload, taken int) bool {
 type load struct {
 	all, builds     int // builds are those that are no demo
 	memory, ofDemos int // MiB of all, and of the demos among them
+	programs        int // customers' programs and models of ours, which are in none of the others
 }
 
 // connected returns the Macs that have polled a moment ago, and what each of them has.
 // MemoryMiB is here what a Mac can give once all of that has ended. So one that is only
-// busy counts as one that can run a build. A customer's program is not counted: it may stay for good.
+// busy counts as one that can run a build. The memory of a program is not in it: a program may stay for good.
 func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error) {
 	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
 	if err != nil {
@@ -328,7 +329,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 	}
 	loads := map[string]load{}
 	for _, w := range live {
-		if w.Status == store.StatusQueued || w.Type == store.TypeProgram {
+		if w.Status == store.StatusQueued {
 			continue
 		}
 		attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
@@ -340,6 +341,11 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 		}
 		mac := attempts[len(attempts)-1].ProviderID
 		l := loads[mac]
+		if w.Type == store.TypeProgram {
+			l.programs++
+			loads[mac] = l
+			continue
+		}
 		l.all++
 		l.memory += w.BuildMemoryMiB()
 		if w.Demo() {
@@ -475,6 +481,13 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 
 	room := d.room(m)
 	var before []*store.Workload // those that wait until this Mac has memory for them
+	var macs []store.Mac
+	var loads map[string]load
+	if len(queue) > 0 && builds < room {
+		if macs, loads, err = d.connected(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, w := range queue {
 		if builds >= room {
 			break
@@ -482,12 +495,10 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		if d.fits(whole, w) != fits {
 			continue
 		}
-		if !w.GivenBackAt.IsZero() {
-			if wait, err := d.othersFirst(ctx, m, w); err != nil {
-				return nil, nil, err
-			} else if wait {
-				continue
-			}
+		if wait, err := d.othersFirst(ctx, m, w, macs, loads); err != nil {
+			return nil, nil, err
+		} else if wait {
+			continue
 		}
 		// One goes past those only if it will also fit beside each of them. So nothing that
 		// comes later takes the memory for which a build waits. But if that is with a demo, nobody
@@ -590,11 +601,17 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 	return out, nil
 }
 
-// othersFirst reports whether a build that came back waits for another Mac than m: as
-// long as one is connected that could run it and has not had it, also if it is busy with
-// builds. Nobody knows when a demo ends, so a Mac on which only demos are in the way is none.
-// A demo that came back waits only for a Mac that has room for it now.
-func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bool, error) {
+// othersFirst reports whether a build waits for another Mac than m, of the connected ones: as long as
+// one could run it and has not had it, also if that one is busy with builds. A build that came back waits
+// so for one that is new to it. And on a Mac that serves a program, such as a voice that people talk to, a
+// build may push that out: so it waits for one that serves none, and m takes it only when there is none.
+// Nobody knows when a demo ends, so a Mac on which only demos are in the way is none, and a demo
+// waits only for a Mac that has room for it now.
+func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload, macs []store.Mac, loads map[string]load) (bool, error) {
+	serves := loads[m.ProviderID].programs > 0
+	if w.GivenBackAt.IsZero() && !serves {
+		return false, nil
+	}
 	attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
 	if err != nil {
 		return false, err
@@ -603,17 +620,20 @@ func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bo
 	for _, a := range attempts {
 		had[a.ProviderID] = true
 	}
-	if !had[m.ProviderID] {
+	if !had[m.ProviderID] && !serves {
 		return false, nil
 	}
-	macs, loads, err := d.connected(ctx)
 	return slices.ContainsFunc(macs, func(o store.Mac) bool {
-		// Builds may go before a demo there, one after the other, while m is free.
-		if w.Demo() && d.roomFor(o, loads[o.ProviderID], w) == 0 {
+		l := loads[o.ProviderID]
+		if had[o.ProviderID] || !had[m.ProviderID] && l.programs > 0 {
 			return false
 		}
-		return !had[o.ProviderID] && d.fitsAfterBuilds(o, loads[o.ProviderID], w) == fits
-	}), err
+		// Builds may go before a demo there, one after the other, while m is free.
+		if w.Demo() && d.roomFor(o, l, w) == 0 {
+			return false
+		}
+		return d.fitsAfterBuilds(o, l, w) == fits
+	}), nil
 }
 
 // CheckTrust returns store.ErrInvalidState if the build is only for trusted Macs

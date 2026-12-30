@@ -821,7 +821,7 @@ ask_about_phones() {
     can_answer || return 0
     room=
     free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
-    if [ -n "$free" ] && [ "$free" -lt 48 ]; then
+    if [ -n "$free" ] && [ "$free" -lt 45 ]; then
         room="
     This Mac has $free GB free. Until you make room it runs no phone and earns nothing."
     fi
@@ -833,7 +833,7 @@ for it, in GRID. GRID is on a test network and has no value today. Before you sa
   - Programs of people whom you do not know run on this Mac. Each one runs in a
     closed virtual machine that is deleted afterwards. It uses your internet line,
     but it reaches neither this Mac nor the other devices in your home.
-  - It takes 8 GB of the disk for good, and 48 GB have to be free now. Apple's Rosetta is
+  - It takes 5 GB of the disk for good, and 45 GB have to be free now. Apple's Rosetta is
     installed with it, under Apple's licence.$room
   - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
     and no new one begins while macOS is short of memory.

@@ -190,6 +190,24 @@ impl Connector {
         });
     }
 
+    /// Holds up all that wants to change the settings.
+    #[cfg(test)]
+    pub(crate) async fn is_busy(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.one.lock().await
+    }
+
+    /// The question of [`crate::services`] has its answer, and does not come again.
+    #[cfg(unix)]
+    pub(crate) async fn was_asked(&self) -> Result<(), String> {
+        let _one = self.one.lock().await;
+        let keep = || {
+            let mut config = DaemonConfig::read(&self.state_dir)?;
+            config.asked_about_models = true;
+            config.save()
+        };
+        keep().map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))
+    }
+
     /// Put into the settings what the owner has switched off on the website, and say whether
     /// that is something new.
     fn put_off(&self, off: SwitchOff) -> anyhow::Result<bool> {

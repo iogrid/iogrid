@@ -34,7 +34,7 @@ Without that subprotocol the answer is `400`. The credential is in the header an
 
 | `t` | From | Fields | Meaning |
 |---|---|---|---|
-| `hello` | computer | `version`; `key`, if it has one; `help`, if it has one | Its first message |
+| `hello` | computer | `version`; `key`, if it has one; `help`, if it has one; `help_others`, if so | Its first message |
 | `welcome` | us | `number`, `key` | The line stands. `key` is for the next line, once |
 | `alive` | both | | Every 2 s, whatever else is sent |
 | `move` | us | | Open a second line now. This one ends when its requests are done, after 30 s at the latest |
@@ -54,6 +54,8 @@ A computer has one line. Each new one gets a **number**, from the database and n
 The computer keeps the key in memory only.
 
 **`help`** is the place, 32 hex digits in lower case, at which this computer helps its own person with signing in ([sign-in-help-v1](./sign-in-help-v1.md)). It is there only while its owner has that switched on; anything else in the field is as if it were not there. We keep it in memory, as long as the line stands. When he switches it on or off, the computer opens a new line with its key, as after `move`. The place belongs to the newest line of that computer, and another computer that names it does not get it. A place stands in no log. A computer that only helps, without programs, has a line just while `help` is on.
+
+**`help_others`** is `true` when its owner has said that it helps other people too ([sign-in-help-find-v1](./sign-in-help-find-v1.md)), and it could do that when it was asked last. Anything else, or no such field, is a no: then we never offer it to anybody. A change opens a new line, as with `help`.
 
 ## 4. Alive and gone
 
@@ -82,10 +84,10 @@ Whatever comes counts as a sign of life. After **6 s with nothing** an end close
 ### For help with signing in
 
 ```
-POST /v1/help/<help>/join        or /ask
+POST /v1/help/<help>/join        or /ask or /let-in
 ```
 
-The body has at most 1 KB, the answer 8 KB. Both are those of [sign-in-help-v1](./sign-in-help-v1.md), unchanged, and so is the status. Nothing of the caller goes along, no header and no address. Any other path or method is `404` with `Iogrid-Line: no-run`. These requests have places of their own, so they take none from a run.
+The body has at most 1 KB, the answer 8 KB. Both are those of [sign-in-help-v1](./sign-in-help-v1.md) and, for `let-in`, [sign-in-help-find-v1](./sign-in-help-find-v1.md), unchanged, and so is the status. Nothing of the caller goes along, no header and no address. Any other path or method is `404` with `Iogrid-Line: no-run`. These requests have places of their own, so they take none from a run.
 
 ## 6. When we bring a new version
 

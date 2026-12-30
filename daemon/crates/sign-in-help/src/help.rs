@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use iogrid_line::{Helps, Place, Said, Wish};
+use iogrid_line::{Helping, Helps, Place, Said, Wish};
 use iogrid_pass::{burn, close, decode, encode};
 use parking_lot::Mutex;
 use rand::rngs::OsRng;
@@ -15,14 +15,16 @@ use ring::hmac;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout_at, Instant};
 use zeroize::Zeroizing;
 
-use crate::state::{remove, On, Questions, FILE};
+use crate::state::{remove, On, Others, Questions, FILE};
 use crate::words;
 
 /// So many iPhones are let in.
 pub const MOST_PHONES: usize = 5;
+/// So many new ones come by themselves on one day.
+const NEW_A_DAY: u8 = 3;
 /// So long a code is good, once.
 const CODE_IS_GOOD: Duration = Duration::from_secs(5 * 60);
 /// The most bytes of a question.
@@ -38,6 +40,9 @@ const QUESTIONS_WITHIN: Duration = Duration::from_secs(30 * 60);
 const THEN_WAITS: Duration = Duration::from_secs(10 * 60);
 /// What the Mac has to say its values, with the time that a question waits for the one before.
 const WITHIN: Duration = Duration::from_secs(10);
+/// A Mac that could not say them is asked again by itself after this time, and then after twice as long each time.
+const FIRST_TRY: Duration = Duration::from_secs(30);
+const LAST_TRY: Duration = Duration::from_secs(30 * 60);
 /// The most bytes of the values. An answer has 8 KB at most.
 pub const MAX_VALUES: usize = 4 << 10;
 
@@ -56,6 +61,8 @@ pub enum No {
     Enough,
     /// It cannot be read, or is too long.
     Question,
+    /// There is no place for an iPhone that comes by itself.
+    Full,
     /// Everything else. Never why: a reason could hold a value.
     Failed,
 }
@@ -71,6 +78,7 @@ impl No {
             Self::Macos => 426,
             Self::Enough => 429,
             Self::Failed => 502,
+            Self::Full => 503,
         }
     }
 
@@ -83,6 +91,7 @@ impl No {
             Self::Macos => "macos",
             Self::Enough => "enough",
             Self::Question => "bad_question",
+            Self::Full => "none_free",
             Self::Failed => "mac_failed",
         }
     }
@@ -96,6 +105,7 @@ impl No {
             Self::Macos => "The macOS of your Mac does not give what is needed.",
             Self::Enough => "Try again in ten minutes.",
             Self::Question => "The question did not arrive whole. Ask again.",
+            Self::Full => "This Mac has no free place.",
             Self::Failed => "Your Mac could not say it.",
         }
     }
@@ -138,7 +148,10 @@ pub struct Help {
     paused: Box<dyn Fn() -> bool + Send + Sync>,
     clock: Clock,
     state: Mutex<State>,
-    place: watch::Sender<Option<Place>>,
+    place: watch::Sender<Option<Helping>>,
+    /// This Mac could not say its values the last time. Nobody new comes by himself then: he would keep a place that
+    /// is of no use to him.
+    cannot: watch::Sender<bool>,
     /// The Mac is asked for one question after the other.
     one: tokio::sync::Mutex<()>,
 }
@@ -176,6 +189,8 @@ pub struct Seen {
     pub paused: bool,
     /// Whether a code waits for an iPhone.
     pub waits: bool,
+    /// Whether other people may sign in through this Mac too.
+    pub others: bool,
     /// Those that are let in, the oldest first.
     pub phones: Vec<Phone>,
     /// The minute in which it helped last, in seconds since 1970.
@@ -198,8 +213,13 @@ impl Seen {
                     .to_string(),
             )
         });
+        let whom = if self.others {
+            " for other people too"
+        } else {
+            ""
+        };
         self.on
-            .then(|| format!("on, {phones}{}", helped.unwrap_or_default()))
+            .then(|| format!("on{whom}, {phones}{}", helped.unwrap_or_default()))
     }
 }
 
@@ -210,6 +230,8 @@ pub struct Phone {
     pub key: String,
     /// The day on which it was let in: `2026-12-29`.
     pub day: String,
+    /// Not with a code of this Mac.
+    pub by_itself: bool,
 }
 
 #[derive(Deserialize)]
@@ -217,6 +239,15 @@ struct Join {
     v: u8,
     phone: String,
     proof: String,
+}
+
+#[derive(Deserialize)]
+struct Find {
+    v: u8,
+    phone: String,
+    time: u64,
+    nonce: String,
+    sig: String,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +282,35 @@ fn bytes<const N: usize>(text: &str) -> Result<[u8; N], No> {
         .ok_or(No::Question)
 }
 
+/// The day of now, by the clock of this Mac.
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn helping(on: &On, cannot: bool) -> Helping {
+    Helping {
+        place: on.place.clone(),
+        others: on.others.is_some() && !cannot,
+    }
+}
+
+impl State {
+    /// Whether a code waits, which holds a place.
+    fn waits(&self, now: Now) -> bool {
+        self.code.as_ref().is_some_and(|c| now.runs < c.until)
+    }
+
+    /// Somebody on the way has sent a question twice. That says nothing about the iPhone.
+    fn is_new(&mut self, nonce: &[u8; 16], now: Now) -> Result<(), No> {
+        self.nonces
+            .retain(|(_, came)| now.runs < *came + NONCE_IS_KNOWN);
+        if self.nonces.iter().any(|(known, _)| known == nonce) {
+            return Err(No::Failed);
+        }
+        Ok(())
+    }
+}
+
 impl Help {
     /// As the state folder says. `paused` says whether this Mac is paused now.
     pub fn open(
@@ -277,7 +337,8 @@ impl Help {
             mac,
             paused,
             clock,
-            place: watch::Sender::new(on.as_ref().map(|on| on.place.clone())),
+            place: watch::Sender::new(on.as_ref().map(|on| helping(on, false))),
+            cannot: watch::Sender::new(false),
             state: Mutex::new(State {
                 on,
                 ..State::default()
@@ -286,28 +347,43 @@ impl Help {
         }
     }
 
-    /// Where it is to be found, while it is on. Only a real change is announced: with each one the line opens
-    /// anew, and what is open on the older one has to end.
-    pub fn place(&self) -> watch::Receiver<Option<Place>> {
+    /// Where it is to be found, and for whom, while it is on. Only a real change is announced: with each one the
+    /// line opens anew, and what is open on the older one has to end.
+    pub fn place(&self) -> watch::Receiver<Option<Helping>> {
         self.place.subscribe()
+    }
+
+    /// Says it on the line, if it has changed.
+    fn tell(&self, on: &On) {
+        let now = Some(helping(on, *self.cannot.borrow()));
+        self.place.send_if_modified(|place| {
+            let is_new = *place != now;
+            *place = now;
+            is_new
+        });
     }
 
     /// How it is.
     pub fn see(&self) -> Seen {
         let now = (self.clock)();
-        let state = self.state.lock();
+        let mut state = self.state.lock();
+        if let Some(on) = &mut state.on {
+            on.forget(now.time);
+        }
         let on = state.on.as_ref();
         let phones = on.map(|on| on.phones.iter());
         Seen {
             on: on.is_some(),
             paused: (self.paused)(),
-            waits: state.code.as_ref().is_some_and(|c| now.runs < c.until),
+            waits: state.waits(now),
+            others: on.is_some_and(|on| on.others.is_some()),
             phones: phones
                 .into_iter()
                 .flatten()
                 .map(|p| Phone {
                     key: encode(&p.key),
                     day: p.day.clone(),
+                    by_itself: p.by_itself.is_some(),
                 })
                 .collect(),
             helped: on.and_then(|on| on.helped),
@@ -328,11 +404,40 @@ impl Help {
         if state.on.is_none() {
             let new = On::new()?;
             new.write(&self.file)?;
-            self.place.send_replace(Some(new.place.clone()));
+            self.tell(&new);
             state.on = Some(new);
             tracing::info!("help with signing in is switched on");
         }
         Ok(())
+    }
+
+    /// Whether other people may sign in through this Mac too: iPhones that come by themselves
+    /// (docs/contracts/sign-in-help-find-v1.md). Off takes all of these out at once, also when that cannot be stored:
+    /// then the error says so. It is never on while the service is off.
+    pub fn switch_others(&self, on: bool) -> io::Result<()> {
+        let mut state = self.state.lock();
+        let Some(its) = state.on.as_mut() else {
+            return Ok(());
+        };
+        if its.others.is_some() == on {
+            return Ok(());
+        }
+        its.others = on.then(Others::default);
+        its.phones.retain(|p| p.by_itself.is_none());
+        if !on {
+            its.out.clear();
+        }
+        let stored = its.write(&self.file);
+        if on && stored.is_err() {
+            its.others = None;
+            return stored;
+        }
+        self.tell(its);
+        // It may be able to again: nobody has looked while this was off.
+        self.cannot.send_modify(|_| {});
+        let how = if on { "on" } else { "off" };
+        tracing::info!("help with signing in for other people is switched {how}");
+        stored
     }
 
     /// The text of a QR code that lets one iPhone in. The one before is not good any more. `None`: the service is
@@ -344,12 +449,14 @@ impl Help {
     }
 
     pub(crate) fn invite_with(&self, secret: Zeroizing<[u8; 32]>) -> Option<Zeroizing<String>> {
-        let until = (self.clock)().runs + CODE_IS_GOOD;
+        let now = (self.clock)();
+        let until = now.runs + CODE_IS_GOOD;
         let mut state = self.state.lock();
-        let on = state
-            .on
-            .as_ref()
-            .filter(|on| on.phones.len() < MOST_PHONES)?;
+        let on = state.on.as_mut()?;
+        on.forget(now.time);
+        if on.phones.len() >= MOST_PHONES {
+            return None;
+        }
         let text = Zeroizing::new(format!(
             "iogrid-help:1:{}:{}:{}",
             on.place.as_str(),
@@ -360,13 +467,17 @@ impl Help {
         Some(text)
     }
 
-    /// Takes an iPhone out, by its key in [`Seen`]. It counts at once.
+    /// Takes an iPhone out, by its key in [`Seen`]. It counts at once, and it does not come back by itself.
     pub fn take_out(&self, key: &str) -> io::Result<()> {
         let mut state = self.state.lock();
         let Some(on) = state.on.as_mut() else {
             return Ok(());
         };
-        on.phones.retain(|p| encode(&p.key) != key);
+        let Some(at) = on.phones.iter().position(|p| encode(&p.key) == key) else {
+            return Ok(());
+        };
+        let phone = on.phones.remove(at);
+        on.out.push(phone.key);
         on.write(&self.file)
     }
 
@@ -415,13 +526,14 @@ impl Help {
         }
         let until = code.until;
         state.code = None;
-        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
         on.phones.retain(|p| p.key != phone);
         on.phones.push(crate::state::Phone {
             key: phone,
-            day,
+            day: today(),
             questions: None,
+            by_itself: None,
         });
+        on.out.retain(|key| *key != phone);
         if on.write(&self.file).is_err() {
             on.phones.pop();
             tracing::warn!("an iPhone was not let in: this Mac could not store it");
@@ -435,26 +547,152 @@ impl Help {
         answer(on)
     }
 
+    /// Lets an iPhone in that comes by itself, as long as other people may. The answer is JSON:
+    /// docs/contracts/sign-in-help-find-v1.md, sections 2 and 5. An iPhone never gets a second place.
+    pub fn let_in(&self, place: &str, body: &[u8]) -> Result<String, No> {
+        let now = (self.clock)();
+        let mut state = self.state.lock();
+        if self.is_here(&mut state, place)?.others.is_none() {
+            return Err(No::Off);
+        }
+        let ask: Find = read(body)?;
+        let phone: [u8; 32] = bytes(&ask.phone)?;
+        let nonce: [u8; 16] = bytes(&ask.nonce)?;
+        let sig: [u8; 64] = bytes(&ask.sig)?;
+        let signed = UnparsedPublicKey::new(&ED25519, &phone)
+            .verify(&words::find(ask.time, &nonce, &phone), &sig);
+        if ask.v != 1 || signed.is_err() {
+            return Err(No::Question);
+        }
+        if now.time.abs_diff(ask.time) > APART {
+            return Err(No::Clock);
+        }
+        state.is_new(&nonce, now)?;
+        state.nonces.push((nonce, now.runs));
+        let taken = usize::from(state.waits(now));
+        let on = state.on.as_mut().ok_or(No::Off)?;
+        on.forget(now.time);
+        if on.phone(&phone).is_none() {
+            self.takes(on, phone, taken, now)?;
+        }
+        let sig = encode(&on.sign(&words::joined(&on.place, &phone)));
+        let mac = encode(&on.public);
+        Ok(
+            serde_json::json!({"v": 1, "place": on.place.as_str(), "mac": mac, "sig": sig})
+                .to_string(),
+        )
+    }
+
+    /// Writes a new iPhone down that came by itself. `taken`: so many places nobody has yet, and they are not free.
+    fn takes(&self, on: &mut On, phone: [u8; 32], taken: usize, now: Now) -> Result<(), No> {
+        let others = on.others.as_mut().ok_or(No::Off)?;
+        let day = now.time / (24 * 60 * 60);
+        if others.day != day {
+            (others.day, others.new) = (day, 0);
+        }
+        if *self.cannot.borrow()
+            || on.out.contains(&phone)
+            || on.phones.len() + taken >= MOST_PHONES
+            || others.new >= NEW_A_DAY
+        {
+            return Err(No::Full);
+        }
+        others.new += 1;
+        on.phones.push(crate::state::Phone {
+            key: phone,
+            day: today(),
+            questions: None,
+            by_itself: Some(now.time),
+        });
+        if on.write(&self.file).is_err() {
+            on.phones.pop();
+            if let Some(others) = &mut on.others {
+                others.new -= 1;
+            }
+            tracing::warn!("an iPhone was not let in: this Mac could not store it");
+            return Err(No::Failed);
+        }
+        Ok(())
+    }
+
+    /// Asks this Mac. When it cannot say its values, nobody new comes by himself until it can.
+    async fn values(&self) -> Result<Zeroizing<Vec<u8>>, No> {
+        let until = Instant::now() + WITHIN;
+        let (_one, waited) = match self.one.try_lock() {
+            Ok(one) => (one, false),
+            Err(_) => {
+                let one = timeout_at(until, self.one.lock()).await;
+                (one.map_err(|_| No::Failed)?, true)
+            }
+        };
+        let values = match timeout_at(until, self.mac.values()).await {
+            Ok(Ok(values)) if values.is_empty() || values.len() > MAX_VALUES => Err(No::Failed),
+            Ok(values) => values,
+            // It had only what the question before had left of the time. That says nothing about this Mac.
+            Err(_) if waited => return Err(No::Failed),
+            Err(_) => Err(No::Failed),
+        };
+        let state = self.state.lock();
+        let cannot = values.is_err();
+        if self.cannot.send_if_modified(|c| {
+            *c != cannot && {
+                *c = cannot;
+                true
+            }
+        }) {
+            tracing::info!(
+                cannot,
+                "this Mac was asked for what helps with signing in, and it is another way than before"
+            );
+            if let Some(on) = &state.on {
+                self.tell(on);
+            }
+        }
+        drop(state);
+        values
+    }
+
+    /// Runs as long as the program does. Nobody new comes while this Mac cannot say its values, so nobody would find
+    /// out that it can again: its person has signed in, or it has another macOS.
+    pub async fn try_again(&self) {
+        let mut cannot = self.cannot.subscribe();
+        loop {
+            // It never fails: the other end is in here.
+            let _ = cannot.wait_for(|cannot| *cannot).await;
+            let mut wait = FIRST_TRY;
+            while *cannot.borrow() {
+                tokio::select! {
+                    biased;
+                    _ = cannot.changed() => wait = FIRST_TRY,
+                    () = sleep(wait) => if self.lets_others_in() {
+                        // They are wiped here. Nobody has asked for them.
+                        let _ = self.values().await;
+                        wait = LAST_TRY.min(2 * wait);
+                    },
+                }
+            }
+        }
+    }
+
+    fn lets_others_in(&self) -> bool {
+        let state = self.state.lock();
+        state.on.as_ref().is_some_and(|on| on.others.is_some()) && !(self.paused)()
+    }
+
     /// Answers a question with the bytes of the contract, section 4.
     pub async fn ask(&self, place: &str, body: &[u8]) -> Result<Vec<u8>, No> {
         let asked = self.may_ask(place, body)?;
-        let values = timeout(WITHIN, async {
-            let _one = self.one.lock().await;
-            self.mac.values().await
-        });
-        let values = values.await.map_err(|_| No::Failed)??;
-        if values.is_empty() || values.len() > MAX_VALUES {
-            return Err(No::Failed);
-        }
+        let values = self.values().await?;
         let now = (self.clock)();
         let mut state = self.state.lock();
         // Off, a pause and taking an iPhone out count at once, so also for a question that is under way.
         let on = self.is_here(&mut state, asked.place.as_str())?;
-        on.phone(&asked.phone).ok_or(No::NotLetIn)?;
+        let came_by_itself = on.phone(&asked.phone).ok_or(No::NotLetIn)?.by_itself;
         let answer = seal(on, &asked, &values)?;
-        // The page says the minute, so it is written down once in each.
+        // The page says the minute, so it is written down once in each. When one of those that came by themselves
+        // asked is in the file too: its place is free a long time after that.
         let minute = Some(now.time - now.time % 60);
-        if on.helped != minute {
+        if on.helped != minute || came_by_itself.is_some() {
             on.helped = minute;
             if on.write(&self.file).is_err() {
                 tracing::warn!("this Mac could not store when it helped last");
@@ -478,8 +716,9 @@ impl Help {
         }
         let state = &mut *state;
         let on = state.on.as_mut().ok_or(No::Off)?;
+        on.forget(now.time);
         let place = on.place.clone();
-        let its = on.phone(&phone).ok_or(No::NotLetIn)?;
+        on.phone(&phone).ok_or(No::NotLetIn)?;
         UnparsedPublicKey::new(&ED25519, &phone)
             .verify(&words::ask(&place, ask.time, &nonce, &fresh), &sig)
             .map_err(|_| No::NotLetIn)?;
@@ -487,13 +726,10 @@ impl Help {
         if now.time.abs_diff(ask.time) > APART {
             return Err(No::Clock);
         }
-        state
-            .nonces
-            .retain(|(_, came)| now.runs < *came + NONCE_IS_KNOWN);
-        // Somebody on the way has sent the question twice. That says nothing about the iPhone.
-        if state.nonces.iter().any(|(known, _)| *known == nonce) {
-            return Err(No::Failed);
-        }
+        state.is_new(&nonce, now)?;
+        let its = state.on.as_mut().and_then(|on| on.phone(&phone));
+        let its = its.ok_or(No::NotLetIn)?;
+        its.by_itself = its.by_itself.map(|_| now.time);
         count(&mut its.questions, now.runs)?;
         state.nonces.push((nonce, now.runs));
         Ok(Asked {
@@ -507,13 +743,14 @@ impl Help {
 
 #[async_trait]
 impl Helps for Help {
-    fn place(&self) -> watch::Receiver<Option<Place>> {
+    fn place(&self) -> watch::Receiver<Option<Helping>> {
         Help::place(self)
     }
 
     async fn answer(&self, wish: Wish, place: &str, question: &[u8]) -> Said {
         let said = match wish {
             Wish::Join => self.join(place, question).map(|a| (true, a.into_bytes())),
+            Wish::LetIn => self.let_in(place, question).map(|a| (true, a.into_bytes())),
             Wish::Ask => self.ask(place, question).await.map(|a| (false, a)),
         };
         // More than this gets into no log.

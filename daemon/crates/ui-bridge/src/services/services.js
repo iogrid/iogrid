@@ -68,7 +68,8 @@ function row(phone, number) {
   const line = document.createElement("li");
   const name = document.createElement("span");
   const time = came.get(phone.key);
-  name.textContent = `iPhone ${number + 1}, let in on ${phone.day}${time ? ` at ${time}` : ""}`;
+  const how = phone.by_itself ? "of somebody else, came" : "let in";
+  name.textContent = `iPhone ${number + 1}, ${how} on ${phone.day}${time ? ` at ${time}` : ""}`;
   const out = document.createElement("button");
   out.type = "button";
   out.textContent = "Remove";
@@ -101,7 +102,7 @@ function models(now) {
 }
 
 function help(now) {
-  const { on, paused, waits, phones, helped } = now.help;
+  const { on, paused, waits, others, phones, helped } = now.help;
   const its = by("help-on");
   its.checked = on;
   its.disabled = !on && now.help_cannot !== null;
@@ -119,6 +120,8 @@ function help(now) {
       : (now.help_cannot ?? ""),
   );
   by("help-more").hidden = !on;
+  by("others-on").checked = others;
+  by("others-on").disabled = !others && now.help_cannot !== null;
   by("code").hidden = !(on && waits && now.code);
   renew("drawing", now.code, () => (now.code ? [draw(now.code)] : []));
   whoCame(phones);
@@ -126,7 +129,7 @@ function help(now) {
 }
 
 function show(now) {
-  say(words, now.wrong ?? "Each of the two is off until you switch it on.");
+  say(words, now.wrong ?? "Each of the three is off until you switch it on.");
   words.classList.toggle("wrong", now.wrong !== null);
   models(now.models);
   help(now);
@@ -166,6 +169,7 @@ function wants(what) {
 
 by("models-on").addEventListener("change", (e) => wants({ do: "models", on: e.target.checked }));
 by("help-on").addEventListener("change", (e) => wants({ do: "help", on: e.target.checked }));
+by("others-on").addEventListener("change", (e) => wants({ do: "help-others", on: e.target.checked }));
 by("let-in").addEventListener("click", () => wants({ do: "let-in" }));
 
 if (secret) {

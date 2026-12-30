@@ -142,7 +142,8 @@ PUBLISHED = {
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
     (API, "program-gateway"): ["/v1/line"], # of a computer, with its credential (ADR 0015)
     (BUILD, "program-gateway"): [
-        "/v1/sign-in-help/{link}/join", "/v1/sign-in-help/{link}/ask", # of an iPhone, to the Mac of its own person
+        "/v1/sign-in-help/{link}/join", "/v1/sign-in-help/{link}/ask", # of an iPhone, to the Mac that helps it
+        "/v1/sign-in-help/find", # of one that has none: for a Mac it needs a ticket
         # with a customer's key (ADR 0014)
         "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
         "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
