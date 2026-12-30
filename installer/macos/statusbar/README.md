@@ -33,7 +33,8 @@ with "Yes" and "Not now" (`Question.swift`). `iogridd` decides whether that is a
 before it is connected, not where the owner has moved the switch himself, and not to a person who may
 not move it. "Yes" is that switch. After "Not now", or when the window is closed, it does not come
 again until the Mac goes to another account. It waits while a program keeps the screen on, at most two
-hours, and it never takes the keyboard.
+hours, and it never takes the keyboard. Its buttons are grey for the first second, so that a click
+that was meant for another program answers nothing.
 
 Each click asks `iogridd` for a new address, so the item works today, after a restart and in
 a year. Below them are "Open iogrid.org", "About iogrid" and "Quit iogrid".

@@ -5,7 +5,8 @@
 // person has pressed. The service keeps the answer; this app keeps nothing.
 //
 // The window comes to the front without taking the keyboard, so nobody says yes with a key that was
-// meant for another program. Its two buttons look the same, and none of them is pressed by Return.
+// meant for another program. Its two buttons look the same, and none of them is pressed by Return. A
+// click does: macOS gives the first one to this window too, so for a moment they take none.
 
 import Cocoa
 import IOKit.pwr_mgt
@@ -18,6 +19,8 @@ final class Question: NSObject, NSWindowDelegate {
     private static let patience = 24
     /// Before a no is said again to a service that did not hear it.
     private static let again: TimeInterval = 20
+    /// So long the buttons of a window that has just come are grey.
+    private static let grey: TimeInterval = 1
     private static let width: CGFloat = 440
 
     /// The one on which this app asks the service.
@@ -71,7 +74,10 @@ final class Question: NSObject, NSWindowDelegate {
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize + 2)
         let text = NSTextField(wrappingLabelWithString: words.words)
         // No key is equivalent to one of them, and all have the same look and size.
-        let row = NSStackView(views: buttons.map { NSButton(title: $0.0, target: self, action: $0.1) })
+        let buttons = buttons.map { NSButton(title: $0.0, target: self, action: $0.1) }
+        buttons.forEach { $0.isEnabled = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.grey) { buttons.forEach { $0.isEnabled = true } }
+        let row = NSStackView(views: buttons)
         row.distribution = .fillEqually
         row.spacing = 12
 
@@ -140,6 +146,14 @@ final class Question: NSObject, NSWindowDelegate {
         case .success(let reply):
             unsaid = false
             if let next = reply.window { showNext(next) }
+        case .failure(.noAnswer) where yes:
+            // The service may have heard it, and may still do it.
+            unsaid = false
+            showNext(IogriddIPC.Window(
+                title: "This Mac did not answer in time",
+                words: "So it is not known here whether AI work is switched on now. Click the ioGrid icon at the top of the "
+                    + "screen: if it is on, “voice and other AI” stands there behind “For others”.",
+                page: nil))
         case .failure(let why) where yes:
             // Nothing is switched on, and it is asked again later, as long as nobody has said no.
             unsaid = false
