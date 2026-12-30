@@ -16,13 +16,15 @@ mod trial {
     use std::fs::{self, File};
     use std::io::{self, Read, Write};
     use std::os::unix::fs::MetadataExt;
-    use std::os::unix::net::UnixStream;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, ExitCode, Stdio};
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+    use std::sync::{Arc, Barrier, Mutex, PoisonError};
     use std::thread::{self, sleep};
     use std::time::{Duration, Instant};
 
+    use iogrid_program_machine::stand_in::Tart;
     use iogrid_program_machine::{
         frame, read_head, words, Ask, Kind, No, Say, Start, Tell, BEAT, HEAD, LEASE, LONGEST, PORT,
     };
@@ -58,6 +60,11 @@ mod trial {
         folder: PathBuf,
         processes: Vec<Child>,
         began: Instant,
+        /// It ends when the machine closes a line, and tells it nothing when this side does.
+        tart: Arc<Tart>,
+        /// The lines on which a way is over.
+        idle: Mutex<Vec<UnixStream>>,
+        ways: AtomicU64,
     }
 
     impl Drop for Machine {
@@ -146,14 +153,19 @@ mod trial {
                 .stdout(File::create(at("qemu"))?)
                 .stderr(File::create(at("qemu.errors"))?)
                 .spawn()?;
+            let helper = folder.join("vsock");
+            let socket = UnixListener::bind(folder.join("control.sock"))?;
             Ok(Self {
                 folder,
                 processes: vec![qemu, vsock],
                 began: Instant::now(),
+                tart: Tart::listen(socket, move || dial(&helper))?,
+                idle: Mutex::default(),
+                ways: AtomicU64::new(0),
             })
         }
 
-        /// A connection to the machine, as soon as it listens.
+        /// A line to the machine, as soon as it listens.
         fn ask(&mut self, ask: &Ask) -> io::Result<UnixStream> {
             let end = Instant::now() + Duration::from_secs(240);
             loop {
@@ -161,7 +173,7 @@ mod trial {
                     let why = fs::read_to_string(self.folder.join("qemu.errors"))?;
                     return Err(io::Error::other(format!("QEMU: {ended}: {why}")));
                 }
-                match self.way() {
+                match self.line() {
                     Ok(mut stream) => {
                         stream.write_all(&words(ask)?)?;
                         return Ok(stream);
@@ -172,20 +184,33 @@ mod trial {
             }
         }
 
-        fn way(&self) -> io::Result<UnixStream> {
-            let mut stream = UnixStream::connect(self.folder.join("vsock"))?;
-            stream.set_read_timeout(Some(Duration::from_secs(20)))?;
-            stream.write_all(format!("CONNECT {PORT}\n").as_bytes())?;
-            // "OK 8080", the word of the helper.
-            let mut byte = [0];
-            while byte != *b"\n" {
-                stream.read_exact(&mut byte)?;
+        /// One that is free, or a new one.
+        fn line(&self) -> io::Result<UnixStream> {
+            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(line) = idle.pop() {
+                return Ok(line);
             }
-            stream.set_read_timeout(Some(Duration::from_secs(120)))?;
-            match said(&mut stream)? {
-                Say::Hello => Ok(stream),
+            drop(idle);
+            let mut line = UnixStream::connect(self.folder.join("control.sock"))?;
+            line.set_read_timeout(Some(Duration::from_secs(120)))?;
+            match said(&mut line)? {
+                Say::Hello => Ok(line),
                 other => Err(io::Error::other(format!("{other:?}"))),
             }
+        }
+
+        fn connect(&self, port: u16) -> Ask {
+            let way = self.ways.fetch_add(1, SeqCst);
+            Ask::Connect { port, way }
+        }
+
+        /// The visitor has left. When the machine has said its last word too, the line is free.
+        fn is_over(&self, mut line: UnixStream) -> io::Result<()> {
+            line.write_all(&frame(Kind::Bye, b""))?;
+            while next(&mut line)?.0 != Kind::Bye {}
+            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+            idle.push(line);
+            Ok(())
         }
 
         /// Starts this script of a shell, and says that it is wanted for as long as this runs.
@@ -210,7 +235,8 @@ mod trial {
 
         /// The answer to one request over HTTP/1.0.
         fn http(&mut self, request: &[u8]) -> io::Result<Vec<u8>> {
-            let mut stream = self.ask(&Ask::Connect(8080))?;
+            let ask = self.connect(8080);
+            let mut stream = self.ask(&ask)?;
             match said(&mut stream)? {
                 Say::Open => {}
                 other => return Err(io::Error::other(format!("{other:?}"))),
@@ -234,8 +260,8 @@ mod trial {
                     }
                 }
             }
-            stream.write_all(&frame(Kind::Bye, b""))?;
             let _ = asks.join();
+            self.is_over(stream)?;
             let head = answer.windows(4).position(|w| w == b"\r\n\r\n");
             Ok(answer.split_off(head.map_or(0, |at| at + 4)))
         }
@@ -257,6 +283,20 @@ mod trial {
         }
     }
 
+    /// As Tart does it through macOS: one with nobody at the other end is none.
+    fn dial(helper: &Path) -> io::Result<UnixStream> {
+        let mut line = UnixStream::connect(helper)?;
+        line.set_read_timeout(Some(Duration::from_secs(20)))?;
+        line.write_all(format!("CONNECT {PORT}\n").as_bytes())?;
+        // "OK 8080", the word of the helper.
+        let mut byte = [0];
+        while byte != *b"\n" {
+            line.read_exact(&mut byte)?;
+        }
+        line.set_read_timeout(None)?;
+        Ok(line)
+    }
+
     fn has(file: &Path, word: &str) -> io::Result<bool> {
         let mut file = File::open(file)?;
         let (mut piece, mut kept) = (vec![0; 4 * MIB], Vec::<u8>::new());
@@ -273,12 +313,16 @@ mod trial {
         }
     }
 
+    /// For the data of a program: one that its image does not have, one behind a link that leads far up, one it has.
+    const FOLDERS: [&str; 3] = ["/var/lib/its/data", "/up/data", "/www"];
+
     fn order(args: &[&str], user: &str, size: &Size) -> Start {
         Start {
             layers: vec!["sha256:aa".into(), "sha256:bb".into()],
             args: args.iter().map(|a| a.to_string()).collect(),
             env: vec!["PATH=/bin".into(), format!("KEY={SECRET}")],
             cwd: "/work/deep".into(),
+            folders: FOLDERS.map(String::from).into(),
             user: user.into(),
             stop_signal: "SIGTERM".into(),
             memory_mib: size.memory_mib,
@@ -322,7 +366,7 @@ mod trial {
 
     /// Two layers: a small system, and what lies over it.
     fn image(tools: &Tools) -> io::Result<()> {
-        let layer = |files: &[(&str, u32, &[u8])], links: &[&str]| -> io::Result<Vec<u8>> {
+        let layer = |files: &[(&str, u32, &[u8])], links: &[(&str, &str)]| -> io::Result<Vec<u8>> {
             let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
             let mut layer = tar::Builder::new(gzip);
             for (name, mode, bytes) in files {
@@ -331,11 +375,11 @@ mod trial {
                 head.set_mode(*mode);
                 layer.append_data(&mut head, name, *bytes)?;
             }
-            for link in links {
+            for (link, to) in links {
                 let mut head = tar::Header::new_gnu();
                 head.set_entry_type(tar::EntryType::Symlink);
                 head.set_size(0);
-                layer.append_link(&mut head, link, "/bin/busybox")?;
+                layer.append_link(&mut head, link, to)?;
             }
             layer.into_inner()?.finish()
         };
@@ -349,7 +393,7 @@ mod trial {
             .filter(|n| !n.is_empty())
             .map(|n| format!("bin/{n}"))
             .collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let names: Vec<_> = names.iter().map(|n| (n.as_str(), "/bin/busybox")).collect();
         let low = layer(
             &[
                 ("bin/busybox", 0o755, &busybox),
@@ -366,7 +410,7 @@ mod trial {
                 ("www/cgi-bin/sum", 0o755, sum),
                 (".wh.gone", 0o644, b""),
             ],
-            &[],
+            &[("up", "../../../../../../../www")],
         )?;
         let mut archive = tar::Builder::new(File::create(tools.work.join("image"))?);
         for (name, bytes) in [("aa", low), ("bb", high)] {
@@ -417,6 +461,7 @@ mod trial {
             # The kernel keeps a signal from the first process that this one does not expect, as in every container.
             trap 'echo it says goodbye; exit 3' TERM
             httpd -f -p 8080 -h /www &
+            nc -ll -p 9090 -e sleep 1000 &
             echo looked
             wait
         "#;
@@ -526,19 +571,9 @@ mod trial {
         post.extend(&big);
         let answer = String::from_utf8_lossy(&machine.http(&post)?).into_owned();
         tried("64 MB go in as they were", answer.contains(&sum), &answer);
-        let many: Vec<_> = thread::scope(|scope| {
-            let machine = &machine;
-            let one = || {
-                let mut stream = machine.way()?;
-                stream.write_all(&words(&Ask::Connect(8080))?)?;
-                said(&mut stream)
-            };
-            let all: Vec<_> = (0..20).map(|_| scope.spawn(one)).collect();
-            all.into_iter().map(|t| t.join()).collect()
-        });
-        let open = |r: &thread::Result<io::Result<Say>>| matches!(r, Ok(Ok(Say::Open)));
-        tried("20 connections at once", many.iter().all(open), &many);
-        let mut nobody = machine.ask(&Ask::Connect(81))?;
+        many_leave_early(&mut machine, &mut stream)?;
+        let ask = machine.connect(81);
+        let mut nobody = machine.ask(&ask)?;
         let no = said(&mut nobody)?;
         tried(
             "a port at which nobody listens",
@@ -560,6 +595,11 @@ mod trial {
                 && log.contains("goodbye"),
             &(&log, &end),
         );
+        tried(
+            "until then it has closed no line",
+            !machine.tart.has_crashed(),
+            &(),
+        );
         stream.write_all(&frame(Kind::Bye, b""))?;
         tried(
             "4: the machine goes off after it",
@@ -576,6 +616,77 @@ mod trial {
         );
         let clear = super::trial::has(&machine.folder.join("console"), SECRET)?;
         tried("no word of the customer at the console", !clear, &clear);
+        Ok(())
+    }
+
+    /// Whoever leaves early leaves nothing behind. `run` is the line of the program.
+    fn many_leave_early(machine: &mut Machine, run: &mut UnixStream) -> io::Result<()> {
+        const AT_ONCE: usize = 20;
+        let before = machine.tart.lines();
+        let (all_there, began) = (Barrier::new(AT_ONCE), Instant::now());
+        let many: Vec<_> = thread::scope(|scope| {
+            let machine = &*machine;
+            let one = || -> io::Result<()> {
+                for n in 0..20 {
+                    let mut line = machine.line()?;
+                    line.write_all(&words(&machine.connect(8080))?)?;
+                    match said(&mut line)? {
+                        Say::Open => {}
+                        other => return Err(io::Error::other(format!("{other:?}"))),
+                    }
+                    if n == 0 {
+                        all_there.wait();
+                    }
+                    if n % 2 == 1 {
+                        line.write_all(&frame(Kind::Data, b"GET /big HTTP/1.0\r\n\r\n"))?;
+                    }
+                    if n % 4 == 3 {
+                        next(&mut line)?;
+                    }
+                    machine.is_over(line)?;
+                }
+                Ok(())
+            };
+            let all: Vec<_> = (0..AT_ONCE).map(|_| scope.spawn(one)).collect();
+            all.into_iter().map(|t| t.join()).collect()
+        });
+        let lines = machine.tart.lines() - before;
+        tried(
+            "400 who leave early, 20 at once, leave nothing open",
+            many.iter().all(|r| matches!(r, Ok(Ok(())))) && lines <= AT_ONCE,
+            &(&many, lines),
+        );
+        println!("      in {:.1} s, emulated", began.elapsed().as_secs_f32());
+
+        let ask = machine.connect(9090);
+        let Ask::Connect { way, .. } = ask else {
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        let mut line = machine.ask(&ask)?;
+        let open = said(&mut line)?;
+        let mut sends = line.try_clone()?;
+        let blocked = thread::spawn(move || -> io::Result<()> {
+            for _ in 0..64 {
+                sends.write_all(&frame(Kind::Data, &[b'x'; LONGEST]))?;
+            }
+            Ok(())
+        });
+        sleep(Duration::from_secs(3));
+        let was_blocked = !blocked.is_finished();
+        run.write_all(&words(&Tell::Leave(way))?)?;
+        let sent = blocked.join();
+        let over = machine.is_over(line);
+        tried(
+            "a program that reads nothing holds no line when its visitor has left",
+            open == Say::Open && was_blocked && matches!(sent, Ok(Ok(()))) && over.is_ok(),
+            &(&open, was_blocked, &sent, &over),
+        );
+        let page = machine.http(b"GET /index.html HTTP/1.0\r\n\r\n")?;
+        tried(
+            "and the next visitor has his answer",
+            page == b"it runs" && !machine.tart.has_crashed(),
+            &(&page, machine.tart.has_crashed()),
+        );
         Ok(())
     }
 
@@ -613,10 +724,12 @@ mod trial {
             &(&log, &end),
         );
         println!("      after {:.1} s", began.elapsed().as_secs_f32());
+        let ask = machine.connect(1);
+        let answer = machine.ask(&ask).and_then(|mut line| said(&mut line));
         tried(
             "5: the machine still answers",
-            machine.ask(&Ask::Connect(1)).is_ok(),
-            &(),
+            matches!(answer, Ok(Say::No(_))),
+            &answer,
         );
         Ok(())
     }
@@ -688,8 +801,11 @@ mod trial {
         let script = r#"
             echo "id $(id)"
             echo "home $HOME"
+            ls -ldn /var/lib/its /var/lib/its/data /www/data /www
             echo x >/dev/null && echo "null is for everybody"
             touch /etc/x 2>/dev/null && echo "OPEN etc"
+            echo "its output is a file of its own" >>/dev/stdout
+            echo "its errors are too" >>/dev/stderr
             grep CapEff /proc/self/status
             echo ready
             while :; do sleep 1; done
@@ -714,6 +830,27 @@ mod trial {
             all.iter().all(|w| log.contains(w)) && !log.contains("OPEN"),
             &log,
         );
+        let folders = ["/var/lib/its", "/var/lib/its/data", "/www/data", "/www"];
+        let is_there = |folder: &&str| {
+            // Its rights, a number, and who has it.
+            let lines = log
+                .lines()
+                .map(|l| l.split_whitespace().collect::<Vec<_>>());
+            let mut its = lines.filter(|w| w.len() > 4 && w.last() == Some(folder));
+            its.any(|w| w[0] == "drwxr-xr-x" && w[2..4] == ["0", "0"])
+        };
+        tried(
+            "the folders for its data are there, and belong to root",
+            folders.iter().all(is_there),
+            &log,
+        );
+        // As the log files of many images, which are links to these.
+        let opened = ["its output is a file of its own\n", "its errors are too\n"];
+        tried(
+            "it opens /dev/stdout and /dev/stderr, and is not root",
+            opened.iter().all(|w| log.contains(w)),
+            &log,
+        );
         // The connection stays, but nobody says anything.
         let off = machine.is_off_within(LEASE * 2);
         let after = runs.elapsed();
@@ -730,6 +867,8 @@ mod trial {
         let of = |args: &[&str], user: &str| order(args, user, &SMALL);
         let mut lacks = of(&["sh"], "");
         lacks.layers.push("sha256:cc".into());
+        let mut file = of(&["sh"], "");
+        file.folders.push("/etc/passwd/data".into());
         type Is = fn(&No) -> bool;
         let start: Is = |no| matches!(no, No::Start(_));
         let here: Is = |no| matches!(no, No::Here(_));
@@ -739,6 +878,7 @@ mod trial {
                 ("rights", of(&["/etc/passwd"], ""), start),
                 ("person", of(&["sh"], "ghost"), start),
                 ("part", lacks, here),
+                ("folder", file, start),
             ] {
                 scope.spawn(move || {
                     let no = Machine::new(tools, name, &SMALL).and_then(|mut machine| {

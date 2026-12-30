@@ -42,7 +42,7 @@ At the host for builds, with the same API key or with one from the website that 
 
 | Field | Without it | |
 |---|---|---|
-| `image` | needed | in a registry that everybody can read. Its tag becomes a digest when the order is taken |
+| `image` | needed | in a registry that everybody can read. Its tag becomes a digest when the order is taken. The folders that it names for its data (`VOLUME`, at most 100) are made where it does not have them, for root and with the rights 0755; what is in them goes with the run, like all that it writes |
 | `stays` or `ends_after_secs` | one is needed | it runs until it is stopped, or for 6 hours at most |
 | `processor` | whatever the image is for | `amd64` or `arm64` keeps every other computer out. The answer has none where the image is for both |
 | `cpus`, `memory_mib` | 1; 2048 for each | up to 32 and 131072 |

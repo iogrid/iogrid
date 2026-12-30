@@ -6,7 +6,7 @@
 use std::fs::{self, File};
 use std::io::{self, IoSlice, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{fchown, symlink};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::serve::{serve, Inside};
 use crate::unpack::unpack;
 use crate::user::{self, User};
-use crate::{No, Start, LEASE, PORT};
+use crate::{No, Start, LEASE, LINES, PORT};
 
 /// The drivers, in the order in which they are loaded (`machine/make.sh`).
 const DRIVERS: &str = "/drivers";
@@ -95,7 +95,8 @@ fn boot() -> io::Result<OwnedFd> {
     // From anywhere: only the Mac is on the other side.
     let here = sock::VsockAddr::new(u32::MAX, PORT);
     sock::bind(listener.as_raw_fd(), &here)?;
-    sock::listen(&listener, sock::Backlog::new(128)?)?;
+    // All of them can come at once. nix allows only 128.
+    rustix::net::listen(&listener, LINES as i32)?;
     Ok(listener)
 }
 
@@ -424,7 +425,12 @@ fn become_it() -> Result<std::convert::Infallible, No> {
     let begin: Begin = serde_json::from_reader(io::stdin().lock()).map_err(here)?;
     let start = &begin.start;
     room(start.memory_mib).map_err(here)?;
-    // As with others, a folder that the image names and does not have is made.
+    // As with others, a folder that the image names and does not have is made. From here on every way ends in the
+    // files of the image, also one over a link or `..`.
+    for folder in &start.folders {
+        fs::create_dir_all(Path::new("/").join(folder))
+            .map_err(|_| No::Start("a folder for its data cannot be one".into()))?;
+    }
     let cwd = Path::new("/").join(&start.cwd);
     fs::create_dir_all(&cwd)
         .and_then(|()| std::env::set_current_dir(&cwd))
@@ -439,6 +445,11 @@ fn become_it() -> Result<std::convert::Infallible, No> {
         program.env("HOME", &begin.home);
     }
     program.envs(start.env.iter().filter_map(|e| e.split_once('=')));
+    // In many images the log files are links to /dev/stdout and /dev/stderr. Whoever opens one opens this pipe, and
+    // that only its owner may.
+    let (user, group) = (Some(begin.uid), Some(begin.gid));
+    fchown(io::stdout(), user, group).map_err(here)?;
+    fchown(io::stderr(), user, group).map_err(here)?;
     rights(&begin).map_err(here)?;
     let e = program.exec();
     Err(No::Start(match e.kind() {

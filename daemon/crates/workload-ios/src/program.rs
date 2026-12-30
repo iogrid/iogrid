@@ -136,7 +136,9 @@ mod unix {
         async fn ended(&mut self) -> String {
             self.running.ended().await;
             let images = &self.runner.tart.images;
-            images.why_it_ended(&self.name, &mut self.running).await
+            // The program begins anew elsewhere, and nobody waits with that for a report about this machine.
+            let why = images.why_it_ended(&self.name, &mut self.running, Duration::ZERO);
+            why.await
         }
     }
 

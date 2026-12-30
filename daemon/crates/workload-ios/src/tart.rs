@@ -622,7 +622,7 @@ impl Images {
         let until = Instant::now() + self.limits.boot;
         loop {
             if run.has_ended() {
-                return Err(self.why_it_ended(name, run).await);
+                return Err(self.why_it_ended(name, run, ended::REPORT_LIMIT).await);
             }
             let place = Place::Vm {
                 tools: Box::new(self.tools.clone()),
@@ -642,19 +642,25 @@ impl Images {
         }
     }
 
-    /// Why a VM has ended that nobody has stopped. Something is always said.
-    pub(crate) async fn why_it_ended(&self, name: &str, run: &mut Running) -> String {
+    /// Why a VM has ended that nobody has stopped. Something is always said. For so long it waits for the report of
+    /// a crash.
+    pub(crate) async fn why_it_ended(
+        &self,
+        name: &str,
+        run: &mut Running,
+        waits: Duration,
+    ) -> String {
         let (words, end) = (run.last_words(), run.end().await);
         let mut how: Vec<String> = end.iter().map(End::to_string).collect();
         if !self.macos_version.is_empty() {
             how.push(format!("macOS {}", self.macos_version));
         }
         // macOS writes it only after the end.
-        let until = Instant::now() + ended::REPORT_LIMIT;
+        let until = Instant::now() + waits;
         let crash = loop {
             let crash = ended::crash(&self.tools.reports, run.since);
-            let waits = matches!(crash, Ok(None)) && end.is_none_or(End::is_strange);
-            if !waits || Instant::now() > until {
+            let may_come = matches!(crash, Ok(None)) && end.is_none_or(End::is_strange);
+            if !may_come || Instant::now() >= until {
                 break crash;
             }
             tokio::time::sleep(self.limits.pause).await;

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::order::{Order, Processor};
@@ -9,6 +10,10 @@ use crate::place::Trouble;
 
 /// Where programs are looked for when the image does not say it.
 pub(crate) const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// More folders for its data than any image has, and longer names. Each of their parts can be a folder to make.
+const MOST_FOLDERS: usize = 100;
+const LONGEST_FOLDER: usize = 256;
 
 /// The name with its digest, as it may stand on a command line.
 pub(crate) fn digest(image: &str) -> Result<&str, Trouble> {
@@ -114,6 +119,7 @@ struct Words {
     user: Option<String>,
     working_dir: Option<String>,
     stop_signal: Option<String>,
+    volumes: Option<BTreeMap<String, IgnoredAny>>,
 }
 
 /// The program of an order, as far as that can be said without a look at the files of its image. It is in no log:
@@ -151,6 +157,30 @@ impl Config {
                 .all(|b| b.is_ascii_alphanumeric() || b"+-".contains(&b))
             && !its.starts_with('-');
         if good { its } else { "SIGTERM" }.into()
+    }
+
+    /// The folders for its data (`VOLUME`), from the root of its files on and without a step back. An image does not
+    /// have to bring them: whoever runs it makes them.
+    pub(crate) fn folders(&self) -> Result<Vec<String>, Trouble> {
+        let said = self.config.volumes.iter().flat_map(BTreeMap::keys);
+        let mut folders = Vec::new();
+        for said in said {
+            if folders.len() == MOST_FOLDERS || said.len() > LONGEST_FOLDER || said.contains('\0') {
+                return Err(Trouble::Image(
+                    "the folders for its data are too many, or one is none".into(),
+                ));
+            }
+            let mut steps = Vec::new();
+            for step in said.split('/') {
+                match step {
+                    "" | "." => {}
+                    ".." => drop(steps.pop()),
+                    step => steps.push(step),
+                }
+            }
+            folders.push(format!("/{}", steps.join("/")));
+        }
+        Ok(folders)
     }
 
     /// `more` stands before the settings of the customer, so he may change it.

@@ -1,16 +1,18 @@
 //! What iogridd and the machine of a run say to each other (`iogrid-program-machine`). A stranger's program is
 //! behind it, so nothing that comes from there is believed: a frame that keeps to no form ends the talk.
 
-use std::future::pending;
+use std::future::{pending, Future};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::pin::{pin, Pin};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use iogrid_program_machine::{
-    frame, read_head, words, Ask, Kind, No, Say, Start, Tell, BEAT, HEAD, LONGEST, LONGEST_ASK,
+    frame, read_head, words, Ask, Kind, No, Say, Start, Tell, BEAT, HEAD, LINES, LONGEST,
+    LONGEST_ASK,
 };
 use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, ReadBuf, ReadHalf};
@@ -31,9 +33,11 @@ const PIECE: usize = 16 << 10;
 const LAST: Duration = Duration::from_secs(2);
 /// So much longer than its program a machine may take to end.
 const LATER: Duration = Duration::from_secs(3);
-/// The ways that are open into one machine at a time, also those that somebody has just left. The line has 128
-/// requests at once, for all programs of customers here.
-pub(super) const WAYS: usize = 160;
+/// So long a machine may take to open a way, and then to say that it is over. The line of one that takes longer
+/// serves nobody any more.
+const LATE: Duration = Duration::from_secs(30);
+/// What is said of a machine that is off, when nobody knows more.
+const STOPPED: &str = "its machine has stopped";
 
 impl From<No> for Trouble {
     fn from(no: No) -> Self {
@@ -70,11 +74,16 @@ async fn read_say(from: &mut (impl AsyncRead + Unpin)) -> io::Result<Say> {
     }
 }
 
-/// A connection to a machine that answers on it.
+/// A new line to a machine that answers on it.
 async fn open(socket: &Path) -> io::Result<UnixStream> {
-    let mut way = UnixStream::connect(socket).await?;
-    match read_say(&mut way).await? {
-        Say::Hello => Ok(way),
+    let mut line = UnixStream::connect(socket).await?;
+    hears_hello(&mut line).await?;
+    Ok(line)
+}
+
+async fn hears_hello(line: &mut UnixStream) -> io::Result<()> {
+    match read_say(line).await? {
+        Say::Hello => Ok(()),
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
 }
@@ -84,8 +93,7 @@ pub(super) struct Life {
     pub(super) log: Arc<Mutex<Tail>>,
     /// `Some` when it is over; an error is one of this computer.
     pub(super) end: watch::Receiver<Option<Result<Exit, String>>>,
-    stops: mpsc::UnboundedSender<Duration>,
-    ways: Arc<Semaphore>,
+    lines: Arc<Lines>,
     task: JoinHandle<()>,
 }
 
@@ -111,27 +119,38 @@ impl Life {
             return Err(Trouble::Start(why.into()));
         }
         let (says, end) = watch::channel(None);
-        let (stops, hears) = mpsc::unbounded_channel();
+        let (tells, hears) = mpsc::unbounded_channel();
         let (begins, has_begun) = oneshot::channel();
         let log = Arc::new(Mutex::new(Tail::default()));
+        let (breaks, broken) = mpsc::unbounded_channel();
         let talk = Talk {
             log: Arc::clone(&log),
             begins: Some(begins),
             hears,
+            broken,
         };
+        let at = socket.clone();
         let task = tokio::spawn(async move {
             let mut runs = runs;
-            let over = talk.hold(runs.as_mut(), &socket, &ask, unpacks, is_full);
+            let over = talk.hold(runs.as_mut(), &at, &ask, unpacks, is_full);
             let over = over.await;
             // Only now, for whoever hears of the end may clean at once.
             drop(runs);
             says.send_replace(Some(over));
         });
+        let lines = Lines {
+            socket,
+            idle: Mutex::default(),
+            used_up: Mutex::default(),
+            turns: Arc::new(Semaphore::new(LINES)),
+            next: AtomicU64::new(0),
+            tells,
+            breaks,
+        };
         let life = Self {
             log,
             end,
-            stops,
-            ways: Arc::new(Semaphore::new(WAYS)),
+            lines: Arc::new(lines),
             task,
         };
         if let Ok(done) = has_begun.await {
@@ -146,7 +165,8 @@ impl Life {
     /// Asks the program to end. After `grace` the machine ends it, and if nothing is heard of that the machine
     /// itself goes.
     pub(super) async fn stop(&self, grace: Duration) {
-        let _ = self.stops.send(grace);
+        let millis = u64::try_from(grace.as_millis()).unwrap_or(u64::MAX);
+        let _ = self.lines.tells.send(Tell::Stop(millis));
         let mut end = self.end.clone();
         // Whoever asks for the end goes on after this time, whatever the machine does. It is switched off next.
         let within = grace + LATER + 2 * LAST;
@@ -154,24 +174,29 @@ impl Life {
     }
 
     /// A way to a port of the program. With too many of them somebody waits for his turn.
-    pub(super) async fn connect(
-        &self,
-        socket: &Path,
-        port: u16,
-    ) -> Result<Box<dyn Stream>, Trouble> {
-        let turn = timeout(CONNECT, Arc::clone(&self.ways).acquire_owned()).await;
+    pub(super) async fn connect(&self, port: u16) -> Result<Box<dyn Stream>, Trouble> {
+        let lines = Arc::clone(&self.lines);
+        let turn = timeout(CONNECT, Arc::clone(&lines.turns).acquire_owned()).await;
         let Ok(Ok(turn)) = turn else {
             return Err(here("too many requests to this program are open"));
         };
-        connect(socket, port, turn).await
+        let (opens, opened) = oneshot::channel();
+        // It brings the line to where the next one can have it, also when nobody waits for this way any more.
+        tokio::spawn(async move { lines.serves(port, opens, turn).await });
+        match timeout(CONNECT, opened).await {
+            Ok(way) => way.unwrap_or_else(|_| Err(here(STOPPED))),
+            Err(_) => Err(here("its machine does not answer")),
+        }
     }
 }
 
-/// The connection that is the machine's right to run.
+/// The line that is the machine's right to run.
 struct Talk {
     log: Arc<Mutex<Tail>>,
     begins: Option<oneshot::Sender<Result<(), Trouble>>>,
-    hears: mpsc::UnboundedReceiver<Duration>,
+    hears: mpsc::UnboundedReceiver<Tell>,
+    /// Another line to this machine has broken.
+    broken: mpsc::UnboundedReceiver<Broken>,
 }
 
 impl Talk {
@@ -187,40 +212,72 @@ impl Talk {
         let answers = async {
             // It has to start first, and nobody says when it has.
             loop {
-                if let Ok(Ok(way)) = timeout(CONNECT, open(socket)).await {
-                    return way;
+                if let Ok(Ok(line)) = timeout(CONNECT, open(socket)).await {
+                    return line;
                 }
                 sleep(Duration::from_millis(100)).await;
             }
         };
-        let way = tokio::select! {
-            way = answers => way,
+        let line = tokio::select! {
+            line = answers => line,
             why = runs.ended() => return Err(why),
             () = sleep(BEGIN) => return Err("its machine does not answer".into()),
         };
-        let (mut from, mut to) = way.into_split();
+        let (mut from, mut to) = line.into_split();
         to.write_all(ask).await.map_err(|e| e.to_string())?;
 
         let has_begun = Notify::new();
-        let reads = listen(&mut from, &self.log, &mut self.begins, &has_begun);
-        tokio::pin!(reads);
+        let mut reads = pin!(listen(&mut from, &self.log, &mut self.begins, &has_begun));
         let others = async {
             tokio::select! {
-                why = tell(&mut to, &mut self.hears) => why,
-                why = runs.ended() => why,
-                () = until(is_full) => "the disk of this computer became full".into(),
-                () = not_in(unpacks, &has_begun) => "its image was not unpacked in time".into(),
+                broken = tell(&mut to, &mut self.hears) => broken,
+                Some(broken) = self.broken.recv() => broken,
+                why = runs.ended() => Broken::Why(why),
+                () = until(is_full) => Broken::why("the disk of this computer became full"),
+                () = not_in(unpacks, &has_begun) => Broken::why("its image was not unpacked in time"),
             }
         };
         // None goes first: a machine that never stops talking would keep the others from their turn.
-        let why = tokio::select! {
-            over = &mut reads => return over,
-            why = others => why,
+        let broken = tokio::select! {
+            over = &mut reads => match over {
+                Ok(exit) => return Ok(exit),
+                Err(broken) => broken,
+            },
+            broken = others => {
+                // A machine that switches itself off has said before why.
+                if let Ok(Ok(exit)) = timeout(LAST, reads).await {
+                    return Ok(exit);
+                }
+                broken
+            }
         };
-        // A machine that switches itself off has said before why.
-        match timeout(LAST, reads).await {
-            Ok(Ok(exit)) => Ok(exit),
-            _ => Err(why),
+        match broken {
+            Broken::Why(why) => Err(why),
+            // Whoever runs it knows more in a moment.
+            Broken::Off => Err(timeout(LATER, runs.ended()).await.unwrap_or(STOPPED.into())),
+        }
+    }
+}
+
+/// Why a talk is over before the program is.
+#[derive(Debug, PartialEq, Eq)]
+enum Broken {
+    /// Nobody answers any more.
+    Off,
+    Why(String),
+}
+
+impl Broken {
+    fn why(why: &str) -> Self {
+        Self::Why(why.into())
+    }
+}
+
+impl From<io::Error> for Broken {
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::InvalidData => Self::Why(format!("its machine: {e}")),
+            _ => Self::Off,
         }
     }
 }
@@ -231,12 +288,9 @@ async fn listen(
     log: &Mutex<Tail>,
     begins: &mut Option<oneshot::Sender<Result<(), Trouble>>>,
     has_begun: &Notify,
-) -> Result<Exit, String> {
+) -> Result<Exit, Broken> {
     loop {
-        let (kind, bytes) = read_frame(from).await.map_err(|e| match e.kind() {
-            io::ErrorKind::InvalidData => format!("its machine: {e}"),
-            _ => "its machine has stopped".into(),
-        })?;
+        let (kind, bytes) = read_frame(from).await?;
         let say = match kind {
             Kind::Data if begins.is_none() => {
                 log.lock().add(&bytes);
@@ -252,37 +306,41 @@ async fn listen(
             }
             (Some(Say::No(no)), Some(begins)) => {
                 let _ = begins.send(Err(no.into()));
-                return Err("it did not begin".into());
+                return Err(Broken::why("it did not begin"));
             }
             (Some(Say::Ended { code, memory }), None) if (0..256).contains(&code) => {
                 return Ok(Exit { code, memory });
             }
-            _ => return Err("its machine says something that it does not say".into()),
+            _ => {
+                return Err(Broken::why(
+                    "its machine says something that it does not say",
+                ))
+            }
         }
     }
 }
 
-/// Says that iogridd is there, and passes a stop on. Returns why that is over.
-async fn tell(to: &mut OwnedWriteHalf, stops: &mut mpsc::UnboundedReceiver<Duration>) -> String {
+/// Says that iogridd is there, and passes the rest on. Returns why that is over.
+async fn tell(to: &mut OwnedWriteHalf, tells: &mut mpsc::UnboundedReceiver<Tell>) -> Broken {
     let mut beat = interval(BEAT);
     let mut last: Option<Instant> = None;
     loop {
         let tell = tokio::select! {
             _ = beat.tick() => Tell::Here,
-            Some(grace) = stops.recv() => {
-                let until = Instant::now() + grace + LATER;
-                last = Some(last.map_or(until, |last| last.min(until)));
-                Tell::Stop(u64::try_from(grace.as_millis()).unwrap_or(u64::MAX))
-            }
+            Some(tell) = tells.recv() => tell,
             () = async { match last {
                 Some(last) => sleep_until(last).await,
                 None => pending().await,
-            } } => return "its machine did not end the program".into(),
+            } } => return Broken::why("its machine did not end the program"),
         };
+        if let Tell::Stop(grace) = tell {
+            let until = Instant::now() + Duration::from_millis(grace) + LATER;
+            last = Some(last.map_or(until, |last| last.min(until)));
+        }
         let sent = async { to.write_all(&words(&tell)?).await };
         match timeout(BEAT, sent).await {
             Ok(Ok(())) => {}
-            _ => return "its machine has stopped".into(),
+            _ => return Broken::Off,
         }
     }
 }
@@ -300,39 +358,169 @@ async fn not_in(time: Duration, it: &Notify) {
     }
 }
 
-/// Opens a way. It has its `turn` until nothing of it is left.
-pub(super) async fn connect(
-    socket: &Path,
-    port: u16,
-    turn: OwnedSemaphorePermit,
-) -> Result<Box<dyn Stream>, Trouble> {
-    let opened = async {
-        let mut way = open(socket).await?;
-        way.write_all(&words(&Ask::Connect(port))?).await?;
-        let say = read_say(&mut way).await?;
-        io::Result::Ok((way, say))
-    };
-    let way = match timeout(CONNECT, opened).await {
-        Ok(Ok((way, Say::Open))) => way,
-        Ok(Ok((_, Say::No(no)))) => return Err(no.into()),
-        Ok(Ok(_)) => return Err(here("its machine says something that it does not say")),
-        Ok(Err(e)) => return Err(here(e)),
-        Err(_) => return Err(here("its machine does not answer")),
-    };
-    let (ours, theirs) = tokio::io::duplex(LONGEST);
-    let (from, to) = tokio::io::split(ours);
-    let (says, gone) = oneshot::channel();
-    tokio::spawn(async move {
-        pass(way, theirs, gone).await;
-        drop(turn);
-    });
-    Ok(Box::new(tokio::io::join(Reads { from, _gone: says }, to)))
+/// Who waits for a way.
+type Opens = oneshot::Sender<Result<Box<dyn Stream>, Trouble>>;
+
+/// The lines into a machine beside the one of its program: a connection pool. As long as the machine is on none is
+/// ever closed ([`iogrid_program_machine`] says why): when a way is over, its line serves the next.
+struct Lines {
+    socket: PathBuf,
+    /// Those on which both sides have said that the way is over, so nothing of it can reach the next one.
+    idle: Mutex<Vec<UnixStream>>,
+    /// Those on which the machine has not said it in time. Each keeps its turn for ever.
+    used_up: Mutex<Vec<(UnixStream, OwnedSemaphorePermit)>>,
+    /// One for each line that there may be.
+    turns: Arc<Semaphore>,
+    /// The number of the next way.
+    next: AtomicU64,
+    /// To the machine, on the line of its program.
+    tells: mpsc::UnboundedSender<Tell>,
+    /// One of them has broken. Then there is no machine any more, or none that is believed.
+    breaks: mpsc::UnboundedSender<Broken>,
 }
 
-/// The reading half of a way, which is there as long as the way is.
+impl Lines {
+    /// Opens a way, and comes back when it is over and its line has its place.
+    async fn serves(&self, port: u16, opens: Opens, turn: OwnedSemaphorePermit) {
+        let none = |e: io::Error, opens: Opens| drop(opens.send(Err(here(e))));
+        let idle = self.idle.lock().pop();
+        let (mut line, hello) = match idle {
+            Some(line) => (line, Ok(())),
+            None => match UnixStream::connect(&self.socket).await {
+                Ok(mut line) => {
+                    let hello = in_time(hears_hello(&mut line)).await;
+                    (line, hello)
+                }
+                Err(e) => return none(e, opens),
+            },
+        };
+        let over = match hello {
+            Ok(()) => self.pass(&mut line, port, opens).await,
+            // The machine has taken none, so nothing has broken.
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return none(e, opens),
+            Err(e) => Err(e),
+        };
+        match over {
+            Ok(()) => self.idle.lock().push(line),
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                let mut used_up = self.used_up.lock();
+                used_up.push((line, turn));
+                tracing::warn!(lines = used_up.len(), "a machine leaves a way open");
+                if used_up.len() == LINES {
+                    let why = "its machine has left every line to it open";
+                    let _ = self.breaks.send(Broken::why(why));
+                }
+            }
+            Err(e) => drop(self.breaks.send(e.into())),
+        }
+    }
+
+    /// Copies between a visitor and the machine, until both sides have said that the way is over. An error is one of
+    /// the line, and `TimedOut` if the machine did not say it.
+    async fn pass(&self, line: &mut UnixStream, port: u16, opens: Opens) -> io::Result<()> {
+        let way = self.next.fetch_add(1, Ordering::Relaxed);
+        let ask = words(&Ask::Connect { port, way })?;
+        let answer = async {
+            line.write_all(&ask).await?;
+            read_say(line).await
+        };
+        match in_time(answer).await? {
+            Say::Open => {}
+            Say::No(no) => {
+                let _ = opens.send(Err(no.into()));
+                return Ok(());
+            }
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        }
+        let (his, ours) = tokio::io::duplex(LONGEST);
+        let (from, to) = tokio::io::split(his);
+        let (stays, gone) = oneshot::channel();
+        // Has he not waited for it, he has left with this.
+        let _ = opens.send(Ok(Box::new(tokio::io::join(
+            Reads {
+                from,
+                _stays: stays,
+            },
+            to,
+        ))));
+
+        let (mut from, mut to) = line.split();
+        let (mut asks, mut answers) = tokio::io::split(ours);
+        let (is_over, ends) = (Notify::new(), Notify::new());
+        let out = async {
+            let mut over = pin!(async {
+                tokio::select! {
+                    // The visitor has left.
+                    _ = gone => {}
+                    () = is_over.notified() => {}
+                }
+                ends.notify_one();
+            });
+            let (mut bytes, mut has_ended, mut is_last) = (vec![0; PIECE], false, false);
+            while !is_last {
+                let next = tokio::select! {
+                    biased;
+                    () = &mut over => break,
+                    n = asks.read(&mut bytes), if !has_ended => match n {
+                        Ok(n @ 1..) => frame(Kind::Data, &bytes[..n]),
+                        _ => {
+                            has_ended = true;
+                            frame(Kind::End, b"")
+                        }
+                    },
+                };
+                let mut sends = pin!(to.write_all(&next));
+                is_last = tokio::select! {
+                    sent = &mut sends => {
+                        sent?;
+                        false
+                    }
+                    () = &mut over => {
+                        // Or the next word would be taken for a part of this frame.
+                        sends.await?;
+                        true
+                    }
+                };
+            }
+            to.write_all(&frame(Kind::Bye, b"")).await
+        };
+        let back = async {
+            loop {
+                match read_frame(&mut from).await? {
+                    // Who has left takes nothing. It is read all the same, up to the last word.
+                    (Kind::Data, bytes) => drop(answers.write_all(&bytes).await),
+                    (Kind::End, _) => drop(answers.shutdown().await),
+                    (Kind::Bye, _) => break,
+                    (Kind::Words, _) => return Err(io::ErrorKind::InvalidData.into()),
+                }
+            }
+            let _ = answers.shutdown().await;
+            is_over.notify_one();
+            Ok(())
+        };
+        let mut both = pin!(async { tokio::try_join!(out, back).map(drop) });
+        let still_there = async {
+            ends.notified().await;
+            sleep(LAST).await;
+        };
+        tokio::select! {
+            over = &mut both => return over,
+            () = still_there => {}
+        }
+        // A program that reads nothing keeps the machine from hearing it there.
+        let _ = self.tells.send(Tell::Leave(way));
+        in_time(both).await
+    }
+}
+
+async fn in_time<T>(it: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    timeout(LATE, it).await?
+}
+
+/// The reading half of a way, which is there as long as its visitor is.
 struct Reads {
     from: ReadHalf<DuplexStream>,
-    _gone: oneshot::Sender<()>,
+    _stays: oneshot::Sender<()>,
 }
 
 impl AsyncRead for Reads {
@@ -345,69 +533,6 @@ impl AsyncRead for Reads {
     }
 }
 
-/// Copies between a way and the machine, until the way is `gone` or the program has closed its side. What passes
-/// it on does not say that a side has ended, so each direction says it with a frame.
-async fn pass(way: UnixStream, ours: DuplexStream, gone: oneshot::Receiver<()>) {
-    let (mut from, mut to) = way.into_split();
-    let (mut asks, mut answers) = tokio::io::split(ours);
-    let broken = Notify::new();
-    let out = async {
-        let over = async {
-            tokio::select! {
-                _ = gone => {}
-                () = broken.notified() => {}
-            }
-        };
-        tokio::pin!(over);
-        let (mut bytes, mut ended, mut is_over) = (vec![0; PIECE], false, false);
-        while !is_over {
-            let next = tokio::select! {
-                biased;
-                () = &mut over => break,
-                n = asks.read(&mut bytes), if !ended => match n {
-                    Ok(n @ 1..) => frame(Kind::Data, &bytes[..n]),
-                    _ => {
-                        ended = true;
-                        frame(Kind::End, b"")
-                    }
-                },
-            };
-            let sends = to.write_all(&next);
-            tokio::pin!(sends);
-            let sent = tokio::select! {
-                sent = &mut sends => sent,
-                () = &mut over => {
-                    is_over = true;
-                    // The rest of this frame, for a program that is only slow. One that reads nothing holds nobody.
-                    timeout(LAST, sends).await.unwrap_or_else(|late| Err(late.into()))
-                }
-            };
-            if sent.is_err() {
-                return;
-            }
-        }
-        // Only between two frames, or it would be taken for a part of one.
-        let _ = timeout(LAST, to.write_all(&frame(Kind::Bye, b""))).await;
-    };
-    let back = async {
-        loop {
-            match read_frame(&mut from).await {
-                Ok((Kind::Data, bytes)) if answers.write_all(&bytes).await.is_ok() => {}
-                Ok((Kind::End, _)) => {
-                    let _ = answers.shutdown().await;
-                }
-                _ => break,
-            }
-        }
-        broken.notify_one();
-        pending::<()>().await
-    };
-    tokio::select! {
-        () = out => {}
-        () = back => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,18 +541,26 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn whoever_asks_for_the_end_never_waits_for_ever() {
         let (_says, end) = watch::channel(None);
-        let (stops, mut hears) = mpsc::unbounded_channel();
+        let (tells, mut hears) = mpsc::unbounded_channel();
+        let (breaks, _) = mpsc::unbounded_channel();
         let life = Life {
             log: Arc::default(),
             end,
-            stops,
-            ways: Arc::new(Semaphore::new(1)),
+            lines: Arc::new(Lines {
+                socket: PathBuf::new(),
+                idle: Mutex::default(),
+                used_up: Mutex::default(),
+                turns: Arc::new(Semaphore::new(1)),
+                next: AtomicU64::new(0),
+                tells,
+                breaks,
+            }),
             task: tokio::spawn(std::future::pending()),
         };
         let grace = Duration::from_secs(30);
         timeout(Duration::from_secs(40), life.stop(grace))
             .await
             .unwrap();
-        assert_eq!(hears.recv().await, Some(grace));
+        assert_eq!(hears.recv().await, Some(Tell::Stop(30_000)));
     }
 }

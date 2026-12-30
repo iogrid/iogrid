@@ -4,8 +4,10 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use rustix::fs::{openat2, Mode, OFlags, ResolveFlags, CWD};
+use rustix::fs::{mkdirat, openat2, Mode, OFlags, ResolveFlags, CWD};
+use rustix::io::Errno;
 
+use crate::fetch::here;
 pub(super) use crate::fetch::image::*;
 use crate::order::Order;
 use crate::place::Trouble;
@@ -62,6 +64,32 @@ pub(super) fn open_in(root: &Path, path: &str, flags: OFlags) -> rustix::io::Res
     let flags = flags | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
     let within = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
     openat2(&root, path, flags, Mode::empty(), within).map(File::from)
+}
+
+/// Makes a folder of the image where it is not there, with those above it. It is made on this computer and by root, so
+/// each step begins at one that `open_in` has found in the image.
+pub(super) fn make_in(root: &Path, path: &str) -> Result<(), Trouble> {
+    let made = || {
+        let mut now = String::from("/");
+        let mut above = open_in(root, &now, OFlags::DIRECTORY)?;
+        for step in path.split('/').filter(|s| !s.is_empty()) {
+            now = format!("{now}/{step}");
+            let mut there = open_in(root, &now, OFlags::DIRECTORY);
+            if there.as_ref().is_err_and(|e| *e == Errno::NOENT) {
+                // It follows no link that leads to nothing.
+                mkdirat(&above, step, Mode::from_raw_mode(0o755))?;
+                there = open_in(root, &now, OFlags::DIRECTORY);
+            }
+            above = there?;
+        }
+        Ok(())
+    };
+    made().map_err(|e: Errno| match e {
+        Errno::EXIST | Errno::NOTDIR | Errno::LOOP => {
+            Trouble::Start("a folder for its data cannot be one".into())
+        }
+        e => here(e),
+    })
 }
 
 /// Whether a folder of the image has nothing in it, or is not there.
@@ -305,6 +333,66 @@ mod tests {
             let user = User::find(nobody, root.path());
             assert!(matches!(user, Err(Trouble::Start(_))), "{nobody}");
         }
+    }
+
+    #[test]
+    fn the_folders_for_its_data_are_those_of_the_image() {
+        let folders = |volumes| config(serde_json::json!({"Volumes": volumes})).folders();
+        assert!(config(serde_json::json!({})).folders().unwrap().is_empty());
+        assert!(folders(serde_json::json!(null)).unwrap().is_empty());
+        let said = serde_json::json!({
+            "/app/data": {}, "/b/../../../c/": {}, "d//./e": null, "/": {},
+        });
+        let mut said = folders(said).unwrap();
+        said.sort();
+        assert_eq!(said, ["/", "/app/data", "/c", "/d/e"]);
+        let many = |n: usize| {
+            let all = (0..n).map(|n| (format!("/{n}"), serde_json::json!({})));
+            folders(serde_json::Value::Object(all.collect()))
+        };
+        assert_eq!(many(100).unwrap().len(), 100);
+        let long = format!("/{}", "a/".repeat(200));
+        for bad in [
+            many(101),
+            folders(serde_json::json!({long: {}})),
+            folders(serde_json::json!({"/a\u{0}b": {}})),
+        ] {
+            assert!(matches!(bad, Err(Trouble::Image(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_made_in_the_image_and_nowhere_else() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let computer = tempfile::tempdir().unwrap();
+        let root = computer.path().join("image");
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir(computer.path().join("home")).unwrap();
+        symlink("../../../../home", root.join("up")).unwrap();
+        symlink(computer.path().join("home"), root.join("over")).unwrap();
+        symlink("/etc", root.join("in")).unwrap();
+        std::fs::write(root.join("etc/passwd"), "it stays").unwrap();
+        let rights = |at: &str| std::fs::metadata(root.join(at)).unwrap().permissions();
+        let own = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(root.join("etc"), own).unwrap();
+
+        for good in ["/app/data", "/app/data", "/in/data", "/etc", "/"] {
+            make_in(&root, good).unwrap();
+        }
+        assert_eq!(rights("app").mode() & 0o7777, 0o755);
+        assert_eq!(rights("app/data").mode() & 0o7777, 0o755);
+        // One that is there stays as it is, and a link leads to the folder of the image.
+        assert_eq!(rights("etc").mode() & 0o7777, 0o700);
+        assert!(root.join("etc/data").is_dir());
+
+        // Both lead to nothing in the image, and to a folder of this computer without that care.
+        for bad in ["/up/data", "/over/data", "/etc/passwd", "/etc/passwd/data"] {
+            let why = make_in(&root, bad);
+            assert!(matches!(why, Err(Trouble::Start(_))), "{bad}: {why:?}");
+        }
+        let home = std::fs::read_dir(computer.path().join("home")).unwrap();
+        assert_eq!(home.count(), 0);
+        assert_eq!(std::fs::read_dir(computer.path()).unwrap().count(), 2);
     }
 
     #[test]

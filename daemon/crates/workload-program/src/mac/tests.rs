@@ -5,18 +5,19 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::time::SystemTime;
 
 use iogrid_program_machine::stand_in::StandIn;
-use iogrid_program_machine::{frame, read_head, words, Ask, Kind, Say, Tell, HEAD, LEASE};
+use iogrid_program_machine::{frame, read_head, words, Ask, Kind, Say, Tell, HEAD, LEASE, LINES};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
 
 use super::*;
 use crate::fetch::registry::tests::{Image, Shop};
 use crate::order::Hidden;
 
-/// The other side of a socket, for a test that is the machine itself.
+/// The other side of a line, for a test that is the machine itself.
 type Its = tokio::net::UnixStream;
+/// Where its lines come in.
+type Lines = tokio::net::UnixListener;
 
 /// A Mac that starts stand-ins of the machine.
 struct Stands {
@@ -25,6 +26,7 @@ struct Stands {
     free: Mutex<Result<Size, String>>,
     /// The machines that were started.
     started: Mutex<Vec<Machine>>,
+    stand_ins: Mutex<Vec<Arc<StandIn>>>,
     /// The memory that is taken.
     taken: Arc<AtomicU32>,
     /// Nobody answers on the socket but the test.
@@ -82,8 +84,9 @@ impl Machines for Stands {
         let by_hand = self.by_hand.load(SeqCst);
         let machine = (!by_hand).then(|| {
             let socket = UnixListener::bind(self.socket(run)).unwrap();
-            StandIn::listen(socket, its, machine.archive.clone(), LEASE)
+            StandIn::listen(socket, its, machine.archive.clone(), LEASE).unwrap()
         });
+        self.stand_ins.lock().extend(machine.clone());
         Ok(Box::new(On(Arc::clone(&self.off), machine)))
     }
     async fn delete(&self, run: &RunId) -> Result<(), String> {
@@ -116,7 +119,8 @@ fn layer(size: usize) -> Vec<u8> {
 }
 
 fn image(program: &str, size: usize) -> Image {
-    let words = json!({"Cmd": ["sh", "-c", program], "Env": ["LANG=C"], "WorkingDir": "/w"});
+    let words = json!({"Cmd": ["sh", "-c", program], "Env": ["LANG=C"], "WorkingDir": "/w",
+        "Volumes": {"/its/data": {}}});
     Image::of(words, layer(size), json!({}))
 }
 
@@ -164,6 +168,7 @@ fn test(all: Vec<Image>, waits: Duration) -> Test {
             memory_mib: 4096,
         })),
         started: Mutex::default(),
+        stand_ins: Mutex::default(),
         taken: Arc::default(),
         by_hand: AtomicBool::new(false),
         off: Arc::default(),
@@ -207,7 +212,10 @@ fn log_of(log: &Log) -> String {
 
 #[tokio::test]
 async fn a_program_runs_in_a_machine_of_its_own_and_nothing_is_left() {
-    let image = image("cat ../hello | head -1; echo $WHO $LANG; exit 7", 10);
+    let image = image(
+        "cat ../hello | head -1; echo $WHO $LANG; cd ../its/data && exit 7",
+        10,
+    );
     let test = test(vec![image.clone()], Duration::ZERO);
     let order = order('a', &image);
     let run = &order.run_id;
@@ -373,60 +381,108 @@ async fn a_request_goes_in_and_its_answer_comes_out() {
     assert!(matches!(why, Some(Trouble::Gone)));
 }
 
-/// What passes a way on to the machine may keep it open. So a frame says that nobody is there any more.
-#[tokio::test]
-async fn a_way_in_that_is_left_says_so() {
-    let folder = tempfile::tempdir().unwrap();
-    let socket = folder.path().join("s");
-    let machine = tokio::net::UnixListener::bind(&socket).unwrap();
-    let its = async {
-        let (mut its, _) = machine.accept().await.unwrap();
-        its.write_all(&words(&Say::Hello).unwrap()).await.unwrap();
-        let (_, asks) = hears(&mut its).await;
-        assert!(matches!(
-            serde_json::from_slice(&asks),
-            Ok(Ask::Connect(80))
-        ));
-        its.write_all(&words(&Say::Open).unwrap()).await.unwrap();
-        loop {
-            match hears(&mut its).await.0 {
-                Kind::Data => {}
-                last => return last,
-            }
-        }
-    };
-    let ways = Arc::new(Semaphore::new(1));
-    let ours = async {
-        let turn = Arc::clone(&ways).try_acquire_owned().unwrap();
-        let mut way = super::talk::connect(&socket, 80, turn).await.unwrap();
-        way.write_all(b"half of a").await.unwrap();
-    };
-    let (last, ()) = tokio::join!(its, ours);
-    assert_eq!(last, Kind::Bye);
+/// The machine answers on a new line.
+async fn accepts(lines: &Lines) -> Its {
+    let (mut its, _) = lines.accept().await.unwrap();
+    says(&mut its, &Say::Hello).await;
+    its
 }
 
-/// The machine opens a way to a port and reads nothing of it.
-async fn deaf(machine: &tokio::net::UnixListener) -> Its {
-    let (mut its, _) = machine.accept().await.unwrap();
-    its.write_all(&words(&Say::Hello).unwrap()).await.unwrap();
-    hears(&mut its).await;
-    its.write_all(&words(&Say::Open).unwrap()).await.unwrap();
-    its
+async fn says(its: &mut Its, say: &Say) {
+    its.write_all(&words(say).unwrap()).await.unwrap();
+}
+
+/// The machine opens the way that it is asked for, and says which one it is.
+async fn opens(its: &mut Its, at: u16) -> u64 {
+    let (_, asks) = hears(its).await;
+    let Ok(Ask::Connect { port, way }) = serde_json::from_slice(&asks) else {
+        panic!("{asks:?}");
+    };
+    assert_eq!(port, at);
+    says(its, &Say::Open).await;
+    way
+}
+
+/// Reads a way up to the last word of its visitor.
+async fn read_up(its: &mut Its) -> usize {
+    let mut data = 0;
+    loop {
+        match hears(its).await {
+            (Kind::Data, bytes) => data += bytes.len(),
+            (Kind::Bye, _) => return data,
+            other => assert_eq!(other.0, Kind::End),
+        }
+    }
+}
+
+/// Tart does not tell the machine that a line is closed, and ends when the machine closes one. So a word says that
+/// somebody has left, and the line is there for the next one.
+#[tokio::test]
+async fn a_way_in_that_is_left_says_so_and_its_line_serves_the_next() {
+    let test = test(vec![image("true", 10)], Duration::ZERO);
+    let (order, _run, lines) = by_hand(&test).await;
+    let mut its = None;
+    for port in 80..90 {
+        let machine = async {
+            let mut line = match its.take() {
+                Some(line) => line,
+                None => accepts(&lines).await,
+            };
+            let way = opens(&mut line, port).await;
+            assert_eq!(way, u64::from(port) - 80);
+            assert_eq!(read_up(&mut line).await, 9);
+            // It has something to say itself until then.
+            let rest = [frame(Kind::Data, b"late"), frame(Kind::End, b"")].concat();
+            line.write_all(&rest).await.unwrap();
+            line.write_all(&frame(Kind::Bye, b"")).await.unwrap();
+            line
+        };
+        let ours = async {
+            let mut way = test.place.connect(&order.run_id, port).await.unwrap();
+            way.write_all(b"half of a").await.unwrap();
+            way.flush().await.unwrap();
+            sleep(Duration::from_millis(20)).await;
+        };
+        let (line, ()) = timeout(Duration::from_secs(5), async {
+            tokio::join!(machine, ours)
+        })
+        .await
+        .expect("the machine heard nothing");
+        its = Some(line);
+        // The last word has to arrive.
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Whoever has given up waiting has left as well.
+#[tokio::test]
+async fn a_way_that_opens_too_late_is_left_at_once() {
+    let test = test(vec![image("true", 10)], Duration::ZERO);
+    let (order, _run, lines) = by_hand(&test).await;
+    let gives_up = timeout(
+        Duration::from_millis(100),
+        test.place.connect(&order.run_id, 80),
+    );
+    let (gone, mut its) = tokio::join!(gives_up, accepts(&lines));
+    assert!(gone.is_err());
+    opens(&mut its, 80).await;
+    let left = timeout(Duration::from_secs(1), read_up(&mut its)).await;
+    assert_eq!(left.expect("the machine heard nothing"), 0);
 }
 
 /// A visitor who has left keeps nothing open here, and until then he counts.
 #[tokio::test]
 async fn a_way_that_the_program_does_not_read_ends_when_it_is_left() {
     let test = test(vec![image("true", 10)], Duration::ZERO);
-    let (order, _its) = by_hand(&test).await;
-    let socket = test.stands.socket(&order.run_id);
-    fs::remove_file(&socket).unwrap();
-    let machine = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (order, mut run, lines) = by_hand(&test).await;
     let mut its = Vec::new();
     let mut ways = Vec::new();
-    for _ in 0..super::talk::WAYS {
-        let way = test.place.connect(&order.run_id, 80);
-        let (one, way) = tokio::join!(deaf(&machine), way);
+    for _ in 0..LINES {
+        let machine = async {
+            let mut its = accepts(&lines).await;
+            (opens(&mut its, 80).await, its)
+        };
+        let (one, way) = tokio::join!(machine, test.place.connect(&order.run_id, 80));
         its.push(one);
         ways.push(way.unwrap());
     }
@@ -435,24 +491,268 @@ async fn a_way_that_the_program_does_not_read_ends_when_it_is_left() {
     let mut way = ways.pop().unwrap();
     let all = timeout(Duration::from_millis(500), way.write_all(&much)).await;
     assert!(all.is_err(), "it was not blocked");
+    let (number, mut line) = its.pop().unwrap();
     let next = async {
         let since = std::time::Instant::now();
-        let (one, way) = tokio::join!(deaf(&machine), test.place.connect(&order.run_id, 80));
-        (one, way.unwrap(), since.elapsed())
+        let way = test.place.connect(&order.run_id, 81).await.unwrap();
+        (way, since.elapsed())
     };
     let left = async {
         sleep(Duration::from_secs(1)).await;
         drop(way);
+        // The machine is told on the line of the program, and only then the other one goes on.
+        loop {
+            let (_, told) = hears(&mut run).await;
+            match serde_json::from_slice(&told).unwrap() {
+                Tell::Here => {}
+                told => break assert_eq!(told, Tell::Leave(number)),
+            }
+        }
+        assert!(read_up(&mut line).await > 0);
+        line.write_all(&frame(Kind::Bye, b"")).await.unwrap();
+        opens(&mut line, 81).await;
     };
-    let ((_one, _way, waited), ()) =
-        timeout(Duration::from_secs(9), async { tokio::join!(next, left) })
-            .await
-            .expect("what he has left is still open");
+    let ((_way, waited), ()) = timeout(Duration::from_secs(9), async { tokio::join!(next, left) })
+        .await
+        .expect("what he has left is still open");
     assert!(waited >= Duration::from_secs(1), "nobody counts them");
-    let mut its = its.pop().unwrap();
-    let mut rest = Vec::new();
-    let ends = timeout(Duration::from_secs(1), its.read_to_end(&mut rest)).await;
-    assert!(ends.is_ok() && !rest.is_empty());
+}
+
+/// A machine that a program has taken over can say nothing. What the visitor before has sent and heard there must not
+/// come to the next one, and to close the line would be the end of Tart: so it stays, and counts.
+#[tokio::test]
+async fn a_line_on_which_the_machine_is_late_serves_nobody_any_more() {
+    let test = test(vec![image("true", 10)], Duration::ZERO);
+    let (order, _run, lines) = by_hand(&test).await;
+    let run = &order.run_id;
+    tokio::time::pause();
+    let mut late = Vec::new();
+    for n in 1..LINES {
+        let machine = async {
+            let (mut its, _) = lines.accept().await.unwrap();
+            // It does not say that it is there, or not that the way is open, or not that it is over.
+            if n % 3 > 0 {
+                says(&mut its, &Say::Hello).await;
+            }
+            if n % 3 > 1 {
+                opens(&mut its, 80).await;
+            }
+            its
+        };
+        let ours = timeout(Duration::from_secs(20), test.place.connect(run, 80));
+        let (its, way) = tokio::join!(machine, ours);
+        assert_eq!(way.unwrap().is_ok(), n % 3 > 1);
+        late.push(its);
+    }
+    let ended = timeout(Duration::from_secs(100), test.place.ended(run)).await;
+    assert!(ended.is_err(), "{ended:?}");
+    // It has said it at last. That is too late.
+    for its in &mut late {
+        let _ = its.write_all(&frame(Kind::Bye, b"")).await;
+        while match its.try_read(&mut [0; 1000]) {
+            Ok(n) => n > 0 || panic!("the line is closed"),
+            Err(_) => false,
+        } {}
+    }
+
+    // There is one line left. It serves one after another.
+    let mut last = accepts_one(&test, run, &lines).await;
+    for _ in 0..3 {
+        let machine = async {
+            opens(&mut last, 80).await;
+            read_up(&mut last).await;
+            last.write_all(&frame(Kind::Bye, b"")).await.unwrap();
+        };
+        let (way, ()) = tokio::join!(
+            async { drop(test.place.connect(run, 80).await.unwrap()) },
+            machine
+        );
+        let () = way;
+        sleep(Duration::from_secs(1)).await;
+    }
+    let (way, _) = tokio::join!(test.place.connect(run, 80), opens(&mut last, 80));
+    // As long as somebody has it, nobody else gets one: those that serve nobody count.
+    let another = async {
+        tokio::select! {
+            _ = lines.accept() => "a new line",
+            _ = test.place.connect(run, 80) => "a way",
+        }
+    };
+    let another = timeout(Duration::from_secs(5), another).await;
+    assert!(another.is_err(), "there is {another:?} too many");
+    drop(way.unwrap());
+    let ended = timeout(Duration::from_secs(40), test.place.ended(run)).await;
+    match ended.expect("nobody can come any more, and it goes on") {
+        Err(Trouble::Here(why)) => assert_eq!(why, "its machine has left every line to it open"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(test.stands.off.load(SeqCst), 1);
+}
+
+/// The last line that there may be, after a first visitor.
+async fn accepts_one(test: &Test, run: &RunId, lines: &Lines) -> Its {
+    let machine = async {
+        let mut its = accepts(lines).await;
+        opens(&mut its, 80).await;
+        read_up(&mut its).await;
+        its.write_all(&frame(Kind::Bye, b"")).await.unwrap();
+        its
+    };
+    let ours = async { drop(test.place.connect(run, 80).await.unwrap()) };
+    let (its, ()) = tokio::join!(machine, ours);
+    sleep(Duration::from_secs(1)).await;
+    its
+}
+
+/// A machine that closes a line or speaks nonsense on one has been taken over, or its Tart is no more.
+#[tokio::test]
+async fn a_line_that_breaks_ends_the_run() {
+    for nonsense in [&b""[..], b"HTTP/1.1 200 OK", &words(&Say::Runs).unwrap()] {
+        for is_open in [false, true] {
+            let test = test(vec![image("true", 10)], Duration::ZERO);
+            let (order, _run, lines) = by_hand(&test).await;
+            let machine = async {
+                let mut its = accepts(&lines).await;
+                match is_open {
+                    true => drop(opens(&mut its, 80).await),
+                    false => drop(hears(&mut its).await),
+                }
+                its.write_all(nonsense).await.unwrap();
+            };
+            let (way, ()) = tokio::join!(test.place.connect(&order.run_id, 80), machine);
+            assert_eq!(way.is_ok(), is_open);
+            // Its first line could still say more, and whoever runs it could know more.
+            let ended = timeout(Duration::from_secs(9), test.place.ended(&order.run_id));
+            let ended = ended.await.expect("it goes on");
+            assert!(matches!(ended, Err(Trouble::Here(_))), "{ended:?}");
+            assert_eq!(test.stands.off.load(SeqCst), 1);
+        }
+    }
+}
+
+/// The computer is at fault, so the program begins anew on another one (`worker`). The owner reads why.
+#[tokio::test]
+async fn a_tart_that_crashes_is_noticed_at_once() {
+    let image = image("while :; do sleep 1; done", 10);
+    let test = test(vec![image.clone()], Duration::ZERO);
+    let order = order('a', &image);
+    let run = &order.run_id;
+    test.place.prepare(&order).await.unwrap();
+    test.place.start(&order).await.unwrap();
+    let program = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = program.local_addr().unwrap().port();
+    let mut way = test.place.connect(run, port).await.unwrap();
+    test.stands.stand_ins.lock()[0].tart().crash();
+    let ended = timeout(Duration::from_secs(1), test.place.ended(run)).await;
+    let why = |it: Trouble| match it {
+        Trouble::Here(why) => why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(why(ended.unwrap().unwrap_err()), "the machine is off");
+    // Whoever is there sees an end, and nobody hears that there is no such program.
+    assert_eq!(way.read(&mut [0; 1]).await.unwrap(), 0);
+    let next = test.place.connect(run, port).await.err();
+    assert_eq!(why(next.unwrap()), "the machine is off");
+    test.place.clean(run).await.unwrap();
+    assert!(test.place.leftovers().await.unwrap().is_empty());
+}
+
+const VISITORS: usize = 4000;
+const AT_ONCE: usize = 40;
+
+/// The files that this process has open.
+fn open_files() -> usize {
+    fs::read_dir("/proc/self/fd").unwrap().count()
+}
+
+/// The program of macOS that runs a machine ends when it has more than 256 files open, and each line is one: on a
+/// real Mac 247 visitors who had left were the end of it. Here a line has four files with all its sides and a way two,
+/// all of them in one process, so 1200 are enough for 160 of each and for no visitor who leaves something.
+#[test]
+fn thousands_who_leave_early_leave_nothing_open() {
+    let done = std::process::Command::new("sh")
+        .args(["-c", "ulimit -n 1200; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "mac::tests::visitors",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&done.stdout);
+    let wrong = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{said}{wrong}");
+    assert!(said.contains("1 passed"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "runs in a process of its own"]
+async fn visitors() {
+    let image = image("while :; do sleep 1; done", 10);
+    let test = Arc::new(test(vec![image.clone()], Duration::ZERO));
+    let order = order('a', &image);
+    let run = order.run_id.clone();
+    test.place.prepare(&order).await.unwrap();
+    test.place.start(&order).await.unwrap();
+    let program = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = program.local_addr().unwrap().port();
+    // It answers each one with his number, ten thousand times. Many have left before.
+    let program = tokio::spawn(async move {
+        loop {
+            let Ok((mut its, _)) = program.accept().await else {
+                continue;
+            };
+            tokio::spawn(async move {
+                if let Ok(who) = its.read_u32().await {
+                    let _ = its.write_all(&who.to_be_bytes().repeat(10_000)).await;
+                }
+            });
+        }
+    });
+    let before = open_files();
+    let visitor = |first: usize| {
+        let (test, run) = (Arc::clone(&test), run.clone());
+        async move {
+            for n in (first..VISITORS).step_by(AT_ONCE) {
+                let way = test.place.connect(&run, port);
+                if n % 5 == 0 {
+                    // He does not even wait until it is open.
+                    let _ = timeout(Duration::from_micros(n as u64 % 700), way).await;
+                    continue;
+                }
+                let mut way = way.await.unwrap();
+                if n % 5 > 1 {
+                    way.write_u32(n as u32).await.unwrap();
+                }
+                // The others hear nothing, a part, or all of it.
+                let mut answer = vec![0; [0, 0, 0, 4, 40_000][n % 5]];
+                way.read_exact(&mut answer).await.unwrap();
+                let his = |who: &[u8]| who == (n as u32).to_be_bytes();
+                assert!(answer.chunks(4).all(his), "it was for somebody else");
+            }
+        }
+    };
+    let all: tokio::task::JoinSet<()> = (0..AT_ONCE).map(visitor).collect();
+    all.join_all().await;
+    let machine = Arc::clone(&test.stands.stand_ins.lock()[0]);
+    assert!(!machine.is_off());
+    let lines = machine.tart().lines();
+    assert!(lines <= LINES + 1, "{lines} lines");
+    // On each line there are four here, and for each way nothing.
+    let mut open = 0;
+    for _ in 0..100 {
+        open = open_files();
+        if open <= before + 4 * (lines - 1) {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    let more = open.saturating_sub(before + 4 * (lines - 1));
+    assert_eq!(more, 0, "{before} before, {open} after, {lines} lines");
+    test.place.clean(&run).await.unwrap();
+    program.abort();
 }
 
 /// Says the same again and again, as fast as it can.
@@ -470,7 +770,7 @@ fn floods(its: Its, piece: Vec<u8>) -> std::thread::JoinHandle<()> {
 async fn a_machine_that_never_stops_talking_is_stopped() {
     for piece in [&b""[..], b"x", &[b'x'; 60_000]] {
         let test = test(vec![image("true", 10)], Duration::ZERO);
-        let (order, its) = by_hand(&test).await;
+        let (order, its, _) = by_hand(&test).await;
         let flood = floods(its, frame(Kind::Data, piece));
         sleep(Duration::from_millis(500)).await;
         let stop = test.place.stop(&order.run_id, Duration::ZERO);
@@ -511,7 +811,7 @@ async fn hears(its: &mut Its) -> (Kind, Vec<u8>) {
 }
 
 /// A run that has begun, and whose machine is the test.
-async fn by_hand(test: &Test) -> (Order, Its) {
+async fn by_hand(test: &Test) -> (Order, Its, Lines) {
     let image = image("true", 10);
     let order = order('a', &image);
     test.stands.by_hand.store(true, SeqCst);
@@ -521,17 +821,16 @@ async fn by_hand(test: &Test) -> (Order, Its) {
         while !socket.parent().unwrap().exists() {
             sleep(Duration::from_millis(5)).await;
         }
-        let its = tokio::net::UnixListener::bind(&socket).unwrap();
-        let (mut its, _) = its.accept().await.unwrap();
-        its.write_all(&words(&Say::Hello).unwrap()).await.unwrap();
+        let lines = Lines::bind(&socket).unwrap();
+        let mut its = accepts(&lines).await;
         let (kind, bytes) = hears(&mut its).await;
         assert!(kind == Kind::Words && matches!(serde_json::from_slice(&bytes), Ok(Ask::Start(_))));
-        its.write_all(&words(&Say::Runs).unwrap()).await.unwrap();
-        its
+        says(&mut its, &Say::Runs).await;
+        (its, lines)
     };
-    let (started, its) = tokio::join!(test.place.start(&order), machine);
+    let (started, (its, lines)) = tokio::join!(test.place.start(&order), machine);
     started.unwrap();
-    (order, its)
+    (order, its, lines)
 }
 
 /// What a machine says that a program has taken over.
@@ -552,7 +851,7 @@ async fn a_machine_that_keeps_to_no_form_is_ended() {
     ];
     for said in said {
         let test = test(vec![image("true", 10)], Duration::ZERO);
-        let (order, mut its) = by_hand(&test).await;
+        let (order, mut its, _) = by_hand(&test).await;
         its.write_all(&said).await.unwrap();
         let ended = timeout(Duration::from_secs(5), test.place.ended(&order.run_id));
         match ended.await.unwrap() {
@@ -566,7 +865,7 @@ async fn a_machine_that_keeps_to_no_form_is_ended() {
 #[tokio::test]
 async fn the_machine_hears_that_iogridd_is_there_and_goes_when_it_does_not_answer() {
     let test = test(vec![image("true", 10)], Duration::ZERO);
-    let (order, mut its) = by_hand(&test).await;
+    let (order, mut its, _) = by_hand(&test).await;
     let here = |heard: (Kind, Vec<u8>)| {
         assert_eq!(
             serde_json::from_slice::<Tell>(&heard.1).unwrap(),
@@ -598,7 +897,7 @@ async fn the_machine_hears_that_iogridd_is_there_and_goes_when_it_does_not_answe
 #[tokio::test]
 async fn a_disk_that_somebody_else_fills_ends_the_program() {
     let mut test = test(vec![image("true", 10)], Duration::ZERO);
-    let (order, _its) = by_hand(&test).await;
+    let (order, _its, _) = by_hand(&test).await;
     let old = test.place.images.folder().join("0ld.tar");
     // First goes what no program needs, and only then the program.
     for (keep, is_full) in [(0, false), (u32::MAX, true)] {

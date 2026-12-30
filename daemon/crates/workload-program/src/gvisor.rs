@@ -796,6 +796,10 @@ impl Gvisor {
                 "options": ["nosuid", "noexec", "nodev", "ro"]}),
             bind(&hosts, "/etc/hosts", &["ro"]),
         ];
+        // The folder in which it begins gVisor makes itself, but not these.
+        for folder in config.folders()? {
+            image::make_in(&root, &folder)?;
+        }
         // gVisor would put a /tmp that is empty into the memory of the program.
         if image::is_empty_in(&root, "tmp") {
             let tmp = disk.join("tmp");

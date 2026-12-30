@@ -4,7 +4,7 @@
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh            builds the trial here and starts it
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh <folder>   the same with the program "programs" that lies
 #                                                                         in that folder, and with the disk
-#                                                                         "program-machine-1.img" if it lies there too
+#                                                                         "program-machine-2.img" if it lies there too
 #   sudo bash daemon/crates/workload-program/tests/real-mac.sh clean      takes away what a trial has left that was
 #                                                                         cut off, by a restart for example
 #
@@ -62,7 +62,7 @@ die() {
 }
 
 table() {
-    n=0
+    local n=0 goods bads word what
     while read -r what; do
         n=$((n + 1))
         goods=$(grep -c "^GOOD  $n  " "$log" || true)
@@ -78,7 +78,7 @@ nothing is left after its end, nor after a crash of iogridd
 one that takes too much or does not end harms only itself
 a slow image holds nobody up
 no registry leads into this home
-nobody answers a program on the socket between machine and Mac
+nobody answers a program on the socket between machine and Mac, and thousands of visitors leave nothing open there
 what a customer waits
 nothing of this trial is left on this Mac
 END
@@ -192,7 +192,7 @@ done
 install -d -m 755 "$folder"
 if [ -n "${1:-}" ]; then
     trial=$1/programs
-    disk=$1/program-machine-1.img
+    disk=$1/program-machine-2.img
 else
     person=${SUDO_USER:-root}
     step "building the trial as $person"

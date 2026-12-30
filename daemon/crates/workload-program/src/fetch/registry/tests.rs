@@ -207,7 +207,8 @@ impl Image {
     /// `more` stands in the entry of the layer.
     pub(crate) fn new(more: serde_json::Value) -> Self {
         let layer = (0..300_001u32).flat_map(u32::to_le_bytes).collect();
-        Self::of(json!({"Cmd": ["/serve"], "Env": ["LANG=C"]}), layer, more)
+        let program = json!({"Cmd": ["/serve"], "Env": ["LANG=C"], "Volumes": {"/its/data": {}}});
+        Self::of(program, layer, more)
     }
 
     /// One whose program is this, with this layer twice.

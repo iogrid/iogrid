@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iogrid_program_machine::Start;
+pub use iogrid_program_machine::LINES;
 use iogrid_routing::EgressGuard;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -423,6 +424,7 @@ impl Place for Mac {
             args: command.args,
             env: env.map(|(name, value)| format!("{name}={value}")).collect(),
             cwd: command.cwd,
+            folders: config.folders()?,
             user: command.user,
             stop_signal: config.stop_signal(),
             memory_mib: order.memory_mib,
@@ -444,12 +446,17 @@ impl Place for Mac {
 
     async fn connect(&self, run: &RunId, port: u16) -> Result<Box<dyn Stream>, Trouble> {
         let life = self.life(run)?;
-        let has_ended = || life.end.borrow().is_some();
-        if has_ended() {
-            return Err(Trouble::Gone);
+        // A program that has ended is gone. A machine that has stopped before says why.
+        let over = || match &*life.end.borrow() {
+            None => None,
+            Some(Ok(_)) => Some(Trouble::Gone),
+            Some(Err(why)) => Some(here(why)),
+        };
+        if let Some(over) = over() {
+            return Err(over);
         }
-        let way = life.connect(&self.machines.socket(run), port).await;
-        way.map_err(|why| if has_ended() { Trouble::Gone } else { why })
+        let way = life.connect(port).await;
+        way.map_err(|why| over().unwrap_or(why))
     }
 
     async fn ended(&self, run: &RunId) -> Result<Exit, Trouble> {

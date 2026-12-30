@@ -112,12 +112,16 @@ async fn a_program_gets_a_machine_of_its_own_and_nothing_is_left() {
         assert_eq!(is, (bytes, 0o600, 1));
     }
 
-    // It ends by itself.
+    // Tart crashes. The program has to begin anew elsewhere, so nobody waits for the report of macOS about it, which
+    // is not there yet.
+    std::fs::create_dir_all(mac.path("reports")).unwrap();
     let pid = mac.read(&format!("{folder}/pid"));
     assert!(lives(&pid));
-    Command::new("kill").arg(pid.trim()).status().unwrap();
-    let ended = tokio::time::timeout(PATIENCE, on.ended()).await.unwrap();
-    assert!(ended.contains("macOS 26.1"), "{ended}");
+    let crash = ["-TRAP", pid.trim()];
+    Command::new("kill").args(crash).status().unwrap();
+    let at_once = Duration::from_secs(3);
+    let ended = tokio::time::timeout(at_once, on.ended()).await.unwrap();
+    assert!(ended.contains("SIGTRAP; macOS 26.1"), "{ended}");
     programs.delete(&run).await.unwrap();
     assert_eq!(mac.left(), [""; 0]);
     drop(place);

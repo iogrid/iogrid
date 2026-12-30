@@ -4,10 +4,17 @@
 //! * [`user`]: which user of an image a program is.
 //! * `unpack`, `serve` and `inside`: the machine itself. `main.rs` makes it out of them.
 //!
-//! They talk over connections. The machine says first that it is there ([`Say::Hello`]), then iogridd says what
-//! one is for ([`Ask`]). Everything is a frame: a letter for its kind, its length in four bytes, and that many
-//! bytes. What stands between them (`tart run`) does not pass on that one side has ended, so both sides say it:
-//! [`Kind::End`] after the last byte of one direction, and [`Kind::Bye`] when nobody listens here any more.
+//! They talk over lines, connections to the machine's one port. The machine says first that it is there
+//! ([`Say::Hello`]), then iogridd says what the line is for ([`Ask`]). Everything is a frame: a letter for its kind,
+//! its length in four bytes, and that many bytes.
+//!
+//! **A line is never closed as long as the machine is on.** Between them stands `tart run`, and version 2.32.1 has two
+//! faults there. When the machine closes a line, Tart closes the number of its own file twice; if a new line got that
+//! number in between, Tart ends, and the machine with it. And when iogridd closes one, Tart does not say so: the line
+//! stays open in the machine, in Tart and in the program of macOS that runs the machine, until one of them can open
+//! no more. So everything that ends is said with a word, and a line on which a way to a port is over
+//! ([`Kind::Bye`] from both sides) waits for the next [`Ask::Connect`]. After that word a side sends nothing more of
+//! this way. A line on which it does not come in time is never used again, and stays open.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -31,6 +38,9 @@ pub mod user;
 pub const PORT: u32 = 8080;
 /// No frame is longer, but for an [`Ask`].
 pub const LONGEST: usize = 64 << 10;
+/// So many lines iogridd has to a machine at most, beside the one of its program. One in the queue for all programs of
+/// customers holds 128 requests.
+pub const LINES: usize = 160;
 /// The arguments and settings of a customer have 64 KB together (`programs.Order`), and six times as much at
 /// most when they are written as JSON.
 pub const LONGEST_ASK: usize = 1 << 20;
@@ -49,9 +59,9 @@ pub enum Kind {
     Words,
     /// Bytes of a connection to a port, or of what the program writes.
     Data,
-    /// There are no more bytes from this side.
+    /// There are no more bytes from this side, but it still listens.
     End,
-    /// This side is gone. The other one closes the connection.
+    /// The last word of a side about a way. When both have said it, the line is free for the next one.
     Bye,
 }
 
@@ -103,16 +113,21 @@ pub fn words(words: &impl Serialize) -> io::Result<Vec<u8>> {
     Ok(frame(Kind::Words, &serde_json::to_vec(words)?))
 }
 
-/// What iogridd wants with a connection.
+/// What iogridd wants with a line.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ask {
-    /// Start the program. It is asked once. The connection brings what the program writes and how it ended, and
-    /// it is the machine's right to run: when it breaks, or nobody says [`Tell::Here`] on it for the time of a
-    /// [`LEASE`], the machine switches itself off.
+    /// Start the program. It is asked once. The line brings what the program writes and how it ended, and it is the
+    /// machine's right to run: when nobody says [`Tell::Here`] on it for the time of a [`LEASE`], the machine
+    /// switches itself off.
     Start(Box<Start>),
-    /// A way to this port of the program.
-    Connect(u16),
+    /// A way to a port of the program.
+    Connect {
+        /// The port.
+        port: u16,
+        /// Its number, for [`Tell::Leave`]. None comes twice.
+        way: u64,
+    },
 }
 
 /// The program. Its fields are in no log: there are the customer's settings in it.
@@ -127,6 +142,8 @@ pub struct Start {
     pub env: Vec<String>,
     /// The folder in which it begins.
     pub cwd: String,
+    /// The folders for its data (`VOLUME`), from the root of its files on. They are made where they are not there.
+    pub folders: Vec<String>,
     /// As the image says it, see [`user::find`].
     pub user: String,
     /// How it is asked to end, as the image says it.
@@ -135,7 +152,7 @@ pub struct Start {
     pub memory_mib: u32,
 }
 
-/// What iogridd says to a program that runs.
+/// What iogridd says on the line of the program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Tell {
@@ -143,13 +160,16 @@ pub enum Tell {
     Here,
     /// Ask it to end, and end it after so many milliseconds.
     Stop(u64),
+    /// Nobody needs this way any more. It is said here only when the machine does not hear it on the way itself: a
+    /// program that does not read is still busy with what came before.
+    Leave(u64),
 }
 
 /// What the machine says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Say {
-    /// The first word on each connection.
+    /// The first word on each line.
     Hello,
     /// The files are unpacked, and the program has begun.
     Runs,

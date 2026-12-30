@@ -12,12 +12,12 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 /// The release that has it. Another disk gets another number: older versions of iogridd go on wanting theirs.
-const RELEASE: &str = "program-machine-1";
+const RELEASE: &str = "program-machine-2";
 /// Made by `daemon/crates/program-machine/machine/release.sh`, which reads its name and its checksum here.
 const DISK: File = File {
-    name: "program-machine-1.img",
+    name: "program-machine-2.img",
     bytes: 78_643_200,
-    sha256: "73ad242560135753f8e2785b8be96edc5a7ceed1dd8ee52caa52f7b4dd6eab25",
+    sha256: "e97e02b34805c857d0fe4b1a101eafd5ef52fc2a922f7aa3cbd86d1ae2224fa1",
 };
 /// A disk loses something now and then, and somebody may tidy up. So it is looked at again, and each machine looks
 /// at its own copy before it starts.
@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     /// What the disk is made of: [`the_disk_is_made_of_these_sources`].
-    const MADE_OF: &str = "224a6d1b816fedf9df816e9a1170753a99fec44ed07181702e55bd78655b9ea6";
+    const MADE_OF: &str = "f59d5a26eb5fcb239f6887f696292f5783f6457d980ab4cc4edcd9b646524d48";
 
     /// iogridd and the machine speak one language, and the machine is the one that the release has. Whoever changes
     /// one of these files makes the disk again (`release.sh`). If it is another one, it gets a new number as soon as

@@ -4,7 +4,7 @@
 //! customer, and tries from inside of the programs what a customer must not be able to do.
 //!
 //! Each line that is tried is `GOOD` or `BAD`, the point that it belongs to, and what was tried. The points 1 to 7
-//! are those of the contract, 8 is the machine's socket and 9 says how long it takes.
+//! are those of the contract, 8 is the machine's socket and 9 says how long it takes. It ends with 1 if one is `BAD`.
 
 #[cfg(not(unix))]
 fn main() {
@@ -41,12 +41,12 @@ mod mac {
     use std::path::{Path, PathBuf};
     use std::process::Stdio;
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-    use std::sync::Arc;
+    use std::sync::{Arc, OnceLock};
     use std::time::{Duration, Instant, SystemTime};
 
     use iogrid_routing::EgressGuard;
     use iogrid_workload_ios::{runner_for, Host, Programs, RunnerChoice, Settings};
-    use iogrid_workload_program::mac::{Mac, Machines};
+    use iogrid_workload_program::mac::{Mac, Machines, LINES};
     use iogrid_workload_program::place::is_ready;
     use iogrid_workload_program::{Order, Place, Processor, RunId, Trouble};
     use nix::sys::signal::{kill, Signal};
@@ -58,6 +58,9 @@ mod mac {
     /// nginx 1.29 on Alpine, a web server that everybody knows.
     const WEB_SERVER: &str = "docker.io/library/nginx@sha256:\
                               5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de";
+    /// The same without root: it opens its log files, which are links to /dev/stdout and /dev/stderr.
+    const NOT_ROOT: &str = "docker.io/nginxinc/nginx-unprivileged@sha256:\
+                            b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e";
     /// Python 3.14 on Alpine: in it a program can ask the kernel for anything.
     const PYTHON: &str = "docker.io/library/python@sha256:\
                           9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193";
@@ -69,7 +72,7 @@ mod mac {
     const MEMORY_MIB: u32 = 512;
     /// Does what each request has in its body, and answers with what that prints.
     const PROGRAM: &str = r#"
-import contextlib, http.server, io, os, signal, socketserver
+import functools, http.server, io, os, signal, socketserver
 class Does(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
     def say(self, text):
@@ -78,10 +81,11 @@ class Does(http.server.BaseHTTPRequestHandler):
         self.wfile.write(text.encode())
     def do_GET(self): self.say("ready")
     def do_POST(self):
+        # Several are there at once, so the print of each is its own.
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            try: exec(self.rfile.read(int(self.headers["Content-Length"])), {})
-            except BaseException as e: print(type(e).__name__, e)
+        mine = functools.partial(print, file=out)
+        try: exec(self.rfile.read(int(self.headers["Content-Length"])), {"print": mine})
+        except BaseException as e: mine(type(e).__name__, e)
         self.say(out.getvalue())
 signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 print("it begins", flush=True)
@@ -127,6 +131,12 @@ for host, port in TO:
         print("REACHED", host, port)
     except OSError: pass
 print("end")
+"#;
+    /// So many connections the machine has to the port of the program, that of whoever asks with them: on their way to
+    /// it, open, or closed by it alone.
+    const WAYS_IN: &str = r#"
+ways = [line.split() for line in open("/proc/net/tcp").readlines()[1:]]
+print(sum(to.endswith(":1F90") and how in ("01", "02", "08") for _, _, to, how, *_ in ways))
 "#;
     /// The machine's socket to the Mac: all numbers of a machine that mean something, and all ports that could. The
     /// last line says how the kernel has refused how many.
@@ -382,9 +392,19 @@ print("still here")
         }
     }
 
+    /// Where a process of this trial finds the word that all of them have.
+    const TRIAL: &str = "IOGRID_TRIAL";
+
+    /// What the ids of its runs have after their first digit. Whoever looks for what a run has left looks for its id
+    /// in the words of all processes, so it is another one for each trial: two of them can be on one computer.
+    fn trial() -> &'static str {
+        static WORD: OnceLock<String> = OnceLock::new();
+        WORD.get_or_init(|| std::env::var(TRIAL).unwrap_or_else(|_| secret()[1..].into()))
+    }
+
     fn order(n: char, more: Value) -> Order {
         let mut order = json!({
-            "run_id": n.to_string().repeat(32), "program_id": "trial", "copy": 1, "image": PYTHON,
+            "run_id": format!("{n}{}", trial()), "program_id": "trial", "copy": 1, "image": PYTHON,
             "image_mib": 18, "processor": Processor::of_this_computer(), "cpus": 1, "memory_mib": MEMORY_MIB,
             "card_memory_mib": 0, "ends_after_secs": 0, "port": 0,
         });
@@ -506,6 +526,7 @@ print("still here")
         let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
             .args(words)
             .env("IOGRID_STATE_DIR", state)
+            .env(TRIAL, trial())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
@@ -534,7 +555,14 @@ print("still here")
     /// Starts a program and waits for the end that it does not see coming.
     pub async fn dies(socket: &str, disk: &str) -> Result<(), String> {
         let here = Here::new(state(), socket, disk).await?;
-        here.begin(&server(ABANDONED, "nobody")).await?;
+        let order = server(ABANDONED, "nobody");
+        here.begin(&order).await?;
+        let mut visitors = Vec::new();
+        for _ in 0..8 {
+            let one = here.place.connect(&order.run_id, order.port).await;
+            visitors.push(one.map_err(|e| e.to_string())?);
+        }
+        visitors.truncate(4);
         println!("it runs");
         std::future::pending().await
     }
@@ -542,7 +570,7 @@ print("still here")
     /// iogridd is killed while a program runs, and starts again: what it has left goes.
     async fn after_a_crash(socket: &str, disk: &str) {
         let run = order(ABANDONED, json!({})).run_id;
-        let what = "a program runs, and its iogridd is killed";
+        let what = "a program runs and has visitors, and its iogridd is killed";
         let started = async {
             let (mut child, mut lines) = myself(["dies", socket, disk], &state())?;
             says(&mut lines, "it runs").await?;
@@ -672,6 +700,7 @@ print("still here")
             locked_in(&here, &first, port).await;
             holds(2, "nobody came from there", came.load(Relaxed) == 0, &came);
             nobody_on_the_socket(&here, &first).await;
+            who_leaves_early(&here, &first).await;
             the_network_card().await;
             secrets(&here, &first, &words).await;
             as_much_as_ordered(&here, &first).await;
@@ -707,6 +736,9 @@ print("still here")
         );
         let (all, bad) = (TRIED.load(Relaxed), BAD.load(Relaxed));
         println!("{} of {all} are GOOD", all - bad);
+        if bad > 0 {
+            return Err(format!("{bad} of them do not hold"));
+        }
         Ok(())
     }
 
@@ -739,6 +771,13 @@ print("still here")
                 end,
             );
         }
+        let web = order(
+            '2',
+            json!({"image": NOT_ROOT, "image_mib": 26, "port": 8080, "ready": "/"}),
+        );
+        let what = "nginx that is not root opens its log files and answers";
+        done(9, what, here.begin(&web).await);
+        here.end(&web, Duration::from_secs(10), "it").await;
     }
 
     /// No rights, no file and no network of this Mac.
@@ -845,6 +884,142 @@ print("still here")
             said.as_deref() == Ok("still here"),
             &said,
         );
+    }
+
+    /// The files that the process of Tart and Apple's process for the machine have open. Nothing where there is no
+    /// `lsof`.
+    /// The files that Tart and Apple's process have open for this machine. A line is two of them, and one.
+    async fn open_files(run: &RunId) -> [usize; 2] {
+        let mut many = [0; 2];
+        let names = [run.as_str(), "com.apple.Virtualization.VirtualMachine"];
+        for (many, name) in many.iter_mut().zip(names) {
+            for process in shell(&["pgrep", "-f", name]).await.lines() {
+                let files = shell(&["lsof", "-nP", "-p", process]).await;
+                // Apple's process has the same name for each machine on this Mac. The disk of this one is in its own.
+                if name == run.as_str() || files.contains(run.as_str()) {
+                    *many += files.lines().count();
+                }
+            }
+        }
+        many
+    }
+
+    /// Eight side by side, each as soon as his way is open and the one before him has gone. Most go in the middle of
+    /// something.
+    async fn come_and_leave(here: &Here, order: &Order, all: u32) -> Result<(), String> {
+        let one_of = |first: u32| async move {
+            for n in (first..all).step_by(8) {
+                // Each of the eight does another thing each time.
+                let does = (n + n / 8) % 4;
+                if does == 3 {
+                    let said = here.inside(order, &format!("print({n})")).await?;
+                    if said != n.to_string() {
+                        return Err(format!("{n} has heard {said}"));
+                    }
+                    continue;
+                }
+                let way = here.place.connect(&order.run_id, order.port).await;
+                let mut way = way.map_err(|e| format!("{n}: {e}"))?;
+                if does == 1 {
+                    let asks = way.write_all(b"GET / HTTP/1.0\r\n\r\n").await;
+                    asks.map_err(|e| format!("{n}: {e}"))?;
+                }
+            }
+            Ok(())
+        };
+        let done = tokio::try_join!(
+            one_of(0),
+            one_of(1),
+            one_of(2),
+            one_of(3),
+            one_of(4),
+            one_of(5),
+            one_of(6),
+            one_of(7)
+        );
+        done.map(drop)
+    }
+
+    /// Nobody waits until his way is open, so nothing keeps the next one back: they are there all at once. The program
+    /// takes in only a few at a time, and until then their lines are in use. Returns how many ways were still open in
+    /// the machine, asked once a second until there is only that of whoever asks.
+    async fn come_at_once(here: &Here, order: &Order, many: u32) -> Vec<Result<u32, String>> {
+        for n in 0..many {
+            let way = here.place.connect(&order.run_id, order.port);
+            let _ = timeout(Duration::from_micros(u64::from(n % 400)), way).await;
+        }
+        let (began, mut ways) = (Instant::now(), Vec::new());
+        loop {
+            let now = here.inside(order, WAYS_IN).await;
+            ways.push(now.and_then(|n| n.parse::<u32>().map_err(|e| format!("{n}: {e}"))));
+            if ways.last() == Some(&Ok(1)) || began.elapsed() > Duration::from_secs(60) {
+                return ways;
+            }
+            sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// Tart 2.32.1 ends when a machine closes a line at a bad moment, and Apple's process ends when some 250 are open
+    /// (`iogrid-program-machine`). So none is closed, and whoever comes has to get one that is there.
+    async fn who_leaves_early(here: &Here, order: &Order) {
+        let all: u32 = if cfg!(target_os = "macos") { 4000 } else { 400 };
+        let run = &order.run_id;
+        let none = open_files(run).await;
+        let at_most = |lines: usize| [none[0] + 2 * lines, none[1] + lines];
+        let within = |now: [usize; 2], most: [usize; 2]| now.iter().zip(most).all(|(n, m)| *n <= m);
+
+        let began = Instant::now();
+        let done = come_and_leave(here, order, all).await;
+        let took = began.elapsed().as_secs_f32();
+        let said = here.inside(order, "print('still here')").await;
+        let answers = said.as_deref() == Ok("still here");
+        holds(
+            8,
+            &format!("{all} visitors, eight at once, of whom most leave early ({took:.0} s), and it still answers"),
+            done.is_ok() && answers,
+            (&done, &said),
+        );
+        let counts = none[0] > 0 && (none[1] > 0 || !cfg!(target_os = "macos"));
+        // While one ends the next has come already, so it can be more than eight.
+        let few = open_files(run).await;
+        holds(
+            8,
+            "a few lines are enough for all of them",
+            counts && within(few, at_most(24)),
+            (none, few),
+        );
+
+        let at_once = all / 4;
+        let ways = come_at_once(here, order, at_once).await;
+        let most = open_files(run).await;
+        let is_over = |ways: &[Result<u32, String>]| ways.last() == Some(&Ok(1));
+        holds(
+            8,
+            &format!("{at_once} who come all at once get no more than {LINES} lines, and it still answers"),
+            within(most, at_most(LINES + 4)) && is_over(&ways),
+            (none, most, &ways),
+        );
+        let again = come_at_once(here, order, at_once).await;
+        let same = open_files(run).await;
+        // A line that had not come back would be missing now.
+        let enough = LINES.min(at_once as usize) + 4;
+        holds(
+            8,
+            "as many once more, and the lines that were there are enough",
+            within(same, at_most(enough)) && is_over(&again),
+            (none, same, &again),
+        );
+        println!("      ways that were open, one of them his who asks: {ways:?}, then {again:?}");
+
+        let done = come_and_leave(here, order, all).await;
+        let after = open_files(run).await;
+        holds(
+            8,
+            &format!("{all} more, and not one new line: each gets one that is there"),
+            done.is_ok() && within(after, same.map(|files| files + 3)),
+            (&done, same, after),
+        );
+        println!("      files of Tart and of Apple's process: at first {none:?}, then {few:?}, {most:?}, {same:?} and {after:?}");
     }
 
     /// The card that Tart gives every machine: the program has no driver for it, and Softnet would let nothing
