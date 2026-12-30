@@ -356,7 +356,8 @@ spec:
 ---
 # releases.iogrid.org has no server behind it. It sends /latest/<file> and
 # /v<version>/<file> to the GitHub release that installer-ci.yml filled, and
-# answers nothing else (noop@internal: 418).
+# answers nothing else (noop@internal: 418). /latest is also the repository of
+# apt and dnf.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -373,6 +374,8 @@ spec:
     priority: 100
     middlewares:
     - name: releases-latest
+    - name: releases-repodata
+    - name: releases-key
     - name: releases-version
     - name: releases-ai
     services:
