@@ -84,7 +84,11 @@ fn may_it(config: &DaemonConfig, looks: &Looks) -> Window {
         "With a yes, ioGrid's own AI models work on the graphics chip of this Mac: they write down speech and read \
          texts aloud for customers of ioGrid. Programs of other people are not part of it."
             .into(),
-        format!("They take about {gb} GB of this Mac's disk, and only while {free} GB stay free."),
+        // Nothing looks at the disk again once they are here.
+        format!(
+            "They take about {gb} GB of this Mac's disk. They are fetched only if {free} GB stay free after that. \
+             Once they are here, they stay also when the disk gets fuller."
+        ),
         "A customer's sound or text is worked on here and not kept. macOS locks the models in: they cannot open \
          your files."
             .into(),
@@ -103,8 +107,10 @@ fn may_it(config: &DaemonConfig, looks: &Looks) -> Window {
     }
 }
 
-/// Without a yes to the terms that name AI no customer's sound or text comes here (docs/adr/0019, 14). This Mac is
-/// not told whether they have one, so the window says what the page shows then.
+/// Without a yes to the terms that name AI no customer's sound or text comes here (docs/adr/0019, 14), and none to a
+/// Mac that ioGrid has not checked. This Mac is not told how it is with either, so the window names what the page of
+/// this Mac can show (`terms.tsx` and `look.tsx` of the website): one button before the first answer, another one after
+/// a no, and a third one where he agrees by asking for the check. It says nothing about what he has done.
 fn it_is_on(config: &DaemonConfig, looks: &Looks) -> Window {
     let gb = run_ai::disk_gb(looks.memory_gb);
     let account = match config.account.as_str() {
@@ -117,9 +123,10 @@ fn it_is_on(config: &DaemonConfig, looks: &Looks) -> Window {
              with them. Leave it awake and on its charger until then: on its battery it waits."
         ),
         format!(
-            "Before the first customer your account{account} has to agree to the new terms for owners, once. The \
-             button opens the page of this Mac on iogrid.org, where you do that. If it asks you nothing about new \
-             terms, you have agreed already. Customers' work comes only to a Mac that ioGrid has checked."
+            "Two things come before the first customer: your account{account} agrees to the new terms for owners, \
+             and ioGrid checks this Mac. The button opens the page of this Mac on iogrid.org. What is still missing \
+             stands there as one of these buttons: “I agree”, “Ask us to look”, or at the end of the page “Agree to \
+             the new terms”. If none of them is there, that page needs nothing from you now."
         ),
     ];
     let website = config.web_url.trim_end_matches('/');
@@ -317,7 +324,7 @@ mod tests {
         less.save().unwrap();
         is_a(&service, a_mac(16, 41));
         let words = asks(&service).await["window"]["words"].to_string();
-        assert!(words.contains("only while 36 GB stay free"), "{words}");
+        assert!(words.contains("only if 36 GB stay free after"), "{words}");
 
         // For the builds he may say less than what the models leave in any case.
         less.ios_min_free_gb = 0;
@@ -345,7 +352,8 @@ mod tests {
             let words = format!(
                 "With a yes, ioGrid's own AI models work on the graphics chip of this Mac: they write down speech \
                  and read texts aloud for customers of ioGrid. Programs of other people are not part of it.\n\n\
-                 They take about {gb} GB of this Mac's disk, and only while 40 GB stay free.\n\n\
+                 They take about {gb} GB of this Mac's disk. They are fetched only if 40 GB stay free after that. \
+                 Once they are here, they stay also when the disk gets fuller.\n\n\
                  A customer's sound or text is worked on here and not kept. macOS locks the models in: they cannot \
                  open your files.\n\n\
                  They also work while you use this Mac. They stop by themselves while it runs on its battery, \
@@ -361,11 +369,28 @@ mod tests {
         is_a(&service, a_mac(8, 200));
         let words = "This Mac now fetches ioGrid's AI models by itself, about 2 GB, and then measures how fast it \
             is with them. Leave it awake and on its charger until then: on its battery it waits.\n\n\
-            Before the first customer your account (al…@example.com) has to agree to the new terms for owners, \
-            once. The button opens the page of this Mac on iogrid.org, where you do that. If it asks you nothing \
-            about new terms, you have agreed already. Customers' work comes only to a Mac that ioGrid has checked.";
+            Two things come before the first customer: your account (al…@example.com) agrees to the new terms \
+            for owners, and ioGrid checks this Mac. The button opens the page of this Mac on iogrid.org. What is \
+            still missing stands there as one of these buttons: “I agree”, “Ask us to look”, or at the end of the \
+            page “Agree to the new terms”. If none of them is there, that page needs nothing from you now.";
         let want = json!({"title": "Thank you. AI work is switched on.", "words": words, "page": "https://iogrid.org/macs/p1"});
         assert_eq!(presses(&service, true).await["window"], want);
+    }
+
+    /// The window after a yes names three buttons of the website.
+    #[test]
+    fn the_page_of_a_mac_has_the_buttons_that_the_window_names() {
+        let words = it_is_on(&DaemonConfig::default(), &a_mac(8, 200)).words;
+        let terms = include_str!("../../../../../web/src/components/macs/terms.tsx");
+        let look = include_str!("../../../../../web/src/components/macs/look.tsx");
+        for (page, button) in [
+            (terms, "I agree"),
+            (terms, "Agree to the new terms"),
+            (look, "Ask us to look"),
+        ] {
+            assert!(words.contains(&format!("“{button}”")), "{button}: {words}");
+            assert!(page.contains(button), "the website has no “{button}”");
+        }
     }
 
     /// The app has the name of its item itself, and opens our website only.
