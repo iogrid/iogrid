@@ -29,7 +29,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: The tag is the release that iogridd asks for
         if: github.ref_type == 'tag'
-        run: grep -qxF "const RELEASE: &str = \"$GITHUB_REF_NAME\";" daemon/crates/core/src/program_machine.rs
+        run: |
+          grep -qxF "const RELEASE: &str = \"$GITHUB_REF_NAME\";" daemon/crates/core/src/program_machine.rs
       - name: Tools that the image of the runner may not have
         run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mtools dosfstools zstd cpio
       - name: Make it
