@@ -97,6 +97,7 @@ axum = { workspace = true }
 # The other end of the line, and an iPhone.
 bytes = { workspace = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+hpke = { version = "0.15", default-features = false, features = ["aes", "alloc", "x25519"] }
 http-body-util = "0.1"
 hyper = { workspace = true, features = ["client", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

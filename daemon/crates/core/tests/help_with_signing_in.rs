@@ -3,9 +3,15 @@
 //! `Debug` prints. The test reads all that is written meanwhile, with `RUST_LOG=trace`, at which every library says
 //! everything. It is the only one of this file: `tracing` remembers for the whole process whether anybody listens.
 //!
-//! The iPhone here is written after the text of the contract, and knows nothing of the crate.
+//! The iPhone here is written after the text of the contract, and knows nothing of the crate. It is that of the program
+//! `crates/pass/examples/sign_in_help`, which asks a real Mac, and the service of a Mac is that of `made_up_mac`.
 
 #![cfg(unix)]
+
+#[path = "../../pass/examples/sign_in_help/iphone.rs"]
+mod iphone;
+#[path = "../examples/made_up_mac/mac.rs"]
+mod mac;
 
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -18,26 +24,23 @@ use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http2::SendRequest;
 use hyper::Request;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use iogrid_core::connect::Connector;
-use iogrid_core::control::{self, Ask, Control, People};
-use iogrid_core::program::Program;
+use iogrid_core::control::{self, Ask};
 use iogrid_core::reader::{self, Reader};
-use iogrid_core::renewal::Renewal;
-use iogrid_core::services::{Secret, Services};
-use iogrid_core::{BridgeState, DaemonConfig, SchedulerHandle};
+use iogrid_core::services::Secret;
+use iogrid_core::DaemonConfig;
 use iogrid_line::{Message, PROTOCOL};
 use iogrid_pass::{decode, encode};
 use iogrid_sign_in_help::{Help, No, FILE};
 use iogrid_transport::identity::IdentityBundle;
 use parking_lot::Mutex;
-use ring::hmac;
-use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::handshake::server;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+use iphone::{forms, IPhone};
 
 const VALUES: &str = r#"{"one_time_password":"bWFkZS11cC1wYXNzd29yZA==","machine_id":"bWFkZS11cC1tYWNoaW5l","serial_number":"MADEUP000001","version":1,"time":1800000000}"#;
 
@@ -77,37 +80,7 @@ async fn service(dir: &Path) -> (Arc<Help>, Arc<Reader>, String) {
     let me = dir.metadata().unwrap().uid();
     std::fs::write(dir.join("installed-by"), me.to_string()).unwrap();
 
-    let renewal = Arc::new(Renewal::new(Arc::default()));
-    let connector = Arc::new(Connector::new(&config, renewal.clone()));
-    let reader = Arc::new(Reader::default());
-    let help = Arc::new(Help::open(dir, reader.clone(), || false));
-    let services = Arc::new(Services::new(
-        &config,
-        connector.clone(),
-        renewal.clone(),
-        Arc::default(),
-        help.clone(),
-        reader.clone(),
-    ));
-    let bridge = BridgeState {
-        services: Some(services.clone()),
-        ..BridgeState::default()
-    };
-    tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
-    let control = Control {
-        state_dir: dir.into(),
-        scheduler: SchedulerHandle::new(config.scheduler()),
-        shutdown: Arc::default(),
-        connector,
-        services,
-        program: Arc::new(Program::new(renewal)),
-        people: People {
-            installed_by: dir.join("installed-by"),
-            admins: 4_000_000_000,
-        },
-    };
-    let socket = control::listen(&dir.join("sock")).unwrap();
-    tokio::spawn(control::serve(socket, Arc::new(control)));
+    let (help, reader) = mac::serve(&config, listener);
     (help, reader, format!("http://{}", config.ui_listen))
 }
 
@@ -144,59 +117,6 @@ async fn page(dir: &Path, own: &str) -> String {
         assert_eq!(click(wrong.to_string()).await, 404);
     }
     text
-}
-
-struct IPhone {
-    key: Ed25519KeyPair,
-    place: String,
-    /// All that must be nowhere.
-    secrets: Vec<Vec<u8>>,
-}
-
-impl IPhone {
-    fn new() -> Self {
-        let seed: [u8; 32] = rand::random();
-        Self {
-            key: Ed25519KeyPair::from_seed_unchecked(&seed).unwrap(),
-            place: String::new(),
-            secrets: vec![seed.into()],
-        }
-    }
-
-    fn public(&self) -> &[u8] {
-        self.key.public_key().as_ref()
-    }
-
-    fn reads(&mut self, code: &str) -> String {
-        let parts: Vec<&str> = code.split(':').collect();
-        assert_eq!((parts.len(), parts[0], parts[1]), (5, "iogrid-help", "1"));
-        self.place = parts[2].into();
-        let (mac, secret) = (decode(parts[3]).unwrap(), decode(parts[4]).unwrap());
-        let place = parts[2].as_bytes();
-        let over = [b"iogrid sign-in help 1 join\0", place, &mac, self.public()].concat();
-        let proof = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &secret), &over);
-        let body = json!({"v": 1, "phone": encode(self.public()), "proof": encode(proof.as_ref())});
-        self.secrets
-            .extend([mac, secret, self.public().into(), proof.as_ref().into()]);
-        body.to_string()
-    }
-
-    fn asks(&mut self, change: impl FnOnce(&mut Value)) -> String {
-        let time = u64::try_from(chrono::Utc::now().timestamp()).unwrap();
-        let (nonce, fresh): ([u8; 16], [u8; 32]) = (rand::random(), rand::random());
-        let begins = b"iogrid sign-in help 1 ask\0";
-        let place = self.place.as_bytes();
-        let over = [begins, place, &time.to_be_bytes(), &nonce, &fresh].concat();
-        let sig = self.key.sign(&over);
-        let mut body = json!({
-            "v": 1, "phone": encode(self.public()), "time": time, "nonce": encode(&nonce), "fresh": encode(&fresh),
-            "sig": encode(sig.as_ref()),
-        });
-        change(&mut body);
-        self.secrets
-            .extend([nonce.into(), fresh.into(), sig.as_ref().into()]);
-        body.to_string()
-    }
 }
 
 /// ioGrid's end of a line.
@@ -273,18 +193,6 @@ impl Write for Log {
     }
 }
 
-/// As a log could have it: base64, hex, the list of its bytes, or raw.
-fn forms(bytes: &[u8]) -> [String; 4] {
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let list = format!("{bytes:?}");
-    [
-        encode(bytes),
-        hex,
-        list.trim_matches(['[', ']']).into(),
-        String::from_utf8_lossy(bytes).into(),
-    ]
-}
-
 #[tokio::test]
 async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let log = Log::default();
@@ -324,9 +232,9 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let mut refused = Vec::new();
     let mut phone = IPhone::new();
     let code = help.invite().unwrap();
-    let joins = phone.reads(&code);
+    let joins = phone.reads(&code).unwrap();
     let mut late = IPhone::new();
-    let comes_late = late.reads(&code);
+    let comes_late = late.reads(&code).unwrap();
     assert_eq!(phone.place, place);
     let other = joins.replace("\"proof\":\"", "\"proof\":\"AA");
     for (body, want) in [
@@ -339,14 +247,17 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     ] {
         let (status, body) = service.post("join", &place, body).await;
         assert_eq!(status, want);
-        if want != 200 {
+        if want == 200 {
+            assert!(phone.is_let_in(&body) && !late.is_let_in(&body));
+        } else {
             said.push(String::from_utf8(body).unwrap());
         }
     }
     phone.secrets.append(&mut late.secrets);
     let good = phone.asks(|_| {});
     let (status, answer) = service.post("ask", &place, &good).await;
-    assert_eq!((status, &answer[..8]), (200, &b"IOGRIDH1"[..]));
+    assert_eq!(status, 200);
+    assert!(phone.opens(&answer).unwrap() == VALUES.as_bytes());
     phone.secrets.push(answer[8..40].into());
     refused.push((good, No::Failed));
     for (name, value, no) in [
