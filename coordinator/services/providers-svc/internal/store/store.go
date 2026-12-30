@@ -145,6 +145,8 @@ type Provider struct {
 	mark     []byte
 	// sameAs is the id of the machine of which its owner is asked whether this one is it, see SameAs.
 	sameAs string
+	// SetUpAt is when it got its key by being set up again; zero: it still has its first one. Pair alone changes it.
+	SetUpAt time.Time
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -453,7 +455,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 		return ErrNotFound
 	}
 	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
-	copy.Hardware, copy.mark, copy.sameAs = "", was.mark, was.sameAs
+	copy.Hardware, copy.mark, copy.sameAs, copy.SetUpAt = "", was.mark, was.sameAs, was.SetUpAt
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -700,7 +702,7 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time, last lastPairing
 		if len(p.mark) == 0 {
 			p.mark = was.mark
 		}
-		p.sameAs = was.sameAs
+		p.sameAs, p.SetUpAt = was.sameAs, was.SetUpAt
 		if name == "" { // the computer does not say it, and it has one
 			name = was.DisplayName
 		}

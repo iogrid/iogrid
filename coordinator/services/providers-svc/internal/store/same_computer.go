@@ -121,6 +121,7 @@ func setUpAgain(p, was *Provider) []AuditEvent {
 	// Each yes that was given at the computer. The new program asks there again, and says what it was told.
 	p.Capabilities = Capability{}
 	p.HostInfo.DaemonVersion = ""
+	p.SetUpAt = p.LastSeenAt // which is the time of this pairing
 	p.BuildTrust, p.Check = was.BuildTrust, was.Check
 	events := []AuditEvent{{
 		ID:         uuid.NewString(),
@@ -149,8 +150,8 @@ func takeOver(ctx context.Context, tx pgx.Tx, p, was *Provider) ([]AuditEvent, e
 	events := setUpAgain(p, was)
 	if _, err := tx.Exec(ctx, `
 		UPDATE providers
-		   SET public_key = $2, build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL
-		 WHERE id = $1`, id, p.PublicKey); err != nil {
+		   SET public_key = $2, set_up_at = $3, build_trusted_at = NULL, build_trusted_by = NULL, build_trusted_key = NULL
+		 WHERE id = $1`, id, p.PublicKey, p.SetUpAt); err != nil {
 		return nil, fmt.Errorf("give the entry to the new key: %w", err)
 	}
 	if p.Check != was.Check {

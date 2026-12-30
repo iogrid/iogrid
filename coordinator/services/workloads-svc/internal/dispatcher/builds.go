@@ -107,6 +107,9 @@ type Trust struct {
 	MustHave string `json:"must_have"`
 	Cut      bool   `json:"cut"`
 	Paused   bool   `json:"paused"` // by its owner on the website
+	// SetUpAt is when the machine was set up again, zero if it never was. The program that is there since then knows
+	// nothing of what came before.
+	SetUpAt time.Time `json:"set_up_at"`
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
 	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
@@ -381,6 +384,9 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
+	}
+	if live, err = d.setUpAgain(ctx, t, live); err != nil {
+		return nil, nil, err
 	}
 	if why := t.nothingNew(); why != "" {
 		m.CannotBuild = why // whatever its program says of itself

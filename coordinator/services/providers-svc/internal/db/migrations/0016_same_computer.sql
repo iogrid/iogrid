@@ -10,13 +10,18 @@
 -- maybe_same_as is the entry of which its owner is asked once whether this machine is it, set up again. NULL: there
 -- is nothing to ask, or he has said no.
 --
+-- set_up_at is when the machine got the key that it has, by being set up again. What it had to do before that is
+-- nobody's any more, see build-trust in internal/server. NULL: it still has its first key.
+--
 -- IF NOT EXISTS: two replicas may start at the same time.
 ALTER TABLE providers ADD COLUMN IF NOT EXISTS computer_mark BYTEA;
 ALTER TABLE providers ADD COLUMN IF NOT EXISTS maybe_same_as UUID REFERENCES providers(id) ON DELETE SET NULL;
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS set_up_at TIMESTAMPTZ;
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
+ALTER TABLE providers DROP COLUMN IF EXISTS set_up_at;
 ALTER TABLE providers DROP COLUMN IF EXISTS maybe_same_as;
 ALTER TABLE providers DROP COLUMN IF EXISTS computer_mark;
 -- +goose StatementEnd

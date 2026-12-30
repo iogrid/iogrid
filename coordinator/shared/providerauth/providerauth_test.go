@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -305,4 +306,101 @@ func TestRemoteKeys_Removed(t *testing.T) {
 	if _, err := Verify(context.Background(), tok, keys); err != nil {
 		t.Errorf("joined again: %v", err)
 	}
+}
+
+// A host is set up again: its new key counts at once, and with it the old one ends here too. Wrong signatures do not
+// become questions to providers-svc.
+func TestRemoteKeys_SetUpAgain(t *testing.T) {
+	oldKey, oldDER := newKey(t)
+	newOne, newDER := newKey(t)
+	wrong, _ := newKey(t)
+	var calls atomic.Int64
+	var again, slow, away atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		if slow.Load() {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if away.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		der := oldDER
+		if again.Load() {
+			der = newDER
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	token := func(key *ecdsa.PrivateKey) string {
+		t.Helper()
+		tok, err := Token(provA, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	let := func(when string, key *ecdsa.PrivateKey, want error, asks int64) {
+		t.Helper()
+		before := calls.Load()
+		if _, err := Verify(context.Background(), token(key), keys); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", when, err, want)
+		}
+		if got := calls.Load() - before; got != asks {
+			t.Errorf("%s: %d questions to providers-svc, want %d", when, got, asks)
+		}
+	}
+	// atOnce sends it 20 times together, while providers-svc is slow.
+	atOnce := func(when string, key *ecdsa.PrivateKey, want error) {
+		t.Helper()
+		slow.Store(true)
+		defer slow.Store(false)
+		before, tok := calls.Load(), token(key)
+		var all sync.WaitGroup
+		for i := range 20 {
+			all.Go(func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if i%5 == 0 { // hangs up, and the others learn it all the same
+					time.AfterFunc(50*time.Millisecond, cancel)
+				}
+				if _, err := Verify(ctx, tok, keys); !errors.Is(err, want) && ctx.Err() == nil {
+					t.Errorf("%s: %v, want %v", when, err, want)
+				}
+			})
+		}
+		all.Wait()
+		if got := calls.Load() - before; got != 1 {
+			t.Errorf("%s: %d questions to providers-svc, want 1", when, got)
+		}
+	}
+	let("the program from before", oldKey, nil, 1)
+	again.Store(true)
+	clock = clock.Add(keyPause - time.Millisecond)
+	let("the new one, in the same moment", newOne, ErrInvalid, 0)
+	clock = clock.Add(time.Millisecond)
+	// The daemon begins several things at once, and one of them waits ten minutes after a 401.
+	atOnce("the new one", newOne, nil)
+	let("the new one, after that", newOne, nil, 0)
+	let("the program from before, after that", oldKey, ErrInvalid, 0)
+	clock = clock.Add(keyPause)
+	let("somebody", wrong, ErrInvalid, 1)
+	for range 20 {
+		let("somebody, over and over", wrong, ErrInvalid, 0)
+	}
+	clock = clock.Add(keyPause)
+	atOnce("many wrong ones", wrong, ErrInvalid)
+
+	// Nobody can say whether there is a new key: then it is no refusal.
+	clock = clock.Add(keyPause)
+	away.Store(true)
+	let("another key in an outage", wrong, errOutage, 1)
+	let("another key in an outage, once more", wrong, errOutage, 0)
+	let("the known one in an outage", newOne, nil, 0)
+	away.Store(false)
+	clock = clock.Add(keyPause)
+	let("another key after the outage", wrong, ErrInvalid, 1)
+	let("the known one after the outage", newOne, nil, 0)
 }

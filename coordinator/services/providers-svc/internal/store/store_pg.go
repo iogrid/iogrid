@@ -322,6 +322,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		pausedAt             *time.Time
 		mark                 []byte
 		sameAs               *uuid.UUID
+		setUpAt              *time.Time
 		check                []byte
 	)
 	if err := row.Scan(
@@ -335,7 +336,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &mark, &sameAs, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &mark, &sameAs, &setUpAt, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -401,6 +402,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if pausedAt != nil {
 		p.PausedAt = pausedAt.UTC()
 	}
+	if setUpAt != nil {
+		p.SetUpAt = setUpAt.UTC()
+	}
 	if sameAs != nil {
 		p.sameAs = sameAs.String()
 	}
@@ -418,7 +422,7 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, computer_mark, maybe_same_as, ` + selectCheck
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, computer_mark, maybe_same_as, set_up_at, ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)

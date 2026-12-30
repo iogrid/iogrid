@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -355,4 +356,66 @@ func TestRemoved_ItsPlaceIsForgotten(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A Mac is set up again and polls under the same id (#1075). What the program from before had is nobody's: the build
+// waits for its next Mac, the phone ends. What the new program gets stays, also with the next polls.
+func TestPoll_AfterTheMacWasSetUpAgain(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.BuildsPerMac, d.DemosWait = 2, DemosWaitNever
+	two := newMac("mac-1")
+	two.MaxBuilds = 2
+	phone, build := e.submit(d, "demo=true"), e.submit(d)
+	before := e.poll(d, two)
+	if len(before) != 2 {
+		t.Fatalf("mac-1 gets %+v, want the phone and the build", before)
+	}
+	for _, h := range before {
+		e.report(d, h.Attempt, store.StatusRunning)
+	}
+	other := e.submit(d)
+	e.report(d, e.take(d, "mac-2", other), store.StatusRunning)
+
+	e.elapsed += time.Minute
+	e.mu.Lock()
+	e.trusted["mac-1"] = Trust{SetUpAt: d.now()}
+	e.mu.Unlock()
+	e.elapsed += time.Second
+	active, handovers, err := d.Poll(bg, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range before {
+		if slices.Contains(active, h.Attempt.ID) {
+			t.Error("the new program is told of what the one before had")
+		}
+		if err := d.Report(bg, h.Build.ID, h.Attempt.ID, store.StatusSucceeded, "", nil); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("a late report of the program from before: %v", err)
+		}
+	}
+	if w := e.want(phone, store.StatusFailed); !strings.Contains(w.Result.Note, "set up again") {
+		t.Errorf("the phone: %q", w.Result.Note)
+	}
+	if w, err := e.st.GetWorkload(bg, build.ID); err != nil || w.GivenBack != 1 || w.Status == store.StatusFailed {
+		t.Errorf("the build: %+v, %v", w, err)
+	}
+	e.want(other, store.StatusRunning)
+
+	// Whatever it gets from now on is its own.
+	if len(handovers) == 0 {
+		e.elapsed += WaitAgain
+		handovers = e.poll(d, two)
+	}
+	if len(handovers) != 1 || handovers[0].Build.ID != build.ID {
+		t.Fatalf("the new program gets %+v, want the build", handovers)
+	}
+	e.report(d, handovers[0].Attempt, store.StatusRunning)
+	for range 3 {
+		e.elapsed += 10 * time.Second
+		if active, _, err := d.Poll(bg, two); err != nil || !slices.Contains(active, handovers[0].Attempt.ID) {
+			t.Errorf("the new program loses what it got: %v, %v", active, err)
+		}
+	}
+	e.want(build, store.StatusRunning)
 }

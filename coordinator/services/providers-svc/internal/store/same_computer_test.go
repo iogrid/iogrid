@@ -168,6 +168,9 @@ func testSameComputer(t *testing.T, s Store) {
 		if bytes.Equal(second.PublicKey, first.PublicKey) {
 			t.Error("it has the old key")
 		}
+		if !first.SetUpAt.IsZero() || !second.SetUpAt.Equal(second.LastSeenAt) || second.SetUpAt.Before(first.RegisteredAt) {
+			t.Errorf("set up again: %v, before that %v", second.SetUpAt, first.SetUpAt)
+		}
 		if cfg, err := s.GetSchedulingConfig(ctx, first.ID); err != nil || cfg.CPUCapPct != 17 {
 			t.Errorf("what the owner has set: %+v, %v", cfg, err)
 		}
@@ -223,6 +226,10 @@ func testSameComputer(t *testing.T, s Store) {
 		if !get(t, first.ID).Trusted() || !earns(t, first.ID) {
 			t.Error("the new program cannot be marked")
 		}
+		must(t, s.Pair(ctx, issue(t, owner), &Provider{DisplayName: "studio", PublicKey: second.PublicKey, Hardware: mark}))
+		if got := get(t, first.ID); !got.SetUpAt.Equal(second.SetUpAt) || !got.Trusted() {
+			t.Errorf("the same program with another code is no new one: %+v", got)
+		}
 	})
 
 	t.Run("a question for the check that waits is answered", func(t *testing.T) {
@@ -267,7 +274,8 @@ func testSameComputer(t *testing.T, s Store) {
 
 	t.Run("without a mark it is as before", func(t *testing.T) {
 		owner := uuid.NewString()
-		if setUp(t, owner, "studio", "").ID == setUp(t, owner, "studio", "").ID {
+		one, two := setUp(t, owner, "studio", ""), setUp(t, owner, "studio", "")
+		if one.ID == two.ID {
 			t.Error("two keys without a mark are one entry")
 		}
 		on(t, owner, "studio", "studio (2)")
