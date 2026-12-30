@@ -1338,8 +1338,13 @@ test("without Ping nothing is sold, and the page says so", async () => {
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 
-  // Somebody writes something else into a file of the connection: nothing is sold until it is right.
+  // The old secret is not needed any more: Ping has told us the keys that it signs with.
   writeFileSync(path.join(grid.pingFiles, "events"), "nonsense");
+  await page.goto(buyPage());
+  await expect(page.getByRole("button", { name: /^Pay/ })).toBeVisible();
+
+  // Somebody writes something else into the file with our own key: nothing is sold until it is right.
+  writeFileSync(path.join(grid.pingFiles, "token"), "nonsense");
   await page.goto(buyPage());
   await expect(page.getByTestId("buy-tokens")).toContainText("GRID cannot be bought right now");
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
