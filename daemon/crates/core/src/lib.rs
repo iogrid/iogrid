@@ -128,7 +128,7 @@ pub struct DaemonConfig {
     pub bandwidth_cap_gb: u64,
     /// CPU cap, percent of total system CPU.
     pub cpu_cap_pct: u8,
-    /// Memory cap, percent of total system RAM.
+    /// Percent of the memory that iogridd itself may have; what other programs use does not count.
     pub memory_cap_pct: u8,
     /// Only accept work when user has been idle for at least this many seconds.
     pub idle_threshold_secs: u64,
