@@ -327,7 +327,7 @@ func (a *API) endAct(ctx context.Context, id int64, status int) error {
 
 func (a *API) tellActs(ctx context.Context, path string, in any, want int, out any) error {
 	if a.Clients == nil || !ready(a.Clients.IdentityRaw) {
-		return errors.New("identity-svc is not configured")
+		return fault.Away("identity-svc is not configured")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
