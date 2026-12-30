@@ -5,21 +5,27 @@
 #
 #   help-over-the-line.sh <version> <sum>    on a virtual Mac that has nothing of ioGrid, in about 15 minutes. It needs
 #                                            Homebrew and sudo without a password. The sum is that of Mac-signed.tar.gz of
-#                                            this version, which comes from the release if it does not lie here
+#                                            this version, which comes from the release if it does not lie here.
+#                                            CERTIFICATE (or else certificate/) is a folder with certificate.pem, the
+#                                            whole chain, and key.pem, of a name that is only for this test
 #   help-over-the-line.sh made-up            on Linux, with a stand-in for the Mac. DATABASE_URL is an empty PostgreSQL.
 #                                            BREAK=line, answer, second or leak makes one thing wrong: it must say so
 #
 # SERVERS is a folder that has providers-svc, program-gateway and edge for this machine. Without it they are built here.
 #
-# It never says one of the nine values, only their names, and it ends with 0 only when all of it is right. The Mac is on
-# plain http here, on 127.0.0.1: a signed program trusts no certificate of a test.
+# It never says one of the nine values, only their names, and it ends with 0 only when all of it is right.
+#
+# The program makes its line only to an https address, and a signed one trusts only the public authorities. So the
+# certificate on the Mac has to be of one of them. /etc/hosts of that Mac leads its name here, so no question and no answer leaves it.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-[ $# -ge 1 ] || { sed -n '6,13s/^# *//p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '6,15s/^# *//p' "$0"; exit 2; }
 work=$PWD/build/help
 logs=$work/logs
 token=only-for-this-test
-providers=http://127.0.0.1:18081 gateway=http://127.0.0.1:18082 service=http://127.0.0.1:18080
+providers=http://127.0.0.1:18081 gateway=http://127.0.0.1:18082
+# service and certificate are set by the one that starts: our whole service has one address for the program.
+service='' certificate=''
 
 die() { echo "BAD  $*"; exit 1; }
 # The end of a log is shown when its step fails. That is before anybody asks for the values.
@@ -68,7 +74,7 @@ hush() {
 
 servers() {
     local at=${SERVERS:-} url
-    for url in "$providers" "$gateway" "$service" http://127.0.0.1:7777; do
+    for url in "$providers" "$gateway" http://127.0.0.1:18080 http://127.0.0.1:7777; do
         ! curl -s -o /dev/null "$url" || die "somebody else is at $url"
     done
     if [ -z "$at" ]; then
@@ -85,8 +91,8 @@ servers() {
         PROVIDERS_SVC_URL="$providers" BILLING_SVC_URL=http://127.0.0.1:9 \
         PROGRAM_GATEWAY_LINE=on PROGRAM_GATEWAY_SIGN_IN_HELP=on "$at/program-gateway"
     within 60 "program-gateway" curl -fsS "$gateway/readyz"
-    start edge "$at/edge" "${service#http://}" "$providers" "$gateway"
-    within 20 "edge" curl -fsS "$service/kit/lines"
+    start edge "$at/edge" 127.0.0.1:18080 "$providers" "$gateway" "$certificate/certificate.pem" "$certificate/key.pem"
+    within 20 "$service answers with a certificate that this machine trusts" curl -fsS "$service/kit/lines"
 }
 # A code that connects a computer with an account, as the website gets it.
 pair_code() {
@@ -109,7 +115,7 @@ people() { # <command...>
 
 on_a_mac() { # <version> <sum>
     local version=$1 sum=$2 program=/usr/local/iogrid/iogridd state=/private/var/iogrid
-    local public="/Library/Application Support/iogrid" person number home said
+    local public="/Library/Application Support/iogrid" person number home said name
     [ "$(uname -s)-$(uname -m)-$(sysctl -n kern.hv_vmm_present 2>/dev/null)" = Darwin-arm64-1 ] ||
         die "only on a virtual Mac with Apple silicon, which is thrown away"
     sudo -n true || die "this needs sudo without a password"
@@ -118,6 +124,15 @@ on_a_mac() { # <version> <sum>
     [ "$person" != root ] || die "nobody is signed in at the screen"
     number=$(id -u "$person")
     home=$(dscl . -read "/Users/$person" NFSHomeDirectory | sed 's/^[^ ]* //')
+
+    certificate=${CERTIFICATE:-certificate}
+    [ -s "$certificate/certificate.pem" ] && [ -s "$certificate/key.pem" ] ||
+        die "no certificate.pem and key.pem in $certificate: without a certificate of a public authority the signed program makes no line"
+    name=$(openssl x509 -noout -text -in "$certificate/certificate.pem" | sed -n 's/^ *DNS:\([^, ]*\).*/\1/p')
+    [ -n "$name" ] || die "certificate.pem has no name"
+    openssl x509 -noout -checkend 3600 -in "$certificate/certificate.pem" >/dev/null || die "certificate.pem is over"
+    service=https://$name:18080
+    echo "127.0.0.1 $name" | sudo tee -a /etc/hosts >/dev/null
 
     if [ -e Mac-signed.tar.gz ]; then
         cp Mac-signed.tar.gz "$work/"
@@ -151,7 +166,7 @@ on_a_mac() { # <version> <sum>
 
     # As the package does it (installer/macos/scripts/postinstall).
     quiet install sudo env SUDO_USER="$person" IOGRID_PROGRAM_FILE="$work/mac/iogridd" IOGRID_COORDINATOR_URL="$service" \
-        IOGRID_PROGRAMS=0 IOGRID_PAIR_CODE="$(pair_code)" sh installer/install.sh
+        IOGRID_PROGRAMS=0 IOGRID_PAIR_CODE="$(pair_code)" sh installer/install.sh </dev/null
     within 60 "'iogridd status' says that it runs and is connected" $program status
     sudo grep -qxF "coordinator_url = \"$service\"" $state/config.toml || die "it is connected with another server"
     # Only this version is asked, also when there is a newer one.
@@ -171,10 +186,23 @@ on_a_mac() { # <version> <sum>
     signed
 }
 
+own_certificate() {
+    local key=(-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes)
+    openssl req -x509 "${key[@]}" -days 2 -subj "/CN=only for this test" -keyout ca.key -out ca.pem &&
+        openssl req "${key[@]}" -subj /CN=localhost -keyout key.pem -out request &&
+        echo subjectAltName=DNS:localhost >names &&
+        openssl x509 -req -in request -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile names -out certificate.pem
+}
+
 made_up() {
     local mac=$work/mac
     [ "$(uname -s)" = Linux ] || die "only on Linux"
     export MADE_UP_MAC=$mac
+    # An authority of its own, which the program trusts because it is built for a test.
+    certificate=$work/certificate service=https://localhost:18080
+    mkdir "$certificate"
+    (cd "$certificate" && quiet certificate own_certificate)
+    export IOGRID_TEST_CA=$certificate/ca.pem CURL_CA_BUNDLE=$certificate/ca.pem
     (cd daemon && quiet client cargo build --locked -p iogrid-pass --example sign_in_help)
     (cd daemon && quiet stand-in cargo build --locked -p iogrid-core --features stand-in-mac --bin iogridd --example made_up_mac)
     servers

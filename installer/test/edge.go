@@ -4,7 +4,7 @@
 // infra/k8s/traefik/ingressroutes.yaml shares it out; here this does. It writes no request down: the path of a question
 // says which Mac helps.
 //
-//	edge <address to listen on> <providers-svc> <program-gateway>
+//	edge <address to listen on> <providers-svc> <program-gateway> <certificate> <its key>
 //
 // BREAK in its environment makes one thing wrong, which the kit has to find:
 //
@@ -93,6 +93,6 @@ func main() {
 
 	server := &http.Server{Addr: os.Args[1], Handler: all, ReadHeaderTimeout: 10 * time.Second, Protocols: new(http.Protocols)}
 	server.Protocols.SetHTTP1(true)
-	server.Protocols.SetUnencryptedHTTP2(true)
-	log.Fatal(server.ListenAndServe())
+	server.Protocols.SetHTTP2(true)
+	log.Fatal(server.ListenAndServeTLS(os.Args[4], os.Args[5]))
 }

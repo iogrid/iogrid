@@ -96,7 +96,12 @@ mod on_a_mac {
             println!("BAD  sign_in_help <control socket> <iogridd> <our service> <file of the agent> <logs> <wish>");
             return false;
         };
-        let http = reqwest::Client::builder().no_proxy();
+        let mut http = reqwest::Client::builder().no_proxy();
+        // As in the program: only a test on Linux has an authority of its own.
+        if let Some(file) = std::env::var_os("IOGRID_TEST_CA") {
+            let authority = std::fs::read(file).unwrap();
+            http = http.add_root_certificate(reqwest::Certificate::from_pem(&authority).unwrap());
+        }
         let kit = Kit {
             socket: socket.into(),
             program: program.into(),
