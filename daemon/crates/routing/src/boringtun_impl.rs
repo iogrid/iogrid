@@ -55,6 +55,7 @@ use tokio::net::UdpSocket;
 use crate::inner_sink::{
     InnerFamily, InnerPacket, InnerPacketSink, OutboundEncapsulator, OutboundError,
 };
+use crate::second_key::SecondKey;
 use crate::{Meter, PeerCount, RoutingError, Tunnel, WireGuardPeer};
 
 /// Max UDP datagram we'll accept from the WG socket. WG MTU is
@@ -95,6 +96,7 @@ struct PeerEntry {
     /// send the outbound WG datagram. None until the first packet
     /// arrives (caller may still pre-populate via WireGuardPeer.endpoint).
     endpoint: RwLock<Option<SocketAddr>>,
+    second_key: Option<SecondKey>,
 }
 
 /// Real WireGuard tunnel driver — boringtun behind the [`Tunnel`] trait.
@@ -376,8 +378,10 @@ impl Tunnel for BoringTun {
         // A genuine key ROTATION presents a *different* public key, which
         // is a different map entry — it lands as a fresh insert below and
         // the stale entry ages out — so skipping same-key upserts never
-        // blocks a real re-key. Validate the key shape regardless so a
-        // malformed key is still rejected.
+        // blocks a real re-key. A new SECOND key is a new connection of the
+        // same phone, which begins anew by itself: there the old `Tunn` goes.
+        // Validate the key shape regardless so a malformed key is still
+        // rejected.
         let public_key = decode_public_key(&peer.public_key)?;
         // Before the peer exists, so that its first packet finds it there.
         let address = peer
@@ -385,7 +389,8 @@ impl Tunnel for BoringTun {
             .iter()
             .find_map(|cidr| single_address(cidr));
         self.sink.customer_added(&peer.public_key, address);
-        if self.peers.read().contains_key(&peer.public_key) {
+        let there = self.peers.read().get(&peer.public_key).cloned();
+        if there.is_some_and(|there| there.second_key == peer.second_key) {
             tracing::debug!(
                 peer = %peer.public_key,
                 "WG peer already present; preserving live session (idempotent upsert, no re-key)"
@@ -395,7 +400,7 @@ impl Tunnel for BoringTun {
         let tunn = Tunn::new(
             self.config.static_private.clone(),
             public_key,
-            None,
+            peer.second_key.as_ref().map(|key| key.0),
             if peer.persistent_keepalive == 0 {
                 None
             } else {
@@ -410,6 +415,7 @@ impl Tunnel for BoringTun {
             tunn: Mutex::new(tunn),
             public_key_b64: peer.public_key.clone(),
             endpoint: RwLock::new(peer.endpoint),
+            second_key: peer.second_key,
         });
         // Re-check under the write lock to close the read→write TOCTOU: a
         // concurrent upsert of the same key may have inserted between our
@@ -418,6 +424,11 @@ impl Tunnel for BoringTun {
         use std::collections::hash_map::Entry as MapEntry;
         let mut peers = self.peers.write();
         match peers.entry(peer.public_key.clone()) {
+            MapEntry::Occupied(mut there) if there.get().second_key != entry.second_key => {
+                there.insert(entry);
+                drop(peers);
+                tracing::info!(peer = %peer.public_key, "WG peer begins anew, with another second key");
+            }
             MapEntry::Occupied(_) => {
                 drop(peers);
                 tracing::debug!(
@@ -976,6 +987,7 @@ pub(crate) mod device {
                 endpoint: None,
                 allowed_ips: allowed_ips.iter().map(|s| s.to_string()).collect(),
                 persistent_keepalive: 0,
+                second_key: None,
             };
             server.upsert_peer(peer).await.unwrap();
             let server_key = decode_public_key(server.static_public_b64()).unwrap();
@@ -1269,6 +1281,7 @@ mod tests {
             endpoint: Some("203.0.113.5:51820".parse().unwrap()),
             allowed_ips: vec!["10.0.0.2/32".into()],
             persistent_keepalive: 25,
+            second_key: None,
         };
         bt.upsert_peer(p.clone()).await.expect("upsert ok");
         assert_eq!(bt.peers.read().len(), 1, "one peer registered");
@@ -1295,6 +1308,7 @@ mod tests {
             endpoint: None,
             allowed_ips: vec!["10.0.0.3/32".into()],
             persistent_keepalive: 25,
+            second_key: None,
         })
         .await
         .expect("upsert new key ok");
@@ -1320,6 +1334,7 @@ mod tests {
                 endpoint: None,
                 allowed_ips: vec![],
                 persistent_keepalive: 25,
+                second_key: None,
             })
             .await
             .expect_err("malformed key must be rejected");
@@ -1364,6 +1379,7 @@ mod tests {
                 endpoint: None,
                 allowed_ips: vec!["10.0.0.2/32".into()],
                 persistent_keepalive: 0,
+                second_key: None,
             })
             .await
             .unwrap();
@@ -1511,6 +1527,7 @@ mod tests {
                 endpoint: None,
                 allowed_ips: vec!["10.0.0.2/32".into()],
                 persistent_keepalive: 0,
+                second_key: None,
             })
             .await
             .unwrap();
@@ -1793,6 +1810,7 @@ mod tests {
             &bound_url,
             &bt,
             &mut Default::default(),
+            &mut Default::default(),
         )
         .await
         .expect("first reconcile ok");
@@ -1812,6 +1830,7 @@ mod tests {
             &bound_url,
             &bt,
             &mut Default::default(),
+            &mut Default::default(),
         )
         .await
         .expect("second reconcile ok");
@@ -1828,5 +1847,76 @@ mod tests {
             "the periodic reconcile MUST preserve the live Tunn — re-keying it \
              every tick is the #795 regression that dropped the founder's transport"
         );
+    }
+
+    /// Whether a phone that begins with this second key gets through.
+    async fn gets_in(server: &BoringTun, phone: &StaticSecret, second: Option<[u8; 32]>) -> bool {
+        let server_key = decode_public_key(server.static_public_b64()).unwrap();
+        let mut tunn = Tunn::new(
+            phone.clone(),
+            server_key,
+            second,
+            None,
+            next_peer_index(),
+            None,
+        );
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        socket
+            .connect(super::device::address_of(server))
+            .await
+            .unwrap();
+        let (mut buf, mut heard) = ([0u8; RECV_BUF], [0u8; RECV_BUF]);
+        let TunnResult::WriteToNetwork(init) = tunn.format_handshake_initiation(&mut buf, false)
+        else {
+            panic!("no first word")
+        };
+        socket.send(init).await.unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(2), socket.recv(&mut heard)).await;
+        let n = answer.expect("an answer").unwrap();
+        let mut out = [0u8; RECV_BUF];
+        !matches!(
+            tunn.decapsulate(None, &heard[..n], &mut out),
+            TunnResult::Err(_)
+        )
+    }
+
+    /// ADR 0025: only a phone with the same second key gets in, a new one takes the place of the old one, and the same
+    /// one again leaves a connection as it is.
+    #[tokio::test]
+    async fn a_second_key_is_the_same_at_both_ends() {
+        let server = BoringTun::new(
+            BoringTunConfig {
+                static_private: rand_key(),
+                listen_addr: "127.0.0.1:0".parse().unwrap(),
+            },
+            Arc::new(Meter::default()),
+            Arc::new(RecordingSink::default()),
+        );
+        server.start().await.unwrap();
+        let phone = rand_key();
+        let let_in = async |second_key: Option<SecondKey>| {
+            let peer = WireGuardPeer {
+                public_key: public_b64(&phone),
+                endpoint: None,
+                allowed_ips: vec!["10.66.0.2/32".into()],
+                persistent_keepalive: 0,
+                second_key,
+            };
+            server.upsert_peer(peer).await.unwrap();
+            server.peers.read()[&public_b64(&phone)].clone()
+        };
+        let first = let_in(Some(SecondKey([1; 32]))).await;
+        assert!(gets_in(&server, &phone, Some([1; 32])).await);
+        assert!(!gets_in(&server, &phone, Some([2; 32])).await);
+        assert!(!gets_in(&server, &phone, None).await);
+        assert!(Arc::ptr_eq(&first, &let_in(Some(SecondKey([1; 32]))).await));
+
+        let_in(Some(SecondKey([2; 32]))).await;
+        assert!(gets_in(&server, &phone, Some([2; 32])).await);
+        assert!(!gets_in(&server, &phone, Some([1; 32])).await);
+        let_in(None).await;
+        assert!(gets_in(&server, &phone, None).await);
+        assert_eq!(server.peers.read().len(), 1);
+        server.stop().await.unwrap();
     }
 }

@@ -30,6 +30,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::second_key::{Answer, SecondKey, SecondKeys};
 use crate::traffic::{Ledger, Report};
 use crate::{Tunnel, WireGuardPeer};
 
@@ -129,6 +130,12 @@ pub struct AssignedSession {
     /// for the CLI, whose released versions all use the same one.
     #[serde(default)]
     pub customer_inner_cidr: String,
+    /// The question of the phone for a second key, base64, as long as it waits for the answer.
+    #[serde(default)]
+    pub mlkem768_key: String,
+    /// Both ends use a second key.
+    #[serde(default)]
+    pub mlkem768: bool,
 }
 
 /// Full body of `GET /v1/vpn/providers/{provider_id}/assigned-sessions`.
@@ -157,6 +164,9 @@ pub struct BindProviderRequest {
     pub provider_id: String,
     /// The customer key we registered as a peer.
     pub customer_wg_public_key: String,
+    /// The answer to the question for a second key, base64. vpn-svc refuses it when the phone has gone on without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mlkem768_answer: Option<String>,
 }
 
 /// Spawn the binder task. The task:
@@ -204,6 +214,7 @@ async fn run_binder_loop(
         config.provider_id
     );
     let mut ledger = Ledger::default();
+    let mut second_keys = SecondKeys::default();
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Reconcile ticker (#788). `interval` fires immediately on its first
@@ -232,7 +243,7 @@ async fn run_binder_loop(
                 // local state. Idempotent, so overlap with the bind poll is
                 // harmless.
                 let result =
-                    reconcile_bound_peers(&http, &bound_url, tunnel.as_ref(), &mut ledger).await;
+                    reconcile_bound_peers(&http, &bound_url, tunnel.as_ref(), &mut ledger, &mut second_keys).await;
                 reconcile_ticker.reset_after(next_reconcile_in(result.is_ok()));
                 match result {
                     Ok((n, report)) => {
@@ -266,12 +277,18 @@ async fn run_binder_loop(
                     // From here on the bytes of this key belong to this connection.
                     let counts = tunnel.counts();
                     ledger.begins(&key, &session_id, counts.iter().find(|c| c.public_key == key));
-                    if let Err(e) = bind_session(&config, &http, tunnel.as_ref(), session).await {
+                    let is_new = second_keys.of(&session).is_err();
+                    let answer = second_keys.answer(&session, &provider_public_key_for_bind(tunnel.as_ref()));
+                    if let Err(e) = bind_session(&config, &http, tunnel.as_ref(), &mut ledger, answer, session).await {
                         tracing::warn!(
                             session_id = %session_id,
                             error = %e,
                             "bind session failed; will retry next tick"
                         );
+                        if is_new && answer.is_some() {
+                            // The phone may have gone on without a second key, and waits for us to do the same.
+                            ticker.reset_immediately();
+                        }
                     }
                 }
             }
@@ -343,6 +360,7 @@ fn peer_key(session: &AssignedSession) -> &str {
 async fn upsert_customer_peer(
     tunnel: &dyn Tunnel,
     session: &AssignedSession,
+    second_key: Option<SecondKey>,
 ) -> Result<(), BinderError> {
     let peer = WireGuardPeer {
         public_key: peer_key(session).to_owned(),
@@ -352,6 +370,7 @@ async fn upsert_customer_peer(
             .into_iter()
             .collect(),
         persistent_keepalive: KEEPALIVE_SECS,
+        second_key,
     };
     tunnel
         .upsert_peer(peer)
@@ -387,6 +406,7 @@ pub async fn reconcile_bound_peers(
     bound_url: &str,
     tunnel: &dyn Tunnel,
     ledger: &mut Ledger,
+    second_keys: &mut SecondKeys,
 ) -> Result<(usize, Report), BinderError> {
     let get = http.get(bound_url).send();
     let resp = match tokio::time::timeout(TICK_TIMEOUT, get).await {
@@ -408,16 +428,28 @@ pub async fn reconcile_bound_peers(
 
     let counts = tunnel.counts();
     let mut reconciled = 0usize;
+    let there: HashSet<&str> = body
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    second_keys.retain(|session| there.contains(session));
     // Which connection each key belongs to: of several the newest, and that comes last.
-    let mut live = HashMap::new();
-    for session in body.sessions {
-        if peer_key(&session).is_empty() {
-            // /bound-sessions already filters empties server-side, but be
-            // defensive: nothing to upsert without a key.
-            continue;
+    let mut newest = HashMap::new();
+    for session in &body.sessions {
+        // /bound-sessions already filters empties server-side, but be
+        // defensive: nothing to upsert without a key.
+        if !peer_key(session).is_empty() {
+            newest.insert(peer_key(session).to_owned(), session);
         }
-        live.insert(peer_key(&session).to_owned(), session.session_id.clone());
-        match upsert_customer_peer(tunnel, &session).await {
+    }
+    for session in newest.values() {
+        let Ok(second_key) = second_keys.of(session) else {
+            // From before a start of this program, or not answered yet. The phone asks for a new connection by itself.
+            tracing::debug!(session_id = %session.session_id, "its second key is not known here");
+            continue;
+        };
+        match upsert_customer_peer(tunnel, session, second_key).await {
             Ok(()) => reconciled += 1,
             Err(e) => {
                 tracing::warn!(
@@ -429,12 +461,16 @@ pub async fn reconcile_bound_peers(
             }
         }
     }
-    for (key, session) in &live {
-        ledger.begins(key, session, counts.iter().find(|c| c.public_key == *key));
+    for (key, session) in &newest {
+        ledger.begins(
+            key,
+            &session.session_id,
+            counts.iter().find(|c| c.public_key == *key),
+        );
     }
     // Before the tunnel forgets those that have ended.
-    let report = ledger.report(&tunnel.counts(), |key| live.contains_key(key));
-    tunnel.retain_peers(&live.into_keys().collect());
+    let report = ledger.report(&tunnel.counts(), |key| newest.contains_key(key));
+    tunnel.retain_peers(&newest.into_keys().collect());
     Ok((reconciled, report))
 }
 
@@ -457,10 +493,15 @@ pub async fn bind_session(
     config: &PeerBinderConfig,
     http: &reqwest::Client,
     tunnel: &dyn Tunnel,
+    ledger: &mut Ledger,
+    answer: Option<&Answer>,
     session: AssignedSession,
 ) -> Result<(), BinderError> {
     // 1. Register the customer's WG public key as a peer on our tunnel.
-    upsert_customer_peer(tunnel, &session).await?;
+    upsert_customer_peer(tunnel, &session, answer.map(|a| a.key.clone())).await?;
+    if answer.is_some() {
+        ledger.began_anew(&tunnel.counts());
+    }
 
     // 2. POST our daemon's WG public key back to the Coordinator.
     let our_pubkey = provider_public_key_for_bind(tunnel);
@@ -473,6 +514,7 @@ pub async fn bind_session(
         provider_wg_public_key: our_pubkey,
         provider_id: config.provider_id.clone(),
         customer_wg_public_key: session.customer_wg_public_key.clone(),
+        mlkem768_answer: answer.map(|a| a.sealed.clone()),
     };
     let post = http.post(&url).json(&body).send();
     let resp = match tokio::time::timeout(TICK_TIMEOUT, post).await {
@@ -643,8 +685,12 @@ mod tests {
         upserts: Arc<Mutex<Vec<String>>>,
         /// The peers that are there now, each with its `allowed_ips`.
         peers: Mutex<BTreeMap<String, Vec<String>>>,
+        second_keys: Mutex<BTreeMap<String, Option<SecondKey>>>,
         looks: AtomicUsize,
     }
+
+    const OUR_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+    const THEIR_KEY: &str = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
 
     impl RecordingTunnel {
         fn keys(&self) -> Vec<String> {
@@ -662,6 +708,8 @@ mod tests {
         }
         async fn upsert_peer(&self, peer: WireGuardPeer) -> Result<(), crate::RoutingError> {
             self.upserts.lock().unwrap().push(peer.public_key.clone());
+            let mut second_keys = self.second_keys.lock().unwrap();
+            second_keys.insert(peer.public_key.clone(), peer.second_key);
             let mut peers = self.peers.lock().unwrap();
             peers.insert(peer.public_key, peer.allowed_ips);
             Ok(())
@@ -684,7 +732,7 @@ mod tests {
                 .retain(|key, _| keep.contains(key));
         }
         fn provider_public_key(&self) -> String {
-            "recording-tunnel-public-key".to_owned()
+            OUR_KEY.to_owned()
         }
     }
 
@@ -709,6 +757,8 @@ mod tests {
                     region: &s.region,
                     current_provider_id: &s.current_provider_id,
                     customer_wg_public_key: &s.customer_wg_public_key,
+                    mlkem768_key: &s.mlkem768_key,
+                    mlkem768: s.mlkem768,
                 })
                 .collect();
             st.serialize_field("sessions", &sessions)?;
@@ -724,6 +774,8 @@ mod tests {
         region: &'a str,
         current_provider_id: &'a str,
         customer_wg_public_key: &'a str,
+        mlkem768_key: &'a str,
+        mlkem768: bool,
     }
 
     fn test_config(base: String) -> PeerBinderConfig {
@@ -741,6 +793,8 @@ mod tests {
             current_provider_id: "11111111-2222-3333-4444-555555555555".into(),
             customer_wg_public_key: customer_key_b64.into(),
             customer_inner_cidr: String::new(),
+            mlkem768_key: String::new(),
+            mlkem768: false,
         }
     }
 
@@ -750,6 +804,7 @@ mod tests {
             provider_wg_public_key: "a=".into(),
             provider_id: "p".into(),
             customer_wg_public_key: "c=".into(),
+            mlkem768_answer: None,
         };
         let json = serde_json::to_string(&r).unwrap();
         assert_eq!(
@@ -796,7 +851,9 @@ mod tests {
         let http = reqwest::Client::new();
         let tunnel = NoopTunnel;
 
-        bind_session(&cfg, &http, &tunnel, session).await.unwrap();
+        bind_session(&cfg, &http, &tunnel, &mut Ledger::default(), None, session)
+            .await
+            .unwrap();
 
         assert_eq!(srv.bind_hits.load(AtomicOrdering::Relaxed), 1);
         let body = srv.last_bind_body.lock().unwrap().clone().unwrap();
@@ -920,9 +977,15 @@ mod tests {
             "http://{}/v1/vpn/providers/{}/bound-sessions",
             srv.addr, "11111111-2222-3333-4444-555555555555"
         );
-        let (n, _) = reconcile_bound_peers(&http, &bound_url, &tunnel, &mut Ledger::default())
-            .await
-            .expect("reconcile must succeed");
+        let (n, _) = reconcile_bound_peers(
+            &http,
+            &bound_url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .expect("reconcile must succeed");
 
         assert_eq!(n, 2, "both bound peers must be re-derived");
         let keys = upserts.lock().unwrap().clone();
@@ -954,9 +1017,15 @@ mod tests {
             "http://{}/v1/vpn/providers/{}/bound-sessions",
             srv.addr, "11111111-2222-3333-4444-555555555555"
         );
-        let (n, _) = reconcile_bound_peers(&http, &bound_url, &tunnel, &mut Ledger::default())
-            .await
-            .unwrap();
+        let (n, _) = reconcile_bound_peers(
+            &http,
+            &bound_url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(n, 1, "only the keyed row is upserted");
         let keys = upserts.lock().unwrap().clone();
@@ -975,7 +1044,14 @@ mod tests {
             .collect();
         let srv = FakeVpnSvc::spawn_with_bound(vec![], rows).await;
         let url = format!("http://{}/v1/vpn/providers/p/bound-sessions", srv.addr);
-        let pass = reconcile_bound_peers(&reqwest::Client::new(), &url, tunnel, ledger).await;
+        let pass = reconcile_bound_peers(
+            &reqwest::Client::new(),
+            &url,
+            tunnel,
+            ledger,
+            &mut SecondKeys::default(),
+        )
+        .await;
         let mut told: Vec<_> = (pass.unwrap().1.sessions.into_iter())
             .map(|t| (t.session_id, t.bytes_in))
             .collect();
@@ -1042,24 +1118,42 @@ mod tests {
         // address, and "c" two, one of them with another spelling.
         let rows = [("a", "10.66.42.3/32"), ("b", ""), ("c", ""), (" c", "")];
         let url = answering("200 OK", sessions(4, &rows)).await;
-        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
-            .await
-            .unwrap();
+        reconcile_bound_peers(
+            &http,
+            &url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(tunnel.keys(), ["a", "b", "c"]);
         assert_eq!(tunnel.peers.lock().unwrap()["a"], ["10.66.42.3/32"]);
         assert!(tunnel.peers.lock().unwrap()["b"].is_empty());
 
         // "a" has ended, "b" has a new key, "c" has one session left.
         let url = answering("200 OK", sessions(2, &[("b2", ""), ("c", "")])).await;
-        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
-            .await
-            .unwrap();
+        reconcile_bound_peers(
+            &http,
+            &url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(tunnel.keys(), ["b2", "c"]);
 
         let url = answering("200 OK", sessions(0, &[])).await;
-        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
-            .await
-            .unwrap();
+        reconcile_bound_peers(
+            &http,
+            &url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
         assert!(tunnel.keys().is_empty());
     }
 
@@ -1068,9 +1162,15 @@ mod tests {
         let http = reqwest::Client::new();
         let tunnel = RecordingTunnel::default();
         let url = answering("200 OK", sessions(2, &[("a", ""), ("b", "")])).await;
-        reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default())
-            .await
-            .unwrap();
+        reconcile_bound_peers(
+            &http,
+            &url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
         for (status, body) in [
             ("500 Internal Server Error", sessions(0, &[])),
             ("404 Not Found", String::new()),
@@ -1085,7 +1185,14 @@ mod tests {
             ("200 OK", sessions(0, &[("a", "")])),
         ] {
             let url = answering(status, body.clone()).await;
-            let result = reconcile_bound_peers(&http, &url, &tunnel, &mut Ledger::default()).await;
+            let result = reconcile_bound_peers(
+                &http,
+                &url,
+                &tunnel,
+                &mut Ledger::default(),
+                &mut SecondKeys::default(),
+            )
+            .await;
             assert!(result.is_err(), "{status} {body}");
             assert_eq!(tunnel.keys(), ["a", "b"], "{status} {body}");
         }
@@ -1098,9 +1205,15 @@ mod tests {
         let http = reqwest::Client::new();
         let tunnel = RecordingTunnel::default();
         let bound_url = "http://127.0.0.1:1/v1/vpn/providers/p/bound-sessions";
-        let err = reconcile_bound_peers(&http, bound_url, &tunnel, &mut Ledger::default())
-            .await
-            .expect_err("closed port must error");
+        let err = reconcile_bound_peers(
+            &http,
+            bound_url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .expect_err("closed port must error");
         // Any send-side error variant is acceptable; just assert it failed.
         let _ = err;
         assert!(tunnel.upserts.lock().unwrap().is_empty());
@@ -1147,5 +1260,132 @@ mod tests {
 
         tx.send(true).unwrap();
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
+    // ── The second key (ADR 0025) ───────────────────────────────────────
+
+    /// A vpn-svc that lists one new phone. When `refuses` is set the phone has gone on without a second key before the
+    /// answer came: it is refused, and the question is gone from the list. Sends each body of a bind.
+    async fn one_phone(
+        ask: String,
+        refuses: bool,
+    ) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (told, binds) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (mut ask, mut is_bound) = (ask, false);
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let (mut all, mut buf) = (String::new(), [0u8; 8192]);
+                loop {
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    all += &String::from_utf8_lossy(&buf[..n]);
+                    let is_whole =
+                        |(_, body): (&str, &str)| all.starts_with("GET") || body.ends_with('}');
+                    if n == 0 || all.split_once("\r\n\r\n").is_some_and(is_whole) {
+                        break;
+                    }
+                }
+                let mut status = "200 OK";
+                let mut row = serde_json::json!({"session_id": "s1", "customer_id": "c", "region": "r",
+                    "current_provider_id": "p", "customer_wg_public_key": THEIR_KEY, "mlkem768_key": ask});
+                if all.contains("/bind-provider") {
+                    let body = all.split_once("\r\n\r\n").unwrap().1.to_owned();
+                    is_bound = !(refuses && body.contains("mlkem768_answer"));
+                    if !is_bound {
+                        (status, ask) = ("404 Not Found", String::new());
+                    }
+                    let _ = told.send(body);
+                } else if is_bound || all.contains("/bound-sessions") {
+                    row = serde_json::Value::Null;
+                }
+                let rows: Vec<_> = [row].into_iter().filter(|r| !r.is_null()).collect();
+                let body =
+                    serde_json::json!({"provider_id": "p", "count": rows.len(), "sessions": rows})
+                        .to_string();
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all((head + &body).as_bytes()).await;
+            }
+        });
+        (base, binds)
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_asks_for_a_second_key_gets_one() {
+        let phone = crate::second_key::tests::Phone::new(3);
+        let (base, mut binds) = one_phone(phone.ask(), false).await;
+        let tunnel = Arc::new(RecordingTunnel::default());
+        let (tx, rx) = watch::channel(false);
+        let handle = spawn_binder(
+            test_config(base),
+            reqwest::Client::new(),
+            tunnel.clone(),
+            rx,
+        );
+        let body = tokio::time::timeout(Duration::from_secs(3), binds.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let key = phone.open(
+            body["mlkem768_answer"].as_str().unwrap(),
+            OUR_KEY,
+            THEIR_KEY,
+        );
+        assert_eq!(tunnel.second_keys.lock().unwrap()[THEIR_KEY], Some(key));
+        tx.send(true).unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_comes_too_late_gives_way_at_once() {
+        let phone = crate::second_key::tests::Phone::new(3);
+        let (base, mut binds) = one_phone(phone.ask(), true).await;
+        let tunnel = Arc::new(RecordingTunnel::default());
+        let (tx, rx) = watch::channel(false);
+        let handle = spawn_binder(
+            test_config(base),
+            reqwest::Client::new(),
+            tunnel.clone(),
+            rx,
+        );
+        let mut next = async || {
+            tokio::time::timeout(Duration::from_secs(3), binds.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        assert!(next().await.contains("mlkem768_answer"));
+        assert!(
+            !next().await.contains("mlkem768_answer"),
+            "long before the next poll"
+        );
+        assert_eq!(tunnel.second_keys.lock().unwrap()[THEIR_KEY], None);
+        tx.send(true).unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
+    #[tokio::test]
+    async fn after_a_start_nobody_is_let_in_without_the_second_key_of_before() {
+        let mut row = sample_session("s1", THEIR_KEY);
+        row.mlkem768 = true;
+        let srv =
+            FakeVpnSvc::spawn_with_bound(vec![], vec![row, sample_session("s2", OUR_KEY)]).await;
+        let url = format!("http://{}/v1/vpn/providers/p/bound-sessions", srv.addr);
+        let tunnel = RecordingTunnel::default();
+        let (n, _) = reconcile_bound_peers(
+            &reqwest::Client::new(),
+            &url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((n, tunnel.keys()), (1, vec![OUR_KEY.to_owned()]));
     }
 }
