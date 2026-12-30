@@ -232,14 +232,17 @@ jobs:
     name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
     needs: phone
     if: ${{ vars.MAC_FILES_FROM != 'iogrid' || !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    runs-on: macos-latest
+    # Each half on a Mac of its own kind, and when the run is started again on one of the other kind:
+    # GitHub drops a job that got no Mac within 15 minutes, and on 30 December a release stood for
+    # hours because all of its jobs waited in the same line. Either kind builds for both.
+    runs-on: ${{ contains(fromJSON('["2", "4", "6", "8", "10"]'), github.run_attempt) && matrix.other || matrix.mac }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: darwin, arch: arm64, target: aarch64-apple-darwin }
-          - { os: darwin, arch: amd64, target: x86_64-apple-darwin }
+          - { os: darwin, arch: arm64, target: aarch64-apple-darwin, mac: macos-latest, other: macos-15-intel }
+          - { os: darwin, arch: amd64, target: x86_64-apple-darwin, mac: macos-15-intel, other: macos-latest }
     env: *build-env
     defaults: *bash
     steps: *build
@@ -338,7 +341,8 @@ jobs:
   macos-package:
     name: .pkg
     needs: [version, build-mac]
-    runs-on: macos-latest
+    # As for build-mac.
+    runs-on: ${{ contains(fromJSON('["2", "4", "6", "8", "10"]'), github.run_attempt) && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 25
     env:
       VERSION: ${{ needs.version.outputs.version }}

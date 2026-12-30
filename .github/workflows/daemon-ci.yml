@@ -107,7 +107,7 @@ jobs:
             cross: false
             binary: iogridd
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             cross: false
             binary: iogridd
           - target: x86_64-pc-windows-msvc
