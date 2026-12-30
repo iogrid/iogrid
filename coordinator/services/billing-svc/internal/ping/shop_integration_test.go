@@ -360,17 +360,18 @@ func TestAMessageAloneIsNoCredit(t *testing.T) {
 			b := []byte(strings.Replace(string(body), `"quantity":1`, `"quantity":2`, 1))
 			return header, b
 		},
-		"an old message":     func() (http.Header, []byte) { return m.gateway.Sign(body, time.Now().Add(-6*time.Minute)), body },
-		"somebody else's":    func() (http.Header, []byte) { return pingtest.New().Sign(body, time.Now()), body },
-		"without signatures": func() (http.Header, []byte) { return http.Header{}, body },
+		"an old message":      func() (http.Header, []byte) { return m.gateway.Sign(body, time.Now().Add(-6*time.Minute)), body },
+		"somebody else's":     func() (http.Header, []byte) { return pingtest.New().Sign(body, time.Now()), body },
+		"somebody else's too": func() (http.Header, []byte) { return pingtest.New().Sign(body, time.Now()), body },
+		"without signatures":  func() (http.Header, []byte) { return http.Header{}, body },
 	} {
 		h, b := h()
 		if err := m.shop.Event(t.Context(), h, b); !errors.Is(err, ErrNotFromPing) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if len(m.gateway.Calls()) != calls {
-		t.Error("a message that is not from Ping made us call Ping")
+	if asked := m.gateway.Calls()[calls:]; len(asked) != 1 || asked[0] != "GET "+wire.EventKeys { // it could have a new key
+		t.Errorf("messages that are not from Ping made us call Ping: %q, want one question for its keys", asked)
 	}
 	m.credit(0)
 

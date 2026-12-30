@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +31,7 @@ type Shop struct {
 	ledger   *ledger.Ledger
 	log      *slog.Logger
 	now      func() time.Time
+	keys     keyring      // of Ping, that its messages are signed with
 	refused  atomic.Int64 // messages with a wrong signature since the last line in the log
 }
 
@@ -43,11 +43,70 @@ func (s *Shop) at(shop ledger.Shop) *client {
 	return &client{caller: s.caller, files: s.settings.filesOf(shop), shop: shop, simulated: s.settings.simulated}
 }
 
+// here is the shop that the settings name.
+func (s *Shop) here() ledger.Shop {
+	return ledger.Shop{Address: s.settings.address, Wallet: s.settings.wallet}
+}
+
+// shops returns all shops that we ever had, and the one that the settings name as soon as we
+// can ask it something.
+func (s *Shop) shops(ctx context.Context) ([]ledger.Shop, error) {
+	if s.askable() {
+		if _, err := s.ledger.ShopAt(ctx, s.settings.address, s.settings.wallet); err != nil {
+			return nil, err
+		}
+	}
+	shops, err := s.ledger.Shops(ctx)
+	if err == nil {
+		s.keys.know(shops, s.now())
+	}
+	return shops, err
+}
+
+// askable reports whether we can ask the shop that the settings name.
+func (s *Shop) askable() bool {
+	_, noKey := s.settings.filesOf(s.here()).key()
+	return len(s.settings.missing()) == 0 && noKey == nil
+}
+
+// works reports whether we can ask a shop, and check its messages in one of the two ways: with
+// a secret in our file, or with the keys that it has told us. Before its first answer nobody is
+// sent to pay there, unless we have the secret.
+func (s *Shop) works(shop ledger.Shop) bool {
+	f := s.settings.filesOf(shop)
+	if _, noKey := f.key(); noKey != nil {
+		return false
+	}
+	_, noSecret := f.secrets()
+	by := s.keys.of(shop)
+	return noSecret == nil || by != nil && by.held.Load() != nil
+}
+
+func (s *Shop) connected() bool { return len(s.settings.missing()) == 0 && s.works(s.here()) }
+
+// broken reports whether this installation is to sell and cannot: the settings name a shop,
+// and something else is missing or wrong.
+func (s *Shop) broken() bool { return s.settings.named() && !s.connected() }
+
+// faults names what somebody has to bring or to put right for the shop that the settings name.
+func (s *Shop) faults() []string {
+	return append(s.settings.missing(), s.settings.filesOf(s.here()).missing()...)
+}
+
+// missing names all that is not as it should be: also what only Ping can bring.
+func (s *Shop) missing() []string {
+	missing := s.faults()
+	if s.askable() && !s.connected() {
+		missing = append(missing, "the keys that Ping signs its messages with, which it has not told us yet")
+	}
+	return missing
+}
+
 // Offer reports whether a workspace can buy tokens here and now: every one can, unless its
 // account is frozen. If not, broken says that it could if the connection to Ping were
-// complete: the settings name a shop, and a file is missing or wrong.
+// complete: the settings name a shop, and something else is missing or wrong.
 func (s *Shop) Offer(ctx context.Context, workspace uuid.UUID) (sells, broken bool, err error) {
-	sells, broken = s.settings.connected(), s.settings.broken()
+	sells, broken = s.connected(), s.broken()
 	if !sells && !broken {
 		return false, false, nil
 	}
@@ -61,13 +120,13 @@ func (s *Shop) Test() bool { return s.settings.simulated }
 
 // Payable reports whether somebody may be sent to pay a top-up: we can hear and ask what
 // becomes of it.
-func (s *Shop) Payable(t ledger.TopUp) bool { return len(s.settings.filesOf(t.Shop).missing()) == 0 }
+func (s *Shop) Payable(t ledger.TopUp) bool { return s.works(t.Shop) }
 
 // Buy orders a top-up and returns it with the address where the buyer pays. The same id
 // again is the same top-up and the same payment, so a call that got no answer is repeated.
 func (s *Shop) Buy(ctx context.Context, id, workspace uuid.UUID, units int, who string) (ledger.TopUp, error) {
 	t := ledger.TopUp{ID: id, WorkspaceID: workspace, Units: units, UnitAmount: ledger.UnitAmount, Who: who}
-	if !s.settings.connected() {
+	if !s.connected() {
 		return t, notConnected
 	}
 	price, err := s.ledger.TokenPrice(ctx)
@@ -166,32 +225,20 @@ func (s *Shop) take(ctx context.Context, c *client, p ledger.Payment) (*ledger.T
 // something changed: what counts is the payment that we then read with our own key. An
 // error means that Ping has to send the message again.
 func (s *Shop) Event(ctx context.Context, header http.Header, body []byte) error {
-	// Whose secret it was says at which shop we ask. An older shop has a file of its own.
-	names, err := filepath.Glob(filepath.Join(s.settings.dir, "events-*"))
+	sets, err := s.settings.sets()
 	if err != nil {
 		return err
 	}
-	if s.settings.wallet != "" {
-		names = slices.Insert(names, 0, "events")
+	if len(sets) == 0 {
+		return notConnected
 	}
-	named := s.settings.address != "" && s.settings.wallet != ""
-	var good []string
-	err = notConnected
-	for _, name := range names {
-		name = filepath.Base(name)
-		switch wrong := (files{dir: s.settings.dir, events: name}).signed(header, body, s.now()); {
-		case wrong == nil:
-			good = append(good, name) // two shops may have one secret, when only the address has changed
-		case errors.Is(wrong, ErrNotFromPing):
-			if err == error(notConnected) {
-				err = wrong
-			}
-		case name != "events" || named: // it may be good, and we cannot tell
-			err = wrong
-		}
+	var from func(ledger.Shop) bool
+	m, err := opened(header, body, s.now())
+	if err == nil {
+		from, err = s.whose(ctx, m, sets)
 	}
-	if len(good) > 0 {
-		return s.heard(ctx, good, body)
+	if err == nil {
+		return s.heard(ctx, from, body)
 	}
 	if errors.Is(err, ErrNotFromPing) {
 		s.refused.Add(1)
@@ -199,24 +246,58 @@ func (s *Shop) Event(ctx context.Context, header http.Header, body []byte) error
 	return err
 }
 
+// whose finds the shops that a message can be from: those whose secret or whose key signed it.
+// Two shops may have the same ones, when only the address has changed. First it looks at what we
+// have, so that nobody is asked about a good message. The error is ErrNotFromPing when we can
+// tell that it is from none, and another one when we cannot.
+func (s *Shop) whose(ctx context.Context, m *message, sets []files) (from func(ledger.Shop) bool, err error) {
+	var good []files
+	said := map[files][]error{}
+	for _, f := range sets {
+		if err := f.signed(m); err != nil {
+			said[f] = append(said[f], err)
+		} else {
+			good = append(good, f)
+		}
+	}
+	numbers := s.fits(m, sets)
+	if len(good)+len(numbers) == 0 && len(m.v2a) > 0 {
+		for f, err := range s.askAll(ctx, sets) {
+			said[f] = append(said[f], err)
+		}
+		numbers = s.fits(m, sets)
+	}
+	if len(good)+len(numbers) > 0 {
+		return func(shop ledger.Shop) bool {
+			return slices.Contains(good, s.settings.filesOf(shop)) || slices.Contains(numbers, shop.Number)
+		}, nil
+	}
+	for _, f := range sets {
+		if slices.ContainsFunc(said[f], func(err error) bool { return errors.Is(err, ErrNotFromPing) }) {
+			continue // one of the two ways is sure
+		}
+		for _, err := range said[f] {
+			if !errors.Is(err, errNoWay) { // it may be good, and we cannot tell
+				return nil, err
+			}
+		}
+	}
+	return nil, ErrNotFromPing
+}
+
 // heard looks at the payment that a good message is about, at the shop that signed it. When
 // that can be more than one, it is the shop where the payment was opened.
-func (s *Shop) heard(ctx context.Context, events []string, body []byte) error {
+func (s *Shop) heard(ctx context.Context, from func(ledger.Shop) bool, body []byte) error {
 	id := about(body)
 	if id == "" { // a kind of message that is not there today
 		s.log.Info("a message of Ping is about no payment")
 		return nil
 	}
-	if s.settings.connected() {
-		if _, err := s.ledger.ShopAt(ctx, s.settings.address, s.settings.wallet); err != nil {
-			return err
-		}
-	}
-	shops, err := s.ledger.Shops(ctx)
+	shops, err := s.shops(ctx)
 	if err != nil {
 		return err
 	}
-	shops = slices.DeleteFunc(shops, func(shop ledger.Shop) bool { return !slices.Contains(events, s.settings.filesOf(shop).events) })
+	shops = slices.DeleteFunc(shops, func(shop ledger.Shop) bool { return !from(shop) })
 	if len(shops) == 0 {
 		return notConnected
 	}
@@ -240,7 +321,7 @@ func (s *Shop) heard(ctx context.Context, events []string, body []byte) error {
 func (s *Shop) look(ctx context.Context, c *client, payment string) (ledger.Payment, error) {
 	p, err := c.read(ctx, payment)
 	if no := (*refused)(nil); errors.As(err, &no) && no.unknown() {
-		p, err = s.missing(ctx, c, payment)
+		p, err = s.gone(ctx, c, payment)
 	}
 	return p, s.heardOf(ctx, c, p, err)
 }
@@ -255,9 +336,9 @@ func (s *Shop) heardOf(ctx context.Context, c *client, p ledger.Payment, err err
 	return err
 }
 
-// missing is about a payment that its shop does not know. When it is one of ours, the same
+// gone is about a payment that its shop does not know. When it is one of ours, the same
 // order may bring it back. We try that once.
-func (s *Shop) missing(ctx context.Context, c *client, payment string) (ledger.Payment, error) {
+func (s *Shop) gone(ctx context.Context, c *client, payment string) (ledger.Payment, error) {
 	lost := ledger.Payment{Shop: c.shop.Number, ID: payment, Absent: true}
 	t, err := s.ledger.TopUpOf(ctx, payment, c.shop.Number)
 	if err != nil || t == nil {
@@ -298,10 +379,13 @@ func (s *Shop) report(ctx context.Context, err error) bool {
 	var what string
 	text := "Something is wrong between us and Ping, and credit may be missing until it is right: "
 	var odd *unreadable
+	var bad *badKeys
 	var no *refused
 	switch {
 	case errors.As(err, &odd):
 		what = cmp.Or(odd.payment, "a list")
+	case errors.As(err, &bad):
+		what = "the keys of its messages"
 	case errors.Is(err, errTooLong):
 		what = "too long"
 	case errors.As(err, &no) && no.final():
@@ -330,12 +414,13 @@ func (s *Shop) raise(ctx context.Context, kind, what, text string) {
 func (s *Shop) Run(ctx context.Context) {
 	said := "nothing"
 	for tick := time.NewTicker(time.Minute); ; {
+		s.hear(ctx)
 		said = s.say(ctx, said)
 		if err := s.round(ctx); err != nil && ctx.Err() == nil {
 			s.log.Error("not everything could be compared with Ping", slog.String("error", err.Error()))
 		}
 		if n := s.refused.Swap(0); n > 0 {
-			s.log.Warn("messages to the address of Ping's messages were refused, for their signature or their time was wrong. When they are Ping's, our file with its secret is wrong",
+			s.log.Warn("messages to the address of Ping's messages were refused, for their signature or their time was wrong. When they are Ping's, our clock is wrong, or Ping signs with a key that it does not tell us",
 				slog.Int64("messages", n))
 		}
 		select {
@@ -351,11 +436,11 @@ func (s *Shop) Run(ctx context.Context) {
 // and returns it. Where nothing is missing, Ping is asked for what changed within a minute, once
 // a minute until it answers: so a wrong key shows now and not with the first buyer.
 func (s *Shop) say(ctx context.Context, said string) string {
-	now := strings.Join(s.settings.Missing(), ", ")
+	now := strings.Join(s.missing(), ", ")
 	if now == said {
 		return now
 	}
-	if now != "" {
+	if !s.connected() {
 		s.log.Info("not connected to Ping: no tokens can be bought, everything else goes on", slog.String("missing", now))
 		return now
 	}
@@ -364,30 +449,34 @@ func (s *Shop) say(ctx context.Context, said string) string {
 		until := s.now().Add(-2 * time.Minute)
 		_, _, err = s.at(shop).changed(ctx, until.Add(-time.Minute), until, "")
 	}
-	if err == nil {
+	switch {
+	case err == nil && now == "":
 		s.log.Info("connected to Ping: tokens can be bought")
-		return ""
+		return now
+	case err == nil: // the keys of Ping do without the file that is wrong
+		s.log.Warn("connected to Ping: tokens can be bought, but something of it is wrong", slog.String("missing", now))
+		return now
 	}
-	if now = err.Error(); now != said && ctx.Err() == nil {
+	if now = kindOf(err); now != said && ctx.Err() == nil {
 		s.report(ctx, err)
-		s.log.Warn("connected to Ping, and it does not answer as it should: tokens cannot be bought until it does", slog.String("error", now))
+		s.log.Warn("connected to Ping, and it does not answer as it should: tokens cannot be bought until it does", slog.String("error", err.Error()))
 	}
 	return now
 }
 
 // round looks after every shop that we ever had, each by itself: one that is away holds up no other.
 func (s *Shop) round(ctx context.Context) error {
-	if s.settings.broken() { // the page of the customers says that we know about it
-		s.raise(ctx, "ping_broken", "", "Nobody can buy tokens, for the connection to Ping lacks: "+strings.Join(s.settings.Missing(), ", ")+".")
+	// What a person can bring is an alarm at once. That Ping is away is one when it lasts, and what
+	// else is wrong with its answer about its keys, report has said.
+	lacks := s.faults()
+	if by := s.keys.of(s.here()); by != nil && s.now().Sub(by.since) >= keysMissed {
+		lacks = s.missing()
 	}
-	here := ledger.Shop{Address: s.settings.address, Wallet: s.settings.wallet}
-	if s.settings.connected() {
-		var err error
-		if here, err = s.ledger.ShopAt(ctx, here.Address, here.Wallet); err != nil {
-			return err
-		}
+	if s.broken() && len(lacks) > 0 { // the page of the customers says that we know about it
+		s.raise(ctx, "ping_broken", "", "Nobody can buy tokens, for the connection to Ping lacks: "+strings.Join(lacks, ", ")+".")
 	}
-	shops, err := s.ledger.Shops(ctx)
+	here := s.here()
+	shops, err := s.shops(ctx)
 	if err != nil {
 		return err
 	}
@@ -405,16 +494,25 @@ func (s *Shop) lookAfter(ctx context.Context, shop, here ledger.Shop) error {
 	current := shop.Address == here.Address && shop.Wallet == here.Wallet
 	_, noKey := c.key()
 	var bad []error
-	if noKey == nil { // also when the secret of the messages is missing: we can ask
+	if noKey == nil { // also when nothing can check the messages: we can ask
+		if by := s.keys.of(shop); by != nil {
+			s.keep(ctx, by)
+		}
 		bad = append(bad, s.finish(ctx, c), s.compare(ctx, c))
 	}
 	if noKey == nil || current {
 		bad = append(bad, s.ledger.ListIsLate(ctx, shop.Number))
 	}
-	bad = append(bad, s.ledger.Unread(ctx, shop.Number, strings.Join(c.missing(), ", ")))
+	lacks := strings.Join(c.missing(), ", ")
+	if lacks != "" && s.works(shop) { // only the secret is wrong, and the keys do without it
+		s.raise(ctx, "ping_broken", fmt.Sprintf("secret %d", shop.Number), "Something is wrong, and nobody waits for it: the connection to the shop at "+shop.Address+" with the wallet "+shop.Wallet+
+			" lacks: "+lacks+". Its messages are checked with Ping's public keys instead. Put the right secret into the file, or take the file away.")
+		lacks = ""
+	}
+	bad = append(bad, s.ledger.Unread(ctx, shop.Number, lacks))
 	if !current && here.Address != "" && here.Wallet != "" {
 		bad = append(bad, s.ledger.ShopChanged(ctx, shop, here, fmt.Sprintf(
-			"That needs the files of the old shop, under the names %s and %s in IOGRID_PING_DIR. Leave them there for a month: money can still arrive late.", c.token, c.events)))
+			"That needs the key of the old shop in IOGRID_PING_DIR, under the name %s, and its secret under the name %s if it has one. Leave them there for a month: money can still arrive late.", c.token, c.events)))
 	}
 	return errors.Join(bad...)
 }
@@ -466,7 +564,7 @@ func (s *Shop) unheard(ctx context.Context, before ledger.TopUp, p ledger.Paymen
 		return
 	}
 	s.raise(ctx, "ping_no_message", "", "Payment "+p.ID+" was paid, and no message of Ping told us in time: we found it by asking. "+
-		"Either Ping's messages do not reach us or our file with their secret is wrong. Credit comes late until that is right.")
+		"Either Ping's messages do not reach us, or we refuse them: the log of billing-svc counts those. Credit comes late until that is right.")
 }
 
 // compare reads Ping's list of the payments that changed since the last time, once a day.
