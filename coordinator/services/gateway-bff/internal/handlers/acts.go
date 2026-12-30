@@ -63,7 +63,7 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 			}
 			route, act, err := actOf(r)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+				writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 				return
 			}
 			if route == "" { // there is no such call, so nothing happens
