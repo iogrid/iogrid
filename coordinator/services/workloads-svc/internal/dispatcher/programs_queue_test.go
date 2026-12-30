@@ -1127,3 +1127,32 @@ func TestPrograms_AModelOfOursComesBackAfterABuild(t *testing.T) {
 		e.elapsed += modelRest + time.Second
 	}
 }
+
+// A build pushes a model out of a Mac that has not room for both. So it goes to a Mac that serves nothing, also when
+// the one with the model asks first, and also when the other one is busy: the build waits there, the voice goes on.
+func TestPrograms_ABuildLeavesAServingMacAlone(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	d.BuildsPerMac = 1
+	model := func(w *store.Workload) { w.Program.Image, w.Program.Processor = store.OwnAI+"zonos3-mini", "arm64" }
+	speaker := e.computer("speaker", "owner a")
+	speaker.Program = store.Offer{Processor: "arm64", AI: []string{"zonos3-mini"}}
+	voice := e.hands(d, speaker, e.run(d, "speaks", 1, 1, model))
+	e.stage(d, voice, store.StageReady)
+
+	serving, other := e.mac16("speaker", 12<<10), e.mac16("other", 12<<10)
+	serving.Platforms, other.Platforms = []string{store.PlatformIOS}, []string{store.PlatformIOS}
+	e.gets(d, other)
+	first, second := e.submit(d), e.submit(d)
+	e.gets(d, serving)
+	got := e.gets(d, other, first)
+	e.report(d, got[0], store.StatusRunning)
+	other.MemoryMiB -= first.BuildMemoryMiB()
+	other.Runs = []string{got[0].ID}
+	e.gets(d, serving)
+	e.gets(d, other)
+
+	// Without the other one there is nobody else for it.
+	e.elapsed += connectedFor + time.Second
+	e.gets(d, serving, second)
+}
