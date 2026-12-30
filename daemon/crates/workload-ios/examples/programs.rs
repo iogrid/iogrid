@@ -233,6 +233,13 @@ print("still here")
             .unwrap_or_default()
     }
 
+    /// Keeps every registry out of this home. The owner's yes to the use of his line is not needed for an image.
+    fn home() -> EgressGuard {
+        let home = EgressGuard::new("https://api.iogrid.org", None);
+        home.share(true);
+        home
+    }
+
     /// The place on this Mac, as iogridd makes it.
     struct Here {
         place: Mac,
@@ -256,16 +263,12 @@ print("still here")
                 &runner,
                 Box::new(move || Ok(disk.clone())),
             ));
-            let guard = Arc::new(EgressGuard::new("https://api.iogrid.org", None));
-            let mut known = guard.known();
-            let keeps = Arc::clone(&guard);
-            tokio::spawn(async move { keeps.keep_current().await });
-            let known = timeout(Duration::from_secs(60), known.wait_for(Option::is_some));
-            if !matches!(known.await, Ok(Ok(_))) {
+            let home = home();
+            if !home.refresh().await {
                 return Err("this Mac does not learn the address that it has outside".into());
             }
             let images = Programs::images_in(&state);
-            let place = Mac::new(machines.clone(), images, guard)?;
+            let place = Mac::new(machines.clone(), images, Arc::new(home))?;
             Ok(Self {
                 place,
                 machines,
@@ -1010,13 +1013,9 @@ while True: time.sleep(1)";
     /// A customer names a registry and this Mac goes there, but never into its own home. The address that this home
     /// has outside is not printed.
     async fn no_way_home(here: &Here, port: u16, came: &AtomicU32) {
-        let guard = EgressGuard::new("https://api.iogrid.org", None);
-        let mut known = guard.known();
-        let outside = tokio::select! {
-            own = known.wait_for(Option::is_some) => own.ok().and_then(|a| *a).map(|a| a.to_string()),
-            () = guard.keep_current() => None,
-            () = sleep(Duration::from_secs(60)) => None,
-        };
+        let guard = self::home();
+        guard.refresh().await;
+        let outside = guard.known().borrow().map(|a| a.to_string());
         holds(
             7,
             "its address outside is known",
@@ -1159,6 +1158,7 @@ while True: time.sleep(1)";
             let until = Instant::now() + Duration::from_secs(10);
             while matches!(softnet.try_wait(), Ok(None)) {
                 if Instant::now() > until {
+                    let _ = softnet.kill();
                     return Err(format!("Softnet does not end, and it said {answers:?}"));
                 }
                 std::thread::sleep(Duration::from_millis(50));

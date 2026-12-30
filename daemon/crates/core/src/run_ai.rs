@@ -72,8 +72,6 @@ pub(crate) struct Machines {
     pub runner: Option<Arc<iogrid_workload_ios::Runner>>,
     /// Why there is no runner. While root gets the tools for one, this says so.
     pub why_none: Arc<Mutex<String>>,
-    /// An image never comes from the owner's home network.
-    pub home: Arc<iogrid_routing::EgressGuard>,
     /// What every machine starts from.
     pub disk: crate::program_machine::Disk,
 }
@@ -97,9 +95,19 @@ impl Machines {
         let disk = self.disk.clone();
         let machines = Arc::new(Programs::beside(runner, Box::new(move || disk.path())));
         let images = Programs::images_in(&config.state_dir);
-        let place = iogrid_workload_program::mac::Mac::new(machines, images, self.home.clone())?;
+        let home = Arc::new(for_images(config));
+        let place = iogrid_workload_program::mac::Mac::new(machines, images, home)?;
         Ok(Arc::new(place))
     }
+}
+
+/// Keeps every registry out of this home. As on Linux it is a guard of its own, for what is fetched for a customer
+/// needs no yes to the use of the line: that is about their traffic.
+fn for_images(config: &crate::DaemonConfig) -> iogrid_routing::EgressGuard {
+    let by_hand = config.vpn.public_ip.trim().parse().ok();
+    let home = iogrid_routing::EgressGuard::new(&config.coordinator_url, by_hand);
+    home.share(true);
+    home
 }
 
 /// So the line about them begins.
@@ -895,11 +903,11 @@ mod tests {
         }
         let config = config(true, true);
         assert!(format!("{:?}", config.ios_settings()).contains("programs: true"));
-        let home = Arc::new(iogrid_routing::EgressGuard::new("https://iogrid.org", None));
+        // An image comes also where the owner does not share his connection.
+        assert!(!config.share_connection && *for_images(&config).shared().borrow());
         let machines = |runner| Machines {
             runner,
             why_none: Arc::new(Mutex::new("the tools come".into())),
-            home: home.clone(),
             disk: Default::default(),
         };
         let none = machines(None);

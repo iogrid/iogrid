@@ -194,7 +194,7 @@ Behind it, one after the other: gVisor on Linux, with a card if there is one; WS
 7. No registry leads to this computer, to its home network, to the address that the home has outside, or into a VPN of its owner.
 8. A fault of ours in the work for one program ends that program's work and no other program.
 
-`daemon/crates/workload-program/tests/real-linux.sh` tries 1 to 5 on a fresh Linux computer, with one command.
+`daemon/crates/workload-program/tests/real-linux.sh` tries 1 to 5 on a fresh Linux computer, with one command, and `real-mac.sh` beside it 1 to 7 on a Mac.
 
 ## 9. Who writes what
 

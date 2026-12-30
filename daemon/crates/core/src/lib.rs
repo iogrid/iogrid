@@ -1088,7 +1088,6 @@ impl Supervisor {
                     let machines = run_ai::Machines {
                         runner: runner.clone(),
                         why_none: self.no_machines.clone(),
-                        home: guard.clone(),
                         disk: Default::default(),
                     };
                     others_run_here = machines.are_here(&self.config);
