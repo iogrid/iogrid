@@ -297,7 +297,7 @@ func testSameComputer(t *testing.T, s Store) {
 
 		mark = hardware(uuid.NewString())
 		first = trusted(t, "studio", mark)
-		second = setUp(t, first.OwnerUserID, "studio", mark)
+		setUp(t, first.OwnerUserID, "studio", mark)
 		must(t, s.DeactivateProvider(ctx, first.ID, "abuse"))
 		good(t, first.ID, nil, never)
 

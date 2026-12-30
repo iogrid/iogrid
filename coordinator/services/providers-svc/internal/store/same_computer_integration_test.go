@@ -99,7 +99,7 @@ func TestSameComputer_OldProgramAtTheSameMoment(t *testing.T) {
 				}
 			})
 			wg.Go(func() {
-				if _, err := a.s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "yes", time.Time{}); err != nil {
+				if _, err := a.s.SetBuildTrust(ctx, first.ID, true, uuid.NewString(), "yes", time.Time{}); err != nil && !errors.Is(err, ErrLookAgain) {
 					a.Error(err)
 				}
 			})
@@ -114,7 +114,7 @@ func TestSameComputer_OldProgramAtTheSameMoment(t *testing.T) {
 					continue
 				}
 				withKey++
-				if p.Capabilities.IOSBuildEnabled || p.Trusted() && !bytes.Equal(p.BuildTrust.Key, key) || (p.ID == first.ID) != (len(rows) == 1) {
+				if p.Capabilities.IOSBuildEnabled || p.Trusted() || (p.ID == first.ID) != (len(rows) == 1) {
 					a.Fatalf("a yes of the program from before, or a lost entry: %+v", rows)
 				}
 			}
