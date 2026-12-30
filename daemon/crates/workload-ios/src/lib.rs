@@ -50,6 +50,7 @@ mod measured;
 mod native;
 mod place;
 mod platform;
+mod program;
 mod scripts;
 mod statement;
 mod tart;
@@ -83,6 +84,8 @@ use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
+#[cfg(unix)]
+pub use program::Programs;
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
@@ -524,6 +527,13 @@ impl Settings {
         (for_vms / self.vms()).max(FEWEST_CPUS)
     }
 
+    /// The most that the machine of a program gets: exactly what was ordered, so that two of this Mac's stay
+    /// free whatever comes beside it.
+    fn cpus_of_a_program(&self) -> u32 {
+        let for_vms = self.host.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
+        u32::try_from(for_vms / self.vms()).unwrap_or(u32::MAX)
+    }
+
     /// For an owner who wants two builds at a time on a Mac that does not carry any two.
     fn fewer_than_wanted(&self) -> Option<&'static str> {
         if self.vms() < self.max_builds {
@@ -614,7 +624,10 @@ pub struct Runner {
     max_builds: usize,
     /// See [`Settings::memory`]. 0 without VMs: nothing says what such a build needs.
     memory: u64,
-    /// What is in it: builds and phones, or ioGrid's own AI programs.
+    /// See [`Settings::cpus_of_a_program`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    cpus_of_a_program: u32,
+    /// What is in it: builds, phones and customers' programs, or ioGrid's own AI programs.
     room: Arc<Room>,
     /// Why this Mac runs Android phones and nothing else, if that is so.
     only_phones: Option<String>,
@@ -700,6 +713,7 @@ impl Runner {
             kind,
             max_builds,
             memory,
+            cpus_of_a_program: settings.cpus_of_a_program(),
             room: Arc::new(Room::new(max_builds, memory)),
             only_phones: small.then(|| settings.host.only_phones()),
             limits: settings.limits,

@@ -25,6 +25,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 bytes = { workspace = true }
+async-trait = { workspace = true }
+# The machines of customers' programs are ours, what happens in them is not.
+iogrid-workload-program = { workspace = true }
 # The signed statement about what a build has returned.
 base64 = "0.22"
 chrono = { workspace = true }

@@ -9,11 +9,11 @@
 //! All of this needs root, so it lives in a service of its own (`iogridd place-host`, [`crate::socket`]) and
 //! not in the program that talks with the internet.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -21,7 +21,6 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use iogrid_routing::EgressGuard;
 use parking_lot::Mutex;
 use serde_json::json;
@@ -33,6 +32,7 @@ use tokio::time::Instant;
 use crate::fetch::coming::Coming;
 use crate::fetch::here;
 use crate::fetch::registry::{self, file_of, Broken, Internet, Registry};
+use crate::limits::*;
 use crate::order::{Offer, Order, Processor, RunId};
 use crate::place::{Exit, Log, Place, Stream, Trouble};
 
@@ -46,26 +46,12 @@ use command::{ask, command, feed, must};
 use group::Group;
 pub use group::{make_room, own_group};
 
-/// All space for programs on this computer: images, and what programs write.
-const SPACE_MIB: u32 = 60 * 1024;
-/// The least memory that a program is taken for.
-const LEAST_MEMORY_MIB: u32 = 512;
-/// The part of a log that is kept.
-const LOG_KEPT: usize = 1 << 20;
 /// When somebody else fills the disk during a fetch, the size of the image is looked at again after so much more.
 const LOOK_AGAIN_MIB: u32 = 1024;
 /// For everything that takes a moment.
 const SOON: Duration = Duration::from_secs(60);
-/// To fetch and to unpack an image. A computer on a slow line gives up after that.
-const FETCH: Duration = Duration::from_secs(3 * 3600);
-/// Until an image is late of which nothing has come ([`coming`]).
-const PATIENCE: Duration = Duration::from_secs(5 * 60);
 /// So often parts of an image may vanish that were there when the others were fetched.
 const VANISHED: u32 = 5;
-/// Until a run has begun or has failed to.
-const BEGIN: Duration = Duration::from_secs(120);
-/// To open a way to a port.
-const CONNECT: Duration = Duration::from_secs(10);
 /// How long images of runs may be mounted. Never the reason for an end.
 const LEASE: &str = "87600h";
 const NAMESPACE: &str = "iogrid";
@@ -131,8 +117,8 @@ impl Settings {
             dev: "/dev".into(),
             proc: "/proc".into(),
             sys: "/sys".into(),
-            to_begin_mib: 25 * 1024,
-            keep_free_mib: 10 * 1024,
+            to_begin_mib: TO_BEGIN_MIB,
+            keep_free_mib: KEEP_FREE_MIB,
             patience: PATIENCE,
             files: files_of,
             cpus: || std::thread::available_parallelism().map_or(1, usize::from),
@@ -220,59 +206,6 @@ struct Began {
     stop_signal: String,
 }
 
-/// The end of what a program has written.
-#[derive(Default)]
-struct Tail {
-    bytes: VecDeque<u8>,
-    /// So much it was in all.
-    all: u64,
-}
-
-impl Tail {
-    fn add(&mut self, part: &[u8]) {
-        self.all += part.len() as u64;
-        self.bytes.extend(part);
-        let much = self.bytes.len().saturating_sub(LOG_KEPT);
-        self.bytes.drain(..much);
-    }
-
-    fn from(&self, from: u64) -> Log {
-        let first = self.all - self.bytes.len() as u64;
-        let skip = usize::try_from(from.saturating_sub(first)).unwrap_or(usize::MAX);
-        let bytes: Vec<u8> = self.bytes.iter().skip(skip).copied().collect();
-        Log {
-            bytes: Bytes::from(bytes),
-            next: self.all,
-        }
-    }
-}
-
-/// What a program may write: as much as its image, and 2 GB.
-fn writes_mib(order: &Order) -> u32 {
-    order.image_mib.saturating_add(2048)
-}
-
-/// The packed image, the image, and what the program writes (docs/contracts/programs-v1.md, section 3).
-fn needs_mib(order: &Order) -> u32 {
-    order.image_mib.saturating_mul(3).saturating_add(2048)
-}
-
-fn gave_way() -> Trouble {
-    here("its image comes slower than over an ordinary line, and another program needs the place")
-}
-
-/// For an offer: what is promised twice is none.
-fn some(left: i64) -> u32 {
-    u32::try_from(left.max(0)).unwrap_or(u32::MAX)
-}
-
-/// The space on the disk of this folder that nobody uses, in MiB.
-fn free_mib(folder: &Path) -> io::Result<u32> {
-    let disk = rustix::fs::statvfs(folder)?;
-    let bytes = disk.f_bavail.saturating_mul(disk.f_frsize);
-    Ok(u32::try_from(bytes >> 20).unwrap_or(u32::MAX))
-}
-
 fn files_of(folder: &Path) -> io::Result<(u64, u64)> {
     let disk = rustix::fs::statvfs(folder)?;
     Ok((disk.f_favail, disk.f_files))
@@ -317,11 +250,6 @@ fn in_images_mib(disk: &Path) -> u32 {
         .flatten()
         .filter(|p| p.file_name().to_str().is_some_and(of_a_plugin))
         .fold(0u32, |all, p| all.saturating_add(size_mib(&p.path())))
-}
-
-/// A folder that only root reads.
-fn folder(at: &Path) -> io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(at)
 }
 
 fn write_new(at: &Path, text: &str, mode: u32) -> io::Result<()> {
@@ -1081,13 +1009,6 @@ impl Gvisor {
 fn cards_of(runs: &[Arc<Run>]) -> HashSet<String> {
     let cards = runs.iter().filter_map(|r| r.card.as_ref());
     cards.map(|c| c.uuid.clone()).collect()
-}
-
-fn too_large(order: &Order) -> Trouble {
-    let need = needs_mib(order);
-    Trouble::Image(format!(
-        "unpacked it needs more than {need} MB, which is the most for an image of its size"
-    ))
 }
 
 /// Whether another computer could not unpack it either. Its bytes are the right ones, so that is only what is

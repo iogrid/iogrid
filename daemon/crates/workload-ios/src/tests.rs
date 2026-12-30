@@ -29,6 +29,7 @@ use super::make::{NoXcode, Xcode, RECIPE};
 use super::*;
 
 mod android;
+mod program;
 
 const NAME: &str = "ghcr.io/example/macos-tahoe-xcode";
 const IMAGE: &str = "ghcr.io/example/macos-tahoe-xcode@sha256:5";

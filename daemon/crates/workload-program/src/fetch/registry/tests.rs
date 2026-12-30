@@ -206,10 +206,15 @@ pub(crate) struct Image {
 impl Image {
     /// `more` stands in the entry of the layer.
     pub(crate) fn new(more: serde_json::Value) -> Self {
+        let layer = (0..300_001u32).flat_map(u32::to_le_bytes).collect();
+        Self::of(json!({"Cmd": ["/serve"], "Env": ["LANG=C"]}), layer, more)
+    }
+
+    /// One whose program is this, with this layer twice.
+    pub(crate) fn of(program: serde_json::Value, layer: Vec<u8>, more: serde_json::Value) -> Self {
         let own = Processor::of_this_computer().unwrap().word();
-        let config = json!({"architecture": own, "config": {"Cmd": ["/serve"], "Env": ["LANG=C"]}});
+        let config = json!({"architecture": own, "config": program});
         let config = config.to_string().into_bytes();
-        let layer: Vec<u8> = (0..300_001u32).flat_map(u32::to_le_bytes).collect();
         let mut entry = json!({"digest": digest_of(&layer), "size": layer.len(),
             "mediaType": "application/vnd.oci.image.layer.v1.tar"});
         for (name, value) in more.as_object().unwrap() {
@@ -387,7 +392,7 @@ async fn an_archive_is_written_while_it_comes() {
         .map(|l| l["digest"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(look.layers, layers);
-    assert!(look.layers.len() > look.parts.len() && look.config().is_ok());
+    assert!(look.layers.len() > look.parts.len() && look.text().is_ok());
     let (mut archive, came) = (Vec::new(), AtomicUsize::new(0));
     let fetched = look.fetch(&mut registry, &mut archive, |n| {
         came.fetch_add(n, Relaxed);

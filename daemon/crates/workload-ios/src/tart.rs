@@ -22,7 +22,7 @@ use crate::Settings;
 /// A macOS guest does not start with fewer.
 pub(crate) const FEWEST_CPUS: usize = 4;
 pub(crate) const CLONE_LIMIT: Duration = Duration::from_secs(600);
-const COMMAND_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const COMMAND_LIMIT: Duration = Duration::from_secs(60);
 const EXEC_LIMIT: Duration = Duration::from_secs(20);
 /// Seconds a VM gets to shut down before Tart kills it.
 pub(crate) const STOP_GRACE: &str = "5";
@@ -125,7 +125,7 @@ pub(crate) struct Offer {
 }
 
 /// Why this Mac can build nothing now.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotReady {
     /// It is getting ready by itself: an image is on its way.
     Preparing(String),
@@ -274,7 +274,7 @@ impl Tart {
     }
 
     /// Can a VM be started on this Mac, whatever is in it?
-    async fn can_start(&self) -> Result<(), NotReady> {
+    pub(crate) async fn can_start(&self) -> Result<(), NotReady> {
         let tools = &self.images.tools;
         mac::protection(tools)?;
         mac::versions(tools).await?;
@@ -643,7 +643,7 @@ impl Images {
     }
 
     /// Why a VM has ended that nobody has stopped. Something is always said.
-    async fn why_it_ended(&self, name: &str, run: &mut Running) -> String {
+    pub(crate) async fn why_it_ended(&self, name: &str, run: &mut Running) -> String {
         let (words, end) = (run.last_words(), run.end().await);
         let mut how: Vec<String> = end.iter().map(End::to_string).collect();
         if !self.macos_version.is_empty() {

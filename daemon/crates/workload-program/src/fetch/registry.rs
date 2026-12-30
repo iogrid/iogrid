@@ -22,7 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::{timeout, Instant};
 
 use super::here;
-use super::image::{digest, is_digest, Blob, Config, Manifest, Next};
+use super::image::{digest, is_digest, Blob, Manifest, Next};
 use crate::order::Processor;
 use crate::place::Trouble;
 
@@ -403,7 +403,6 @@ pub(crate) struct Image {
     index: String,
     texts: Vec<(String, Vec<u8>)>,
     /// The digests of its layers, the lowest one first. The same one can be there twice.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) layers: Vec<String>,
     /// Each one once, without the texts.
     pub(crate) parts: Vec<Blob>,
@@ -431,7 +430,6 @@ impl Image {
     }
 
     /// Fetches it straight into such an archive. So nothing is written twice, and there is nothing to unpack.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) async fn fetch(
         &self,
         registry: &mut Registry,
@@ -457,9 +455,9 @@ impl Image {
     }
 
     /// The text about its program.
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) fn config(&self) -> Result<Config, Trouble> {
-        Config::read(self.texts.last().map_or(&[], |(_, text)| text))
+    pub(crate) fn text(&self) -> Result<&str, Trouble> {
+        let text = self.texts.last().map_or(&[][..], |(_, text)| text);
+        std::str::from_utf8(text).map_err(|_| Trouble::Image("its settings are no text".into()))
     }
 }
 

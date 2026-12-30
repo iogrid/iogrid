@@ -3,6 +3,7 @@
 
 use super::registry::tests::{digest_of, Image, Shop, STANDS};
 use super::*;
+use bytes::Bytes;
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
 

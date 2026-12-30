@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use crate::ended::End;
 use crate::mac::{Blocked, Tools};
 use crate::platform::Platform;
+use crate::program;
 use crate::tart::lock;
 
 /// Where launchd listens. The folder belongs to root, and the socket to the account of the
@@ -56,13 +57,22 @@ impl Order {
 
     /// `tart run` for it, with the VMs in `home`.
     fn command(&self, tools: &Tools, home: &Path) -> Result<Command, String> {
+        let mut command = tools.tart(home);
+        command.args(["run", "--no-graphics", "--no-clipboard", "--no-audio"]);
+        if program::of_vm(&self.vm).is_some() {
+            if self.xcode.is_some() {
+                return Err(format!("nothing is lent to {}", self.vm));
+            }
+            command.arg(format!("--net-softnet-block={}", Blocked::everything()));
+            command.args(program::options(&home.join("vms").join(&self.vm))?);
+            command.arg(&self.vm);
+            return Ok(command);
+        }
         let Some(platform) = Platform::of_vm(&self.vm) else {
             return Err(format!("{:?} is not a virtual machine of iogridd", self.vm));
         };
         let making = self.vm == Platform::Ios.making();
         self.blocked.check()?;
-        let mut command = tools.tart(home);
-        command.args(["run", "--no-graphics", "--no-clipboard", "--no-audio"]);
         command.arg(format!("--net-softnet-block={}", self.blocked));
         command.args(platform.options());
         if let Some(app) = &self.xcode {
@@ -450,6 +460,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_machine_of_a_program_gets_no_network_whatever_was_ordered() {
+        let vm = &format!("iogridd-program-{}", "0a".repeat(16));
+        let nothing = "--net-softnet-block=@host,224.0.0.0/4,0.0.0.0/0";
+        let image = &format!("--disk=/state/tart/vms/{vm}/image.tar:ro");
+        let data = &format!("--disk=/state/tart/vms/{vm}/data.img:sync=none");
+        let all = [
+            "run",
+            "--no-graphics",
+            "--no-clipboard",
+            "--no-audio",
+            nothing,
+            "--root-disk-opts=ro",
+            image,
+            data,
+            vm,
+        ];
+        assert_eq!(words(&Order::new(vm, &blocked(), None)).unwrap(), all);
+        let xcode = Path::new("/Applications/Xcode.app");
+        let why = words(&Order::new(vm, &blocked(), Some(xcode))).unwrap_err();
+        assert!(why.starts_with("nothing is lent"), "{why}");
+        // Tart would read these as something else than one file.
+        for home in ["/a:ro,b", "/a,b", "~/tart", "tart"] {
+            let order = Order::new(vm, &blocked(), None);
+            let why = order.command(&Tools::default(), Path::new(home));
+            assert!(why.unwrap_err().contains("cannot have its disks"), "{home}");
+        }
+    }
+
     #[tokio::test]
     async fn a_program_that_is_no_starter_says_why() {
         let old = Child {
@@ -483,6 +522,8 @@ mod tests {
             "iogridd-image-android-1-one",
             "iogridd-android-x",
             "iogridd-ios-x",
+            "iogridd-program-x",
+            "iogridd-program-0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0/",
             "../x",
         ] {
             let why = words(&Order::new(vm, &blocked(), None)).unwrap_err();

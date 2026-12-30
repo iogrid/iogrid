@@ -129,10 +129,27 @@ pub(crate) struct Room {
     count: u32,
     /// Tells whoever has all of it that somebody waits.
     wanted: Mutex<watch::Sender<bool>>,
+    /// How many customers' programs are in it, and their memory in MiB.
+    programs: Mutex<(usize, u64)>,
 }
 
 /// A place, and the memory for one machine in it. Both are free again when it is dropped.
 pub(crate) type InRoom = [OwnedSemaphorePermit; 2];
+
+/// The same for the machine of a program, which may have no end: orders for builds are told not to come.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) struct OfAProgram {
+    room: Arc<Room>,
+    mib: u64,
+    _both: InRoom,
+}
+
+impl Drop for OfAProgram {
+    fn drop(&mut self) {
+        let mut programs = lock(&self.room.programs);
+        *programs = (programs.0 - 1, programs.1 - self.mib);
+    }
+}
 
 impl Room {
     pub(crate) fn new(places: usize, memory: u64) -> Self {
@@ -143,6 +160,7 @@ impl Room {
             most,
             count: u32::try_from(places).unwrap_or(u32::MAX),
             wanted: Mutex::default(),
+            programs: Mutex::default(),
         }
     }
 
@@ -173,6 +191,34 @@ impl Room {
     pub(crate) fn is_empty(&self) -> bool {
         self.places.available_permits() >= self.count as usize
             && self.memory.available_permits() >= self.most as usize
+    }
+
+    /// The memory that one more machine can have now, in MiB. It is 0 when there is no place for one.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn free(&self) -> u32 {
+        let wanted = lock(&self.wanted);
+        // ioGrid's own programs have all of it, and leave for the first who comes.
+        if wanted.receiver_count() > 0 {
+            return if *wanted.borrow() { 0 } else { self.most };
+        }
+        if self.places.available_permits() == 0 {
+            return 0;
+        }
+        u32::try_from(self.memory.available_permits()).unwrap_or(u32::MAX)
+    }
+
+    /// [`Room::enter`] for a program.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) async fn enter_for_a_program(self: &Arc<Self>, mib: u32) -> Option<OfAProgram> {
+        let mib = u64::from(mib);
+        let both = self.enter(mib).await?;
+        let mut programs = lock(&self.programs);
+        *programs = (programs.0 + 1, programs.1 + mib);
+        Some(OfAProgram {
+            room: Arc::clone(self),
+            mib,
+            _both: both,
+        })
     }
 
     /// Wait for both.
@@ -402,8 +448,22 @@ impl Poller {
     /// The most memory that one more machine can have now, in MiB. A job that gives way to
     /// builds takes nothing from them.
     fn free_memory(&self) -> u64 {
-        let taken = self.memory.values().sum();
-        self.runner.memory.saturating_sub(taken)
+        let taken: u64 = self.memory.values().sum();
+        let programs = lock(&self.room.programs).1;
+        self.runner.memory.saturating_sub(taken + programs)
+    }
+
+    /// Why this Mac can build nothing now.
+    fn problem(&self) -> Option<NotReady> {
+        self.problem.clone().or_else(|| {
+            let (programs, mib) = *lock(&self.room.programs);
+            let platforms = self.runner.platforms().iter();
+            let least = platforms.map(|p| p.memory_of_a_trial()).min()?;
+            let none = programs >= self.runner.max_builds || self.runner.memory < least + mib;
+            // It goes on by itself, as after the making of an image.
+            let why = "a customer's program runs here, and builds wait for its end";
+            (programs > 0 && none).then(|| NotReady::Preparing(why.into()))
+        })
     }
 
     /// What this Mac takes now, in the words of the service (ADR 0003 section 3, and
@@ -418,10 +478,13 @@ impl Poller {
         if self.runner.changes.moves() {
             query.push(("renews", "true".into()));
         }
+        // The service counts what builds here, and knows nothing of the programs.
+        let programs = lock(&self.room.programs).0;
+        let max_builds = self.runner.max_builds.saturating_sub(programs).max(1);
         query.extend([
             ("protocol", PROTOCOL.to_string()),
             ("runner", runner.to_string()),
-            ("max_builds", self.runner.max_builds.to_string()),
+            ("max_builds", max_builds.to_string()),
         ]);
         if let Some(android) = &self.android {
             let can = |p: &&Platform| **p != Platform::Android || android.is_ok();
@@ -432,11 +495,11 @@ impl Poller {
             query.push(("machines_mib", self.runner.memory.to_string()));
             query.push(("images", self.offer.images.join(",")));
         }
-        if let Some(problem) = &self.problem {
+        if let Some(problem) = self.problem() {
             let why = match problem {
                 // The customer reads that a Mac is being prepared (ADR 0003 section 3).
                 NotReady::Preparing(why) => format!("preparing: {why}"),
-                NotReady::Trouble(why) => why.clone(),
+                NotReady::Trouble(why) => why,
             };
             query.push(("cannot_build", why));
         }
@@ -624,7 +687,7 @@ impl Poller {
             }
             return building;
         }
-        match (&self.problem, self.runner.kind) {
+        match (&self.problem(), self.runner.kind) {
             (Some(problem), _) if phones.is_some() => format!("not now: {}", problem.why()),
             (Some(problem), _) => format!("cannot build: {}", problem.why()),
             (None, RunnerKind::Tart) => {

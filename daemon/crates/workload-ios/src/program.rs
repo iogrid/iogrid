@@ -1,0 +1,226 @@
+//! The machines of customers' programs (docs/adr/0025): a small Linux for each run, in the same room as the
+//! machines for builds and phones, and started the same way. What happens in one is the matter of
+//! `iogrid-workload-program`.
+
+use iogrid_workload_program::RunId;
+
+/// Every such machine is called this and the id of its run.
+const PREFIX: &str = "iogridd-program-";
+/// Beside what Tart makes, a machine has these two in its folder.
+const IMAGE: &str = "image.tar";
+const DATA: &str = "data.img";
+
+pub(crate) fn name(run: &RunId) -> String {
+    format!("{PREFIX}{run}")
+}
+
+/// The run that a machine belongs to, if it is one of these.
+pub(crate) fn of_vm(name: &str) -> Option<RunId> {
+    RunId::try_from(name.strip_prefix(PREFIX)?.to_string()).ok()
+}
+
+/// What such a machine is started with, beside its name. The one that starts it says this, and an order cannot
+/// change it: no address may be reached, the disk that it starts from cannot be written to, and all else that it
+/// gets lies in its own folder.
+pub(crate) fn options(folder: &std::path::Path) -> Result<[String; 3], String> {
+    let folder = folder.to_str().unwrap_or_default();
+    // Tart would read on behind these.
+    if !folder.starts_with('/') || folder.contains([':', ',']) {
+        return Err(format!(
+            "a virtual machine cannot have its disks in {folder:?}"
+        ));
+    }
+    Ok([
+        "--root-disk-opts=ro".into(),
+        format!("--disk={folder}/{IMAGE}:ro"),
+        // It is gone when the machine is: nothing has to be safe on it at any time.
+        format!("--disk={folder}/{DATA}:sync=none"),
+    ])
+}
+
+#[cfg(unix)]
+pub use unix::Programs;
+
+#[cfg(unix)]
+mod unix {
+    use std::fs::{remove_file, OpenOptions};
+    use std::io::{self, ErrorKind};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use iogrid_workload_program::mac::{Held, Machine, Machines, Runs, Size};
+    use iogrid_workload_program::RunId;
+
+    use super::{name, of_vm, DATA, IMAGE};
+    use crate::images::Images;
+    use crate::mac::{self, Blocked};
+    use crate::tart::COMMAND_LIMIT;
+    use crate::vm_host::Running;
+    use crate::Runner;
+
+    /// ioGrid's own model needs a moment to leave.
+    const LEAVES: Duration = Duration::from_secs(60);
+    /// The address of a socket is never longer on a Mac. The folder of a test is not on one.
+    const LONGEST: usize = if cfg!(test) { 4096 } else { 103 };
+
+    /// Where the disk is that every such machine starts from. An error says why it is not here, for the owner.
+    pub type Disk = Box<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
+
+    /// The part of this Mac that programs can have beside its builds and phones.
+    pub struct Programs {
+        runner: Arc<Runner>,
+        disk: Disk,
+    }
+
+    /// A machine that is switched on.
+    struct On {
+        runner: Arc<Runner>,
+        name: String,
+        running: Running,
+    }
+
+    #[async_trait]
+    impl Runs for On {
+        async fn ended(&mut self) -> String {
+            self.running.ended().await;
+            let images = &self.runner.tart.images;
+            images.why_it_ended(&self.name, &mut self.running).await
+        }
+    }
+
+    impl Programs {
+        /// The Mac of this runner.
+        pub fn beside(runner: &Arc<Runner>, disk: Disk) -> Self {
+            Self {
+                runner: Arc::clone(runner),
+                disk,
+            }
+        }
+
+        /// Where their images lie. It has no name of its own beside the other folders: the installer knows them
+        /// all, and an older one would take a new one for a file of the owner.
+        pub fn images_in(state_dir: &Path) -> PathBuf {
+            crate::images::home(state_dir).join("programs")
+        }
+
+        fn images(&self) -> &Images {
+            &self.runner.tart.images
+        }
+    }
+
+    #[async_trait]
+    impl Machines for Programs {
+        async fn free(&self) -> Result<Size, String> {
+            let runner = &self.runner;
+            if let Some(why) = runner.why_none() {
+                return Err(why.why().into());
+            }
+            (self.disk)()?;
+            if let Some(job) = self.images().job() {
+                return Err(format!("This Mac is busy with something else: {job}."));
+            }
+            self.images().owner_has_memory().await?;
+            runner
+                .tart
+                .can_start()
+                .await
+                .map_err(|e| e.why().to_string())?;
+            let memory_mib = runner.room.free();
+            if memory_mib == 0 {
+                return Err(
+                    "This Mac has something else to do now. Programs wait for its end.".into(),
+                );
+            }
+            Ok(Size {
+                cpus: runner.cpus_of_a_program,
+                memory_mib,
+            })
+        }
+
+        async fn enter(&self, memory_mib: u32) -> Option<Held> {
+            if self.runner.room.free() < memory_mib {
+                return None;
+            }
+            // As each virtual machine has it: until it is free, nobody makes an image.
+            let vm = self.images().place_for_a_build().ok()?;
+            let enters = self.runner.room.enter_for_a_program(memory_mib);
+            let room = tokio::time::timeout(LEAVES, enters).await.ok()??;
+            // Nothing of a customer belongs into a backup, and his image comes next.
+            self.images()
+                .without_backup(&self.images().home)
+                .await
+                .ok()?;
+            Some(Box::new((room, vm, mac::awake(&self.images().tools))))
+        }
+
+        async fn start(&self, run: &RunId, machine: &Machine) -> Result<Box<dyn Runs>, String> {
+            let (images, name) = (self.images(), name(run));
+            if self.socket(run).as_os_str().len() > LONGEST {
+                return Err("the folder of ioGrid has too long a name for a machine".into());
+            }
+            let disk = (self.disk)()?;
+            let (cpus, memory) = (
+                machine.size.cpus.to_string(),
+                machine.size.memory_mib.to_string(),
+            );
+            for args in [
+                &["create", "--linux", "--disk-size=1", &name][..],
+                &["set", &name, "--cpu", &cpus, "--memory", &memory],
+            ] {
+                images.call(args, COMMAND_LIMIT).await?;
+            }
+            let (folder, machine) = (images.vm(&name), machine.clone());
+            let put = tokio::task::spawn_blocking(move || put_disks(&folder, &disk, &machine));
+            let put = put.await.map_err(io::Error::other).flatten();
+            put.map_err(|e| format!("the disks of a machine cannot be made: {e}"))?;
+            let running = images.run_vm(&name, &Blocked::everything(), None).await?;
+            Ok(Box::new(On {
+                runner: Arc::clone(&self.runner),
+                name,
+                running,
+            }))
+        }
+
+        async fn delete(&self, run: &RunId) -> Result<(), String> {
+            // It has been asked to end before, or there is no time for that.
+            let images = self.images();
+            let gone = images.delete_vm(&images.home, &name(run), None, "0").await;
+            gone.map_err(|_| "the machine of an old program cannot be deleted".into())
+        }
+
+        fn there(&self) -> Result<Vec<RunId>, String> {
+            let folder = self.images().home.join("vms");
+            let names = std::fs::read_dir(&folder).and_then(|all| {
+                let name = |e: io::Result<std::fs::DirEntry>| e.map(|e| e.file_name());
+                all.map(name).collect::<io::Result<Vec<_>>>()
+            });
+            match names {
+                Ok(names) => Ok(names.iter().filter_map(|n| of_vm(n.to_str()?)).collect()),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+                Err(e) => Err(format!("{}: {e}", folder.display())),
+            }
+        }
+
+        fn socket(&self, run: &RunId) -> PathBuf {
+            self.images().vm(&name(run)).join("control.sock")
+        }
+    }
+
+    /// The three disks of a machine: its own copy of the one that it starts from and of the image, and an empty
+    /// one. On a Mac a copy takes no space and no time. It is no second name of the same file, so that nothing that
+    /// a machine might ever do to its own reaches the next run.
+    fn put_disks(folder: &Path, disk: &Path, machine: &Machine) -> io::Result<()> {
+        let root = folder.join("disk.img");
+        // Tart has made an empty one.
+        remove_file(&root)?;
+        std::fs::copy(disk, root)?;
+        std::fs::copy(&machine.archive, folder.join(IMAGE))?;
+        let mut data = OpenOptions::new();
+        let data = data.write(true).create_new(true).mode(0o600);
+        data.open(folder.join(DATA))?
+            .set_len(u64::from(machine.data_mib) << 20)
+    }
+}

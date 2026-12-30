@@ -8,6 +8,7 @@
 //! * [`poll`] and [`worker`]: ask the service for programs, run them in a place, and say how it is with them.
 //! * `fetch`: brings an image here, for each place that has none that does it.
 //! * `gvisor`, `host` and `socket`: the place on Linux, the service of root that has it, and the way there.
+//! * `mac`: the place on a Mac.
 
 #[cfg(unix)]
 mod fetch;
@@ -15,6 +16,10 @@ mod fetch;
 pub mod gvisor;
 #[cfg(target_os = "linux")]
 pub mod host;
+#[cfg(unix)]
+mod limits;
+#[cfg(unix)]
+pub mod mac;
 #[cfg(any(test, feature = "made-up"))]
 pub mod made_up;
 pub mod order;

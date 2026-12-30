@@ -157,9 +157,17 @@ case "$verb" in
     [ -e "$tart/vms/$1/config.json" ] || die "the specified VM \"$1\" does not exist"
     new_vm "$2" "$tart/vms/$1"
     rm -f "$tart/vms/$2/pid" "$tart/vms/$2/ready" ;;
+  create) # --linux --disk-size=<GB> <name>
+    vm="$tart/vms/${*: -1}"
+    mkdir "$vm" || die "it is there already"
+    echo linux > "$vm/config.json"
+    touch "$vm/disk.img" "$vm/nvram.bin"
+    if has hang-create; then hang; fi
+    mkdir -p "$here/vms"
+    ln -sfn "$(realpath "$vm")" "$here/vms/${*: -1}" ;;
   set)
     vm="$tart/vms/$1"
-    [ -d "$vm/home" ] || new_vm "$1" "$vm" 2> /dev/null
+    [ -d "$vm/home" ] || [ "$(cat "$vm/config.json")" = linux ] || new_vm "$1" "$vm" 2> /dev/null
     while [ $# -gt 1 ]; do
       if [ "$2" = --disk-size ]; then echo "$3" > "$vm/disk-gb"; fi
       shift

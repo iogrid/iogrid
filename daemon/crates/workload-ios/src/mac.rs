@@ -400,6 +400,14 @@ impl std::fmt::Display for Blocked {
 }
 
 impl Blocked {
+    /// For a machine without any network.
+    pub(crate) fn everything() -> Self {
+        Self {
+            networks: vec![Network(Ipv4Addr::UNSPECIFIED, 0)],
+            ports: false,
+        }
+    }
+
     pub(crate) fn covers(&self, address: Ipv4Addr) -> bool {
         self.networks.iter().any(|n| network(address, n.1) == *n)
     }
