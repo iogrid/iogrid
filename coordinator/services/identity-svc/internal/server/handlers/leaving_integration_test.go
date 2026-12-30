@@ -242,6 +242,7 @@ func TestLeaving_NothingStays(t *testing.T) {
 			('ready', 'computer-1', 'computer-1', $1, '', now(), 'sent', now()),
 			('silent', 'computer-1', 'computer-1', $1, '', now() + interval '1 day', 'waiting', NULL),
 			('invited', 'x', 'invited', NULL, 'zoe@example.org', now(), 'unsure', now())`: {id},
+		`INSERT INTO admin_acts (by, act, said) VALUES ($1, 'GET /people', '{}')`:                                 {id},
 		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                           {own, name + " — Personal"},
 		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`: {id},
 	} {
@@ -264,7 +265,10 @@ func TestLeaving_NothingStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	marks := []string{id.String(), name, "zoe", wallet, subject, "192.0.2.7", "xiu@", "yan@"}
-	erasetest.Knows(t, e.pool, map[string]string{"gone_addresses": "it has them from the last step on, as a hash"}, marks...)
+	erasetest.Knows(t, e.pool, map[string]string{
+		"gone_addresses": "it has them from the last step on, as a hash",
+		"admin_act_ends": "only how an act of admin_acts ended",
+	}, marks...)
 
 	e.sevenDaysLater()
 	if err := e.st.Begin(ctx, id); err != nil {
@@ -280,6 +284,7 @@ func TestLeaving_NothingStays(t *testing.T) {
 	}
 	erasetest.Forgotten(t, e.pool, map[string]string{
 		"users":      id.String() + " records of payments name it, and it must never be somebody else's",
+		"admin_acts": id.String() + " who looked after ioGrid has to answer for it later too; it names people by number only",
 		"workspaces": id.String() + " the same, for what the workspace has paid",
 	}, marks...)
 	if n := e.count(`workspace_members`); n != 4 { // ann, bob and carol, and carol in her own
