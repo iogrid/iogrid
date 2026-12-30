@@ -48,7 +48,7 @@ spec:
       containers:
         - name: vpn-svc
           image: harbor.openova.io/iogrid/vpn-svc@sha256:8c4b54f2f63cc95c20dd70394092ea22d6f92b134e3a424042bf21bc5b5f88e4
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

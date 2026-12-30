@@ -58,7 +58,7 @@ spec:
           # written into both files by .github/workflows/coordinator-ci.yml.
           image: harbor.openova.io/iogrid/build-gateway@sha256:74147ca51446b61d03461dfbebb09eee94ab56b7ad544262faf6b298b22ff01f
           command: ["/usr/local/bin/program-gateway"]
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

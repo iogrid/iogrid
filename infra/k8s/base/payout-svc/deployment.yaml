@@ -45,7 +45,7 @@ spec:
         - name: payout-svc
           # The first build of main puts its digest here.
           image: harbor.openova.io/iogrid/payout-svc@sha256:2786250f871cb635e5dd0f6488d5341ae9c09c8183330d56f28e749f01d77ffa
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080
