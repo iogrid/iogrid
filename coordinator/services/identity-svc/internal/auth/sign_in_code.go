@@ -109,25 +109,28 @@ func (s *Service) mailCode(ctx context.Context, id int64, email, secret string) 
 // of the website ends (SignInUser). The other answers are ErrCodeWrong, ErrCodeOld
 // and ErrCodeTries of the store, the same for an address that has got no mail.
 func (s *Service) UseCode(ctx context.Context, email, secret, code string) error {
-	email, err := plainAddress(email)
+	_, err := s.proveByCode(ctx, email, secret, code)
+	return err
+}
+
+// proveByCode is UseCode, and returns the address in the form that the code has proven.
+func (s *Service) proveByCode(ctx context.Context, typed, secret, code string) (string, error) {
+	email, err := plainAddress(typed)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(secret) < browserSecret {
-		return ErrNoBrowser
+		return "", ErrNoBrowser
 	}
-	return s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), codeTries)
+	return email, s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), codeTries)
 }
 
 // SignInWithCode is UseCode for a program of ours that keeps its own session, as the app on an
 // iPhone does: whoever proves the address and may come in gets what a link gives. secret is
 // one that this copy of the program has made up.
 func (s *Service) SignInWithCode(ctx context.Context, email, secret, code string, req *http.Request) (*Bundle, error) {
-	email, err := plainAddress(email)
+	email, err := s.proveByCode(ctx, email, secret, code)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.UseCode(ctx, email, secret, code); err != nil {
 		return nil, err
 	}
 	var bundle *Bundle

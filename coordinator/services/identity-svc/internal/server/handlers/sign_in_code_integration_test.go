@@ -213,3 +213,27 @@ func TestSignInWithCode_NoLongerInvited(t *testing.T) {
 		t.Errorf("%d users are left of it (%v)", people, err)
 	}
 }
+
+// The code is used up, and then no session can be made: he is told to start again, for the code is good no more.
+func TestSignInWithCode_NoSessionCanBeMade(t *testing.T) {
+	const phone = "a-secret-that-this-copy-of-the-app-has-made-up"
+	const ann = "ann@example.org"
+	svc := newDoor(t)
+	mails := &office{codes: map[string]string{}}
+	svc.Notices = mails
+	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wait()
+	if _, err := svc.Store.Pool.Exec(context.Background(), `ALTER TABLE sessions RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Route("/v1", New(svc, svc.Store, nil).MountV1)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/auth/code/use", strings.NewReader(
+		fmt.Sprintf(`{"email":%q,"browser":%q,"code":%q}`, ann, phone, mails.codes[ann]))))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "start the sign-in again") || strings.Contains(w.Body.String(), "relation") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}

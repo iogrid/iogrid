@@ -116,6 +116,7 @@ PUBLISHED = {
     ],
     (API, "identity-svc"): [
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
+        "/v1/auth/code", "/v1/auth/code/use", # the app on an iPhone (ADR 0010)
     ],
     (API, "gateway-bff"): [
         "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping", "/api/v1/wallet-proofs",

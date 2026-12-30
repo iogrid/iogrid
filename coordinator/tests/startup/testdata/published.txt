@@ -15,6 +15,8 @@
 identity-svc POST /v1/auth/magic-link/request 200 {"email":"ada@example.org"}
 identity-svc POST /v1/auth/magic-link/complete fault {"token":"t"}
 identity-svc GET /v1/auth/magic-link/complete?token=t fault
+identity-svc POST /v1/auth/code 404 {"email":"ada@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up"}
+identity-svc POST /v1/auth/code/use 404 {"email":"ada@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up","code":"123456"}
 identity-svc POST /v1/auth/refresh fault {"refresh_token":"t"}
 identity-svc POST /v1/auth/sign-out fault {"refresh_token":"t"}
 
