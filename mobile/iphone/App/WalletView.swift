@@ -114,7 +114,7 @@ extension WalletView {
                         HStack {
                             Text("Free this month").foregroundStyle(Color.ink)
                             Spacer()
-                            Text("\(sizeText(plan.left)) of \(sizeText(plan.free_bytes)) left").font(.subheadline).monospacedDigit().foregroundStyle(Color.soft)
+                            Text("\(sizeText(plan.left)) of \(sizeText(plan.free_bytes)) left").font(.subheadline).monospacedDigit().foregroundStyle(Color.soft).multilineTextAlignment(.trailing)
                         }
                         ProgressView(value: plan.share).tint(plan.share < 0.1 ? Color.trouble : .sun).accessibilityHidden(true)
                     }
@@ -144,7 +144,7 @@ extension WalletView {
                     }
                 }
             } header: { Text("VPN") } footer: {
-                if wallet.shop?.vpn_month != nil { Text("We keep who pays and who uses the VPN apart.") } else if plan.until == nil {
+                if wallet.shop?.vpn_month != nil { Text("Your payment and your VPN are kept apart.") } else if plan.until == nil {
                     Text("They begin anew on the first of the month.")
                 }
             }

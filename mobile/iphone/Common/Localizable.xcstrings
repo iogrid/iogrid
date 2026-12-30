@@ -6687,41 +6687,6 @@
     }
    }
   },
-  "We keep who pays and who uses the VPN apart.": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "نحفظ من يدفع ومن يستخدم الـ VPN منفصلَين."
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Wer zahlt und wer das VPN nutzt, bewahren wir getrennt auf."
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Guardamos por separado quién paga y quién usa la VPN."
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Nous gardons séparément qui paie et qui utilise le VPN."
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Kimin ödediğini ve VPN’i kimin kullandığını ayrı tutarız."
-     }
-    }
-   }
-  },
   "Websites see %@": {
    "extractionState": "manual",
    "localizations": {
@@ -7628,6 +7593,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Numaran"
+     }
+    }
+   }
+  },
+  "Your payment and your VPN are kept apart.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "نُبقي دفعتك والـ VPN الخاص بك منفصلَين."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Deine Zahlung und dein VPN bleiben getrennt."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu pago y tu VPN se guardan por separado."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre paiement et votre VPN restent séparés."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ödemen ve VPN’in birbirinden ayrı tutulur."
      }
     }
    }

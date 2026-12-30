@@ -73,7 +73,8 @@ func speedText(_ bytes: Double) -> String {
     return "\((bits / 1_000_000).formatted(.number.precision(.fractionLength(bits < 100_000_000 ? 1 : 0)))) Mbit/s"
 }
 
-func sizeText(_ bytes: UInt64) -> String { Int64(clamping: bytes).formatted(.byteCount(style: .file)) }
+/// The free share is 2 GB of 1024 MB each, so everything is counted that way.
+func sizeText(_ bytes: UInt64) -> String { Int64(clamping: bytes).formatted(.byteCount(style: .memory)) }
 
 func wayText(_ kilometres: Double) -> String {
     let rounded = (kilometres / 10).rounded() * 10
