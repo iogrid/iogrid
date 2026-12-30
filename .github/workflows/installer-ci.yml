@@ -314,8 +314,10 @@ jobs:
           merge-multiple: true
       - name: Install nfpm
         run: |
-          curl -sSfL https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz \
-            | sudo tar xz -C /usr/local/bin nfpm
+          curl -sSfLo "$RUNNER_TEMP/nfpm.tar.gz" \
+            https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz
+          echo "22aa6d3bc2ec239d62d3d190bcb036a47f2b24e0c3c6edfccebb6a55fbb2078e  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c
+          sudo tar xzf "$RUNNER_TEMP/nfpm.tar.gz" -C /usr/local/bin nfpm
       - name: Build
         run: |
           chmod +x bin/*
@@ -328,6 +330,11 @@ jobs:
           grep -q iogrid.org/onboard out
           iogridd version | grep -F "iogridd $VERSION "
           XDG_RUNTIME_DIR="$PWD" systemd-analyze --user verify /usr/lib/systemd/user/iogridd.service
+      # Without it the job that signs is red, and with it the whole release.
+      - name: The public key is here
+        run: gpg --batch --show-keys installer/linux/iogrid.asc
+      - name: An update starts again what runs
+        run: installer/test/linux-restart.sh dist/iogrid-linux-amd64.deb
       - uses: actions/upload-artifact@v4
         with:
           name: linux-unsigned
@@ -336,17 +343,18 @@ jobs:
           retention-days: 14
       - name: The repositories for apt and dnf, on a new system of each kind
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
-          export GNUPGHOME="$RUNNER_TEMP/trial"
+          export GNUPGHOME="$RUNNER_TEMP/trial" URL=http://releases.iogrid.org:18080
           mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --quiet --passphrase '' --quick-generate-key "a trial" rsa3072 sign 1d
-          key=$(gpg --list-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          gpg --batch --quiet --passphrase '' --quick-generate-key "a trial" rsa4096 sign 1d
+          gpg --batch --armor --export >trial.asc
           printf '#!/bin/sh\necho "iogridd 0.0.1 (the version before)"\n' >before && chmod +x before
           for arch in amd64 arm64; do installer/linux/build.sh 0.0.1 "$arch" before old; done
           cp -r dist new
-          installer/linux/repo.sh old "$key"
-          installer/linux/repo.sh new "$key"
-          installer/test/linux-repo.sh old new debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 \
+          installer/linux/repo.sh old 0.0.1 trial.asc
+          installer/linux/repo.sh new "$VERSION" trial.asc
+          installer/test/linux-repo.sh old new trial.asc debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 \
             rockylinux/rockylinux:9 rockylinux/rockylinux:10 almalinux:9 fedora:latest \
             quay.io/centos/centos:stream10 amazonlinux:2023
 
@@ -355,31 +363,34 @@ jobs:
   linux-repositories:
     name: signed for apt and dnf
     if: github.ref_type == 'tag'
-    needs: linux-packages
+    needs: [version, linux-packages]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: linux-packages
     permissions:
       contents: read
+    # The actions by their commit, as beside every key: a tag can be moved.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-unsigned
           path: dist
+      - name: The tools
+        run: sudo apt-get update -qq && sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
       - name: Sign
         env:
           KEY: ${{ secrets.LINUX_PACKAGES_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
           export GNUPGHOME="$RUNNER_TEMP/keys"
           mkdir -m 700 "$GNUPGHOME"
           trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
           printf '%s\n' "$KEY" | gpg --batch --quiet --import
-          installer/linux/repo.sh dist "$(cat installer/linux/key.fingerprint)"
-      - uses: actions/upload-artifact@v4
+          installer/linux/repo.sh dist "$VERSION" installer/linux/iogrid.asc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-linux
           path: dist/*
@@ -560,6 +571,7 @@ jobs:
     # The files for a Mac come one of the two ways, and the other way is skipped. What is red or was cancelled stops it.
     if: >-
       ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
+      && needs.linux-repositories.result == 'success'
       && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
     needs: [version, lint, build, e2e, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
     runs-on: ubuntu-latest

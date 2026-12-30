@@ -1,84 +1,84 @@
 #!/usr/bin/env bash
 # What a person does with our repositories, on a new system of each kind: add ours, install,
-# and get the next version with the updates of the system. A list that somebody has changed on
-# the way is refused.
+# and get the next version with the updates of the system. Lists that a stranger has signed are refused.
 #
-#   linux-repo.sh <folder with the old version> <folder with the new one> <image of a system>...
+#   linux-repo.sh <folder with the old version> <folder with the new one> <public key> <image of a system>...
 #
-# Both folders come from linux/repo.sh. Needs docker.
+# Both folders come from linux/repo.sh with URL=http://releases.iogrid.org:18080. Needs docker.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 old=$(cd "$1" && pwd)
 new=$(cd "$2" && pwd)
-shift 2
+public=$(realpath "$3")
+shift 3
 work=$(mktemp -d)
-servers=()
-trap 'kill "${servers[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
+server=
+trap '[ -z "$server" ] || kill "$server"; rm -rf "$work"' EXIT
 
-cp -r "$new" "$work/changed"
-sed -i 's/^Description: .*/Description: changed on the way/' "$work/changed/Packages"
-gzip -9nc "$work/changed/Packages" >"$work/changed/Packages.gz"
-sed -i 's/<revision>/<revision>1/' "$work/changed/repomd.xml"
-port=18080
-for folder in "$old" "$new" "$work/changed"; do
-    python3 "$here/repo-server.py" "$folder" "$port" &
-    servers+=($!)
-    port=$((port + 1))
-done
+# The new version, right in everything but the signatures of its lists. Refused here and
+# taken with the right ones means: refused for its signature.
+cp -r "$new" "$work/stranger"
+mkdir -m 700 "$work/keys"
+(
+    cd "$work/stranger"
+    export GNUPGHOME=$work/keys
+    gpg --batch --quiet --passphrase '' --quick-generate-key "a stranger" rsa4096 sign 1d
+    gpg --batch --yes --quiet --clearsign --output InRelease Release
+    gpg --batch --yes --quiet --armor --detach-sign --output Release.gpg Release
+    gpg --batch --yes --quiet --armor --detach-sign --output repomd.xml.asc repomd.xml
+    gpgconf --kill all
+)
+python3 "$here/repo-server.py" 18080 "$public" "$old" "$new" "$work/stranger" &
+server=$!
 
-# In the container: the files that a person fetches, with the server of this test in them.
+# In the container. The address stays the same, as in life: what it leads to changes.
 cat >"$work/walk.sh" <<'EOF'
 set -eu
-from() { # <port>
-    for file in iogrid.sources iogrid.repo iogrid.asc; do
-        curl -fsSL "http://127.0.0.1:$1/latest/$file" -o "/tmp/$file"
-        sed -i "s|https://releases.iogrid.org|http://127.0.0.1:$1|" "/tmp/$file"
-    done
-    if command -v apt-get >/dev/null; then
-        cp /tmp/iogrid.sources /etc/apt/sources.list.d/iogrid.sources
-    else
-        cp /tmp/iogrid.repo /etc/yum.repos.d/iogrid.repo
-    fi
-}
-is() { iogridd version | grep -qF "iogridd $1 " || { iogridd version; echo "that is not version $1" >&2; exit 1; }; }
+url=http://releases.iogrid.org:18080
+now() { curl -fsS "$url/now/$1"; }
+is() { iogridd version | grep -qF "iogridd $1 " || { iogridd version; cat /tmp/said; echo "$2: not version $1" >&2; exit 1; }; }
 if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get -qq update
     apt-get -qqy install curl ca-certificates >/dev/null
-    from 18080
-    apt-get -qq update
-    apt-get -qqy install iogrid >/tmp/said
-    grep -q iogrid.org/onboard /tmp/said
-    is "$OLD"
-    from 18082
-    if apt-get -qq update >/tmp/said 2>&1; then echo "apt says nothing about a changed list" >&2; exit 1; fi
-    apt-get -qqy upgrade >/dev/null 2>&1 || true
-    is "$OLD"
-    from 18081
-    apt-get -qq update
-    apt-get -qqy upgrade >/tmp/said
+    curl -fsSLo /etc/apt/sources.list.d/iogrid.sources "$url/latest/iogrid.sources"
+    lists() { apt-get -q update; }
+    first() { apt-get -qy install iogrid; }
+    next() { apt-get -qy install --only-upgrade iogrid; }
 else
     command -v curl >/dev/null || dnf -qy install curl
-    from 18080
-    dnf -qy install iogrid >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
-    is "$OLD"
-    from 18082
-    # The lists of the system count on, so dnf may end well.
-    dnf -qy --refresh upgrade iogrid >/tmp/said 2>&1 || true
-    grep -qi "gpg" /tmp/said || { cat /tmp/said; echo "dnf says nothing about a changed list" >&2; exit 1; }
-    is "$OLD"
-    from 18081
-    dnf -qy --refresh upgrade iogrid >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+    curl -fsSLo /etc/yum.repos.d/iogrid.repo "$url/latest/iogrid.repo"
+    lists() { dnf -y --refresh makecache; }
+    first() { dnf -y install iogrid; }
+    next() { dnf -y upgrade iogrid; }
 fi
-is "$NEW"
-if grep -q iogrid.org/onboard /tmp/said; then echo "an update asks to pair again" >&2; exit 1; fi
+
+# The new version comes out after this computer has read the lists. Its system installs all the same.
+lists >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+if grep "^W:" /tmp/said; then echo "apt warns about our lists" >&2; exit 1; fi
+now 1
+first >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+is "$OLD" "with lists from before the release"
+grep -q iogrid.org/onboard /tmp/said || { cat /tmp/said; echo "it does not say how to go on" >&2; exit 1; }
+
+now 2
+lists >/tmp/said 2>&1 || true
+next >>/tmp/said 2>&1 || true
+is "$OLD" "with lists that a stranger has signed"
+
+now 1
+lists >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+next >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+is "$NEW" "after the update"
+if grep iogrid.org/onboard /tmp/said; then echo "an update asks to pair again" >&2; exit 1; fi
 EOF
 
 version() { sed -n 's/^Version: //p' "$1/Packages" | head -n 1; }
 mkdir "$work/said"
 walks=()
 for image in "$@"; do
-    docker run --rm --network host -e OLD="$(version "$old")" -e NEW="$(version "$new")" \
+    docker run --rm --add-host releases.iogrid.org:host-gateway \
+        -e OLD="$(version "$old")" -e NEW="$(version "$new")" \
         -v "$work/walk.sh:/walk.sh:ro" "$image" sh /walk.sh >"$work/said/${#walks[@]}" 2>&1 &
     walks+=($!)
 done
@@ -89,7 +89,7 @@ for image in "$@"; do
     else
         bad=1
         echo "FAILED: $image"
-        tail -n 25 "$work/said/$n"
+        tail -n 40 "$work/said/$n"
     fi
     n=$((n + 1))
 done

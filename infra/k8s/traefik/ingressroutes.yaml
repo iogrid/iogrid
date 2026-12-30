@@ -375,6 +375,7 @@ spec:
     middlewares:
     - name: releases-latest
     - name: releases-repodata
+    - name: releases-key
     - name: releases-version
     - name: releases-ai
     services:
