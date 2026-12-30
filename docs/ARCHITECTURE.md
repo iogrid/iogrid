@@ -852,14 +852,27 @@ a computer without such a number.
 - providers-svc compares it only among the machines of the token's owner, and stores a hash of the mark together with the
   owner's id. The same computer at two owners has two values there, and no query looks across owners.
 - The same mark with a new key takes the old entry over: its id, so its history and what it has earned, its name, the
-  settings of the owner and his pause. A removed one comes back. The old key ends at once.
+  settings of the owner and his pause. A removed one comes back. **A copy of a disk has the same mark**, so this happens
+  only where nothing speaks against it: the owner has exactly one entry with this mark, also among the removed ones; it
+  has the name that the computer says; it was silent for 90 seconds, longer than a program that has lost us waits; and
+  nobody has said or shown that there are two.
+- In every other case it is a new entry, and once the old one is silent for five minutes the owner is asked: "Is this the
+  same computer?" The same question comes for an old entry without a mark that has the same name. His yes removes the old
+  one, which keeps its earnings, and the new one goes on with its name if both have the same. His no holds for ever: the
+  entries with this mark are never put together without him again. Nothing happens by the name alone.
+- When the old key speaks again more than two minutes after a takeover, there are two computers. The owner reads that on
+  his page for a day, and what to do: set the second one up with a new command. From then on he is asked each time.
+- **The old key ends** for each new call at once in providers-svc, and in the other services when the new program has
+  spoken there, at the latest after the 60 seconds for which they keep a key. An open stream (traffic, line, VPN) asks once
+  a minute whether its key still counts, past that memory, and ends. What the old program could do is not given to the new
+  one: that one has only what it has said itself.
 - Not taken over is what belonged to the program that was there: the mark for private builds, and every yes that was given
-  at the computer. ioGrid has to look at the Mac again. What it had to do ends with its next poll (`set_up_at` in the answer
-  of `build-trust`).
-- If the old key was heard in the last 15 seconds, these are two computers with one number, or a copy: two entries.
-- Without a mark on one of the two, an entry with the same name that is silent since then is only a question to the owner:
-  "Is this the same computer?" His yes removes the old one, which keeps its earnings, and gives its name to the new one.
-  Nothing happens by the name alone.
+  at the computer. ioGrid has to look at the Mac again, and the yes names what was looked at (`looked_at`), so that it never
+  falls on another program. What it had to do ends with its next poll (`set_up_at` in the answer of `build-trust`).
+- **What was done before stays as good as it was.** `build-trust` also says in which times the machine was trusted
+  (`trusted_before`): links to apps that were built and finished in one of them go on, and new ones can be made. And it says
+  until when what it earned was in order (`earned_until`): billing-svc pays that out as before. A no of ioGrid, and a stop,
+  end both.
 
 The mark stands in no log, on no page and in no answer. A server from before it refuses a field that it does not know, and
 does not use the token; the program then asks once more without the mark.

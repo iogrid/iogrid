@@ -374,7 +374,8 @@ interrupted: ask again with `Last-Event-ID`.
 ### 5. Trust
 
 Only an administrator marks a Mac as trusted:
-`PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`. The
+`PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`, and for a
+machine that was set up again with `looked_at`. The
 change is written to the provider's audit log with the administrator's id and the
 reason, which its owner sees; the owner cannot set the mark. It belongs to the key the Mac
 had at that moment: a Mac that is paired again with another key is not trusted until it is
