@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 program="$(mktemp -d)/test"
 xcrun --sdk macosx swiftc -o "$program" \
-  modules/TunnelControl/ios/TunnelManagerDecision.swift \
   modules/TunnelControl/ios/TunnelQuestion.swift \
+  native/ios/PacketTunnelProvider/StartValues.swift \
   native/ios/PacketTunnelProvider/Stats.swift \
   native/ios/tests/main.swift
 "$program"

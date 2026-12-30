@@ -17,6 +17,8 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { HAS_ACCOUNTS } from '@/lib/build-options';
+import { stampOnboardedAndContinue } from '@/lib/onboarded';
 
 export default function WelcomeScreen() {
   const theme = useTheme();
@@ -37,7 +39,11 @@ export default function WelcomeScreen() {
           </View>
           <Pressable
             testID="onboarding-skip"
-            onPress={() => router.replace('/(onboarding)/sign-in-with-apple' as any)}
+            onPress={() =>
+              HAS_ACCOUNTS
+                ? router.replace('/(onboarding)/sign-in-with-apple' as any)
+                : void stampOnboardedAndContinue()
+            }
             hitSlop={12}
             accessibilityLabel="Skip onboarding"
             accessibilityRole="button"
@@ -65,12 +71,14 @@ export default function WelcomeScreen() {
         {/* ── Copy ─────────────────────────────────────────────── */}
         <View style={styles.copy}>
           <ThemedText style={[styles.headline, { color: theme.text }]}>
-            A VPN powered by{'\n'}people, not data centers
+            {HAS_ACCOUNTS
+              ? 'A VPN powered by\npeople, not data centers'
+              : 'Choose a place,\nand browse from there'}
           </ThemedText>
           <ThemedText style={[styles.body, { color: theme.textSecondary }]}>
-            iogrid routes your traffic through real homes from real people
-            who rent their idle bandwidth. Pay only for what you use,
-            in $GRID tokens.
+            {HAS_ACCOUNTS
+              ? 'iogrid routes your traffic through real homes from real people who rent their idle bandwidth. Pay only for what you use, in $GRID tokens.'
+              : 'ioGrid takes all traffic of this iPhone, encrypted, to the place that you choose, in more than 20 countries. It is free up to 2 GB a month.'}
           </ThemedText>
         </View>
 

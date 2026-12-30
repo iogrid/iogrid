@@ -68,8 +68,10 @@ says() { plutil -extract "$1" raw "$2/Info.plist"; }
 [ "$(says CFBundleVersion "$app") $(says CFBundleVersion "$tunnel")" = "$number $number" ] ||
   { echo "app and extension have different numbers"; exit 1; }
 
-cp ios/iogrid/iogrid.entitlements build/to-sign/App.entitlements
-cp ios/PacketTunnelProvider/PacketTunnelProvider.entitlements build/to-sign/Tunnel.entitlements
+# plutil leaves out the remarks in them.
+plutil -convert xml1 -o build/to-sign/App.entitlements ios/iogrid/iogrid.entitlements
+plutil -convert xml1 -o build/to-sign/Tunnel.entitlements \
+  ios/PacketTunnelProvider/PacketTunnelProvider.entitlements
 for rights in build/to-sign/*.entitlements; do
   [ "$(plutil -convert json -o - "$rights")" = \
     "{\"com.apple.developer.networking.networkextension\":[\"packet-tunnel-provider\"]}" ] ||

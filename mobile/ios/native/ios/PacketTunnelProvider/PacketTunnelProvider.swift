@@ -93,9 +93,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     ) {
         os_log("startTunnel called", log: logger, type: .info)
 
-        guard let providerConfig = (protocolConfiguration as? NETunnelProviderProtocol)?
-            .providerConfiguration
-        else {
+        let saved = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
+        guard let providerConfig = StartValues.choose(options: options, saved: saved) else {
             os_log("missing providerConfiguration", log: logger, type: .error)
             completionHandler(PacketTunnelError.missingProviderConfiguration)
             return
@@ -227,7 +226,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func awaitHandshakeThenComplete(
         sessionID: String,
         completionHandler: @escaping (Error?) -> Void,
-        deadline: Date = Date().addingTimeInterval(12),
+        // A home learns of a new phone within five seconds, and WireGuard tries again only
+        // every five: on a slow line that is more than 12 seconds.
+        deadline: Date = Date().addingTimeInterval(30),
         interval: TimeInterval = 0.5
     ) {
         adapter.getRuntimeConfiguration { [weak self] runtime in

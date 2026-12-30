@@ -7,7 +7,9 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 
 import MainScreen from '@/app/index';
 import { Colors } from '@/constants/theme';
+import { __reset as __resetStorage, __seed } from '@/lib/mocks/async-storage';
 import { __reset, vpn } from '@/lib/mocks/expo-modules-core';
+import { __focus } from '@/lib/mocks/expo-router';
 import { __alerts, __announced, __setColorScheme } from '@/lib/mocks/react-native';
 import { isHost, paleWords, textOf } from './contrast';
 
@@ -39,7 +41,11 @@ const aSession = {
   },
 };
 
-async function server(url: string) {
+/** The places the app asked our server for, one after the other. */
+let asked: string[];
+
+async function server(url: string, request?: { body?: string }) {
+  if (request?.body) asked.push(JSON.parse(request.body).region);
   const { status, body } = url.endsWith('/sessions/mobile')
     ? session
     : {
@@ -101,11 +107,13 @@ beforeEach(() => {
   });
   globalThis.fetch = server as never;
   __reset();
+  __resetStorage();
   __announced.length = 0;
   __alerts.length = 0;
   __setColorScheme('light');
   homes = 2;
   session = aSession;
+  asked = [];
 });
 
 afterEach(async () => {
@@ -180,6 +188,81 @@ describe('connecting', () => {
     await seconds(16);
     expect(__alerts).toEqual(['Could not connect']);
     expect(status()).toBe('UNSECURED CONNECTION');
+  });
+});
+
+describe('another place', () => {
+  const inPlace = (region: string) => ({ ...aSession, body: { ...aSession.body, region } });
+  /** The person opens the list, chooses, and is back on this screen. */
+  const choose = async (region: string) => {
+    __seed({ 'iogrid.region.selected': region });
+    await act(async () => __focus());
+    await seconds(0);
+  };
+
+  async function connectedTo(region: string) {
+    __seed({ 'iogrid.region.selected': region });
+    session = inPlace(region);
+    await open();
+    await tap('connect-button');
+    await act(async () => vpn.up());
+    await seconds(3);
+    expect(status()).toBe('SECURE CONNECTION');
+  }
+
+  it('says where the VPN goes out', async () => {
+    await connectedTo('fr-paris');
+    expect(textOf(find('connected-city'))).toBe('🇫🇷 Paris, France');
+  });
+
+  it('goes there by itself while the VPN is on, with one choice', async () => {
+    await connectedTo('fr-paris');
+    session = inPlace('jp-tokyo');
+    await choose('jp-tokyo');
+    expect(vpn.stops).toBe(1);
+    expect(vpn.started).toHaveLength(2);
+    expect(asked).toEqual(['fr-paris', 'jp-tokyo']);
+    await act(async () => vpn.up());
+    await seconds(3);
+    expect(status()).toBe('SECURE CONNECTION');
+    expect(textOf(find('connected-city'))).toBe('🇯🇵 Tokyo, Japan');
+    await seconds(60);
+    expect(vpn.started).toHaveLength(2);
+  });
+
+  it('stays where it is when the same place is chosen, or the list only looked at', async () => {
+    await connectedTo('fr-paris');
+    await choose('fr-paris');
+    expect([vpn.stops, vpn.started.length]).toEqual([0, 1]);
+  });
+
+  it('only remembers the choice while the VPN is off', async () => {
+    await open();
+    await choose('jp-tokyo');
+    expect(texts()).toContain('🇯🇵 Tokyo, Japan');
+    await seconds(5);
+    expect([vpn.stops, vpn.started.length]).toEqual([0, 0]);
+  });
+
+  it('does not connect later when iOS did not switch the VPN off', async () => {
+    await connectedTo('fr-paris');
+    const { stopTunnel } = vpn.native;
+    vpn.native.stopTunnel = () => Promise.reject(new Error('LOAD_FAILED'));
+    await choose('jp-tokyo');
+    expect(__alerts).toEqual(['The VPN is still on']);
+    vpn.native.stopTunnel = stopTunnel;
+    await tap('disconnect-button');
+    await seconds(5);
+    expect([status(), vpn.started.length]).toEqual(['UNSECURED CONNECTION', 1]);
+  });
+
+  it('still knows the place after the app was closed', async () => {
+    __seed({ 'iogrid.region.selected': 'fr-paris', 'iogrid.region.connected': 'fr-paris' });
+    vpn.up();
+    await open();
+    await seconds(3);
+    expect(textOf(find('connected-city'))).toBe('🇫🇷 Paris, France');
+    expect([vpn.stops, vpn.started.length]).toEqual([0, 0]);
   });
 });
 

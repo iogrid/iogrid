@@ -141,6 +141,12 @@ export function regionToCity(row: RegionRow): { country: CountryMeta; city: City
   };
 }
 
+/** For example 'fr-paris': '🇫🇷 Paris, France'. */
+export function placeName(region: string): string {
+  const { country, city } = regionToCity({ region, healthyProviders: 0, totalProviders: 0 });
+  return `${country.flag} ${city.city === country.name ? '' : `${city.city}, `}${country.name}`;
+}
+
 /**
  * Group a flat region list into countries (cities sorted alphabetically),
  * ordered by continent then country name. Countries are keyed on
