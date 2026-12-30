@@ -197,7 +197,7 @@ already it opens nothing and asks nothing.
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
    from that version, and one that is not on `main`. What needs a Mac runs on those of GitHub. When it has none (it cancels a job that got none
-   within 15 minutes), set the variable `MAC_FILES_FROM` of the repository to `iogrid` and start the failed jobs again:
+   within 15 minutes), set the variable `MAC_FILES_FROM` of the repository to `iogrid` and start all jobs again (with the failed ones alone, what was skipped stays skipped, and nothing is published):
    then all of that is one order to ioGrid (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`. A commit that is not on `main`
    is not ordered, and only results of the Macs in `.github/our-macs.pub` are taken: the program runs as root on
    everybody's Mac, so nobody else's Mac makes it. An order takes the first Mac that is free: when that is another one, the run

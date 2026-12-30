@@ -8,7 +8,7 @@ name: installer-ci
 # The Macs are those of GitHub (build-mac, e2e-mac, macos-package). There are days when it has none, and cancels
 # a job that got none within 15 minutes. For those days a tag, and a run that somebody starts by hand on main,
 # can order all of that from ioGrid instead (mac): set the variable MAC_FILES_FROM of the repository to "iogrid"
-# and start the failed jobs again. ioGrid's results count only from the Macs in .github/our-macs.pub.
+# and start ALL jobs again: a job that was skipped is not asked again with the failed ones. ioGrid's results count only from the Macs in .github/our-macs.pub.
 
 on:
   push:
@@ -138,6 +138,7 @@ jobs:
         with:
           go-version-file: demo-device/go.mod
           cache-dependency-path: demo-device/go.sum
+          cache: ${{ github.ref_type != 'tag' }} # as below: a release takes no cache
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -176,7 +177,9 @@ jobs:
     steps: &build
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-protoc
+      # Not for a release: every job on main can write such a cache, and cargo does not look again at sources that it finds unpacked.
       - uses: actions/cache@v4
+        if: github.ref_type != 'tag'
         with:
           path: |
             ~/.cargo/registry

@@ -615,6 +615,13 @@ def builders():
     states(jobs["publish"], "mac/Mac.tar.gz", 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
     assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
     assert jobs["e2e-mac"]["needs"] == "build-mac" and "build-mac" in jobs["macos-package"]["needs"]
+    # What a release is built from comes with its checksum from Cargo.lock, and not out of a cache that other jobs have written.
+    for name, job in jobs.items():
+        kept = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache")]
+        assert all(step.get("if") == "github.ref_type != 'tag'" for step in kept), f"{name} takes a cache for a release"
+    assert any(step.get("uses", "").startswith("actions/cache") for step in jobs["build-mac"]["steps"])
+    for step in (step for name in ("phone", "build", "build-mac") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
+        assert step["uses"].startswith("actions/setup-java@") and "cache" not in step["with"] or step["with"].get("cache") == "${{ github.ref_type != 'tag' }}", step
     # A tag on a commit that is not on main stops in the first job, before anything could be published.
     first = jobs["version"]["steps"]
     assert first[0]["with"]["fetch-depth"] == 0 and first[1]["if"] == "github.ref_type == 'tag'"
