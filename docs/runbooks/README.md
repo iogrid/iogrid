@@ -29,4 +29,4 @@ If a playbook here gets re-used across 2+ incidents, **lift it into [`../RUNBOOK
 | [`2026-05-24-solana-local-validator.md`](./2026-05-24-solana-local-validator.md) | Local Solana validator for devnet work |
 | [`2026-06-04-coredns-starvation-cascade.md`](./2026-06-04-coredns-starvation-cascade.md) | DNS of the cluster fails and takes other services with it |
 
-> Deploy reminder: iogrid is **not** Flux-wired. Roll images with [`scripts/reroll-iogrid-deployments.sh`](../../scripts/reroll-iogrid-deployments.sh) (image-only). Do not `apply -k` the prod overlay — the manifests have drifted from live and a full apply crashloops core services and mutates the DB.
+> Deploy reminder: iogrid is **not** Flux-wired. The CronJob [`image-roller`](../operator/image-roller.md) rolls the images. Do not `apply -k` the prod overlay — the manifests have drifted from live and a full apply crashloops core services and mutates the DB.

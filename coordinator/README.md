@@ -29,6 +29,7 @@ coordinator/
 │   ├── build-gateway/       iOS-CI scheduling entrypoint (Mac providers + S3); links to demos
 │   ├── demo-gateway/        WebSockets of a demo in the browser, between the visitor and the Mac
 │   ├── payout-svc/          Sends the owners of Macs what they earned (test network); holds the paying key, nobody calls it
+│   ├── image-roller/        CronJob: brings the images that main names into the cluster, and nothing else
 │   ├── vpn-svc/             VPN session + peer config control plane (mobile consume-only)
 │   └── vpn-gateway/         VPN data-plane entrypoint
 └── charts/iogrid/                       # Helm chart for the coordinator services
@@ -128,9 +129,8 @@ controller is.
 > Deployment in prod does **not** go through this chart today. iogrid is
 > **not Flux-wired** (its reference Kustomizations are suspended; reconciling
 > them crashloops services and mutates the DB — see #636/#637). Live deploys
-> are image-only via `scripts/reroll-iogrid-deployments.sh`, which re-rolls
-> the running Deployments to the digests pinned in gitops. The plain K8s
-> manifests live under `infra/k8s/base/<svc>/`.
+> are image-only: the CronJob `image-roller` brings the digests that `main`
+> names ([how](../docs/operator/image-roller.md)). The plain K8s manifests live under `infra/k8s/base/<svc>/`.
 
 ## CI
 

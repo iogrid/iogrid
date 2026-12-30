@@ -128,8 +128,8 @@ iogrid/
 │                   vendored WireGuardKit, Maestro smoke gate. On TestFlight.
 ├── proto/          Buf-managed protobuf schemas for all services.
 ├── infra/k8s/      k8s manifests (NOT Flux-wired yet — reference Kustomizations
-│                   suspended). Live deploy = scripts/reroll-iogrid-deployments.sh
-│                   (image-only).
+│                   suspended). New images are rolled by the CronJob image-roller
+│                   (docs/operator/image-roller.md).
 └── docs/           Architecture, roadmap, tech specs, incentive model, legal.
 ```
 

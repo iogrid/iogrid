@@ -19,8 +19,8 @@
 >    unprogrammed).
 > 3. **Off-prod RUNTIME validation** of `overlays/prod` on a replica cluster.
 >
-> Until then, the ONLY safe deploy is `scripts/reroll-iogrid-deployments.sh`
-> (image-only). `prune: false` until first adoption is validated.
+> Until then, the ONLY safe deploy is that of images alone
+> (`docs/operator/image-roller.md`). `prune: false` until first adoption is validated.
 
 This directory holds **reference copies** of the Flux Kustomization CRs that the
 mothership cluster applies. The **authoritative** copies live in the separate

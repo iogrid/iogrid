@@ -15,8 +15,8 @@
 #   3. overlays/prod RUNTIME-validated on an OFF-PROD replica (kubectl
 #      diff/--dry-run=server are NOT sufficient — they pass while the apply
 #      still breaks; the schema layer is already 99/99 green).
-# Until ALL THREE land, deploy via scripts/reroll-iogrid-deployments.sh
-# (image-only). prune is false for safe first-adoption (avoid pruning the
+# Until ALL THREE land, only images are rolled
+# (docs/operator/image-roller.md). prune is false for safe first-adoption (avoid pruning the
 # out-of-band IngressRoutes/secrets Flux doesn't yet own).
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

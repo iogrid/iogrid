@@ -7,7 +7,7 @@
 > **suspended** and a wholesale apply of `infra/k8s/base` / `overlays/prod`
 > **crashloops the stack** (multi-service prod incident 2026-06-03 — see #636 /
 > #637 and `infra/k8s/flux/README.md`). The ONLY safe deploy is
-> `scripts/reroll-iogrid-deployments.sh` (image-only). Treat the bootstrap
+> that of images alone (`docs/operator/image-roller.md`). Treat the bootstrap
 > recipe below as historical context, not a runbook to execute against prod.
 
 This directory contains the **Phase 0 unblock** Flux manifests for getting
