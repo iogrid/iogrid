@@ -835,13 +835,34 @@ $env:IOGRID_PAIR_CODE='<token>'; iwr -useb https://iogrid.org/install/win | iex
    ([ADR 0001](adr/0001-ios-build-isolation.md), addenda 12 and 14).
 3. `iogridd pair` creates a key on the machine and redeems the token at `POST /api/v1/providers/pair` with a
    certificate request for that key. The key never leaves the machine. It identifies the machine: the same key
-   again is the same machine, another key is another machine, also with the same host name (it is then called
+   again is the same machine. With another key it is the same one if the mark of its hardware says so, see below;
+   else it is another machine, also with the same host name (it is then called
    "name (2)"). A machine that was suspended or deactivated is refused. The pairing can be repeated: the same token
    with the same key gives the same machine, also after the 30 minutes, so a lost answer leaves no second one.
    A machine that is in another account is refused (409) unless its owner says `IOGRID_CHANGE_ACCOUNT=1`.
 4. In the same transaction providers-svc notes on the token which machine used it. The page asks for that every 5
    seconds (`GET /api/v1/provide/pairing-tokens/{id}`) and shows the machine as soon as it reports in after the
    pairing. The id is the hash of the token; it pairs nothing.
+
+**One computer stands once on its owner's page.** Whoever takes the program off and puts it on again has a new key. So the
+program sends a mark with the token, `computer_mark`: an HMAC-SHA256 over a word of ours with the number that the
+system has (`daemon/crates/transport/src/same_computer.rs`). A virtual machine and a container send none, and neither does
+a computer without such a number.
+
+- providers-svc compares it only among the machines of the token's owner, and stores a hash of the mark together with the
+  owner's id. The same computer at two owners has two values there, and no query looks across owners.
+- The same mark with a new key takes the old entry over: its id, so its history and what it has earned, its name, the
+  settings of the owner and his pause. A removed one comes back. The old key ends at once.
+- Not taken over is what belonged to the program that was there: the mark for private builds, and every yes that was given
+  at the computer. ioGrid has to look at the Mac again. What it had to do ends with its next poll (`set_up_at` in the answer
+  of `build-trust`).
+- If the old key was heard in the last 15 seconds, these are two computers with one number, or a copy: two entries.
+- Without a mark on one of the two, an entry with the same name that is silent since then is only a question to the owner:
+  "Is this the same computer?" His yes removes the old one, which keeps its earnings, and gives its name to the new one.
+  Nothing happens by the name alone.
+
+The mark stands in no log, on no page and in no answer. A server from before it refuses a field that it does not know, and
+does not use the token; the program then asks once more without the mark.
 
 ### 11.2 Update a machine
 
