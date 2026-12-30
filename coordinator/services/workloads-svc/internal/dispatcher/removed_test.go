@@ -377,6 +377,34 @@ func TestCheck_TheMachineWasSetUpAgain(t *testing.T) {
 	}
 }
 
+// A program asks for builds and for programs in two questions. After the machine was set up again the new one has asked
+// one of them, and nothing goes there for what only the one before has asked.
+func TestPoll_TheMachineWasSetUpAgain(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	programs := e.computer("mac-1", "ada")
+	e.poll(d, newMac("mac-1"))
+	takes := func(when string, builds bool) {
+		t.Helper()
+		e.poll(d, programs)
+		m, err := e.st.Mac(bg, "mac-1")
+		if err != nil || m.Takes(store.PlatformIOS) != builds || !m.Takes(store.PlatformProgram) {
+			t.Errorf("%s: it takes %q, %v; builds: want %v", when, m.Platforms, err, builds)
+		}
+	}
+	takes("both questions of one program", true)
+	time.Sleep(2 * time.Millisecond)
+	e.mu.Lock()
+	again := e.trusted["mac-1"]
+	again.SetUpAt = time.Now().UTC()
+	e.trusted["mac-1"] = again
+	e.mu.Unlock()
+	time.Sleep(2 * time.Millisecond)
+	takes("set up again, and it has not asked for builds", false)
+	e.poll(d, newMac("mac-1"))
+	takes("it has asked for builds too", true)
+}
+
 // A computer with a program is taken out: the program goes on elsewhere, and where the computer was is
 // forgotten. It is so whether gateway-bff says it or the computer asks once more, and not before.
 func TestRemoved_ItsPlaceIsForgotten(t *testing.T) {
