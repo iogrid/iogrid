@@ -51,6 +51,8 @@ pub(crate) struct Tools {
     pub(crate) plutil: String,
     pub(crate) tmutil: String,
     pub(crate) caffeinate: String,
+    pub(crate) pmset: String,
+    pub(crate) ioreg: String,
     pub(crate) arch: String,
     pub(crate) sysctl: String,
     /// The Rosetta that macOS lends to a machine with Linux.
@@ -87,6 +89,8 @@ impl Default for Tools {
             plutil: program("/usr/bin", "plutil"),
             tmutil: program("/usr/bin", "tmutil"),
             caffeinate: program("/usr/bin", "caffeinate"),
+            pmset: program("/usr/bin", "pmset"),
+            ioreg: program("/usr/sbin", "ioreg"),
             arch: program("/usr/bin", "arch"),
             sysctl: program("/usr/sbin", "sysctl"),
             rosetta: "/Library/Apple/usr/libexec/oah/RosettaLinux/rosetta".into(),
@@ -246,9 +250,34 @@ fn blocks(file: &std::fs::Metadata) -> u64 {
 /// Keeps the Mac awake until it is dropped: a sleep ends downloads and builds. On
 /// battery a laptop sleeps all the same when its lid is closed.
 pub(crate) fn awake(tools: &Tools) -> Option<Child> {
+    caffeinate(tools, &["-i", "-s"])
+}
+
+/// The same while the Mac only waits for work: on mains power alone, so that a laptop on its
+/// battery sleeps as its owner is used to. The screen goes dark in both cases.
+pub(crate) fn awake_on_mains(tools: &Tools) -> Option<Child> {
+    caffeinate(tools, &["-s"])
+}
+
+/// Whether this Mac is awake for a minute only: it runs on its battery with the lid closed,
+/// where nothing holds it, and macOS wakes it now and then for mail and updates. No answer
+/// keeps nothing back.
+pub(crate) async fn only_dozes(tools: &Tools) -> bool {
+    let power = output(Command::new(&tools.pmset).args(["-g", "ps"]), ASK).await;
+    if !power.is_ok_and(|said| said.contains("'Battery Power'")) {
+        return false;
+    }
+    let ask = ["-r", "-k", "AppleClamshellState", "-d", "1"];
+    let lid = output(Command::new(&tools.ioreg).args(ask), ASK).await;
+    lid.is_ok_and(|said| said.contains("\"AppleClamshellState\" = Yes"))
+}
+
+fn caffeinate(tools: &Tools, how: &[&str]) -> Option<Child> {
     let mut command = Command::new(&tools.caffeinate);
     // `-w` ends it with this program, however that ends.
-    command.args(["-i", "-s", "-w", &std::process::id().to_string()]);
+    command
+        .args(how)
+        .args(["-w", &std::process::id().to_string()]);
     command.stdin(Stdio::null()).stdout(Stdio::null());
     let child = command.stderr(Stdio::null()).kill_on_drop(true).spawn();
     if let Err(e) = &child {
