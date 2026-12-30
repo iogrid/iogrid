@@ -61,7 +61,11 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 				return
 			}
-			route, act := actOf(r)
+			route, act, err := actOf(r)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "bad_request", err.Error())
+				return
+			}
 			if route == "" { // there is no such call, so nothing happens
 				next.ServeHTTP(w, r)
 				return
@@ -74,7 +78,6 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 			}
 			said := map[string]any{}
 			if !isLook {
-				var err error
 				if said, err = saidIn(r); err != nil {
 					writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
 					return
@@ -195,19 +198,25 @@ func asIs(r *http.Request) string {
 }
 
 // actOf gives the route of a call below /api/v1, and its name for the log: "POST /credit/grants", with the person or the
-// computer that a look is about. The name is made from the route and not from the path as it came: what somebody writes
-// in the place of an id is not kept unless it can be one.
-func actOf(r *http.Request) (route, act string) {
+// computer that a look is about. The name is made from the route and not from the path as it came. An id stands in it in
+// one form only, whichever of its forms was asked with, and what cannot be an id is an error: the log would not say whom
+// it was about, and two people would count as the same look.
+func actOf(r *http.Request) (route, act string, err error) {
 	here, found := chi.RouteContext(r.Context()), chi.NewRouteContext()
 	if here == nil || here.Routes == nil || !here.Routes.Match(found, r.Method, r.URL.Path) {
-		return "", ""
+		return "", "", nil
 	}
 	route = strings.TrimPrefix(strings.TrimPrefix(found.RoutePattern(), "/api/v1"), "/admin")
 	act = r.Method + " " + route
 	for i, name := range found.URLParams.Keys {
+		if name == "*" { // the rest of the path, for the router below; the pattern has it
+			continue
+		}
 		value := found.URLParams.Values[i]
-		if !partID.MatchString(value) {
-			value = notKept
+		if id, err := uuid.Parse(value); err == nil {
+			value = id.String()
+		} else if !partID.MatchString(value) {
+			return "", "", errors.New("invalid id")
 		}
 		act = strings.Replace(act, "{"+name+"}", value, 1)
 	}
@@ -216,7 +225,7 @@ func actOf(r *http.Request) (route, act string) {
 			act += " " + name + "=" + id.String()
 		}
 	}
-	return route, act
+	return route, act, nil
 }
 
 // listOfComputers is asked with POST and changes nothing (Computers).
@@ -227,8 +236,8 @@ const listOfComputers = "/providers/list"
 var sums = map[string]bool{"/alarms": true, "/network/traffic": true, "/work/days": true}
 
 // saidIn reads what the log keeps of the body, and puts the body back. A body that could mean something else to whoever
-// handles the call than it does to the log is refused: a second value behind the first, or a field written in another
-// way (Go takes "Amount" for "amount").
+// handles the call than it does to the log is refused: a second value behind the first, a field that comes twice, or one
+// written in another way (Go takes "Amount" for "amount").
 func saidIn(r *http.Request) (map[string]any, error) {
 	said := map[string]any{}
 	if r.Body == nil {
@@ -245,47 +254,63 @@ func saidIn(r *http.Request) (map[string]any, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return said, nil
 	}
-	body, all := map[string]any{}, json.NewDecoder(bytes.NewReader(raw))
+	all := json.NewDecoder(bytes.NewReader(raw))
 	all.UseNumber()
-	if err := all.Decode(&body); err != nil {
-		return nil, errors.New("the call is no JSON object")
+	if start, err := all.Token(); err != nil || start != json.Delim('{') {
+		return nil, errNoObject
 	}
-	if _, err := all.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("there is something behind the JSON object")
-	}
-	for name, value := range body {
+	for all.More() {
+		token, err := all.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return nil, errNoObject
+		}
+		var value any
+		if err := all.Decode(&value); err != nil {
+			return nil, errNoObject
+		}
 		keep, known := kept[name]
-		if !known {
-			return nil, errors.New("the call has a field that does not belong to it")
+		_, twice := said[name]
+		if !known || twice || value == nil {
+			return nil, errors.New("the call has a field that does not belong to it, has one twice or leaves one empty")
 		}
 		said[name] = notKept
 		if keep {
-			said[name] = asKept(value)
+			if said[name], ok = asKept(value); !ok {
+				return nil, errors.New("the call has a value that cannot be written down")
+			}
 		}
+	}
+	if _, err := all.Token(); err != nil { // the end of the object
+		return nil, errNoObject
+	}
+	if _, err := all.Token(); !errors.Is(err, io.EOF) {
+		return nil, errNoObject
 	}
 	return said, nil
 }
 
-// asKept is a value as the log keeps it.
-func asKept(value any) any {
+var errNoObject = errors.New("the call is not one JSON object and nothing else")
+
+// asKept is a value as the log keeps it, and whether it can keep it.
+func asKept(value any) (any, bool) {
 	switch v := value.(type) {
-	case nil, bool, json.Number:
-		return v
+	case bool, json.Number:
+		return v, true
 	case string:
-		if v == "" || plain.MatchString(v) {
-			return v
-		}
+		return v, v == "" || plain.MatchString(v)
 	case []any:
 		if len(v) > 50 {
-			return fmt.Sprintf("%d of them", len(v))
+			return fmt.Sprintf("%d of them", len(v)), true
 		}
-		all := make([]any, len(v))
-		for i, one := range v {
-			all[i] = asKept(one)
+		for _, one := range v {
+			if s, ok := one.(string); !ok || !plain.MatchString(s) {
+				return nil, false
+			}
 		}
-		return all
+		return v, true
 	}
-	return notKept
+	return nil, false
 }
 
 func (a *API) beginAct(ctx context.Context, by, act string, said map[string]any) (int64, error) {

@@ -205,6 +205,7 @@ else. Handlers are in
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
+| `POST /admin/providers/list` | page | ADMIN role. All computers with their owners' ids. It changes nothing; the look is in the log of what administrators do |
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `GET /admin/credit/accounts/{id}/balance` | any workspace id | ADMIN role. What its members see of it, without the wallets. The log of gateway-bff says who has opened whose, and when |
 | `POST /admin/people/find` | an address, whole, in the body | ADMIN role. Who has an account with it, that person's own workspace, and whether it is invited; nothing for a part of one. No log has the address |

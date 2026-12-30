@@ -147,7 +147,7 @@ func report(w http.ResponseWriter, r *http.Request, t Traffic) {
 	}
 	kept, err := t.Add(r.Context(), provider, body.Run, all)
 	if errors.Is(err, store.ErrReporting) {
-		respondError(w, http.StatusTooManyRequests, err.Error())
+		respondError(w, http.StatusTooManyRequests, "another report of this computer is being added")
 		return
 	}
 	if err != nil {

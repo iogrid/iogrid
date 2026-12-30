@@ -111,13 +111,19 @@ func TestActs(t *testing.T) {
 		`identity POST /internal/v1/people/find {"mail":"ann@example.org","by":"`+person+`"}`, end(200))
 
 	// Nor does a sentence, or what stands in the place of an id.
-	call("ADMIN", "POST", "/credit/grants", `{"id":"for ann@example.org","amount":"5"}`, 200,
-		act("POST /credit/grants", map[string]any{"id": "(not kept)", "amount": "5"}),
-		`billing POST /v1/credit/grants {"id":"for ann@example.org","amount":"5","by":"`+person+`"}`, end(200))
-	call("ADMIN", "POST", "/credit/holds/ann@example.org/refund", `{}`, 400, act("POST /credit/holds/(not kept)/refund", none), end(400))
+	call("ADMIN", "POST", "/credit/grants", `{"id":"for ann@example.org","amount":"5"}`, 400)
+	call("ADMIN", "POST", "/credit/grants", `{"workspace_id":"{`+other+`}","amount":"5"}`, 400)
+	call("ADMIN", "POST", "/credit/holds/ann@example.org/refund", `{}`, 400)
+
+	// An id has one name in the log, however it is written, so a look at another person is another look.
+	for _, id := range []string{"66666666-6666-4666-8666-666666666666", "77777777-7777-4777-8777-777777777777"} {
+		call("ADMIN", "GET", "/providers/%7B"+id+"%7D/build-trust", "", 200, act("GET /providers/"+id+"/build-trust", none),
+			"providers GET /internal/v1/providers/"+id+"/build-trust", end(200))
+		call("ADMIN", "GET", "/providers/"+id+"/build-trust", "", 200, "providers GET /internal/v1/providers/"+id+"/build-trust")
+	}
 
 	// The log and whoever does it read the same, or it is refused.
-	for _, two := range []string{`{"amount":"1","Amount":"1000"}`, `{"AMOUNT":"1000"}`, `{"amount":"1"} {"amount":"1000"}`, `{"amount":"1"}x`, `["amount"]`, `{"tran\u017faction":"x"}`} {
+	for _, two := range []string{`{"amount":"1","Amount":"1000"}`, `{"AMOUNT":"1000"}`, `{"amount":"1"} {"amount":"1000"}`, `{"amount":"1"}x`, `{"amount":"1000","amount":null}`, `{"amount":"1","amount":"1000"}`, `{"amount":null}`, `{"amount":{"a":1}}`, `{"amount":"1"`, `null`, `["amount"]`, `{"tran\u017faction":"x"}`} {
 		call("ADMIN", "POST", "/credit/grants", two, 400)
 	}
 	call("ADMIN", "POST", "/no/such/call", `{}`, 404)
