@@ -158,6 +158,10 @@ pub struct DaemonConfig {
     /// models: that was given to a text that says so. Only at the Mac itself, as the other.
     #[serde(default)]
     pub programs_of_others: bool,
+    /// Whether ioGrid's own AI models are among the programs of this Mac. Normally yes, for a yes to `programs`
+    /// is one to them. Without them it runs customers' programs alone, and fetches and measures no model.
+    #[serde(default = "yes")]
+    pub ai_models: bool,
     /// The last order of the owner on the website to switch something off that is in these
     /// settings (`iogrid_workload_ios::SwitchOff`).
     #[serde(default)]
@@ -194,6 +198,9 @@ pub struct DaemonConfig {
 
 fn default_web_url() -> String {
     "https://iogrid.org".into()
+}
+fn yes() -> bool {
+    true
 }
 fn default_ios_max_builds() -> usize {
     1
@@ -290,6 +297,7 @@ impl Default for DaemonConfig {
             android_builds: false,
             programs: false,
             programs_of_others: false,
+            ai_models: true,
             last_switch_off: 0,
             give_space_back: false,
             ios_max_builds: default_ios_max_builds(),
@@ -335,11 +343,12 @@ impl DaemonConfig {
     }
 
     /// The owner's word on `programs`. A no takes that on programs of others back: a later yes to our own models
-    /// is none to those.
+    /// is none to those. And it is one to the models again, whatever stood here before.
     pub fn switch_programs(&mut self, on: bool) {
         self.programs = on;
         if !on {
             self.switch_programs_of_others(false);
+            self.ai_models = true;
         }
     }
 

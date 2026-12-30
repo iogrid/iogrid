@@ -128,6 +128,8 @@ struct Parts {
     state: String,
     /// Of customers' programs. Empty: the owner has not said yes to those.
     others: String,
+    /// The owner wants none of our own ones here ([`crate::DaemonConfig::ai_models`]).
+    unwanted: bool,
     /// Of our own ones, how many models are ready.
     ready: usize,
     /// What is done at this moment.
@@ -164,6 +166,9 @@ impl Parts {
         let mut text = self.state.clone();
         if !self.others.is_empty() {
             text += &format!("\n{OF_OTHERS}{}", self.others);
+        }
+        if self.unwanted {
+            return text + "\nAI models on the graphics chip: you have switched them off";
         }
         text += &match self.ready {
             0 => "\nAI models on the graphics chip: none is ready yet".to_string(),
@@ -708,6 +713,10 @@ pub(crate) fn spawn(
     let (end, ends) = tokio::sync::watch::channel(false);
     let config = config.clone();
     let task = tokio::spawn(async move {
+        let models = config.ai_models;
+        if !models {
+            away(&config.state_dir);
+        }
         let marks = match marks_of(&config.state_dir, &look::boot().await) {
             Ok(marks) => marks,
             Err(e) => {
@@ -784,6 +793,7 @@ pub(crate) fn spawn(
             }
         };
         let words = Arc::new(Words::new(tell));
+        words.change(|p| p.unwanted = !models);
         let service = Service::new(http.clone(), &config.coordinator_url, &config.provider_id);
         let asks = Arc::clone(&allows);
         let worker = Worker::new(place, service, move || asks(), the_line.stands());
@@ -829,13 +839,34 @@ pub(crate) fn spawn(
                 renewal.ask();
             }
         };
+        // Without them nothing is fetched and nothing measured, so this Mac offers none. A no while they are here
+        // counts when the call that is worked on is over: then this program starts again.
+        let ours = async {
+            if models {
+                ready.run().await;
+            }
+        };
+        let watch_ours = async {
+            if models {
+                let wanted = AtomicBool::new(true);
+                watch_the_yes(&config.state_dir, &wanted, |c| c.ai_models).await;
+                renewal.ask();
+            }
+        };
         let mut told_to_end = ends.clone();
         let ordinary = async {
             let _ = told_to_end.wait_for(|end| *end).await;
             keepers.marks.ordinary_end();
         };
         let beside = async {
-            tokio::join!(ordinary, watch, watch_others, gets_the_machine, ready.run());
+            tokio::join!(
+                ordinary,
+                watch,
+                watch_others,
+                watch_ours,
+                gets_the_machine,
+                ours
+            );
         };
         let work = async {
             tokio::select! {
@@ -883,6 +914,12 @@ mod tests {
         words.state("ready".into(), "none now: it is busy".into());
         let second = now.lock().lines().nth(1).unwrap().to_string();
         assert_eq!(second, "programs of other people: none now: it is busy");
+        words.change(|p| p.unwanted = true);
+        let third = now.lock().lines().nth(2).unwrap().to_string();
+        assert_eq!(
+            third,
+            "AI models on the graphics chip: you have switched them off"
+        );
     }
 
     /// The owner's two words, and the machines: without one of the three no customer's program comes.

@@ -201,6 +201,11 @@ enum Cmd {
         /// counts at once, on with the next start.
         #[arg(long, env = "IOGRID_PROGRAMS_OF_OTHERS", value_parser = BoolishValueParser::new())]
         programs_of_others: Option<bool>,
+        /// Whether ioGrid's own AI models are among the programs of this Mac (true or false). Normally they are.
+        /// With false it runs customers' programs alone, and what is here of the models is deleted. Both count
+        /// with the next start, which comes by itself after a false.
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        ai_models: Option<bool>,
         /// Whether your own iPhone, iPad or Mac goes into the internet through this computer (true
         /// or false). Normally not. No customer gets in with it. Only here and in the browser on
         /// this computer, so that no website can switch it on. Both count at once.
@@ -499,6 +504,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             share_connection,
             programs,
             programs_of_others,
+            ai_models,
             own_devices,
         }) => {
             if let Some(yes) = own_devices {
@@ -510,6 +516,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 share_connection,
                 programs,
                 programs_of_others,
+                ai_models,
             )
         }
         #[cfg(target_os = "linux")]
@@ -867,6 +874,7 @@ fn run_configure(
     share_connection: Option<bool>,
     programs: Option<bool>,
     programs_of_others: Option<bool>,
+    ai_models: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
@@ -877,6 +885,12 @@ fn run_configure(
         anyhow::bail!("--programs-of-others needs --programs true: nothing was changed");
     }
     config.switch_programs_of_others(of_others);
+    if let Some(models) = ai_models {
+        if !models && !of_others {
+            anyhow::bail!("--ai-models false needs --programs-of-others true, or nothing would run here: nothing was changed. To switch all of it off: --programs false");
+        }
+        config.ai_models = models;
+    }
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
@@ -1721,7 +1735,7 @@ mod cli_tests {
         // What is stored beside it says nothing about it.
         let_own_devices(&state, true).unwrap();
         let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
-        run_configure(&state, &cli, None, None, None).unwrap();
+        run_configure(&state, &cli, None, None, None, None).unwrap();
         assert!(own_devices::chosen(&state));
     }
 
@@ -1741,7 +1755,7 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None, None).unwrap();
         assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
         // This one belongs to `configure`, so nothing that starts the program can bring it.
         let share = ["--share-connection", "yes"];
@@ -1758,15 +1772,26 @@ mod cli_tests {
         };
         assert_eq!((programs, programs_of_others), (None, None));
         // On a Mac this is a yes beside the first one, never without it.
-        assert!(run_configure(dir.path(), &cli, None, None, Some(true)).is_err());
-        run_configure(dir.path(), &cli, share_connection, Some(true), None).unwrap();
+        assert!(run_configure(dir.path(), &cli, None, None, Some(true), None).is_err());
+        run_configure(dir.path(), &cli, share_connection, Some(true), None, None).unwrap();
         let of_others = || DaemonConfig::read(dir.path()).unwrap().programs_of_others;
         assert!(!of_others());
-        run_configure(dir.path(), &cli, None, None, Some(true)).unwrap();
-        assert!(of_others());
+        // Without ioGrid's models a Mac runs those of customers, or nothing at all.
+        let models = || DaemonConfig::read(dir.path()).unwrap().ai_models;
+        assert!(run_configure(dir.path(), &cli, None, None, None, Some(false)).is_err());
+        assert!(models());
+        run_configure(dir.path(), &cli, None, None, Some(true), Some(false)).unwrap();
+        assert!(of_others() && !models());
+        run_configure(dir.path(), &cli, None, None, None, None).unwrap();
+        assert!(of_others() && !models());
+        // Whoever switches all of it off and on again has the models, as everybody.
+        run_configure(dir.path(), &cli, None, Some(false), None, None).unwrap();
+        assert!(!of_others() && models());
+        run_configure(dir.path(), &cli, None, Some(true), Some(true), None).unwrap();
+        assert!(of_others() && models());
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
         assert!(cfg.share_connection && cfg.programs && cfg.programs_of_others);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
