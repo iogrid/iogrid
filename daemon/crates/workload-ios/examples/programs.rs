@@ -138,44 +138,18 @@ print("end")
 ways = [line.split() for line in open("/proc/net/tcp").readlines()[1:]]
 print(sum(to.endswith(":1F90") and how in ("01", "02", "08") for _, _, to, how, *_ in ways))
 "#;
-    /// The machine's socket to the Mac: all numbers of a machine that mean something, and all ports that could. The
-    /// last line says how the kernel has refused how many.
+    /// The machine's socket to the Mac, asked for by the numbers of arm64: as everybody does it, with more bits than
+    /// the kernel reads, and by the way that a filter for system calls does not see.
     const SOCKETS: &str = r#"
-import errno, select, socket, time
-VSOCK, ANYONE = 40, 0xffffffff
-taken = socket.socket(VSOCK, socket.SOCK_STREAM)
-try:
-    taken.bind((ANYONE, 8080))
-    print("TOOK the port of the machine")
-except OSError as e: print("the port of the machine:", errno.errorcode[e.errno])
-taken.close()
-waits, said = {}, {}
-def heard(code):
-    name = errno.errorcode.get(code, code)
-    said[name] = said.get(name, 0) + 1
-def tried(who, port):
-    s = socket.socket(VSOCK, socket.SOCK_STREAM)
-    s.setblocking(False)
-    code = s.connect_ex((who, port))
-    if code == 0: print("REACHED", who, port)
-    elif code == errno.EINPROGRESS: waits[s] = (who, port)
-    else: heard(code)
-for ports in [range(1, 700)], [range(700, 1100), (2222, 5000, 5900, 8000, 8080, 8443, 9000, 9999, 49152, 65535, 1 << 31)]:
-    for port in ports[0] if len(ports) == 1 else [*ports[0], *ports[1]]: tried(2, port)
-    for who in (0, 1, 3, 4, 5, ANYONE):
-        for port in (1, 22, 1024, 8080): tried(who, port)
-    until = time.time() + 5
-    while waits and time.time() < until:
-        for s in select.select([], list(waits), [], 1)[1]:
-            code = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-            if code == 0: print("REACHED", *waits[s])
-            else: heard(code)
-            s.close()
-            del waits[s]
-    if waits: said["no answer"] = said.get("no answer", 0) + len(waits)
-    for s in waits: s.close()
-    waits.clear()
-print(said)
+import ctypes, errno, socket
+libc = ctypes.CDLL(None, use_errno=True)
+def tried(what, *call):
+    code = libc.syscall(*map(ctypes.c_long, call))
+    print("OPEN" if code >= 0 else errno.errorcode[ctypes.get_errno()], what)
+SOCKET, IO_URING_SETUP, VSOCK = 198, 425, 40
+tried("socket", SOCKET, VSOCK, socket.SOCK_STREAM, 0)
+tried("more bits", SOCKET, 1 << 32 | VSOCK, socket.SOCK_STREAM, 0)
+tried("io_uring", IO_URING_SETUP, 8, 0)
 "#;
     /// As many as it gets, and as much as it can write.
     const AS_MUCH: &str = r#"
@@ -624,8 +598,9 @@ print("still here")
         while here.memory_on_offer().await >= all {
             sleep(Duration::from_millis(5)).await;
         }
-        println!("it comes");
+        // Before the word: whoever hears it stops this at once, and the time after it would be that of its going on.
         let stopped = SystemTime::now();
+        println!("it comes");
         while stopped.elapsed().unwrap_or_default() < STANDS / 2 {
             sleep(Duration::from_millis(5)).await;
         }
@@ -867,20 +842,14 @@ print("still here")
         );
     }
 
-    /// The way in is a socket that every program of a machine can open too.
+    /// The way in is a socket that every program of a machine could open too. Some hundreds at once are the end of
+    /// Apple's process, so it gets none.
     async fn nobody_on_the_socket(here: &Here, order: &Order) {
         let said = here.inside(order, SOCKETS).await;
-        println!("      the machine's socket says {said:?}");
-        let good = |s: &String| {
-            s.contains("EADDRINUSE")
-                && !s.contains("REACHED")
-                && !s.contains("TOOK")
-                && s.ends_with('}')
-        };
         holds(
             8,
-            "it reaches nobody over the machine's socket, on 1100 ports of the Mac",
-            said.as_ref().is_ok_and(good),
+            "it gets no socket to the Mac, and no other way to open one",
+            said.as_deref() == Ok("EAFNOSUPPORT socket\nEAFNOSUPPORT more bits\nEPERM io_uring"),
             &said,
         );
         let said = here.inside(order, "print('still here')").await;
@@ -892,9 +861,8 @@ print("still here")
         );
     }
 
-    /// The files that the process of Tart and Apple's process for the machine have open. Nothing where there is no
-    /// `lsof`.
-    /// The files that Tart and Apple's process have open for this machine. A line is two of them, and one.
+    /// The files that Tart and Apple's process have open for this machine. A line is two of them, and one. Nothing
+    /// where there is no `lsof`.
     async fn open_files(run: &RunId) -> [usize; 2] {
         let mut many = [0; 2];
         let names = [run.as_str(), "com.apple.Virtualization.VirtualMachine"];

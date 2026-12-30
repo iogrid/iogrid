@@ -19,6 +19,8 @@ use crate::{frame, read_head, words, Ask, Kind, No, Say, Start, Tell, HEAD, LONG
 /// So much goes out at once. Above 32 KB Linux hands a packet over in several parts, and not everybody on the other
 /// side of a virtual machine reads more than the first one (vhost-device-vsock 0.4.0 loses the packet without a word).
 const PIECE: usize = 16 << 10;
+/// So long a program may be busy when somebody comes. The kernel knocks again after 1, 3 and 7 seconds, and iogridd waits 10.
+const KNOCKS: Duration = Duration::from_secs(8);
 
 /// What stands behind the lines: the machine itself, or a stand-in where there is none.
 pub trait Inside: Send + Sync + 'static {
@@ -183,11 +185,16 @@ impl<I: Inside> Machine<I> {
     /// A way from its beginning to its end. After it the line is free.
     fn connect(&self, line: &UnixStream, port: u16, way: u64) -> io::Result<()> {
         let there = self.inside.enter_network().and_then(|()| {
-            // Most listen on all addresses or on this one; some only on the other.
             let to = |ip: std::net::IpAddr| {
-                TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_secs(5))
+                TcpStream::connect_timeout(&SocketAddr::new(ip, port), KNOCKS)
             };
-            to(Ipv4Addr::LOCALHOST.into()).or_else(|_| to(Ipv6Addr::LOCALHOST.into()))
+            // Most listen on all addresses or on this one; some only on the other. One that is only busy is here.
+            match to(Ipv4Addr::LOCALHOST.into()) {
+                Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
+                    to(Ipv6Addr::LOCALHOST.into())
+                }
+                there => there,
+            }
         });
         let program = match there {
             Ok(program) => Arc::new(program),

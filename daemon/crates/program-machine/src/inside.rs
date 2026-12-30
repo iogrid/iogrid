@@ -16,6 +16,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use nix::kmod::{finit_module, ModuleInitFlags};
+use nix::libc;
 use nix::mount::{mount, MsFlags};
 use nix::sched::{setns, unshare, CloneFlags};
 use nix::sys::resource::{setrlimit, Resource};
@@ -24,6 +25,10 @@ use nix::sys::socket as sock;
 use nix::sys::stat::{makedev, mknod, umask, Mode, SFlag};
 use nix::unistd::{Gid, Pid, Uid};
 use rustix::thread::{remove_capability_from_bounding_set, CapabilitySet};
+use seccompiler::{
+    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+    SeccompRule,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::serve::{serve, Inside};
@@ -83,6 +88,8 @@ fn boot() -> io::Result<OwnedFd> {
     fs::write("/proc/sys/kernel/core_pattern", "")?;
     // In one of its own a program could mount what `rights` takes from it.
     fs::write("/proc/sys/user/max_user_namespaces", "0")?;
+    // It opens sockets too, and `no_socket_to_the_mac` does not see them.
+    fs::write("/proc/sys/kernel/io_uring_disabled", "2")?;
     // Its group holds a program at its memory. Without this a small machine would refuse what it only reserves.
     fs::write("/proc/sys/vm/overcommit_memory", "1")?;
     fs::write("/sys/fs/cgroup/cgroup.subtree_control", "+memory +pids")?;
@@ -564,12 +571,47 @@ fn rights(begin: &Begin) -> io::Result<()> {
     nix::unistd::setgid(Gid::from_raw(begin.gid))?;
     nix::unistd::setuid(Uid::from_raw(begin.uid))?;
     rustix::thread::set_no_new_privs(true)?;
-    Ok(())
+    no_socket_to_the_mac().map_err(io::Error::other)
+}
+
+/// The machine's socket to the Mac belongs to no network that could be taken away. At its other end is a process of
+/// Apple that breaks down when somebody opens some hundreds at once (macOS 26.7.4), and no program has any use for it.
+/// So for a program there is no such kind of socket, as in the place on Linux.
+fn no_socket_to_the_mac() -> Result<(), seccompiler::Error> {
+    // The kernel reads no more than these 32 bits either.
+    let (first, length) = (0, SeccompCmpArgLen::Dword);
+    let vsock = SeccompCondition::new(first, length, SeccompCmpOp::Eq, libc::AF_VSOCK as u64)?;
+    let filter = SeccompFilter::new(
+        [(libc::SYS_socket, vec![SeccompRule::new(vec![vsock])?])].into(),
+        SeccompAction::Allow,
+        SeccompAction::Errno(libc::EAFNOSUPPORT as u32),
+        std::env::consts::ARCH.try_into()?,
+    )?;
+    seccompiler::apply_filter(&BpfProgram::try_from(filter)?)
 }
 
 #[cfg(test)]
 mod tests {
+    use nix::errno::Errno;
+
     use super::*;
+
+    #[test]
+    fn a_program_gets_no_socket_to_the_mac() {
+        // For good, but only for this thread.
+        let program = thread::spawn(|| {
+            rustix::thread::set_no_new_privs(true).unwrap();
+            no_socket_to_the_mac().unwrap();
+            let socket = |family| {
+                let (kind, flags) = (sock::SockType::Stream, sock::SockFlag::empty());
+                sock::socket(family, kind, flags, None).map(drop)
+            };
+            assert_eq!(socket(sock::AddressFamily::Vsock), Err(Errno::EAFNOSUPPORT));
+            assert_eq!(socket(sock::AddressFamily::Inet), Ok(()));
+            assert_eq!(socket(sock::AddressFamily::Unix), Ok(()));
+        });
+        program.join().unwrap();
+    }
 
     #[test]
     fn a_signal_is_read_as_images_write_it() {

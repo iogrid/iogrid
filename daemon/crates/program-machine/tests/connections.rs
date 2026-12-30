@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -261,6 +261,33 @@ fn a_customer_who_goes_away_is_gone_for_the_program() {
     // That needs no last word.
     stream.write_all(&words(&way(&port, 3)).unwrap()).unwrap();
     assert_eq!(said(&mut stream), Say::Open);
+}
+
+/// Its queue is full, so the kernel lets everybody else knock again: after one second, after three, after seven.
+#[test]
+fn who_comes_to_a_busy_program_waits_for_it() {
+    let machine = Machine::with(STAYS);
+    let (inet, kind) = (net::AddressFamily::INET, net::SocketType::STREAM);
+    let busy = net::socket(inet, kind, None).unwrap();
+    net::bind(&busy, &SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+    net::listen(&busy, 0).unwrap();
+    let busy = TcpListener::from(busy);
+    let there = busy.local_addr().unwrap();
+    let first = TcpStream::connect(there).unwrap();
+    let mut stream = machine.ask(&way(&busy, 1));
+    std::thread::sleep(Duration::from_secs(6));
+    drop(busy.accept().unwrap());
+    drop(first);
+    assert_eq!(said(&mut stream), Say::Open);
+    busy.accept().unwrap();
+
+    // One that never has time is not one that is not there.
+    let _first = TcpStream::connect(there).unwrap();
+    let mut stream = machine.ask(&way(&busy, 2));
+    let Say::No(No::Start(why)) = said(&mut stream) else {
+        panic!("it has opened");
+    };
+    assert!(why.contains("timed out"), "{why}");
 }
 
 /// Reads on until the machine has said its last word about a way.
