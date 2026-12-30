@@ -24,6 +24,8 @@ const RESTS: [Duration; 5] = [
 const GIVES_UP: usize = 3;
 /// After a run of this length the count begins anew.
 const WENT_WELL: Duration = Duration::from_secs(3600);
+/// Two programs with one model that break within so long have one cause.
+const AT_ONCE: Duration = Duration::from_secs(10);
 
 /// The faults of all models of this Mac, for as long as iogridd runs.
 #[derive(Default)]
@@ -34,6 +36,7 @@ pub(crate) struct Brake {
 
 struct Faults {
     count: usize,
+    at: Instant,
     last: String,
     rests_until: Instant,
     measured: bool,
@@ -52,12 +55,19 @@ impl Brake {
     /// A program of ours has ended by a fault, after so long.
     pub(crate) fn broke(&self, model: &'static str, ran: Duration, why: &str) {
         let mut faults = self.faults.lock();
+        // The other one of two, which ran at the last fault already.
+        let same = |f: &Faults| f.at.elapsed() < AT_ONCE.min(ran);
+        if faults.get(model).is_some_and(same) {
+            tracing::warn!(model, %why, "another program for AI has broken with it");
+            return;
+        }
         let before = faults.get(model).map_or(0, |f| f.count);
         let count = if ran < WENT_WELL { before + 1 } else { 1 };
         let rests = RESTS[count.min(RESTS.len()) - 1];
         tracing::warn!(model, count, ?rests, %why, "a program for AI has broken and rests");
         let now = Faults {
             count,
+            at: Instant::now(),
             last: why.into(),
             rests_until: Instant::now() + rests,
             measured: false,
@@ -134,6 +144,27 @@ mod tests {
         let why = "w needed too much memory, 6 times one soon after the other";
         assert_eq!(gave_up.why, why);
         assert!(!brake.holds("another"));
+    }
+
+    /// The driver of the graphics chip begins anew, for instance, and both copies of a model end with it.
+    #[tokio::test(start_paused = true)]
+    async fn two_that_break_at_the_same_moment_are_one_fault() {
+        let brake = Brake::default();
+        for minutes in [1, 5] {
+            brake.broke("w", MINUTE, "w has ended by itself with 9");
+            tokio::time::advance(Duration::from_secs(1)).await;
+            brake.broke("w", MINUTE, "w has ended by itself with 9");
+            assert!(brake.gave_up("w").is_none());
+            tokio::time::advance(MINUTE * minutes - Duration::from_secs(2)).await;
+            assert!(brake.holds("w"));
+            tokio::time::advance(Duration::from_secs(1)).await;
+            assert!(!brake.holds("w"), "after {minutes} minutes");
+        }
+        // One that has begun after the fault breaks anew, however soon.
+        brake.broke("w", Duration::ZERO, "no such device");
+        brake.broke("w", Duration::ZERO, "no such device");
+        let why = "no such device, 4 times one soon after the other";
+        assert_eq!(brake.gave_up("w").unwrap().why, why);
     }
 
     #[tokio::test(start_paused = true)]

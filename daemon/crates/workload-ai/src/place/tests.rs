@@ -862,8 +862,11 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     ];
     assert_eq!(set.place.could_take(), small);
     let _sound = set.begin("whisper-small.en", 1).await;
-    // Not a second copy of one program, and not more than fits beside it.
-    assert_eq!(set.place.could_take(), [small[1], small[3], small[4]]);
+    // A second one of it too, and not more than fits beside the first.
+    assert_eq!(
+        set.place.could_take(),
+        [small[0], small[1], small[3], small[4]]
+    );
     set.engine.has.lock().retain(|m| *m != "zonos3-mini");
     assert!(!set.place.could_take().contains(&"zonos3-mini"));
     let why = set.place.prepare(&order("zonos3-mini", 2)).await;
@@ -878,6 +881,93 @@ async fn a_mac_takes_what_fits_and_what_it_has() {
     busy.taken.store(true, SeqCst);
     assert!(busy.place.could_take().is_empty() && busy.place.offer().await.is_err());
     assert!(busy.place.prepare(&order("zonos3-mini", 1)).await.is_err());
+}
+
+/// What hears and what speaks may be here twice, so that two customers need not take turns at one program.
+#[tokio::test]
+async fn a_mac_takes_two_of_a_model_that_hears_or_speaks() {
+    let set = set(20_000);
+    let offered = |model: &str| set.place.could_take().contains(&model);
+    let mut runs = Vec::new();
+    for (n, model) in ["cohere-transcribe-2.0", "zonos3-mini"].iter().enumerate() {
+        for copy in 0..2 {
+            assert!(offered(model), "{model}, {copy} here");
+            runs.push(set.begin(model, u8::try_from(2 * n + copy).unwrap()).await);
+        }
+        assert!(!offered(model), "a third {model}");
+        let third = set.place.prepare(&order(model, 9)).await;
+        assert!(matches!(third, Err(Trouble::Here(w)) if w.contains("runs here already")));
+    }
+    // One goes, and there is room for one again.
+    set.place.clean(&runs[0].run_id).await.unwrap();
+    assert!(offered("cohere-transcribe-2.0") && !offered("zonos3-mini"));
+    // A chat model needs its memory for itself.
+    let chat = "gemma-4-e2b";
+    assert!(offered(chat));
+    set.begin(chat, 5).await;
+    assert!(!offered(chat));
+}
+
+/// The second one counts like any other program: with 16 GB of memory there are two of each, with 8 GB one.
+#[tokio::test]
+async fn a_second_one_needs_its_own_memory() {
+    for (memory, graphics, listener, copies) in [
+        (16 << 10, 10_922, "cohere-transcribe-2.0", 2),
+        (8 << 10, 5461, "whisper-small.en", 1),
+    ] {
+        let set = set(room_mib(memory, graphics));
+        for n in 0..copies {
+            set.begin(listener, n).await;
+            set.begin("zonos3-mini", 2 + n).await;
+        }
+        assert!(set.place.could_take().is_empty(), "{memory} MiB");
+        let one_more = set.place.prepare(&order("zonos3-mini", 9)).await;
+        assert!(matches!(one_more, Err(Trouble::Here(_))));
+    }
+}
+
+/// Two customers speak at the same time, each in the pauses of the other. At one program each of them would wait
+/// for a fresh one at every turn. The Mac still does one call after the other.
+#[tokio::test]
+async fn two_customers_at_two_programs_wait_for_no_fresh_one() {
+    let set = set(8000);
+    let first = set.begin("zonos3-mini", 1).await;
+    let second = set.begin("zonos3-mini", 2).await;
+    set.engine.gate.add_permits(12);
+    for _ in 0..3 {
+        // One after the other, with a pause in which a single program would have changed its customer.
+        for (whose, order) in [("a", &first), ("b", &second)] {
+            let (status, _) = set.call_of(whose, order, whose).await.unwrap();
+            assert_eq!((status, set.begun()), (StatusCode::OK, 2));
+            passes(Duration::from_secs(11)).await;
+        }
+        // And both at once.
+        let calls = [("a", &first), ("b", &second)].map(|(w, o)| set.call_of(w, o, w));
+        for call in calls {
+            assert_eq!(call.await.unwrap().0, StatusCode::OK);
+        }
+    }
+    assert_eq!(set.engine.asked.lock().len(), 12);
+    assert_eq!(set.engine.most.load(SeqCst), 1, "one call at a time");
+    assert_eq!(set.begun(), 2);
+    assert_eq!(set.engine.told_to_end.load(SeqCst), 0);
+}
+
+/// The other one of two goes on when one breaks, and no third one comes while the model rests.
+#[tokio::test]
+async fn one_of_two_breaks_and_the_other_goes_on() {
+    let set = set(8000);
+    let first = set.begin("zonos3-mini", 1).await;
+    let second = set.begin("zonos3-mini", 2).await;
+    set.exits.lock()[0].send_replace(Some(9));
+    assert!(set.place.ended(&first.run_id).await.is_err());
+    set.place.clean(&first.run_id).await.unwrap();
+    assert!(!set.place.could_take().contains(&"zonos3-mini"), "it rests");
+    set.engine.gate.add_permits(1);
+    assert_eq!(set.call(&second, "a text").await.unwrap().0, StatusCode::OK);
+    assert!(set.taken.load(SeqCst), "this Mac is still ours");
+    set.place.brake.measured("zonos3-mini");
+    set.begin("zonos3-mini", 3).await;
 }
 
 #[tokio::test]
@@ -951,22 +1041,25 @@ async fn a_mac_measures_itself_and_a_build_comes_first() {
     becomes("the Mac is free", || !set.taken.load(SeqCst)).await;
 }
 
-/// A second model is measured while the first one has customers: they wait for one call of it, and not for all.
+/// A model is measured while another one has customers, or a copy of the same one: they wait for one call of it,
+/// and not for all.
 #[tokio::test]
 async fn customers_do_not_wait_for_a_whole_measurement() {
-    let set = set(8000);
-    let voice = set.begin("zonos3-mini", 1).await;
-    let pack = a_pack();
-    let sound = list::find("whisper-small.en").unwrap();
-    let (place, at) = (Arc::clone(&set.place), pack.path().to_path_buf());
-    let measures = tokio::spawn(async move { place.measure(sound, false, &at).await });
-    set.until(1).await;
-    let customer = set.call(&voice, "good evening");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    // The end of the call that is measured now, and then the customer's.
-    set.engine.gate.add_permits(2);
-    assert_eq!(customer.await.unwrap().0, StatusCode::OK);
-    assert!(!measures.is_finished());
-    set.engine.gate.add_permits(6);
-    assert!(measures.await.unwrap().unwrap().is_ok());
+    for has_customers in ["zonos3-mini", "whisper-small.en"] {
+        let set = set(8000);
+        let runs = set.begin(has_customers, 1).await;
+        let pack = a_pack();
+        let sound = list::find("whisper-small.en").unwrap();
+        let (place, at) = (Arc::clone(&set.place), pack.path().to_path_buf());
+        let measures = tokio::spawn(async move { place.measure(sound, false, &at).await });
+        set.until(1).await;
+        let customer = set.call(&runs, "good evening");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The end of the call that is measured now, and then the customer's.
+        set.engine.gate.add_permits(2);
+        assert_eq!(customer.await.unwrap().0, StatusCode::OK);
+        assert!(!measures.is_finished());
+        set.engine.gate.add_permits(6);
+        assert!(measures.await.unwrap().unwrap().is_ok());
+    }
 }
