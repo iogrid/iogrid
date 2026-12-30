@@ -153,6 +153,7 @@ func TestRealAPIServer(t *testing.T) {
 	r := kube{t}
 	r.install()
 	roller := r.as(namespace, "image-roller")
+	before := mustRead(r, roller, Own)
 	const report = "antiabuse-svc-transparency-report"
 	next := func(name string) string { return "image: '" + img(name, 2) + "'" }
 
@@ -304,6 +305,21 @@ func TestRealAPIServer(t *testing.T) {
 		err = roller.write(t.Context(), admin, o, patch{images: map[string]string{"admin": img("admin", 3)}})
 		if !errors.As(err, &no) || no.code != http.StatusConflict || !passes(err) {
 			t.Error(err)
+		}
+	})
+	t.Run("both of its own images at once", func(t *testing.T) {
+		for i := range 40 {
+			o := mustRead(kube{t}, roller, Own)
+			both := patch{images: map[string]string{itself: img(Own.Image, i%2+2), backup: img(Own.Image, i%2+3)}}
+			if err := roller.write(t.Context(), Own, o, both); err != nil {
+				t.Fatalf("try %d: %v", i+1, err)
+			}
+		}
+		// As it was, for the rounds.
+		o := mustRead(kube{t}, roller, Own)
+		was := patch{images: map[string]string{itself: before.image(itself), backup: before.image(backup)}, notes: map[string]any{}}
+		if err := roller.write(t.Context(), Own, o, was); err != nil {
+			t.Fatal(err)
 		}
 	})
 	t.Run("rounds", func(t *testing.T) { rounds(kube{t}, roller) })

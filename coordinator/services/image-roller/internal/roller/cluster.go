@@ -170,9 +170,13 @@ func (c *Cluster) write(ctx context.Context, w Workload, read *object, p patch) 
 	}
 	body := fields{"metadata": meta}
 	if len(p.images) > 0 {
+		// In the order that they have: the API server stores them in the order of the patch, and
+		// the policy takes another order for another set of containers.
 		var containers []fields
-		for name, image := range p.images {
-			containers = append(containers, fields{"name": name, "image": image})
+		for _, c := range read.containers() {
+			if image, ok := p.images[c.Name]; ok {
+				containers = append(containers, fields{"name": c.Name, "image": image})
+			}
 		}
 		pod := fields{"spec": fields{"containers": containers}}
 		if image, ok := p.images[itself]; ok {

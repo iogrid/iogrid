@@ -1,6 +1,7 @@
 package roller
 
 import (
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net/http"
@@ -80,5 +81,41 @@ func TestInCluster(t *testing.T) {
 	}
 	if _, err := c.hold(t.Context()); err == nil {
 		t.Error("the certificate is for another name")
+	}
+}
+
+// The policy refuses a patch that names the containers in another order than they have. Both
+// images of the CronJob are written at once when main has the next version already.
+func TestContainersKeepTheirOrder(t *testing.T) {
+	var got []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var o object
+		if err := json.NewDecoder(r.Body).Decode(&o); err != nil {
+			t.Error(err)
+		}
+		o.Kind = cronJob
+		got = nil
+		for _, c := range o.containers() {
+			got = append(got, c.Name+" "+c.Image)
+		}
+		_, _ = fmt.Fprint(w, "{}")
+	}))
+	defer api.Close()
+	c := Cluster{URL: api.URL, HTTP: api.Client(), Token: func() (string, error) { return "one", nil }}
+	for _, names := range [][]string{{itself, backup}, {backup, itself}} {
+		live, want := &object{Kind: cronJob}, []string{}
+		for _, name := range names {
+			live.Spec.JobTemplate.Spec.Template.Spec.Containers = append(live.containers(), container{name, "old"})
+			want = append(want, name+" new-"+name)
+		}
+		for range 40 {
+			both := patch{images: map[string]string{itself: "new-" + itself, backup: "new-" + backup}}
+			if err := c.write(t.Context(), Own, live, both); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("written %q, and they stand as %q", got, want)
+			}
+		}
 	}
 }

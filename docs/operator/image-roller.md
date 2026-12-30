@@ -150,9 +150,24 @@ first commit:
    ```bash
    kubectl apply -f infra/k8s/base/image-roller/serviceaccount.yaml -f infra/k8s/base/image-roller/policy.yaml
    ```
+   And the proof that the policy lets it do its work on the objects of this cluster, once for
+   each Deployment that somebody has changed by hand. It has to say `patched (server dry run)`:
+
+   ```bash
+   kubectl -n iogrid patch deployment billing-svc --dry-run=server --as=system:serviceaccount:iogrid:image-roller \
+     -p '{"metadata":{"annotations":{"iogrid.org/roll-broken":"x"}}}'
+   ```
 3. The network policy, out of the installation's own overlay, which knows the address of the
    API server ([RUNBOOKS, section 6](../RUNBOOKS.md#6-network-policies-one-at-a-time)).
-4. Stop the old job (below). The two must not run at the same time.
+4. Stop the old job (below). The two must not run at the same time. Its machine stands in what
+   it has rolled last:
+
+   ```bash
+   kubectl -n iogrid get deployments -o custom-columns='NAME:.metadata.name,FROM:.metadata.annotations.iogrid\.org/rolled-from'
+   ```
+
+   After the next image of `main`, `FROM` of that service has to begin with `image-roller@`. If
+   it does not, the old job still runs somewhere.
 5. `kubectl apply -f infra/k8s/base/image-roller/cronjob.yaml`, and the first run by hand.
 
 ## Back to the script
