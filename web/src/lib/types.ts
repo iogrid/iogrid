@@ -589,6 +589,8 @@ export interface MachineProgram {
   paused_at?: string;
   /** Another one of his, silent since this one was added: he is asked whether it is this one, set up again. */
   same_as?: { id: string; name: string; seen_at: string };
+  /** The program that was there before it was set up again has spoken since, at this time: there are two computers. */
+  old_key_seen_at?: string;
 }
 
 export interface MacSays {

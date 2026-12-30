@@ -703,6 +703,31 @@ describe("a computer that may be one he has already", () => {
     expect(headline()).toMatch(/^Mac mini is/);
   });
 
+  it("keeps its own name when the old one had another", async () => {
+    two();
+    providers[0] = mac({ displayName: "Garage", registeredAt: ago(10) });
+    await open({ id: MAC });
+    expect(card()).toHaveTextContent("With a yes only the new one stays, and it is called Garage.");
+    await press("Yes, it is the same");
+    expect(said()).toContain("They are one computer now: Garage. What it earned stays yours.");
+  });
+
+  it("is told when the program from before still speaks, and what to do", async () => {
+    const second = () => screen.queryByTestId("second-computer");
+    one();
+    await open();
+    expect(second()).toBeNull();
+    programs = { [MAC]: program({ old_key_seen_at: ago(3 * 24 * 60) }) };
+    for (const id of [undefined, MAC]) {
+      await open({ id });
+      expect(second()).toHaveTextContent(/Mac mini was set up again, and the program that it had before still speaks to us: the last time on 23 December, \S+( PM)?\./);
+      expect(second()).toHaveTextContent("If that is a second computer, set that one up with a new command. Then both stand here.");
+      expect(within(second()!).getByRole("link", { name: "Get a new command" })).toHaveAttribute("href", "/macs/new");
+      for (const word of [/provider/i, /machine/i, /\bkey\b/i, /\bentry\b/i]) expect(second()).not.toHaveTextContent(word);
+    }
+    expect(card()).toBeNull();
+  });
+
   it("stays two with a no, and nothing is taken out", async () => {
     two();
     await open();
