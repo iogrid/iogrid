@@ -12,7 +12,7 @@ set -uo pipefail
 [ $# -gt 0 ] || set -- tools pack list program models all listens voices tests
 R=$(pwd -P)
 B=/private/var/tmp/iogrid-ai
-NAME=ai-mac-2
+NAME=ai-mac-3
 # The release that has the models, as PACK.models says it.
 MODELS=ai-mac-1
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 CARGO_TERM_COLOR=never
@@ -174,7 +174,8 @@ listens() {
 voices() {
     local P=$R/work/$NAME M=$B/files/$MODELS s=$B/speaks w=$B/hears one text
     boxed "$s" "$M" "$P/bin/ai-sound" speak -listen "unix:$s/ai.sock" -at-once 1 -scratch "$s" -ffmpeg "$P/bin/ffmpeg" \
-        -voice-as reference_codes_file -rate 44100 -voice "savannah=$M/zonos3-savannah.codes.npy" -voice "wyatt=$M/zonos3-wyatt.codes.npy" -- \
+        -voice-as reference_codes_file -rate 44100 -voice "savannah=$M/zonos3-savannah.codes.npy" -voice "wyatt=$M/zonos3-wyatt.codes.npy" \
+        -louder savannah=13 -louder wyatt=3.7 -- \
         "$P/bin/audiocpp_server" --model "$M/backbone-ptq.gguf" --family zonos3 --model-id voice --mode streaming --backend cpu --no-ui --host "unix:{socket}" &
     local speaks=$!
     boxed "$w" "$M" "$P/bin/ai-sound" transcribe -listen "unix:$w/ai.sock" -at-once 1 -scratch "$w" -ffmpeg "$P/bin/ffmpeg" -fit -- \

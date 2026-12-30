@@ -2,9 +2,10 @@
 //!
 //! It takes an order only when its image is the name of a model of the list ([`crate::list::of_image`]) and
 //! everything else in it is as it has to be: no arguments, no settings, no internet. Several models may stay in
-//! memory, as many as fit; the calls to them go one after the other over the whole Mac. While a build, a phone
-//! or a customer's own program has the Mac nothing begins here, and when one comes the call that is worked on
-//! gets its end, then all of this leaves, and the copies go on elsewhere or wait in the queue of the service.
+//! memory, as many as fit, and one that hears or speaks twice, for two customers who speak at the same time; the
+//! calls to all of them go one after the other over the whole Mac. While a build, a phone or a customer's own
+//! program has the Mac nothing begins here, and when one comes the call that is worked on gets its end, then all of
+//! this leaves, and the copies go on elsewhere or wait in the queue of the service.
 
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
@@ -24,7 +25,7 @@ use crate::brake::{Brake, GaveUp};
 use crate::files::{remove, Files};
 use crate::front::{Front, Together};
 use crate::keeper::Kept;
-use crate::list::{self, How, Model, MODELS, PORT, READY, SOCKET};
+use crate::list::{self, How, Kind, Model, MODELS, PORT, READY, SOCKET};
 use crate::marks::Marks;
 
 /// Whatever else may have this Mac, and comes first: builds, phones and customers' own programs.
@@ -192,6 +193,16 @@ const LOADS_FOR_EVER: Duration = Duration::from_secs(9 * 60);
 /// So much of what a program says is kept.
 const LOG: usize = 64 << 10;
 
+/// So many programs with one model may be here, each for a customer of its own. Two who speak at the same time, each
+/// in the pauses of the other, would otherwise wait for a fresh program again and again ([`crate::gate`]). A chat
+/// model is too large for a second one. How many there are says who orders them, and never this Mac.
+fn at_most(kind: Kind) -> usize {
+    match kind {
+        Kind::Transcription | Kind::Speech => 2,
+        Kind::Chat => 1,
+    }
+}
+
 const TAKEN: &str = "a build, a phone or a customer's program has this Mac";
 const GIVES_WAY: &str = "a build or a phone needs this Mac";
 
@@ -284,7 +295,8 @@ impl AiPlace {
     }
 
     fn why_not(&self, model: &Model, runs: &HashMap<RunId, Arc<Run>>) -> Option<String> {
-        if runs.values().any(|r| r.model.name == model.name) {
+        let same = runs.values().filter(|r| r.model.name == model.name);
+        if same.count() >= at_most(model.kind) {
             return Some(format!("{} runs here already", model.name));
         }
         let taken: u32 = runs.values().map(|r| r.model.memory_mib).sum();
