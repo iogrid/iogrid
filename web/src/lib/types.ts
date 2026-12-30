@@ -587,6 +587,8 @@ export interface MachineProgram {
   refused: boolean;
   /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
   paused_at?: string;
+  /** Another one of his, silent since this one was added: he is asked whether it is this one, set up again. */
+  same_as?: { id: string; name: string; seen_at: string };
 }
 
 export interface MacSays {

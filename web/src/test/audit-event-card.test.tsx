@@ -80,6 +80,7 @@ describe("AuditEventCard", () => {
     const states = "SCHEDULER_STATE_";
     it.each<[string, Record<string, string> | undefined]>([
       ["It was added to your account.", { transition: "paired" }],
+      ["It was set up again. What you had switched on there is asked at the computer again.", { transition: "set_up_again" }],
       ["iogrid has stopped it.", { transition: "deactivated", reason: "a note of ours" }],
       ["You asked iogrid to check it.", { transition: "build_check_asked", by: "an-id" }],
       ["You removed it from your account.", { transition: "removed", by: "an-id" }],
