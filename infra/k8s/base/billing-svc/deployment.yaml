@@ -168,8 +168,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-        # The key for Ping and the secrets that its messages are signed with, "token" and
-        # "events"; for a shop from before also "token-<wallet>" and "events-<wallet>"
+        # The key for Ping, "token"; and "events", the secrets that its messages are signed with,
+        # for as long as we share some: without that file they are checked with Ping's public
+        # keys. For a shop from before also "token-<wallet>" and "events-<wallet>"
         # (docs/RUNBOOKS.md, section 8.2). They are read at each use, so a new one needs no
         # restart; the kubelet needs a minute or two to bring it. Optional: without it credit
         # is not sold.

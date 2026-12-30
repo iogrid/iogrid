@@ -82,7 +82,7 @@ data:
 
   # ---- Buying tokens through Ping, the payment service (the same record, section 7) ----
   # FILL IN per installation, in its overlay: the address of Ping, and the public address of
-  # the wallet that the payments of this shop go to. With WEB_BASE_URL and the two files of
+  # the wallet that the payments of this shop go to. With WEB_BASE_URL and the file "token" of
   # the Secret iogrid-ping they are the connection. Without these two nobody can buy, the page
   # says nothing about it, and operators grant credit as before. With them, and something else
   # missing, the page says that tokens cannot be bought right now.
