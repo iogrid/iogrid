@@ -10,6 +10,7 @@ const PREFIX: &str = "iogridd-program-";
 const IMAGE: &str = "image.tar";
 const DATA: &str = "data.img";
 
+#[cfg(unix)]
 pub(crate) fn name(run: &RunId) -> String {
     format!("{PREFIX}{run}")
 }
@@ -40,6 +41,12 @@ pub(crate) fn options(folder: &std::path::Path) -> Result<[String; 3], String> {
 
 #[cfg(unix)]
 pub use unix::{forget_programs, Programs};
+
+/// On Windows no program of a customer has such a machine.
+#[cfg(not(unix))]
+pub async fn forget_programs(_: &crate::Settings) -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(unix)]
 mod unix {

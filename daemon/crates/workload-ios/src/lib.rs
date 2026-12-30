@@ -84,8 +84,9 @@ use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
+pub use program::forget_programs;
 #[cfg(unix)]
-pub use program::{forget_programs, Programs};
+pub use program::Programs;
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};

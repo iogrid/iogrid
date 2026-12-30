@@ -11,12 +11,15 @@
 //! * `mac`: the place on a Mac.
 
 #[cfg(unix)]
+// The place on a Mac uses less of it than the one on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod fetch;
 #[cfg(target_os = "linux")]
 pub mod gvisor;
 #[cfg(target_os = "linux")]
 pub mod host;
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod limits;
 #[cfg(unix)]
 pub mod mac;
