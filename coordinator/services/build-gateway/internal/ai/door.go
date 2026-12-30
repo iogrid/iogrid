@@ -195,8 +195,9 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	for left := attempts; left > 0; {
 		run, owner, no := d.pick(ctx, c, tried)
 		if no != nil {
-			// One that takes such a sound is at work, or those that are left take a longer one than the last.
-			better := last != nil && last.longest > 0 && (no == full || no.longest > last.longest)
+			// One that could do it is at work, so it is worth to come again, also when another one has just broken
+			// off. Or those that are left take a longer sound than the last.
+			better := last != nil && (no == full || last.longest > 0 && no.longest > last.longest)
 			if last != nil && !better {
 				no = last
 			}
@@ -216,8 +217,11 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 			continue
 		}
 		left--
-		if last = no; !again || ctx.Err() != nil {
+		if !again || ctx.Err() != nil {
 			return nil, no
+		}
+		if last != full { // that one could do it, also when another one breaks off after it
+			last = no
 		}
 	}
 	return nil, last

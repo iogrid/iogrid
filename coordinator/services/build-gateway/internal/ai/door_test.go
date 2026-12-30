@@ -1020,6 +1020,7 @@ func TestASoundThatIsTooLongForAComputer(t *testing.T) {
 			if resp := send(w, packed); resp.StatusCode != http.StatusOK {
 				t.Errorf("%d", resp.StatusCode)
 			}
+			w.settled() // the customer has his answer a moment before the only good one is free again
 		}
 		for w.homes[0].asked == 0 || w.homes[1].asked == 0 { // each has said by then how long it may be
 			w.settled()
@@ -1033,6 +1034,7 @@ func TestASoundThatIsTooLongForAComputer(t *testing.T) {
 			if resp := send(w, plainSound(301)); resp.StatusCode != http.StatusOK {
 				t.Errorf("%d", resp.StatusCode)
 			}
+			w.settled()
 		}
 		if now := w.homes[0].asked + w.homes[1].asked; now != asked {
 			t.Errorf("a sound whose length is known went %d times to a Mac that does not take it", now-asked)
@@ -1040,6 +1042,32 @@ func TestASoundThatIsTooLongForAComputer(t *testing.T) {
 		// All others are at work: then it is worth to come again.
 		w.homes[2].err, w.homes[3].err = line.ErrBusy, line.ErrBusy
 		says(t, send(w, plainSound(301)), http.StatusServiceUnavailable, "model_busy")
+	})
+	t.Run("one breaks off while the other is at work", func(t *testing.T) {
+		gone := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+		for range 8 { // whichever of them is asked first
+			w := newWorld(t, model, gone, hears)
+			w.homes[1].err = line.ErrBusy
+			says(t, send(w, packed), http.StatusServiceUnavailable, "model_busy")
+			w.homes[1].err = nil
+
+			// The same when the door itself knows that this one has enough to do.
+			m, no := w.door.model(model, Transcript)
+			if no != nil {
+				t.Fatal(no)
+			}
+			var calls int
+			for ok := true; ok; calls++ {
+				_, ok = w.door.sit(workspace, m.AtOnce, []programs.Run{w.homes[1].run})
+			}
+			says(t, send(w, packed), http.StatusServiceUnavailable, "model_busy")
+			for range calls - 1 {
+				w.door.leave(w.homes[1].run.ID, workspace, false)
+			}
+			if resp := send(w, packed); resp.StatusCode != http.StatusOK {
+				t.Errorf("%d", resp.StatusCode)
+			}
+		}
 	})
 	t.Run("there is none", func(t *testing.T) {
 		w := newWorld(t, model, slow("150"), slow("300"))
