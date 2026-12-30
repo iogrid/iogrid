@@ -136,13 +136,13 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 		t.Helper()
 		id := uuid.NewString()
 		w := &store.Workload{ID: id, Type: store.TypeProgram, SubmittedByUserID: "owner", Labels: map[string]string{"build_id": "run of " + id},
-			Program: &store.ProgramSpec{ProgramID: id, Copy: 1, Copies: 1, Image: "x@sha256:1", Processor: "amd64", CPUs: 1, MemoryMiB: 512, EndsAfterSecs: ends}}
+			Program: &store.ProgramSpec{ProgramID: id, Copy: 1, Copies: 1, Image: "x@sha256:1", CPUs: 1, MemoryMiB: 512, EndsAfterSecs: ends}}
 		if err := st.CreateWorkload(context.Background(), w); err != nil {
 			t.Fatal(err)
 		}
 		_, body := call(http.MethodGet, "?"+v.Polls[0].Query, "")
 		var got struct{ Assignments []map[string]any }
-		if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Assignments) != 1 || got.Assignments[0]["run_id"] != "run of "+id || got.Assignments[0]["arguments"] == nil {
+		if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Assignments) != 1 || got.Assignments[0]["run_id"] != "run of "+id || got.Assignments[0]["processor"] != "amd64" || got.Assignments[0]["arguments"] == nil {
 			t.Fatalf("it gets %s", body)
 		}
 		return w, "/" + got.Assignments[0]["attempt_id"].(string)

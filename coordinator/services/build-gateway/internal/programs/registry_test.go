@@ -71,9 +71,15 @@ func registryAt(t *testing.T, a http.Handler) *Registry {
 func TestAnImageGetsItsDigest(t *testing.T) {
 	config := `{"architecture":"arm64","os":"linux"}`
 	one := fmt.Sprintf(`{"config":{"digest":"%s","size":30},"layers":[{"digest":"%s","size":1048576},{"digest":"%s","size":1}]}`, digestOf(config), digestOf("x"), digestOf("y"))
+	large := fmt.Sprintf(`{"config":{"digest":"%s","size":30},"layers":[{"digest":"%s","size":5242880}]}`, digestOf(config), digestOf("z"))
 	list := fmt.Sprintf(`{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"arm64"}},{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}}]}`,
 		digestOf("other"), digestOf(one))
+	both := fmt.Sprintf(`{"manifests":[{"digest":"%s","platform":{"os":"linux","architecture":"arm64"}},{"digest":"%s","platform":{"os":"linux","architecture":"amd64"}}]}`,
+		digestOf(large), digestOf(one))
+	mac := fmt.Sprintf(`{"manifests":[{"digest":"%s","platform":{"os":"windows","architecture":"amd64"}},{"digest":"%s","platform":{"os":"linux","architecture":"arm64"}}]}`,
+		digestOf("other"), digestOf(large))
 	a := &aRegistry{what: map[string]string{
+		"/v2/app/manifests/both": both, "/v2/app/manifests/mac": mac, "/v2/app/manifests/" + digestOf(large): large,
 		"/v2/app/manifests/list": list, "/v2/app/manifests/" + digestOf(list): list, "/v2/app/manifests/" + digestOf(one): one,
 		"/v2/app/manifests/latest": one, "/v2/app/blobs/" + digestOf(config): "https://example.test/v2/app/blobs/elsewhere",
 		"/v2/app/blobs/elsewhere": config, "/v2/app/manifests/empty": `{}`, "/v2/app/manifests/html": `<html>`,
@@ -88,6 +94,16 @@ func TestAnImageGetsItsDigest(t *testing.T) {
 		got, err := r.Find(t.Context(), c.image, c.processor)
 		if err != nil || got.Name != c.want || got.MiB != 2 {
 			t.Errorf("%s: %+v, %v, want %s", c.image, got, err, c.want)
+		}
+	}
+	// Without a processor: whatever the image is for, and the size of the larger one.
+	for tag, want := range map[string]Image{
+		"both":   {Name: "example.test/app@" + digestOf(both), MiB: 5},
+		"mac":    {Name: "example.test/app@" + digestOf(mac), MiB: 5, Processor: "arm64"},
+		"latest": {Name: "example.test/app@" + digestOf(one), MiB: 2, Processor: "arm64"},
+	} {
+		if got, err := r.Find(t.Context(), "example.test/app:"+tag, ""); err != nil || got != want {
+			t.Errorf("%s for whatever it has: %+v, %v, want %+v", tag, got, err, want)
 		}
 	}
 	for image, says := range map[string]string{

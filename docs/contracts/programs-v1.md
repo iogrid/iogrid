@@ -44,7 +44,7 @@ At the host for builds, with the same API key or with one from the website that 
 |---|---|---|
 | `image` | needed | in a registry that everybody can read. Its tag becomes a digest when the order is taken |
 | `stays` or `ends_after_secs` | one is needed | it runs until it is stopped, or for 6 hours at most |
-| `processor` | `amd64` | or `arm64` |
+| `processor` | whatever the image is for | `amd64` or `arm64` keeps every other computer out. The answer has none where the image is for both |
 | `cpus`, `memory_mib` | 1; 2048 for each | up to 32 and 131072 |
 | `card_memory_mib` | 0: no card | what the graphics card must have at least |
 | `port`, `ready` | no requests; ready as soon as the port is open | `ready` is a path that answers with 2xx, without a `?` |

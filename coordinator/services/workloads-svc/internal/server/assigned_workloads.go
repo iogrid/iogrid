@@ -215,7 +215,7 @@ func assignment(m store.Mac, h dispatcher.Handover) map[string]any {
 		// Its arguments and settings are in the job; these are what the queue has decided by.
 		for k, v := range map[string]any{
 			"run_id": h.Build.Labels["build_id"], "program_id": program.ProgramID, "copy": program.Copy,
-			"image": program.Image, "image_mib": program.ImageMiB, "processor": program.Processor,
+			"image": program.Image, "image_mib": program.ImageMiB, "processor": cmp.Or(program.Processor, m.Program.Processor),
 			"cpus": program.CPUs, "memory_mib": program.MemoryMiB, "card_memory_mib": program.CardMemoryMiB,
 			"ends_after_secs": program.EndsAfterSecs, "port": program.Port, "ready": program.Ready, "internet": program.Internet,
 		} {

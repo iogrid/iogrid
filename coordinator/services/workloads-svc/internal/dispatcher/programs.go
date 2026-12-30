@@ -102,7 +102,7 @@ func programFit(m store.Mac, w *store.Workload) fit {
 	switch {
 	case has.Processor == "" || m.OwnerUserID == "":
 		return notOffered
-	case p.Processor != has.Processor:
+	case p.Processor != "" && p.Processor != has.Processor:
 		return wrongProcessor
 	case p.Country != "" && p.Country != m.Country:
 		return wrongCountry

@@ -109,6 +109,15 @@ func TestPrograms_AnOrderThatLeavesSomethingOpenIsRefused(t *testing.T) {
 	if _, err := orderProgram(t, "run", ours); err != nil {
 		t.Errorf("a model of ours: %v", err)
 	}
+	ours.Processor = workloadsv1.Processor_PROCESSOR_UNSPECIFIED
+	if _, err := orderProgram(t, "run", ours); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a model of ours for any processor: %v", err)
+	}
+	both := good()
+	both.Processor = workloadsv1.Processor_PROCESSOR_UNSPECIFIED
+	if _, err := orderProgram(t, "run", both); err != nil {
+		t.Errorf("an image for every processor: %v", err)
+	}
 	if _, err := orderProgram(t, "", good()); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Errorf("without its run: %v", err)
 	}
@@ -118,7 +127,7 @@ func TestPrograms_AnOrderThatLeavesSomethingOpenIsRefused(t *testing.T) {
 		"an image with a tag":  func(p *workloadsv1.ProgramRequest) { p.Image = "docker.io/library/busybox:1" },
 		"no model":             func(p *workloadsv1.ProgramRequest) { p.Image = store.OwnAI },
 		"a path for a model":   func(p *workloadsv1.ProgramRequest) { p.Image = store.OwnAI + "../x" },
-		"no processor":         func(p *workloadsv1.ProgramRequest) { p.Processor = 0 },
+		"a new processor":      func(p *workloadsv1.ProgramRequest) { p.Processor = 77 },
 		"no memory":            func(p *workloadsv1.ProgramRequest) { p.MemoryMib = 0 },
 		"no end and no stay":   func(p *workloadsv1.ProgramRequest) { p.Runs = nil },
 		"an end after nothing": func(p *workloadsv1.ProgramRequest) { p.Runs = &workloadsv1.ProgramRequest_EndsAfterSecs{} },

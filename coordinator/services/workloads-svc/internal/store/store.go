@@ -451,7 +451,7 @@ type ProgramSpec struct {
 	Copy, Copies uint32
 	// Image has its digest.
 	Image string
-	// Processor is amd64 or arm64.
+	// Processor is amd64 or arm64; empty: its image has both.
 	Processor string
 	CPUs      uint32
 	MemoryMiB uint32

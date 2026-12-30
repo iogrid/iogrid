@@ -462,8 +462,10 @@ func validateProgram(w *store.Workload, in *workloadsv1.ProgramRequest) error {
 		return errors.New("program.image must have the name of a model")
 	case !ours && (!pinned || len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != ""):
 		return errors.New("program.image must have its digest")
-	case p.Processor == "":
-		return errors.New("program.processor required")
+	case p.Processor == "" && in.GetProcessor() != workloadsv1.Processor_PROCESSOR_UNSPECIFIED:
+		return errors.New("program.processor is not known")
+	case ours && p.Processor == "":
+		return errors.New("program.processor required for a model")
 	case p.CPUs == 0 || p.MemoryMiB == 0:
 		return errors.New("program.cpus and memory_mib required")
 	case p.MemoryMiB > maxMachineMiB || p.CardMemoryMiB > maxMachineMiB || p.EndsAfterSecs > maxBuildSecs:
