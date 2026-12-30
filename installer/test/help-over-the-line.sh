@@ -148,6 +148,7 @@ leaves() {
     installs=
     local id
     id=$(sudo sed -n 's/^provider_id = "\(.*\)"$/\1/p' $state/config.toml 2>/dev/null) || true
+    # shellcheck disable=SC2024 # what it says goes into a file of this account
     sudo $program uninstall >"$work/tools/uninstall.log" 2>&1 </dev/null || true
     echo "TO DO take this computer off the service: ${id:-(it was never connected)}"
     # The account of the service may stay: macOS lets nobody delete it without a screen.
