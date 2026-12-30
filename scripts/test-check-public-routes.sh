@@ -379,6 +379,15 @@ expect fail "an Ingress" "Ingress extra leads to a service" \
   '{kind: Ingress, metadata: {name: extra}, spec: {rules: [{http: {paths: [{backend: {service: {name: gateway-bff}}}]}}]}}'
 expect fail "an IngressRouteTCP" "IngressRouteTCP extra leads to a service" \
   '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {routes: [{services: [{name: vpn-svc}]}]}}'
+expect pass "the door for a person's own devices" ", 0 wrong" "$(cat "$TRAEFIK/ingressroutetcp-own-home-vpn.yaml")"
+own_devices() { # <name> <service> <port> <passthrough>
+  printf '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {tls: {passthrough: %s}, routes: [{match: "HostSNI(`%s`)", services: [{name: %s, port: %s}]}]}}' "$4" "$1" "$2" "$3"
+}
+for other in "home.iogrid.org program-gateway 8080 true" "home.iogrid.org vpn-svc 8443 true" \
+  "api.iogrid.org program-gateway 8443 true" "home.iogrid.org program-gateway 8443 false"; do
+  # shellcheck disable=SC2086 # four words
+  expect fail "not the door for own devices: $other" "IngressRouteTCP extra leads to a service" "$(own_devices $other)"
+done
 expect pass "the one of proxy-gateway" ", 0 wrong" \
   '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {routes: [{services: [{name: proxy-gateway}]}]}}'
 

@@ -61,6 +61,7 @@ const BALANCE = "/api/v1/customer/billing/balance";
 const EARNED = "/api/v1/provide/earnings";
 const DASHBOARD = "/api/v1/provide/dashboard";
 const PHONES = "/api/v1/customer/phones";
+const VPN = "/api/v1/vpn/home";
 let answers: Record<string, unknown>;
 const get = vi.fn(async (path: string) => {
   const answer = answers[path.split("?")[0]!];
@@ -496,6 +497,24 @@ describe("the five services", () => {
     answers = { ...EMPTY, [PHONES]: phones(phone()) } as typeof answers;
     await open();
     expect(within(five()[0]!).getByRole("link", { name: "My phones" })).toHaveAttribute("href", "/phones");
+  });
+
+  it("lead to my own home once the VPN is open, and until then to a mail", async () => {
+    answers = { ...EMPTY, [VPN]: { on: false } } as typeof answers;
+    await open();
+    expect(five()[4]).toHaveTextContent("Coming");
+    expect(within(five()[4]!).getByRole("link")).toHaveAttribute("href", "/soon/vpn");
+    cleanup();
+    answers[VPN] = { on: true };
+    await open();
+    expect(services()[4]).toBe("VPN My iPhone, through my own home");
+    expect(five()[4]).toHaveClass("runs");
+    expect(five()[4]).toHaveTextContent("Lets my iPhone out only if I say yes");
+    expect(within(five()[4]!).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/use/vpn", "/use/vpn"]);
+    expect(within(five()[4]!).getByRole("link", { name: "Add a device" })).toBeInTheDocument();
+    expect(within(five()[4]!).queryByRole("button")).toBeNull();
+    // What opens there says nothing of the others.
+    expect(services().slice(2, 4).every((s) => s.includes("Coming"))).toBe(true);
   });
 
   it("say what of somebody else runs on my Mac now, and never my own", async () => {

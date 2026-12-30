@@ -36,7 +36,7 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-29T17:39:37Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-29T22:09:55Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -56,12 +56,16 @@ spec:
         - name: program-gateway
           # The image of build-gateway, which has both programs (docs/adr/0015-the-line.md): a new one is
           # written into both files by .github/workflows/coordinator-ci.yml.
-          image: harbor.openova.io/iogrid/build-gateway@sha256:cb4a8a3b30b3bad38d5a01e53cbb35d243d9d835bc934ccab8cb4bc9d32d18fd
+          image: harbor.openova.io/iogrid/build-gateway@sha256:e8026813ee91b8d72fd33cae7281c22097ec5dcafca8a689abe03eeaae9b25fd
           command: ["/usr/local/bin/program-gateway"]
           imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8080
+              protocol: TCP
+            # The owner's own devices, with their own TLS. Closed while PROGRAM_GATEWAY_VPN is off.
+            - name: own-devices
+              containerPort: 8443
               protocol: TCP
           env:
             - name: LOG_LEVEL
@@ -121,6 +125,18 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
             - name: BILLING_SVC_URL
               value: http://billing-svc.iogrid.svc.cluster.local:8080
+            # The VPN through a person's own computer (docs/contracts/vpn-v1.md, section 7).
+            # It needs the line.
+            - name: PROGRAM_GATEWAY_VPN
+              value: "off"
+            - name: VPN_ADDRESS
+              value: home.iogrid.org
+            - name: VPN_CERT_PATH
+              value: /etc/iogrid/home-tls/tls.crt
+            - name: VPN_KEY_PATH
+              value: /etc/iogrid/home-tls/tls.key
+            - name: VPN_OUR_DOMAINS
+              value: iogrid.org
             # The way of an iPhone to the Mac of its own person (docs/contracts/sign-in-help-v1.md). It needs the line.
             - name: PROGRAM_GATEWAY_SIGN_IN_HELP
               value: "off"
@@ -159,7 +175,13 @@ spec:
             - name: workload
               mountPath: /var/run/secrets/iogrid-workload
               readOnly: true
+            - name: home-tls
+              mountPath: /etc/iogrid/home-tls
+              readOnly: true
       volumes:
+        # The certificate of home.iogrid.org. Not there while the VPN is off.
+        - name: home-tls
+          secret: {secretName: iogrid-home-tls, optional: true}
         # Signed by the cluster: shows billing-svc who calls (docs/adr/0004-paying-for-builds.md, section 8).
         - name: workload
           projected:

@@ -23,8 +23,9 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use crate::keep::{Socket, Stands};
 use crate::{help, Helps, Message, Why, GONE_AFTER, MAX_BINARY, MOVE_WITHIN, SIGN_EVERY};
 
-/// The requests that are open at once on a line, as the service counts them.
-const MOST: u32 = 128;
+/// The requests that are open at once on a line, as the service counts them: 128 for the programs of customers,
+/// and 128 beside them for the owner's own devices (docs/contracts/vpn-v1.md, section 4).
+const MOST: u32 = 256;
 /// The questions for help with signing in beside them.
 const MOST_QUESTIONS: u32 = 4;
 /// How much of a request waits here for a program that reads slowly. Then its sender has to wait, and nobody

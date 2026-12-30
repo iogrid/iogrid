@@ -9,7 +9,9 @@
 mod far;
 mod help;
 mod keep;
+pub mod own_devices;
 mod serve;
+mod share;
 
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use help::{Helps, Said, Wish};
 pub use keep::keep_open;
+pub use share::Share;
 
 /// Where the line goes to, at the host that this program knows for its other calls.
 pub const PATH: &str = "/v1/line";

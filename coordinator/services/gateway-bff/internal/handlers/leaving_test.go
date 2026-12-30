@@ -31,6 +31,8 @@ type world struct {
 	says  map[string]string // "DELETE /path" -> "409 {…}"
 	// telemetry is the address of telemetry-svc, which an installation may have or not.
 	telemetry string
+	// programs is program-gateway, which an installation may have or not.
+	programs clients.IdentityRawForwarder
 }
 
 func newWorld(t *testing.T) *world {
@@ -59,7 +61,7 @@ func newWorld(t *testing.T) *world {
 		WorkloadsRaw: raw("workloads"), ProvidersRaw: raw("providers"),
 		ProvidersRegistration: staticRegistration(&providersv1.Provider{Id: &commonv1.UUID{Value: leaverMac}})})
 	w.api.VPNSvcBaseURL = "" // its calls go to billing's address with another base
-	w.telemetry = raw("telemetry").BaseURL
+	w.telemetry, w.programs = raw("telemetry").BaseURL, raw("programs")
 	w.api.Workspaces = &stubWorkspaceClient{}
 	w.says["identity GET /internal/v1/keys/to-end"] = `200 {"keys":[]}`
 	return w
@@ -106,12 +108,14 @@ func TestLeavingStepByStep(t *testing.T) {
 	hold := func(why string) string {
 		return "identity POST /internal/v1/leavings/" + leaver + `/hold {"why":"` + why + `"}`
 	}
-	ready := []string{"workloads GET /readyz", "providers GET /readyz", "builds GET /readyz", "billing GET /readyz", "telemetry GET /readyz"}
+	ready := []string{"workloads GET /readyz", "providers GET /readyz", "builds GET /readyz", "billing GET /readyz", "programs GET /readyz", "telemetry GET /readyz"}
 	stop := []string{
 		"billing POST /v1/accounts/close " + in,
 		"identity GET /internal/v1/keys/to-end",
 		"billing POST /v1/vpn/customers/" + leaver + `/sessions/terminate-all {"reason":"account_deleted"}`,
 		"billing POST /v1/vpn/customers/" + leaverOwn + `/sessions/terminate-all {"reason":"account_deleted"}`,
+		"programs DELETE /internal/v1/owners/" + leaver + "/vpn",
+		"billing DELETE /internal/v1/vpn/accounts/" + leaver,
 		"builds DELETE /internal/v1/workspaces/" + leaverOwn,
 		"workloads DELETE /internal/v1/workspaces/" + leaverOwn,
 		"builds DELETE /internal/v1/people/" + leaver,
@@ -124,7 +128,7 @@ func TestLeavingStepByStep(t *testing.T) {
 		return `{"user_id":"` + leaver + `","gives_up":5,` + more + `"mails":["zoe@example.org"],"workspaces":[{"id":"` + leaverOwn + `"}]}`
 	}
 	// At the last look identity-svc has forgotten the addresses.
-	last := slices.Delete(slices.Clone(stop), 8, 9)
+	last := slices.Delete(slices.Clone(stop), 10, 11)
 	nothing := `200 {"orders":0,"topups":0,"payouts":0,"subscription":false,"balance":"3","earned":"2"}`
 	for name, c := range map[string]struct {
 		due  string
@@ -136,7 +140,7 @@ func TestLeavingStepByStep(t *testing.T) {
 		"the last look":        {strings.Replace(due(`"begun":true,"erased":true,`), `"zoe@example.org"`, "", 1), nil, slices.Concat(last, []string{gone})},
 		"one is away":          {due(""), map[string]string{"providers GET /readyz": `503 `}, slices.Concat([]string{runs, look}, ready[:2], []string{"failed at look"})},
 		"a key is left":        {due(`"begun":true,`), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/erase": `409 {"code":"keys_left"}`}, slices.Concat(stop, []string{erase, "failed at erased"})},
-		"a link of theirs":     {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/people/" + leaver: `503 `}, slices.Concat(stop[:7], []string{"failed at stop"})},
+		"a link of theirs":     {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/people/" + leaver: `503 `}, slices.Concat(stop[:9], []string{"failed at stop"})},
 		"something runs":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"orders":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("orders")}},
 		"money comes in":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"topups":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("topups")}},
 		"money goes out":       {due(""), map[string]string{"billing POST /v1/accounts/open": `200 {"payouts":1,"balance":"0","earned":"0"}`}, []string{runs, look, hold("payouts")}},
@@ -146,8 +150,8 @@ func TestLeavingStepByStep(t *testing.T) {
 		"kept a moment ago":    {due(""), map[string]string{"identity POST /internal/v1/leavings/" + leaver + "/begin": `404 {"code":"not_found"}`}, slices.Concat([]string{runs, look}, ready, []string{begin, "failed at begin"})},
 		"billing is away":      {due(""), map[string]string{"billing POST /v1/accounts/open": `503 `}, []string{runs, look, "failed at look"}},
 		"billing has no door":  {due(""), map[string]string{"billing POST /v1/accounts/open": `404 404 page not found`}, []string{runs, look, "failed at look"}},
-		"the builds are away":  {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/workspaces/" + leaverOwn: `503 `}, slices.Concat(stop[:5], []string{"failed at stop"})},
-		"the machines go last": {due(`"begun":true,`), map[string]string{"providers DELETE /internal/v1/owners/" + leaver: `503 `}, slices.Concat(stop[:10], []string{"failed at stop"})},
+		"the builds are away":  {due(`"begun":true,`), map[string]string{"builds DELETE /internal/v1/workspaces/" + leaverOwn: `503 `}, slices.Concat(stop[:7], []string{"failed at stop"})},
+		"the machines go last": {due(`"begun":true,`), map[string]string{"providers DELETE /internal/v1/owners/" + leaver: `503 `}, slices.Concat(stop[:12], []string{"failed at stop"})},
 
 		// What a computer works on for others is earned when that is over. It is asked before billing-svc: what
 		// ends in between stands there.
@@ -158,6 +162,7 @@ func TestLeavingStepByStep(t *testing.T) {
 	} {
 		w := newWorld(t)
 		w.api.VPNSvcBaseURL, w.api.TelemetrySvcURL = w.api.Clients.BillingRaw.BaseURL, w.telemetry
+		w.api.Clients.ProgramsRaw = w.programs
 		w.says["billing POST /v1/accounts/open"] = nothing
 		w.says["providers DELETE /internal/v1/owners/"+leaver] = `200 {"machines":["` + leaverMac + `"]}`
 		for call, answer := range c.says {

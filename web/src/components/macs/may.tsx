@@ -9,6 +9,7 @@ import type { HomeMac } from "@/lib/home/answer";
 import { needs, never } from "@/lib/home/macs";
 import { onMachine } from "@/lib/home/use-pauses";
 import { COUNTS_DOWN, makeRoom } from "@/lib/space";
+import { OwnDevicesRow } from "@/components/vpn/at-computer";
 import { CopyLine, Question } from "./parts";
 import { installLine } from "./update";
 
@@ -90,6 +91,7 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
             );
           })
         )}
+        <OwnDevicesRow computer={mac.id} />
       </Rows>
       {mac.space && mac.state !== "full" ? (
         <p role="status" className="mt-3">

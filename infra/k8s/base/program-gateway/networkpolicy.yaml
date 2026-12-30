@@ -16,6 +16,9 @@ spec:
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8443}]
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
       ports: [{protocol: TCP, port: 8080}]
   egress:
     - to:

@@ -340,17 +340,21 @@ fn what_is_not_ours_is_refused() {
     let says = "{\"version\":\"0.1.8\",\"reached\":true,\"up\":70}";
     let theirs = "SOMEBODY22";
     for (more, inside, why) in [
-        ("", "0.1.8", "the package is not signed"),
+        (
+            "",
+            "0.1.8",
+            "the package is not signed by us. macOS says: Status: no signature",
+        ),
         (
             &*format!("team={theirs}\nprogram={TEAM}\n"),
             "0.1.8",
-            "the package is not signed",
+            "the package is not signed by us. macOS says: Status: signed by a developer",
         ),
         // A certificate that somebody has made himself, with our name on it.
         (
             &*format!("{}homemade=yes\n", ours()),
             "0.1.8",
-            "the package is not signed",
+            "the package is not signed by us. macOS says: Status: signed by untrusted certificate",
         ),
         (
             &*format!("{}not-notarized=yes\n", ours()),
@@ -936,6 +940,21 @@ fn a_version_has_one_name() {
         assert!(version(text).is_err(), "{text}");
     }
     assert!(Version::own() >= version("0.1.7").unwrap());
+}
+
+/// Nobody of us sees that Mac: its own words are all that we get.
+#[test]
+fn a_refusal_carries_the_words_of_macos() {
+    let broken = "Package \"x\":\n   Status: package is invalid (checksum did not verify)\n";
+    assert_eq!(
+        what_it_says(broken),
+        "Status: package is invalid (checksum did not verify)"
+    );
+    assert_eq!(
+        what_it_says("one\n  could not open it \n"),
+        "could not open it"
+    );
+    assert_eq!(what_it_says(""), "nothing");
 }
 
 /// What macOS says of a package that Apple has accepted, on macOS 15 and 26.

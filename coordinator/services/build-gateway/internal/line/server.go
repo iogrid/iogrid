@@ -24,6 +24,11 @@ const (
 	// AtOnce is how many requests a run takes at the same time, and mostOnLine all runs of one computer.
 	AtOnce     = 16
 	mostOnLine = 128
+	// OwnDevices is the run of the owner's own devices, which no order of a customer ever has. It has places of
+	// its own beside these, ownAtOnce, so that a phone takes none that somebody has paid for
+	// (docs/contracts/vpn-v1.md, section 4).
+	OwnDevices = "6f776e2d646576696365732d76312d31"
+	ownAtOnce  = 128
 	// helpAtOnce is how many questions for help with signing in a computer takes at the same time beside them,
 	// and helpAMinute how many in a minute.
 	helpAtOnce  = 4

@@ -122,6 +122,19 @@ jobs:
           restore-keys: |
             ios-builds-${{ runner.os }}-cargo-
 
+      # The door for a person's own devices, with iogridd's own code behind it in place of a made-up computer.
+      - name: The VPN through one's own home
+        if: matrix.part == 1
+        env:
+          GOWORK: 'off'
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          OWN_DEVICES_LINE: ${{ github.workspace }}/daemon/target/debug/examples/own_devices_line
+        run: |
+          (cd daemon && cargo build --locked -p iogrid-line --example own_devices_line)
+          cd coordinator/services/build-gateway
+          go test -count=1 -v -run 'ThroughTheRealComputer$' ./internal/vpn
+
       - name: Test
         working-directory: coordinator/tests/builds
         env:

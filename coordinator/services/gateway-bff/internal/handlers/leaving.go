@@ -319,6 +319,9 @@ func (a *API) services() []service {
 	if a.VPNSvcBaseURL != "" {
 		all = append(all, service{"vpn-svc", a.at(a.VPNSvcBaseURL)})
 	}
+	if !a.noVPN() {
+		all = append(all, service{"program-gateway", a.Clients.ProgramsRaw})
+	}
 	if a.TelemetrySvcURL != "" {
 		all = append(all, service{"telemetry-svc", a.at(a.TelemetrySvcURL)})
 	}
@@ -355,6 +358,9 @@ func (a *API) stopAll(ctx context.Context, who due) error {
 				return err
 			}
 		}
+	}
+	if err := a.endVPN(ctx, user.String()); err != nil { // their devices, which go through a computer of their own
+		return err
 	}
 	for _, workspace := range in.WorkspaceIDs {
 		path := "/internal/v1/workspaces/" + workspace.String()

@@ -31,6 +31,10 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"stays for the law of money: a wallet and what was held from it, from before the balance": `
 			vpn_payment_nonces.nonce vpn_payment_nonces.wallet_address vpn_session_escrow.nonce vpn_session_escrow.wallet_address
 		`,
+		"goes: gateway-bff asks for DELETE /internal/v1/vpn/accounts/{account} before the account is emptied, and RemoveAll deletes them": `
+			vpn_way_codes.account_id vpn_way_codes.code_hash
+			vpn_way_devices.account_id vpn_way_devices.id vpn_way_devices.name vpn_way_devices.public_key vpn_way_devices.secret_hash
+		`,
 		"stays: a computer that carries others, under its number": `
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
 		`,

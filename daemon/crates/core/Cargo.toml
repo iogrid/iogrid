@@ -81,6 +81,7 @@ iogrid-workload-ai = { workspace = true }
 iogrid-workload-ios = { workspace = true }
 iogrid-workload-program = { workspace = true }
 iogrid-line = { workspace = true }
+iogrid-home-vpn = { workspace = true }
 iogrid-wipe = { workspace = true }
 iogrid-sign-in-help = { workspace = true }
 clap = { version = "4", features = ["derive", "env"] }
