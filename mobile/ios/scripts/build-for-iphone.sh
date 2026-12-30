@@ -29,7 +29,6 @@ node -e "
 const fs = require(\"fs\"), all = JSON.parse(fs.readFileSync(\"app.json\", \"utf8\")), app = all.expo;
 app.extra.accounts = false;
 delete app.ios.associatedDomains;
-app.plugins = app.plugins.filter((plugin) => plugin !== \"expo-apple-authentication\");
 fs.writeFileSync(\"app.json\", JSON.stringify(all, null, 2) + \"\\n\");"
 version="$(plutil -extract expo.version raw app.json)"
 number="$(date -u +%Y%m%d.%H%M)"
@@ -38,6 +37,8 @@ quiet npm npm install --legacy-peer-deps --no-audit --no-fund
 part "Go and packages"
 quiet expo npx expo prebuild --platform ios --no-install --clean
 quiet extension ruby scripts/add-network-extension-target.rb
+# Expo asks for this right whenever the package is installed; an app without accounts has no use for it.
+/usr/libexec/PlistBuddy -c "Delete :com.apple.developer.applesignin" ios/iogrid/iogrid.entitlements
 for info in ios/iogrid/Info.plist ios/PacketTunnelProvider/Info.plist; do
   plutil -replace CFBundleShortVersionString -string "$version" "$info"
   plutil -replace CFBundleVersion -string "$number" "$info"
