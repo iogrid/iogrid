@@ -616,6 +616,13 @@ get_tools() {
     rm -f "$WORK/packages"
 }
 
+# Rocky and AlmaLinux 10 bring the part of the kernel that iptables needs together with a newer
+# kernel. The one that runs does not have it, so nothing goes through the VPN before a restart.
+waits_for_kernel() {
+    [ "$VPN" = 1 ] && ! as_root modprobe -q xt_MASQUERADE 2>/dev/null \
+        && find /lib/modules/ -name "xt_MASQUERADE.ko*" 2>/dev/null | grep -q .
+}
+
 # May the service be written, and is this machine a VPN exit or a place for programs?
 check_service() {
     VPN=0
@@ -2854,6 +2861,9 @@ the_end() {
     say "Done. This $machine is connected to ioGrid."
     LEFT=2
     [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
+    if waits_for_kernel; then
+        tell "Restart this machine once. It came with an older kernel than the VPN needs; the new one is there and starts with it. ioGrid then goes on by itself."
+    fi
     tell "$(printf '%s\n' "$STATUS" | sed -n -e '/^\(You have\|iogrid has\) paused/p' -e '/^VPN exit: closed/p' | sed -n 1p)"
     # Otherwise the line above says that it is closed.
     if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then

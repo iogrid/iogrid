@@ -52,6 +52,7 @@ sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
     -e "s|:-/usr/local/bin}|:-$L/usr/local/bin}|" \
     -e "s|!= /usr/local/bin |!= $L/usr/local/bin |" \
     -e "s|/dev/net/tun|$L/tun|" \
+    -e "s|find /lib/modules/|find $L/lib/modules/|" \
     -e "s|for tool in ip iptables|for tool in stand-in-ip stand-in-iptables|" \
     "$here/../install.sh" >"$work/install.sh"
 
@@ -691,6 +692,11 @@ case "$*" in
         chmod 755 "${0%/*}/stand-in-iptables" ;;
 esac
 EOF
+# A kernel that has what iptables needs, or not ($L/old-kernel).
+stand_in modprobe <<'EOF'
+#!/bin/sh
+[ "$ME_NOW" = root ] && [ ! -e "$L/old-kernel" ]
+EOF
 new_machine
 touch "$L/tun" "$L/no-package"
 offer 0.1.4
@@ -705,10 +711,22 @@ same "$rc" 0 "a VPN exit on a system without iptables"
 same "$(tr '\n' ',' <"$L/packages")" "-q update,-qy install iptables," "what the system was asked for"
 grep -q "A VPN exit needs iptables. Your system gets that now: apt-get -qy install iptables" "$work/out" || fail "it does not say what it gets"
 grep -q "^AmbientCapabilities=CAP_NET_ADMIN" "$system_unit" || fail "the service is no VPN exit"
+! grep -q "Restart this machine" "$work/out" || fail "it wants a restart that changes nothing"
 rm "$L/packages"
+# The package came with a newer kernel, and the one that runs lacks what iptables needs.
+touch "$L/old-kernel"
+mkdir -p "$L/lib/modules/6.12/extra"
+touch "$L/lib/modules/6.12/extra/xt_MASQUERADE.ko.xz"
 go me
 same "$rc" 0 "an update of it"
 [ ! -e "$L/packages" ] || fail "an update asks the system for packages again"
+grep -q "Restart this machine once" "$work/out" || fail "it does not say that only a restart opens the VPN"
+# No kernel here has it: a restart would not help, so nobody is sent to do one.
+rm -r "$L/lib/modules"
+go me
+same "$rc" 0 "a kernel of its own"
+! grep -q "Restart this machine" "$work/out" || fail "it wants a restart that does not help"
+rm "$L/old-kernel" "$work/bin/modprobe"
 rm "$work/bin/stand-in-iptables"
 echo "passed: a VPN exit gets what its Linux comes without"
 
