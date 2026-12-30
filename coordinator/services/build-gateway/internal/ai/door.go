@@ -174,6 +174,20 @@ type answer struct {
 	end func(units int)
 }
 
+// tillItsEnd says when the last byte has been read.
+type tillItsEnd struct {
+	io.ReadCloser
+	over func()
+}
+
+func (t *tillItsEnd) Read(p []byte) (int, error) {
+	n, err := t.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		t.over()
+	}
+	return n, err
+}
+
 // ask sends the call to the copy that suits the workspace best, see seat.
 func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	tried := map[string]bool{}
@@ -324,12 +338,13 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	began := time.Now()
 	within, cancel := context.WithTimeout(ctx, c.within)
 	var resp *http.Response
-	var once sync.Once
+	var once, left sync.Once
+	leave := func(failed bool) { left.Do(func() { d.leave(run.ID, c.who.WorkspaceID, failed) }) }
 	finish := func(units int, how string) {
 		once.Do(func() {
 			cancel()
 			// A customer who has gone is no fault of the copy.
-			d.leave(run.ID, c.who.WorkspaceID, ctx.Err() == nil && (resp == nil || resp.StatusCode >= http.StatusInternalServerError))
+			leave(ctx.Err() == nil && (resp == nil || resp.StatusCode >= http.StatusInternalServerError))
 			if !free {
 				d.charge(ctx, id, c.who.WorkspaceID, units)
 			}
@@ -359,6 +374,9 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	}
 	if resp.StatusCode < 300 {
 		d.says(run.ProviderID, c.model, resp.Header)
+		// With its last byte the copy is free, and only then the customer has all of the answer. Later, his next
+		// question could find the copy still taken by this one.
+		resp.Body = &tillItsEnd{resp.Body, func() { leave(false) }}
 		return &answer{resp, func(units int) {
 			_ = resp.Body.Close()
 			finish(units, "answered")
