@@ -159,14 +159,19 @@ mod tests {
         assert_eq!(disk.look(&files, "machine-7", &small).await, LOOKS);
         assert_eq!(fs::read_to_string(&place).unwrap(), WORDS);
 
-        // The copy of a machine says it long before the hour is over.
-        let says = async {
-            fs::remove_file(&place).unwrap();
-            disk.is_damaged();
-            assert!(disk.place().unwrap_err().contains("fetches it again"));
+        // The copy of a machine says it long before the hour is over, and between two looks.
+        let disk = Disk::default();
+        let is_here = || async {
             while disk.place().is_err() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
+        };
+        let says = async {
+            is_here().await;
+            fs::remove_file(&place).unwrap();
+            disk.is_damaged();
+            assert!(disk.place().unwrap_err().contains("fetches it again"));
+            is_here().await;
         };
         tokio::select! {
             () = disk.keep_one(&files, "machine-7", &small) => {}

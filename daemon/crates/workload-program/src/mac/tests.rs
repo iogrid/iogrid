@@ -622,6 +622,7 @@ async fn an_image_goes_a_day_after_its_last_run() {
     let images = [image("one", 10), image("two", 20)];
     let test = test(images.to_vec(), Duration::ZERO);
     let [first, second] = [('a', 0), ('b', 1)].map(|(id, at)| order(id, &images[at]));
+    let day = Duration::from_secs(24 * 3600);
     let used = |order: &Order, ago: Duration| {
         let archive = test.place.images.archive(&order.image).unwrap();
         let archive = fs::File::options().append(true).open(archive).unwrap();
@@ -630,17 +631,17 @@ async fn an_image_goes_a_day_after_its_last_run() {
     for order in [&first, &second] {
         test.place.prepare(order).await.unwrap();
         // It runs for longer than that.
-        used(order, 3 * KEPT);
+        used(order, 3 * day);
     }
     test.place.tidy().await;
     assert_eq!(stored(&test).len(), 4);
     for order in [&first, &second] {
         test.place.clean(&order.run_id).await.unwrap();
     }
-    used(&second, KEPT - Duration::from_secs(60));
+    used(&second, day - Duration::from_secs(60));
     test.place.tidy().await;
     assert_eq!(stored(&test).len(), 4);
-    used(&second, KEPT);
+    used(&second, day);
     test.place.tidy().await;
     assert_eq!(stored(&test).len(), 2);
     assert!(test.place.images.about(&first.image).unwrap().is_some());

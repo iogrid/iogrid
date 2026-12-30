@@ -227,7 +227,7 @@ mod tests {
             its own: it sees nothing of yours, and it has neither the internet nor your home network. While one \
             runs, it takes processors, memory and disk of this Mac, and builds and AI models wait when they do \
             not fit beside it. 40 GB of the disk stay free. You can switch it off at any time; then the program ends \
-            at once, and all that belongs to it is deleted.";
+            within a minute, and all that belongs to it is deleted.";
         assert!(words.join(" ").contains(text));
     }
 

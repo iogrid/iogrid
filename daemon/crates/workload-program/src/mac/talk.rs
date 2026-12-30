@@ -407,3 +407,27 @@ async fn pass(way: UnixStream, ours: DuplexStream, gone: oneshot::Receiver<()>) 
         () = back => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever the reason is: the owner gets his Mac back, for the machine is deleted next.
+    #[tokio::test(start_paused = true)]
+    async fn whoever_asks_for_the_end_never_waits_for_ever() {
+        let (_says, end) = watch::channel(None);
+        let (stops, mut hears) = mpsc::unbounded_channel();
+        let life = Life {
+            log: Arc::default(),
+            end,
+            stops,
+            ways: Arc::new(Semaphore::new(1)),
+            task: tokio::spawn(std::future::pending()),
+        };
+        let grace = Duration::from_secs(30);
+        timeout(Duration::from_secs(40), life.stop(grace))
+            .await
+            .unwrap();
+        assert_eq!(hears.recv().await, Some(grace));
+    }
+}
