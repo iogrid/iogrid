@@ -94,6 +94,7 @@ function models(now) {
   its.checked = now.on;
   its.disabled = !now.on && now.cannot !== null;
   say(by("models-gb"), String(now.gb));
+  say(by("models-free"), String(now.free_gb));
   say(
     by("models-how"),
     (!now.on && now.cannot) ||

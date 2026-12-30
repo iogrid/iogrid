@@ -146,6 +146,8 @@ struct Models {
     cannot: Option<String>,
     /// What they take of the disk, in GB.
     gb: u8,
+    /// So much of it stays free when they are fetched, in GB.
+    free_gb: u64,
     /// How it is with them.
     how: String,
     /// Why the choice does not count yet.
@@ -354,6 +356,7 @@ impl iogrid_ui_bridge::services::Services for Services {
                 on: config.programs,
                 cannot: why_no_models(&looks),
                 gb: run_ai::disk_gb(looks.memory_gb),
+                free_gb: run_ai::stays_free_gb(&config),
                 how: models.join("\n"),
                 waits: self.renewal.why_none(),
             },
@@ -521,6 +524,14 @@ mod tests {
         assert_eq!(is(&now), (false, false));
         assert!(now["models"]["cannot"].is_null() && now["help_cannot"].is_null());
         assert_eq!(now["models"]["gb"], 5);
+        // What the owner has said for all that runs here, and 15 for the models at least.
+        assert_eq!(now["models"]["free_gb"], 40);
+        for (says, free) in [(36, 36), (3, 15)] {
+            let mut config = DaemonConfig::read(service.dir.path()).unwrap();
+            config.ios_min_free_gb = says;
+            config.save().unwrap();
+            assert_eq!(look().await.unwrap()["models"]["free_gb"], free);
+        }
 
         let help = |on| person.clicks(&service, What::Help { on });
         let models = |on| person.clicks(&service, What::Models { on });

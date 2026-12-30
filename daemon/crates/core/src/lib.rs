@@ -1668,7 +1668,7 @@ mod tests {
         let free = DaemonConfig::default().ios_min_free_gb;
         for says in [
             format!(" {free} GB of the disk stay free."),
-            format!("only while {free} GB stay free."),
+            format!("only if <span id=\"models-free\">{free}</span> GB stay free after that"),
         ] {
             assert!(page.contains(&says), "{says}");
         }

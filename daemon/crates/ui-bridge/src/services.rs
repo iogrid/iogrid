@@ -256,6 +256,11 @@ mod tests {
             hour. <span id=\"programs-free\"> 40 GB of the disk stay free.</span> You can switch it off at any time; \
             then the program ends within a minute, and all that belongs to it is deleted.";
         assert!(words.join(" ").contains(text));
+        // The number is that of this Mac, and nothing looks at the disk again once the models are here.
+        let text = "They are fetched only if <span id=\"models-free\">40</span> GB stay free after that, and once they are \
+            here they stay also when the disk gets fuller.";
+        assert!(words.join(" ").contains(text));
+        assert!(SCRIPT.contains("by(\"models-free\"), String(now.free_gb)"));
         // And this before the second switch, in this order: what cannot be taken back comes first.
         let text = "People you do not know sign in to Apple through this Mac. They learn this Mac's serial number, and that \
             cannot be taken back. Apple may block this Mac, also for you: then iCloud, iMessage and the App Store can stop \
