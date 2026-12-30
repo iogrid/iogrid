@@ -111,7 +111,7 @@ PUBLISHED = {
         "/v1/vpn/customers/{id}/sessions",
         "/v1/vpn/customers/{id}/sessions/terminate-all",
         *(f"/v1/vpn/providers/{{id}}/{m}" for m in (
-            "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions")),
+            "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions", "traffic")),
         "/v1/vpn/way", "/v1/vpn/devices", # the direct way to one's own computer (ADR 0024)
     ],
     (API, "identity-svc"): [

@@ -97,7 +97,8 @@ func TestLedgerForOperators(t *testing.T) {
 		jwt.claims.Subject = admin
 		r := chi.NewRouter()
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{
-			BillingRaw: clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()},
+			IdentityRaw: actsKept(t),
+			BillingRaw:  clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()},
 		}})(r)
 		code := send(r, c.method, "/api/v1/admin"+c.path, "a login", c.body)
 		var want []call
@@ -124,7 +125,8 @@ func TestWhoOpensAHistoryIsWrittenDown(t *testing.T) {
 		jwt.claims.Subject = admin
 		r := chi.NewRouter()
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Logger: slog.New(slog.NewTextHandler(&log, nil)), Clients: &clients.Set{
-			BillingRaw: clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()},
+			IdentityRaw: actsKept(t),
+			BillingRaw:  clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()},
 		}})(r)
 		send(r, "GET", "/api/v1/admin/credit/accounts/"+id+"/balance", "a login", "")
 		text := log.String()

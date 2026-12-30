@@ -57,6 +57,7 @@ vpn-svc POST /v1/vpn/providers/{id}/register fault {"region":"r"}
 vpn-svc POST /v1/vpn/providers/{id}/candidates fault {}
 vpn-svc GET /v1/vpn/providers/{id}/candidates fault
 vpn-svc POST /v1/vpn/providers/{id}/health fault {"status":"healthy"}
+vpn-svc POST /v1/vpn/providers/{id}/traffic fault {"run":"11111111-1111-4111-8111-111111111111","sessions":[]}
 vpn-svc POST /v1/vpn/providers/{id}/offline fault {}
 vpn-svc GET /v1/vpn/providers/{id}/assigned-sessions fault
 vpn-svc GET /v1/vpn/providers/{id}/bound-sessions fault
@@ -231,6 +232,10 @@ gateway-bff POST /api/v1/customer/links fault {"workspace_id":"11111111-1111-411
 gateway-bff DELETE /api/v1/customer/links/{id}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff DELETE /api/v1/customer/links/{id}/visits/{visit}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff GET /api/v1/admin/abuse-queue 200
+gateway-bff GET /api/v1/admin/acts fault
+gateway-bff GET /api/v1/admin/network fault
+gateway-bff GET /api/v1/admin/network/connections fault
+gateway-bff GET /api/v1/admin/network/traffic fault
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
 gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault

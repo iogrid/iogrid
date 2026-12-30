@@ -348,7 +348,13 @@ func Mount(deps Deps) func(chi.Router) {
 
 			// /admin ------------------------------------------------------
 			r.Route("/admin", func(r chi.Router) {
-				r.Use(auth.RequireRole("ADMIN"))
+				r.Use(auth.RequireRole("ADMIN"), api.Acts())
+				// What administrators have done and whom they have looked at.
+				r.Get("/acts", api.ListActs)
+				// The VPN: its computers, its customers, which goes over which, and how much.
+				r.Get("/network", api.Network("network"))
+				r.Get("/network/connections", api.Network("connections"))
+				r.Get("/network/traffic", api.Network("traffic"))
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
