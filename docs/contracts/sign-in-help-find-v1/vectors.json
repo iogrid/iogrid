@@ -1,0 +1,90 @@
+{
+  "about": "Read by the tests of both ends: docs/contracts/sign-in-help-find-v1.md. All bytes are base64url without =, and ticket_sha256 is in hex. The keys and the ticket were made for this file and are used nowhere else.",
+  "answer": {
+    "body": "{\"mac\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"place\":\"0123456789abcdef0123456789abcdef\",\"sig\":\"RSBy3yv2pQlFxqSmpFf2rJK3tUvqvoMUoPa7ulp_gQZ8VSdCru9Qs9giddQE8TrC8foSlTkogsU0zVrG5Y16Bw\",\"v\":1}",
+    "sig": "RSBy3yv2pQlFxqSmpFf2rJK3tUvqvoMUoPa7ulp_gQZ8VSdCru9Qs9giddQE8TrC8foSlTkogsU0zVrG5Y16Bw",
+    "signed": "aW9ncmlkIHNpZ24taW4gaGVscCAxIGpvaW5lZAAwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZoE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU"
+  },
+  "mac": {
+    "private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+    "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+  },
+  "none_free": {
+    "body": "{\"error\":{\"code\":\"none_free\",\"message\":\"No Mac is free now. Try again later.\"}}",
+    "code": "none_free",
+    "status": 503
+  },
+  "phone": {
+    "private_key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    "public_key": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
+  },
+  "place": "0123456789abcdef0123456789abcdef",
+  "question": {
+    "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+    "nonce": "BQUFBQUFBQUFBQUFBQUFBQ",
+    "sig": "rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA",
+    "signed": "aW9ncmlkIHNpZ24taW4gaGVscCAxIGZpbmQAAAAAAGtJ0gAFBQUFBQUFBQUFBQUFBQUFgTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+    "time": 1800000000,
+    "to_the_mac": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"time\":1800000000,\"v\":1}"
+  },
+  "ticket": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY",
+  "ticket_sha256": "e802086ad6a1e16b78352ad7296d2aabd835b1b16dbe951e1135b97c68e29d81",
+  "wrong_questions": [
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+      "code": "bad_question",
+      "name": "another iPhone was put in on the way",
+      "now": 1800000000,
+      "status": 400
+    },
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000001,\"v\":1}",
+      "code": "bad_question",
+      "name": "another time was put in on the way",
+      "now": 1800000000,
+      "status": 400
+    },
+    {
+      "body": "{\"nonce\":\"CQkJCQkJCQkJCQkJCQkJCQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+      "code": "bad_question",
+      "name": "another nonce was put in on the way",
+      "now": 1800000000,
+      "status": 400
+    },
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUF\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+      "code": "bad_question",
+      "name": "a nonce of 15 bytes",
+      "now": 1800000000,
+      "status": 400
+    },
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":2}",
+      "code": "bad_question",
+      "name": "another version",
+      "now": 1800000000,
+      "status": 400
+    },
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":null,\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+      "code": "bad_question",
+      "name": "without a signature",
+      "now": 1800000000,
+      "status": 400
+    },
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+      "code": "clock",
+      "name": "the iPhone is 31 s behind",
+      "now": 1800000031,
+      "status": 409
+    },
+    {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY\",\"time\":1800000000,\"v\":1}",
+      "code": "clock",
+      "name": "the iPhone is 31 s ahead",
+      "now": 1799999969,
+      "status": 409
+    }
+  ]
+}
