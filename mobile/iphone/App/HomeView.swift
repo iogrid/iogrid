@@ -242,7 +242,7 @@ struct HomeView: View {
                         Text("Looking what websites see").foregroundStyle(Color.soft)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(Color.soft)
+                    Image(systemName: "chevron.forward").foregroundStyle(Color.soft)
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Color.ink)
@@ -285,7 +285,8 @@ struct HomeView: View {
                 Text(problem.title).font(.subheadline.weight(.semibold))
                 Text(problem.advice).font(.footnote).foregroundStyle(Color.soft)
                 if problem.elsewhere, let next = world.suggested(besides: vpn.place) {
-                    Button("Go to \(next.name) instead") { go(to: next) }.font(.footnote.weight(.semibold)).padding(.top, 4)
+                    Button { go(to: next) } label: { Text("Go to \(next.name) instead").multilineTextAlignment(.leading) }
+                        .font(.footnote.weight(.semibold)).padding(.top, 4)
                 }
             }
             Spacer(minLength: 0)

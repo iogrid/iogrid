@@ -52,7 +52,7 @@ final class World {
         let words = search.trimmingCharacters(in: .whitespaces)
         guard !words.isEmpty else { return places }
         return places.filter {
-            $0.name.localizedStandardContains(words) || $0.countryName.localizedStandardContains(words)
+            $0.name.localizedStandardContains(words) || $0.city.localizedStandardContains(words) || $0.countryName.localizedStandardContains(words)
                 || $0.country.caseInsensitiveCompare(words) == .orderedSame
         }
     }

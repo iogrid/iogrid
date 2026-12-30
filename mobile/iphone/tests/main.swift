@@ -76,7 +76,7 @@ let some = try JSONDecoder().decode(Balance.self, from: Data(#"{"available":"128
 check("a balance is read to the last digit", some.available.nano == 1_284_500_000_000 && some.lines[1].amount.nano == -4_750_000_001)
 check("an amount is cut and not rounded", Amount(nano: 1_999_999_999).text().hasPrefix("1") && Amount(nano: 1_999_999_999).text().hasSuffix("99"))
 check("a line has its day, with and without parts of a second", some.lines.allSatisfy { $0.date != nil })
-check("a line says what it was", some.lines[0].title == "Bought with Ping" && some.lines[1].title == "Answers of AI")
+check("a line says what it was", String(localized: some.lines[0].title) == "Bought with Ping" && String(localized: some.lines[1].title) == "Answers of AI")
 let shop = try JSONDecoder().decode(Shop.self, from: Data(#"{"sells":true,"broken":false,"unit":"1000000000","unit_price":10,"currency":"USD","unit_minutes":1,"min_units":10,"max_units":200,"label":"x","test":true,"topups":[{"id":"a","units":25,"amount":"25000000000","price":250,"currency":"USD","state":"waiting","added":"0","taken_back":"0","pay_at":"https://pay.example/x","created_at":"2026-12-30T18:02:11Z"}]}"#.utf8))
 check("the amounts to buy are the ones that are sold", shop.amounts == [25, 50, 100])
 check("the price of 25 GRID is 2.50", shop.price(of: 25).contains("2") && shop.price(of: 25).contains("50"))
