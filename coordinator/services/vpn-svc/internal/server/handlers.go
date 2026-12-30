@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -1083,6 +1084,9 @@ func writeSessionList(w http.ResponseWriter, providerID uuid.UUID, sessions []*s
 			// belongs to, so general-internet egress doesn't route back.
 			"customer_inner_cidr": innerCIDR(s.InnerIP),
 			"created_at":          s.CreatedAt,
+			// The second key (ADR 0025): what the phone asks with, and whether both ends use one.
+			"mlkem768_key": s.SecondKeyAsk,
+			"mlkem768":     s.HasSecondKey,
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1131,6 +1135,8 @@ type bindProviderReq struct {
 	// Optional — daemons that predate the fields send neither.
 	ProviderID          string `json:"provider_id"`
 	CustomerWgPublicKey string `json:"customer_wg_public_key"`
+	// The answer to mlkem768_key of the session, base64. The daemon uses the second key already.
+	SecondKey string `json:"mlkem768_answer"`
 }
 
 // BindProvider handles POST /v1/vpn/sessions/{sessionID}/bind-provider
@@ -1164,7 +1170,11 @@ func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "provider_wg_public_key required")
 		return
 	}
-	expect := store.BindExpectation{CustomerWgPublicKey: req.CustomerWgPublicKey}
+	if req.SecondKey != "" && !isBase64Of(req.SecondKey, secondKeyAnswerBytes) {
+		respondError(w, http.StatusBadRequest, "mlkem768_answer is the base64 of 1088 bytes")
+		return
+	}
+	expect := store.BindExpectation{CustomerWgPublicKey: req.CustomerWgPublicKey, SecondKey: req.SecondKey}
 	if req.ProviderID != "" {
 		if expect.ProviderID, err = uuid.Parse(req.ProviderID); err != nil {
 			respondError(w, http.StatusBadRequest, "invalid provider_id")
@@ -1380,6 +1390,19 @@ type requestMobileSessionReq struct {
 	ClientPublicKey      string          `json:"client_public_key"`
 	APIKey               string          `json:"api_key"`
 	PaymentAuthorization json.RawMessage `json:"payment_authorization,omitempty"`
+	// SecondKeyAsk is the public half of a new ML-KEM-768 key of the phone, base64. Phones that can do that send it.
+	SecondKeyAsk string `json:"mlkem768_key,omitempty"`
+}
+
+// The sizes of ML-KEM-768 (FIPS 203, table 3).
+const (
+	secondKeyAskBytes    = 1184
+	secondKeyAnswerBytes = 1088
+)
+
+func isBase64Of(text string, size int) bool {
+	raw, err := base64.StdEncoding.DecodeString(text)
+	return err == nil && len(raw) == size
 }
 
 // Handle implements http.Handler for RequestMobileSession.
@@ -1398,6 +1421,11 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	if req.ClientPublicKey == "" {
 		MobileSessionRequests.WithLabelValues("bad_request").Inc()
 		respondError(w, http.StatusBadRequest, "client_public_key required")
+		return
+	}
+	if req.SecondKeyAsk != "" && !isBase64Of(req.SecondKeyAsk, secondKeyAskBytes) {
+		MobileSessionRequests.WithLabelValues("bad_request").Inc()
+		respondError(w, http.StatusBadRequest, "mlkem768_key is the base64 of 1184 bytes")
 		return
 	}
 	// "auto" is the default region for the mobile flow — explicit empty
@@ -1537,6 +1565,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		CustomerWgPublicKey:  req.ClientPublicKey,
 		ExpiresAt:            &expiresAt,
 		PaymentAuthorization: paymentAuth,
+		SecondKeyAsk:         req.SecondKeyAsk,
 	}
 	letIn, stop := h.bell.listen(sessionID)
 	defer stop()
@@ -1549,7 +1578,20 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	innerIP := session.InnerIP
 	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended.Replaced))
 	SessionsTerminated.WithLabelValues(store.ExitReasonInnerIPReclaimed).Add(float64(ended.Reclaimed))
-	if h.bell.ring(providerID) {
+	isAsked, secondKey := h.bell.ring(providerID), ""
+	switch {
+	case req.SecondKeyAsk != "":
+		wait(r.Context(), letIn, secondKeyHold)
+		// Also for a phone that has hung up: nothing of the question stays.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer cancel()
+		if secondKey, err = h.st.TakeSecondKey(ctx, sessionID); err != nil {
+			// The provider may use the second key now, and the phone would not know. It asks once more.
+			MobileSessionRequests.WithLabelValues("internal_error").Inc()
+			respondFault(w, r, fmt.Errorf("mobile session: provider %v: %w", providerID, err))
+			return
+		}
+	case isAsked:
 		wait(r.Context(), letIn, letInHold)
 	}
 
@@ -1588,6 +1630,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		// "" from a provider that has no second key, and when the phone has not asked for one.
+		"mlkem768_answer":     secondKey,
 		"session_id":          sessionID.String(),
 		"peer_public_key":     providerInfo.WgPublicKey,
 		"peer_endpoint":       providerInfo.Endpoint,

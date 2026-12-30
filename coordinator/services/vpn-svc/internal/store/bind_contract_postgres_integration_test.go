@@ -21,3 +21,7 @@ func TestPostgres_BindContract(t *testing.T) {
 func TestPostgres_ProviderSelectionContract(t *testing.T) {
 	runProviderSelectionContract(t, newPostgresStore)
 }
+
+func TestPostgres_SecondKeyContract(t *testing.T) {
+	runSecondKeyContract(t, newPostgresStore)
+}

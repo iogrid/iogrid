@@ -49,10 +49,10 @@ func insertSession(ctx context.Context, db interface {
 			id, customer_id, region, primary_provider_id, current_provider_id,
 			state, created_at, last_activity_at,
 			customer_wg_public_key, client_public_key, inner_ip, expires_at,
-			payment_authorization
+			payment_authorization, mlkem768_key
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
-			$9, $10, $11, $12, $13
+			$9, $10, $11, $12, $13, NULLIF($14, '')
 		)
 	`
 	// inner_ip is INET — an empty string is not a valid INET literal, so
@@ -82,6 +82,7 @@ func insertSession(ctx context.Context, db interface {
 		innerIP,
 		session.ExpiresAt,
 		paymentAuth,
+		session.SecondKeyAsk,
 	)
 	return err
 }
@@ -94,7 +95,8 @@ func (p *Postgres) GetSession(ctx context.Context, sessionID uuid.UUID) (*Sessio
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
+		       COALESCE(mlkem768_key, ''), mlkem768
 		FROM vpn_sessions
 		WHERE id = $1
 	`
@@ -144,7 +146,8 @@ func (p *Postgres) ListActiveSessionsByRegion(ctx context.Context, region string
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
+		       COALESCE(mlkem768_key, ''), mlkem768
 		FROM vpn_sessions
 		WHERE region = $1 AND terminated_at IS NULL
 		ORDER BY created_at DESC
@@ -174,7 +177,8 @@ func (p *Postgres) ListSessionsByCustomer(ctx context.Context, customerID uuid.U
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
+		       COALESCE(mlkem768_key, ''), mlkem768
 		FROM vpn_sessions
 		WHERE customer_id = $1
 		ORDER BY created_at DESC
@@ -616,7 +620,7 @@ func (p *Postgres) TriggerFailover(ctx context.Context, sessionID uuid.UUID, cur
 		UPDATE vpn_sessions
 		SET current_provider_id = $1, failover_count = failover_count + 1,
 		    state = $2, last_activity_at = NOW(),
-		    provider_wg_public_key = NULL
+		    provider_wg_public_key = NULL, mlkem768 = false, mlkem768_key = NULL, mlkem768_answer = NULL
 		WHERE id = $3
 		  AND terminated_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > NOW())
@@ -634,15 +638,30 @@ func (p *Postgres) BindProviderToSession(ctx context.Context, sessionID uuid.UUI
 	}
 	query := `
 		UPDATE vpn_sessions
-		SET provider_wg_public_key = $1, last_activity_at = NOW()
+		SET provider_wg_public_key = $1, last_activity_at = NOW(),
+		    mlkem768 = ($5::text <> ''), mlkem768_answer = NULLIF($5::text, '')
 		WHERE id = $2
 		  AND terminated_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > NOW())
 		  AND ($3::uuid IS NULL OR current_provider_id = $3::uuid)
 		  AND ($4::text = '' OR customer_wg_public_key = $4::text)
+		  AND ($5::text = '' OR mlkem768_key IS NOT NULL)
 	`
 	return p.execLiveSession(ctx, sessionID, query, providerWgPubKey, sessionID,
-		expectProvider, expect.CustomerWgPublicKey)
+		expectProvider, expect.CustomerWgPublicKey, expect.SecondKey)
+}
+
+// TakeSecondKey implements Store.
+func (p *Postgres) TakeSecondKey(ctx context.Context, sessionID uuid.UUID) (answer string, err error) {
+	err = p.pool.QueryRow(ctx, `
+		WITH was AS (SELECT id, mlkem768_answer FROM vpn_sessions WHERE id = $1 FOR UPDATE)
+		UPDATE vpn_sessions s SET mlkem768_key = NULL, mlkem768_answer = NULL
+		FROM was WHERE s.id = was.id
+		RETURNING COALESCE(was.mlkem768_answer, '')`, sessionID).Scan(&answer)
+	if err != nil {
+		return "", fmt.Errorf("take the second key: %w", orWord(err, ErrNotFound))
+	}
+	return answer, nil
 }
 
 // BindCustomerWgKey implements Store.
@@ -652,6 +671,7 @@ func (p *Postgres) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, c
 	query := `
 		UPDATE vpn_sessions
 		SET customer_wg_public_key = $1::text, last_activity_at = NOW(),
+		    mlkem768 = mlkem768 AND customer_wg_public_key IS NOT DISTINCT FROM $1::text,
 		    provider_wg_public_key = CASE
 		        WHEN customer_wg_public_key IS DISTINCT FROM $1::text THEN NULL
 		        ELSE provider_wg_public_key
@@ -686,7 +706,8 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
+		       COALESCE(mlkem768_key, ''), mlkem768
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -733,7 +754,8 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
+		       COALESCE(mlkem768_key, ''), mlkem768
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -809,7 +831,8 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 		       ice_candidate_count, ice_time_ms, wg_establish_time_ms,
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
-		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at
+		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
+		       COALESCE(mlkem768_key, ''), mlkem768
 		FROM vpn_sessions
 		WHERE terminated_at IS NOT NULL AND billed_at IS NULL
 		ORDER BY terminated_at ASC
@@ -935,6 +958,8 @@ func (p *Postgres) scanSession(row interface {
 		&session.InnerIP,              // #701: the daemon's #695 return-routing needs it
 		&session.PaymentAuthorization, // #726 audit: was silently dropped
 		&session.ExpiresAt,            // Session.Live needs it
+		&session.SecondKeyAsk,
+		&session.HasSecondKey,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("scan session: %w", orWord(err, ErrNotFound))
