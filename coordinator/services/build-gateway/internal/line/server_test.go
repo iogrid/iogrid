@@ -713,10 +713,10 @@ func TestALineEndsWithItsKey(t *testing.T) {
 	p := newPod(t, &table{})
 	var is atomic.Pointer[error]
 	p.computers = func(ctx context.Context, id string) ([]byte, error) {
-		if err := is.Load(); err != nil {
+		if err := is.Load(); err != nil && providerauth.WantsNewest(ctx) {
 			return nil, *err
 		}
-		return publicKey(ctx, id)
+		return publicKey(ctx, id) // a cache has it
 	}
 	c := newComputer(t, p, "", echo)
 	away := errors.New("nobody can say")

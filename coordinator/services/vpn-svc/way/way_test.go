@@ -400,10 +400,10 @@ func TestAHomeWhoseKeyCountsNoMore(t *testing.T) {
 		c.Recheck = 100 * time.Millisecond
 		who := c.Home
 		c.Home = func(ctx context.Context, credential string) (string, error) {
-			if err := is.Load(); err != nil {
+			if err := is.Load(); err != nil && providerauth.WantsNewest(ctx) {
 				return "", *err
 			}
-			return who(ctx, credential)
+			return who(ctx, credential) // a cache has the key
 		}
 	})
 	_, credential := w.device("ann", "phone", 1)

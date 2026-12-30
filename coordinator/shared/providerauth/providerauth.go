@@ -132,6 +132,9 @@ type newestKey struct{}
 // ErrInvalid. Any other error is no answer.
 func Newest(ctx context.Context) context.Context { return context.WithValue(ctx, newestKey{}, true) }
 
+// WantsNewest is for a KeyFunc that has a cache: it must ask past it.
+func WantsNewest(ctx context.Context) bool { return ctx.Value(newestKey{}) != nil }
+
 func signed(der []byte, id string, sig []byte) bool {
 	pub, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
@@ -217,7 +220,7 @@ func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc
 		client = &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)}
 	)
 	return func(ctx context.Context, id string) ([]byte, error) {
-		newest := ctx.Value(newestKey{}) != nil
+		newest := WantsNewest(ctx)
 		mu.Lock()
 		e, known := cache[id]
 		t := now()

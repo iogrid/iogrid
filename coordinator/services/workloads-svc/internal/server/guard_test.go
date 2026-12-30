@@ -69,7 +69,7 @@ type guarded struct {
 	credA, credB string
 	// cached: the key of a removed machine counts for a minute more, as in providerauth.RemoteKeys.
 	cached *atomic.Bool
-	// newKey: provA was set up again.
+	// newKey: provA was set up again. The key from before is in the cache still.
 	newKey *atomic.Bool
 }
 
@@ -120,7 +120,7 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 			switch {
 			case !ok:
 				return nil, providerauth.ErrInvalid
-			case g.newKey.Load() && id == provA:
+			case g.newKey.Load() && id == provA && providerauth.WantsNewest(ctx):
 				return keys[provB], nil
 			case g.disp.Removed(ctx, id) && !g.cached.Load():
 				return nil, &providerauth.RemovedError{Key: k}
