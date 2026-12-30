@@ -107,11 +107,18 @@ take_away() {
         # macOS starts helpers for everybody who has started a program, and makes folders for them.
         pkill -KILL -u "$number" || true
         find /private/var/folders -mindepth 2 -maxdepth 2 -user "$number" -exec rm -rf {} + 2>/dev/null || true
-        dscl . -delete "/Users/$SERVICE_USER" 2>/dev/null || true
-        dscl . -delete "/Groups/$SERVICE_USER" 2>/dev/null || true
+        said=$(dscl . -delete "/Users/$SERVICE_USER" 2>&1 || true)
         holds 10 "nothing belongs to the account any more" \
             "$(find /private/var /Library /usr/local -user "$number" 2>/dev/null | head -n 5 || true)"
-        holds 10 "the account is gone" "$(dscl . -list /Users | grep -x "$SERVICE_USER" || true)$(dscl . -list /Groups | grep -x "$SERVICE_USER" || true)"
+        case $said in
+            # Only a Terminal that may administer this Mac deletes an account, and nothing here goes around that. As with
+            # the installer, its group stays with it, so that nobody else gets the number.
+            *eDSPermissionError*) say "      macOS keeps the account $SERVICE_USER. In the Terminal of this Mac: sudo dscl . -delete /Users/$SERVICE_USER" ;;
+            *)
+                dscl . -delete "/Groups/$SERVICE_USER" 2>/dev/null || true
+                holds 10 "the account is gone" "$(dscl . -list /Users | grep -x "$SERVICE_USER" || true)$(dscl . -list /Groups | grep -x "$SERVICE_USER" || true)"
+                ;;
+        esac
     fi
     sed -n 's/^made the folder //p' "$marker" | sort -r | while read -r made; do rmdir "$made" 2>/dev/null || true; done
     left=$(ls -d "$service" "$STATE" "$PUBLIC" "$folder" 2>/dev/null || true)
@@ -240,7 +247,7 @@ name=$(word '    name: "')
 if [ -s "$disk" ]; then
     cp "$disk" "$STATE/$name"
 else
-    curl -fsS --proto '=https' --retry 5 -o "$STATE/$name" "$RELEASE_URL/$(word 'const RELEASE: &str = "')/$name"
+    curl -fsSL --proto '=https' --retry 5 -o "$STATE/$name" "$RELEASE_URL/$(word 'const RELEASE: &str = "')/$name"
 fi
 sum=$(shasum -a 256 "$STATE/$name" | cut -c1-64)
 [ "$sum" = "$(word '    sha256: "')" ] || die 1 "its checksum is wrong: $sum"
