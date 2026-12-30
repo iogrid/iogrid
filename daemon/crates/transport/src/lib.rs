@@ -2327,6 +2327,7 @@ mod tests {
         h.set_sensors(iogrid_scheduler::SensorSnapshot {
             cpu_used_pct: 10,
             memory_used_pct: 20,
+            memory_own_pct: 0,
             idle_secs: 100,
             bandwidth_used_gb: 0,
             bandwidth_used_bytes: 0,
