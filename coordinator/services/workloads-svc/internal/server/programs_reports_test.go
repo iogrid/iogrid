@@ -53,7 +53,7 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 				Processor                             string
 				CPUs                                  int
 				Memory_mib, Card_memory_mib, Disk_mib int
-				Internet                              bool
+				Internet, Only_ends                   bool
 				AI                                    []string
 			}
 			Runs  []string
@@ -91,7 +91,7 @@ func TestPrograms_PollsAndReportsOfTheContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		o := c.Offer
-		want := store.Offer{Processor: o.Processor, CPUs: o.CPUs, MemoryMiB: o.Memory_mib, CardMemoryMiB: o.Card_memory_mib, DiskMiB: o.Disk_mib, Internet: o.Internet, Guard: 1, AI: o.AI}
+		want := store.Offer{Processor: o.Processor, CPUs: o.CPUs, MemoryMiB: o.Memory_mib, CardMemoryMiB: o.Card_memory_mib, DiskMiB: o.Disk_mib, Internet: o.Internet, Guard: 1, AI: o.AI, OnlyEnds: o.Only_ends}
 		if m := macFromQuery("a", q); !reflect.DeepEqual(m.Program, want) || !m.Takes(store.PlatformProgram) || m.Takes(store.PlatformIOS) {
 			t.Errorf("%s is read as %+v, %v", c.Query, m.Program, m.Platforms)
 		} else if m.Runs == nil || strings.Join(m.Runs, ",") != strings.Join(c.Runs, ",") {

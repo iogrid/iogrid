@@ -68,10 +68,11 @@ const (
 	sameHome
 	noModel
 	handedBack
+	onlyEnds
 )
 
 // programFits are the answers of programFit, the one that is farthest from yes first.
-var programFits = []fit{noMac, notOffered, oldProgram, wrongProcessor, wrongCountry, notTrusted, noModel, noInternet, noCard, noMemory, noRoom, sameHome, handedBack, fits}
+var programFits = []fit{noMac, notOffered, oldProgram, wrongProcessor, wrongCountry, notTrusted, noModel, noInternet, noCard, noMemory, noRoom, onlyEnds, sameHome, handedBack, fits}
 
 var waitingForProgram = map[fit]string{
 	noMac:          "no computer is connected",
@@ -85,6 +86,7 @@ var waitingForProgram = map[fit]string{
 	noCard:         "no connected computer has a graphics card with so much memory free",
 	noMemory:       "no connected computer has so many processors and so much memory free",
 	noRoom:         "the computers that could run it have no space for its image",
+	onlyEnds:       "the computers that could run it take only programs that end by themselves; it waits for one that takes others too",
 	sameHome:       "it waits for a computer of another owner in another home than its other copies",
 	handedBack:     "the computers that could run it have handed it back a moment ago; it waits for another one",
 	fits:           "it waits for a free computer",
@@ -125,6 +127,8 @@ func programFit(m store.Mac, w *store.Workload) fit {
 		return noMemory
 	case 3*int(p.ImageMiB)+programDiskMiB > has.DiskMiB:
 		return noRoom
+	case p.EndsAfterSecs == 0 && has.OnlyEnds:
+		return onlyEnds
 	}
 	return fits
 }

@@ -659,7 +659,7 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 			}
 			builds := Mac{ProviderID: "mac-1", Protocol: 2, MaxBuilds: 2, Images: []string{"an image"}, Trusted: true, OwnerUserID: "me", MemoryMiB: 8192, SaysMemory: true, LastPollAt: now}
 			programs := Mac{ProviderID: "mac-1", Protocol: 2, Platforms: []string{PlatformProgram}, Trusted: true, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
-				Program: Offer{Processor: "arm64", Guard: 1, AI: []string{"piper"}}, LastPollAt: now.Add(time.Second)}
+				Program: Offer{Processor: "arm64", Guard: 1, AI: []string{"piper"}, OnlyEnds: true}, LastPollAt: now.Add(time.Second)}
 			save := func(m Mac) {
 				t.Helper()
 				if err := s.SaveMac(ctx, &m); err != nil {
@@ -680,7 +680,7 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 				}
 				m, err := s.Mac(ctx, "mac-1")
 				if err != nil || !m.Takes(PlatformIOS) || !m.Takes(PlatformProgram) || m.Takes(PlatformAndroid) || m.MaxBuilds != 2 || !slices.Equal(m.Images, builds.Images) ||
-					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Program.Guard != 1 || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
+					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Program.Guard != 1 || !m.Program.OnlyEnds || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
 					t.Errorf("%+v, %v", m, err)
 				}
 			}

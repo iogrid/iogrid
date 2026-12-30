@@ -76,6 +76,7 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 		CPUs: min(mebibytes(q.Get("program_cpus")), 4096), MemoryMiB: mebibytes(q.Get("program_memory_mib")),
 		CardMemoryMiB: mebibytes(q.Get("program_card_memory_mib")), DiskMiB: min(max(atoi(q.Get("program_disk_mib")), 0), maxDiskMiB),
 		Internet: q.Get("program_internet") == "true", Guard: min(max(atoi(q.Get("program_guard")), 0), 1000), AI: models(q.Get("ai")),
+		OnlyEnds: q.Get("program_stays") == "false",
 	}
 	if p := q.Get("processor"); p == "amd64" || p == "arm64" {
 		m.Program.Processor = p
