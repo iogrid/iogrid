@@ -115,7 +115,7 @@ mod trial {
                 .arg("-bios")
                 .arg(&tools.firmware);
             for (id, file, how) in [
-                ("start", tools.machine.display().to_string(), "snapshot=on"),
+                ("start", tools.machine.display().to_string(), "readonly=on"),
                 (
                     "image",
                     tools.work.join("image").display().to_string(),

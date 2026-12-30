@@ -229,10 +229,14 @@ fn disks() -> io::Result<File> {
         if !name.starts_with("vd") {
             continue;
         }
+        // The one that the machine starts from cannot be written to either.
+        if disk.path().join(format!("{name}1")).exists() {
+            continue;
+        }
         let read = |what: &str| fs::read_to_string(disk.path().join(what));
         if read("ro")?.trim() == "1" {
             archive = Some(name);
-        } else if !disk.path().join(format!("{name}1")).exists() {
+        } else {
             data = Some((name, read("size")?.trim().to_owned()));
         }
     }
