@@ -9,6 +9,8 @@
 # iogridd wants. For that it needs x86-64 Linux with the Rust of daemon/rust-toolchain.toml and the tools of Ubuntu
 # 24.04 that make.sh names, above all its zstd 1.5.5. No root.
 set -euo pipefail
+# The rights of the files are part of what is made, and every computer has another habit.
+umask 022
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 daemon=$(cd "$here/../../.." && pwd)
@@ -32,6 +34,8 @@ host=x86_64-unknown-linux-gnu
 target=aarch64-unknown-linux-musl
 std=rust-std-1.95.0-$target
 rustc --version | grep -q "^rustc 1.95.0 " || { echo "this needs Rust 1.95.0" >&2; exit 1; }
+# Another version packs the same files into other bytes.
+zstd --version | grep -qF " v1.5.5," || { echo "this needs zstd 1.5.5, and here is $(zstd --version)" >&2; exit 1; }
 rust=$(rustc --print sysroot)
 fetch f6710416ed9a7d5cf2a15efa761eb79a1deeb43f9961bbe05cc97bec4ef9064a "https://static.rust-lang.org/dist/$std.tar.xz" "$work/$std.tar.xz"
 tar -xJf "$work/$std.tar.xz" -C "$work"

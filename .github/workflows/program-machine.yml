@@ -35,6 +35,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mtools dosfstools zstd cpio
       - name: Make it
         run: |
+          export PATH="/usr/bin:$PATH" # in front of it the runner has a newer zstd
           (cd daemon && rustup toolchain install)
           (cd daemon && bash crates/program-machine/machine/release.sh "$RUNNER_TEMP/release")
           ls -l "$RUNNER_TEMP/release"
