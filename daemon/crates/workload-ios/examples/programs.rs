@@ -985,13 +985,19 @@ print("still here")
         );
         println!("      ways that were open, one of them his who asks: {ways:?}, then {again:?}");
 
-        let done = come_and_leave(here, order, all).await;
-        let after = open_files(run).await;
+        // A line that is lost now and then would be missing more and more. New is one only while all others are in use.
+        let (mut done, mut after) = (Ok(()), Vec::new());
+        for _ in 0..3 {
+            done = done.and(come_and_leave(here, order, all).await);
+            after.push(open_files(run).await);
+        }
+        let (few_lines, there) = (at_most(24), same.map(|files| files + 3));
+        let enough = [0, 1].map(|n| few_lines[n].max(there[n]));
         holds(
             8,
-            &format!("{all} more, and not one new line: each gets one that is there"),
-            done.is_ok() && within(after, same.map(|files| files + 3)),
-            (&done, same, after),
+            &format!("three times {all} more, and the lines that are there or a few are enough"),
+            done.is_ok() && after.iter().all(|now| within(*now, enough)),
+            (&done, same, &after),
         );
         println!("      files of Tart and of Apple's process: at first {none:?}, then {few:?}, {most:?}, {same:?} and {after:?}");
     }
