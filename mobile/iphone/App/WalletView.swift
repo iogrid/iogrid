@@ -4,19 +4,27 @@ import SwiftUI
 /// GRID: what somebody has, where it came from, and how to buy more. Only this page asks who somebody is.
 struct WalletView: View {
     @State private var wallet = Wallet.shared
+    @State private var pass = Pass.shared
     @State private var isBuying = Pictures.scene == "buy"
+    @State private var isAsking = Pictures.scene == "month-ask"
     @State private var website: Website.Page?
 
     var body: some View {
         Panel(title: "Wallet") {
             if wallet.email == nil { door } else { inside }
         }
-        .task { if !Pictures.isPlaying { await wallet.refresh() } }
+        .task {
+            guard !Pictures.isPlaying else { return }
+            await pass.refresh()
+            await wallet.refresh()
+        }
         .sheet(isPresented: $isBuying) { BuyView().preferredColorScheme(.dark).tint(.sun) }
         .sheet(item: $website) { Website(url: $0.url).ignoresSafeArea() }
         .animation(.smooth, value: wallet.email)
         .animation(.smooth, value: wallet.asked)
+        .animation(.smooth, value: pass.plan)
         .sensoryFeedback(trigger: wallet.trouble) { (_: String?, now: String?) -> SensoryFeedback? in now == nil ? nil : .error }
+        .sensoryFeedback(trigger: pass.plan?.paid_until) { (_: String?, now: String?) -> SensoryFeedback? in now == nil ? nil : .success }
         .sensoryFeedback(trigger: wallet.arrived) { (_: Amount?, now: Amount?) -> SensoryFeedback? in now == nil ? nil : .success }
     }
 
@@ -42,6 +50,7 @@ struct WalletView: View {
         } else {
             AddressEntry()
         }
+        vpn
     }
 
     // MARK: after
@@ -70,6 +79,7 @@ struct WalletView: View {
                 Text("Ping does not answer right now. What you have paid is not lost.")
             }
         }
+        vpn
         if let lines = wallet.balance?.lines, !lines.isEmpty {
             Section("What happened") { ForEach(lines.prefix(30)) { Row(line: $0) } }
         } else if wallet.balance != nil {
@@ -82,6 +92,68 @@ struct WalletView: View {
             Button("Sign out", role: .destructive) { wallet.signOut() }.tint(.trouble)
         } footer: { Text("Signed in as \(wallet.email ?? "").") }
     }
+}
+
+/// What the VPN of this iPhone has left, and the month without a limit.
+extension WalletView {
+    @ViewBuilder
+    private var vpn: some View {
+        if let plan = pass.plan {
+            Section {
+                if let day = plan.lastDay {
+                    HStack(spacing: 14) {
+                        Image(systemName: "infinity").font(.title3.weight(.bold)).foregroundStyle(Color.sun).frame(width: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("No limit").fontWeight(.semibold).foregroundStyle(Color.ink)
+                            Text("Until \(day)").font(.footnote).foregroundStyle(Color.soft)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Free this month").foregroundStyle(Color.ink)
+                            Spacer()
+                            Text("\(sizeText(plan.left)) of \(sizeText(plan.free_bytes)) left").font(.subheadline).monospacedDigit().foregroundStyle(Color.soft)
+                        }
+                        ProgressView(value: plan.share).tint(plan.share < 0.1 ? Color.trouble : .sun).accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 4)
+                }
+                if let price = wallet.shop?.vpn_month {
+                    Button { isAsking = true } label: {
+                        HStack {
+                            Text(offer(plan)).fontWeight(.semibold)
+                            Spacer()
+                            if wallet.isBusy { ProgressView() } else { Text("\(price.text()) GRID").monospacedDigit() }
+                        }
+                    }
+                    .disabled(wallet.isBusy || wallet.balance == nil || wallet.balance?.frozen == true)
+                    .confirmationDialog(offer(plan), isPresented: $isAsking, titleVisibility: .visible) {
+                        if isEnough(price) {
+                            Button("Pay \(price.text()) GRID") { Task { await wallet.buyMonth() } }
+                        } else {
+                            Button("Buy with Ping") { isBuying = true }
+                        }
+                    } message: {
+                        if isEnough(price) {
+                            Text("30 days, as much as you like. It does not renew by itself.")
+                        } else {
+                            Text("It costs \(price.text()) GRID, and you have \(wallet.balance?.available.text() ?? "0").")
+                        }
+                    }
+                }
+            } header: { Text("VPN") } footer: {
+                if wallet.shop?.vpn_month != nil { Text("We keep who pays and who uses the VPN apart.") } else if plan.until == nil {
+                    Text("They begin anew on the first of the month.")
+                }
+            }
+        }
+    }
+
+    private func offer(_ plan: Plan) -> LocalizedStringKey { plan.until == nil ? "A month without a limit" : "One more month" }
+
+    private func isEnough(_ price: Amount) -> Bool { wallet.balance.map { $0.available >= price } ?? false }
 }
 
 /// A plate in the light of the sun.

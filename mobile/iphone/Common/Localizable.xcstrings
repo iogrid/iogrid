@@ -45,6 +45,41 @@
     }
    }
   },
+  "%@ of %@ left": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "بقي %@ من %@"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "noch %@ von %@"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "quedan %@ de %@"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ sur %@ restants"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "kalan %@ / %@"
+     }
+    }
+   }
+  },
   "%lld GRID, %@": {
    "shouldTranslate": false
   },
@@ -86,6 +121,41 @@
     }
    }
   },
+  "30 days, as much as you like. It does not renew by itself.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "30 يومًا بقدر ما تشاء. لا يتجدد من تلقاء نفسه."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "30 Tage, so viel du willst. Es verlängert sich nicht von selbst."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "30 días, todo lo que quieras. No se renueva solo."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "30 jours, autant que vous voulez. Il ne se renouvelle pas tout seul."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "30 gün, istediğin kadar. Kendiliğinden yenilenmez."
+     }
+    }
+   }
+  },
   "A gift from ioGrid": {
    "extractionState": "manual",
    "localizations": {
@@ -117,6 +187,76 @@
      "stringUnit": {
       "state": "translated",
       "value": "ioGrid’den hediye"
+     }
+    }
+   }
+  },
+  "A month of the VPN": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "شهر من الـ VPN"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ein Monat VPN"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mes de VPN"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mois de VPN"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bir aylık VPN"
+     }
+    }
+   }
+  },
+  "A month without a limit": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "شهر بلا حد"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ein Monat ohne Limit"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mes sin límite"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mois sans limite"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sınırsız bir ay"
      }
     }
    }
@@ -1950,6 +2090,41 @@
     }
    }
   },
+  "Free this month": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "المجاني هذا الشهر"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Frei in diesem Monat"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Gratis este mes"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Gratuit ce mois-ci"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ay ücretsiz"
+     }
+    }
+   }
+  },
   "GRID": {
    "shouldTranslate": false
   },
@@ -2483,6 +2658,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Her uygulamada. Site adlarını Quad9, VPN üzerinden arar; böylece kim olduğunu öğrenmez."
+     }
+    }
+   }
+  },
+  "It costs %@ GRID, and you have %@.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "يكلّف %@ GRID ولديك %@."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Er kostet %@ GRID, und du hast %@."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cuesta %@ GRID y tienes %@."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Il coûte %@ GRID et vous avez %@."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Fiyatı %@ GRID, sende %@ var."
      }
     }
    }
@@ -3187,6 +3397,41 @@
     }
    }
   },
+  "No limit": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "بلا حد"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kein Limit"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sin límite"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sans limite"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sınırsız"
+     }
+    }
+   }
+  },
   "No password. The VPN works without this: only your GRID needs to know whose it is.": {
    "extractionState": "manual",
    "localizations": {
@@ -3537,6 +3782,41 @@
     }
    }
   },
+  "One more month": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "شهر إضافي"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Noch ein Monat"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mes más"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mois de plus"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bir ay daha"
+     }
+    }
+   }
+  },
   "Only an owner of this balance can do that.": {
    "extractionState": "manual",
    "localizations": {
@@ -3747,6 +4027,41 @@
     }
    }
   },
+  "Open the wallet": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "افتح المحفظة"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Guthaben öffnen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Abrir la cartera"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ouvrir le portefeuille"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cüzdanı aç"
+     }
+    }
+   }
+  },
   "Oregon": {
    "extractionState": "manual",
    "localizations": {
@@ -3848,6 +4163,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Paris"
+     }
+    }
+   }
+  },
+  "Pay %@ GRID": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ادفع %@ GRID"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ GRID zahlen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Pagar %@ GRID"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Payer %@ GRID"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ GRID öde"
      }
     }
    }
@@ -6057,6 +6407,41 @@
     }
    }
   },
+  "Until %@": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "حتى %@"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bis %@"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hasta el %@"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Jusqu’au %@"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ tarihine kadar"
+     }
+    }
+   }
+  },
   "Until then nothing leaves your iPhone": {
    "extractionState": "manual",
    "localizations": {
@@ -6298,6 +6683,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Cüzdan"
+     }
+    }
+   }
+  },
+  "We keep who pays and who uses the VPN apart.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "نحفظ من يدفع ومن يستخدم الـ VPN منفصلَين."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Wer zahlt und wer das VPN nutzt, bewahren wir getrennt auf."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Guardamos por separado quién paga y quién usa la VPN."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Nous gardons séparément qui paie et qui utilise le VPN."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kimin ödediğini ve VPN’i kimin kullandığını ayrı tutarız."
      }
     }
    }
@@ -6928,6 +7348,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Görünürsün"
+     }
+    }
+   }
+  },
+  "You do not have enough GRID.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ليس لديك ما يكفي من GRID."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Du hast nicht genug GRID."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "No tienes suficientes GRID."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Vous n’avez pas assez de GRID."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Yeterli GRID’in yok."
      }
     }
    }

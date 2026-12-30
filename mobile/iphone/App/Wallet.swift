@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+/// Our server has said no, and why, where it has a word for it.
+struct Refusal: Error {
+    let status: Int
+    var code: String?
+}
+
 /// The GRID of whoever has signed in. The VPN needs none of this: it knows only the number of the iPhone.
 @MainActor @Observable
 final class Wallet {
@@ -37,8 +43,6 @@ final class Wallet {
 
         var isFresh: Bool { Date(server: access_token_expires_at).map { $0 > .now.addingTimeInterval(30) } ?? false }
     }
-
-    private struct Refusal: Error { let status: Int }
 
     private init() {
         session = Keychain.text(Self.place).flatMap { try? JSONDecoder().decode(Session.self, from: Data($0.utf8)) }
@@ -121,6 +125,26 @@ final class Wallet {
         }
     }
 
+    /// A month of the VPN without a limit, from the balance.
+    func buyMonth() async {
+        guard let price = shop?.vpn_month else { return }
+        await busy {
+            let (month, isNew) = try Pass.shared.begin()
+            // An earlier press may have paid already.
+            if !isNew, try await Pass.shared.use(month) { return try await read() }
+            struct Purchase: Encodable { let workspace_id: String, paid: String, most: String }
+            do {
+                _ = try await signed("POST", "/api/v1/customer/billing/vpn-months", Purchase(workspace_id: try await home(), paid: month.paid, most: String(price.nano)))
+            } catch let refusal as Refusal where ["price_changed", "not_offered"].contains(refusal.code) {
+                try await read()
+                trouble = String(localized: "The price has just changed. Please look again.")
+                return
+            }
+            guard try await Pass.shared.use(month) else { throw Refusal(status: 404) }
+            try await read()
+        }
+    }
+
     /// Looks every few seconds whether the payment has arrived, and closes the page of Ping when it has.
     private func wait(for order: Shop.Order) async {
         for _ in 0..<200 {
@@ -169,6 +193,7 @@ final class Wallet {
             trouble = switch refusal.status {
             case 400 where session == nil: String(localized: "That is not an e-mail address.")
             case 401: String(localized: "Please sign in again.")
+            case 402: String(localized: "You do not have enough GRID.")
             case 403 where session == nil: String(localized: "That is not the code. Look at the newest mail.")
             case 403: String(localized: "Only an owner of this balance can do that.")
             case 410: String(localized: "This code is too old. Ask for a new one.")
@@ -218,7 +243,10 @@ final class Wallet {
         }
         let (data, answer) = try await Self.web.data(for: request)
         let status = (answer as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw Refusal(status: status) }
+        guard (200..<300).contains(status) else {
+            struct No: Decodable { let code: String? }
+            throw Refusal(status: status, code: (try? JSONDecoder().decode(No.self, from: data))?.code)
+        }
         return data
     }
 
@@ -235,7 +263,7 @@ final class Wallet {
         {"id":2,"at":"\(ago(50))","kind":"build","amount":"-4750000000","ai":true},
         {"id":1,"at":"\(ago(75))","kind":"grant","amount":"50000000000"}]}
         """.utf8))
-        shop = Shop(sells: true, broken: false, unit_price: 10, currency: "USD", min_units: 10, max_units: 10000, test: false, topups: [])
+        shop = Shop(sells: true, broken: false, unit_price: 10, currency: "USD", min_units: 10, max_units: 10000, test: false, vpn_month: Amount(nano: 60_000_000_000), topups: [])
     }
     #endif
 }

@@ -56,6 +56,7 @@ struct Balance: Codable, Sendable {
             case "takeback": "Taken back"
             case "refund": "Refund"
             case "storage": "A phone that is kept"
+            case "vpn": "A month of the VPN"
             case "send": "Sent to my wallet"
             case "send_back": "Came back"
             case "close": "Closed"
@@ -68,6 +69,7 @@ struct Balance: Codable, Sendable {
             case "topup": "plus"
             case "grant": "gift.fill"
             case "earned": "desktopcomputer"
+            case "vpn": "infinity"
             case "send", "send_back": "arrow.up.right"
             default: amount.nano < 0 ? "minus" : "arrow.uturn.backward"
             }
@@ -104,6 +106,8 @@ struct Shop: Decodable, Sendable {
     let max_units: Int
     /// Nobody is charged.
     let test: Bool
+    /// What a month of the VPN without a limit costs. nil: none is sold.
+    let vpn_month: Amount?
     let topups: [Order]
 
     var amounts: [Int] { [25, 50, 100, 250].filter { $0 >= min_units && $0 <= max_units } }
@@ -112,7 +116,7 @@ struct Shop: Decodable, Sendable {
 }
 
 extension Shop {
-    private enum Key: CodingKey { case sells, broken, unit_price, currency, min_units, max_units, test, topups }
+    private enum Key: CodingKey { case sells, broken, unit_price, currency, min_units, max_units, test, vpn_month, topups }
 
     /// A member who may not buy hears of no price.
     init(from decoder: Decoder) throws {
@@ -121,6 +125,7 @@ extension Shop {
             sells: try all.decode(Bool.self, forKey: .sells), broken: try all.decode(Bool.self, forKey: .broken),
             unit_price: try all.decodeIfPresent(Int.self, forKey: .unit_price) ?? 0, currency: try all.decodeIfPresent(String.self, forKey: .currency) ?? "USD",
             min_units: try all.decodeIfPresent(Int.self, forKey: .min_units) ?? 0, max_units: try all.decodeIfPresent(Int.self, forKey: .max_units) ?? 0,
-            test: try all.decodeIfPresent(Bool.self, forKey: .test) ?? false, topups: try all.decode([Order].self, forKey: .topups))
+            test: try all.decodeIfPresent(Bool.self, forKey: .test) ?? false,
+            vpn_month: try all.decodeIfPresent(Amount.self, forKey: .vpn_month), topups: try all.decode([Order].self, forKey: .topups))
     }
 }

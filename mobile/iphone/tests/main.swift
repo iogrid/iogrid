@@ -82,6 +82,22 @@ check("the amounts to buy are the ones that are sold", shop.amounts == [25, 50, 
 check("the price of 25 GRID is 2.50", shop.price(of: 25).contains("2") && shop.price(of: 25).contains("50"))
 check("an order that is not paid is open", shop.topups[0].isOpen && shop.topups[0].pay_at != nil)
 
+check("no month is sold where the shop says nothing of it", shop.vpn_month == nil)
+
+// ── A month of the VPN ──
+
+// The same secret and the same fingerprint are in the test of our server (vpn-svc, internal/server/month_test.go).
+let month = Month(kept: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+check("the fingerprint is the one that our server makes", month?.paid == "62e3e280b1baebf5263cdc3e5fb51cc2ff2d3e48e5b8f596644f54e2b84ed6b7")
+check("every secret is another one, of 64 letters", Month() != Month() && Month().secret.count == 64 && Month(kept: Month().secret) != nil)
+check("half a secret is none", Month(kept: "0011") == nil && Month(kept: nil) == nil)
+let free = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":1610612736,"free_bytes":2147483648}"#.utf8))
+check("a quarter is left", free.until == nil && free.lastDay == nil && free.share == 0.25)
+check("more than all is not less than nothing", Plan(paid_until: nil, used_bytes: 9, free_bytes: 5).left == 0)
+let paid = try JSONDecoder().decode(Plan.self, from: Data(#"{"paid_until":"2999-02-01T00:00:00Z","used_bytes":0,"free_bytes":2147483648}"#.utf8))
+check("the last day is the one before the end", paid.lastDay?.contains("31") == true)
+check("a month that has ended is none", Plan(paid_until: "2020-02-01T00:00:00Z", used_bytes: 0, free_bytes: 5).until == nil)
+
 // ── Does somebody answer? ──
 
 func counters(_ received: Int, _ sent: Int, _ handshake: Date) -> Counters {
