@@ -2557,6 +2557,76 @@
     }
    }
   },
+  "In at %@: the computer in %@ does not see your address": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الدخول عبر %@: الحاسوب في %@ لا يرى عنوانك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hinein in %@: Der Computer in %@ sieht deine Adresse nicht"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrada por %@: el ordenador en %@ no ve tu dirección"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrée par %@ : l’ordinateur à %@ ne voit pas votre adresse"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Giriş %@: %@ konumundaki bilgisayar adresini görmez"
+     }
+    }
+   }
+  },
+  "In at a computer near you, out where you choose. The first one sees you and not where you go, the second one where you go and not you. It is a little slower, and what goes through counts twice.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الدخول عبر حاسوب قريب منك والخروج حيث تختار. الأول يراك ولا يرى وجهتك، والثاني يرى وجهتك ولا يراك. أبطأ قليلًا، ويُحسب الاستهلاك مرتين."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hinein bei einem Computer in deiner Nähe, hinaus, wo du möchtest. Der erste sieht dich und nicht dein Ziel, der zweite das Ziel und nicht dich. Es ist etwas langsamer, und die Datenmenge zählt doppelt."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entra por un ordenador cercano y sale por donde elijas. El primero te ve a ti y no adónde vas; el segundo ve adónde vas y no a ti. Es algo más lento y los datos cuentan el doble."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "On entre par un ordinateur proche de vous et on sort où vous voulez. Le premier vous voit, mais pas votre destination ; le second voit la destination, mais pas vous. C’est un peu plus lent, et les données comptent double."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sana yakın bir bilgisayardan girilir, seçtiğin yerden çıkılır. İlki seni görür ama nereye gittiğini görmez, ikincisi nereye gittiğini görür ama seni görmez. Biraz daha yavaştır ve veri iki kez sayılır."
+     }
+    }
+   }
+  },
   "In every app, not only in the browser.": {
    "extractionState": "manual",
    "localizations": {
@@ -3323,6 +3393,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "En yakın merkez"
+     }
+    }
+   }
+  },
+  "No first computer is there": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا يوجد حاسوب أول الآن"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kein erster Computer ist da"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "No hay un primer ordenador"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Aucun premier ordinateur n’est là"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "İlk bilgisayar yok"
      }
     }
    }
@@ -6232,6 +6337,41 @@
     }
    }
   },
+  "Through two countries": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "عبر بلدين"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Durch zwei Länder"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "A través de dos países"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "En passant par deux pays"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "İki ülke üzerinden"
+     }
+    }
+   }
+  },
   "To the internet and back": {
    "extractionState": "manual",
    "localizations": {
@@ -6333,6 +6473,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Çok fazla deneme. Lütfen bir saat bekle."
+     }
+    }
+   }
+  },
+  "Try again in a minute, or switch “Through two countries” off under Protection.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "حاول بعد دقيقة، أو أوقف «عبر بلدين» ضمن الحماية."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Versuche es in einer Minute noch einmal oder schalte „Durch zwei Länder“ unter Schutz aus."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Inténtalo en un minuto o desactiva «A través de dos países» en Protección."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Réessayez dans une minute, ou désactivez « En passant par deux pays » dans Protection."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bir dakika sonra yeniden dene ya da Koruma altında “İki ülke üzerinden” seçeneğini kapat."
      }
     }
    }
@@ -7911,6 +8086,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil."
+     }
+    }
+   }
+  },
+  "through %@": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "عبر %@"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "über %@"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "por %@"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "via %@"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ üzerinden"
      }
     }
    }

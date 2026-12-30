@@ -10,6 +10,9 @@ struct Identity {
     let customer: String
     let privateKey: String
     let publicKey: String
+    /// For the first of two computers on the way.
+    let entryPrivateKey: String
+    let entryPublicKey: String
 
     var shown: String { stride(from: 0, to: number.count, by: 4).map { String(number.dropFirst($0).prefix(4)) }.joined(separator: " ") }
 
@@ -29,20 +32,24 @@ struct Identity {
             number = Self.number(from: (0..<8).map { _ in UInt8.random(in: .min ... .max) })
             Keychain.keep(number, as: "iogrid.account.number")
         }
-        let place = "io.iogrid.device.wg.privateKey"
-        let key: Curve25519.KeyAgreement.PrivateKey
-        if let kept = UserDefaults.standard.string(forKey: place).flatMap({ Data(base64Encoded: $0) }),
-           let old = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: kept) {
-            key = old
-        } else {
-            key = .init()
-            UserDefaults.standard.set(key.rawRepresentation.base64EncodedString(), forKey: place)
-        }
+        let (key, first) = (key(at: "io.iogrid.device.wg.privateKey"), key(at: "io.iogrid.device.wg.entryPrivateKey"))
         let me = Identity(
             number: number, customer: customer(of: number), privateKey: key.rawRepresentation.base64EncodedString(),
-            publicKey: key.publicKey.rawRepresentation.base64EncodedString())
+            publicKey: key.publicKey.rawRepresentation.base64EncodedString(), entryPrivateKey: first.rawRepresentation.base64EncodedString(),
+            entryPublicKey: first.publicKey.rawRepresentation.base64EncodedString())
         known = me
         return me
+    }
+
+    /// The key that lies there, or a new one.
+    private static func key(at place: String) -> Curve25519.KeyAgreement.PrivateKey {
+        if let kept = UserDefaults.standard.string(forKey: place).flatMap({ Data(base64Encoded: $0) }),
+           let old = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: kept) {
+            return old
+        }
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        UserDefaults.standard.set(key.rawRepresentation.base64EncodedString(), forKey: place)
+        return key
     }
 
     static func number(from bytes: [UInt8]) -> String {

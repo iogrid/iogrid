@@ -6,6 +6,8 @@ enum Phase: Equatable { case off, connecting, on, moving, leaving }
 struct Globe: View {
     var places: [Place]
     var chosen: Place?
+    /// The first computer, when the way goes through two countries.
+    var over: Place?
     var here: Point?
     var phase: Phase
     /// Bytes in a second, for the sparks on the way.
@@ -24,7 +26,7 @@ struct Globe: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: isCalm ? 1 / 30 : 1 / 120, paused: life != .active)) { time in
             Canvas { context, size in
-                scene.show(places: places, chosen: chosen, here: here, phase: phase, flow: flow, free: free, isIdle: isIdle, still: still)
+                scene.show(places: places, chosen: chosen, over: over, here: here, phase: phase, flow: flow, free: free, isIdle: isIdle, still: still)
                 scene.step(to: time.date.timeIntervalSinceReferenceDate)
                 scene.draw(in: context, size: size)
             }
@@ -59,6 +61,7 @@ final class GlobeScene {
     private var spots: [Spot] = []
     private var chosen: Place?
     private var here: Point?
+    private var over: Place?
     private var phase = Phase.off
     private var flow = 0.0
     private var free = 0.0...1.0
@@ -89,7 +92,7 @@ final class GlobeScene {
 
     // MARK: what goes on
 
-    func show(places: [Place], chosen: Place?, here: Point?, phase: Phase, flow: Double, free: ClosedRange<Double>, isIdle: Bool, still: Bool) {
+    func show(places: [Place], chosen: Place?, over: Place?, here: Point?, phase: Phase, flow: Double, free: ClosedRange<Double>, isIdle: Bool, still: Bool) {
         if places.count != spots.count || places.first != spots.first?.place {
             spots = places.compactMap { place in place.point.map { Spot(place: place, at: Self.onEarth($0.latitude, $0.longitude)) } }
         }
@@ -99,6 +102,10 @@ final class GlobeScene {
             self.chosen = chosen
             self.phase = phase
             face()
+        }
+        if over != self.over {
+            self.over = over
+            way = 0
         }
         if self.here != here {
             self.here = here
@@ -283,17 +290,33 @@ final class GlobeScene {
         context.fill(circle(at, 2), with: .color(.white.opacity(min(1, p.z * 3))))
     }
 
+    /// One arc above the ground.
+    private struct Leg {
+        let from, to: SIMD3<Double>
+        let angle, height: Double
+
+        init?(from: SIMD3<Double>, to: SIMD3<Double>) {
+            angle = acos(max(-1, min(1, (from * to).sum())))
+            guard angle > 0.02 else { return nil }
+            (self.from, self.to) = (from, to)
+            // A way around the earth stays low: a high one would run through the words above the globe.
+            height = angle < 1.6 ? 0.07 + angle * 0.1 : max(0.035, 0.23 - (angle - 1.6) * 0.4)
+        }
+
+        func at(_ t: Double) -> SIMD3<Double> {
+            (from * sin((1 - t) * angle) + to * sin(t * angle)) / sin(angle) * (1 + height * sin(.pi * t))
+        }
+    }
+
     /// The way from the phone to the place, above the ground, with a spark for what is under way.
     private func journey(in context: GraphicsContext) {
         guard let here, let there = chosen?.point else { return }
-        let (a, b) = (Self.onEarth(here.latitude, here.longitude), Self.onEarth(there.latitude, there.longitude))
-        let angle = acos(max(-1, min(1, (a * b).sum())))
-        guard angle > 0.02 else { return }
-        // A way around the earth stays low: a high one would run through the words above the globe.
-        let height = angle < 1.6 ? 0.07 + angle * 0.1 : max(0.035, 0.23 - (angle - 1.6) * 0.4)
+        let stops = [here, over?.point, there].compactMap { $0 }.map { Self.onEarth($0.latitude, $0.longitude) }
+        let legs = zip(stops, stops.dropFirst()).compactMap { Leg(from: $0, to: $1) }
+        guard !legs.isEmpty else { return }
         func on(_ t: Double) -> SIMD3<Double> {
-            let p = (a * sin((1 - t) * angle) + b * sin(t * angle)) / sin(angle)
-            return project(p * (1 + height * sin(.pi * t)))
+            let i = min(legs.count - 1, Int(t * Double(legs.count)))
+            return project(legs[i].at(t * Double(legs.count) - Double(i)))
         }
         func isSeen(_ p: SIMD3<Double>) -> Bool { p.z > 0 || hypot(p.x - center.x, p.y - center.y) > radius }
         let steps = 72

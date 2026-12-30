@@ -41,8 +41,8 @@ struct ProtectionView: View {
     @State private var number = (try? Identity.mine())?.shown ?? ""
 
     /// What the tunnel has to hear of.
-    private struct Told: Equatable { let shield: Shield, always: Choices.Always, trusted: [String] }
-    private var state: Told { Told(shield: choices.shield, always: choices.always, trusted: choices.trusted) }
+    private struct Told: Equatable { let shield: Shield, isDouble: Bool, always: Choices.Always, trusted: [String] }
+    private var state: Told { Told(shield: choices.shield, isDouble: choices.isDouble, always: choices.always, trusted: choices.trusted) }
 
     var body: some View {
         Panel(title: "Protection") {
@@ -60,6 +60,12 @@ struct ProtectionView: View {
                 case .ads, .family: Text("In every app. The names of websites are looked up by AdGuard, through the VPN, so it does not learn who you are.")
                 case .threats: Text("In every app. The names of websites are looked up by Quad9, through the VPN, so it does not learn who you are.")
                 }
+            }
+            Section {
+                Toggle(isOn: $choices.isDouble) { Label("Through two countries", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill") }
+                    .tint(.sun)
+            } footer: {
+                Text("In at a computer near you, out where you choose. The first one sees you and not where you go, the second one where you go and not you. It is a little slower, and what goes through counts twice.")
             }
             Section {
                 Picker(selection: $choices.always) {
@@ -135,7 +141,10 @@ struct ProofView: View {
             Section {
                 check(vpn.isOn, "Everything goes through the VPN")
                 check(vpn.seen != nil && vpn.seen?.country == vpn.place?.country, "Websites see \(vpn.place?.countryName ?? "") and not you")
-                if vpn.isOn, vpn.hasSecondKey, let place = vpn.place { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
+                if vpn.isOn, let place = vpn.place {
+                    if let entry = vpn.entry { check(true, "In at \(entry.name): the computer in \(place.name) does not see your address") }
+                    if vpn.hasSecondKey { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
+                }
                 if let delay = vpn.seen?.delay { LabeledContent("To the internet and back", value: "\(delay) ms") }
             } footer: { Text("Asked just now at 1.1.1.1, through the VPN.") }
             Section("Since \(vpn.since?.formatted(date: .omitted, time: .shortened) ?? "")") {

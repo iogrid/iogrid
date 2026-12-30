@@ -41,6 +41,14 @@ struct Place: Identifiable, Hashable, Codable, Sendable {
     /// somebody's own choice.
     var isHub: Bool { Self.hubs.contains(id) }
 
+    /// Where to go in on the way to a place: at large crossings near the phone, in another country than the place. Three,
+    /// in case that one is switched off.
+    static func entries(among places: [Place], to goal: Place, from here: Point?) -> [Place] {
+        guard let start = here ?? goal.point else { return [] }
+        func way(_ place: Place) -> Double { place.point.map(start.distance) ?? .infinity }
+        return Array(places.filter { $0.isHub && $0.country != goal.country }.sorted { way($0) < way($1) }.prefix(3))
+    }
+
     static let hubs: Set = [
         "de-frankfurt", "gb-london", "fr-paris", "it-milan", "se-stockholm", "us-virginia", "us-california", "sg-singapore",
         "jp-tokyo", "au-sydney", "br-sao-paulo", "za-cape-town",

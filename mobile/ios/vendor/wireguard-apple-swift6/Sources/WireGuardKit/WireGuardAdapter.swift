@@ -191,7 +191,7 @@ public class WireGuardAdapter {
                 let settingsGenerator = try self.makeSettingsGenerator(with: tunnelConfiguration)
                 try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                let (wgConfig, resolutionResults) = settingsGenerator.wholeUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
                 self.state = .started(
@@ -259,7 +259,7 @@ public class WireGuardAdapter {
 
                 switch self.state {
                 case .started(let handle, _):
-                    let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                    let (wgConfig, resolutionResults) = settingsGenerator.wholeUapiConfiguration()
                     self.logEndpointResolutionResults(resolutionResults)
 
                     wgSetConfig(handle, wgConfig)
@@ -388,6 +388,14 @@ public class WireGuardAdapter {
     /// - Throws: an error of type `WireGuardAdapterError`.
     /// - Returns: an instance of type `PacketTunnelSettingsGenerator`.
     private func makeSettingsGenerator(with tunnelConfiguration: TunnelConfiguration) throws -> PacketTunnelSettingsGenerator {
+        // iogrid: what lies behind a first computer is not looked up in the network of the phone.
+        if let entry = tunnelConfiguration.entry {
+            return PacketTunnelSettingsGenerator(
+                tunnelConfiguration: tunnelConfiguration,
+                resolvedEndpoints: tunnelConfiguration.peers.map { $0.endpoint },
+                entry: try self.makeSettingsGenerator(with: entry)
+            )
+        }
         return PacketTunnelSettingsGenerator(
             tunnelConfiguration: tunnelConfiguration,
             resolvedEndpoints: try self.resolvePeers(for: tunnelConfiguration)
@@ -445,7 +453,7 @@ public class WireGuardAdapter {
             do {
                 try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                let (wgConfig, resolutionResults) = settingsGenerator.wholeUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
                 self.state = .started(

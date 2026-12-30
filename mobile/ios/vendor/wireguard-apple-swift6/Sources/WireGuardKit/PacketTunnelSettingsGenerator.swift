@@ -15,13 +15,21 @@ typealias EndpointResolutionResult = Result<(Endpoint, Endpoint), DNSResolutionE
 class PacketTunnelSettingsGenerator {
     let tunnelConfiguration: TunnelConfiguration
     let resolvedEndpoints: [Endpoint?]
+    /// iogrid: the same for the tunnel to the first computer (WireGuardKitGo/entry).
+    let entry: PacketTunnelSettingsGenerator?
 
-    init(tunnelConfiguration: TunnelConfiguration, resolvedEndpoints: [Endpoint?]) {
+    init(tunnelConfiguration: TunnelConfiguration, resolvedEndpoints: [Endpoint?], entry: PacketTunnelSettingsGenerator? = nil) {
         self.tunnelConfiguration = tunnelConfiguration
         self.resolvedEndpoints = resolvedEndpoints
+        self.entry = entry
     }
 
     func endpointUapiConfiguration() -> (String, [EndpointResolutionResult?]) {
+        // iogrid: another network of the phone changes where the first computer is to be found, and nothing behind it.
+        if let entry = entry {
+            let (settings, results) = entry.endpointUapiConfiguration()
+            return ("entry_endpoint=\n" + settings, results)
+        }
         var resolutionResults = [EndpointResolutionResult?]()
         var wgSettings = ""
 
@@ -57,7 +65,8 @@ class PacketTunnelSettingsGenerator {
                 wgSettings.append("preshared_key=\(preSharedKey)\n")
             }
 
-            let result = resolvedEndpoint.map(Self.reresolveEndpoint)
+            // iogrid: through an entry there is IPv4, whatever network the phone has.
+            let result = entry == nil ? resolvedEndpoint.map(Self.reresolveEndpoint) : resolvedEndpoint.map { .success(($0, $0)) }
             if case .success((_, let resolvedEndpoint)) = result {
                 if case .name = resolvedEndpoint.host { assert(false, "Endpoint is not resolved") }
                 wgSettings.append("endpoint=\(resolvedEndpoint.stringRepresentation)\n")
@@ -72,6 +81,16 @@ class PacketTunnelSettingsGenerator {
             }
         }
         return (wgSettings, resolutionResults)
+    }
+
+    /// iogrid: everything, with the way to the first computer or the word that there is none.
+    func wholeUapiConfiguration() -> (String, [EndpointResolutionResult?]) {
+        let (own, ownResults) = uapiConfiguration()
+        guard let entry = entry, let address = entry.tunnelConfiguration.interface.addresses.first?.address else {
+            return (own + "entry=\n", ownResults)
+        }
+        let (settings, results) = entry.uapiConfiguration()
+        return (own + "entry=\(address)\n" + settings, ownResults + results)
     }
 
     func generateNetworkSettings() -> NEPacketTunnelNetworkSettings {

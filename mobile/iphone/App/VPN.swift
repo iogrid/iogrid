@@ -15,6 +15,8 @@ final class VPN {
     private(set) var phase = Phase.off
     /// Where it goes out, or is about to.
     private(set) var place: Place?
+    /// Where it goes in, when it goes through two countries.
+    private(set) var entry: Place?
     private(set) var since: Date?
     private(set) var speed = Speed()
     private(set) var received: UInt64 = 0
@@ -63,6 +65,7 @@ final class VPN {
         let mine = wish(on: true)
         let earlier = self.place
         self.place = place
+        entry = Choices.shared.isDouble ? World.shared.entries(to: place).first : nil
         Choices.shared.went(to: place)
         forgetProof()
         if isOn {
@@ -221,7 +224,11 @@ final class VPN {
 
     private func order(for place: Place) throws -> Order {
         let me = try Identity.mine()
-        return Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
+        var order = Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
+        if Choices.shared.isDouble {
+            order.entry = Order.Entry(places: World.shared.entries(to: place).map(\.id), privateKey: me.entryPrivateKey, publicKey: me.entryPublicKey)
+        }
+        return order
     }
 
     /// The one entry under "VPN" in the settings of the iPhone. It stays for good: iOS asks for the passcode at every
@@ -338,6 +345,7 @@ final class VPN {
         guard isOn, !hasAsked else { return }
         let wasMoving = phase == .moving
         phase = report.moving ? .moving : .on
+        entry = report.entry.map(Place.init(id:))
         let isElsewhere = !report.place.isEmpty && report.place != place?.id
         if isElsewhere { place = Place(id: report.place) }
         // The tunnel has found another way by itself.
@@ -386,6 +394,7 @@ final class VPN {
         (received, sent) = (1_840_000_000, 96_000_000)
         seen = Seen(address: "203.0.113.24", country: place.country, delay: 46)
         hasSecondKey = true
+        entry = Choices.shared.isDouble ? Place(id: "it-milan") : nil
     }
     #endif
 }

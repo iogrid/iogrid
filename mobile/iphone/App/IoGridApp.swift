@@ -58,6 +58,7 @@ enum Pictures {
         guard let name = scene else { return }
         Choices.shared.welcomed = name != "welcome"
         let place = Place(id: UserDefaults.standard.string(forKey: "at") ?? "ch-zurich")
+        Choices.shared.isDouble = name.hasPrefix("two")
         switch name {
         case "connecting": vpn.play(.connecting, at: place)
         case "on": vpn.play(.on, at: place)
@@ -76,6 +77,9 @@ enum Pictures {
         case "code":
             Wallet.shared.play(email: nil, asked: "you@example.org")
             open(.wallet)
+        case "two", "two-proof", "two-on":
+            vpn.play(.on, at: place)
+            if name == "two" { open(.protection) } else if name == "two-proof" { open(.proof) }
         case "proof":
             vpn.play(.on, at: place)
             open(.proof)

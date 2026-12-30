@@ -54,7 +54,9 @@ actor Engine {
     /// The old way is gone, and nobody has answered on a new one.
     private var isLost = false
     /// The way that WireGuard has and that has not answered yet. It may still do so.
-    private var untried: (order: Order, session: Coordinator.Session)?
+    private var untried: Way?
+    /// The first of two computers may be the one that has gone, so another try takes the next one.
+    private var turn = 0
 
     /// Of our server, for the time when nobody at the other end leads to a name server.
     private var addresses: [String] = []
@@ -72,7 +74,8 @@ actor Engine {
         let mine = latest
         isBusy = true
         defer { isBusy = false }
-        let (session, settings) = try await way(for: order)
+        let way = try await way(for: order)
+        let settings = try tunnel(of: way)
         try stillWanted(mine)
         try await call { self.adapter.start(tunnelConfiguration: settings, completionHandler: $0) }
         do {
@@ -81,7 +84,7 @@ actor Engine {
             await halt()
             throw error
         }
-        arrived(order, session)
+        arrived(way)
         report.since = .now
         watch = Task { await self.keepWatch() }
     }
@@ -123,7 +126,8 @@ actor Engine {
             isBusy = false
             show(moving: isLost)
         }
-        let (session, settings) = try await way(for: order)
+        let way = try await way(for: order)
+        let settings = try tunnel(of: way)
         try stillWanted(mine)
         await count()
         let old = before
@@ -135,23 +139,24 @@ actor Engine {
             throw error
         }
         isLost = true
-        untried = (order: order, session: session)
+        untried = way
         try await handshake(settings, within: 20, for: mine)
-        arrived(order, session)
+        arrived(way)
     }
 
     private func stillWanted(_ mine: Int) throws {
         if isStopped || mine != latest { throw Problem.broken }
     }
 
-    private func arrived(_ order: Order, _ session: Coordinator.Session) {
-        self.order = order
+    private func arrived(_ way: Way) {
+        order = way.order
         isLost = false
         untried = nil
-        report.place = session.place
-        report.hasSecondKey = !(session.secondKey ?? "").isEmpty
+        report.place = way.last.session.place
+        report.entry = way.first?.session.place
+        report.hasSecondKey = way.last.secondKey != nil
         ends = Date(timeIntervalSinceNow: Self.lasts)
-        log.info("through \(session.place, privacy: .public)")
+        log.info("through \(self.report.entry ?? "", privacy: .public) \(self.report.place, privacy: .public)")
     }
 
     /// Tells the app and iOS. Not before the first arrival: iOS would take it for one.
@@ -160,9 +165,55 @@ actor Engine {
         provider.say(moving: moving)
     }
 
-    private func way(for order: Order) async throws -> (Coordinator.Session, TunnelConfiguration) {
+    /// One computer on the way, as our server has named it.
+    private struct Hop: Sendable {
+        let order: Order
+        let session: Coordinator.Session
+        let secondKey: Data?
+    }
+
+    /// Everything for one order: the computer to go out at, and the one to go in at when there are two.
+    private struct Way: Sendable {
+        let order: Order
+        let first: Hop?
+        let last: Hop
+    }
+
+    private func way(for order: Order) async throws -> Way {
+        guard let entry = order.entry else { return Way(order: order, first: nil, last: try await hop(for: order)) }
+        async let last = hop(for: order)
+        for i in entry.places.indices {
+            do {
+                let first = try await hop(for: order.into(entry.places[(i + turn) % entry.places.count], by: entry))
+                return Way(order: order, first: first, last: try await last)
+            } catch let problem as Problem where problem == .nobodyThere {
+                _ = try await last // when nobody is at the place itself, that is what there is to say
+            }
+        }
+        _ = try await last
+        // Not straight on: then the last computer would see the phone.
+        throw Problem.noEntry
+    }
+
+    private func hop(for order: Order) async throws -> Hop {
         let second = SecondKey()
         let session = try await session(for: order, asking: second?.question ?? "")
+        guard let answer = session.secondKey, !answer.isEmpty else { return Hop(order: order, session: session, secondKey: nil) }
+        // The other end has mixed it in already and lets nobody in without it.
+        guard let theirs = Data(base64Encoded: session.peerKey), let mine = Data(base64Encoded: order.publicKey),
+              let key = second?.key(from: answer, theirs: theirs, mine: mine)
+        else { throw Problem.broken }
+        return Hop(order: order, session: session, secondKey: key)
+    }
+
+    private func tunnel(of way: Way) throws -> TunnelConfiguration {
+        let tunnel = try tunnel(to: way.last)
+        tunnel.entry = try way.first.map { try self.tunnel(to: $0) }
+        return tunnel
+    }
+
+    private func tunnel(to hop: Hop) throws -> TunnelConfiguration {
+        let (order, session) = (hop.order, hop.session)
         guard let mine = PrivateKey(base64Key: order.privateKey), let address = IPAddressRange(from: session.address),
               let key = PublicKey(base64Key: session.peerKey), let endpoint = Endpoint(from: session.peerEndpoint)
         else { throw Problem.broken }
@@ -178,12 +229,8 @@ actor Engine {
         // pass beside it.
         other.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
         other.persistentKeepAlive = 25
-        if let answer = session.secondKey, !answer.isEmpty {
-            // The other end has mixed it in already and lets nobody in without it.
-            guard let shared = second?.key(from: answer, theirs: key.rawValue, mine: mine.publicKey.rawValue) else { throw Problem.broken }
-            other.preSharedKey = PreSharedKey(rawValue: shared)
-        }
-        return (session, TunnelConfiguration(name: session.id, interface: phone, peers: [other]))
+        other.preSharedKey = hop.secondKey.flatMap(PreSharedKey.init(rawValue:))
+        return TunnelConfiguration(name: session.id, interface: phone, peers: [other])
     }
 
     private func session(for order: Order, asking question: String) async throws -> Coordinator.Session {
@@ -227,7 +274,7 @@ actor Engine {
             // No counters: WireGuard rests because the phone itself has no internet.
             guard !Task.isCancelled, !isBusy, let now = await counters(), !isBusy, waiting == 0, let order else { continue }
             if isLost, now.handshake != nil, let untried {
-                arrived(untried.order, untried.session)
+                arrived(untried)
                 pulse = Pulse()
             } else if pulse.isLost(now, at: .now) {
                 isLost = true
@@ -235,6 +282,7 @@ actor Engine {
             show(moving: isLost)
             guard isLost || Date.now > ends else { continue }
             log.info("no answer any more, looking for another way")
+            if isLost { turn += 1 }
             do {
                 try await move(to: order)
                 pulse = Pulse()

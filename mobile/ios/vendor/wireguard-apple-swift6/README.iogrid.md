@@ -17,6 +17,13 @@ has not shipped Swift-6 compat upstream as of 2026-06-02, so we vendor + patch.
    `mobile/ios/native/ios/PacketTunnelProvider/` extension target.
 3. Dropped `.git/`, `.github/`, `sync-translations.sh`, `MOBILECONFIG.md`.
 
+4. `Sources/WireGuardKitGo/entry` is ours: a WireGuard device that can go through a
+   second one ("Through two countries", iogrid ADR 0026). `api-apple.go` makes that
+   device in place of `device.NewDevice`; `TunnelConfiguration.entry`,
+   `PacketTunnelSettingsGenerator` and `WireGuardAdapter` carry its settings. Every
+   place is marked with `iogrid:`. A fresh copy from upstream loses it: put it back.
+   Its tests: `go test -race ./entry` in `Sources/WireGuardKitGo`.
+
 The Sources tree under `Sources/WireGuardKit*` is upstream master (commit
 hash captured by the vendor script — see commit history of this directory).
 

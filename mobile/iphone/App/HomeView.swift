@@ -49,7 +49,7 @@ struct HomeView: View {
             LinearGradient(colors: [.night, Color.dusk.opacity(vpn.isOn ? 0.75 : 0.45), .night], startPoint: .top, endPoint: .bottom)
                 .animation(.easeInOut(duration: 1.2), value: vpn.isOn)
                 .ignoresSafeArea()
-            Globe(places: world.places, chosen: place, here: world.here, phase: vpn.phase, flow: vpn.speed.down + vpn.speed.up, free: free, isIdle: !choices.welcomed, pick: go)
+            Globe(places: world.places, chosen: place, over: through, here: world.here, phase: vpn.phase, flow: vpn.speed.down + vpn.speed.up, free: free, isIdle: !choices.welcomed, pick: go)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 top
@@ -213,9 +213,15 @@ struct HomeView: View {
         .accessibilityIdentifier("place")
     }
 
+    /// The first of two computers: the one that is there, or the one that would be taken.
+    private var through: Place? {
+        guard vpn.phase == .off else { return vpn.entry }
+        return choices.isDouble ? place.flatMap { world.entries(to: $0).first } : nil
+    }
+
     private func detail(_ place: Place) -> String {
         var parts = place.city.isEmpty ? [] : [place.countryName]
-        if let way = world.distance(to: place) { parts.append(wayText(way)) }
+        if let through { parts.append(String(localized: "through \(through.name)")) } else if let way = world.distance(to: place) { parts.append(wayText(way)) }
         return parts.joined(separator: " · ")
     }
 
