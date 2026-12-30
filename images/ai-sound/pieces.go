@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"path/filepath"
+	"slices"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -19,17 +20,20 @@ const (
 	silent = 8
 )
 
-// hearsAtOnce is the longest sound that the program behind takes as one; 0 is any. whisper-server goes through a sound
-// by the times of its own words, and leaves out a rest that is too short.
+// hearsAtOnce is the longest sound that the program behind takes as one; 0 is any. Whisper hears 30 seconds, and writes
+// "Thank you." into a silence behind them. Only with --vad does it get nothing but the parts in which somebody speaks.
 func hearsAtOnce(engine []string) time.Duration {
-	if filepath.Base(engine[0]) == "transcribe-server" {
+	switch name := filepath.Base(engine[0]); {
+	case name == "transcribe-server":
 		return 35 * time.Second
+	case name == "whisper-server" && !slices.Contains(engine, "--vad"):
+		return 30 * time.Second
 	}
 	return 0
 }
 
 // pieces cuts a sound so that no piece is longer than longest, each time in the clearest pause of ten seconds. The last
-// two are about equally long, so none has less than twelve seconds.
+// two are about equally long, so none has less than twelve seconds, or ten where 30 are the longest.
 func pieces(pcm []byte, longest int) [][]byte {
 	var all [][]byte
 	for len(pcm) > longest {

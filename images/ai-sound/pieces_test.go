@@ -96,8 +96,14 @@ func TestNobody(t *testing.T) {
 }
 
 func TestHearsAtOnce(t *testing.T) {
-	for engine, want := range map[string]time.Duration{"/pack/bin/transcribe-server": 35 * time.Second, "transcribe-server": 35 * time.Second, "/pack/bin/whisper-server": 0} {
-		if got := hearsAtOnce([]string{engine, "--model", "transcribe-server"}); got != want {
+	for engine, want := range map[string]time.Duration{
+		"/pack/bin/transcribe-server --model whisper-server": 35 * time.Second,
+		"transcribe-server": 35 * time.Second,
+		"/pack/bin/whisper-server --model transcribe-server":       30 * time.Second,
+		"/pack/bin/whisper-server --model m --vad --vad-model bin": 0,
+		"/pack/bin/another --model whisper-server":                 0,
+	} {
+		if got := hearsAtOnce(strings.Fields(engine)); got != want {
 			t.Errorf("%s: %s", engine, got)
 		}
 	}
