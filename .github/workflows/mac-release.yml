@@ -103,7 +103,6 @@ jobs:
             iogrid-unsigned.pkg
             iogrid-unsigned.pkg.order
           signed-by: .github/our-macs.pub
-          xcode-version: '26.5'
           timeout: 20m
           max-wait: 90m
       # GitHub signs that this file has made it, on main, so that the signing service can ask for it.
