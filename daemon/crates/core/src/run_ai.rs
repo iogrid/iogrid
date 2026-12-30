@@ -687,6 +687,8 @@ pub(crate) fn spawn(
             .unwrap_or_default();
         let files = Files::new(config.state_dir.join("ai"), plain);
         let iogridd = std::env::current_exe().unwrap_or_else(|_| "iogridd".into());
+        // As the builds on this Mac: else the models take the space that those wait for, or wait for more.
+        let files = files.keeps_free(config.ios_min_free_gb);
         let keepers = Arc::new(Keepers {
             iogridd,
             files: files.clone(),
@@ -1104,6 +1106,13 @@ mod tests {
         assert!(missing[1].contains("does not know whisper-9"));
         // Nothing is known about its graphics chip and there is no memory: nothing comes.
         assert_eq!(names(&[], 0).0, [""; 0]);
+    }
+
+    /// Without a setting the models and the builds keep the same as ever.
+    #[test]
+    fn one_number_says_how_much_stays_free() {
+        let usual = crate::DaemonConfig::default().ios_min_free_gb;
+        assert_eq!(usual << 30, iogrid_workload_ai::files::STAYS_FREE);
     }
 
     /// What the installer says before the owner's yes, in GB: 2 with 8 GB of memory, 5 with 16. That counts for
