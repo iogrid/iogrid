@@ -227,8 +227,9 @@ get_sudo() {
     sudo true || die 1 "Nothing was changed. Over ssh, sudo needs a terminal: ssh -t. $instead"
 }
 
+# A machine that sets itself up at its first start (cloud-init) has no HOME.
 home_of() {
-    if [ "$1" = "$ME" ]; then
+    if [ "$1" = "$ME" ] && [ -n "${HOME:-}" ]; then
         printf '%s\n' "$HOME"
     elif [ "$OS" = darwin ]; then
         dscl . -read "/Users/$1" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //'
@@ -457,6 +458,7 @@ check_machine() {
         die 1 "The identity of this machine is in $ADOPT, and $STATE holds other files. Move $STATE away, then run this again."
     fi
     if [ -n "$ADOPT" ]; then find_reader; fi
+    get_tools
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
 }
 
@@ -585,9 +587,40 @@ same_file() {
     [ "$said" = yes ]
 }
 
+# The Linuxes of the Red Hat family come without iptables, and small images also without ip. Their
+# own package manager has both. Here it is only looked up; get_tools gets it.
+need_tool() {
+    if command -v apt-get >/dev/null; then
+        GET="env DEBIAN_FRONTEND=noninteractive apt-get -qy install" ip=iproute2 iptables=iptables
+    elif command -v dnf >/dev/null; then
+        GET="dnf -qy install" ip=iproute iptables=iptables-nft
+    elif command -v zypper >/dev/null; then
+        GET="zypper -qn install" ip=iproute2 iptables=iptables
+    else
+        die 1 "A VPN exit needs the command '$1' (package iproute2 or iptables). Install it and run this again."
+    fi
+    [ "$1" = ip ] || ip=$iptables
+    PACKAGES="$PACKAGES $ip"
+}
+
+get_tools() {
+    [ -n "$PACKAGES" ] || return 0
+    say "A VPN exit needs$PACKAGES. Your system gets that now: ${GET#*noninteractive }$PACKAGES"
+    # A new image of Debian or Ubuntu knows no package before it has the lists.
+    case "$GET" in *apt-get*) as_root apt-get -q update >/dev/null 2>&1 || true ;; esac
+    # shellcheck disable=SC2086 # several words
+    as_root $GET $PACKAGES >"$WORK/packages" 2>&1 </dev/null || {
+        tail -n 3 "$WORK/packages" >&2
+        die 1 "Your system could not get$PACKAGES. Install that and run this again."
+    }
+    rm -f "$WORK/packages"
+}
+
 # May the service be written, and is this machine a VPN exit or a place for programs?
 check_service() {
     VPN=0
+    PACKAGES= # what a VPN exit still needs, and
+    GET=      # the command that gets it
     PROGRAMS=0
     check_state
     if [ "$OS" = darwin ]; then
@@ -629,8 +662,7 @@ check_service() {
     if [ "$WANT_VPN" = 1 ] || { [ -z "$WANT_VPN" ] && grep -qs CAP_NET_ADMIN "$SYSTEM_UNIT"; }; then
         VPN=1
         for tool in ip iptables; do
-            command -v "$tool" >/dev/null \
-                || die 1 "A VPN exit needs the command '$tool' (package iproute2 or iptables). Install it and run this again."
+            command -v "$tool" >/dev/null || need_tool "$tool"
         done
         [ -e /dev/net/tun ] || as_root modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."

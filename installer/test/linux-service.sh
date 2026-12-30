@@ -51,6 +51,8 @@ sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
     -e "s#^        /home/\* | /root/\* | /run/\*)#        $L/home/* | $L/root/* | $L/run/*)#" \
     -e "s|:-/usr/local/bin}|:-$L/usr/local/bin}|" \
     -e "s|!= /usr/local/bin |!= $L/usr/local/bin |" \
+    -e "s|/dev/net/tun|$L/tun|" \
+    -e "s|for tool in ip iptables|for tool in stand-in-ip stand-in-iptables|" \
     "$here/../install.sh" >"$work/install.sh"
 
 # ---- the stand-ins ----
@@ -60,6 +62,8 @@ sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
 # $L/persons names the folders of the person, and $L/roots those of root in them.
 stand_in() { cat >"$work/bin/$1" && chmod 755 "$work/bin/$1"; }
 # Does it run? One that has ended counts as gone, also when nobody has asked for its end yet.
+stand_in stand-in-ip <<'EOF'
+EOF
 stand_in alive <<'EOF'
 #!/bin/sh
 grep -qs '^State:.[^XZ]' "/proc/$1/status"
@@ -674,6 +678,39 @@ go me IOGRID_VPN=0
 same "$rc" 0 "a machine that is no VPN exit"
 settings | grep -qx 'share_connection = "no"' || fail "IOGRID_VPN=0 does not stop sharing the connection"
 echo "passed: only its owner shares the connection of a machine"
+
+# ---- a VPN exit on a Linux that comes without iptables ----
+stand_in apt-get <<'EOF'
+#!/bin/sh
+[ "$ME_NOW" = root ] || { echo "only root may do that"; exit 100; }
+printf '%s\n' "$*" >>"$L/packages"
+case "$*" in
+    *install*)
+        [ ! -e "$L/no-package" ] || { echo "E: Unable to locate package"; exit 100; }
+        printf '#!/bin/sh\n' >"${0%/*}/stand-in-iptables"
+        chmod 755 "${0%/*}/stand-in-iptables" ;;
+esac
+EOF
+new_machine
+touch "$L/tun" "$L/no-package"
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good IOGRID_VPN=1 IOGRID_WAN_IFACE=eth0 IOGRID_PUBLIC_IP=203.0.113.7
+same "$rc" 1 "a system that has no such package"
+grep -q "Your system could not get iptables. Install that and run this again" "$work/out" || fail "it does not say what is missing"
+[ ! -e "$system_unit" ] || fail "there is a service, and nothing should have changed"
+rm "$L/no-package" "$L/packages"
+# Without HOME, as at the first start of a machine that sets itself up.
+go me IOGRID_PAIR_CODE=good IOGRID_VPN=1 IOGRID_WAN_IFACE=eth0 IOGRID_PUBLIC_IP=203.0.113.7 HOME=
+same "$rc" 0 "a VPN exit on a system without iptables"
+same "$(tr '\n' ',' <"$L/packages")" "-q update,-qy install iptables," "what the system was asked for"
+grep -q "A VPN exit needs iptables. Your system gets that now: apt-get -qy install iptables" "$work/out" || fail "it does not say what it gets"
+grep -q "^AmbientCapabilities=CAP_NET_ADMIN" "$system_unit" || fail "the service is no VPN exit"
+rm "$L/packages"
+go me
+same "$rc" 0 "an update of it"
+[ ! -e "$L/packages" ] || fail "an update asks the system for packages again"
+rm "$work/bin/stand-in-iptables"
+echo "passed: a VPN exit gets what its Linux comes without"
 
 # ---- programs of customers ----
 place_unit=$L/etc/systemd/system/iogrid-programs.service

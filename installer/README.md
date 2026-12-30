@@ -154,7 +154,8 @@ Good to know:
   goes and what is in that folder stays.
 - **No `sudo` for your own folder.** `sudo` keeps `HOME` on a Mac, so root refuses `run`,
   `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
-- **VPN exit:** the internet must reach UDP port 51820
+- **VPN exit:** where `ip` or `iptables` is missing (the Red Hat family, small images), the installer
+  gets it from the system's own packages (`apt-get`, `dnf`, `zypper`) and says so. The internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Programs of customers** (`IOGRID_PROGRAMS=1`, Linux only, [ADR 0014](../docs/adr/)): a second
   system service, `iogrid-programs`, is root and locks each program in with gVisor. Its tools (gVisor
