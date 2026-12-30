@@ -92,14 +92,27 @@ func TestWhoHelpsOtherPeople(t *testing.T) {
 			t.Errorf("%s: %v, want %v", when, got, places)
 		}
 	}
-	first := newComputer(t, p, "", says("first"), itsPlace)
+	let, begun := make(chan struct{}), make(chan struct{})
+	first := newComputer(t, p, "", func(w http.ResponseWriter, _ *http.Request) {
+		close(begun)
+		<-let
+		_, _ = io.WriteString(w, "first")
+	}, itsPlace)
 	newComputerOf(t, p, away, "", says("older"), otherPlace)
 	want("nobody has said so")
+	open := make(chan string, 1)
+	go func() {
+		got, err := p.question(t, itsPlace, "ask")
+		open <- fmt.Sprint(got, " ", err)
+	}()
+	<-begun
 	others := newComputerForOthers(t, p, first.key, says("for others"), itsPlace)
 	want("one has", string(itsPlace))
 	// The one before still answers what is open there: nothing breaks off because of a click.
-	if why := first.overWith(t); why != ByeReplaced {
-		t.Errorf("it ended with %q", why)
+	time.Sleep(100 * time.Millisecond)
+	close(let)
+	if got := <-open; got != "first <nil>" {
+		t.Errorf("the question that was open: %s", got)
 	}
 	if got, err := p.question(t, itsPlace, "let-in"); got != "for others" {
 		t.Errorf("%q, %v", got, err)
