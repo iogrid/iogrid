@@ -513,6 +513,10 @@ func TestPingHasEnoughOfUs(t *testing.T) {
 	for _, wait := range []string{"7s", "10s", "10s", "10s", "1h0m0s"} {
 		want = append(want, "1 true "+wait, "1 false "+wait)
 	}
+	after = "60"
+	if _, err := c.eventKeys(t.Context()); !tooMany(err) { // it comes once a minute, and nobody waits for that
+		t.Errorf("the question for the keys: %v", err)
+	}
 	if got := c.pace.(*anytime).rests; !slices.Equal(got, want) {
 		t.Errorf("who waits, and how long: %q, want %q", got, want)
 	}

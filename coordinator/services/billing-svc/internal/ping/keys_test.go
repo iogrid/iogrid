@@ -5,12 +5,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +102,8 @@ func TestOnlyMessagesWithAKeyOfPingCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw[0] ^= 1
+	loose := []byte(strings.Fields(of)[0])
+	loose[len(loose)-3]++ // the same 64 bytes, and not the text that base64 has for them
 	for name, c := range map[string]struct {
 		header http.Header
 		body   []byte
@@ -112,6 +117,7 @@ func TestOnlyMessagesWithAKeyOfPingCount(t *testing.T) {
 		"one byte is changed":        {good, oneByte, false},
 		"one byte more":              {good, append(bytes.Clone(body), '\n'), false},
 		"one bit of the signature":   {with("webhook-signature", "v2a,"+base64.StdEncoding.EncodeToString(raw)), body, false},
+		"loose base64":               {with("webhook-signature", string(loose)), body, false},
 		"another id":                 {with("webhook-id", "msg_other"), body, false},
 		"no id":                      {with("webhook-id", ""), body, false},
 		"another time":               {with("webhook-timestamp", fmt.Sprint(now.Unix()+1)), body, false},
@@ -141,8 +147,8 @@ func TestAnAnswerWithKeys(t *testing.T) {
 	key := func(size int) string {
 		return "whpk_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xAB}, size))
 	}
-	good := key(32)
-	loose := good[:len(good)-2] + "t=" // the same 32 bytes, and not the text that base64 has for them
+	const good = "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=" // of the specification
+	loose := good[:len(good)-2] + "x="                               // the same 32 bytes, and not the text that base64 has for them
 	for name, c := range map[string]struct {
 		text string
 		ok   bool
@@ -152,6 +158,7 @@ func TestAnAnswerWithKeys(t *testing.T) {
 		"no name":                   {`{"keys":["` + good + `"]}`, false},
 		"an empty name":             {`{"endpointId":"","keys":["` + good + `"]}`, false},
 		"a name that ends anywhere": {`{"endpointId":"a.msg_1","keys":["` + good + `"]}`, false},
+		"a name, and then a number": {`{"endpointId":"a","endpointId":1,"keys":["` + good + `"]}`, false},
 		"no keys":                   {`{"endpointId":"a"}`, false},
 		"an empty list":             {`{"endpointId":"a","keys":[]}`, false},
 		"one key is too short":      {`{"endpointId":"a","keys":["` + good + `","` + key(31) + `"]}`, false},
@@ -162,6 +169,9 @@ func TestAnAnswerWithKeys(t *testing.T) {
 		"a line end in it":          {`{"endpointId":"a","keys":["` + good + `\n"]}`, false},
 		"loose base64":              {`{"endpointId":"a","keys":["` + loose + `"]}`, false},
 		"a key that is no text":     {`{"endpointId":"a","keys":[1]}`, false},
+		"no point of the curve":     {`{"endpointId":"a","keys":["` + good + `","` + keyOf("02") + `"]}`, false},
+		"3, and written as p + 3":   {`{"endpointId":"a","keys":["` + keyOf("f0"+strings.Repeat("ff", 30)+"7f") + `"]}`, false},
+		"3, as it is written":       {`{"endpointId":"a","keys":["` + keyOf("03") + `"]}`, true},
 		"a page":                    {`<html>`, false},
 		"nothing":                   {``, false},
 	} {
@@ -171,12 +181,89 @@ func TestAnAnswerWithKeys(t *testing.T) {
 		if (err == nil) != c.ok || (k != nil) != c.ok || err != nil && !errors.As(err, &bad) {
 			t.Errorf("%s: %v, %v", name, k, err)
 		}
-		if err != nil && strings.Contains(err.Error(), "q6urq6ur") {
+		if err != nil && (strings.Contains(err.Error(), "q6urq6ur") || strings.Contains(err.Error(), "uWKK13")) {
 			t.Errorf("%s: the error says what was in the answer: %v", name, err)
 		}
 	}
 	if k, err := func() (*keys, error) { gateway.Instead(nil); return clientOf(s).eventKeys(t.Context()) }(); err != nil || k.endpoint != gateway.Endpoint || len(k.public) != 1 {
 		t.Errorf("the answer of the stand-in: %+v, %v", k, err)
+	}
+}
+
+// keyOf is a public key whose bytes begin with these and end with zeros.
+func keyOf(start string) string {
+	raw, err := hex.DecodeString(start + strings.Repeat("0", 64-len(start)))
+	if err != nil {
+		panic(err)
+	}
+	return "whpk_" + base64.StdEncoding.EncodeToString(raw)
+}
+
+// For a point of small order everybody can sign. An answer with one of the eight is a bad one.
+func TestAKeyThatEverybodyCanSignFor(t *testing.T) {
+	// The points one, two, ... eight times the one with the fifth y of the list, by the sum of the
+	// curve: all points whose order divides eight, for there are no more than eight.
+	number := func(text string) *big.Int {
+		raw, err := hex.DecodeString(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(raw)
+		return new(big.Int).SetBytes(raw)
+	}
+	mul := func(a, b *big.Int) *big.Int { c := new(big.Int).Mul(a, b); return c.Mod(c, curveP) }
+	add := func(a, b *big.Int) *big.Int { return new(big.Int).Add(a, b) }
+	per := func(a, b *big.Int) *big.Int {
+		return mul(a, new(big.Int).ModInverse(new(big.Int).Mod(b, curveP), curveP))
+	}
+	less := func(a *big.Int) *big.Int { return new(big.Int).Neg(a) }
+	y1 := number(anybodys[4])
+	yy := mul(y1, y1)
+	x1 := new(big.Int).ModSqrt(per(add(yy, less(curve1)), add(mul(curveD, yy), curve1)), curveP)
+	if x1 == nil {
+		t.Fatal("no point of the curve")
+	}
+	points := map[string]bool{}
+	x, y := x1, y1
+	for i := 1; i <= 8; i++ {
+		raw := y.FillBytes(make([]byte, 32))
+		raw[0] |= byte(x.Bit(0) << 7)
+		slices.Reverse(raw)
+		points[hex.EncodeToString(raw)] = true
+		if neutral := x.Sign() == 0 && y.Cmp(curve1) == 0; neutral != (i == 8) {
+			t.Fatalf("%d times the point is %x, %x", i, x, y)
+		}
+		most := mul(curveD, mul(mul(x, x1), mul(y, y1)))
+		x, y = per(add(mul(x, y1), mul(y, x1)), add(curve1, most)), per(add(mul(y, y1), mul(x, x1)), add(curve1, less(most)))
+	}
+	if len(points) != 8 {
+		t.Fatalf("%d points of small order, want 8", len(points))
+	}
+	// R is the neutral point and S is 0. That fits for the neutral key and each message, and for the
+	// others for one message in eight at least: so nobody needs a private key.
+	none := append([]byte{1}, make([]byte, ed25519.SignatureSize-1)...)
+	gateway, s := connected(t)
+	for point := range points {
+		raw, _ := hex.DecodeString(point)
+		k, fits := &keys{endpoint: "a", public: []ed25519.PublicKey{raw}}, 0
+		for i := range 200 {
+			if k.signed(&message{id: fmt.Sprint("msg_", i), at: "1674087231", body: greeting, v2a: [][]byte{none}}) {
+				fits++
+			}
+		}
+		if fits == 0 {
+			t.Errorf("%s: nobody can sign for it", point)
+		}
+		says(gateway, http.StatusOK, fmt.Sprintf(`{"endpointId":"a","keys":[%q]}`, keyOf(point)))
+		var bad *badKeys
+		if _, err := clientOf(s).eventKeys(t.Context()); !errors.As(err, &bad) {
+			t.Errorf("%s: it is taken as a key of Ping, and %d of 200 messages without any key fit: %v", point, fits, err)
+		}
+	}
+	for i := range 100 { // and no key that somebody has is refused
+		if key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i)}, ed25519.SeedSize)); !ownable(key.Public().(ed25519.PublicKey)) {
+			t.Errorf("the key %d is refused", i)
+		}
 	}
 }
 
@@ -192,7 +279,7 @@ func ringed(t *testing.T) (*pingtest.Ping, *Shop, *time.Time) {
 	s, now := shopOf(settings), time.Now()
 	s.caller = newCaller(&anytime{})
 	s.now = func() time.Time { return now }
-	s.keys.know([]ledger.Shop{{Number: 1, Address: settings.address, Wallet: settings.wallet}})
+	s.keys.know([]ledger.Shop{{Number: 1, Address: settings.address, Wallet: settings.wallet}}, now)
 	return gateway, s, &now
 }
 

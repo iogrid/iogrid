@@ -1709,7 +1709,7 @@ Without address or wallet nothing is sold, the page of the customer shows nothin
 
 Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and the host of `WEB_BASE_URL`.
 
-**Whose message is it?** Ping signs each one in two ways, and one good signature is enough: with the secret in `events`, for as long as we have one, and with a key that only Ping has. `billing-svc` reads the public half of that key at Ping with our `token`: at its start, once an hour, and when a message fits none of the keys it has, at most once a minute. There is nothing to bring and nothing to replace. A shop without `events` sells nothing until Ping has told its keys once: until then nobody could tell a message of Ping from one of somebody else. A file `events` that is there and wrong is a fault that has an alarm, also while the keys do its work: put the right secret into it, or take it away.
+**Whose message is it?** Ping signs each one in two ways, and one good signature is enough: with the secret in `events`, for as long as we have one, and with a key that only Ping has. `billing-svc` reads the public half of that key at Ping with our `token`: at its start, once an hour, and when a message fits none of the keys it has, at most once a minute. There is nothing to bring and nothing to replace. A shop without `events` sells nothing until Ping has told its keys once: until then nobody could tell a message of Ping from one of somebody else. When that takes an hour there is an alarm. A file `events` that is there and wrong is a fault that has an alarm, also while the keys do its work: put the right secret into it, or take it away.
 
 **Order of a roll-out.** All from one release: `billing-svc` first, then `gateway-bff`, then `web` and `admin`. Then the Secret, the ConfigMap, and the Deployment with the volume. `billing-svc` reads the ConfigMap at its start only: when nothing else changes, restart it with `kubectl -n iogrid rollout restart deploy/billing-svc`. The network policy already lets it reach public addresses on port 443. When the Secret comes later, no restart is needed: the kubelet brings the files within a minute or two. Until then an alarm says that nobody can buy, and the page of the customers says it too.
 
@@ -1728,7 +1728,7 @@ kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 ```
 
 - `connected to Ping: tokens can be bought`: `/balance` now has the button "Buy tokens".
-- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them. `the keys that Ping signs its messages with, which it has not told us yet` is nothing to bring: Ping did not answer, a line `the keys of Ping's messages were not read` says why, and it is tried again once a minute.
+- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them. `the keys that Ping signs its messages with, which it has not told us yet` is nothing to bring: Ping did not answer, a line `the keys of Ping's messages were not read` says why, and it is tried again once a minute. After an hour an alarm says it too.
 - `connected to Ping: tokens can be bought, but something of it is wrong`: the file `events` is there and cannot be used. Ping's public keys do its work.
 - `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
 
@@ -1740,7 +1740,7 @@ It is one line at the start and one at each change. For the first of them `billi
 
 **Replacing a key.** `token` holds exactly one key: put the new one there while both count, and let Ping drop the old one a few minutes later. `events` may hold two, one per line: write the new one beside the old one first, then let Ping sign with it, then take the old one out. No restart. Ping's own keys change without us.
 
-**Without the secret `events`.** Whoever makes his `token` himself at Ping gets no secret any more, and Ping signs with its own key alone. The log must have said `Ping has told us the keys that it signs its messages with` before that, and Ping must have offered these keys. Then put the new `token` into the Secret and take `events` out of it, also in one step.
+**Without the secret `events`.** Whoever makes his `token` himself at Ping gets no secret any more, and Ping signs with its own key alone. The log must have said `Ping has told us the keys that it signs its messages with` before that, and Ping must have offered these keys. Then put the new `token` into the Secret and take `events` out of it, also in one step. **After that no older image can come back:** one that does not know Ping's public keys, and never writes that line, needs the file `events` with a secret that Ping still signs with. Without the file it sells nothing, refuses every message and raises an alarm every day. With a secret that Ping has dropped it sells, and refuses every message all the same.
 
 **Another wallet or another address** is another shop, with another `token`, and another `events` where there is one. Orders that are open stay at the old shop, and `billing-svc` asks for them there until they have ended, with files of their own:
 
@@ -1799,7 +1799,7 @@ An old shop is gone for good: compare its open payments with the balances by han
 | Payment … was paid, and no message of Ping told us in time | The credit is there, but late. Ping has a wrong address for its messages, or we refuse them: the log counts those. Then our clock is wrong, or Ping signs with a key that it does not tell us |
 | Ping has checked the payer of … for more than two days | Ask Ping. The credit comes by itself once the payer is clear |
 | Payment … was approved by its buyer, and Ping has not known for two days what became of it | Ask Ping. The buyer reads that his payment is being confirmed. The credit comes by itself, or the payment ends as expired |
-| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then |
+| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then. The keys that Ping signs its messages with are nothing to bring: Ping has not told them for an hour. The log says why, ask Ping |
 | Something is wrong, and nobody waits for it: the connection to the shop at … lacks: a good file `events` … | Tokens are sold and messages are checked with Ping's public keys. Put the right secret into the file, or take the file away |
 | The list of changed payments at Ping was last read until … | `billing-svc` could not read it for two days, or one payment on it. The log says why. Nothing is lost: the next good list begins where the last one ended |
 | Something is wrong between us and Ping … | The key, the address or what Ping sends has changed. The alarm has the code of its answer, and its words. When it is about the keys of its messages: those from before go on counting, and without any, and without `events`, nothing is sold. Ask Ping |
@@ -1808,7 +1808,7 @@ An old shop is gone for good: compare its open payments with the balances by han
 | Ping names …, which belongs to payment …, in payment … too, or gave back what we have sent back by hand | Ask Ping before anything else is done with it |
 | Ping sent us a message about payment … and does not know it when we ask | It has a good signature: a payment of another shop, or somebody else has the secret in `events`. No credit came of it |
 
-**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. Never run the migration backwards on a system with credit.
+**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. An image that does not know Ping's public keys can come back only while the file `events` is there and Ping still signs with it (see "Without the secret `events`"). Never run the migration backwards on a system with credit.
 
 ---
 

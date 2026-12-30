@@ -287,9 +287,11 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    The public keys and that name are read at `GET /v1/event-keys` with our own token: at the start, once an hour, and when a
    `v2a` fits no key that we have, at most once a minute for each shop, whatever arrives. All shops at Ping may have the same
    key, and only the name tells an event for us from one for another shop, so it is never taken from the event. A key that the
-   last good answer does not name counts no more. An answer that failed takes nothing away; one of another form has an alarm. The
-   keys are in the memory of each replica and in no table: they are public, and each replica asks for itself.
-   **Without a way to check an event nothing is sold**: a shop without `events` waits for the first answer with keys.
+   last good answer does not name counts no more. An answer that failed takes nothing away; one of another form has an alarm, and
+   so has a key for which everybody could sign (a point of small order). The keys are in the memory of each replica and in no table:
+   they are public, and each replica asks for itself.
+   **Without a way to check an event nothing is sold**: a shop without `events` waits for the first answer with keys,
+   and after an hour an alarm says so.
    *Rejected:* to trust the event because the payment is read anyway: then everybody decides how often we ask Ping. To take the secret
    away in the same release: Ping signs with it until the new token is there.
 4. **The buyer comes back, and that says nothing about his payment.** The address names the workspace and the order, and whatever

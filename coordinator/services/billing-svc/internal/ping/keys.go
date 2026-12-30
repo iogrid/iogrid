@@ -30,6 +30,8 @@ const (
 	// roundWaits is how long a round waits for its minute to be over. The one before asked a
 	// moment after it began, and the next one is a whole minute away.
 	roundWaits = 10 * time.Second
+	// keysMissed is how long Ping may not have told us any key before an operator hears of it.
+	keysMissed = time.Hour
 )
 
 // keys are what Ping has told us about its signatures for one shop. Public, and no secret.
@@ -78,6 +80,9 @@ func (c *client) eventKeys(ctx context.Context) (*keys, error) {
 		if err != nil || !publicForm.MatchString(text) || len(key) != ed25519.PublicKeySize {
 			return nil, &badKeys{"a key"}
 		}
+		if !ownable(key) {
+			return nil, &badKeys{"a key that belongs to nobody, or to everybody"}
+		}
 		k.public = append(k.public, key)
 	}
 	return k, nil
@@ -85,8 +90,9 @@ func (c *client) eventKeys(ctx context.Context) (*keys, error) {
 
 // signer is who signs the messages to one shop.
 type signer struct {
-	shop ledger.Shop
-	held atomic.Pointer[keys] // of the last good answer: a bad one, or none, changes nothing
+	shop  ledger.Shop
+	since time.Time            // when we got to know the shop
+	held  atomic.Pointer[keys] // of the last good answer: a bad one, or none, changes nothing
 
 	asking sync.Mutex // whoever has it asks, and nobody waits for it. It guards the two below
 	asked  time.Time  // when the last question ended
@@ -107,15 +113,15 @@ func (k *keyring) signers() []*signer {
 
 // know takes the shops that there are; none ever goes. One that has moved to another address is
 // asked anew, and what the old address said does not count any more.
-func (k *keyring) know(shops []ledger.Shop) {
+func (k *keyring) know(shops []ledger.Shop, now time.Time) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	for _, shop := range shops {
 		switch i := slices.IndexFunc(k.all, func(by *signer) bool { return by.shop.Number == shop.Number }); {
 		case i < 0:
-			k.all = append(k.all, &signer{shop: shop})
+			k.all = append(k.all, &signer{shop: shop, since: now})
 		case k.all[i].shop != shop:
-			k.all[i] = &signer{shop: shop}
+			k.all[i] = &signer{shop: shop, since: now}
 		}
 	}
 }
@@ -154,7 +160,7 @@ func (s *Shop) learn(ctx context.Context, by *signer, patience time.Duration) er
 	before := by.failed
 	by.asked, by.failed = s.now(), err
 	if err != nil {
-		if ctx.Err() == nil && (before == nil || before.Error() != err.Error()) { // once, and not every minute
+		if ctx.Err() == nil && (before == nil || kindOf(before) != kindOf(err)) { // once, and not every minute
 			s.log.Warn("the keys of Ping's messages were not read. Those from before still count, if there are any",
 				slog.Int64("shop", by.shop.Number), slog.String("error", err.Error()))
 		}

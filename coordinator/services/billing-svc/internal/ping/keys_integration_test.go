@@ -5,7 +5,10 @@ package ping
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping/pingtest"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping/wire"
 )
 
 // withoutSecret takes the secret away on both sides, as for a merchant who made his token himself.
@@ -86,7 +90,7 @@ func TestPingIsAwayAtTheStart(t *testing.T) {
 	m := open(t)
 	_, pay := m.buy(1) // from before the start
 	m.withoutSecret()
-	now := time.Now().Add(-10 * time.Minute) // Ping lists nothing that is yet to come
+	now := time.Now().Add(-2 * time.Hour) // Ping lists nothing that is yet to come
 	m.shop.now = func() time.Time { return now }
 	m.gateway.Instead(func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusBadGateway); return true })
 	said := "nothing"
@@ -107,6 +111,19 @@ func TestPingIsAwayAtTheStart(t *testing.T) {
 	m.credit(0)
 	if kinds := m.allAlarmKinds(); kinds != "" || !strings.Contains(said, "has not told us yet") {
 		t.Errorf("missing is %q, and there are the alarms %q about what no person can bring", said, kinds)
+	}
+	now = now.Add(56 * time.Minute)
+	if said = m.minute(said); m.alarms("ping_broken") != 0 {
+		t.Error("an alarm after 59 minutes")
+	}
+	now = now.Add(time.Minute)
+	for range 2 {
+		said = m.minute(said)
+	}
+	var text string
+	m.must(m.pool.QueryRow(t.Context(), `SELECT text FROM alarm`).Scan(&text))
+	if kinds := m.allAlarmKinds(); kinds != "ping_broken" || m.alarms(kinds) != 1 || !strings.Contains(text, "Nobody can buy") || !strings.Contains(text, "has not told us yet") {
+		t.Errorf("after an hour there are the alarms %q, and one says %s", kinds, text)
 	}
 
 	m.gateway.Instead(nil)
@@ -196,17 +213,27 @@ func TestAWrongFileIsHeardOfWhileTheKeysWork(t *testing.T) {
 	}
 }
 
+// moves makes the settings name another shop, that of a gateway at another address. There is no
+// token of the older one yet.
+func (m *market) moves(gateway *pingtest.Ping, address string) {
+	m.Helper()
+	gateway.PayTo, gateway.Secrets = pingtest.OtherWallet, nil
+	settings := m.shop.settings
+	settings.address, settings.wallet, settings.dir = address, pingtest.OtherWallet, m.TempDir()
+	write(m.T, settings.dir, "token", gateway.Tokens...)
+	m.shop = NewShop(settings, m.ledger, slog.New(slog.NewTextHandler(m.logged, nil)))
+	m.shop.caller.apart = 0
+}
+
 // The settings name another shop, and nobody ever had a secret. The older one tells its own keys
 // for its own token, and no token goes to the other address.
 func TestAnOlderShopHasItsOwnKeys(t *testing.T) {
 	m := open(t)
 	m.withoutSecret()
-	old, oldGateway := m.shop.settings, m.gateway
+	old, oldGateway, gateway := m.shop.settings, m.gateway, pingtest.New()
 	m.minute("nothing")
 	_, one := m.buy(1)
 
-	gateway, settings := pingtest.New(), old
-	gateway.PayTo, gateway.Secrets = pingtest.OtherWallet, nil
 	var mu sync.Mutex
 	got := map[string][]string{}
 	hears := func(name string, by *pingtest.Ping) *httptest.Server {
@@ -223,10 +250,7 @@ func TestAnOlderShopHasItsOwnKeys(t *testing.T) {
 	}
 	oldAddress := hears("old", oldGateway).URL
 	m.do(`UPDATE ping_shop SET address = $1`, oldAddress)
-	settings.address, settings.wallet, settings.dir = hears("new", gateway).URL, pingtest.OtherWallet, t.TempDir()
-	write(t, settings.dir, "token", gateway.Tokens...)
-	m.shop = NewShop(settings, m.ledger, slog.New(slog.NewTextHandler(m.logged, nil)))
-	m.shop.caller.apart = 0
+	m.moves(gateway, hears("new", gateway).URL)
 	now := time.Now()
 	m.shop.now = func() time.Time { return now }
 	send := func(by *pingtest.Ping, e pingtest.Event) error {
@@ -245,7 +269,7 @@ func TestAnOlderShopHasItsOwnKeys(t *testing.T) {
 		t.Error("somebody is sent to pay at a shop that we cannot ask")
 	}
 
-	write(t, settings.dir, "token-"+old.wallet, oldGateway.Tokens...)
+	write(t, m.shop.settings.dir, "token-"+old.wallet, oldGateway.Tokens...)
 	now = now.Add(time.Minute)
 	m.must(send(oldGateway, paid))
 	m.credit(unit)
@@ -267,6 +291,40 @@ func TestAnOlderShopHasItsOwnKeys(t *testing.T) {
 	}
 	if want := []string{"Bearer " + gateway.Tokens[0]}; !slices.Equal(got["new"], want) {
 		t.Error("the new address got another token than its own")
+	}
+}
+
+// The keys of an older shop are read once an hour too, whether it sends messages or not. One that
+// Ping has dropped does not count any more then, and without the token of that shop none does.
+func TestAnOlderShopForgetsAKey(t *testing.T) {
+	m := open(t)
+	m.withoutSecret()
+	m.minute("nothing")
+	wallet, old, gateway := m.shop.settings.wallet, m.gateway, pingtest.New()
+	srv := httptest.NewServer(gateway)
+	defer srv.Close()
+	m.moves(gateway, srv.URL)
+	write(t, m.shop.settings.dir, "token-"+wallet, old.Tokens...)
+	now := time.Now()
+	m.shop.now = func() time.Time { return now }
+	tell := func(by *pingtest.Ping) error { return m.shop.Event(t.Context(), by.Sign(greeting, now), greeting) }
+
+	m.minute("nothing")
+	m.must(tell(old))
+	dropped := pingtest.New() // whoever has the key that Ping has dropped
+	dropped.Endpoint, dropped.Secrets = old.Endpoint, nil
+	dropped.SignWith(old.Pairs()...)
+	old.SignWith(pingtest.Pair())
+	now = now.Add(time.Hour)
+	m.minute("nothing")
+	if err := tell(dropped); !errors.Is(err, ErrNotFromPing) {
+		t.Errorf("signed with a key that Ping has dropped: %v", err)
+	}
+	m.must(tell(old))
+
+	m.must(os.Remove(filepath.Join(m.shop.settings.dir, "token-"+wallet)))
+	if err := tell(old); !errors.Is(err, ErrNotFromPing) {
+		t.Errorf("a message of a shop that we have no token of: %v", err)
 	}
 }
 
@@ -342,6 +400,68 @@ func TestRunReadsTheKeys(t *testing.T) {
 	_, pay := m.buy(1)
 	m.must(m.send(m.gateway.Pay(pay)))
 	m.credit(unit)
+}
+
+// Ping has enough of our questions for its keys, and somebody else's message made us ask. Orders,
+// payments and good messages go on.
+func TestTooManyQuestionsForTheKeys(t *testing.T) {
+	m := open(t)
+	_, pay := m.buy(1)
+	m.gateway.Instead(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != wire.EventKeys {
+			return false
+		}
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	header, body := pingtest.New().Message(m.gateway.Pay(pay))
+	if err := m.shop.Event(t.Context(), header, body); err == nil || questions(m.gateway) != 1 {
+		t.Fatalf("a stranger's message: %v after %d questions", err, questions(m.gateway))
+	}
+	m.must(m.send(m.gateway.Checked(pay, "clear")))
+	m.credit(unit)
+	m.buy(1)
+}
+
+// breaks is a way to Ping on which each connection breaks, each at another port.
+type breaks struct{ port int }
+
+func (b *breaks) RoundTrip(*http.Request) (*http.Response, error) {
+	b.port++
+	return nil, &net.OpError{Op: "read", Net: "tcp", Source: &net.TCPAddr{Port: b.port}, Err: io.ErrUnexpectedEOF}
+}
+
+// The log says one trouble once, whatever is another one in its text each time.
+func TestTheLogSaysOneTroubleOnce(t *testing.T) {
+	m := open(t)
+	now := time.Now()
+	m.shop.now = func() time.Time { return now }
+	way := m.shop.caller.http.Transport
+	said := "nothing"
+	minutes := func(want int) {
+		t.Helper()
+		for range 4 {
+			said = m.minute(said)
+			now = now.Add(time.Minute)
+		}
+		for _, line := range []string{"does not answer as it should", "were not read"} {
+			if n := strings.Count(m.logged.String(), line); n != want {
+				t.Errorf("%d lines that say %q, want %d: %s", n, line, want, m.logged.String())
+			}
+		}
+	}
+	m.shop.caller.http.Transport = &breaks{port: 40000}
+	minutes(1)
+	m.shop.caller.http.Transport = way
+	times := 0
+	m.gateway.Instead(func(w http.ResponseWriter, _ *http.Request) bool { // another trouble, and its words change as well
+		times++
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = fmt.Fprintf(w, `{"error":{"code":"away","message":"try again, number %d"}}`, times)
+		return true
+	})
+	minutes(2)
 }
 
 // Whoever sent a message has hung up. The question of this minute is asked all the same, and the

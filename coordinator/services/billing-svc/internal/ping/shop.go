@@ -58,7 +58,7 @@ func (s *Shop) shops(ctx context.Context) ([]ledger.Shop, error) {
 	}
 	shops, err := s.ledger.Shops(ctx)
 	if err == nil {
-		s.keys.know(shops)
+		s.keys.know(shops, s.now())
 	}
 	return shops, err
 }
@@ -457,18 +457,22 @@ func (s *Shop) say(ctx context.Context, said string) string {
 		s.log.Warn("connected to Ping: tokens can be bought, but something of it is wrong", slog.String("missing", now))
 		return now
 	}
-	if now = err.Error(); now != said && ctx.Err() == nil {
+	if now = kindOf(err); now != said && ctx.Err() == nil {
 		s.report(ctx, err)
-		s.log.Warn("connected to Ping, and it does not answer as it should: tokens cannot be bought until it does", slog.String("error", now))
+		s.log.Warn("connected to Ping, and it does not answer as it should: tokens cannot be bought until it does", slog.String("error", err.Error()))
 	}
 	return now
 }
 
 // round looks after every shop that we ever had, each by itself: one that is away holds up no other.
 func (s *Shop) round(ctx context.Context) error {
-	// Only what a person can bring is an alarm. That Ping is away is none, and what else is wrong
-	// with its answer about its keys, report has said.
-	if lacks := s.faults(); s.broken() && len(lacks) > 0 { // the page of the customers says that we know about it
+	// What a person can bring is an alarm at once. That Ping is away is one when it lasts, and what
+	// else is wrong with its answer about its keys, report has said.
+	lacks := s.faults()
+	if by := s.keys.of(s.here()); by != nil && s.now().Sub(by.since) >= keysMissed {
+		lacks = s.missing()
+	}
+	if s.broken() && len(lacks) > 0 { // the page of the customers says that we know about it
 		s.raise(ctx, "ping_broken", "", "Nobody can buy tokens, for the connection to Ping lacks: "+strings.Join(lacks, ", ")+".")
 	}
 	here := s.here()
