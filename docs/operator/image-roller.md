@@ -26,6 +26,9 @@ image of `main` and is ready, so a time older than an hour means that something 
 The last line of the log says what: `NOT DONE: <names>`, with one line for each reason above
 it. The Job of such a run has failed, and the last three are kept.
 
+Nothing raises an alarm by itself yet. `scripts/deploy-cron-heartbeat.sh` reads the log of the
+old job and knows nothing of this one: whoever looks at its line looks at this time instead.
+
 | Exit | Means |
 |---|---|
 | 0 | everything runs the image of `main` |
