@@ -101,6 +101,22 @@ func (r *refused) unknown() bool { return r.status == http.StatusNotFound && r.c
 // errNotNow is a call that we did not make, for there are too many already.
 var errNotNow = errors.New("ping: too many calls, so this one was not made")
 
+// errNoAnswer is a call that got no answer, or not all of it.
+var errNoAnswer = errors.New("ping: no answer")
+
+// kindOf is an error without what can be another one each time, as the port of a connection that
+// broke or Ping's words for a person: so that the log can say one trouble once.
+func kindOf(err error) string {
+	no := (*refused)(nil)
+	switch {
+	case errors.As(err, &no):
+		return fmt.Sprintf("%d %s", no.status, no.code)
+	case errors.Is(err, errNoAnswer):
+		return errNoAnswer.Error()
+	}
+	return err.Error()
+}
+
 // tooMany reports whether a call failed because there are too many. The next one would, too.
 func tooMany(err error) bool {
 	no := (*refused)(nil)
@@ -158,13 +174,13 @@ func (c *client) call(ctx context.Context, want int, method, path, idempotencyKe
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ping: no answer: %w", err)
+		return nil, fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, longestAnswer+1))
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("ping: the answer stopped: %w", err)
+		return nil, fmt.Errorf("%w: it stopped: %w", errNoAnswer, err)
 	case len(raw) > longestAnswer:
 		return nil, errTooLong
 	case resp.StatusCode == want:
@@ -181,7 +197,9 @@ func (c *client) call(ctx context.Context, want int, method, path, idempotencyKe
 	if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
 		no.after = min(time.Duration(secs)*time.Second, time.Hour)
 	}
-	if tooMany(no) {
+	// A stranger can make us ask for the keys. That is once a minute at most, whatever Ping says to
+	// it, and must not stop the orders and the payments of everybody else.
+	if tooMany(no) && path != wire.EventKeys {
 		if err := c.pace.Rest(ctx, c.shop.Number, order, cmp.Or(no.after, rest)); err != nil {
 			return nil, err
 		}

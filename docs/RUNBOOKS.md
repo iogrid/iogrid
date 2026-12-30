@@ -481,7 +481,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Address of Ping, the payment service | `IOGRID_PING_URL` | `billing-svc` | Empty: tokens cannot be bought here ([section 8.2](#82-buying-credit-through-ping)). |
 | Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
-| Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
+| Folder with the files of Ping: `token`, and `events` where there still is one | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
 | Folder with what Google and Apple gave us for the sign-in | `IOGRID_SIGN_IN_DIR` | `web` | Default `/var/run/secrets/iogrid-sign-in`, from the Secrets `iogrid-google-sign-in` and `iogrid-apple-sign-in` ([below](#sign-in-with-google-and-apple)). Only ever files, read at each use: they have no `X_FILE`. |
 | Who may type in what Google and Apple gave us | `IOGRID_SIGN_IN_SETUP_BY` | `web` | The user id of one person. Without it there is no such page ([below](#sign-in-with-google-and-apple)). |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
@@ -1694,7 +1694,7 @@ Somebody has sent test GRID to the wallet of this installation. It becomes credi
 
 An owner or admin of a workspace buys tokens on `/balance`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
 
-**The connection** is five things, and one decision.
+**The connection** is four things, and one decision.
 
 | What | Where |
 |---|---|
@@ -1702,12 +1702,14 @@ An owner or admin of a workspace buys tokens on `/balance`: any number from 10 t
 | Our wallet, its public address | `IOGRID_PING_WALLET`, the same one that our shop has at Ping |
 | Our website, where the buyer comes back | `WEB_BASE_URL`, only https. Without it, or with a wrong one, nothing is sold |
 | Key for calls to Ping | key `token` of the Secret `iogrid-ping` |
-| Secret that Ping signs its messages with | key `events` of the same Secret |
+| Secret that Ping signs its messages with, only where Ping has given us one | key `events` of the same Secret. Without it `billing-svc` checks the messages with Ping's public keys, and it asks for these itself |
 | Whether a **test payment**, which nobody was charged for, gives tokens | `IOGRID_PING_SIMULATED` in the ConfigMap. `true` only on the test network: the entry in the ledger is then marked as test credit that nobody paid. Anything else is no, and a test payment waits on `Today` of `admin` instead. `billing-svc` does not start with `true` and a main network in `SOLANA_RPC_URL` |
 
-Without address or wallet nothing is sold, the page of the customer shows nothing about it, and operators give credit as before. With both, and one of the others missing or wrong, nothing is sold either, and the page says that we know about it. `billing-svc` looks once a minute, also at what stands in the two files. An address or a wallet of a wrong form stops the start, and the pod before it goes on.
+Without address or wallet nothing is sold, the page of the customer shows nothing about it, and operators give credit as before. With both, and one of the others missing or wrong, nothing is sold either, and the page says that we know about it. `billing-svc` looks once a minute, also at what stands in the files. An address or a wallet of a wrong form stops the start, and the pod before it goes on.
 
 Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and the host of `WEB_BASE_URL`.
+
+**Whose message is it?** Ping signs each one in two ways, and one good signature is enough: with the secret in `events`, for as long as we have one, and with a key that only Ping has. `billing-svc` reads the public half of that key at Ping with our `token`: at its start, once an hour, and when a message fits none of the keys it has, at most once a minute. There is nothing to bring and nothing to replace. A shop without `events` sells nothing until Ping has told its keys once: until then nobody could tell a message of Ping from one of somebody else. When that takes an hour there is an alarm. A file `events` that is there and wrong is a fault that has an alarm, also while the keys do its work: put the right secret into it, or take it away.
 
 **Order of a roll-out.** All from one release: `billing-svc` first, then `gateway-bff`, then `web` and `admin`. Then the Secret, the ConfigMap, and the Deployment with the volume. `billing-svc` reads the ConfigMap at its start only: when nothing else changes, restart it with `kubectl -n iogrid rollout restart deploy/billing-svc`. The network policy already lets it reach public addresses on port 443. When the Secret comes later, no restart is needed: the kubelet brings the files within a minute or two. Until then an alarm says that nobody can buy, and the page of the customers says it too.
 
@@ -1726,7 +1728,8 @@ kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 ```
 
 - `connected to Ping: tokens can be bought`: `/balance` now has the button "Buy tokens".
-- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them.
+- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them. `the keys that Ping signs its messages with, which it has not told us yet` is nothing to bring: Ping did not answer, a line `the keys of Ping's messages were not read` says why, and it is tried again once a minute. After an hour an alarm says it too.
+- `connected to Ping: tokens can be bought, but something of it is wrong`: the file `events` is there and cannot be used. Ping's public keys do its work.
 - `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
 
 It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
@@ -1735,13 +1738,15 @@ It is one line at the start and one at each change. For the first of them `billi
 
 **The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
 
-**Replacing a key.** `token` holds exactly one key: put the new one there while both count, and let Ping drop the old one a few minutes later. `events` may hold two, one per line: write the new one beside the old one first, then let Ping sign with it, then take the old one out. No restart.
+**Replacing a key.** `token` holds exactly one key: put the new one there while both count, and let Ping drop the old one a few minutes later. `events` may hold two, one per line: write the new one beside the old one first, then let Ping sign with it, then take the old one out. No restart. Ping's own keys change without us.
 
-**Another wallet or another address** is another shop, with another `token` and `events`. Orders that are open stay at the old shop, and `billing-svc` asks for them there until they have ended, with files of their own:
+**Without the secret `events`.** Whoever makes his `token` himself at Ping gets no secret any more, and Ping signs with its own key alone. The log must have said `Ping has told us the keys that it signs its messages with` before that, and Ping must have offered these keys. Then put the new `token` into the Secret and take `events` out of it, also in one step. **After that no older image can come back:** one that does not know Ping's public keys, and never writes that line, needs the file `events` with a secret that Ping still signs with. Without the file it sells nothing, refuses every message and raises an alarm every day. With a secret that Ping has dropped it sells, and refuses every message all the same.
 
-1. Add the old key and the old secret to the Secret `iogrid-ping` once more, under the names `token-<old wallet>` and `events-<old wallet>`. Nothing changes by that.
-2. Write the new ones to `token` and `events`, and right after it the new settings to the ConfigMap, then restart `billing-svc`. In the minutes between, nothing can be bought and one alarm may rise. Nothing is lost.
-3. An alarm every day says how many payments of the old shop are not finished. Leave the two old files there for a month: money can arrive late. Then take them out.
+**Another wallet or another address** is another shop, with another `token`, and another `events` where there is one. Orders that are open stay at the old shop, and `billing-svc` asks for them there until they have ended, with files of their own:
+
+1. Add the old key to the Secret `iogrid-ping` once more, under the name `token-<old wallet>`, and the old secret, if there is one, under the name `events-<old wallet>`. Nothing changes by that. The old shop is asked for its own keys with its own token.
+2. Write the new ones to `token` and `events`, or take `events` out when the new shop has no secret, and right after it the new settings to the ConfigMap, then restart `billing-svc`. In the minutes between, nothing can be bought and one alarm may rise. Nothing is lost.
+3. An alarm every day says how many payments of the old shop are not finished. Leave the old files there for a month: money can arrive late. Then take them out.
 
 Only the address is another one, and wallet, key and secret stay: that is the same shop. Right before the restart write the new address to it as well, `UPDATE ping_shop SET address = '<new address>' WHERE address = '<old address>' AND wallet = '<wallet>';`.
 
@@ -1791,18 +1796,19 @@ An old shop is gone for good: compare its open payments with the balances by han
 | Payments at Ping that are open … and that cannot be asked about | The alarm says what the connection lacks: bring it back. The payments are then read by themselves, and what was paid becomes credit |
 | The settings name another shop at Ping now | See "Another wallet" above. Nothing to do when you have changed it and the old files are there |
 | Ping's payment … names a wallet that is not the one in our settings | It is cancelled, and nobody got its address. Compare `IOGRID_PING_WALLET` with our shop at Ping before anything else |
-| Payment … was paid, and no message of Ping told us in time | The credit is there, but late. Ping has a wrong address for its messages, or `events` is not its secret. The log counts messages that were refused |
+| Payment … was paid, and no message of Ping told us in time | The credit is there, but late. Ping has a wrong address for its messages, or we refuse them: the log counts those. Then our clock is wrong, or Ping signs with a key that it does not tell us |
 | Ping has checked the payer of … for more than two days | Ask Ping. The credit comes by itself once the payer is clear |
 | Payment … was approved by its buyer, and Ping has not known for two days what became of it | Ask Ping. The buyer reads that his payment is being confirmed. The credit comes by itself, or the payment ends as expired |
-| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then |
+| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then. The keys that Ping signs its messages with are nothing to bring: Ping has not told them for an hour. The log says why, ask Ping |
+| Something is wrong, and nobody waits for it: the connection to the shop at … lacks: a good file `events` … | Tokens are sold and messages are checked with Ping's public keys. Put the right secret into the file, or take the file away |
 | The list of changed payments at Ping was last read until … | `billing-svc` could not read it for two days, or one payment on it. The log says why. Nothing is lost: the next good list begins where the last one ended |
-| Something is wrong between us and Ping … | The key, the address or what Ping sends has changed. The alarm has the code of its answer, and its words |
+| Something is wrong between us and Ping … | The key, the address or what Ping sends has changed. The alarm has the code of its answer, and its words. When it is about the keys of its messages: those from before go on counting, and without any, and without `events`, nothing is sold. Ask Ping |
 | Ping did not take an order of ours … | Its words say why. When it is the amount, only that buyer is stopped: he read that nothing was charged, and can try another amount. Else nobody can buy: ask Ping. As soon as it is right the next buyer can pay, nothing has to be done here |
 | … arrived for payment …, which does not pay for it | One alarm for each buyer and day. See the line on the page |
 | Ping names …, which belongs to payment …, in payment … too, or gave back what we have sent back by hand | Ask Ping before anything else is done with it |
-| Ping sent us a message about payment … and does not know it when we ask | Somebody else's secret, or a payment of another shop. No credit came of it |
+| Ping sent us a message about payment … and does not know it when we ask | It has a good signature: a payment of another shop, or somebody else has the secret in `events`. No credit came of it |
 
-**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. Never run the migration backwards on a system with credit.
+**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. An image that does not know Ping's public keys can come back only while the file `events` is there and Ping still signs with it (see "Without the secret `events`"). Never run the migration backwards on a system with credit.
 
 ---
 
