@@ -370,7 +370,8 @@ func TestRemoteKeys_SetUpAgain(t *testing.T) {
 					t.Errorf("%s: %v, want %v", when, err, want)
 				}
 			})
-			for i == 0 && calls.Load() == before { // it is the one that asks
+			// It is the one that asks. A second is enough: where nobody asks, the count below says so.
+			for tries := 0; i == 0 && calls.Load() == before && tries < 1000; tries++ {
 				time.Sleep(time.Millisecond)
 			}
 		}
