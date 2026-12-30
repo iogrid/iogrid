@@ -116,8 +116,9 @@ make_package() {
     # Whoever releases the order for the package compares these with the programs in it.
     (cd "$work/mac" && shasum -a 256 iogridd iogridd.app/Contents/MacOS/iogridd-statusbar)
     "$work/mac/iogridd" version | grep -F "iogridd $version " || fail "the program is of another version"
-    # Else no Mac that has this version ever gets the next one by itself.
-    grep -aqF "$TEAM" <(strings -a "$work/sent/iogridd") || fail "the program was built without our number at Apple"
+    # Else no Mac that has this version ever gets the next one by itself. The whole file: strings looks only at the half
+    # for the Mac that it runs on, and in the one for Intel the compiler has put the number into an instruction.
+    LC_ALL=C grep -aqF "$TEAM" "$work/sent/iogridd" || fail "the program was built without our number at Apple"
     mkdir -p "$its/dist"
     cp "$order/Mac-signed.tar.gz" "$its/dist/Mac.tar.gz"
     make -C "$its" package VERSION="$version" COMMIT="$(cat "$order/commit")"
