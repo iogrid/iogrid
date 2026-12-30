@@ -29,7 +29,12 @@ pub struct StandIn {
 
 impl StandIn {
     /// Listens on this socket, as `tart run` does, with this disk of the image. It unpacks into `folder`.
-    pub fn listen(socket: UnixListener, folder: PathBuf, archive: PathBuf) -> Arc<Self> {
+    pub fn listen(
+        socket: UnixListener,
+        folder: PathBuf,
+        archive: PathBuf,
+        lease: Duration,
+    ) -> Arc<Self> {
         let it = Arc::new(Self {
             folder,
             archive,
@@ -37,7 +42,9 @@ impl StandIn {
             off: AtomicBool::new(false),
         });
         let machine = Arc::clone(&it);
-        std::thread::spawn(move || serve(machine, || socket.accept().map(|(stream, _)| stream)));
+        std::thread::spawn(move || {
+            serve(machine, lease, || socket.accept().map(|(stream, _)| stream))
+        });
         it
     }
 
@@ -61,8 +68,8 @@ impl Inside for StandIn {
         let archive = File::open(&self.archive).map_err(here)?;
         unpack(&archive, &start.layers, &root)?;
         let table = |name: &str| fs::read_to_string(root.join(name)).unwrap_or_default();
-        user::find(&start.user, &table("etc/passwd"), &table("etc/group")).map_err(No::Image)?;
-        let first = start.args.first().ok_or(No::Image("no command".into()))?;
+        user::find(&start.user, &table("etc/passwd"), &table("etc/group")).map_err(No::Start)?;
+        let first = start.args.first().ok_or(No::Start("no command".into()))?;
         let cwd = root.join(start.cwd.trim_start_matches('/'));
         fs::create_dir_all(&cwd).map_err(here)?;
         // One of the image, and otherwise one of this computer.

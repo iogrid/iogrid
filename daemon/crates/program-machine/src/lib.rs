@@ -13,6 +13,7 @@
 #![warn(missing_docs)]
 
 use std::io;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,11 @@ pub const LONGEST: usize = 64 << 10;
 /// The arguments and settings of a customer have 64 KB together (`programs.Order`), and six times as much at
 /// most when they are written as JSON.
 pub const LONGEST_ASK: usize = 1 << 20;
+/// So often iogridd says that it is there ([`Tell::Here`]).
+pub const BEAT: Duration = Duration::from_secs(10);
+/// A machine to which nobody has said that for so long switches itself off. The end of the connection would not
+/// tell it: `tart run` goes on when iogridd has died, and does not say so.
+pub const LEASE: Duration = Duration::from_secs(60);
 /// What stands before each frame.
 pub const HEAD: usize = 5;
 
@@ -102,7 +108,8 @@ pub fn words(words: &impl Serialize) -> io::Result<Vec<u8>> {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Ask {
     /// Start the program. It is asked once. The connection brings what the program writes and how it ended, and
-    /// it is the machine's right to run: when it breaks, the machine switches itself off.
+    /// it is the machine's right to run: when it breaks, or nobody says [`Tell::Here`] on it for the time of a
+    /// [`LEASE`], the machine switches itself off.
     Start(Box<Start>),
     /// A way to this port of the program.
     Connect(u16),
@@ -132,6 +139,8 @@ pub struct Start {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Tell {
+    /// There is still somebody who wants it to run.
+    Here,
     /// Ask it to end, and end it after so many milliseconds.
     Stop(u64),
 }

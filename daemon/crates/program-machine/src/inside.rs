@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::serve::{serve, Inside};
 use crate::unpack::unpack;
 use crate::user::{self, User};
-use crate::{No, Start, PORT};
+use crate::{No, Start, LEASE, PORT};
 
 /// The drivers, in the order in which they are loaded (`machine/make.sh`).
 const DRIVERS: &str = "/drivers";
@@ -47,7 +47,7 @@ pub fn first() -> ! {
     let machine = Arc::new(Machine::default());
     let ended = boot().map(|listener| {
         let accept = || Ok(UnixStream::from(rustix::net::accept(&listener)?));
-        serve(Arc::clone(&machine), accept)
+        serve(Arc::clone(&machine), LEASE, accept)
     });
     // Only somebody who started this machine by hand sees it.
     eprintln!("iogrid-machine: {ended:?}");
@@ -81,6 +81,10 @@ fn boot() -> io::Result<OwnedFd> {
     fs::write("/proc/sys/kernel/modules_disabled", "1")?;
     // Nobody writes the memory of a program to a disk.
     fs::write("/proc/sys/kernel/core_pattern", "")?;
+    // In one of its own a program could mount what `rights` takes from it.
+    fs::write("/proc/sys/user/max_user_namespaces", "0")?;
+    // Its group holds a program at its memory. Without this a small machine would refuse what it only reserves.
+    fs::write("/proc/sys/vm/overcommit_memory", "1")?;
     fs::write("/sys/fs/cgroup/cgroup.subtree_control", "+memory +pids")?;
     let listener = sock::socket(
         sock::AddressFamily::Vsock,
@@ -291,7 +295,7 @@ fn files(archive: File, start: &Start) -> Result<User, No> {
             nix::unistd::chroot(ROOT).map_err(here)?;
             std::env::set_current_dir("/").map_err(here)?;
             unpack(&archive, &start.layers, Path::new("/"))?;
-            user::find(&start.user, &table("/etc/passwd"), &table("/etc/group")).map_err(No::Image)
+            user::find(&start.user, &table("/etc/passwd"), &table("/etc/group")).map_err(No::Start)
         });
         unpacks
             .join()
@@ -420,11 +424,11 @@ fn become_it() -> Result<std::convert::Infallible, No> {
     let cwd = Path::new("/").join(&start.cwd);
     fs::create_dir_all(&cwd)
         .and_then(|()| std::env::set_current_dir(&cwd))
-        .map_err(|_| No::Image("the folder in which it begins cannot be one".into()))?;
+        .map_err(|_| No::Start("the folder in which it begins cannot be one".into()))?;
     let (name, words) = start
         .args
         .split_first()
-        .ok_or_else(|| No::Image("it has no command".into()))?;
+        .ok_or_else(|| No::Start("the image names no command".into()))?;
     let mut program = Command::new(name);
     program.args(words).env_clear().stdin(Stdio::null());
     if !start.env.iter().any(|e| e.starts_with("HOME=")) {
@@ -472,6 +476,8 @@ fn room(memory_mib: u32) -> io::Result<()> {
         fs::create_dir_all(to)?;
         put(what, to, flags, more)?;
     }
+    // These are for everybody, not only for root of the image.
+    let before = umask(Mode::empty());
     for (name, major, minor) in [
         ("null", 1, 3),
         ("zero", 1, 5),
@@ -484,6 +490,7 @@ fn room(memory_mib: u32) -> io::Result<()> {
         let path = Path::new("/dev").join(name);
         mknod(&path, SFlag::S_IFCHR, all, makedev(major, minor))?;
     }
+    umask(before);
     for (name, to) in [
         ("ptmx", "pts/ptmx"),
         ("fd", "/proc/self/fd"),

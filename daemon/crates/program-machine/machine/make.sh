@@ -46,7 +46,7 @@ mkdir "$files/tools" "$files/lib"
 lib=$debian/usr/lib/aarch64-linux-gnu
 cp -L "$debian/usr/sbin/mke2fs" "$debian/usr/sbin/dmsetup" "$files/tools/"
 cp -L "$lib/ld-linux-aarch64.so.1" "$files/lib/"
-for name in libc.so.6 libext2fs.so.2 libe2p.so.2 libcom_err.so.2 libblkid.so.1 libuuid.so.1 \
+for name in libc.so.6 libm.so.6 libext2fs.so.2 libe2p.so.2 libcom_err.so.2 libblkid.so.1 libuuid.so.1 \
     libdevmapper.so.1.02.1 libselinux.so.1 libpcre2-8.so.0 libudev.so.1 libcap.so.2; do
     cp -L "$lib/$name" "$files/tools/"
 done
@@ -60,7 +60,7 @@ done
 
 chmod -R u=rwX,go=rX "$files"
 find "$files" -exec touch -h -d @0 {} +
-(cd "$files" && find . | LC_ALL=C sort | cpio --quiet -o -H newc -R 0:0) | zstd -q -19 -o "$work/initrd"
+(cd "$files" && find . | LC_ALL=C sort | cpio --quiet --reproducible -o -H newc -R 0:0) | zstd -q -19 -o "$work/initrd"
 
 cat >"$work/grub.cfg" <<'END'
 set timeout=0

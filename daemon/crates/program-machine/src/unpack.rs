@@ -98,7 +98,7 @@ fn files(layer: impl Read, to: &Path) -> io::Result<()> {
         fs::create_dir_all(folder)?;
         let header = entry.header();
         let kind = header.entry_type();
-        let mode = header.mode()? & 0o7777;
+        let mode = header.mode().unwrap_or(0) & 0o7777;
         let is_folder = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
         if !(kind.is_dir() && is_folder(&path)) {
             remove(&path)?;
@@ -134,9 +134,10 @@ fn files(layer: impl Read, to: &Path) -> io::Result<()> {
         }
         let header = entry.header();
         if root && kind != EntryType::Link {
-            let number = |n: io::Result<u64>| n.map(|n| u32::try_from(n).unwrap_or(0));
-            let owner = rustix::fs::Uid::from_raw(number(header.uid())?);
-            let group = rustix::fs::Gid::from_raw(number(header.gid())?);
+            // Some tools leave a number out when it is 0.
+            let number = |n: io::Result<u64>| n.ok().and_then(|n| n.try_into().ok()).unwrap_or(0);
+            let owner = rustix::fs::Uid::from_raw(number(header.uid()));
+            let group = rustix::fs::Gid::from_raw(number(header.gid()));
             let flags = AtFlags::SYMLINK_NOFOLLOW;
             chownat(CWD, &path, Some(owner), Some(group), flags)?;
         }
@@ -147,7 +148,7 @@ fn files(layer: impl Read, to: &Path) -> io::Result<()> {
         if matches!(kind, EntryType::Regular | EntryType::Continuous) {
             // Python looks at the time of a file, and a web server tells it.
             let time = Timespec {
-                tv_sec: i64::try_from(header.mtime()?).unwrap_or(0),
+                tv_sec: i64::try_from(header.mtime().unwrap_or(0)).unwrap_or(0),
                 tv_nsec: 0,
             };
             let times = Timestamps {

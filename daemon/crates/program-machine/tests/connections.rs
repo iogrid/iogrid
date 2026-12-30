@@ -15,6 +15,9 @@ use iogrid_program_machine::{
 };
 use rustix::net;
 
+/// Long enough for all that is not about it.
+const LEASE: Duration = Duration::from_secs(3);
+
 struct Machine {
     folder: tempfile::TempDir,
     it: Arc<StandIn>,
@@ -39,7 +42,7 @@ impl Machine {
         let mut file = File::create(&path).unwrap();
         file.write_all(&archive.into_inner().unwrap()).unwrap();
         let socket = UnixListener::bind(folder.path().join("control.sock")).unwrap();
-        let it = StandIn::listen(socket, folder.path().join("files"), path);
+        let it = StandIn::listen(socket, folder.path().join("files"), path, LEASE);
         Self { folder, it }
     }
 
@@ -170,6 +173,21 @@ fn the_machine_goes_off_with_its_first_connection() {
     assert_eq!(said(&mut stream), Say::Runs);
     drop(stream);
     assert!(machine.is_off());
+}
+
+#[test]
+fn the_machine_goes_off_when_nobody_wants_it_any_more() {
+    let machine = Machine::with(STAYS);
+    let mut stream = machine.start(&["/bin/program"]);
+    assert_eq!(said(&mut stream), Say::Runs);
+    let began = Instant::now();
+    while began.elapsed() < LEASE + LEASE / 2 {
+        stream.write_all(&words(&Tell::Here).unwrap()).unwrap();
+        std::thread::sleep(LEASE / 10);
+    }
+    assert!(!machine.it.is_off());
+    assert!(machine.is_off());
+    assert!(began.elapsed() > LEASE * 2);
 }
 
 #[test]

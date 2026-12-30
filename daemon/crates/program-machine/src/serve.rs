@@ -14,6 +14,10 @@ use serde::de::DeserializeOwned;
 
 use crate::{frame, read_head, words, Ask, Kind, No, Say, Start, Tell, HEAD, LONGEST, LONGEST_ASK};
 
+/// So much goes out at once. Above 32 KB Linux hands a packet over in several parts, and not everybody on the other
+/// side of a virtual machine reads more than the first one (vhost-device-vsock 0.4.0 loses the packet without a word).
+const PIECE: usize = 16 << 10;
+
 /// What stands behind the connections: the machine itself, or a stand-in where there is none.
 pub trait Inside: Send + Sync + 'static {
     /// Unpacks the files and starts the program. What it writes goes to `log`.
@@ -30,9 +34,11 @@ pub trait Inside: Send + Sync + 'static {
     fn off(&self);
 }
 
-/// Answers each connection. Comes back when there can be no more.
+/// Answers each connection. Comes back when there can be no more. `lease` is [`crate::LEASE`], and shorter in a
+/// test.
 pub fn serve(
     inside: Arc<impl Inside>,
+    lease: Duration,
     mut accept: impl FnMut() -> io::Result<UnixStream>,
 ) -> io::Error {
     let started = Arc::new(AtomicBool::new(false));
@@ -46,12 +52,17 @@ pub fn serve(
         // Without a thread to spare the connection closes, and the program goes on.
         let _ = thread::Builder::new().spawn(move || {
             // Only the first one is the right to run. To another one an error is its own end.
-            let _ = one(&inside, stream, &started);
+            let _ = one(&inside, stream, &started, lease);
         });
     }
 }
 
-fn one(inside: &Arc<impl Inside>, mut stream: UnixStream, started: &AtomicBool) -> io::Result<()> {
+fn one(
+    inside: &Arc<impl Inside>,
+    mut stream: UnixStream,
+    started: &AtomicBool,
+    lease: Duration,
+) -> io::Result<()> {
     stream.write_all(&words(&Say::Hello)?)?;
     match read_words(&mut stream, LONGEST_ASK)? {
         Ask::Connect(port) => connect(inside.as_ref(), stream, port),
@@ -60,7 +71,7 @@ fn one(inside: &Arc<impl Inside>, mut stream: UnixStream, started: &AtomicBool) 
             stream.write_all(&words(&Say::No(no))?)
         }
         Ask::Start(start) => {
-            let ran = run(inside, &mut stream, &start);
+            let ran = run(inside, &mut stream, &start, lease);
             if ran.is_err() {
                 inside.off();
             }
@@ -69,7 +80,12 @@ fn one(inside: &Arc<impl Inside>, mut stream: UnixStream, started: &AtomicBool) 
     }
 }
 
-fn run(inside: &Arc<impl Inside>, stream: &mut UnixStream, start: &Start) -> io::Result<()> {
+fn run(
+    inside: &Arc<impl Inside>,
+    stream: &mut UnixStream,
+    start: &Start,
+    lease: Duration,
+) -> io::Result<()> {
     let (mut log, writes) = io::pipe()?;
     let mut child = match inside.start(start, writes) {
         Ok(child) => child,
@@ -77,9 +93,14 @@ fn run(inside: &Arc<impl Inside>, stream: &mut UnixStream, start: &Start) -> io:
     };
     stream.write_all(&words(&Say::Runs)?)?;
     let (mut tells, its) = (stream.try_clone()?, Arc::clone(inside));
+    // Only reading is meant: a log that nobody takes for a while is no reason to end.
+    tells.set_read_timeout(Some(lease))?;
     thread::Builder::new().spawn(move || {
-        // Everything else, also the end of the connection, is the end of the machine.
-        while let Ok(Tell::Stop(grace)) = read_words(&mut tells, LONGEST) {
+        // Everything else is the end of the machine: that of the connection, and silence.
+        while let Ok(tell) = read_words(&mut tells, LONGEST) {
+            let Tell::Stop(grace) = tell else {
+                continue;
+            };
             its.ask_to_end();
             let its = Arc::clone(&its);
             let end = thread::Builder::new().spawn(move || {
@@ -92,7 +113,7 @@ fn run(inside: &Arc<impl Inside>, stream: &mut UnixStream, start: &Start) -> io:
         }
         its.off();
     })?;
-    let mut bytes = vec![0; LONGEST];
+    let mut bytes = vec![0; PIECE];
     loop {
         match log.read(&mut bytes)? {
             0 => break,
@@ -132,7 +153,7 @@ fn connect(inside: &impl Inside, mut stream: UnixStream, port: u16) -> io::Resul
             let _ = to.shutdown(Shutdown::Both);
         }
     })?;
-    let mut bytes = vec![0; LONGEST];
+    let mut bytes = vec![0; PIECE];
     let last = loop {
         match program.read(&mut bytes) {
             Ok(0) => break Kind::End,

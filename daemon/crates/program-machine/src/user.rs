@@ -14,8 +14,7 @@ pub struct User {
 }
 
 /// `name`, `7`, `name:group`, `7:8`, as images say it. Nothing: root of the image, which has no rights on this
-/// computer. `people` is its `/etc/passwd` and `groups` its `/etc/group`; empty if there is none. An error is
-/// one of the image.
+/// computer. `people` is its `/etc/passwd` and `groups` its `/etc/group`; empty if there is none.
 pub fn find(said: &str, people: &str, groups: &str) -> Result<User, String> {
     let (user, group) = match said.split_once(':') {
         Some((user, group)) => (user, Some(group).filter(|g| !g.is_empty())),
