@@ -70,8 +70,9 @@ spec:
   - websecure
   routes:
   - kind: Rule
-    # Sign-in by e-mailed link. The mail links to /v1/auth/magic-link/complete.
-    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/auth/magic-link/(request|complete)$`)
+    # Sign-in by e-mailed link: the mail links to /v1/auth/magic-link/complete. And by e-mailed code, for the app on
+    # an iPhone, which keeps its own session (ADR 0010).
+    match: Host(`api.iogrid.org`) && PathRegexp(`^/v1/auth/(magic-link/(request|complete)|code(/use)?)$`)
     middlewares:
     - name: from-outside
     - name: cors-app-iogrid
