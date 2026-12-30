@@ -14,7 +14,10 @@ The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
   opens it.
 - **App and widgets share nothing.** The three programs have no app group: what a widget shows it finds out by itself, and its
   buttons run in the app (`Common/Buttons.swift`).
-- **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`.
+- **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`, with one part of ours: the way through two countries
+  (`Sources/WireGuardKitGo/entry`, [ADR 0026](../../docs/adr/0026-through-two-countries.md)). Its tests need no Mac.
+- **The second key** of a connection, against a quantum computer of the future: `Shared/SecondKey.swift`,
+  [ADR 0025](../../docs/adr/0025-a-second-key-for-the-vpn.md).
 
 ## Building
 

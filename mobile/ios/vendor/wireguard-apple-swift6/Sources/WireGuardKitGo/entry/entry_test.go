@@ -210,7 +210,9 @@ func TestInAtOneComputerAndOutAtAnother(t *testing.T) {
 	first, second := newComputer(t, "entry", mineAtEntry, atEntry), newComputer(t, "exit", mine, atExit)
 	seen, socket := first.forward(t)
 	second.echo(t)
-	through := func(e *computer) string { return "entry=" + atEntry + "\nprivate_key=" + mineAtEntry.private + "\n" + e.asPeer() }
+	through := func(e *computer) string {
+		return "entry=" + atEntry + "\nprivate_key=" + mineAtEntry.private + "\n" + e.asPeer()
+	}
 	p := newPhoneWith(t, mine, func(k key) string { return "private_key=" + k.private + "\n" + second.asPeer() + through(first) })
 
 	// The largest packet of the tunnel gets through in one piece.
