@@ -24,8 +24,8 @@ struct Place: Identifiable, Hashable, Codable, Sendable {
 
     var countryName: String { Locale.current.localizedString(forRegionCode: country) ?? country }
 
-    /// "Zurich", or the country where there is no city.
-    var name: String { city.isEmpty ? countryName : city }
+    /// "Zurich" in the language of the reader, or the country where there is no city.
+    var name: String { city.isEmpty ? countryName : Bundle.main.localizedString(forKey: city, value: city, table: nil) }
 
     var flag: String {
         guard country.count == 2 else { return "🌐" }
