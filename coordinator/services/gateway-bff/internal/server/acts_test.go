@@ -66,7 +66,7 @@ func TestActs(t *testing.T) {
 	t.Setenv("VPN_SVC_URL", service("vpn").BaseURL)
 	r := chi.NewRouter()
 	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: noJWT{}, Clients: &clients.Set{
-		IdentityRaw: service("identity"), BillingRaw: service("billing"),
+		IdentityRaw: service("identity"), BillingRaw: service("billing"), WorkloadsRaw: service("workloads"),
 	}})(r)
 	call := func(role, method, path, body string, want int, lines ...string) {
 		t.Helper()
@@ -121,6 +121,12 @@ func TestActs(t *testing.T) {
 	call("ADMIN", "GET", "/network/connections?customer="+other, "", 200, act("GET /network/connections customer="+other, none), where, end(200))
 	call("ADMIN", "GET", "/network/connections?open=yes", "", 200, act("GET /network/connections", none), "vpn GET /v1/vpn/operator/connections?open=yes", end(200))
 	call("ADMIN", "GET", "/acts?before=9", "", 200, act("GET /acts", none), "identity GET /internal/v1/acts?before=9", end(200))
+	call("ADMIN", "GET", "/people/accounts", "", 200, act("GET /people/accounts", none), "identity GET /internal/v1/people/accounts", end(200))
+	call("CUSTOMER", "GET", "/people/accounts", "", 403)
+	call("ADMIN", "GET", "/work/offers", "", 200, "workloads GET /internal/v1/operator/offers")
+	call("ADMIN", "GET", "/work/days?days=7", "", 200, "workloads GET /internal/v1/operator/days?days=7")
+	call("ADMIN", "GET", "/work/orders?machine="+other, "", 200, act("GET /work/orders machine="+other, none), "workloads GET /internal/v1/operator/orders?machine="+other, end(200))
+	call("CUSTOMER", "GET", "/work/orders", "", 403)
 	call("CUSTOMER", "GET", "/network", "", 403)
 	call("CUSTOMER", "GET", "/acts", "", 403)
 

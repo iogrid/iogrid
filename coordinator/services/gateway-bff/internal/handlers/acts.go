@@ -93,18 +93,21 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 	}
 }
 
-// ListActs shows the log, the newest on top.
+// OfIdentity shows a list that identity-svc keeps for the operators.
 //
-//	GET /api/v1/admin/acts[?before=<id>]
-func (a *API) ListActs(w http.ResponseWriter, r *http.Request) {
-	if !mustAdmin(w, r) {
-		return
+//	GET /api/v1/admin/acts[?before=<id>]                what they have done, the newest on top
+//	GET /api/v1/admin/people/accounts[?before=<time>]   the customers, the newest on top
+func (a *API) OfIdentity(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !mustAdmin(w, r) {
+			return
+		}
+		if a.Clients == nil || !ready(a.Clients.IdentityRaw) {
+			writeError(w, http.StatusServiceUnavailable, "identity_svc_unavailable", "identity-svc forwarder not configured")
+			return
+		}
+		passOn(w, r, a.Clients.IdentityRaw, "identity-svc", http.MethodGet, path+asIs(r), nil, nil)
 	}
-	if a.Clients == nil || !ready(a.Clients.IdentityRaw) {
-		writeError(w, http.StatusServiceUnavailable, "identity_svc_unavailable", "identity-svc forwarder not configured")
-		return
-	}
-	passOn(w, r, a.Clients.IdentityRaw, "identity-svc", http.MethodGet, "/internal/v1/acts"+asIs(r), nil, nil)
 }
 
 // Network shows the VPN: which computers carry it, who uses it over which of them, and how much goes through.
@@ -122,6 +125,24 @@ func (a *API) Network(what string) http.HandlerFunc {
 			return
 		}
 		passOn(w, r, a.at(a.VPNSvcBaseURL), "vpn-svc", http.MethodGet, "/v1/vpn/operator/"+what+asIs(r), nil, nil)
+	}
+}
+
+// Work shows everything that computers do for others besides the VPN.
+//
+//	GET /api/v1/admin/work/offers                                        what each computer does
+//	GET /api/v1/admin/work/orders[?open=yes&customer=&machine=&before=]
+//	GET /api/v1/admin/work/days[?days=]
+func (a *API) Work(what string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !mustAdmin(w, r) {
+			return
+		}
+		if a.Clients == nil || !ready(a.Clients.WorkloadsRaw) {
+			writeError(w, http.StatusServiceUnavailable, "workloads_unavailable", "workloads-svc is not configured")
+			return
+		}
+		passOn(w, r, a.Clients.WorkloadsRaw, "workloads-svc", http.MethodGet, "/internal/v1/operator/"+what+asIs(r), nil, nil)
 	}
 }
 
@@ -155,7 +176,7 @@ func actOf(r *http.Request) string {
 // down, also at one that comes later.
 var sums = map[string]bool{
 	"/abuse-queue": true, "/alarms": true, "/programs": true, "/credit": true, "/credit/money": true, "/credit/receipts": true,
-	"/network": true, "/network/traffic": true,
+	"/network": true, "/network/traffic": true, "/work/offers": true, "/work/days": true,
 }
 
 func onlySums(r *http.Request) bool {
