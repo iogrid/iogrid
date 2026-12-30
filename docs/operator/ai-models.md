@@ -83,6 +83,13 @@ Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.t
 
 **Pauses.** ZONOS3 sometimes says nothing for a second or longer between two sentences, also when the text is one piece for it. `ai-sound` makes 0.5 s of every silence over 0.8 s, for each voice, and leaves at most 0.3 s after the last word. Silence is what is 40 decibels below the voice, so nothing has to be set for a new voice.
 
+**To the end.** ZONOS3 decides by itself when a text is over, and by chance it does so too early: with a text of four sentences 3 times in 524 for `savannah` and never in 524 for `wyatt`. Twice it stopped after a sentence with one more behind it, once in the middle of a number. The engine reports a good end each time. Numbers are not the reason: the engine writes them as words itself, and with the words in the text the same seeds end at the same moments. So `ai-sound` has a text spoken sentence by sentence and compares the seconds of each one with its letters. The first sentence that a voice says when the program starts shows how long it needs for a letter. What takes less than three quarters of that is spoken again.
+
+- The first sentence is heard while it is made, so the first sound is as early as before. If it breaks off, there is a pause of a quarter of a second, and it begins again.
+- A later sentence is held back as long as the listener still has two seconds to hear. If it breaks off before that, he hears nothing of it, otherwise it is as with the first one: the beginning of the sentence comes twice. Calculated for a Mac mini and a break at any place, he hears 8 of 10 in an answer of 16 seconds, and 2 of 10 in one of 27 seconds.
+- Two attempts of the same length are taken for whole: such a text is short for its letters. Below half of the usual time it takes three. Attempts that differ end in an error or in a broken stream, never in a good end.
+- Not noticed is a sentence that lacks less than about a quarter.
+
 ## Switching it on
 
 1. Build the images ([how](../../images/README.md)) and put them into a registry that everybody can read.
