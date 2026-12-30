@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// A month of the VPN without a limit. The balance that pays has an owner with a name, and the VPN knows only a number.
-/// So that nobody can read in our books which belongs to which, this secret stands between them: the balance pays for
+/// So that nobody can read in our books which belongs to which, this secret stands between them: the balance pays with
 /// a fingerprint of it, and the VPN gets the month for the secret itself.
 struct Month: Equatable, Sendable {
     /// 32 bytes, as 64 letters.
@@ -15,8 +15,11 @@ struct Month: Equatable, Sendable {
         self.secret = secret
     }
 
-    /// What is paid. Our server makes the same of the secret (vpn-svc, internal/server/month.go).
-    var paid: String { Self.hex(SHA256.hash(data: Data("ioGrid VPN month, paid\n\(secret)".utf8))) }
+    /// What is paid: a fingerprint of the one that opens the month, so whoever reads this can do nothing with it. Our
+    /// server makes the same (vpn-svc, internal/server/month.go).
+    var paid: String { Self.print("paid", Self.print("open", secret)) }
+
+    private static func print(_ what: String, _ of: String) -> String { hex(SHA256.hash(data: Data("ioGrid VPN month, \(what)\n\(of)".utf8))) }
 
     private static func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
 }

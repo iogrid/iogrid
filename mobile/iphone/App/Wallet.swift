@@ -5,6 +5,8 @@ import Observation
 struct Refusal: Error {
     let status: Int
     var code: String?
+
+    struct Word: Decodable { let code: String? }
 }
 
 /// The GRID of whoever has signed in. The VPN needs none of this: it knows only the number of the iPhone.
@@ -244,8 +246,7 @@ final class Wallet {
         let (data, answer) = try await Self.web.data(for: request)
         let status = (answer as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            struct No: Decodable { let code: String? }
-            throw Refusal(status: status, code: (try? JSONDecoder().decode(No.self, from: data))?.code)
+            throw Refusal(status: status, code: (try? JSONDecoder().decode(Refusal.Word.self, from: data))?.code)
         }
         return data
     }

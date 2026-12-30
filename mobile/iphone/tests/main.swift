@@ -88,7 +88,7 @@ check("no month is sold where the shop says nothing of it", shop.vpn_month == ni
 
 // The same secret and the same fingerprint are in the test of our server (vpn-svc, internal/server/month_test.go).
 let month = Month(kept: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
-check("the fingerprint is the one that our server makes", month?.paid == "62e3e280b1baebf5263cdc3e5fb51cc2ff2d3e48e5b8f596644f54e2b84ed6b7")
+check("the fingerprint is the one that our server makes", month?.paid == "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3")
 check("every secret is another one, of 64 letters", Month() != Month() && Month().secret.count == 64 && Month(kept: Month().secret) != nil)
 check("half a secret is none", Month(kept: "0011") == nil && Month(kept: nil) == nil)
 let free = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":1610612736,"free_bytes":2147483648}"#.utf8))
