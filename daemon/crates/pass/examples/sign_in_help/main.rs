@@ -207,9 +207,9 @@ mod on_a_mac {
             }
             println!("GOOD {no}");
 
-            // A version from before that has no such switch.
-            if now["help"]["others"].is_boolean() {
-                self.other_people(page, seen).await?;
+            // Never with our real service: there somebody's iPhone could find a Mac that is thrown away.
+            if let Ok(ticket) = std::env::var("FIND_TICKET") {
+                self.other_people(page, seen, &ticket).await?;
             } else {
                 drop(page);
             }
@@ -231,14 +231,19 @@ mod on_a_mac {
         }
 
         /// iPhones of somebody else come by themselves (docs/contracts/sign-in-help-find-v1.md).
-        async fn other_people(&self, page: Page, seen: &mut Seen) -> Result<(), String> {
+        async fn other_people(
+            &self,
+            page: Page,
+            seen: &mut Seen,
+            ticket: &str,
+        ) -> Result<(), String> {
             let mut phone = IPhone::new();
+            seen.keys.push(ticket.into());
             let mut hides = |phone: &IPhone| {
                 let keys = phone.secrets.iter().flat_map(|key| forms(key));
                 seen.keys.extend(keys);
             };
-            let ticket = std::env::var("FIND_TICKET").ok();
-            let looks = phone.looks(ticket.as_deref());
+            let looks = phone.looks(Some(ticket));
             hides(&phone);
             let (status, answer) = self.find(looks).await?;
             let no = refused("before the second switch", status, &answer);
@@ -262,13 +267,8 @@ mod on_a_mac {
                 return Err(no);
             }
             println!("GOOD {no}");
-            let Some(ticket) = ticket else {
-                return Ok(());
-            };
 
-            // For half a minute the same iPhone hears the same.
-            let mut phone = IPhone::new();
-            let looks = phone.looks(Some(&ticket));
+            let looks = phone.looks(None);
             hides(&phone);
             let (status, answer) = self.find(looks).await?;
             if status != 200 {
@@ -285,7 +285,7 @@ mod on_a_mac {
             }
             let opened = phone.opens(&answer);
             let names = seen.takes(&opened.ok_or("the answer is not for this iPhone")?)?;
-            println!("GOOD an iPhone with a ticket found this Mac by itself, asked once, and read: {names}");
+            println!("GOOD the iPhone that has shown its ticket found this Mac by itself, asked once, and read: {names}");
 
             let now = page.click(json!({"do": "look"})).await?;
             let phones = now["help"]["phones"].as_array().cloned();
@@ -625,7 +625,9 @@ mod on_a_mac {
             if let Some(word) = missing {
                 println!("BAD  no log has the words '{word}', so these are not all logs");
             }
-            let values = self.values.len();
+            // Two iPhones may have asked: then each value was looked for as each of them got it.
+            let is_known = |its: &str| self.values.iter().any(|(name, _)| name == its);
+            let values = NINE.iter().filter(|(name, _)| is_known(name)).count();
             let how = if finds == 0 && values == 9 && missing.is_none() {
                 "GOOD"
             } else {
