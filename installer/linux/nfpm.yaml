@@ -16,9 +16,24 @@ vendor: iogrid
 homepage: https://iogrid.org
 license: Apache-2.0
 
-# iogridd calls curl when it pairs.
-depends:
-  - curl
+# iogridd calls curl when it pairs, and starts with this C library or a newer one: a system with an
+# older one keeps the version that it has. The rest is what a VPN exit needs; the Red Hat family
+# comes without iptables.
+overrides:
+  deb:
+    depends:
+      - curl
+      - libc6 (>= 2.34)
+    recommends:
+      - iproute2
+      - iptables
+  rpm:
+    depends:
+      - curl
+      - glibc >= 2.34
+    recommends:
+      - iproute
+      - iptables-nft
 
 contents:
   # The same place as installer/install.sh, so that there is never a second copy.

@@ -164,8 +164,28 @@ Good to know:
   sentence when it does not. An update of the program ends what runs there. The `.deb` and `.rpm` do not
   bring the tools: this option of the command does, also on a computer that has one of them.
   `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it.
-- **Linux needs systemd and glibc 2.35 or newer** (Ubuntu 22.04, Debian 12,
-  Fedora 36). There is no build for Alpine.
+- **Linux needs systemd and glibc 2.34 or newer** (Ubuntu 22.04, Debian 12, Fedora 35, Red Hat 9
+  and its family, Amazon Linux 2023). There is no build for Alpine.
+- **With apt and dnf.** `releases.iogrid.org/latest` is also a repository for both, so that new
+  versions come with the updates of the system. Once, for Debian and Ubuntu:
+
+  ```sh
+  sudo curl -fsSLo /etc/apt/sources.list.d/iogrid.sources https://releases.iogrid.org/latest/iogrid.sources
+  sudo apt update && sudo apt install iogrid
+  ```
+
+  and for Fedora, Red Hat and its family, and Amazon Linux:
+
+  ```sh
+  sudo curl -fsSLo /etc/yum.repos.d/iogrid.repo https://releases.iogrid.org/latest/iogrid.repo
+  sudo dnf install iogrid
+  ```
+
+  The command from the website then pairs the machine and starts the service, as without them. An
+  update starts the services that run again, with the new program. New versions come with `apt upgrade` and
+  `dnf upgrade`; the updates that Ubuntu and Debian make by themselves at night take only their own packages.
+
+  The key that dnf asks about is `5506 0335 4B25 5EAF F2C5 C3E6 A87C C39B F5A4 8365`.
 - **Windows on ARM** runs the amd64 program.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
@@ -258,9 +278,16 @@ already it opens nothing and asks nothing.
    a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
    `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
+The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
+is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
+[`linux/iogrid.asc`](./linux/iogrid.asc) is its public half; a second copy of the key lies outside of GitHub. A pull request
+makes the same repositories with a key of its own, and `test/linux-repo.sh` installs and updates from them on ten Linux systems.
+The key has no end. Before it is ever changed, a version of our packages has to bring the new one to the computers.
+
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
-`https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in
-`infra/k8s/traefik/ingressroutes.yaml`. Programs are called
+`https://releases.iogrid.org/v<version>/<file>` to that version. They are redirects in
+`infra/k8s/traefik/middlewares.yaml`, and `ingressroutes.yaml` names them: apply the first file before the second,
+or the whole address stops. Programs are called
 `iogridd-<linux|darwin|windows>-<amd64|arm64>[.exe]`.
 
 The package for Windows is signed only where the signing secrets exist
