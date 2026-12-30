@@ -204,7 +204,7 @@ describe("/connect", () => {
   it("asks for the yes in the words of the installer, before it connects", async () => {
     await open(facts());
     // What it takes and brings stands there before he chooses.
-    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Uses 8 GB of the disk. Earns up to 0.425 GRID a minute.");
+    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Uses 5 GB of the disk. Earns up to 0.425 GRID a minute.");
     expect(screen.getByRole("switch", { name: IPHONE })).toHaveAccessibleDescription(
       "Uses up to 85 GB of the disk, 212 are free. Earns up to 0.425 GRID a minute.",
     );
@@ -223,7 +223,7 @@ describe("/connect", () => {
     expect(yes).toHaveTextContent("iPhones: It takes up to 85 GB of the disk for good, 125 GB have to be free now");
     expect(yes).not.toHaveTextContent("Rosetta");
     fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
-    expect(yes).toHaveTextContent(/Android: It takes 8 GB of the disk for good.*Rosetta is installed with it, under Apple's licence/);
+    expect(yes).toHaveTextContent(/Android: It takes 5 GB of the disk for good.*Rosetta is installed with it, under Apple's licence/);
     fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
     await press(CONNECT);
     expect(wentTo().part).toMatchObject({ iphone: "on", android: "off" });
@@ -276,7 +276,7 @@ describe("/connect", () => {
       const one = screen.getByRole("switch", { name: PHONES });
       expect(one).not.toBeChecked();
       expect(one).toHaveAccessibleDescription(
-        "Uses 8 GB of the disk, and 4 of its 8 GB of memory while a phone runs. Earns up to 0.425 GRID a minute.",
+        "Uses 5 GB of the disk, and 4 of its 8 GB of memory while a phone runs. Earns up to 0.425 GRID a minute.",
       );
       expect(document.body).not.toHaveTextContent(/sharing its network|A build brings/);
       expect(document.body).toHaveTextContent(`A phone brings you ${OWNER_PHONE}.`);
@@ -284,7 +284,7 @@ describe("/connect", () => {
       fireEvent.click(one);
       const yes = screen.getByRole("region", { name: "Before you say yes" });
       expect(yes).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors\. One runs at a time/);
-      expect(yes).toHaveTextContent(/It takes 8 GB of the disk for good.*Rosetta/);
+      expect(yes).toHaveTextContent(/It takes 5 GB of the disk for good.*Rosetta/);
       expect(yes).not.toHaveTextContent(/8 GB of memory|a build|Private apps/);
       await press(CONNECT);
       expect(wentTo().part).toMatchObject({ token: "token1", iphone: "off", android: "on" });
@@ -335,7 +335,7 @@ describe("/connect", () => {
   it("says when there is too little space, and does not forbid it", async () => {
     await open(facts({ free: "60" }));
     expect(screen.getByRole("switch", { name: IPHONE })).toHaveAccessibleDescription(
-      /It needs 125 GB free, and this Mac has 60: make 65 GB free\. Android fits already: it needs only 48 GB\./,
+      /It needs 125 GB free, and this Mac has 60: make 65 GB free\. Android fits already: it needs only 45 GB\./,
     );
     expect(screen.getByRole("switch", { name: IPHONE })).toBeEnabled();
     expect(screen.getByRole("switch", { name: ANDROID })).not.toHaveAccessibleDescription(/make .* GB free/);
@@ -346,7 +346,7 @@ describe("/connect", () => {
       /It needs 90 GB free, and this Mac has 30: make 60 GB free\. You need not wait/,
     );
     expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription(
-      /It needs 48 GB free, and this Mac has 30: make 18 GB free\./,
+      /It needs 45 GB free, and this Mac has 30: make 15 GB free\./,
     );
   });
 
