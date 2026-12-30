@@ -47,9 +47,10 @@ import {
 import { canSwitchOff } from '@/lib/connection-gate';
 import {
   connectionNotice,
+  COULD_NOT_SWITCH_OFF,
+  couldNotConnect,
   homesOnline,
   noHomeFree,
-  problemNotice,
   SPOKEN,
   type Notice,
 } from '@/lib/connection-notice';
@@ -67,9 +68,18 @@ const CONNECTED_REGION_KEY = 'iogrid.region.connected';
 const LOOK_FOR_HOMES_MS = 30_000;
 /** A failed attempt shows its failed step at least this long before the alert covers it. */
 const FAILURE_VISIBLE_MS = 1_500;
+/** How long the alert waits for the reason. */
+const REASON_WAIT_MS = 1_000;
 
 /** Runs only forward, also when a person sets the clock of the phone. */
 const now = () => performance.now();
+
+/** What iOS says about the end of the tunnel. It must not keep the person waiting. */
+const whyItEnded = () =>
+  Promise.race([
+    TunnelControl.whyItEnded().catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), REASON_WAIT_MS)),
+  ]);
 
 const showAlert = ({ title, text }: Notice) => Alert.alert(title, text);
 
@@ -86,7 +96,8 @@ export default function MainScreen() {
         onView: setView,
         onProblem: (problem) => {
           moveOn.current = false;
-          showAlert(problemNotice(problem));
+          if (problem === 'could-not-switch-off') return showAlert(COULD_NOT_SWITCH_OFF);
+          void whyItEnded().then((why) => showAlert(couldNotConnect(why)));
         },
       }),
   );
@@ -288,7 +299,7 @@ export default function MainScreen() {
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         {/* ── Top bar ─────────────────────────────────────────── */}
         <View style={styles.topBar}>
-          <ThemedText style={styles.brand}>iogrid</ThemedText>
+          <ThemedText style={styles.brand}>ioGrid</ThemedText>
           <Pressable
             testID="settings-button"
             onPress={() => router.push('/settings')}

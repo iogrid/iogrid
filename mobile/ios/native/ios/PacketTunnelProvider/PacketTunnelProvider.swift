@@ -133,14 +133,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
 
-        // Build the network settings + the TunnelConfiguration.
-        guard let netSettings = WGTunnel.buildNetworkSettings(sessionConfig) else {
-            os_log("buildNetworkSettings returned nil — inner CIDR malformed?",
-                   log: logger, type: .error)
-            completionHandler(PacketTunnelError.malformedProviderConfiguration(
-                reason: "inner CIDR malformed"))
-            return
-        }
         let tunnelConfig: TunnelConfiguration
         do {
             tunnelConfig = try WGTunnel.buildTunnelConfiguration(sessionConfig)
@@ -159,39 +151,29 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         self.currentPeerPublicKey = sessionConfig.peerPublicKey
         self.currentSessionConfig = sessionConfig
 
-        setTunnelNetworkSettings(netSettings) { [weak self] settingsErr in
+        // The adapter sets the addresses, the routes and the name servers by itself.
+        adapter.start(tunnelConfiguration: tunnelConfig) { [weak self] error in
             guard let self = self else { return }
-            if let settingsErr = settingsErr {
-                os_log("setTunnelNetworkSettings failed: %{public}@",
+            if let error = error {
+                os_log("WireGuardAdapter.start failed: %{public}@",
                        log: self.logger, type: .error,
-                       String(describing: settingsErr))
+                       String(describing: error))
                 completionHandler(PacketTunnelError.wireGuardStartFailed(
-                    reason: "setTunnelNetworkSettings failed: \(settingsErr.localizedDescription)"))
+                    reason: String(describing: error)))
                 return
             }
-            self.adapter.start(tunnelConfiguration: tunnelConfig) { [weak self] error in
-                guard let self = self else { return }
-                if let error = error {
-                    os_log("WireGuardAdapter.start failed: %{public}@",
-                           log: self.logger, type: .error,
-                           String(describing: error))
-                    completionHandler(PacketTunnelError.wireGuardStartFailed(
-                        reason: String(describing: error)))
-                    return
-                }
-                // #701: the WG interface is up, but "established"/connected
-                // must NOT be declared until a REAL handshake completes — a
-                // black-hole tunnel must not pass as connected (exit IP
-                // unchanged). Gate the completion (which iOS treats as
-                // "connected") on a confirmed handshake, reusing the same
-                // last_handshake_time_sec signal getStatus already trusts.
-                os_log("WG interface up — awaiting handshake before declaring connected (session=%{public}@)",
-                       log: self.logger, type: .info,
-                       sessionConfig.sessionID)
-                self.awaitHandshakeThenComplete(
-                    sessionID: sessionConfig.sessionID,
-                    completionHandler: completionHandler)
-            }
+            // #701: the WG interface is up, but "established"/connected
+            // must NOT be declared until a REAL handshake completes: a
+            // black-hole tunnel must not pass as connected (exit IP
+            // unchanged). Gate the completion (which iOS treats as
+            // "connected") on a confirmed handshake, reusing the same
+            // last_handshake_time_sec signal getStatus already trusts.
+            os_log("WG interface up, awaiting handshake before declaring connected (session=%{public}@)",
+                   log: self.logger, type: .info,
+                   sessionConfig.sessionID)
+            self.awaitHandshakeThenComplete(
+                sessionID: sessionConfig.sessionID,
+                completionHandler: completionHandler)
         }
     }
 
@@ -242,8 +224,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             } else if Date() >= deadline {
                 os_log("no WG handshake within timeout — failing connect, refusing to report a fake tunnel (session=%{public}@)",
                        log: self.logger, type: .error, sessionID)
-                completionHandler(PacketTunnelError.wireGuardStartFailed(
-                    reason: "no WireGuard handshake within timeout — not declaring connected"))
+                completionHandler(PacketTunnelError.homeDoesNotAnswer)
             } else {
                 DispatchQueue.global().asyncAfter(deadline: .now() + interval) {
                     self.awaitHandshakeThenComplete(
@@ -811,19 +792,34 @@ private struct WGCandidate: Decodable {
 
 // ── Errors ────────────────────────────────────────────────────────
 
-enum PacketTunnelError: Error, LocalizedError {
+/// Why the tunnel did not start. iOS keeps the last one for the app, which shows it
+/// (TunnelControl.whyItEnded). An error of iOS carries only its domain, its number and what
+/// stands in errorUserInfo from here to the app.
+enum PacketTunnelError: CustomNSError {
     case missingProviderConfiguration
     case malformedProviderConfiguration(reason: String)
     case wireGuardStartFailed(reason: String)
+    case homeDoesNotAnswer
 
-    var errorDescription: String? {
+    static let errorDomain = "io.iogrid.tunnel"
+
+    var errorCode: Int {
         switch self {
-        case .missingProviderConfiguration:
-            return "providerConfiguration was nil — main app must set NEVPNProtocol.providerConfiguration before startTunnel"
-        case .malformedProviderConfiguration(let reason):
-            return "providerConfiguration malformed: \(reason)"
-        case .wireGuardStartFailed(let reason):
-            return "WireGuardAdapter.start failed: \(reason)"
+        case .missingProviderConfiguration: return 1
+        case .malformedProviderConfiguration: return 2
+        case .wireGuardStartFailed: return 3
+        case .homeDoesNotAnswer: return 4  // HOME_DOES_NOT_ANSWER in src/lib/connection-notice.ts
         }
+    }
+
+    var errorUserInfo: [String: Any] {
+        let text: String
+        switch self {
+        case .missingProviderConfiguration: text = "the tunnel got no values to start with"
+        case .malformedProviderConfiguration(let reason): text = reason
+        case .wireGuardStartFailed(let reason): text = "WireGuard: \(reason)"
+        case .homeDoesNotAnswer: text = "no handshake"
+        }
+        return [NSLocalizedDescriptionKey: text]
     }
 }

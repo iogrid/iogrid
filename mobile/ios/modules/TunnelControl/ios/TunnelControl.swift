@@ -172,7 +172,7 @@ public class TunnelControlModule: Module {
           }
           proto.providerConfiguration = providerConfig
           mgr.protocolConfiguration = proto
-          mgr.localizedDescription = "iogrid VPN"
+          mgr.localizedDescription = "ioGrid VPN"
           mgr.isEnabled = true
 
           mgr.saveToPreferences { saveErr in
@@ -223,6 +223,21 @@ public class TunnelControlModule: Module {
         }
         manager.connection.stopVPNTunnel()
         promise.resolve(nil)
+      }
+    }
+
+    // MARK: - whyItEnded ------------------------------------------------------
+
+    // Why the tunnel ended the last time: the error of our extension, or one of iOS itself.
+    AsyncFunction("whyItEnded") { (promise: Promise) in
+      self.loadManager { manager, _ in
+        guard let connection = manager?.connection else { return promise.resolve(nil) }
+        connection.fetchLastDisconnectError { error in
+          guard let error = error as NSError? else { return promise.resolve(nil) }
+          promise.resolve([
+            "domain": error.domain, "code": error.code, "text": error.localizedDescription,
+          ])
+        }
       }
     }
 

@@ -191,6 +191,15 @@ describe('connecting', () => {
     expect(__alerts).toEqual(['Could not connect']);
     expect(status()).toBe('UNSECURED CONNECTION');
   });
+
+  it('says so also when iOS gives no reason', async () => {
+    vpn.native.whyItEnded = () => new Promise(() => undefined);
+    await open();
+    await tap('connect-button');
+    await act(async () => vpn.report('disconnected'));
+    await seconds(1);
+    expect(__alerts).toEqual(['Could not connect']);
+  });
 });
 
 describe('another place', () => {
