@@ -24,7 +24,7 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::keep::{Keeper, Stands};
 use crate::serve::{serve, Line, Within};
-use crate::{Helps, Key, Message, Place, Said, Why, Wish, PATH, PROTOCOL};
+use crate::{Helping, Helps, Key, Message, Said, Why, Wish, PATH, PROTOCOL};
 
 const SOON: Duration = Duration::from_secs(20);
 const RUN: &str = "0123456789abcdef0123456789abcdef";
@@ -60,13 +60,18 @@ async fn hello(listener: &TcpListener) -> (Ws, Option<Key>) {
     (ws, key)
 }
 
-async fn greeted(listener: &TcpListener) -> (Ws, Option<Key>, Option<Place>) {
+async fn greeted(listener: &TcpListener) -> (Ws, Option<Key>, Option<Helping>) {
     let mut ws = next(listener, StatusCode::SWITCHING_PROTOCOLS)
         .await
         .unwrap();
     match timeout(SOON, ws.next()).await.unwrap() {
         Some(Ok(WsMessage::Text(text))) => match Message::read(&text) {
-            Ok(Message::Hello { key, help, .. }) => (ws, key, help),
+            Ok(Message::Hello {
+                key,
+                help,
+                help_others: others,
+                ..
+            }) => (ws, key, help.map(|place| Helping { place, others })),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
@@ -464,11 +469,11 @@ async fn silence_ends_it() {
 }
 
 /// It says what it was asked.
-struct MadeUpHelp(watch::Sender<Option<Place>>);
+struct MadeUpHelp(watch::Sender<Option<Helping>>);
 
 #[async_trait::async_trait]
 impl Helps for MadeUpHelp {
-    fn place(&self) -> watch::Receiver<Option<Place>> {
+    fn place(&self) -> watch::Receiver<Option<Helping>> {
         self.0.subscribe()
     }
     async fn answer(&self, wish: Wish, place: &str, question: &[u8]) -> Said {
@@ -540,7 +545,11 @@ async fn a_new_line_says_where_it_helps_now() {
         let mut keeper = Keeper::new(&url, "Bearer it".parse().unwrap(), within, up).unwrap();
         keeper.second = 0.1;
         let kept = tokio::spawn(async move { keeper.keep(&mut JoinSet::new()).await });
-        let place = |letter: &str| -> Place { letter.repeat(32).try_into().unwrap() };
+        let helping = |letter: &str, others| Helping {
+            place: letter.repeat(32).try_into().unwrap(),
+            others,
+        };
+        let place = |letter: &str| helping(letter, false);
         let mut number = 0;
         let mut welcome = |letter| {
             number += 1;
@@ -575,6 +584,15 @@ async fn a_new_line_says_where_it_helps_now() {
         let (mut third, with, help_at) = greeted(&listener).await;
         assert_eq!((with, help_at), (Some(key('B')), Some(place("b"))));
         tell(&mut third, welcome('C')).await;
+        // For other people too, at the same place, and only for its own person again.
+        help.0.send_replace(Some(helping("b", true)));
+        let (mut fourth, with, help_at) = greeted(&listener).await;
+        assert_eq!((with, help_at), (Some(key('C')), Some(helping("b", true))));
+        tell(&mut fourth, welcome('D')).await;
+        help.0.send_replace(Some(place("b")));
+        let (mut fifth, with, help_at) = greeted(&listener).await;
+        assert_eq!((with, help_at), (Some(key('D')), Some(place("b"))));
+        tell(&mut fifth, welcome('E')).await;
         // Nothing has changed: a second line would only end what is open on this one.
         help.0.send_replace(Some(place("b")));
         let none = timeout(Duration::from_millis(200), listener.accept()).await;
@@ -583,7 +601,7 @@ async fn a_new_line_says_where_it_helps_now() {
         help.0.send_replace(None);
         if has_programs {
             let (_ws, with) = hello(&listener).await;
-            assert_eq!(with, Some(key('C')));
+            assert_eq!(with, Some(key('E')));
         } else {
             timeout(SOON, stands.wait_for(|up| !*up))
                 .await

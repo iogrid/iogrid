@@ -1,10 +1,103 @@
 {
-  "about": "Read by the tests of both ends: docs/contracts/sign-in-help-v1.md. All bytes are base64url without =. The keys were made for this file and are used nowhere else, and the values are of no Mac.",
+  "about": "Read by the tests of both ends: docs/contracts/sign-in-help-v1.md. All bytes are base64url without =. The keys were made for this file and are used nowhere else, and the values are of no Mac. find is docs/contracts/sign-in-help-find-v1.md: its ticket is made up too, as its 32 bytes say, and ticket_sha256 is in hex.",
   "answer": {
     "answer": "SU9HUklESDHXpoCNxDeZ1GVwrLXqQqzQKL79E2Bh1C6oiiC6j8B6LeM4VaFNaM4-4XEY0gTuBOdz36jHsg-gt4JmC5SaCxEeh3feTCyJGaL3j31EkX52KSEnaqL_AWJG0DlrBPFI0ghUX85XGYJfqf1-JSpylVHITTaZ8rL3OUNnclVQcH6pUF4Rl2P5Zj-cC2SmqkU8sRQnExGEvuWgrcOmUXTlGelPYOlJbdOKA_U56aEVhWJRBKtCCrXyUo2ZI5yYjEGN_AB2sJgWaPeYafZNvS_A4Luor6ZqQvUxUX2dNTjK8RlyjvZ_GuRw7I29AjeiEtg5wN8fIcceKGKQIxsLLC547bZ1JwG_q_X1D8jVRx-Tfox5xKOZ69bHSqAHfqxwowkHG4Ay8OyS3kcrg4wAWaq-p6bjp4EDM4JD5tQB_k2QYiWV6xMpLMAw-_MDYcVY1vwrlEBCB4_2TAaIYJ6r5yYkJdhXLd_YApkrWTMZ0XmvoFLHEvBA78PW_ntS1AGEfucdnf0udstLhGDNQOR3oJTQ-Vu9RvAa8YPGJHc",
     "info": "aW9ncmlkIGVudmVsb3BlIDEgc2lnbi1pbiBoZWxwADAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmBQUFBQUFBQUFBQUFBQUFBV3-3Ttr1H9voo7hXZadW7DqU3dNSIva-d8cbgEks-8i",
     "signed": "aW9ncmlkIHNpZ24taW4gaGVscCAxIGFuc3dlcgAwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZgUFBQUFBQUFBQUFBQUFBQVd_t07a9R_b6KO4V2WnVuw6lN3TUiL2vnfHG4BJLPvItemgI3EN5nUZXCstepCrNAovv0TYGHULqiKILqPwHotVF_OVxmCX6n9fiUqcpVRyE02mfKy9zlDZ3JVUHB-qVBeEZdj-WY_nAtkpqpFPLEUJxMRhL7loK3DplF05RnpT2DpSW3TigP1OemhFYViUQSrQgq18lKNmSOcmIxBjfwAdrCYFmj3mGn2Tb0vwOC7qK-makL1MVF9nTU4yvEZco72fxrkcOyNvQI3ohLYOcDfHyHHHihikCMbCywueO22dScBv6v19Q_I1Ucfk36MecSjmevWx0qgB36scKMJBxuAMvDskt5HK4OMAFmqvqem46eBAzOCQ-bUAf5NkGIllesTKSzAMPvzA2HFWNb8K5RAQgeP9kwGiGCeq-cmJCXYVy3f2AKZK1kzGdF5r6BSxxLwQO_D1v57UtQBhH7nHZ39LnbLS4RgzUDkd6CU0PlbvUbwGvGDxiR3",
     "values": "{\"one_time_password\":\"bWFkZS11cC1wYXNzd29yZA==\",\"machine_id\":\"bWFkZS11cC1tYWNoaW5l\",\"serial_number\":\"MADEUP000001\",\"machine_number\":\"00000000-0000-4000-8000-000000000001\",\"model\":\"MadeUp1,1\",\"macos\":\"26.0.1\",\"build\":\"99Z999\",\"cfnetwork\":\"9999.1.2\",\"darwin\":\"25.9.9\",\"version\":1,\"time\":1800000000}"
+  },
+  "find": {
+    "answer": {
+      "body": "{\"mac\":\"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\",\"place\":\"0123456789abcdef0123456789abcdef\",\"sig\":\"RSBy3yv2pQlFxqSmpFf2rJK3tUvqvoMUoPa7ulp_gQZ8VSdCru9Qs9giddQE8TrC8foSlTkogsU0zVrG5Y16Bw\",\"v\":1}",
+      "sig": "RSBy3yv2pQlFxqSmpFf2rJK3tUvqvoMUoPa7ulp_gQZ8VSdCru9Qs9giddQE8TrC8foSlTkogsU0zVrG5Y16Bw",
+      "signed": "aW9ncmlkIHNpZ24taW4gaGVscCAxIGpvaW5lZAAwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZoE5dw6ofRdfVqNUZsNMfszLjYqRtO43ol32D1uPybOU"
+    },
+    "none_free": {
+      "body": "{\"error\":{\"code\":\"none_free\",\"message\":\"No Mac is free now. Try again later.\"}}",
+      "code": "none_free",
+      "status": 503
+    },
+    "question": {
+      "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+      "nonce": "BQUFBQUFBQUFBQUFBQUFBQ",
+      "sig": "rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA",
+      "signed": "aW9ncmlkIHNpZ24taW4gaGVscCAxIGZpbmQAAAAAAGtJ0gAFBQUFBQUFBQUFBQUFBQUFgTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+      "time": 1800000000,
+      "to_the_mac": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"time\":1800000000,\"v\":1}"
+    },
+    "ticket": "VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4",
+    "ticket_sha256": "5fa227a21516e91dff9db77bcee0a73c28a8139b042b428a1204264871e07b9a",
+    "too_often": {
+      "body": "{\"error\":{\"code\":\"enough\",\"message\":\"That was too often. Try again in 30 s.\"}}",
+      "code": "enough",
+      "retry_after": "30",
+      "status": 429
+    },
+    "wrong_questions": [
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"UmwJ2UVczHNLkNzAuGCQUaYw4Y5C8hKKZeqyUL28FObJtoD6Z4kT0Cmae9J6_mfvmwxQeUUDh6dzciOhUiZ7CQ\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "bad_question",
+        "name": "signed with another key",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "bad_question",
+        "name": "another iPhone was put in on the way",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000001,\"v\":1}",
+        "code": "bad_question",
+        "name": "another time was put in on the way",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"CQkJCQkJCQkJCQkJCQkJCQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "bad_question",
+        "name": "another nonce was put in on the way",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUF\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "bad_question",
+        "name": "a nonce of 15 bytes",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":2}",
+        "code": "bad_question",
+        "name": "another version",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":null,\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "bad_question",
+        "name": "without a signature",
+        "now": 1800000000,
+        "status": 400
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "clock",
+        "name": "the iPhone is 31 s behind",
+        "now": 1800000031,
+        "status": 409
+      },
+      {
+        "body": "{\"nonce\":\"BQUFBQUFBQUFBQUFBQUFBQ\",\"phone\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"sig\":\"rFIGMTcpSuTg2p-hR4H86A72LRDKIhWQVWoOjY9ngW6KbMUUyNOFNpDdAeFmpQE62gItqBgh_5OQ7Y-HvalSBA\",\"ticket\":\"VGhpcyB0aWNrZXQgaXMgbWFkZSB1cDogbm8gZ29vZC4\",\"time\":1800000000,\"v\":1}",
+        "code": "clock",
+        "name": "the iPhone is 31 s ahead",
+        "now": 1799999969,
+        "status": 409
+      }
+    ]
   },
   "fresh": {
     "private_key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",

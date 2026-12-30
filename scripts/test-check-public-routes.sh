@@ -248,7 +248,7 @@ kept fail "one that it writes down in a trace" "$down" "$built && $theirs" 'obse
 kept fail "one that it writes down in its log" "$down" "$built && $theirs" 'observability: {accessLogs: true, tracing: false},'
 kept fail "one beside the door for AI" "$down" "$built && ($ai || $theirs)"
 kept pass "the door for AI alone" ", 0 wrong" "$built && $ai"
-place='PathRegexp(`^/v1/sign-in-help/[0-9a-f]{32}/(join|ask)$`)' down='lets the edge write down build.iogrid.org/v1/sign-in-help/'
+place='PathRegexp(`^/v1/sign-in-help/(find|[0-9a-f]{32}/(join|ask))$`)' down='lets the edge write down build.iogrid.org/v1/sign-in-help/'
 kept pass "the way to somebody's own Mac that the edge does not write down" ", 0 wrong" "$built && $place" 'observability: {accessLogs: false, tracing: false},'
 kept fail "one that it writes down in its log" "$down" "$built && $place" 'observability: {tracing: false},'
 kept fail "one to somebody's own Mac beside the door for AI" "$down" "$built && ($ai || $place)"
