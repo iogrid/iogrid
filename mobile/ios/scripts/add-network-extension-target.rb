@@ -200,12 +200,13 @@ end
 
 # ── 2. Add Swift source files to the target ────────────────────
 #
-# Track 3 (#587) split the implementation across three files:
+# The implementation has four files:
 #   - PacketTunnelProvider.swift (lifecycle)
 #   - WGTunnel.swift (providerConfig → WireGuardKit.TunnelConfiguration)
+#   - StartValues.swift (which values a start counts with)
 #   - Stats.swift (the counters the app asks for)
 #
-# All three MUST be added to the extension target, else the build
+# All of them MUST be added to the extension target, else the build
 # fails with "Cannot find 'WGTunnel' / 'StatsParser' in scope" once
 # WireGuardKitC.h compiles cleanly. We additionally only add files
 # that actually exist on disk so the script stays robust against
@@ -213,6 +214,7 @@ end
 EXTENSION_SOURCES = [
   'PacketTunnelProvider.swift',
   'WGTunnel.swift',
+  'StartValues.swift',
   'Stats.swift',
 ].freeze
 

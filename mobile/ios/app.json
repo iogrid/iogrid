@@ -2,7 +2,7 @@
   "expo": {
     "name": "iogrid",
     "slug": "iogrid",
-    "version": "1.0.0",
+    "version": "1.1.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "iogrid",
@@ -13,6 +13,7 @@
       "supportsTablet": false,
       "icon": "./assets/images/icon.png",
       "infoPlist": {
+        "CFBundleDisplayName": "ioGrid VPN",
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false

@@ -55,11 +55,20 @@ export interface TunnelStats {
   capturedAtUnixMs: number;
 }
 
+/** Why the tunnel ended, as iOS keeps it. */
+export interface EndReason {
+  /** `io.iogrid.tunnel` for an error of our extension, otherwise one of iOS. */
+  domain: string;
+  code: number;
+  text: string;
+}
+
 interface TunnelControlNative {
   getStatus(): Promise<TunnelStatus>;
   ensureDeviceKeypair(): Promise<string>;
   startTunnel(config: TunnelConfig): Promise<void>;
   stopTunnel(): Promise<void>;
+  whyItEnded(): Promise<EndReason | null>;
   sendProviderMessage(command: string): Promise<string | null>;
   ask(): void;
 }
@@ -109,6 +118,9 @@ export const TunnelControl = {
 
   /** Stop the tunnel (does NOT delete the saved configuration). */
   stopTunnel: (): Promise<void> => native.stopTunnel(),
+
+  /** Why the tunnel ended the last time, or null when nothing went wrong. */
+  whyItEnded: (): Promise<EndReason | null> => native.whyItEnded(),
 
   /** Send a JSON command to the PacketTunnelProvider extension via NETunnelProviderSession.sendProviderMessage. Used by the roaming flow (#572) to ask the extension to re-probe peers. */
   sendProviderMessage: (command: string): Promise<string | null> =>

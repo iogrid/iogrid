@@ -27,6 +27,8 @@ class PlayedVpn {
   loseQuestions = 0;
   questions = 0;
   stops = 0;
+  /** The last error with which a tunnel ended, as iOS keeps it. */
+  endReason: { domain: string; code: number; text: string } | null = null;
   /** The configurations of the tunnels iOS was asked to start. */
   started: Record<string, string>[] = [];
 
@@ -151,6 +153,7 @@ class PlayedVpn {
       this.report('disconnecting');
       this.report('disconnected');
     },
+    whyItEnded: async () => this.endReason,
     ask: () => {
       this.questions += 1;
       if (this.loseQuestions > 0) this.loseQuestions -= 1;

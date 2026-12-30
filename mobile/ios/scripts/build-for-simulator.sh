@@ -11,6 +11,8 @@
 # It fails when a Swift test fails, or when the screen does not say what each state of the
 # tunnel needs.
 #
+# ACCOUNTS=no builds the app as build-for-iphone.sh does.
+#
 # Leaves in build/: the app as a folder, iogrid.app (a demo in the browser needs it so), and pictures of
 #   screenshot.png      the first start
 #   vpn-off.png         the main screen, with what the live server says about homes
@@ -31,6 +33,7 @@ command -v go >/dev/null || quiet brew brew install go
 part "Go"
 quiet npm npm install --legacy-peer-deps --no-audit --no-fund
 part "packages"
+[ "${ACCOUNTS:-yes}" = yes ] || node scripts/without-accounts.mjs
 quiet expo npx expo prebuild --platform ios --no-install --clean
 quiet extension ruby scripts/add-network-extension-target.rb
 (cd ios && pod install) >build/pods.log 2>&1 || { tail -n 40 build/pods.log; exit 1; }
