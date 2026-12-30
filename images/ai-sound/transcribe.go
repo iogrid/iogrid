@@ -228,8 +228,27 @@ type segment struct {
 	NoSpeech   float64 `json:"no_speech_prob"`
 }
 
-// hear asks whisper-server.
+// hear asks for each piece, one after another. Only a model that does not take any sound as one gets it in pieces.
 func (t *transcriber) hear(ctx context.Context, server *http.Client, q *asked, pcm []byte) (*answer, error) {
+	if t.piece == 0 {
+		return t.ask(ctx, server, q, pcm)
+	}
+	all, done := &answer{Task: "transcribe", Duration: float64(len(pcm)) / perSec, Words: []word{}, Segments: []segment{}}, 0
+	for _, piece := range pieces(pcm, int(t.piece.Seconds())*perSec) {
+		if !nobody(piece) {
+			a, err := t.ask(ctx, server, q, piece)
+			if err != nil {
+				return nil, err
+			}
+			all.add(a, float64(done)/perSec)
+		}
+		done += len(piece)
+	}
+	return all, nil
+}
+
+// ask asks whisper-server.
+func (t *transcriber) ask(ctx context.Context, server *http.Client, q *asked, pcm []byte) (*answer, error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for _, f := range [][2]string{{"response_format", "verbose_json"}, {"language", q.language}, {"prompt", q.prompt}, {"temperature", q.temperature},
