@@ -1,0 +1,65 @@
+import Foundation
+
+/// Our server, as far as the VPN needs it. The app and the tunnel both ask it.
+enum Coordinator {
+    static let base = URL(string: "https://api.iogrid.org")!
+
+    /// The way through one computer of the network, for one phone.
+    struct Session: Decodable, Equatable, Sendable {
+        let id: String
+        let peerKey: String
+        let peerEndpoint: String
+        /// The address of the phone inside the tunnel, with its length: 10.66.1.2/32.
+        let address: String
+        let place: String
+
+        enum CodingKeys: String, CodingKey {
+            case id = "session_id", peerKey = "peer_public_key", peerEndpoint = "peer_endpoint"
+            case address = "customer_inner_cidr", place = "region"
+        }
+    }
+
+    /// Without a store on the disk: nothing of what somebody asks stays on the phone.
+    private static let web: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.timeoutIntervalForRequest = 10
+        settings.waitsForConnectivity = false
+        return URLSession(configuration: settings)
+    }()
+
+    /// Every place where a computer is on, and how many are.
+    static func places() async throws -> [Place: Int] {
+        struct Answer: Decodable {
+            struct Row: Decodable { let region: String, healthy_providers: Int }
+            let regions: [Row]
+        }
+        let (data, answer) = try await web.data(from: base.appending(path: "v1/vpn/regions"))
+        guard (answer as? HTTPURLResponse)?.statusCode == 200 else { throw Problem.serviceDown }
+        let rows = try JSONDecoder().decode(Answer.self, from: data).regions
+        return Dictionary(rows.filter { $0.healthy_providers > 0 }.map { (Place(id: $0.region), $0.healthy_providers) }) { $0 + $1 }
+    }
+
+    /// Asks for the way. It ends the earlier one of this phone.
+    static func session(for order: Order) async throws -> Session {
+        var request = URLRequest(url: base.appending(path: "v1/vpn/sessions/mobile"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode([
+            "api_key": order.account, "customer_id": order.customer, "region": order.place, "client_public_key": order.publicKey,
+        ])
+        let (data, answer) = try await web.data(for: request)
+        return try read(data, status: (answer as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    static func read(_ data: Data, status: Int) throws -> Session {
+        switch status {
+        case 200...299:
+            guard let session = try? JSONDecoder().decode(Session.self, from: data), !session.peerKey.isEmpty, !session.peerEndpoint.isEmpty
+            else { throw Problem.nobodyThere }
+            return session
+        case 429: throw Problem.shareUsed
+        case 503: throw Problem.nobodyThere
+        default: throw Problem.serviceDown
+        }
+    }
+}
