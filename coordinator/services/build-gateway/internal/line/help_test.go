@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,57 @@ func TestAPlaceInHello(t *testing.T) {
 	if raw, _ := json.Marshal(Message{Kind: Hello, Version: "1", Help: itsPlace}); string(raw) != `{"t":"hello","version":"1","help":"`+string(itsPlace)+`"}` {
 		t.Errorf("%s", raw)
 	}
+}
+
+func TestAYesInHello(t *testing.T) {
+	for others, want := range map[string]Yes{`true`: true, `false`: false, `null`: false, `1`: false, `"true"`: false, `[true]`: false, `{"a":true}`: false} {
+		m, err := Read([]byte(`{"t":"hello","help":"` + string(itsPlace) + `","help_others":` + others + `,"version":"0.2.0"}`))
+		if err != nil || m != (Message{Kind: Hello, Version: "0.2.0", Help: itsPlace, HelpOthers: want}) {
+			t.Errorf("%s: %+v, %v", others, m, err)
+		}
+	}
+	if raw, _ := json.Marshal(Message{Kind: Hello, Version: "1", Help: itsPlace, HelpOthers: true}); string(raw) != `{"t":"hello","version":"1","help":"`+string(itsPlace)+`","help_others":true}` {
+		t.Errorf("%s", raw)
+	}
+}
+
+// Only a computer whose owner has said so is offered to other people, on its newest line.
+func TestWhoHelpsOtherPeople(t *testing.T) {
+	t.Parallel()
+	n := tables{home: {}, away: {}}
+	p := newPod(t, n)
+	want := func(when string, places ...string) {
+		t.Helper()
+		got := p.ForOthers()
+		slices.Sort(got)
+		if !slices.Equal(got, places) {
+			t.Errorf("%s: %v, want %v", when, got, places)
+		}
+	}
+	first := newComputer(t, p, "", says("first"), itsPlace)
+	newComputerOf(t, p, away, "", says("older"), otherPlace)
+	want("nobody has said so")
+	others := newComputerForOthers(t, p, first.key, says("for others"), itsPlace)
+	want("one has", string(itsPlace))
+	// The one before still answers what is open there: nothing breaks off because of a click.
+	if why := first.overWith(t); why != ByeReplaced {
+		t.Errorf("it ended with %q", why)
+	}
+	if got, err := p.question(t, itsPlace, "let-in"); got != "for others" {
+		t.Errorf("%q, %v", got, err)
+	}
+	newComputer(t, p, others.key, says("again"), itsPlace)
+	want("off again")
+	if got, err := p.question(t, itsPlace, "ask"); got != "again" {
+		t.Errorf("%q, %v", got, err)
+	}
+	// Without a place it is no yes to anything, and it goes with the line.
+	last := newComputerForOthers(t, p, "", says("x"), "")
+	want("without a place")
+	last = newComputerForOthers(t, p, last.key, says("x"), itsPlace)
+	want("on", string(itsPlace))
+	_ = last.ws.CloseNow()
+	eventually(t, "its line to be over", func() bool { return len(p.ForOthers()) == 0 })
 }
 
 func TestAQuestionGoesToItsPlace(t *testing.T) {

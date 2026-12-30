@@ -15,6 +15,7 @@ func TestTheWordsAreThoseOfTheContract(t *testing.T) {
 		Messages []struct {
 			Text, Kind, Version, Key, Why string
 			Help                          Place
+			HelpOthers                    Yes `json:"help_others"`
 			Number                        uint64
 		}
 		Wrong []string
@@ -27,7 +28,7 @@ func TestTheWordsAreThoseOfTheContract(t *testing.T) {
 		t.Fatal("the vectors have nothing to read")
 	}
 	for _, c := range v.Messages {
-		want := Message{Kind: c.Kind, Version: c.Version, Key: c.Key, Number: c.Number, Why: c.Why, Help: c.Help}
+		want := Message{Kind: c.Kind, Version: c.Version, Key: c.Key, Number: c.Number, Why: c.Why, Help: c.Help, HelpOthers: c.HelpOthers}
 		got, err := Read([]byte(c.Text))
 		if err != nil || got != want {
 			t.Errorf("%s: %+v, %v", c.Text, got, err)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os"
 
 	"github.com/go-chi/chi/v5"
 
@@ -9,8 +11,13 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
 )
 
-// buildHelp returns the routes for an iPhone that asks the Mac of its own person for help with signing in. They take
-// no API key: the Mac knows its iPhones.
+// findTickets names the setting with the tickets of the iPhones that may find a Mac by themselves
+// (docs/contracts/sign-in-help-find-v1.md, section 3): `<SHA-256 in hex>=<how many iPhones>,<until>`, several with
+// spaces between them, and until as in 2027-01-31T18:00:00Z. Without one no iPhone finds a Mac by itself.
+const findTickets = "SIGN_IN_HELP_FIND_TICKETS"
+
+// buildHelp returns the routes for an iPhone that asks the Mac of its own person for help with signing in, or looks for
+// one. They take no API key: the Mac knows its iPhones.
 func buildHelp(p parts, lines line.Lines) (func(chi.Router), error) {
 	switch on, err := isOn("PROGRAM_GATEWAY_SIGN_IN_HELP"); {
 	case err != nil:
@@ -20,5 +27,9 @@ func buildHelp(p parts, lines line.Lines) (func(chi.Router), error) {
 	case lines == nil:
 		return nil, errors.New("PROGRAM_GATEWAY_SIGN_IN_HELP needs PROGRAM_GATEWAY_LINE: a Mac is asked on its line")
 	}
-	return signinhelp.New(p.logger, lines).Mount, nil
+	tickets, err := signinhelp.ReadTickets(os.Getenv(findTickets))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", findTickets, err)
+	}
+	return signinhelp.New(p.logger, lines, tickets, signinhelp.NewStore(p.pool)).Mount, nil
 }

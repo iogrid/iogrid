@@ -56,9 +56,10 @@ In this order:
 2. The question has at most 1 KB, `v` is 1, its fields are there and of the right length, and `sig` is right. Else `bad_question`.
 3. `time` is at most 30 s from its own clock. Else `clock`.
 4. The iPhone is on the list, or its ticket is good. Else `none_free`.
-5. At most 30 questions of an hour go on to a Mac, those of all iPhones together. Else `enough`.
+5. At least one Mac is there that helps other people. Else `none_free`.
+6. At most 30 questions of an hour go on to a Mac, those of all iPhones together. Else `enough`.
 
-Then it asks the Macs that say on [their line](./line-v1.md) that they help other people (`help_others` in `hello`), first the one where this iPhone was before: `POST /v1/help/<place>/let-in`, with the question without `ticket`. When one says no, the next. When it is not known whether one has let the iPhone in (its answer did not come, or not whole), no other one is asked, so that the iPhone does not get two places: `mac_failed`, and with the next question the same Mac is the first.
+Then it asks the Macs that say on [their line](./line-v1.md) that they help other people (`help_others` in `hello`), first the one where this iPhone was before: `POST /v1/help/<place>/let-in`, with the question without `ticket`. When one says no, the next. When it is not known whether the iPhone has a place at one (its answer did not come, or not whole; or it was there before and that Mac has too much to do at this moment), no other one is asked, so that the iPhone does not get two places: `mac_failed`, and with the next question the same Mac is the first.
 
 ## 5. What the Mac checks
 
