@@ -52,6 +52,24 @@ check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of:
 check("a problem of the tunnel arrives in the app", Problem(NSError(domain: Problem.errorDomain, code: Problem.noAnswer.rawValue)) == .noAnswer)
 check("without internet one is offline", Problem(URLError(.notConnectedToInternet)) == .offline)
 
+// ── Our server by its address ──
+
+let raw = Direct.read(Data("HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n\r\n{\"a\":1}".utf8))
+check("an answer has its number and its body", raw?.1 == 503 && raw?.0 == Data("{\"a\":1}".utf8))
+check("half an answer is none", Direct.read(Data("HTTP/1.0 200 OK\r\nContent-".utf8)) == nil)
+let addresses = Direct.addresses(of: "api.iogrid.org")
+if let address = addresses.first {
+    final class Box: @unchecked Sendable { var answer: (Data, Int)? }
+    let box = Box()
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { box.answer = try await Direct.ask(URLRequest(url: Coordinator.base.appending(path: "v1/vpn/regions")), at: address) } catch { print("      \(error)") }
+        done.signal()
+    }
+    done.wait()
+    check("our server answers by its address", box.answer?.1 == 200 && (box.answer.map { String(decoding: $0.0, as: UTF8.self).contains("regions") } ?? false))
+} else { print("not run: our server by its address (no internet here)") }
+
 // ── GRID ──
 
 let some = try JSONDecoder().decode(Balance.self, from: Data(#"{"available":"1284500000000","reserved":"0","frozen":false,"lines":[{"id":7,"at":"2026-12-30T18:02:11.123456Z","kind":"topup","amount":"100000000000","topup":"x"},{"id":6,"at":"2026-12-30T18:02:11Z","kind":"build","amount":"-4750000001","ai":true}]}"#.utf8))

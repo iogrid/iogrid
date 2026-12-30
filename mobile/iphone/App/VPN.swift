@@ -44,6 +44,8 @@ final class VPN {
     @ObservationIgnored private var hasBegun = false
     /// An earlier connection still has to end before the next one can begin.
     @ObservationIgnored private var isTurning = false
+    /// The entry of the VPN is being saved.
+    @ObservationIgnored private var isKeeping = false
 
     private init() {
         NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] note in
@@ -69,8 +71,10 @@ final class VPN {
             // iOS starts nothing before the earlier one has ended.
             isTurning = hasStarted || hasBegun || !hasEnded
             phase = .connecting
+            await disarm()
+            guard mine == wishes else { return }
             manager?.connection.stopVPNTunnel()
-            for _ in 0..<50 where isTurning { try? await Task.sleep(for: .milliseconds(100)) }
+            for _ in 0..<150 where isTurning { try? await Task.sleep(for: .milliseconds(100)) }
             guard mine == wishes else { return }
             isTurning = false
         }
@@ -106,12 +110,8 @@ final class VPN {
         guard phase != .off else { return }
         let mine = wish(on: false)
         phase = .leaving
-        // Otherwise iOS switches it on again at once.
-        if let manager, manager.isOnDemandEnabled {
-            manager.isOnDemandEnabled = false
-            try? await manager.saveToPreferences()
-            guard mine == wishes else { return }
-        }
+        await disarm()
+        guard mine == wishes else { return }
         manager?.connection.stopVPNTunnel()
         for _ in 0..<50 where phase == .leaving && mine == wishes {
             // Nothing had begun, so iOS will not say that it has ended.
@@ -121,6 +121,13 @@ final class VPN {
         guard mine == wishes, phase == .leaving, hasEnded else { return }
         ended()
         Journey.stop()
+    }
+
+    /// Otherwise iOS switches it on again at once.
+    private func disarm() async {
+        guard let manager, manager.isOnDemandEnabled else { return }
+        manager.isOnDemandEnabled = false
+        try? await manager.saveToPreferences()
     }
 
     /// The last wish counts: whoever waits for something looks afterwards whether his is still the last.
@@ -185,6 +192,8 @@ final class VPN {
     }
 
     private func load() async {
+        // While iOS asks for the permission, there is a new entry that it does not know yet.
+        guard !isKeeping else { return }
         let all = try? await NETunnelProviderManager.loadAllFromPreferences()
         manager = all?.first { [.connected, .connecting, .reasserting].contains($0.connection.status) } ?? all?.first
         if place == nil {
@@ -217,7 +226,10 @@ final class VPN {
     /// new one.
     private func keep(_ order: Order, on: Bool) async throws {
         if manager == nil { await load() }
-        let manager = manager ?? NETunnelProviderManager()
+        let manager = self.manager ?? NETunnelProviderManager()
+        self.manager = manager
+        isKeeping = true
+        defer { isKeeping = false }
         let tunnel = NETunnelProviderProtocol()
         tunnel.providerBundleIdentifier = "io.iogrid.app.PacketTunnelProvider"
         tunnel.serverAddress = Place(id: order.place).name
@@ -229,7 +241,6 @@ final class VPN {
         manager.isOnDemandEnabled = on && Choices.shared.always != .off
         try await manager.saveToPreferences()
         try await manager.loadFromPreferences()
-        self.manager = manager
     }
 
     private var hasEnded: Bool { [nil, .disconnected, .invalid].contains(manager?.connection.status) }
@@ -306,7 +317,7 @@ final class VPN {
         guard let session = manager?.connection as? NETunnelProviderSession else { throw Problem.broken }
         let words = try JSONEncoder().encode(message)
         let answer: Data? = try await withCheckedThrowingContinuation { done in
-            do { try session.sendProviderMessage(words) { done.resume(returning: $0) } } catch { done.resume(throwing: error) }
+            do { try session.sendProviderMessage(words) { @Sendable data in done.resume(returning: data) } } catch { done.resume(throwing: error) }
         }
         return try JSONDecoder().decode(Report.self, from: answer ?? Data())
     }

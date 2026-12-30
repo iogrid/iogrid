@@ -49,11 +49,15 @@ actor Engine {
     /// One way is looked for at a time, and the last order counts: the one before gives up as soon as it sees that.
     private var isBusy = false
     private var latest = 0
+    private var waiting = 0
     private var isStopped = false
     /// The old way is gone, and nobody has answered on a new one.
     private var isLost = false
     /// The way that WireGuard has and that has not answered yet. It may still do so.
     private var untried: (order: Order, session: Coordinator.Session)?
+
+    /// Of our server, for the time when nobody at the other end leads to a name server.
+    private var addresses: [String] = []
 
     /// A way is good for 24 hours at our server.
     private static let lasts: TimeInterval = 23 * 3600
@@ -109,7 +113,9 @@ actor Engine {
     private func move(to order: Order) async throws {
         latest += 1
         let mine = latest
-        while isBusy { try await Task.sleep(for: .milliseconds(100)) }
+        waiting += 1
+        while isBusy, !isStopped { try? await Task.sleep(for: .milliseconds(100)) }
+        waiting -= 1
         try stillWanted(mine)
         isBusy = true
         show(moving: true)
@@ -120,10 +126,16 @@ actor Engine {
         let (session, settings) = try await way(for: order)
         try stillWanted(mine)
         await count()
+        let old = before
         before = (report.received, report.sent)
+        do {
+            try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+        } catch {
+            before = old
+            throw error
+        }
         isLost = true
         untried = (order: order, session: session)
-        try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
         try await handshake(settings, within: 20, for: mine)
         arrived(order, session)
     }
@@ -148,7 +160,7 @@ actor Engine {
     }
 
     private func way(for order: Order) async throws -> (Coordinator.Session, TunnelConfiguration) {
-        let session = try await Coordinator.session(for: order)
+        let session = try await session(for: order)
         guard let mine = PrivateKey(base64Key: order.privateKey), let address = IPAddressRange(from: session.address),
               let key = PublicKey(base64Key: session.peerKey), let endpoint = Endpoint(from: session.peerEndpoint)
         else { throw Problem.broken }
@@ -163,6 +175,17 @@ actor Engine {
         other.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
         other.persistentKeepAlive = 25
         return (session, TunnelConfiguration(name: session.id, interface: phone, peers: [other]))
+    }
+
+    private func session(for order: Order) async throws -> Coordinator.Session {
+        if isLost {
+            for address in addresses.prefix(2) {
+                do { return try await Coordinator.session(for: order, at: address) } catch let problem as Problem where problem != .serviceDown {
+                    throw problem
+                } catch { log.error("by its address: \(String(describing: error), privacy: .public)") }
+            }
+        }
+        return try await Coordinator.session(for: order)
     }
 
     /// Waits until the other side has proved who it is: only then the VPN is on. A computer hears of a new phone a moment
@@ -188,10 +211,12 @@ actor Engine {
     private func keepWatch() async {
         var pulse = Pulse()
         var pause: TimeInterval = 5
+        let host = Coordinator.base.host() ?? ""
+        addresses = await Task.detached { Direct.addresses(of: host) }.value
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
             // No counters: WireGuard rests because the phone itself has no internet.
-            guard !Task.isCancelled, !isBusy, let now = await counters(), !isBusy, let order else { continue }
+            guard !Task.isCancelled, !isBusy, let now = await counters(), !isBusy, waiting == 0, let order else { continue }
             if isLost, now.handshake != nil, let untried {
                 arrived(untried.order, untried.session)
                 pulse = Pulse()
@@ -216,7 +241,9 @@ actor Engine {
     // MARK: WireGuard
 
     private func count() async {
-        guard let now = await counters() else { return }
+        let base = before
+        // Another place in the meantime: these belong to the one before.
+        guard let now = await counters(), base == before else { return }
         report.received = before.received + now.received
         report.sent = before.sent + now.sent
     }

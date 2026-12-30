@@ -41,14 +41,24 @@ enum Coordinator {
 
     /// Asks for the way. It ends the earlier one of this phone.
     static func session(for order: Order) async throws -> Session {
+        let (data, answer) = try await web.data(for: request(for: order))
+        return try read(data, status: (answer as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    /// The same, without a name server.
+    static func session(for order: Order, at address: String) async throws -> Session {
+        let (data, status) = try await Direct.ask(request(for: order), at: address)
+        return try read(data, status: status)
+    }
+
+    private static func request(for order: Order) throws -> URLRequest {
         var request = URLRequest(url: base.appending(path: "v1/vpn/sessions/mobile"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode([
             "api_key": order.account, "customer_id": order.customer, "region": order.place, "client_public_key": order.publicKey,
         ])
-        let (data, answer) = try await web.data(for: request)
-        return try read(data, status: (answer as? HTTPURLResponse)?.statusCode ?? 0)
+        return request
     }
 
     static func read(_ data: Data, status: Int) throws -> Session {
