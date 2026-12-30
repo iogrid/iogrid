@@ -834,7 +834,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
 
 Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
-**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg`, `image-roller` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
 ```yaml
 # kustomization.yaml of the installation
@@ -849,9 +849,13 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/1/to/0/ipBlock/cidr, value: 0.0.0.0/0}
       - {op: add, path: /spec/egress/1/to/0/ipBlock/except/-, value: 203.0.113.7/32}
-  # FILL IN: the API server, as in the file above, in all four: one `ipBlock` for each address, and its port. They stand
+  # FILL IN: the API server, as in the file above, in all five: one `ipBlock` for each address, and its port. They stand
   # before the mail server, because its patch may take a rule out.
-  - target: {kind: NetworkPolicy, name: billing-svc-allow|identity-svc}
+  - target: {kind: NetworkPolicy, name: billing-svc-allow}
+    patch: |-
+      - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
+  - target: {kind: NetworkPolicy, name: identity-svc}
     patch: |-
       - {op: test, path: /spec/egress/5/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/5, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
@@ -859,7 +863,7 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/3, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
-  - target: {kind: NetworkPolicy, name: gateway-bff}
+  - target: {kind: NetworkPolicy, name: gateway-bff|image-roller}
     patch: |-
       - {op: test, path: /spec/egress/2/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/2, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
@@ -867,22 +871,23 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
-  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3}
+  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3},
+  # and /4 for billing-svc-allow
   - target: {kind: NetworkPolicy, name: identity-svc}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
   - target: {kind: NetworkPolicy, name: billing-svc-allow}
     patch: |-
-      - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
-      - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
+      - {op: test, path: /spec/egress/4/ports/0/port, value: 587}
+      - {op: add, path: /spec/egress/4/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
   - target: {kind: NetworkPolicy, name: admin|web}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
 ```
 
-For these eight, the `f` of the steps below is what the overlay makes, for example:
+For these, the `f` of the steps below is what the overlay makes, for example:
 
 ```bash
 kubectl kustomize ../installation | yq 'select(.kind == "NetworkPolicy" and .metadata.name == "build-gateway")' > /dev/shm/build-gateway.yaml
@@ -1091,7 +1096,7 @@ kubectl -n iogrid create token web --audience=iogrid/gateway-bff | jq -rR 'split
 kubectl get --raw /openid/v1/jwks | jq -r '.keys[].kid'
 ```
 
-**2. The way to the API server**, for the five that check: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc`. Until now `gateway-bff` and `workloads-svc` reached nothing outside the cluster. As it stands in the repository, the new rule is for **every address on port 6443**. So first write `kubernetesApi` into the file of the installation, and its four patches into the overlay (step 1 above). Then each policy from the overlay, as in step 3 above, `iogrid-pg` last with its proof in step 4:
+**2. The way to the API server**, for the five that check: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc`. Until now `gateway-bff` and `workloads-svc` reached nothing outside the cluster. As it stands in the repository, the new rule is for **every address on port 6443**. So first write `kubernetesApi` into the file of the installation, and its five patches into the overlay (step 1 above). Then each policy from the overlay, as in step 3 above, `iogrid-pg` last with its proof in step 4:
 
 ```bash
 caller billing-svc kubernetes.default.svc 443    # open, and so for the other four
