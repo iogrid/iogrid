@@ -223,6 +223,7 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     let line = tokio::spawn(line);
     assert!(!help.see().on);
     help.switch(true).unwrap();
+    help.switch_others(true).unwrap();
     let (socket, program) = (dir.path().join("sock"), iogridd(dir.path()));
     let person = tokio::spawn(async move { reader::read(&socket, &program).await });
     let (service, place) = comes(&listener).await;
@@ -268,6 +269,32 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
     ] {
         refused.push((phone.asks(|body| body[name] = value), no));
     }
+    // One of somebody else comes by itself, asks, and is refused in each way.
+    let mut guest = IPhone::new();
+    let looks = guest.looks(None);
+    let (status, body) = service.post("let-in", &place, &looks).await;
+    assert!(status == 200 && guest.finds(&body) && guest.place == place);
+    let question = guest.asks(|_| {});
+    let (status, answer) = service.post("ask", &place, &question).await;
+    assert!(status == 200 && guest.opens(&answer).unwrap() == VALUES.as_bytes());
+    phone.secrets.push(answer[8..40].into());
+    let changed = guest.looks(None).replace("\"v\":1", "\"v\":2");
+    let keys: Vec<String> = guest.secrets.iter().map(|s| encode(s)).collect();
+    for (body, no) in [
+        (looks, No::Failed),
+        (changed, No::Question),
+        (json!({"v": 1, "phone": keys}).to_string(), No::Question),
+    ] {
+        let (status, body) = service.post("let-in", &place, &body).await;
+        assert_eq!((status, &body[..]), (no.status(), no.body().as_bytes()));
+    }
+    help.take_out(&encode(&guest.secrets[1])).unwrap();
+    let again = guest.looks(None);
+    let (status, body) = service.post("let-in", &place, &again).await;
+    assert_eq!(status, 503);
+    said.push(String::from_utf8(body).unwrap());
+    phone.secrets.append(&mut guest.secrets);
+
     // Where a parser would quote what it has read.
     let secrets: Vec<String> = phone.secrets.iter().map(|s| encode(s)).collect();
     for secret in &secrets {
@@ -306,6 +333,11 @@ async fn nothing_of_it_stands_in_a_log_or_an_error() {
         ("place", json!(place.to_uppercase())),
         ("helped", json!(place)),
         ("phones", json!([{"key": seed, "day": 1}])),
+        (
+            "others",
+            json!({"phones": [], "out": [[&seed[1..], 1]], "day": 1, "new": 0}),
+        ),
+        ("others", json!({"phones": seed})),
     ] {
         let mut wrong = kept.clone();
         wrong[name] = value;

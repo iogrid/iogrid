@@ -207,7 +207,12 @@ mod on_a_mac {
             }
             println!("GOOD {no}");
 
-            drop(page);
+            // A version from before that has no such switch.
+            if now["help"]["others"].is_boolean() {
+                self.other_people(page, seen).await?;
+            } else {
+                drop(page);
+            }
             self.switches_off().await?;
             self.agent_is(false).await?;
             let question = phone.asks(|_| {});
@@ -223,6 +228,91 @@ mod on_a_mac {
                 "GOOD switched off: the line is gone, nothing of ours is in the session, and {no}"
             );
             Ok(())
+        }
+
+        /// iPhones of somebody else come by themselves (docs/contracts/sign-in-help-find-v1.md).
+        async fn other_people(&self, page: Page, seen: &mut Seen) -> Result<(), String> {
+            let mut phone = IPhone::new();
+            let mut hides = |phone: &IPhone| {
+                let keys = phone.secrets.iter().flat_map(|key| forms(key));
+                seen.keys.extend(keys);
+            };
+            let ticket = std::env::var("FIND_TICKET").ok();
+            let looks = phone.looks(ticket.as_deref());
+            hides(&phone);
+            let (status, answer) = self.find(looks).await?;
+            let no = refused("before the second switch", status, &answer);
+            if (status, error(&answer).0.as_str()) != (503, "none_free") {
+                return Err(no);
+            }
+            println!("GOOD {no}");
+
+            let now = page.click(json!({"do": "help-others", "on": true})).await?;
+            if now["help"]["others"] != true {
+                return Err("the second switch does not go on".into());
+            }
+            let mut stranger = IPhone::new();
+            let looks = stranger.looks(None);
+            hides(&stranger);
+            // The line that says so may still be on its way, so this proves something only with the next step.
+            sleep(Duration::from_secs(5)).await;
+            let (status, answer) = self.find(looks).await?;
+            let no = refused("without a ticket", status, &answer);
+            if (status, error(&answer).0.as_str()) != (503, "none_free") {
+                return Err(no);
+            }
+            println!("GOOD {no}");
+            let Some(ticket) = ticket else {
+                return Ok(());
+            };
+
+            // For half a minute the same iPhone hears the same.
+            let mut phone = IPhone::new();
+            let looks = phone.looks(Some(&ticket));
+            hides(&phone);
+            let (status, answer) = self.find(looks).await?;
+            if status != 200 {
+                return Err(refused("with a ticket", status, &answer));
+            }
+            if !phone.finds(&answer) {
+                return Err("the Mac has not signed that this iPhone is let in".into());
+            }
+            let question = phone.asks(|_| {});
+            hides(&phone);
+            let (status, answer) = self.post(&phone.place, "ask", question).await?;
+            if status != 200 {
+                return Err(refused("the question was not answered", status, &answer));
+            }
+            let opened = phone.opens(&answer);
+            let names = seen.takes(&opened.ok_or("the answer is not for this iPhone")?)?;
+            println!("GOOD an iPhone with a ticket found this Mac by itself, asked once, and read: {names}");
+
+            let now = page.click(json!({"do": "look"})).await?;
+            let phones = now["help"]["phones"].as_array().cloned();
+            let phones = phones.unwrap_or_default();
+            let guests = phones.iter().filter(|p| p["by_itself"] == true).count();
+            if (phones.len(), guests) != (2, 1) {
+                return Err(format!(
+                    "the page shows {} iPhones, {guests} of somebody else",
+                    phones.len()
+                ));
+            }
+            page.click(json!({"do": "help-others", "on": false}))
+                .await?;
+            let question = phone.asks(|_| {});
+            let keys = phone.secrets.iter().flat_map(|key| forms(key));
+            seen.keys.extend(keys);
+            let (status, answer) = self.post(&phone.place, "ask", question).await?;
+            let no = refused("the second switch is off again", status, &answer);
+            if (status, error(&answer).0.as_str()) != (403, "not_let_in") {
+                return Err(no);
+            }
+            println!("GOOD {no}");
+            Ok(())
+        }
+
+        async fn find(&self, body: String) -> Result<(u16, Vec<u8>), String> {
+            self.send("find", body).await
         }
 
         async fn switches_off(&self) -> Result<(), String> {
@@ -295,11 +385,15 @@ mod on_a_mac {
             wish: &str,
             body: String,
         ) -> Result<(u16, Vec<u8>), String> {
+            self.send(&format!("{place}/{wish}"), body).await
+        }
+
+        async fn send(&self, to: &str, body: String) -> Result<(u16, Vec<u8>), String> {
             // The door is there for everybody, so nothing here asks it more often than this.
             sleep(Duration::from_secs(2)).await;
             // An error of the library would name the address, and the place with it.
             let nobody = |e: reqwest::Error| format!("our service: {}", e.without_url());
-            let at = format!("{}/v1/sign-in-help/{place}/{wish}", self.service);
+            let at = format!("{}/v1/sign-in-help/{to}", self.service);
             let ask = self
                 .http
                 .post(at)

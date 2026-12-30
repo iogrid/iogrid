@@ -1,5 +1,5 @@
-//! An iPhone that a Mac helps with signing in, written after the text of `docs/contracts/sign-in-help-v1.md`. It knows
-//! nothing of the crate that answers it. The program beside this file uses it, and
+//! An iPhone that a Mac helps with signing in, written after the text of `docs/contracts/sign-in-help-v1.md` and
+//! `docs/contracts/sign-in-help-find-v1.md`. It knows nothing of the crate that answers it. The program beside this file uses it, and
 //! `crates/core/tests/help_with_signing_in.rs`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -68,6 +68,37 @@ impl IPhone {
         ]);
         (self.place, self.mac) = (place.into(), mac);
         Some(body.to_string())
+    }
+
+    /// What it sends when it looks for a Mac by itself.
+    pub fn looks(&mut self, ticket: Option<&str>) -> String {
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let time = time.as_secs();
+        let nonce: [u8; 16] = rand::random();
+        let begins = b"iogrid sign-in help 1 find\0";
+        let over = [begins, &time.to_be_bytes()[..], &nonce, self.public()].concat();
+        let sig = self.key.sign(&over);
+        let mut body = json!({
+            "v": 1, "phone": encode(self.public()), "time": time, "nonce": encode(&nonce), "sig": encode(sig.as_ref()),
+        });
+        if let Some(ticket) = ticket {
+            body["ticket"] = ticket.into();
+        }
+        let phone = self.public().into();
+        self.secrets
+            .extend([phone, nonce.into(), sig.as_ref().into()]);
+        body.to_string()
+    }
+
+    /// Keeps the Mac of the answer to that, when it has signed it.
+    pub fn finds(&mut self, answer: &[u8]) -> bool {
+        let said: Value = serde_json::from_slice(answer).unwrap_or_default();
+        let (Some(place), Some(mac)) = (said["place"].as_str(), said["mac"].as_str()) else {
+            return false;
+        };
+        (self.place, self.mac) = (place.into(), decode(mac).unwrap_or_default());
+        self.secrets.push(self.mac.clone());
+        self.is_let_in(answer)
     }
 
     /// Whether the Mac of the code has said that this iPhone is let in.
