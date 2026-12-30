@@ -196,9 +196,12 @@ already it opens nothing and asks nothing.
 
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
-   from that version. All that needs a Mac is one order to ioGrid
-   (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`; a commit that is not on `main` is not ordered. To see
-   before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
+   from that version, and one that is not on `main`. What needs a Mac runs on those of GitHub. When it has none (it cancels a job that got none
+   within 15 minutes), set the variable `MAC_FILES_FROM` of the repository to `iogrid` and start all jobs again (with the failed ones alone, what was skipped stays skipped, and nothing is published):
+   then all of that is one order to ioGrid (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`. A commit that is not on `main`
+   is not ordered, and only results of the Macs in `.github/our-macs.pub` are taken: the program runs as root on
+   everybody's Mac, so nobody else's Mac makes it. An order takes the first Mac that is free: when that is another one, the run
+   is red. To see before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
 3. When all its jobs are green, it publishes the programs, the packages, the phone
    for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
    names by its checksum), a
@@ -208,7 +211,7 @@ already it opens nothing and asks nothing.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
    `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
-   `mac-release.yml` with the version and the step `package`: a Mac of ioGrid makes the package, and the step adds `iogrid-unsigned.pkg` and,
+   `mac-release.yml` with the version and the step `package`: a Mac of GitHub makes the package, and the job after it adds `iogrid-unsigned.pkg` and,
    beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
    signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
    `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
@@ -267,8 +270,7 @@ the website does not run into that. No key that signs for a Mac is in GitHub, an
 
 ## Tests
 
-`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub for a pull request and
-for `main`, of ioGrid for a release) and `test/e2e.ps1` on Windows,
+`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub, or of ioGrid for a release) and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments

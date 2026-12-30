@@ -22,7 +22,7 @@
 # "order" takes it from there, and "check" compares with it. A tag can be put on any commit and moved,
 # so both refuse one that is not on main, before they touch anything in there.
 #
-# The package around the programs takes three calls, because a Mac of ioGrid makes it:
+# The package around the programs takes three calls, because the Mac that makes it may not write into the release:
 #
 #   signed.sh order <version>      puts all that the Mac needs into the folder OUT: the programs, the
 #                                  source of the release, and this script. Needs gh
