@@ -80,6 +80,8 @@ Another model of transcribe.cpp is an entry in `list.rs` and a line in `models.t
 
 `savannah` ends a little below -16, because many of her peaks are held back; 15 would reach it and hold back more.
 
+**Pauses.** ZONOS3 sometimes says nothing for a second or longer between two sentences, also when the text is one piece for it. `ai-sound` makes 0.5 s of every silence over 0.8 s, for each voice, and leaves at most 0.3 s after the last word. Silence is what is 40 decibels below the voice, so nothing has to be set for a new voice.
+
 ## Switching it on
 
 1. Build the images ([how](../../images/README.md)) and put them into a registry that everybody can read.
