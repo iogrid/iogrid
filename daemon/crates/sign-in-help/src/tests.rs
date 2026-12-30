@@ -222,6 +222,10 @@ impl Mac {
         self.later.fetch_add(seconds, SeqCst);
     }
 
+    fn back(&self, seconds: u64) {
+        self.later.fetch_sub(seconds, SeqCst);
+    }
+
     fn now(&self) -> u64 {
         TIME + self.later.load(SeqCst)
     }

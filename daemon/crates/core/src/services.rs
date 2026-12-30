@@ -77,6 +77,8 @@ pub struct Services {
     pages: AtomicU64,
     /// One answer to the question after the other.
     one_answer: tokio::sync::Mutex<()>,
+    /// The id that this Mac had when somebody answered with a no.
+    said_no: Mutex<Option<String>>,
     /// The machine of a test is no Mac.
     #[cfg(test)]
     made_up: Mutex<Option<Looks>>,
@@ -218,6 +220,7 @@ impl Services {
             page: Mutex::default(),
             pages: AtomicU64::default(),
             one_answer: tokio::sync::Mutex::default(),
+            said_no: Mutex::default(),
             #[cfg(test)]
             made_up: Mutex::default(),
         }

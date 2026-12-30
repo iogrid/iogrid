@@ -489,8 +489,9 @@ impl Help {
 
     /// Lets the iPhone in that has seen the code. The answer is JSON: contract, section 2.
     pub fn join(&self, place: &str, body: &[u8]) -> Result<String, No> {
-        let now = (self.clock)();
         let mut state = self.state.lock();
+        // Not before it: whoever was first may have taken the place of a code that was good until then.
+        let now = (self.clock)();
         self.is_here(&mut state, place)?;
         let ask: Join = read(body)?;
         let phone: [u8; 32] = bytes(&ask.phone)?;
@@ -522,6 +523,10 @@ impl Help {
             hmac::verify(&secret, &words::join(&on.place, &on.public, &phone), &proof);
         burn();
         if now.runs >= code.until || has_seen_it.is_err() {
+            return Err(No::NotLetIn);
+        }
+        // A code that waits holds a place, so this is for a clock that went back.
+        if on.phones.iter().filter(|p| p.key != phone).count() >= MOST_PHONES {
             return Err(No::NotLetIn);
         }
         let until = code.until;

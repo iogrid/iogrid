@@ -259,7 +259,9 @@ mod tests {
         // And this before the second switch, in this order: what cannot be taken back comes first.
         let text = "People you do not know sign in to Apple through this Mac. They learn this Mac's serial number, and that \
             cannot be taken back. Apple may block this Mac, also for you: then iCloud, iMessage and the App Store can stop \
-            working on it. Apple's terms do not provide for this. </p> <p> ioGrid sends them here, at most three new iPhones \
+            working on it. Apple's terms do not provide for this. </p> <p> Whoever has ioGrid's server in his hands could \
+            read what this Mac tells these people for Apple: nine values, its serial number among them. Of an iPhone \
+            that you let in with the code he cannot read them. </p> <p> ioGrid sends them here, at most three new iPhones \
             a day, and five at the same time together with yours. You learn nothing about these people. One that has not \
             asked for 30 days loses its place. You see each iPhone below and can remove it. You can switch this off at any \
             time; then all of them are out at once. </p> <label><input id=\"others-on\"";
