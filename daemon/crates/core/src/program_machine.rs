@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     /// What the disk is made of: [`the_disk_is_made_of_these_sources`].
-    const MADE_OF: &str = "ce039f2817242ad8dc7c72e83a1867b1c159a20106f05c8956bc0021fcdb68f9";
+    const MADE_OF: &str = "224a6d1b816fedf9df816e9a1170753a99fec44ed07181702e55bd78655b9ea6";
 
     /// iogridd and the machine speak one language, and the machine is the one that the release has. Whoever changes
     /// one of these files makes the disk again (`release.sh`). If it is another one, it gets a new number as soon as
