@@ -95,7 +95,7 @@
 			buildConfigurationList = 10C71D000000000000000024;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
-			knownRegions = (en, Base, );
+			knownRegions = (en, Base, ar, de, es, fr, tr, );
 			mainGroup = 10C71D000000000000000016;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (10C71D000000000000000025, );

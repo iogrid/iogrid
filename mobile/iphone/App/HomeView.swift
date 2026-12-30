@@ -242,7 +242,7 @@ struct HomeView: View {
                         Text("Looking what websites see").foregroundStyle(Color.soft)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").foregroundStyle(Color.soft)
+                    Image(systemName: "chevron.forward").foregroundStyle(Color.soft)
                 }
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Color.ink)

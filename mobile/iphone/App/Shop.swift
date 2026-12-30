@@ -48,7 +48,7 @@ struct Balance: Codable, Sendable {
         let minutes: Double?
         let test: Bool?
 
-        var title: String {
+        var title: LocalizedStringResource {
             switch kind {
             case "topup": test == true ? "Bought with Ping (test)" : "Bought with Ping"
             case "grant": "A gift from ioGrid"
