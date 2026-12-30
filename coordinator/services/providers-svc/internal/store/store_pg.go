@@ -22,6 +22,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,12 +200,14 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time) (paused bool, err error) {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, key []byte, at time.Time) (paused bool, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return false, ErrNotFound
 	}
-	err = p.pool.QueryRow(ctx, `UPDATE providers SET last_seen_at = $2 WHERE id = $1 RETURNING paused_at IS NOT NULL`, id, at).Scan(&paused)
+	err = p.pool.QueryRow(ctx, `
+		UPDATE providers SET last_seen_at = $2 WHERE id = $1 AND public_key IS NOT DISTINCT FROM $3
+		RETURNING paused_at IS NOT NULL`, id, at, key).Scan(&paused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound
 	}
@@ -250,10 +253,10 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 			public_ip = $14, asn = $15, isp = $16, throughput_mbps = $17, latency_ms = $18,
 			region_slug = $19, region_name = $20, country_code = $21,
 			supported_types = $22, gpu_enabled = $23, ios_build_enabled = $24,
-			public_key = $25, last_seen_at = $26,
+			last_seen_at = $26,
 			host_macos_version = $27, android_build_enabled = $28,
 			program_enabled = $29, internet_enabled = $30, cards = $31
-		WHERE id = $1`,
+		WHERE id = $1 AND public_key IS NOT DISTINCT FROM $25`,
 		id, pr.DisplayName, string(pr.Status),
 		nullString(string(pr.HostInfo.Platform)), nullString(pr.HostInfo.Architecture), nullString(pr.HostInfo.OSVersion), nullString(pr.HostInfo.DaemonVersion),
 		int64(pr.HostInfo.TotalMemoryMiB), nullString(pr.HostInfo.CPUModel), int32(pr.HostInfo.CPULogicalCores), emptyStrings(pr.HostInfo.GPUModels),
@@ -317,6 +320,8 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trust                BuildTrust
 		removedAt            *time.Time
 		pausedAt             *time.Time
+		mark                 []byte
+		sameAs               *uuid.UUID
 		check                []byte
 	)
 	if err := row.Scan(
@@ -330,7 +335,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &mark, &sameAs, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -355,6 +360,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		IsPrimary:    isPrimary,
 		BuildTrust:   trust,
 		Check:        asked,
+		mark:         mark,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -395,6 +401,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if pausedAt != nil {
 		p.PausedAt = pausedAt.UTC()
 	}
+	if sameAs != nil {
+		p.sameAs = sameAs.String()
+	}
 	return p, nil
 }
 
@@ -409,7 +418,7 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, ` + selectCheck
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, computer_mark, maybe_same_as, ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -691,11 +700,17 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	}
 
 	pr.OwnerUserID = owner.String()
-	known, err := mergePaired(pr, owned, now)
+	was, err := mergePaired(pr, owned, now, lastPairingIn(ctx, tx))
 	if err != nil {
 		return err
 	}
-	if known {
+	var events []AuditEvent
+	if was != nil {
+		if !bytes.Equal(was.PublicKey, pr.PublicKey) {
+			if events, err = takeOver(ctx, tx, pr, was); err != nil {
+				return err
+			}
+		}
 		if err = updateProvider(ctx, tx, pr, now); err == nil {
 			err = comeBack(ctx, tx, pr)
 		}
@@ -705,19 +720,23 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = $2, maybe_same_as = $3 WHERE id = $1`, pr.ID, pr.mark, nullUUID(pr.sameAs)); err != nil {
+		return fmt.Errorf("keep the mark of the hardware: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE pairing_tokens
 		   SET consumed_at = $2, consumed_by = $3
 		 WHERE token = $1`, pairingID, now, pr.ID); err != nil {
 		return fmt.Errorf("use up the pairing token: %w", err)
 	}
-	events, err := endOthersTrust(ctx, tx, pr)
+	others, err := endOthersTrust(ctx, tx, pr)
 	if err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit pairing: %w", err)
 	}
+	events = append(events, others...)
 	for _, e := range events {
 		p.publishAuditEvent(e)
 	}

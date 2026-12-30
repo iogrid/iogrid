@@ -176,6 +176,9 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		slog.String("xff", hdr.Get("X-Forwarded-For")),
 	)
 	paused := false // by the owner on the website
+	// The key of the program at the other end. The credential was checked when the stream was opened, and a stream
+	// lives for hours: when the machine is set up again, the one of the program from before ends here.
+	var key []byte
 	for {
 		hb, err := stream.Receive()
 		if err != nil {
@@ -224,7 +227,15 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		// and pushing heartbeats over the wire. Failure here is
 		// non-fatal: the stream stays open and the next heartbeat (~5s)
 		// retries.
-		if is, err := h.Store.UpdateLastSeen(ctx, id, now); err != nil {
+		if key == nil {
+			p, err := h.Store.GetProvider(ctx, id)
+			if err == nil {
+				key = p.PublicKey
+			}
+		}
+		if is, err := h.Store.UpdateLastSeen(ctx, id, key, now); errors.Is(err, store.ErrNotFound) && key != nil {
+			return connect.NewError(connect.CodeUnauthenticated, errors.New("this machine was set up again, and has another key since"))
+		} else if err != nil {
 			h.Log.Warn("heartbeat: update last_seen_at failed",
 				slog.String("provider_id", id),
 				slog.String("error", err.Error()),

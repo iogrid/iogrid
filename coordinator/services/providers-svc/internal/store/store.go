@@ -138,6 +138,13 @@ type Provider struct {
 	RemovedAt  time.Time
 	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
 	PausedAt time.Time
+
+	// Hardware is what the program sends with a pairing. Pair alone reads it, and nobody gets it back: the store
+	// keeps mark, which no other package sees. Both are in same_computer.go.
+	Hardware HardwareMark
+	mark     []byte
+	// sameAs is the id of the machine of which its owner is asked whether this one is it, see SameAs.
+	sameAs string
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -208,6 +215,8 @@ type EarningsEntry struct {
 type Store interface {
 	// Provider CRUD ------------------------------------------------------
 	CreateProvider(ctx context.Context, p *Provider) error
+	// UpdateProvider stores p as long as the machine has the key of p: whatever was read before it was set up
+	// again is not written over the new program. ErrNotFound then, and for an unknown id.
 	UpdateProvider(ctx context.Context, p *Provider) error
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
@@ -216,6 +225,12 @@ type Store interface {
 	// ListProviders leaves it out. Pair with a new code brings it back. To remove it twice does
 	// nothing. ErrNotFound: it is not his.
 	RemoveProvider(ctx context.Context, ownerUserID, id string) error
+	// SameComputer is his yes to the question of Program.SameAs: id is the machine old, set up again. old is removed
+	// as with RemoveProvider, so what it has earned stays his, and id gets its name, and is the first one if old was.
+	// To say it twice does nothing. ErrNotFound: nobody asks him that; ErrAnotherComputer: old has been heard since.
+	SameComputer(ctx context.Context, ownerUserID, id, old string) error
+	// OtherComputer is his no: they are two, and he is not asked again.
+	OtherComputer(ctx context.Context, ownerUserID, id string) error
 	// AskForCheck stores the question of the owner by whether ioGrid checks his Mac, with the
 	// text for owners that he accepts. It changes nothing while one is open or the Mac is
 	// checked. ErrNotFound: it is not his; ErrNoBuilds, ErrNotTrustable, ErrPairedAway: it cannot
@@ -233,8 +248,9 @@ type Store interface {
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer.
-	UpdateLastSeen(ctx context.Context, id string, at time.Time) (paused bool, err error)
+	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer. key is the one of the program
+	// that is heard: when the machine has another one since, it is ErrNotFound too.
+	UpdateLastSeen(ctx context.Context, id string, key []byte, at time.Time) (paused bool, err error)
 	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
@@ -282,6 +298,9 @@ type Store interface {
 	//
 	// A machine that its owner has removed comes back with its id and history. That needs a
 	// token which it has not used before.
+	//
+	// A machine that is set up again has a new key. With the mark of the hardware in p.Hardware it goes on with the
+	// entry that the owner has of it, see same_computer.go.
 	Pair(ctx context.Context, token string, p *Provider) error
 	// PairingOwner says to whose account Pair would add the machine with this
 	// key, and changes nothing. ErrTokenInvalid as for Pair.
@@ -430,7 +449,11 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	}
 	copy := *p
 	was := m.providers[p.ID]
+	if !bytes.Equal(was.PublicKey, p.PublicKey) {
+		return ErrNotFound
+	}
 	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
+	copy.Hardware, copy.mark, copy.sameAs = "", was.mark, was.sameAs
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -439,11 +462,11 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) (bool, error) {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, key []byte, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
-	if !ok {
+	if !ok || !bytes.Equal(p.PublicKey, key) {
 		return false, ErrNotFound
 	}
 	p.LastSeenAt = at
@@ -645,29 +668,51 @@ func (pt PairingToken) takes(publicKey []byte, owned []*Provider, now time.Time)
 }
 
 // mergePaired completes p, a machine that pairs now, from the machines that its
-// owner has already. It says if p is one of them.
-func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err error) {
+// owner has already. was is the one of them that it is, nil for a new one: the one with its key, or
+// else the one with its hardware. The second has another key than p, and the caller then ends what
+// belonged to the program from before, see setUpAgain.
+func mergePaired(p *Provider, owned []*Provider, now time.Time, last lastPairing) (was *Provider, err error) {
 	p.Status, p.LastSeenAt = StatusActive, now
 	p.ID, p.RegisteredAt = uuid.NewString(), now
 	p.IsPrimary = !slices.ContainsFunc(owned, func(q *Provider) bool { return !q.Removed() })
-	taken := make(map[string]bool, len(owned))
+	p.mark, p.Hardware = p.Hardware.of(p.OwnerUserID), ""
 	for _, q := range owned {
-		if !bytes.Equal(q.PublicKey, p.PublicKey) {
-			taken[q.DisplayName] = taken[q.DisplayName] || !q.Removed()
-			continue
+		if bytes.Equal(q.PublicKey, p.PublicKey) {
+			was = q
 		}
-		if q.Stopped() {
-			return true, ErrBlocked
-		}
-		known = true
-		p.ID, p.RegisteredAt, p.IsPrimary = q.ID, q.RegisteredAt, p.IsPrimary || q.IsPrimary
-		p.Capabilities, p.BuildTrust, p.Check = q.Capabilities, q.BuildTrust, q.Check
-		if p.HostInfo.Platform == PlatformUnspecified {
-			// The pairing of the installer does not say what the machine is.
-			p.HostInfo = q.HostInfo
+	}
+	if was == nil {
+		if was, err = sameComputer(p, owned, now, last); err != nil {
+			return nil, err
 		}
 	}
 	name := p.DisplayName
+	if was != nil {
+		if was.Stopped() {
+			return was, ErrBlocked
+		}
+		p.ID, p.RegisteredAt, p.IsPrimary = was.ID, was.RegisteredAt, p.IsPrimary || was.IsPrimary
+		p.Capabilities, p.BuildTrust, p.Check, p.PausedAt = was.Capabilities, was.BuildTrust, was.Check, was.PausedAt
+		if p.HostInfo.Platform == PlatformUnspecified {
+			// The pairing of the installer does not say what the machine is.
+			p.HostInfo = was.HostInfo
+		}
+		if len(p.mark) == 0 {
+			p.mark = was.mark
+		}
+		p.sameAs = was.sameAs
+		if name == "" { // the computer does not say it, and it has one
+			name = was.DisplayName
+		}
+	} else {
+		p.sameAs = maybeSame(p, owned)
+	}
+	taken := make(map[string]bool, len(owned))
+	for _, q := range owned {
+		if q != was {
+			taken[q.DisplayName] = taken[q.DisplayName] || !q.Removed()
+		}
+	}
 	if name == "" {
 		name = "provider-" + p.OwnerUserID[:min(8, len(p.OwnerUserID))]
 	}
@@ -675,7 +720,7 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 	for n := 2; taken[p.DisplayName]; n++ {
 		p.DisplayName = fmt.Sprintf("%s (%d)", name, n)
 	}
-	return known, nil
+	return was, nil
 }
 
 func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label string, ttl time.Duration) (string, error) {
@@ -711,8 +756,13 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 		return nil, err
 	}
 	p.OwnerUserID = pt.OwnerUserID
-	if _, err := mergePaired(p, owned, now); err != nil {
+	was, err := mergePaired(p, owned, now, m.lastPairing)
+	if err != nil {
 		return nil, err
+	}
+	if was != nil && !bytes.Equal(was.PublicKey, p.PublicKey) {
+		events = setUpAgain(p, was)
+		m.programs[p.ID] = Program{Always: m.programs[p.ID].Always}
 	}
 	stored := *p
 	m.providers[p.ID] = &stored

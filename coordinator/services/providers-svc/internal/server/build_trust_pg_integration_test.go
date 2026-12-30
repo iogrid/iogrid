@@ -87,11 +87,10 @@ func TestBuildTrust_Postgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("after an update", `"trusted":true`)
-	got.PublicKey = []byte("key-2")
-	if err := st.UpdateProvider(ctx, got); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE providers SET public_key = 'key-2' WHERE id = $1`, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	want("another machine under the same name", `"trusted":false`)
+	want("another key in the same row", `"trusted":false`)
 	mark("true")
 	mark("false")
 	want("the mark was taken", `"trusted":false`)

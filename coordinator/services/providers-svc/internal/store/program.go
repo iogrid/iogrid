@@ -96,6 +96,8 @@ type Program struct {
 	Always  bool
 	// PausedAt is zero when its owner has not paused it on the website, see Provider.Paused.
 	PausedAt time.Time
+	// SameAs is nil when its owner is not asked whether it is a machine from before.
+	SameAs *SameAs
 }
 
 // changes reports whether a word is more than a sign of life.
@@ -124,6 +126,9 @@ func (m *memStore) program(p *Provider) Program {
 	out.Platform, out.Status, out.SeenAt, out.PausedAt = p.HostInfo.Platform, p.Status, p.LastSeenAt, p.PausedAt
 	if out.SaidAt.IsZero() {
 		out.Word.Version = p.HostInfo.DaemonVersion
+	}
+	if old := m.providers[p.sameAs]; old != nil && !old.Removed() && asks(p.RegisteredAt, old.LastSeenAt, time.Now()) {
+		out.SameAs = &SameAs{ID: old.ID, Name: old.DisplayName, SeenAt: old.LastSeenAt}
 	}
 	return out
 }
@@ -267,8 +272,10 @@ const selectPrograms = `
 	SELECT p.id::text, p.display_name, p.owner_user_id::text, COALESCE(p.platform, ''), p.status, p.last_seen_at,
 	       CASE WHEN g.said_at IS NULL THEN COALESCE(p.daemon_version, '') ELSE g.version END,
 	       COALESCE(g.can, FALSE), COALESCE(g.state, ''), COALESCE(g.wanted, ''), COALESCE(g.customers, 0), COALESCE(g.why, ''),
-	       g.said_at, g.changed_at, COALESCE(g.pressed, ''), COALESCE(g.always, FALSE), p.paused_at
-	  FROM providers p LEFT JOIN programs g ON g.provider_id = p.id `
+	       g.said_at, g.changed_at, COALESCE(g.pressed, ''), COALESCE(g.always, FALSE), p.paused_at,
+	       p.registered_at, COALESCE(o.id::text, ''), COALESCE(o.display_name, ''), o.last_seen_at
+	  FROM providers p LEFT JOIN programs g ON g.provider_id = p.id
+	  LEFT JOIN providers o ON o.id = p.maybe_same_as AND o.owner_user_id = p.owner_user_id AND o.removed_at IS NULL `
 
 func (p *pgStore) Program(ctx context.Context, idStr string) (Program, error) {
 	id, err := parseUUID("id", idStr)
@@ -306,10 +313,12 @@ func (p *pgStore) selectPrograms(ctx context.Context, which string, args ...any)
 	for rows.Next() {
 		var it Program
 		var platform, status string
-		var seen, said, changed, paused *time.Time
+		var seen, said, changed, paused, oldSeen *time.Time
+		var registered time.Time
+		var old SameAs
 		if err := rows.Scan(&it.ProviderID, &it.Name, &it.OwnerUserID, &platform, &status, &seen,
 			&it.Word.Version, &it.Word.Can, &it.Word.State, &it.Word.Wanted, &it.Word.Customers, &it.Word.Why,
-			&said, &changed, &it.Pressed, &it.Always, &paused); err != nil {
+			&said, &changed, &it.Pressed, &it.Always, &paused, &registered, &old.ID, &old.Name, &oldSeen); err != nil {
 			return nil, fmt.Errorf("read the version of a machine: %w", err)
 		}
 		it.Platform, it.Status = Platform(platform), Status(status)
@@ -317,6 +326,10 @@ func (p *pgStore) selectPrograms(ctx context.Context, which string, args ...any)
 			if at != nil {
 				*to = at.UTC()
 			}
+		}
+		if oldSeen != nil && asks(registered, *oldSeen, time.Now()) {
+			old.SeenAt = oldSeen.UTC()
+			it.SameAs = &old
 		}
 		out = append(out, it)
 	}

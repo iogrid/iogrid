@@ -61,6 +61,25 @@ func (m *memStore) RemoveProvider(ctx context.Context, ownerUserID, id string) e
 }
 
 func (p *pgStore) RemoveProvider(ctx context.Context, ownerUserID, idStr string) error {
+	return p.removeProvider(ctx, ownerUserID, idStr, func(_ pgx.Tx, pr *Provider) (bool, error) {
+		return pr.Removed(), nil
+	}, func(tx pgx.Tx, pr *Provider, wasPrimary bool) error {
+		if !wasPrimary {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE providers SET is_primary = TRUE
+			 WHERE id = (SELECT id FROM providers WHERE owner_user_id = $1 AND removed_at IS NULL
+			              ORDER BY last_seen_at DESC, registered_at DESC, id LIMIT 1)`, pr.OwnerUserID)
+		return err
+	})
+}
+
+// removeProvider removes a machine of the owner. before says whether there is nothing left to do, and after stores
+// what follows for the other machines of the owner.
+func (p *pgStore) removeProvider(ctx context.Context, ownerUserID, idStr string,
+	before func(tx pgx.Tx, pr *Provider) (done bool, err error), after func(tx pgx.Tx, pr *Provider, wasPrimary bool) error,
+) error {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return ErrNotFound
@@ -81,8 +100,8 @@ func (p *pgStore) RemoveProvider(ctx context.Context, ownerUserID, idStr string)
 		if pr.OwnerUserID != owner.String() {
 			return ErrNotFound
 		}
-		if pr.Removed() {
-			return nil
+		if done, err := before(tx, pr); done || err != nil {
+			return err
 		}
 		wasPrimary, wasOpen := pr.IsPrimary, pr.Check.Open()
 		e := remove(pr)
@@ -98,19 +117,14 @@ func (p *pgStore) RemoveProvider(ctx context.Context, ownerUserID, idStr string)
 				return err
 			}
 		}
-		if wasPrimary {
-			if _, err := tx.Exec(ctx, `
-				UPDATE providers SET is_primary = TRUE
-				 WHERE id = (SELECT id FROM providers WHERE owner_user_id = $1 AND removed_at IS NULL
-				              ORDER BY last_seen_at DESC, registered_at DESC, id LIMIT 1)`, owner); err != nil {
-				return err
-			}
+		if err := after(tx, pr, wasPrimary); err != nil {
+			return err
 		}
 		event = &e
 		_, err = insertAuditEvent(ctx, tx, event)
 		return err
 	})
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrAnotherComputer) {
 		return err
 	}
 	if err != nil {

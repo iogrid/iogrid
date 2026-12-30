@@ -65,11 +65,14 @@ func TestBuildTrust(t *testing.T) {
 		t.Fatalf("marking a suspended one: %v", err)
 	}
 
-	// Another machine of the same owner takes the row over.
-	got.Status, got.PublicKey = StatusActive, []byte("key-2")
+	// The row has another key, however that came: the mark was for the one before. How a machine gets a new key is
+	// in same_computer_test.go.
+	got.Status = StatusActive
 	if err := s.UpdateProvider(ctx, got); err != nil {
 		t.Fatal(err)
 	}
+	trusted(true, "active again")
+	s.(*memStore).providers[p.ID].PublicKey = []byte("key-2")
 	trusted(false, "with another key")
 	mark(true)
 	trusted(true, "marked again")

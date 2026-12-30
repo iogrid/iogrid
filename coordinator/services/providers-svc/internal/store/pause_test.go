@@ -29,7 +29,7 @@ func testPause(t *testing.T, s Store) {
 		check(err)
 		it, err := s.Program(ctx, mac.ID)
 		check(err)
-		heard, err := s.UpdateLastSeen(ctx, mac.ID, time.Now().UTC())
+		heard, err := s.UpdateLastSeen(ctx, mac.ID, mac.PublicKey, time.Now().UTC())
 		check(err)
 		if p.Paused() != paused || heard != paused || !it.PausedAt.Equal(p.PausedAt) || paused && time.Since(p.PausedAt).Abs() > time.Minute {
 			t.Errorf("%s: %v since %v, the heartbeat hears %v, the owner reads %v; want %v", when, p.Paused(), p.PausedAt, heard, it.PausedAt, paused)

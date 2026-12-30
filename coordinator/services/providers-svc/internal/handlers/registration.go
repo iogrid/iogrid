@@ -135,13 +135,14 @@ func (h *RegistrationHandler) PairDaemon(
 	ctx context.Context,
 	req *connect.Request[providersv1.PairDaemonRequest],
 ) (*connect.Response[providersv1.PairDaemonResponse], error) {
-	return h.pairDaemon(ctx, req.Msg, server.ClientIP(req.Header(), req.Peer().Addr))
+	return h.pairDaemon(ctx, req.Msg, server.ClientIP(req.Header(), req.Peer().Addr), "")
 }
 
 func (h *RegistrationHandler) pairDaemon(
 	ctx context.Context,
 	in *providersv1.PairDaemonRequest,
 	clientIP string,
+	hardware store.HardwareMark,
 ) (*connect.Response[providersv1.PairDaemonResponse], error) {
 	if in.GetPairingToken() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pairing_token required"))
@@ -190,6 +191,7 @@ func (h *RegistrationHandler) pairDaemon(
 		HostInfo:    hostInfoFromProto(in.GetHostInfo()),
 		NetworkInfo: netInfo,
 		PublicKey:   append([]byte(nil), in.GetDaemonPublicKey()...),
+		Hardware:    hardware,
 	}
 	if err := h.Store.Pair(ctx, in.GetPairingToken(), p); err != nil {
 		if errors.Is(err, store.ErrBlocked) {

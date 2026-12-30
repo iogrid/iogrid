@@ -228,6 +228,15 @@ type MachineProgram struct {
 	Refused bool           `json:"refused"`
 	// PausedAt: since then its owner has paused it on the website.
 	PausedAt *time.Time `json:"paused_at,omitempty"`
+	// SameAs is there while its owner is asked whether this is a machine from before, set up again. His answers are
+	// removeProvider and otherComputer.
+	SameAs *sameAs `json:"same_as,omitempty"`
+}
+
+type sameAs struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	SeenAt time.Time `json:"seen_at"`
 }
 
 func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) MachineProgram {
@@ -241,6 +250,9 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 	out.Silent = now.Sub(out.SeenAt) > silentAfter
 	if !p.PausedAt.IsZero() {
 		out.PausedAt = &p.PausedAt
+	}
+	if p.SameAs != nil {
+		out.SameAs = &sameAs{ID: p.SameAs.ID, Name: p.SameAs.Name, SeenAt: p.SameAs.SeenAt}
 	}
 	if p.SaidAt.IsZero() {
 		out.State = "old"
