@@ -654,6 +654,45 @@ jobs:
           # Without them (forks, pull requests) the .msi is not signed.
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      - name: A link where the state folder goes, or in it, changes no right behind it
+        run: |
+          # The same ways as in installer/test/e2e.ps1. All are tried before this fails.
+          $msi = (Resolve-Path dist/iogrid-windows-x64.msi).Path
+          $state = Join-Path $env:ProgramData 'iogrid'
+          $victim = Join-Path $env:ProgramFiles 'iogrid-victim'
+          $faults = @()
+          foreach ($way in 'a link as the state folder', 'links in a folder of somebody else', 'links in a folder of ours') {
+            New-Item -ItemType Directory $victim | Out-Null
+            Set-Content "$victim\file.txt" 'of the system'
+            $rights = @($victim, "$victim\file.txt" | ForEach-Object { (Get-Acl $_).Sddl }) -join ' '
+            if ($way -eq 'a link as the state folder') {
+              New-Item -ItemType Junction -Path $state -Target $victim | Out-Null
+            } else {
+              New-Item -ItemType Directory $state | Out-Null
+              if ($way -eq 'links in a folder of ours') {
+                icacls $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q
+                icacls $state /setowner '*S-1-5-32-544' /Q
+              } else {
+                icacls $state /setowner '*S-1-5-32-545' /Q
+              }
+              New-Item -ItemType HardLink -Path "$state\notes.txt" -Target "$victim\file.txt" | Out-Null
+              New-Item -ItemType Junction -Path "$state\more" -Target $victim | Out-Null
+            }
+            $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log'
+            Write-Host "${way}: msiexec ended with $($run.ExitCode)"
+            $now = @($victim, "$victim\file.txt" | ForEach-Object { (Get-Acl $_).Sddl }) -join ' '
+            if ($now -ne $rights) { $faults += "${way}: $rights became $now" }
+            if ($run.ExitCode -eq 0) { Start-Process msiexec.exe -Wait -ArgumentList '/x', "`"$msi`"", '/qn' }
+            # A link goes, and not what it leads to.
+            foreach ($path in @(Get-Item "$env:ProgramData\iogrid*" | ForEach-Object FullName)) {
+              if ((Get-Item $path).LinkType) { [IO.Directory]::Delete($path); continue }
+              if (Test-Path "$path\more") { [IO.Directory]::Delete("$path\more") }
+              Remove-Item $path -Recurse -Force
+            }
+            Remove-Item $victim -Recurse -Force
+          }
+          if ($faults) { throw ($faults -join "`n") }
+          $global:LASTEXITCODE = 0
       - name: Install it
         run: |
           $msi = (Resolve-Path dist/iogrid-windows-x64.msi).Path

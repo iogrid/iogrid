@@ -26,6 +26,7 @@ $owner = '00000000-0000-0000-0000-0000000e2e00'
 $otherOwner = '00000000-0000-0000-0000-0000000e2e01'
 $work = Join-Path ([IO.Path]::GetTempPath()) "iogrid-e2e-$PID"
 $latest = Join-Path $work 'www\latest'
+$victims = Join-Path $env:ProgramFiles "iogrid-e2e-$PID"
 
 function Step([string]$text) { Write-Host "`n=== $text" }
 function Same($got, $want, [string]$what) { if ("$got" -ne "$want") { throw "FAIL: ${what}: expected '$want', got '$got'" } }
@@ -57,6 +58,15 @@ function Get-Others([string]$path) {
         -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)
     } | ForEach-Object { $_.IdentityReference.Value } | Where-Object { $_ -notmatch '^S-1-5-(18|32-544|80-956008885-.*)$' }) -join ' '
 }
+# A folder with a file, as only administrators can make it. Nothing that the installer does may change
+# who can write there.
+function New-Victim([string]$name) {
+    $path = Join-Path $victims $name
+    New-Item -ItemType Directory $path | Out-Null
+    Set-Content (Join-Path $path 'file.txt') 'of the system' -Encoding ascii
+    $path
+}
+function Get-Rights([string]$path) { @($path, (Join-Path $path 'file.txt') | ForEach-Object { (Get-Acl $_).Sddl }) -join ' ' }
 # The job for new versions is there if this program can use it, and nobody else can change what
 # the job runs with all rights.
 function Test-TheJob([string]$when) {
@@ -165,6 +175,50 @@ try {
     Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
     if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
     if ($out -notmatch 'this code is wrong, was used by another machine or has expired') { throw 'FAIL: it does not say why' }
+    Test-Nothing
+
+    Step 'A link where the state folder goes, or in it: no right behind it changes'
+    # Everybody may make a folder in ProgramData, and the service may change its own one. All ways are
+    # tried before this fails, so that one run says which of them are open. The code is a wrong one.
+    $faults = @()
+    New-Item -ItemType Directory $victims | Out-Null
+
+    # The state folder itself leads somewhere else.
+    $victim = New-Victim 'junction'
+    $rights = Get-Rights $victim
+    New-Item -ItemType Junction -Path $state -Target $victim | Out-Null
+    Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
+    if ($rc -eq 0) { $faults += 'a link as the state folder: it says that all is well' }
+    if ((Get-Rights $victim) -ne $rights) { $faults += "a link as the state folder: $rights became $(Get-Rights $victim)" }
+    [IO.Directory]::Delete($state)    # the link, and not what it leads to
+    Same (Test-Path (Join-Path $victim 'file.txt')) $true 'the file behind the link is there'
+
+    # A folder of somebody else, and one that is as the installer makes it, each with a second name for
+    # a file and with a link to a folder. The first one has an identity too.
+    foreach ($whose in 'somebody else', 'us') {
+        $file1, $folder1 = (New-Victim "file of $whose"), (New-Victim "folder of $whose")
+        $rights = "$(Get-Rights $file1) $(Get-Rights $folder1)"
+        New-Item -ItemType Directory $state | Out-Null
+        if ($whose -eq 'us') {
+            & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
+            & icacls.exe $state /setowner '*S-1-5-32-544' /Q | Out-Null
+        } else {
+            foreach ($name in 'key.pem', 'cert.pem') { Set-Content (Join-Path $state $name) 'of somebody else' -Encoding ascii }
+            & icacls.exe $state /setowner '*S-1-5-32-545' /T /Q | Out-Null
+        }
+        Same $LASTEXITCODE 0 "the state folder of $whose is made"
+        New-Item -ItemType HardLink -Path (Join-Path $state 'notes.txt') -Target (Join-Path $file1 'file.txt') | Out-Null
+        New-Item -ItemType Junction -Path (Join-Path $state 'more') -Target $folder1 | Out-Null
+        if ("$(Get-Rights $file1) $(Get-Rights $folder1)" -ne $rights) { throw 'FAIL: this test has changed the rights itself' }
+        Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
+        if ($rc -eq 0) { $faults += "a state folder of ${whose}: it says that all is well" }
+        if ($out -match 'paired already') { $faults += "a state folder of ${whose}: it takes the identity that lies there" }
+        $now = "$(Get-Rights $file1) $(Get-Rights $folder1)"
+        if ($now -ne $rights) { $faults += "links in a state folder of ${whose}: $rights became $now" }
+        if (Test-Path (Join-Path $state 'more')) { [IO.Directory]::Delete((Join-Path $state 'more')) }
+        Remove-Item $state -Recurse -Force
+    }
+    if ($faults) { throw "FAIL: $($faults -join "`n      ")" }
     Test-Nothing
 
     Step 'The first installation fails: nothing stays, and the code is still good'
@@ -326,5 +380,5 @@ class P {
     Write-Host "`nPASS"
 } finally {
     $servers | Stop-Process -Force -ErrorAction SilentlyContinue
-    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $work, $victims -Recurse -Force -ErrorAction SilentlyContinue
 }
