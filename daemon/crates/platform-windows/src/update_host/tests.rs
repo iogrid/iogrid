@@ -511,8 +511,15 @@ fn a_name_stays_a_name_for_powershell() {
 fn a_program_that_runs_is_out_of_the_way() {
     let test = Test::new();
     let (host, program) = (test.host(), test.path("programs/iogridd"));
-    fs::copy("/bin/sleep", &program).unwrap();
-    let mut runs = Command::new(&program).arg("60").spawn().unwrap();
+    // A shell runs under any name. Other tools of a system can be one program that goes by its name.
+    let mut install = Command::new("/usr/bin/install");
+    install.args(["-m", "755", "/bin/sh"]).arg(&program);
+    assert!(install.status().unwrap().success());
+    let mut runs = Command::new(&program)
+        .args(["-c", "read line"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     host.put(&test.path("programs/iogrid-update"), &program)
         .unwrap();
     assert!(test.read("programs/iogridd").contains("0.1.7"));
