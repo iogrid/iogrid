@@ -44,7 +44,7 @@ export function WorkspaceNotice({ error }: { error: string | null }) {
         Your workspace is not available right now
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Nothing is lost. Please try again in a few minutes. ({error})
+        {error} Nothing is lost.
       </p>
       <Button
         className="mt-4"
