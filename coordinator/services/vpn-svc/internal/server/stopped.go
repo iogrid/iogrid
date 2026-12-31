@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -137,6 +138,7 @@ func stoppable(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
-func respondStopped(w http.ResponseWriter, stop *stoppedError) {
-	svcauth.Error(w, http.StatusForbidden, CodeStopped, stop.Error())
+func respondStopped(w http.ResponseWriter, r *http.Request, stop *stoppedError) {
+	a := fault.Of(r, http.StatusForbidden, CodeStopped, stop)
+	svcauth.Error(w, a.Status, a.Code, a.Message)
 }

@@ -127,7 +127,7 @@ func respondNoProvider(w http.ResponseWriter, message string) {
 // says what he hears of it. A customer whose VPN is stopped reads that, and why.
 func respondFault(w http.ResponseWriter, r *http.Request, err error) {
 	if stop, ok := isStopped(err); ok {
-		respondStopped(w, stop)
+		respondStopped(w, r, stop)
 		return
 	}
 	a := fault.New(r, err, fault.TryAgain)

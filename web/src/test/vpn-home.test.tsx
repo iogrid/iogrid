@@ -140,22 +140,22 @@ describe("the page", () => {
     offersNothing();
   });
 
-  it.each<[string, VpnHome]>([
-    ["it is not open", { on: false }],
-    ["they have no computer", { on: true, computers: [] }],
-    ["it is not offered there", { on: true, computers: [study({ offered: false })] }],
-    ["it goes", { on: true, gb_a_day: 10, computers: [study()], devices: [phone()] }],
-  ])("tells whoever we have stopped why, when %s", async (_, is) => {
+  it.each<[string, string, VpnHome]>([
+    ["it is not open", "This is not open yet.", { on: false }],
+    ["they have no computer", "First connect a computer at home.", { on: true, computers: [] }],
+    ["it is not offered there", "We do not offer the VPN where your computer is.", { on: true, computers: [study({ offered: false })] }],
+    ["it goes", "My iPhone can go through Study.", { on: true, gb_a_day: 10, computers: [study()], devices: [phone()] }],
+  ])("tells whoever we have stopped why, when %s", async (_, title, is) => {
     home = { ...is, stopped: { reason: "It sent spam", stopped_at: BEFORE } };
     render(<ThroughHome />);
-    await heading();
+    await says(title);
     const told = screen.getByText("We have stopped your VPN over the computers of others").closest("div");
     expect(told).toHaveTextContent("The reason: It sent spam.");
     expect(told).toHaveTextContent("Through your own computer at home you can still go.");
     cleanup();
     home = { ...is, stopped: null };
     render(<ThroughHome />);
-    await heading();
+    await says(title);
     expect(screen.queryByText(/We have stopped/)).toBeNull();
   });
 
