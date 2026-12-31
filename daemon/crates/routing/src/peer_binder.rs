@@ -447,7 +447,9 @@ pub async fn reconcile_bound_peers(
             newest.insert(peer_key(session).to_owned(), session);
         }
     }
-    for session in newest.values() {
+    // All of them, the oldest first: which one is the phone's own shows only when it uses it. The newest may be one that
+    // somebody else has asked for in its name.
+    for session in body.sessions.iter().filter(|s| !peer_key(s).is_empty()) {
         let Ok(second_key) = second_keys.of(session) else {
             // From before a start of this program, or not answered yet. The phone asks for a new connection by itself.
             tracing::debug!(session_id = %session.session_id, "its second key is not known here");
@@ -472,6 +474,7 @@ pub async fn reconcile_bound_peers(
             counts.iter().find(|c| c.public_key == *key),
         );
     }
+    ledger.knows_only(|session| there.contains(session));
     // Before the tunnel forgets those that have ended.
     let report = ledger.report(&tunnel.counts(), |key| newest.contains_key(key));
     tunnel.retain_peers(&newest.into_keys().collect());
@@ -1406,5 +1409,28 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((n, tunnel.keys()), (1, vec![OUR_KEY.to_owned()]));
+    }
+
+    /// Somebody else has asked for a connection in the name of a phone. After a start the second key of that one is not
+    /// known here, and the phone gets in by its own all the same.
+    #[tokio::test]
+    async fn after_a_start_the_row_of_a_stranger_keeps_nobody_out() {
+        let mut row = sample_session("a stranger s, and newer", OUR_KEY);
+        row.mlkem768 = Some(true);
+        let srv =
+            FakeVpnSvc::spawn_with_bound(vec![], vec![sample_session("s1", OUR_KEY), row]).await;
+        let url = format!("http://{}/v1/vpn/providers/p/bound-sessions", srv.addr);
+        let tunnel = RecordingTunnel::default();
+        let (n, _) = reconcile_bound_peers(
+            &reqwest::Client::new(),
+            &url,
+            &tunnel,
+            &mut Ledger::default(),
+            &mut SecondKeys::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((n, tunnel.keys()), (1, vec![OUR_KEY.to_owned()]));
+        assert_eq!(tunnel.second_keys.lock().unwrap()[OUR_KEY], None);
     }
 }

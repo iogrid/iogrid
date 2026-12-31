@@ -1401,9 +1401,11 @@ const (
 	secondKeyAnswerBytes = 1088
 )
 
+// isBase64Of is as strict as the decoder of the computers: that one refuses line breaks and spare bits in the last
+// letter, which the one of Go passes over.
 func isBase64Of(text string, size int) bool {
 	raw, err := base64.StdEncoding.DecodeString(text)
-	return err == nil && len(raw) == size
+	return err == nil && len(raw) == size && base64.StdEncoding.EncodeToString(raw) == text
 }
 
 // Handle implements http.Handler for RequestMobileSession.

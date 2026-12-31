@@ -134,11 +134,15 @@ impl Peer {
     }
 
     fn wait(&mut self, entry: Arc<PeerEntry>) {
-        self.entries.push(entry);
         let first = usize::from(self.used().is_some());
-        if self.entries.len() - first > MOST_WAITING {
-            self.forget(first..first + 1);
+        let waiting = &self.entries[first..];
+        if waiting.len() >= MOST_WAITING {
+            // Not one whose first word has been answered: its phone is about to use it.
+            let silent = waiting.iter().position(|e| e.endpoint.read().is_none());
+            let out = first + silent.unwrap_or(0);
+            self.forget(out..out + 1);
         }
+        self.entries.push(entry);
     }
 
     /// The phone uses this one: those before it are over.
@@ -530,7 +534,6 @@ impl Tunnel for BoringTun {
     }
 
     fn counts(&self) -> Vec<PeerCount> {
-        // The peers are read out first: a packet must not wait for this.
         let peers = self.peers.read();
         peers.iter().map(|(key, peer)| peer.count(key)).collect()
     }
@@ -553,6 +556,8 @@ impl Tunnel for BoringTun {
 
 /// First byte of a WireGuard cookie reply.
 const WG_COOKIE_REPLY: u8 = 3;
+/// First byte of a packet with something in it, or with nothing.
+const WG_DATA: u8 = 4;
 
 /// UDP packet pump. Loops forever until `shutdown_rx` flips. On each
 /// recv:
@@ -655,9 +660,13 @@ async fn run_pump(
                             continue;
                         }
                         TunnResult::Done => {
-                            // Boringtun consumed the packet (e.g.
-                            // handshake stored, nothing to emit).
-                            has_proved(&peers, entry, src);
+                            // Boringtun consumed the packet. An empty word
+                            // needs the keys of both ends; a cookie, which
+                            // ends here too, needs only what everybody can
+                            // know, so it says nothing about who sent it.
+                            if recv_buf[0] == WG_DATA {
+                                has_proved(&peers, entry, src);
+                            }
                             claimed = true;
                             break;
                         }
@@ -2099,6 +2108,72 @@ mod tests {
             server.meter.bytes_out.load(Ordering::Relaxed) - sent <= 32,
             "one keepalive of the first phone at most"
         );
+        server.stop().await.unwrap();
+    }
+
+    /// Somebody who knows the public key of a phone asks our server for a connection in its name, sends an old first word
+    /// of it to the exit, and makes a cookie out of the answer. For all of that nobody needs the key of the phone.
+    #[tokio::test]
+    async fn a_cookie_proves_nothing() {
+        let sink = Arc::new(RecordingSink::default());
+        let server = device::server(sink.clone()).await;
+        let ann = rand_key();
+        let_in(&server, &ann, Some(1)).await;
+        let exit = decode_public_key(server.static_public_b64()).unwrap();
+        let mut old = Tunn::new(ann.clone(), exit, None, None, next_peer_index(), None);
+        let mut buf = [0u8; RECV_BUF];
+        let TunnResult::WriteToNetwork(first_word) =
+            old.format_handshake_initiation(&mut buf, false)
+        else {
+            panic!("no first word")
+        };
+        let first_word = first_word.to_vec();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let mut phone = Phone::begin(&server, &ann, Some(1)).await.unwrap();
+        let packet = build_minimal_ipv4([10, 66, 0, 2], [1, 1, 1, 1], b"still here");
+        phone.send(&packet).await;
+        assert_eq!(sink.count(), 1);
+
+        let_in(&server, &ann, None).await;
+        let somebody = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        somebody.connect(device::address_of(&server)).await.unwrap();
+        somebody.send(&first_word).await.unwrap();
+        let mut answer = [0u8; RECV_BUF];
+        let heard = somebody.recv(&mut answer);
+        let n = tokio::time::timeout(Duration::from_millis(500), heard).await;
+        let n = n.expect("the old first word is answered").unwrap();
+        // The limiter of boringtun makes a cookie for a packet with the public key of whom it is for.
+        let maker = RateLimiter::new(&PublicKey::from(&ann), 0);
+        let from = Some("127.0.0.1".parse().unwrap());
+        let Err(TunnResult::WriteToNetwork(cookie)) =
+            maker.verify_packet(from, &answer[..n], &mut buf)
+        else {
+            panic!("no cookie")
+        };
+        somebody.send(cookie).await.unwrap();
+        settle().await;
+
+        phone.send(&packet).await;
+        assert_eq!(sink.count(), 2, "the phone goes on");
+        assert_eq!(connections(&server, &ann), [Some(SecondKey([1; 32])), None]);
+        server.stop().await.unwrap();
+    }
+
+    /// The exit has answered a phone, and before its first packet others ask for connections in its name.
+    #[tokio::test]
+    async fn a_phone_that_was_answered_is_not_pushed_out() {
+        let server = device::server(Arc::new(RecordingSink::default())).await;
+        let ann = rand_key();
+        let_in(&server, &ann, Some(1)).await;
+        let answered = server.peers.read()[&public_b64(&ann)].entries[0].clone();
+        *answered.endpoint.write() = Some("127.0.0.1:1".parse().unwrap());
+        for second in 11..=16 {
+            let_in(&server, &ann, Some(second)).await;
+        }
+        let there = connections(&server, &ann);
+        assert_eq!(there.len(), MOST_WAITING);
+        assert_eq!(there[0], Some(SecondKey([1; 32])));
+        assert!(Phone::begin(&server, &ann, Some(1)).await.is_some());
         server.stop().await.unwrap();
     }
 

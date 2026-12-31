@@ -115,6 +115,9 @@ check("answers keep it alive", (1..<60).allSatisfy { !pulse.isLost(counters($0 *
 let lostAt = (1..<20).first { pulse.isLost(counters(59_000, 59_000 + $0 * 148, at(295)), at: at(295 + $0 * 5)) }
 check("20 seconds of questions without an answer are enough", lostAt == 5)
 pulse = Pulse()
+let deafAt = (1..<20).first { pulse.isLost(counters(59_000 + $0 * 148, 59_000 + $0 * 500, at(295)), at: at(295 + $0 * 5)) }
+check("a computer that only begins anew does not answer", deafAt == 5)
+pulse = Pulse()
 _ = pulse.isLost(counters(1000, 1000, start), at: start)
 _ = pulse.isLost(counters(1000, 2000, start), at: at(5))
 check("a phone that has slept begins to count anew", !pulse.isLost(counters(1000, 3000, start), at: at(4000)) && !pulse.isLost(counters(1000, 4000, start), at: at(4005)))

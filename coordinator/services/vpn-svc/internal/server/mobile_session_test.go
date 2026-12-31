@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -605,5 +606,24 @@ func TestRequestSession_InventedAddressesAreOneClient(t *testing.T) {
 	}
 	if len(st.hints) != 1 || st.hints["203.0.113.7"] != 20 {
 		t.Fatalf("clients seen: %v, want 203.0.113.7 twenty times", st.hints)
+	}
+}
+
+// The computers refuse each spelling but the first, and a connection that they refuse stands in the way of the others.
+func TestAKeyHasOneSpelling(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, wireGuardKeyBytes))
+	for name, c := range map[string]struct {
+		text string
+		is   bool
+	}{
+		"as it should be": {key, true},
+		"a line break":    {key[:20] + "\n" + key[20:], false},
+		"spare bits":      {key[:42] + "d=", false},
+		"without its end": {key[:43], false},
+		"nothing":         {"", false},
+	} {
+		if isBase64Of(c.text, wireGuardKeyBytes) != c.is {
+			t.Errorf("%s: %q is taken for a key: %v", name, c.text, !c.is)
+		}
 	}
 }
