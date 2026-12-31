@@ -44,7 +44,7 @@ export class Service {
     const { file, args, cwd } = this.command;
     const child = spawn(file, args, {
       cwd,
-      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", ...this.env, ...changed },
+      env: { PATH: process.env.PATH ?? "", HOME: cwd, NODE_ENV: "production", TZ: "UTC", ...this.env, ...changed },
     });
     this.child = child;
     let ended = false;
