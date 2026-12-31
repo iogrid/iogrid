@@ -790,7 +790,7 @@ export const phonesOf = (workspace: string) => `/phones?${new URLSearchParams({ 
 /** Where he makes a new one, with the app of the one that is gone. */
 export function newOf(workspace: string, phone?: Phone): string {
   const apps = phone?.apps ?? [];
-  const its = apps.length === 1 ? { build: apps[0]!.build_id, file: apps[0]!.artifact } : {};
+  const its: Record<string, string> = apps.length === 1 ? { build: apps[0]!.build_id, file: apps[0]!.artifact } : {};
   return `/phones/new?${new URLSearchParams({ ...its, workspace })}`;
 }
 /** The page about one phone: what is on it, what it keeps, its name. Not the phone itself. */
