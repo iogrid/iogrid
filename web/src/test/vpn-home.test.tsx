@@ -140,6 +140,24 @@ describe("the page", () => {
     offersNothing();
   });
 
+  it.each<[string, VpnHome]>([
+    ["it is not open", { on: false }],
+    ["they have no computer", { on: true, computers: [] }],
+    ["it is not offered there", { on: true, computers: [study({ offered: false })] }],
+    ["it goes", { on: true, gb_a_day: 10, computers: [study()], devices: [phone()] }],
+  ])("tells whoever we have stopped why, when %s", async (_, is) => {
+    home = { ...is, stopped: { reason: "It sent spam", stopped_at: BEFORE } };
+    render(<ThroughHome />);
+    await heading();
+    const told = screen.getByText("We have stopped your VPN over the computers of others").closest("div");
+    expect(told).toHaveTextContent("The reason: It sent spam. Through your own computer at home you can still go.");
+    cleanup();
+    home = { ...is, stopped: null };
+    render(<ThroughHome />);
+    await heading();
+    expect(screen.queryByText(/We have stopped/)).toBeNull();
+  });
+
   it("asks nobody in a country that forbids it, by the device and by the computer", async () => {
     isAt("Asia/Muscat");
     render(<ThroughHome />);

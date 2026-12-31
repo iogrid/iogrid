@@ -44,12 +44,24 @@ export function ThroughHome() {
   return <Place>{pageOf(value, here, ask)}</Place>;
 }
 
+/** Why the VPN over the computers of others is stopped. What this page is about goes on: it is their own computer. */
+const Stopped = ({ reason, stopped_at }: { reason: string; stopped_at: string }) => (
+  <div role="status" style={{ marginTop: 14 }}>
+    <p>
+      <b>We have stopped your VPN over the computers of others</b> ({formatWhen(stopped_at)}). The reason: {/[.!?]$/.test(reason) ? reason : `${reason}.`}
+    </p>
+    <p>Through your own computer at home you can still go. Questions? Write to support@iogrid.org.</p>
+  </div>
+);
+
 function pageOf(vpn: VpnHome, { kind, abroad }: { kind: Kind | null; abroad: boolean }, ask: () => void) {
   const devices = vpn.devices ?? [];
   const mine = devices.length > 0 ? <Mine vpn={vpn} devices={devices} again={ask} /> : null;
+  const stopped = vpn.stopped ? <Stopped {...vpn.stopped} /> : null;
   if (!vpn.on) {
     return (
       <Head tone="night" back={BACK} title="This is not open yet." lead="Your iPhone will go into the internet through your own computer at home, wherever you are." picture={<HomeDrawing />}>
+        {stopped}
         <div className="row acts1">
           <ButtonLink look="line" href="/soon/vpn">
             Tell me when
@@ -69,7 +81,9 @@ function pageOf(vpn: VpnHome, { kind, abroad }: { kind: Kind | null; abroad: boo
           title={abroad ? "We do not offer the VPN where you are." : "We do not offer the VPN where your computer is."}
           lead="In some countries the law forbids it or asks for a permit, and we do not know enough to say that it is fine there."
           picture={<HomeDrawing />}
-        />
+        >
+          {stopped}
+        </Head>
         {mine}
       </>
     );
@@ -86,6 +100,7 @@ function pageOf(vpn: VpnHome, { kind, abroad }: { kind: Kind | null; abroad: boo
           lead={says?.lead ?? "Windows, Linux or Mac. Your iPhone then goes into the internet through it, wherever you are, and it costs nothing."}
           picture={<HomeDrawing />}
         >
+          {stopped}
           <div className="row acts1">
             <ButtonLink href="/macs/new">Connect a computer</ButtonLink>
           </div>
@@ -108,7 +123,9 @@ function pageOf(vpn: VpnHome, { kind, abroad }: { kind: Kind | null; abroad: boo
         title={says.title}
         lead={says.lead ?? "Websites see your home, wherever you are. Through your own computer it costs nothing."}
         picture={<HomeDrawing />}
-      />
+      >
+        {stopped}
+      </Head>
       {asks.length > 0 ? <SayYes computers={asks} /> : null}
       {ready.length > 0 ? <Add computers={ready} kind={kind} most={vpn.gb_a_day ?? 0} again={ask} /> : null}
       {mine}
