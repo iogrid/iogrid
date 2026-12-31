@@ -517,16 +517,7 @@ impl Tunnel for BoringTun {
         });
 
         tokio::spawn(async move {
-            run_pump(
-                wire,
-                peers,
-                sink,
-                private,
-                pump_limiter,
-                mac1_key,
-                rx,
-            )
-            .await;
+            run_pump(wire, peers, sink, private, pump_limiter, mac1_key, rx).await;
         });
         Ok(())
     }
@@ -604,7 +595,10 @@ impl Tunnel for BoringTun {
         let entry = Arc::new(PeerEntry {
             tunn: Mutex::new(tunn),
             public_key_b64: peer.public_key.clone(),
-            endpoint: RwLock::new(peer.endpoint.map(|to| Way { to, disguised: false })),
+            endpoint: RwLock::new(peer.endpoint.map(|to| Way {
+                to,
+                disguised: false,
+            })),
             second_key: peer.second_key,
             proved: AtomicBool::new(false),
         });
@@ -1097,7 +1091,10 @@ impl OutboundEncapsulator for PumpEncap {
         match result {
             TunnResult::WriteToNetwork(packet) => {
                 let owned = packet.to_vec();
-                self.wire.send(&owned, way).await.map_err(OutboundError::Send)
+                self.wire
+                    .send(&owned, way)
+                    .await
+                    .map_err(OutboundError::Send)
             }
             TunnResult::Done => Ok(()),
             TunnResult::Err(e) => Err(OutboundError::Encap(format!("{e:?}"))),
@@ -1207,7 +1204,9 @@ pub(crate) mod device {
             let mut n = n.ok()?.unwrap();
             assert_eq!(is_plain(&datagram[..n]), self.disguise.is_none());
             if let Some(disguise) = &self.disguise {
-                n = disguise.open(&mut datagram[..n]).expect("the disguise of ours");
+                n = disguise
+                    .open(&mut datagram[..n])
+                    .expect("the disguise of ours");
             }
             match self.tunn.decapsulate(None, &datagram[..n], &mut buf) {
                 TunnResult::WriteToTunnelV4(inner, _) => Some(inner.to_vec()),
@@ -1819,7 +1818,9 @@ mod tests {
             settle().await;
             for length in [1, 900, 1380] {
                 let answer = build_minimal_ipv4([9, 9, 9, 9], [10, 66, 0, 9], &vec![5; length]);
-                back.encapsulate_for_peer(&phone.key, &answer).await.unwrap();
+                back.encapsulate_for_peer(&phone.key, &answer)
+                    .await
+                    .unwrap();
                 assert_eq!(phone.receive().await, Some(answer));
             }
         }
