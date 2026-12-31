@@ -1,5 +1,6 @@
 import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/products";
 import type { Os, OsMark } from "@/design";
+import { boxNamed } from "@/design/device";
 import type { HomeMac } from "@/lib/home/answer";
 import type { Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
@@ -19,6 +20,8 @@ export const small = (n: number) => count(n).toLowerCase();
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
 /** Its sign: Apple, Windows or Linux. */
 export const osOf = (m: HomeMac): Os => (m.mac ? "mac" : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "win" : "linux");
+/** Its box, as its names tell it: the one of its owner, and the one that its network gave it. */
+export const boxOf = (m: HomeMac) => boxNamed(osOf(m), `${m.name} ${m.about.technical ?? ""}`);
 /** What the small mark on its sign says. */
 export const markOf = (m: HomeMac): OsMark | undefined => (m.state === "silent" || m.state === "paused" ? m.state : undefined);
 export const inTrouble = (m: HomeMac) => ["silent", "refused", "stopped", "old"].includes(m.state);

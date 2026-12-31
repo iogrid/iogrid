@@ -3,7 +3,7 @@
 import * as React from "react";
 
 import {
-  AppSign, Bar, Button, ButtonLink, Choice, Choices, CodeInput, CodeLine, Details, Face, Field, Flow, Foot, GRID, Head,
+  AppSign, Bar, Button, ButtonLink, Choice, Choices, CodeInput, CodeLine, Device, Details, Face, Field, Flow, Foot, GRID, Head,
   HomeDrawing, Input, Ledger, LinkBox, Name, News, OsSign, Phone, PhoneCard, Plate, Progress, Rate, Receipt, Row, Rows, Said,
   Section, Sheet, Shelf, Skip, Stage, Steps, Stepper, Switch, Tag, TopLine, UseBar, useSay,
 } from "@/design";
@@ -234,6 +234,13 @@ function Shown() {
               ))}
               <OsSign os="mac" mark="paused" />
               <OsSign os="mac" mark="silent" />
+              {(["mini", "laptop", "imac", "studio"] as const).map((box) => (
+                <Device key={box} os="mac" box={box} />
+              ))}
+              {(["win", "linux", "ios", "android"] as const).map((os) => (
+                <Device key={os} os={os} />
+              ))}
+              <Device os="win" box="laptop" mark="paused" />
             </span>
             <HomeDrawing />
             <Phone size={2} kind="ios" state="starts" />

@@ -1,9 +1,14 @@
 import * as React from "react";
 
+import { cn } from "@/lib/utils";
+
 /**
- * The signs that everybody knows, as on the website (web/src/design/os.tsx): what system a machine has. They belong to
- * others and are not changed. Where each comes from and its licence: web/THIRD_PARTY.md.
+ * The signs that everybody knows: Windows, Linux, Apple and Android. They belong to others and only say what a computer
+ * or a phone is: each has the shape of its owner's own drawing and is not changed. Where each comes from, its licence
+ * and the sentence that it asks for: web/THIRD_PARTY.md, and /terms#signs for everybody.
  */
+export type Os = "win" | "linux" | "mac" | "ios" | "android";
+
 const WINDOWS = (
   <svg viewBox="0 0 4875 4875" aria-hidden="true" fill="currentColor">
     <path d="M0 0h2311v2310H0zm2564 0h2311v2311H2564zM0 2564h2311v2311H0zm2564 0h2311v2311H2564" />
@@ -16,21 +21,60 @@ const APPLE = (
   </svg>
 );
 
-// eslint-disable-next-line @next/next/no-img-element -- a drawing of 50 KB: one file for all of them
+/** The robot of the published drawing. Its white lines are gaps here, so that it stands on every ground. */
+const ROBOT = (
+  <svg viewBox="-140 -63 280 331" aria-hidden="true" fill="currentColor">
+    <path fillRule="evenodd" d="M-91 40.9a91 84 0 0 1 182 0zM-49.6 0a7.6 7.6 0 1 0 15.2 0 7.6 7.6 0 1 0-15.2 0zM34.4 0a7.6 7.6 0 1 0 15.2 0 7.6 7.6 0 1 0-15.2 0z" />
+    <path d="M-91 48.1H91V180a22 22 0 0 1-22 22H-69a22 22 0 0 1-22-22z" />
+    {[1, -1].map((side) => (
+      <g key={side} transform={`scale(${side} 1)`}>
+        <rect x="17.6" y="-82.4" width="5.8" height="78.8" rx="2.9" transform="rotate(29)" />
+        <rect x="98.6" y="44.6" width="40.8" height="125.8" rx="20.4" />
+        <rect x="13.6" y="141.6" width="40.8" height="125.8" rx="20.4" />
+      </g>
+    ))}
+  </svg>
+);
+
+// eslint-disable-next-line @next/next/no-img-element -- a drawing of 50 KB that is on many pages: one file for all of them
 const TUX = <img src="/signs/tux.svg" alt="" width={216} height={256} />;
 
-const SIGN: Record<string, [name: string, sign: React.ReactElement]> = {
-  PLATFORM_WINDOWS: ["win", WINDOWS],
-  PLATFORM_LINUX: ["linux", TUX],
-  PLATFORM_MACOS: ["mac", APPLE],
+const SIGN: Record<Os, React.ReactElement> = { win: WINDOWS, linux: TUX, mac: APPLE, ios: APPLE, android: ROBOT };
+
+/** What a small mark on the sign can say. The sign itself never fades: one has to know it also when nothing runs. */
+export type OsMark = "paused" | "silent";
+
+const MARK: Record<OsMark, React.ReactElement> = {
+  paused: <path d="M8.4 7v10M15.6 7v10" />,
+  silent: <path d="M12 5.6v7.6M12 18.2v.01" />,
 };
 
-/** One em high. The system stands beside it in words, so it is hidden from a screen reader. Of a machine that has not said what it is, its place stays empty. */
-export function OsSign({ platform }: { platform?: string }) {
-  const [name, sign] = SIGN[platform ?? ""] ?? [];
-  return (
-    <span className={`os ${name ?? ""}`} aria-hidden="true">
-      {sign}
-    </span>
-  );
+export const Mark = ({ says }: { says: OsMark }) => (
+  <i>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round">
+      {MARK[says]}
+    </svg>
+  </i>
+);
+
+export interface OsSignProps {
+  os: Os;
+  mark?: OsMark;
+  className?: string;
 }
+
+/** One em high, and all of them look equally large. The words always stand beside or below it, so it is hidden from a screen reader. */
+export const OsSign = ({ os, mark, className }: OsSignProps) => (
+  <span className={cn("os", os, className)} aria-hidden="true">
+    {SIGN[os]}
+    {mark ? (
+      <Mark says={mark} />
+    ) : null}
+  </span>
+);
+
+/** The same sign inside a drawing: in the middle of (x, y), so many units high. */
+export const OsInside = ({ os, x, y, size }: { os: Os; x: number; y: number; size: number }) => {
+  const box = { x: x - size / 2, y: y - size / 2, width: size, height: size };
+  return os === "linux" ? <image href="/signs/tux.svg" {...box} /> : React.cloneElement(SIGN[os] as React.ReactElement<React.SVGProps<SVGSVGElement>>, box);
+};

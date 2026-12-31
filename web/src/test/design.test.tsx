@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Bar, Button, CodeInput, GRID, Input, Ledger, OsSign, Phone, Plate, Said, Sheet, short, signed, Stage, Switch, useSay, width } from "@/design";
+import { Bar, Button, CodeInput, Device, GRID, Input, Ledger, OsSign, Phone, Plate, Said, Sheet, short, signed, Stage, Switch, useSay, width } from "@/design";
 
 afterEach(() => {
   cleanup();
@@ -166,6 +166,27 @@ it("the drawn phone shows the first letter of an app and is only a drawing", () 
   expect(container.querySelector(".letter")).toHaveTextContent("S");
 });
 
+describe("a device stands there as its own box", () => {
+  const { container: apple } = render(<OsSign os="mac" />);
+  const sign = apple.querySelector("path")!.getAttribute("d")!;
+
+  it.each(["mini", "laptop", "imac", "studio"] as const)("a Mac as %s has the sign of Apple on it once", (box) => {
+    const { container } = render(<Device os="mac" box={box} />);
+    expect(container.firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect([...container.querySelectorAll("path")].filter((p) => p.getAttribute("d") === sign)).toHaveLength(1);
+  });
+
+  it("without a known box each system has its usual one, and no two look the same", () => {
+    const drawn = (["mac", "win", "linux", "ios", "android"] as const).map((os) => render(<Device os={os} />).container.innerHTML);
+    expect(new Set(drawn).size).toBe(5);
+  });
+
+  it("carries the mark of a paused one", () => {
+    expect(render(<Device os="mac" mark="paused" />).container.querySelector("i path")).not.toBeNull();
+    expect(render(<Device os="mac" />).container.querySelector("i")).toBeNull();
+  });
+});
+
 describe("the signs of Windows, Linux, Apple and Android", () => {
   it.each(["win", "linux", "mac", "ios", "android"] as const)("%s is one drawing, and a word beside it says it to who does not see", (os) => {
     const { container } = render(<OsSign os={os} />);
@@ -188,7 +209,7 @@ describe("the signs of Windows, Linux, Apple and Android", () => {
     const one = { name: "Mac", says: "earns", on: true };
     const { container: bar } = render(<Bar macs={{ ...one, os: "mac" }} phones={{ ...one, name: "Phone", os: "ios" }} balance={0n} />);
     // A Mac and an iPhone have the same sign: in the bar the phone has its shape around it.
-    expect([...bar.querySelectorAll(".os")].map((e) => e.className)).toEqual(["os mac", "os ios held"]);
+    expect([...bar.querySelectorAll(".os")].map((e) => e.className)).toEqual(["os dev laptop", "os dev iphone"]);
     cleanup();
     expect(render(<Bar macs={one} phones={one} balance={0n} />).container.querySelector(".os")).toBeNull();
   });

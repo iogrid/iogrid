@@ -8,7 +8,7 @@ import type { TellMe } from "@/components/home/home";
 import { SIGNS } from "@/components/home/signs";
 import { SOON, VPN } from "@/content/products";
 import { cn } from "@/lib/utils";
-import { Button, ButtonLink, tone, useSay, Wire, type StageSide } from "@/design";
+import { Button, ButtonLink, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
 import { runsNow } from "@/lib/home/runs";
 import { isOpen } from "@/lib/home/words";
@@ -17,19 +17,27 @@ import { useWorkspace } from "@/lib/use-workspace";
 import { useFresh } from "@/lib/use-while-seen";
 import { canAsk, COMING, SERVICES, throughMyHome, type Service, type ServiceKey } from "@/lib/services";
 import { VPN_HOME, type VpnHome } from "@/lib/vpn";
+import { Shot } from "@/outside/cards";
+import { Picture } from "@/outside/pictures";
+import { PlaceList } from "@/outside/world/world";
 
 interface ServicesProps {
   /** Null: they are not known. */
   macs: HomeMac[] | null;
   phones: Phone[] | null;
-  left: StageSide;
-  right: StageSide;
   link: (href: string) => string;
   tellMe: TellMe;
 }
 
-/** The five services as lines: what my computers give, the service, and what I get or can do next. */
-export function Services({ macs, phones, left, right, link, tellMe }: ServicesProps) {
+/** What one can do with it today. What is coming has nothing here. */
+const CAN: Partial<Record<ServiceKey, readonly string[]>> = {
+  phones: ["Bring my own app as a file", "Find it again as I left it", "Paused, its minutes cost nothing"],
+  builds: ["For the iPhone and for Android", "Try it in a phone right after", "Pay only for its minutes"],
+  vpn: ["In at one country, out at another", "Leaves out ads and dangerous sites"],
+};
+
+/** The five services as cards: what I get, what I can do with it now, and what my own computers do for it. */
+export function Services({ macs, phones, link, tellMe }: ServicesProps) {
   const [asked, ask, busy] = useWishes(tellMe);
   const vpn = useFresh<VpnHome>(VPN_HOME).value;
   return (
@@ -37,26 +45,33 @@ export function Services({ macs, phones, left, right, link, tellMe }: ServicesPr
       {(vpn?.on ? SERVICES.map(throughMyHome) : SERVICES).map((s) => {
         const Sign = SIGNS[s.key];
         const now = runsNow(s.key, macs);
+        const open = s.key === "phones" ? (phones?.filter(isOpen).length ?? 0) : 0;
         const [does, which] = s.gives;
+        const can = CAN[s.key];
         return (
-          <li key={s.key} className={cn(s.runs && "runs")}>
-            <div className={cn(tone(left.tone, left.on), "side gv")}>
-              <Sign />
-              <span className="tx">
-                <b>{does}</b> <small>{now ?? (s.runs && !s.shares ? "is coming" : which)}</small>
-              </span>
-              <Wire on={!!now} soon={!s.shares} />
-            </div>
-            <Link className="mid" href={(s.runs ? link(s.page) : s.page) as Route}>
-              <Sign />
-              <span>
-                <b>{s.name}</b> {s.runs ? null : <em>{COMING}</em>} <small>{s.use}</small>
-              </span>
-            </Link>
-            <div className={cn(tone(right.tone, right.on), "side gt")}>
-              <Wire on={s.key === "phones" && !!phones?.some(isOpen)} soon={!s.runs} />
+          <li key={s.key} className={cn("svc", `is-${s.key}`, s.runs && "runs")}>
+            <div className="tx">
+              <Link className="mid" href={(s.runs ? link(s.page) : s.page) as Route}>
+                <Sign />
+                <span>
+                  <b>{s.name}</b> {s.runs ? null : <em>{COMING}</em>} <small>{s.use}</small>
+                </span>
+              </Link>
+              {can ? (
+                <ul className="can">
+                  {open ? <li className="on">{open === 1 ? "One is open now" : `${open} are open now`}</li> : null}
+                  {can.map((one) => (
+                    <li key={one}>{one}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {s.key === "vpn" ? <PlaceList most={6} /> : null}
               <Next service={s} phones={phones} link={link} asked={asked.includes(s.key)} busy={busy === s.key} ask={ask} />
             </div>
+            {s.key === "vpn" ? <Shot of="app-on" says="The app on an iPhone, online in California" /> : <Picture of={s.key} />}
+            <p className={cn("gv", now && "on")}>
+              <b>{does}</b> <small>{now ?? (s.runs && !s.shares ? "is coming" : which)}</small>
+            </p>
           </li>
         );
       })}
@@ -69,14 +84,14 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
   if (service.key === "phones") {
     const none = phones?.length === 0;
     return (
-      <ButtonLink look="word" href={link(none ? "/phones/new" : "/phones")}>
+      <ButtonLink look="line" small href={link(none ? "/phones/new" : "/phones")}>
         {none ? "Open a phone" : "My phones"}
       </ButtonLink>
     );
   }
   if (service.runs) {
     return (
-      <ButtonLink look="word" href={service.page === VPN.page ? service.page : link(service.page)}>
+      <ButtonLink look="line" small href={service.page === VPN.page ? service.page : link(service.page)}>
         {service.key === "computers" ? "My programs" : service.key !== "vpn" ? "Build an app" : service.shares ? "Add a device" : "See the app"}
       </ButtonLink>
     );

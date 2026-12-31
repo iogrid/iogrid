@@ -7,11 +7,12 @@ import type { Route } from "next";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { KINDS } from "@/components/home/kinds";
 import { Services } from "@/components/home/services";
+import { Globe, HowMany, LivePlaces } from "@/outside/world/world";
 import { useAdmin, useInSight, useMe } from "@/components/layout/frame";
 import { title, whenLine } from "@/components/balance/lines";
 import {
-  atMost, Button, ButtonLink, Foot, Ledger, Name, News, OsSign, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
-  type LedgerLine, type StageSide,
+  atMost, Button, ButtonLink, Foot, Ledger, Name, News, Device, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, TopLine, useSay,
+  type LedgerLine,
 } from "@/design";
 import { PlusSign } from "@/design/icons";
 import { phoneWindow } from "@/lib/demo/own-window";
@@ -27,6 +28,7 @@ import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
 import { aboutOf, clock, goToPhone, howLongSo, KIND, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import { cn } from "@/lib/utils";
 import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
 import type { Told } from "@/outside/actions";
 
@@ -37,7 +39,8 @@ const NEW_MAC = `${PLACES.macs}/new`;
 export type TellMe = (form: FormData) => Promise<Told>;
 
 /** Home: what comes in, what I have, what goes out, and the five services between the two. */
-export function Home({ tellMe }: { tellMe: TellMe }) {
+/** `api`: where the places of the network are asked for, for the lights on the globe. */
+export function Home({ tellMe, api = "" }: { tellMe: TellMe; api?: string }) {
   const { id, error } = useWorkspace();
   if (!id && error) {
     return (
@@ -47,10 +50,10 @@ export function Home({ tellMe }: { tellMe: TellMe }) {
       </main>
     );
   }
-  return <Mine key={id ?? ""} workspace={id ?? ""} tellMe={tellMe} />;
+  return <Mine key={id ?? ""} workspace={id ?? ""} tellMe={tellMe} api={api} />;
 }
 
-function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
+function Mine({ workspace, tellMe, api }: { workspace: string; tellMe: TellMe; api: string }) {
   const me = useMe();
   const admin = useAdmin();
   const read = useWallet();
@@ -74,45 +77,77 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
     if (working.length) pauses.press(working, true);
   };
   return (
-    <main id="page" tabIndex={-1} className="io has-bar outline-none">
+    <main id="page" tabIndex={-1} className="io dark mine has-bar outline-none">
       <h1 className="sr-only">Home</h1>
-      <TopLine me={me} admin={admin} left={ink(left)} right={ink(right)} />
-      <Stage
-        in={{ ...left, ref: side, room }}
-        out={right}
-        busy={read.loading}
-        lines={<Services macs={pauses.macs} phones={phones.list} left={left} right={right} link={link} tellMe={tellMe} />}
-      >
-        <Have
-          ref={plate}
-          read={read}
-          whose={all.length > 1 ? <Whose workspace={workspace} /> : undefined}
-          below={
-            on > 1 ? (
-              <>
-                <span>{count(on)} things are on.</span>
-                {open.every((p) => p.stays) ? (
-                  <Button look="word" busy={phones.busy || pauses.busy.length > 0} onClick={pauseAll}>
-                    {working.length ? "Pause all" : "Pause all phones"}
-                  </Button>
-                ) : null}
-              </>
-            ) : undefined
-          }
-        />
-      </Stage>
+      <TopLine me={me} admin={admin} />
+      <LivePlaces api={api}>
+        <div className="sky" aria-busy={read.loading || undefined}>
+          <Globe />
+          <HowMany />
+          <Have
+            ref={plate}
+            read={read}
+            whose={all.length > 1 ? <Whose workspace={workspace} /> : undefined}
+            below={
+              on > 1 ? (
+                <>
+                  <span>{count(on)} things are on.</span>
+                  {open.every((p) => p.stays) ? (
+                    <Button look="word" busy={phones.busy || pauses.busy.length > 0} onClick={pauseAll}>
+                      {working.length ? "Pause all" : "Pause all phones"}
+                    </Button>
+                  ) : null}
+                </>
+              ) : undefined
+            }
+          />
+        </div>
+        <div className="pair">
+          <Panel at="in" side={left} box={side} room={room} />
+          <Panel at="out" side={right} />
+        </div>
+        <section className="use5">
+          <h2>What I can do here</h2>
+          <Services macs={pauses.macs} phones={phones.list} link={link} tellMe={tellMe} />
+        </section>
+      </LivePlaces>
+      {admin ? (
+        <section className="admin1" aria-label="Administrator view">
+          <div>
+            <h2>Administrator view</h2>
+            <p>Every computer, every connection and every customer, and what each of us has changed.</p>
+          </div>
+          <ButtonLink look="line" small href={admin}>
+            Go in
+          </ButtonLink>
+        </section>
+      ) : null}
       <Last read={read} href={link(PLACES.balance)} />
       <Foot />
     </main>
   );
 }
 
-
-/** What the words of a place are written in: the line at the top stands on it. */
-function ink({ tone, on }: StageSide): string | undefined {
-  if (!on) return undefined;
-  return tone === "sun" ? "#0a1330" : "#fff";
+/** What one of the two plates of glass shows. `on`: it runs now, and only then it has its light. */
+interface PanelSide {
+  tone: "sun" | "night" | "bad";
+  on?: boolean;
+  /** Nothing yet, and an offer. */
+  fresh?: boolean;
+  children: React.ReactNode;
 }
+
+/** `room`: so high it is at least, in pixels, before its answer is there. */
+const Panel = ({ at, side: { tone, on, fresh, children }, box, room }: { at: "in" | "out"; side: PanelSide; box?: React.Ref<HTMLElement>; room?: number }) => (
+  <section
+    ref={box}
+    style={room ? { minHeight: room } : undefined}
+    className={cn("panel", at, tone, on && "on", fresh && "fresh")}
+    aria-label={at === "in" ? "What comes in" : "What goes out"}
+  >
+    {children}
+  </section>
+);
 
 // ---- the balance -----------------------------------------------------------
 
@@ -267,7 +302,7 @@ function Computers({ macs }: { macs: HomeMac[] }) {
           <li key={name}>
             <Link href={href as Route}>
               <span className="pic">
-                <OsSign os={system} />
+                <Device os={system} />
               </span>
               <b>{name}</b> <small>{says}</small>
             </Link>
@@ -294,7 +329,7 @@ function Computers({ macs }: { macs: HomeMac[] }) {
         <Link href={NEW_MAC as Route}>
           <span className="pic">
             {KINDS.map(({ system }) => (
-              <OsSign key={system} os={system} />
+              <Device key={system} os={system} />
             ))}
             <PlusSign />
           </span>
@@ -332,7 +367,7 @@ function Came({ now, read }: { now: bigint; read: Wallet }) {
 }
 
 /** `pauses`: null while two things are on, for then all of them are paused at once, in the middle. */
-function comes(read: Wallet, pauses: Pauses | null, first: boolean): StageSide {
+function comes(read: Wallet, pauses: Pauses | null, first: boolean): PanelSide {
   const { macs, loading, own } = read;
   if (loading) return { tone: "sun", children: <Give /> };
   if (!own && macs?.length) {
@@ -466,7 +501,7 @@ const Take = () => (
   </p>
 );
 
-function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string; first: boolean }): StageSide {
+function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string; first: boolean }): PanelSide {
   const { list } = phones;
   const all = link(PLACES.phones);
   if (read.loading) return { tone: "night", children: <Take /> };
@@ -501,7 +536,7 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
               <li key={kind}>
                 <div className="c">
                   <span className="pic">
-                    <OsSign os={kind} />
+                    <Device os={kind} />
                   </span>
                   <b>{KIND[kind]}</b> <small>in my browser</small>
                 </div>
@@ -594,7 +629,7 @@ function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNo
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<OsSign os={platform === "android" ? "android" : "ios"} mark={isOpen(phone) ? undefined : "paused"} />}
+      picture={<Device os={platform === "android" ? "android" : "ios"} mark={isOpen(phone) ? undefined : "paused"} />}
     >
       {children}
     </PhoneCard>

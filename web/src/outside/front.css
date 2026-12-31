@@ -303,10 +303,7 @@
     line-height: 1.25;
   }
   .comps1 .os {
-    font-size: 2.25rem;
-  }
-  .comps1 .os.linux > img {
-    filter: none;
+    font-size: 3.25rem;
   }
   .comps1 b,
   .comps1 small {

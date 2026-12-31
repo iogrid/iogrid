@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { KINDS } from "@/components/home/kinds";
 import { GRID_DOLLARS, OWNER_PERCENT, ownerDay, TEST_MONEY } from "@/content/products";
-import { ButtonLink, Details, OsSign, Row, Rows, Section } from "@/design";
+import { ButtonLink, Details, Device, Row, Rows, Section } from "@/design";
 import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
 import { whoIsHere } from "@/lib/has-session";
@@ -84,7 +84,7 @@ export default async function PublicPage() {
             <ul className="comps1" aria-label="Computers you can share">
               {KINDS.map(({ system, name, says }) => (
                 <li key={name}>
-                  <OsSign os={system} />
+                  <Device os={system} />
                   <span>
                     <b>{name}</b> <small>{says}</small>
                   </span>

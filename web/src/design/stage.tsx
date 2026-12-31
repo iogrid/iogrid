@@ -26,12 +26,10 @@ export interface StageProps {
   /** The `Plate`. */
   children: React.ReactNode;
   busy?: boolean;
-  /** The lines of the services: from the left half through the plate to the right one. */
-  lines?: React.ReactNode;
 }
 
 /** In, balance, out: always in this order. On a computer from left to right, on a mobile from top to bottom. */
-export function Stage({ in: comes, out: goes, children, busy, lines }: StageProps) {
+export function Stage({ in: comes, out: goes, children, busy }: StageProps) {
   const seam = comes.folded ? "30%" : goes.folded ? "70%" : "50%";
   const side = (at: "in" | "out", { tone: of, on, folded, fresh, children: inside, ref, room }: StageSide) => (
     <section
@@ -44,18 +42,10 @@ export function Stage({ in: comes, out: goes, children, busy, lines }: StageProp
     </section>
   );
   return (
-    <div className={cn("stage home", busy && "ld", lines && "five")} aria-busy={busy || undefined} style={{ "--seam": seam } as React.CSSProperties}>
-      {lines ? (
-        <>
-          <div className={cn(tone(comes.tone, comes.on), "half")} />
-          <div className={cn(tone(goes.tone, goes.on), "half r")} />
-          <div className="plate plbg" />
-        </>
-      ) : null}
+    <div className={cn("stage home", busy && "ld")} aria-busy={busy || undefined} style={{ "--seam": seam } as React.CSSProperties}>
       {side("in", comes)}
       {children}
       {side("out", goes)}
-      {lines}
     </div>
   );
 }

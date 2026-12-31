@@ -106,7 +106,8 @@ async function open() {
 const comes = () => screen.getByRole("region", { name: "What comes in" });
 const goes = () => screen.getByRole("region", { name: "What goes out" });
 const plate = () => screen.getByRole("region", { name: "Balance" });
-const five = () => within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem");
+/** The cards themselves: what stands in one is a list too. */
+const five = () => [...screen.getByRole("list", { name: "The five services" }).children] as HTMLElement[];
 const bar = () => within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
 const text = (e: Element) => e.textContent!.replace(/\s+/g, " ").trim();
 const says = (e: HTMLElement) => [...e.querySelectorAll("h2, p")].map(text).join(" ");
@@ -305,6 +306,19 @@ it("keeps the room that what comes in had the last time, until the answer is the
   await open();
   expect(comes().style.minHeight, "a window of another width has other lines").toBe("");
   vi.unstubAllGlobals();
+});
+
+it("shows whoever runs ioGrid the way to the administrator view, and nobody else", async () => {
+  await open();
+  expect(screen.queryByRole("region", { name: "Administrator view" })).toBeNull();
+  cleanup();
+  render(
+    <Frame me="Sam" admin="https://admin.example.com">
+      <Home tellMe={tellMe} />
+    </Frame>,
+  );
+  await passes(0);
+  expect(within(screen.getByRole("region", { name: "Administrator view" })).getByRole("link", { name: "Go in" })).toHaveAttribute("href", "https://admin.example.com");
 });
 
 describe("an account that is stopped", () => {
