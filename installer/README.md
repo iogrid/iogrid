@@ -68,8 +68,8 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 | | macOS | Linux | Linux, `IOGRID_VPN=1` | Windows |
 |---|---|---|---|---|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | the same | `%ProgramFiles%\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host`, `org.iogrid.tools` and `org.iogrid.update` | systemd user unit `iogridd` | systemd system unit `iogridd` | service `iogridd` |
-| Runs as | account `_iogrid`, without a password; the last two as root | the person | account `iogrid`, may manage the network | LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon`, `org.iogrid.vm-host`, `org.iogrid.tools` and `org.iogrid.update` | systemd user unit `iogridd`, and `iogrid-update` of the system | systemd system units `iogridd` and `iogrid-update` | service `iogridd` |
+| Runs as | account `_iogrid`, without a password; the last two as root | the person; `iogrid-update` as root | account `iogrid`, may manage the network; `iogrid-update` as root | LocalService |
 | State folder | `/private/var/iogrid` | `~/.iogrid` | `/var/lib/iogrid` | `%ProgramData%\iogrid` |
 | Log | `/private/var/log/iogrid/iogridd.log` | `journalctl --user -u iogridd` | `journalctl -u iogridd` | `iogridd.log` in the state folder |
 
@@ -136,6 +136,9 @@ Good to know:
 - **New versions on a Mac** come without the installer, too. The service `org.iogrid.update` is root,
   starts when iogridd wants one, and runs `install.sh update <folder>` of the new, signed program
   ([auto-update/](./auto-update/README.md)).
+- **New versions on Linux** come in the same way, through the service `iogrid-update` of the system. It is there when
+  the program was put in place by the command, only root can change its folder, and it was built with our key.
+  Otherwise `iogridd status` says how the next version comes. On Alpine run the command again.
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
 - **A Mac that builds stays awake while it is plugged in,** so that an order finds it. The screen
@@ -192,7 +195,7 @@ Good to know:
 
   The command from the website then pairs the machine and starts the service, as without them. An
   update starts the services that run again, with the new program. New versions come with `apt upgrade` and
-  `dnf upgrade`; the updates that Ubuntu and Debian make by themselves at night take only their own packages.
+  `dnf upgrade`, and not by themselves; the updates that Ubuntu and Debian make by themselves at night take only their own packages.
 
   The key that dnf asks about is `5506 0335 4B25 5EAF F2C5 C3E6 A87C C39B F5A4 8365`.
 - **Windows on ARM** runs the amd64 program.
@@ -200,7 +203,8 @@ Good to know:
 `iogridd uninstall` stops the program and removes the service, the identity and the
 settings. It finds the state folder in the service that is installed; for a VPN exit on
 Linux it is `sudo iogridd uninstall`. On Linux these folders go with all that is in them,
-and so does the one that the installer took the identity from.
+and so does the one that the installer took the identity from. What gets new versions belongs to root also
+beside the service of a person: `iogridd uninstall` then says that `sudo iogridd uninstall` removes it.
 
 ## Files
 
@@ -210,8 +214,9 @@ and so does the one that the installer took the identity from.
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
+| `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -233,7 +238,7 @@ already it opens nothing and asks nothing.
    is red. To see before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
 3. When all its jobs are green, it publishes the programs, the packages, the phone
    for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
-   names by its checksum), a
+   names by its checksum), the list of the programs (`iogridd.json`), a
    `.sha256` for each and `SHA256SUMS` into the release of the tag and into
    `provider-latest`.
 4. For WinGet, start `winget-submit.yml` by hand with the version.
@@ -287,6 +292,20 @@ already it opens nothing and asks nothing.
    a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
    `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
+7. For computers with Linux to take the version by themselves, the signing service puts `iogridd.json.sig` into the
+   release of the tag, beside `iogridd.json`: the Ed25519 signature over exactly the bytes of that file, in base64
+   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). Without it they stay as they are, and the command
+   works. It asks GitHub first who made the file, as for `Mac.tar.gz`:
+
+   ```bash
+   gh attestation verify iogridd.json --repo iogrid/iogrid --source-ref refs/tags/provider-v0.1.20 \
+     --signer-workflow iogrid/iogrid/.github/workflows/installer-ci.yml
+   ```
+
+   The programs know the key by the variable `UPDATE_KEY` of the repository, its public half: 32 bytes in base64. A
+   second one, for the day when the key changes, is `UPDATE_KEY_NEXT`. A program that is built without them does not
+   update itself.
+
 The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
 [`linux/iogrid.asc`](./linux/iogrid.asc) is its public half; a second copy of the key lies outside of GitHub. A pull request
@@ -318,3 +337,7 @@ remove them. What a Mac gets depends on its memory, and the Mac of a pull reques
 than that of a release. So each of them goes both ways: `e2e.sh` serves `install.sh` with 16 GB in
 the place of what the Mac says, and with 8. The scripts install and remove the program for real:
 run them only on a machine that can be thrown away.
+
+`installer-ci.yml` does not run `test/updates.sh`: it needs three programs that are built for it, and emulates
+another processor for about an hour. Run it by hand after a change of what gets new versions on Linux
+(`daemon/crates/update`, `update_host.rs` of `platform-linux`, the parts of `install.sh` for it).

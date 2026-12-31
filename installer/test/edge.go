@@ -1,10 +1,12 @@
 //go:build ignore
 
-// The edge of our service for help-over-the-line.sh. The program has one address for all of our service, and
+// The edge of our service for help-over-the-line.sh and updates.sh. The program has one address for all of our service, and
 // infra/k8s/traefik/ingressroutes.yaml shares it out; here this does. It writes no request down: the path of a question
 // says which Mac helps.
 //
 //	edge <address to listen on> <providers-svc> <program-gateway>
+//
+// With EDGE_CERT and EDGE_KEY in its environment, two files, it speaks TLS.
 //
 // BREAK in its environment makes one thing wrong, which the kit has to find:
 //
@@ -91,5 +93,9 @@ func main() {
 	server := &http.Server{Addr: os.Args[1], Handler: all, ReadHeaderTimeout: 10 * time.Second, Protocols: new(http.Protocols)}
 	server.Protocols.SetHTTP1(true)
 	server.Protocols.SetUnencryptedHTTP2(true)
+	if cert := os.Getenv("EDGE_CERT"); cert != "" {
+		server.Protocols.SetHTTP2(true)
+		log.Fatal(server.ListenAndServeTLS(cert, os.Getenv("EDGE_KEY")))
+	}
 	log.Fatal(server.ListenAndServe())
 }
