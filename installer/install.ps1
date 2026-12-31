@@ -9,6 +9,8 @@
 # the Windows service "iogridd". If the new program does not come up, program, service,
 # settings and what ran are put back, and the code is unused. When it runs, the code is
 # used and this machine is paired. The state folder %ProgramData%\iogrid is used as it is.
+# When a machine that is paired already gets a code that is not good, the program is
+# updated, and the end is an error that says that the code was not used.
 #
 # Options, given like IOGRID_PAIR_CODE:
 #   IOGRID_VERSION          this version instead of the newest one
@@ -246,14 +248,16 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             $lines += "`$env:IOGRID_PAIR_CODE = [IO.File]::ReadAllText('$quoted'); Remove-Item '$quoted'"
         }
         $source = if ($PSCommandPath) { "& '$($PSCommandPath -replace "'", "''")'" } else { 'iwr -useb https://iogrid.org/install/win | iex' }
-        $lines += "`$failed = 0; try { $source } catch { Write-Host `$_ -ForegroundColor Red; `$failed = 1 }"
-        $lines += "Read-Host 'Press Enter to close this window'; exit `$failed"
+        # 4: the program is there and runs, but the code was not used.
+        $lines += "`$ends = 0; try { $source } catch { Write-Host `$_ -ForegroundColor Red; `$ends = if (`"`$_`" -like 'The program is *') { 4 } else { 1 } }"
+        $lines += "Read-Host 'Press Enter to close this window'; exit `$ends"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lines -join "`n"))
         try {
             $window = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
         } finally {
             if ($note) { Remove-Item $note -Force -ErrorAction SilentlyContinue }
         }
+        if ($window.ExitCode -eq 4) { throw 'iogrid is installed and runs, but the code was not used. The other window said why.' }
         if ($window.ExitCode -ne 0) { throw 'iogrid was not installed. The other window said why.' }
         Say 'Done.'
         return
@@ -324,6 +328,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $done = $false
     $paused = $false    # the job is stopped
     $shut = $null       # where the open folder of the program is now
+    $refused = $false   # the code was not taken
     $made = $false      # the state folder is a new one
     $aside = $null      # where the one that was there is now
     $stateFiles = 'config.toml', 'cert.pem', 'key.pem'
@@ -393,6 +398,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             } elseif ($LASTEXITCODE -ne 0) {
                 Say 'This machine is paired already: going on with the update, without the code. The reason is above.'
                 $code = $null
+                $refused = $true
             }
         }
 
@@ -523,6 +529,8 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     foreach ($pair in @($folder, $shut), @($state, $aside)) {
         if ($pair[1]) { Say "Other accounts could change the folder that was in $($pair[0]). It is in $($pair[1]) now, and nothing uses it." }
     }
+    # Whoever gave a code counts on what it brings, such as a limit, so this is no success.
+    if ($refused) { throw 'The program is up to date and runs as the machine that it was, but the code was not used, so nothing of it counts. The reason is above.' }
     Say $(if ($byItself) { 'Done. It starts by itself from now on, and new versions come by themselves.' } else { 'Done. It starts by itself from now on. To update it, run the same command without the code.' })
     Say "State, in an administrator window: & '$program' status    Log: $(Join-Path $state 'iogridd.log')"
 }
