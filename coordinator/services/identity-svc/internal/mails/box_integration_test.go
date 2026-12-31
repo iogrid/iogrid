@@ -324,6 +324,23 @@ func TestOneMailForOneEvent(t *testing.T) {
 	e.states("long ago")
 }
 
+// Whoever has bought GRID for a team gets the mail about it, and not the owner of the team.
+func TestTheMailGoesToWhoeverIsNamed(t *testing.T) {
+	e := newEnv(t)
+	ann, _ := e.person("ann@example.org")
+	_, team := e.person("owner@example.org")
+	paid := news.Event{Kind: news.Paid, Name: "a payment", About: team.String(), User: ann, At: time.Now()}
+	b := e.box()
+	e.tell(b, paid, news.Taken)
+	e.tell(b, paid, news.Known)
+	e.all(b)
+	e.got("hers", "ann@example.org: Your GRID are here")
+	paid.Workspace = team
+	if state, err := b.Tell(bg, paid); !errors.Is(err, ErrBad) {
+		t.Errorf("a person and a workspace: %q, %v", state, err)
+	}
+}
+
 func TestServerIsAwayAndComesBack(t *testing.T) {
 	e := newEnv(t)
 	ann, _ := e.person("ann@example.org")

@@ -55,7 +55,8 @@ func (f *fakeWorkloads) GetWorkload(_ context.Context, r *connect.Request[worklo
 			Id: &commonv1.UUID{Value: testWorkloadID}, Status: "failed", StartedAt: timestamppb.New(f.started),
 			Labels: map[string]string{"dispatched_provider_id": "mac-1", "result_note": "why", "result_abandoned": "true",
 				"queue_position": "3", "waiting_reason": "busy", "given_back": "1", "builds_before": "0", "mac_renews": "true", "none_can": "true",
-				"result_failure": "machine", "result_measured": `{"xcode":"26.5"}`},
+				"result_failure": "machine", "result_measured": `{"xcode":"26.5"}`,
+				"last_seen_at": f.started.Add(6 * time.Minute).Format(time.RFC3339Nano), "left_at": f.started.Add(-time.Minute).Format(time.RFC3339Nano)},
 		},
 		Result: &workloadsv1.WorkloadResult{ExitCode: -1},
 	}), nil
@@ -105,7 +106,8 @@ func TestConnectClient_AddressesTheBuildsWorkload(t *testing.T) {
 	}
 	st, err := c.Lookup(ctx, testBuildID)
 	wantState := State{Status: "failed", ProviderID: "mac-1", Note: "why", ExitCode: -1, StartedAt: f.started, Abandoned: true,
-		QueuePosition: 3, WaitingReason: "busy", MacRenews: true, NoneCan: true, GivenBack: 1, BuildsBefore: new(int), Failure: "machine", Measured: `{"xcode":"26.5"}`}
+		QueuePosition: 3, WaitingReason: "busy", MacRenews: true, NoneCan: true, GivenBack: 1, BuildsBefore: new(int), Failure: "machine", Measured: `{"xcode":"26.5"}`,
+		LastSeen: f.started.Add(6 * time.Minute), LeftAt: f.started.Add(-time.Minute)}
 	if err != nil || !reflect.DeepEqual(st, wantState) { // 0 builds is not the same as not known
 		t.Fatalf("Lookup = %+v, %v; want %+v", st, err, wantState)
 	}

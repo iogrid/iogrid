@@ -148,6 +148,21 @@ func (h *SubmissionHandler) GetWorkload(
 	}), nil
 }
 
+// lastSigns says when the Mac that has the build was last heard of, and the same of the last one that had begun
+// it and has it no more: build-gateway charges a phone until then.
+func lastSigns(attempts []*store.Assignment, labels map[string]string) {
+	for _, a := range attempts { // the newest is the last
+		if !a.Accepted || a.LastSeenAt.IsZero() {
+			continue // it has not begun
+		}
+		name := "last_seen_at"
+		if a.LatestStatus == store.StatusRejected { // it had begun, and the build came back (store.BuildAttempt.Began)
+			name = "left_at"
+		}
+		labels[name] = a.LastSeenAt.UTC().Format(time.RFC3339Nano)
+	}
+}
+
 // buildState is GetWorkload for a build: what the build-gateway, its only
 // caller, needs to bring its own record up to date (#843), and nothing else. So
 // no source, no command, no customer, and no attempt id, with which a provider
@@ -177,13 +192,16 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		out.Workload.Labels["queue_position"], out.Workload.Labels["waiting_reason"] = strconv.Itoa(place), reason
 	}
 	var attempts []*store.Assignment
-	if w.Status != store.StatusQueued {
+	if w.Status != store.StatusQueued || w.GivenBack > 0 {
 		var err error
 		if attempts, err = h.Store.AssignmentsForWorkload(ctx, w.ID); err != nil {
 			return nil, err
 		}
 	}
-	if n := len(attempts); n > 0 {
+	if w.Program == nil { // of a program programState has said it
+		lastSigns(attempts, out.Workload.Labels)
+	}
+	if n := len(attempts); n > 0 && w.Status != store.StatusQueued {
 		if version := w.VersionOf(attempts[n-1].Image); version != "" {
 			out.Workload.Labels["xcode_version"] = version
 		}

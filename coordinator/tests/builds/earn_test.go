@@ -64,10 +64,11 @@ func (p *phone) change(sql string, value any) {
 	}
 }
 
-// runs makes the phone be in its n-th minute, for fifty seconds yet. Its machine began two minutes before that, which nobody pays.
+// runs makes the phone be in its n-th minute, for forty seconds yet. Its machine began two minutes before that, which nobody pays.
+// It is twenty seconds in it, because a slice counts until its Mac was last heard of, and that is up to ten seconds ago.
 func (p *phone) runs(n int) {
 	p.t.Helper()
-	p.began(time.Duration(n+1)*time.Minute+10*time.Second, time.Duration(n-1)*time.Minute+10*time.Second)
+	p.began(time.Duration(n+1)*time.Minute+20*time.Second, time.Duration(n-1)*time.Minute+20*time.Second)
 }
 
 // began says how long ago its machine began, and how long ago the phone showed its first picture.
