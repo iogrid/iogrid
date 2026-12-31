@@ -13,13 +13,6 @@ export const HomeDrawing = ({ large }: { large?: boolean }) => (
   </svg>
 );
 
-/** The way of one service, from who gives to who gets. `on`: something goes along it now. `soon`: nobody can use it yet. */
-export const Wire = ({ on, soon }: { on?: boolean; soon?: boolean }) => (
-  <span className={cn("wire", on && "on", soon && "soon")} aria-hidden="true">
-    <i />
-  </span>
-);
-
 /**
  * The line between a side and the balance. `on`: it moves, and the mark says which way. Dashed when nothing runs.
  */
