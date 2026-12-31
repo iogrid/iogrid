@@ -12,9 +12,10 @@ use iogrid_workload_ios::RunnerChoice;
 use crate::{DaemonConfig, DaemonStateView};
 
 /// What a person reads after `iogridd pause`.
-pub const PAUSED: &str = "Paused: this machine takes no builds and no traffic any more, also \
-                          after a restart. A build that runs now goes on to its end. To go \
-                          on: iogridd resume";
+pub const PAUSED: &str = "Paused: this machine takes nothing new, also after a restart. What is \
+                          open for customers goes on to its end: a build, a phone, a \
+                          connection. Their programs end now, and so does the way out for your \
+                          own iPhone. To go on: iogridd resume";
 /// What a person reads after `iogridd resume`.
 pub const RESUMED: &str = "This machine works again.";
 
@@ -128,12 +129,13 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
 fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
     let why = match reason {
         "manually_paused" => {
-            let paused = "You have paused this machine: it takes no builds and no traffic. To \
-                          go on: iogridd resume";
+            let paused = "You have paused this machine: it takes nothing new, and what is open \
+                          goes on to its end. To go on: iogridd resume";
             return Some(paused.into());
         }
         "operations_pause" => {
-            let paused = "iogrid has paused this machine: it takes no builds and no traffic now";
+            let paused = "iogrid has paused this machine: it takes nothing new now, and what is \
+                          open goes on to its end";
             return Some(paused.into());
         }
         "user_active" => "somebody uses this machine (idle_only)",
@@ -385,6 +387,14 @@ mod tests {
                 "{said}"
             );
             assert_eq!(code, 0);
+            // What is open is not cut, so no sentence says that there is no traffic any more.
+            for says in [second, PAUSED] {
+                assert_eq!(
+                    says.contains("goes on to its end"),
+                    !says.starts_with("Traffic"),
+                    "{says}"
+                );
+            }
         }
     }
 

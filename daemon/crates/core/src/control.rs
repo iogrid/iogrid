@@ -52,7 +52,7 @@ pub enum Ask {
     Status,
     /// With which key do customers check what this Mac has built? It is public.
     SigningKey,
-    /// Take no builds and no traffic, until `Resume`.
+    /// Take nothing new, until `Resume`.
     Pause,
     /// Go on.
     Resume,

@@ -14,7 +14,7 @@
 //!    iOS builds on this Mac.
 //!  * `iogridd signing-key`       — print the public key for the results of iOS
 //!    builds.
-//!  * `iogridd pause`, `resume`   — take no work until told to go on.
+//!  * `iogridd pause`, `resume`   — take no new work until told to go on.
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
@@ -231,8 +231,8 @@ enum Cmd {
     /// Print the public key with which customers check what this Mac has built, and its
     /// fingerprint. Give them this on a way that is not the server.
     SigningKey,
-    /// Take no builds and no traffic any more, until `resume`. A build that runs now goes
-    /// on to its end.
+    /// Take nothing new, until `resume`. A build, a phone or a connection that is open now goes
+    /// on to its end; programs of customers end.
     Pause,
     /// Work again after `pause`.
     Resume,
