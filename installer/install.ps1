@@ -131,15 +131,14 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         }
     }
     $sid = [Security.Principal.SecurityIdentifier]
-    # Whether anybody can change this folder beside the system, administrators, the installer of
-    # Windows itself, and $me.
+    # Whether anybody can change this folder, or the files in it, beside the system, administrators, the
+    # installer of Windows itself, and $me. S-1-3-0 is nobody: it stands for who makes a file.
     function Test-Open([string]$path, [string]$me) {
-        $may = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', $me
+        $may = 'S-1-3-0', 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', $me
         $acl = Get-Acl $path
         # Write, delete, change the rights or the owner, and the short words for them.
         $others = $acl.GetAccessRules($true, $true, $sid) | Where-Object {
             $_.AccessControlType -eq 'Allow' -and $may -notcontains $_.IdentityReference.Value -and
-            -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
             ([int]$_.FileSystemRights -band 0x500D0156)
         }
         $others -or $may -notcontains $acl.GetOwner($sid).Value

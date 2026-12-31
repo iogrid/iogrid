@@ -63,12 +63,12 @@ function Test-Nothing {
     Test-NothingBeside 'when nothing is installed'
     if ((Test-Path $program) -or (Test-Path $updater) -or (Test-Path $state) -or (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
 }
-# Who can change this file or folder, beside the system, administrators and the installer of Windows.
+# Who can change this file or folder, or the files in it, beside the system, administrators and the
+# installer of Windows. S-1-3-0 stands for who makes a file.
 function Get-Others([string]$path) {
     @((Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
-        $_.AccessControlType -eq 'Allow' -and ([int]$_.FileSystemRights -band 0x500D0156) -and
-        -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)
-    } | ForEach-Object { $_.IdentityReference.Value } | Where-Object { $_ -notmatch '^S-1-5-(18|32-544|80-956008885-.*)$' }) -join ' '
+        $_.AccessControlType -eq 'Allow' -and ([int]$_.FileSystemRights -band 0x500D0156)
+    } | ForEach-Object { $_.IdentityReference.Value } | Where-Object { $_ -notmatch '^S-1-(3-0|5-(18|32-544|80-956008885-.*))$' }) -join ' '
 }
 # A folder with a file, as only administrators can make it. Nothing that the installer does may change
 # who can write there.
@@ -381,8 +381,9 @@ for ($i = 1; ; $i++) {
     Wait-Up 'after a restart'
     Same (Get-ProviderId) $id 'provider id'
 
-    Step 'Somebody has opened the folder of the program to all, and the new one does not come up: all is as it was'
-    & icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+    Step 'Somebody has opened the files of the program to all, and the new one does not come up: all is as it was'
+    # Only the files that are in it: the folder itself looks closed.
+    & icacls.exe $folder /grant '*S-1-5-32-545:(OI)(IO)M' /Q | Out-Null
     $theirs = Join-Path $folder 'theirs.txt'
     Set-Content $theirs 'of somebody else' -Encoding ascii
     Offer $broken
