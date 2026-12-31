@@ -236,8 +236,8 @@ mod tests {
         assert!(SCRIPT.contains(text));
         let words: Vec<&str> = PAGE.split_whitespace().collect();
         assert!(words.join(" ").contains(
-            "On its battery it sleeps as you are used to. While it builds an app for somebody it stays awake until that \
-             is done, whatever you choose here."
+            "On its battery it sleeps as you are used to. While it builds an app for somebody, gets ready what it \
+             builds with or takes a new version of ioGrid, it stays awake until that is done, whatever you choose here."
         ));
     }
 

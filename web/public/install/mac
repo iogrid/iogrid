@@ -1055,10 +1055,11 @@ find_network() {
 # Every iogridd of this person, of root and of the system service, also under the
 # file name of the download. Linux cuts the name of a process after 15 characters.
 # pgrep also lists the ones that have ended and that their parent never collected.
+# A new pgrep warns about a pattern that is longer than 15 characters itself.
 processes() {
     ids=$(id -u "$PERSON"),0
     if id "$SERVICE_USER" >/dev/null 2>&1; then ids="$ids,$(id -u "$SERVICE_USER")"; fi
-    pgrep -x -U "$ids" 'iogridd(-(darwin|linux)-.*)?' \
+    pgrep -x -U "$ids" 'iogridd(-[dl].*)?' \
         | while read -r pid; do is_gone "$pid" || echo "$pid"; done
 }
 
