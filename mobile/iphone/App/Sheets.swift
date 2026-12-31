@@ -46,24 +46,6 @@ struct ProtectionView: View {
 
     var body: some View {
         Panel(title: "Protection") {
-            #if targetEnvironment(simulator)
-            Section {
-                ForEach(Look.all.indices, id: \.self) { i in
-                    Button { Look.choose(i) } label: {
-                        HStack(spacing: 14) {
-                            HStack(spacing: -8) {
-                                ForEach(Array([Look.all[i].night, Look.all[i].ice, Look.all[i].sun].enumerated()), id: \.offset) {
-                                    Circle().fill($0.element).strokeBorder(Color.veil.opacity(0.3)).frame(width: 28, height: 28)
-                                }
-                            }
-                            Text(verbatim: "\(i). \(Look.all[i].name)").foregroundStyle(Color.ink)
-                            Spacer()
-                            if i == Look.index { Image(systemName: "checkmark").foregroundStyle(Color.sun) }
-                        }
-                    }
-                }
-            } header: { Text(verbatim: "Colours (to try)") }
-            #endif
             Section {
                 Picker(selection: $choices.shield) {
                     Text("Nothing").tag(Shield.off)
@@ -110,6 +92,11 @@ struct ProtectionView: View {
                 Label("“Hey Siri, connect ioGrid”", systemImage: "waveform")
                 Link(destination: URL(string: "shortcuts://")!) { Label("Open Shortcuts", systemImage: "square.2.layers.3d.fill") }
             } footer: { Text("Say it, put it on the Action button, or let it happen by itself when you arrive somewhere.") }
+            Section {
+                NavigationLink { LooksView() } label: {
+                    LabeledContent { Text(Look.now.name) } label: { Label("Appearance", systemImage: "paintpalette.fill") }
+                }
+            }
             Section("Your privacy") {
                 fact("lock.shield.fill", "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one. Nothing leaves beside it.")
                 fact("eye.slash.fill", "What you open stays closed to your internet provider. It knows only that you use a VPN.")
@@ -204,5 +191,33 @@ struct Welcome: View {
         }
         .padding(24)
         .background(LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .night.opacity(0.92), location: 0.52), .init(color: .night, location: 0.62)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+    }
+}
+
+/// The sets of colours. A tap shows the whole app in them.
+struct LooksView: View {
+    var body: some View {
+        List {
+            ForEach(Look.all.indices, id: \.self) { i in
+                Button { Look.choose(i) } label: {
+                    HStack(spacing: 14) {
+                        HStack(spacing: -8) {
+                            ForEach(Array([Look.all[i].night, Look.all[i].ice, Look.all[i].sun].enumerated()), id: \.offset) {
+                                Circle().fill($0.element).strokeBorder(Color.veil.opacity(0.3)).frame(width: 28, height: 28)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                        Text(Look.all[i].name).foregroundStyle(Color.ink)
+                        Spacer()
+                        if i == Look.index { Image(systemName: "checkmark").foregroundStyle(Color.sun) }
+                    }
+                }
+                .accessibilityAddTraits(i == Look.index ? .isSelected : [])
+                .listRowBackground(Color.veil.opacity(0.06))
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.night.opacity(0.6))
+        .navigationTitle("Appearance")
     }
 }

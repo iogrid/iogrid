@@ -11,7 +11,7 @@ struct IoGridApp: App {
             #if targetEnvironment(simulator)
             if Pictures.scene == "widgets" { Pictures.Widgets() } else { HomeView().id(look) }
             #else
-            HomeView()
+            HomeView().id(look)
             #endif
         }
     }

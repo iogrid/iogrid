@@ -272,11 +272,11 @@ final class GlobeScene {
             let edge = min(1, p.z * 3)
             let at = CGPoint(x: p.x, y: p.y)
             context.fill(circle(at, halo), with: .radialGradient(
-                Gradient(colors: [.sun.opacity((isChosen ? 0.6 : 0.42) * edge), .clear]), center: at, startRadius: 0, endRadius: halo))
-            context.fill(circle(at, size), with: .color((isChosen ? Color.spark : Look.now.isLight ? .sun : .sunLight).opacity(edge)))
+                Gradient(colors: [.lamp.opacity((isChosen ? 0.6 : 0.42) * edge), .clear]), center: at, startRadius: 0, endRadius: halo))
+            context.fill(circle(at, size), with: .color((isChosen ? Color.spark : Look.now.isLight ? .lamp : .lampLight).opacity(edge)))
             if isChosen, !still, phase == .connecting || phase == .moving {
                 let wave = (now * 0.9).truncatingRemainder(dividingBy: 1)
-                context.stroke(circle(at, 6 + 34 * wave), with: .color(.sun.opacity((1 - wave) * edge)), lineWidth: 1.5)
+                context.stroke(circle(at, 6 + 34 * wave), with: .color(.lamp.opacity((1 - wave) * edge)), lineWidth: 1.5)
             }
         }
     }
@@ -332,8 +332,8 @@ final class GlobeScene {
         }
         let (from, to) = (on(0), on(1))
         let shade = GraphicsContext.Shading.linearGradient(
-            Gradient(colors: [Color.spark.opacity(0.75), .sun]), startPoint: CGPoint(x: from.x, y: from.y), endPoint: CGPoint(x: to.x, y: to.y))
-        context.stroke(line, with: .color(.sun.opacity(0.22)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+            Gradient(colors: [Color.spark.opacity(0.75), .lamp]), startPoint: CGPoint(x: from.x, y: from.y), endPoint: CGPoint(x: to.x, y: to.y))
+        context.stroke(line, with: .color(.lamp.opacity(0.22)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
         context.stroke(line, with: shade, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         guard phase == .on, way >= 1, !still else { return }
         for i in 0..<4 {
