@@ -47,6 +47,9 @@ public class WireGuardAdapter {
     /// Network routes monitor.
     private var networkMonitor: NWPathMonitor?
 
+    /// iogrid: a restart after an outage waits for its next try.
+    private var isRetrying = false
+
     /// Packet tunnel provider.
     private weak var packetTunnelProvider: NEPacketTunnelProvider?
 
@@ -468,8 +471,12 @@ public class WireGuardAdapter {
             } catch {
                 self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
                 // iogrid: otherwise the phone has no internet until its network changes once more.
+                guard !self.isRetrying else { return }
+                self.isRetrying = true
                 self.workQueue.asyncAfter(deadline: .now() + 2) { [weak self] in
-                    guard let self = self, case .temporaryShutdown = self.state, let path = self.networkMonitor?.currentPath else { return }
+                    guard let self = self else { return }
+                    self.isRetrying = false
+                    guard case .temporaryShutdown = self.state, let path = self.networkMonitor?.currentPath else { return }
                     self.didReceivePathUpdate(path: path)
                 }
             }

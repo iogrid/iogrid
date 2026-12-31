@@ -41,12 +41,13 @@ struct Place: Identifiable, Hashable, Codable, Sendable {
     /// somebody's own choice.
     var isHub: Bool { Self.hubs.contains(id) }
 
-    /// Where to go in on the way to a place: at large crossings near the phone, in another country than the place. Three,
-    /// in case that one is switched off.
+    /// Where to go in on the way to a place: at large crossings near the phone, in another country than the place. Six,
+    /// because the tunnel may have to do with them for a day; those that nobody has seen lately come last.
     static func entries(among places: [Place], to goal: Place, from here: Point?) -> [Place] {
         guard let start = here ?? goal.point else { return [] }
-        func way(_ place: Place) -> Double { place.point.map(start.distance) ?? .infinity }
-        return Array(places.filter { $0.isHub && $0.country != goal.country }.sorted { way($0) < way($1) }.prefix(3))
+        let there = Set(places.map(\.id))
+        func way(_ place: Place) -> Double { (place.point.map(start.distance) ?? .infinity) + (there.contains(place.id) ? 0 : 100_000) }
+        return Array(hubs.map(Place.init(id:)).filter { $0.country != goal.country }.sorted { way($0) < way($1) }.prefix(6))
     }
 
     static let hubs: Set = [
