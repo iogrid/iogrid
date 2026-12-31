@@ -12,15 +12,16 @@
 //	                          //   workloads that don't have a single
 //	                          //   provider, e.g. bandwidth pools)
 //	    WorkloadType  string  // DOCKER | GPU | IOS_BUILD | ANDROID_BUILD | BANDWIDTH
-//	    Quantity      int64   // bytes or seconds
-//	    CostCents     int64   // computed at submission time
+//	    Quantity      int64   // bytes or seconds, never negative
+//	    CostCents     int64   // computed at submission time, never negative
 //	    Currency      string  // ISO 4217 — defaults to USD
 //	    RecordedAt    string  // RFC3339
 //	}
 //
 // At-least-once delivery is expected; the (workload_id) UNIQUE constraint
 // in usage_event dedupes on the database side. So a dead letter that is played in
-// again counts once as well.
+// again counts once as well. The first event of a workload is the one that stays, so
+// one without its quantity or its cost must not be stored as 0: it is a dead letter.
 package metering
 
 import (
@@ -39,14 +40,14 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
-// Event is the on-wire JSON envelope.
+// Event is the on-wire JSON envelope. The pointers tell a number that is missing from a 0.
 type Event struct {
 	WorkloadID   string `json:"workload_id"`
 	WorkspaceID  string `json:"workspace_id"`
 	ProviderID   string `json:"provider_id,omitempty"`
 	WorkloadType string `json:"workload_type"`
-	Quantity     int64  `json:"quantity"`
-	CostCents    int64  `json:"cost_cents"`
+	Quantity     *int64 `json:"quantity"`
+	CostCents    *int64 `json:"cost_cents"`
 	Currency     string `json:"currency,omitempty"`
 	RecordedAt   string `json:"recorded_at"`
 }
@@ -76,6 +77,16 @@ func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 	if e.WorkloadType == "" {
 		return store.UsageEvent{}, errors.New("workload_type is empty")
 	}
+	switch {
+	case e.Quantity == nil:
+		return store.UsageEvent{}, errors.New("quantity is missing")
+	case *e.Quantity < 0:
+		return store.UsageEvent{}, errors.New("quantity is negative")
+	case e.CostCents == nil:
+		return store.UsageEvent{}, errors.New("cost_cents is missing")
+	case *e.CostCents < 0:
+		return store.UsageEvent{}, errors.New("cost_cents is negative")
+	}
 	if e.Currency == "" {
 		e.Currency = "USD"
 	}
@@ -88,8 +99,8 @@ func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 		WorkspaceID:  workspaceID,
 		ProviderID:   providerID,
 		WorkloadType: e.WorkloadType,
-		Quantity:     e.Quantity,
-		CostCents:    e.CostCents,
+		Quantity:     *e.Quantity,
+		CostCents:    *e.CostCents,
 		Currency:     e.Currency,
 		RecordedAt:   t,
 	}, nil
