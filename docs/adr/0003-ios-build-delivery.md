@@ -427,10 +427,14 @@ for 24 hours at most, then it ends as `rejected`, and the reason says whether on
 way. No phone is ended for a build. If `workloads-svc` cannot be reached when a build is handed
 over to it, the build stays `queued` and is handed over later.
 
-A Mac that has the build and is silent for 15 minutes loses it. One that does not even ask
-again within 30 s of the hand-over, though it asks every ten, has most likely gone while its
-question was open (lid closed, network lost): the next Mac gets the build then, up to five
-times. A Mac that comes back gets `409` and stops.
+A Mac that has begun the build and is silent for 15 minutes loses it. Before `running` nothing is
+lost with the Mac, so it goes sooner: after 90 s, and after 30 s if the Mac, which asks every ten,
+has not asked even once since the hand-over (lid closed, network lost). The next Mac gets the
+build then, up to five times. A Mac that comes back gets `409` and stops.
+
+A laptop that sleeps wakes for some seconds now and then, and asks as if it were awake. So a Mac that
+was away for a minute gets builds only when it has been back for a minute. Until then it counts as
+one that is being prepared.
 
 A Mac that keeps polling can still forget a build, so `workloads-svc` has limits of its
 own. Each ends the build as `timed_out`; a report that comes before that counts.

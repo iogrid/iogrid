@@ -451,7 +451,9 @@ async fn the_line_stands_as_long_as_somebody_wants_it() {
     assert_eq!(opened.load(Ordering::SeqCst), 3);
 
     // Help with signing in has a line as long as it has a place, and that is no yes to anything else.
-    help.send_replace(Some(Place::try_from("7".repeat(32)).unwrap()));
+    let place = "7".repeat(32).try_into().unwrap();
+    let others = false;
+    help.send_replace(Some(Helping { place, others }));
     let door = becomes(true).await.unwrap();
     assert!(!own_way(door).await);
     // The same line stays for a program that comes meanwhile, and after the help.

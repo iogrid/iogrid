@@ -21,7 +21,7 @@ pub enum ImageCmd {
         /// The Xcode to copy, if not /Applications/Xcode.app.
         #[arg(long)]
         xcode: Option<PathBuf>,
-        /// Make the one with Linux for Android builds instead: about 8 GB, and no Xcode.
+        /// Make the one with Linux for Android builds instead: about 5 GB, and no Xcode.
         #[arg(long, conflicts_with = "xcode")]
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         android: bool,

@@ -36,7 +36,7 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-30T02:45:59Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-31T01:46:34Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -56,7 +56,7 @@ spec:
         - name: program-gateway
           # The image of build-gateway, which has both programs (docs/adr/0015-the-line.md): a new one is
           # written into both files by .github/workflows/coordinator-ci.yml.
-          image: harbor.openova.io/iogrid/build-gateway@sha256:74147ca51446b61d03461dfbebb09eee94ab56b7ad544262faf6b298b22ff01f
+          image: harbor.openova.io/iogrid/build-gateway@sha256:6a201f5d383d614337f85cd67c0cc2f392d8a0662396c00cf83a1a23deb0722c
           command: ["/usr/local/bin/program-gateway"]
           imagePullPolicy: IfNotPresent
           ports:
@@ -140,6 +140,11 @@ spec:
             # The way of an iPhone to the Mac of its own person (docs/contracts/sign-in-help-v1.md). It needs the line.
             - name: PROGRAM_GATEWAY_SIGN_IN_HELP
               value: "off"
+            # Which iPhones may find a Mac of somebody else by themselves (docs/contracts/sign-in-help-find-v1.md,
+            # section 3): `<SHA-256 of a ticket in hex>=<how many iPhones>,<until>`. Empty: none. Wrong: none, and an error in the log.
+            - name: SIGN_IN_HELP_FIND_TICKETS
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: SIGN_IN_HELP_FIND_TICKETS, optional: true}
           resources:
             requests:
               cpu: 50m

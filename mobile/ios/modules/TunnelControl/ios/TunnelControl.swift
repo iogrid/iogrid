@@ -140,79 +140,19 @@ public class TunnelControlModule: Module {
 
     AsyncFunction("startTunnel") { (config: TunnelConfig, promise: Promise) in
       self.loadManager { manager, _ in
-        // ── G1 root cause (#701, proven 2026-06-14 via on-wire decrypt) ──
-        //
-        // The Network Extension handshakes using ONLY the values baked into
-        // the manager's `providerConfiguration`: `clientPrivateKey` SIGNS the
-        // WG handshake and `peerPublicKey` is the SERVER identity it encrypts
-        // TO. iOS does NOT reliably push an UPDATED providerConfiguration into
-        // an ALREADY-INSTALLED tunnel config — re-`saveToPreferences` on a
-        // reused manager silently leaves the OLD config's values in the
-        // running NE. So build 181's pure-reuse assumption ("clientPrivateKey
-        // is refreshed below on every start") was wrong on-device.
-        //
-        // EVIDENCE the recreate must key on MORE than the client key:
-        // capturing a real handshake init of a phone
-        // and decrypting it with the daemon's responder static proved the
-        // init's MAC1 + static-key AEAD are computed for a STALE
-        // *peerPublicKey* — a server key from a pre-Jun-10 daemon deployment,
-        // NOT the current server key and NOT any client key.
-        // Because Noise-IK mixes the responder pubkey into BOTH the MAC1 key
-        // and the handshake hash, a stale peerPublicKey alone makes the server
-        // log "did not decapsulate against any known peer". #756 recreated the
-        // manager only when `clientPrivateKey` drifted, so it never fired for a
-        // stale *server* key — which is why build 183 still failed on-device.
-        //
-        // FIX: reuse the approved manager ONLY when EVERY identity-bearing
-        // field already baked into it (clientPrivateKey, peerPublicKey,
-        // peerEndpoint) equals what we're about to configure. Otherwise REMOVE
-        // it and recreate a fresh NETunnelProviderManager so iOS is forced to
-        // install the CURRENT config. The remove is AWAITED to completion
-        // before the re-add, which avoids the rapid remove+re-add race that
-        // produced build 180's infinite add-config / re-prompt loop. No App
-        // Group entitlement is involved — the private key still travels via
-        // providerConfiguration only. (#701)
-        // SINGLE SOURCE OF TRUTH (#789, G1 client durable fix): the device's
-        // persistent WG private key is read ONCE here and is the only key the
-        // NE will sign with. `ensureDeviceKeypair` (called by JS immediately
-        // before this) derived the PUBLIC key it registered with vpn-svc FROM
-        // this same persisted private key, so the key the server registers ==
-        // pub(this private key) == the key baked below — equal by construction,
-        // not by a separately-persisted public string that could drift.
+        // The one entry of this app in the VPN settings stays for good. iOS asks the person for
+        // a permission and the passcode for every new one, so a new one for each country would
+        // ask at each change. But iOS may go on with the values of an older start when an entry
+        // is only saved again (seen on a phone, #701 and #789): so this start hands its values
+        // over itself, as options, and the extension takes those before the saved ones.
         let currentPriv = UserDefaults.standard.string(forKey: Self.devicePrivKeyDefaultsKey) ?? ""
 
-        let bakedConfig = (manager?.protocolConfiguration as? NETunnelProviderProtocol)?
-          .providerConfiguration
-        let bakedPriv = bakedConfig?["clientPrivateKey"] as? String
-        let bakedPeerPub = bakedConfig?["peerPublicKey"] as? String
-        let bakedPeerEndpoint = bakedConfig?["peerEndpoint"] as? String
-
-        // The reuse-vs-recreate verdict is a PURE function of the baked vs.
-        // desired identity fields (#789), in TunnelManagerDecision.swift. The
-        // rule: REUSE only when an installed manager exists AND we hold a current device key AND every
-        // identity-bearing field baked into it (clientPrivateKey, peerPublicKey,
-        // peerEndpoint) already equals what we're about to configure. ANY
-        // client-key drift (the #789 symptom), server-key drift,
-        // endpoint change, or a leftover manager whose baked client key is
-        // absent/mismatched → RECREATE (awaited remove + fresh manager). A
-        // stale baked client key can therefore NEVER survive a Connect.
-        let decision = TunnelManagerDecision.decide(
-          hasManager: manager != nil,
-          currentClientPriv: currentPriv,
-          bakedClientPriv: bakedPriv,
-          bakedPeerPub: bakedPeerPub,
-          bakedPeerEndpoint: bakedPeerEndpoint,
-          desiredPeerPub: config.peerPublicKey,
-          desiredPeerEndpoint: config.peerEndpoint
-        )
-
-        // Configure + save + start a (possibly fresh) manager.
         let configureAndStart: (NETunnelProviderManager) -> Void = { mgr in
           self.manager = mgr
           let proto = NETunnelProviderProtocol()
           proto.providerBundleIdentifier = TunnelControlModule.extensionBundleIdentifier
           proto.serverAddress = config.peerEndpoint  // arbitrary display string for system VPN list
-          var providerConfig: [String: Any] = [
+          var providerConfig: [String: String] = [
             "peerPublicKey": config.peerPublicKey,
             "peerEndpoint": config.peerEndpoint,
             "customerInnerCIDR": config.customerInnerCIDR,
@@ -232,7 +172,7 @@ public class TunnelControlModule: Module {
           }
           proto.providerConfiguration = providerConfig
           mgr.protocolConfiguration = proto
-          mgr.localizedDescription = "iogrid VPN"
+          mgr.localizedDescription = "ioGrid VPN"
           mgr.isEnabled = true
 
           mgr.saveToPreferences { saveErr in
@@ -248,7 +188,8 @@ public class TunnelControlModule: Module {
                 return
               }
               do {
-                try mgr.connection.startVPNTunnel()
+                try mgr.connection.startVPNTunnel(
+                  options: providerConfig.mapValues { $0 as NSString })
                 promise.resolve(nil)
               } catch let err {
                 promise.reject("START_FAILED", err.localizedDescription)
@@ -257,32 +198,7 @@ public class TunnelControlModule: Module {
           }
         }
 
-        switch decision {
-        case .reuse:
-          // Steady state: identity unchanged → reuse the approved manager (no
-          // system prompt). Re-saving the identical config is a no-op for the
-          // running NE, which is exactly what we want. `.reuse` is only
-          // returned when a manager exists, so the force-unwrap is safe.
-          configureAndStart(manager!)
-        case .recreate:
-          // Drift detected (stale client key — the #789 case — stale
-          // server key, or endpoint change), or a leftover manager from an
-          // earlier build: tear the installed manager DOWN to completion, THEN
-          // recreate a fresh one so iOS installs the current key + server
-          // identity. Awaiting the remove (not firing remove+add back-to-back)
-          // keeps this out of build 180's add-config loop. `.recreate` with an
-          // existing manager removes it first; with none it's a clean create.
-          if let stale = manager {
-            stale.removeFromPreferences { _ in
-              // A remove error is non-fatal: we still recreate; the save below
-              // surfaces any real failure to JS via SAVE_FAILED.
-              configureAndStart(NETunnelProviderManager())
-            }
-          } else {
-            // No existing manager at all (clean install / first connect).
-            configureAndStart(NETunnelProviderManager())
-          }
-        }
+        configureAndStart(manager ?? NETunnelProviderManager())
       }
     }
 
@@ -307,6 +223,21 @@ public class TunnelControlModule: Module {
         }
         manager.connection.stopVPNTunnel()
         promise.resolve(nil)
+      }
+    }
+
+    // MARK: - whyItEnded ------------------------------------------------------
+
+    // Why the tunnel ended the last time: the error of our extension, or one of iOS itself.
+    AsyncFunction("whyItEnded") { (promise: Promise) in
+      self.loadManager { manager, _ in
+        guard let connection = manager?.connection else { return promise.resolve(nil) }
+        connection.fetchLastDisconnectError { error in
+          guard let error = error as NSError? else { return promise.resolve(nil) }
+          promise.resolve([
+            "domain": error.domain, "code": error.code, "text": error.localizedDescription,
+          ])
+        }
       }
     }
 

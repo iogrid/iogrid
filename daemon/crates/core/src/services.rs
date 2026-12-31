@@ -27,6 +27,9 @@ use crate::reader::Reader;
 use crate::renewal::Renewal;
 use crate::{run_ai, status, DaemonConfig};
 
+mod question;
+pub(crate) use question::Window;
+
 /// So long after the last click the page counts.
 const COUNTS_FOR: Duration = Duration::from_secs(10 * 60);
 /// Before the command is asked once more for a reader.
@@ -72,6 +75,11 @@ pub struct Services {
     pub(crate) reader: Arc<Reader>,
     page: Mutex<Option<Page>>,
     pages: AtomicU64,
+    /// One answer to the question after the other.
+    one_answer: tokio::sync::Mutex<()>,
+    /// The machine of a test is no Mac.
+    #[cfg(test)]
+    made_up: Mutex<Option<Looks>>,
 }
 
 impl std::fmt::Debug for Services {
@@ -197,6 +205,9 @@ impl Services {
             reader,
             page: Mutex::default(),
             pages: AtomicU64::default(),
+            one_answer: tokio::sync::Mutex::default(),
+            #[cfg(test)]
+            made_up: Mutex::default(),
         }
     }
 
@@ -260,6 +271,15 @@ impl Services {
                 }
                 self.reader.begins();
                 self.help.switch(on).map_err(not_stored)?;
+            }
+            What::HelpOthers { on } => {
+                if let Some(why) = why_no_help(looks, installed).filter(|_| on) {
+                    return Err(why);
+                }
+                if on && !self.help.see().on {
+                    return Err("Switch on help with signing in first.".into());
+                }
+                self.help.switch_others(on).map_err(not_stored)?;
             }
             What::LetIn => {
                 if let Some(why) = why_no_help(looks, installed) {
@@ -386,7 +406,7 @@ mod tests {
 
     const SOON: Duration = Duration::from_secs(10);
 
-    fn looks() -> Looks {
+    pub(super) fn looks() -> Looks {
         Looks {
             apple_chip: true,
             macos: 26,
@@ -399,7 +419,7 @@ mod tests {
     }
 
     /// It is in an account.
-    fn pair(service: &Service) {
+    pub(super) fn pair(service: &Service) {
         let dir = service.dir.path();
         let mut config = DaemonConfig::read(dir).unwrap();
         config.provider_id = "p1".into();
@@ -412,14 +432,14 @@ mod tests {
     }
 
     /// `iogridd services`, and what it has heard.
-    struct Person {
+    pub(super) struct Person {
         command: tokio::task::JoinHandle<Answer>,
         heard: Arc<Mutex<Vec<String>>>,
         secret: String,
     }
 
     impl Person {
-        async fn opens(service: &Service) -> Self {
+        pub(super) async fn opens(service: &Service) -> Self {
             let secret = Secret::default();
             let heard = Arc::new(Mutex::new(Vec::new()));
             let (socket, hears) = (service.socket(), heard.clone());
@@ -439,7 +459,7 @@ mod tests {
             person
         }
 
-        async fn clicks(&self, service: &Service, what: What) -> Option<Value> {
+        pub(super) async fn clicks(&self, service: &Service, what: What) -> Option<Value> {
             let click = Click {
                 secret: self.secret.clone(),
                 what,
@@ -449,7 +469,7 @@ mod tests {
         }
     }
 
-    async fn until(it: impl Fn() -> bool) {
+    pub(super) async fn until(it: impl Fn() -> bool) {
         let is = async {
             while !it() {
                 sleep(Duration::from_millis(5)).await;
@@ -675,6 +695,38 @@ mod tests {
         assert_eq!(service.services.words(), None);
     }
 
+    #[tokio::test]
+    async fn other_people_need_a_yes_of_their_own() {
+        let service = Service::new(true);
+        pair(&service);
+        let person = Person::opens(&service).await;
+        let click = |what| person.clicks(&service, what);
+        let others = |on| click(What::HelpOthers { on });
+        let is = |now: &Value| (now["help"]["on"] == true, now["help"]["others"] == true);
+        let now = others(true).await.unwrap();
+        assert_eq!(is(&now), (false, false));
+        assert!(now["wrong"].as_str().unwrap().contains("first"));
+        // The first switch is no yes to the second, in no order.
+        let now = click(What::Help { on: true }).await.unwrap();
+        assert_eq!(is(&now), (true, false));
+        let now = others(true).await.unwrap();
+        assert_eq!((is(&now), now["wrong"].is_null()), ((true, true), true));
+        let (_, said) = service.ask(Ask::Status).await;
+        let words = "help with signing in: on for other people too, no iPhone";
+        assert!(said.last().unwrap().starts_with(words), "{said:?}");
+        // The menu bar app says when that is not what the person has seen there the last time.
+        let answer = service.raw("{\"cmd\":\"status\"}\n").await;
+        assert!(
+            answer.contains(r#""help":true,"help_others":true"#),
+            "{answer}"
+        );
+        assert_eq!(is(&others(false).await.unwrap()), (true, false));
+        others(true).await.unwrap();
+        click(What::Help { on: false }).await.unwrap();
+        let now = click(What::Help { on: true }).await.unwrap();
+        assert_eq!(is(&now), (true, false));
+    }
+
     /// macOS is asked in the name of him who installed it, so another administrator cannot say yes for him.
     #[tokio::test]
     async fn another_administrator_can_do_all_but_that() {
@@ -697,6 +749,13 @@ mod tests {
         let now = person.clicks(&service, What::LetIn).await.unwrap();
         assert!(now["wrong"].as_str().unwrap().contains("installed ioGrid"));
         assert!(now["code"].is_null() && !service.services.help.see().waits);
+        let others = |on| person.clicks(&service, What::HelpOthers { on });
+        let now = others(true).await.unwrap();
+        assert!(now["wrong"].as_str().unwrap().contains("installed ioGrid"));
+        assert_eq!(now["help"]["others"], false);
+        // A no is no danger to anybody.
+        service.services.help.switch_others(true).unwrap();
+        assert_eq!(others(false).await.unwrap()["help"]["others"], false);
         let now = person.clicks(&service, What::Help { on: false }).await;
         assert_eq!(now.unwrap()["help"]["on"], false);
     }

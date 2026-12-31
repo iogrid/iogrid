@@ -21,6 +21,17 @@ pub enum Wish {
     Join,
     /// An answer.
     Ask,
+    /// To be let in at any Mac that helps other people (docs/contracts/sign-in-help-find-v1.md).
+    LetIn,
+}
+
+/// That this computer helps, as its hello says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Helping {
+    /// Where.
+    pub place: Place,
+    /// Whether other people than its own person too.
+    pub others: bool,
 }
 
 /// What this computer says to it. It has no `Debug`.
@@ -37,18 +48,19 @@ pub struct Said {
 #[async_trait]
 pub trait Helps: Send + Sync + 'static {
     /// Where it is to be found, and `None` while it is switched off. A new line is opened with each change.
-    fn place(&self) -> watch::Receiver<Option<Place>>;
+    fn place(&self) -> watch::Receiver<Option<Helping>>;
     /// Answers one question. `place` is the one that was asked for: it may be wrong.
     async fn answer(&self, wish: Wish, place: &str, question: &[u8]) -> Said;
 }
 
-/// Takes `/v1/help/<place>/join` or `/ask` apart.
+/// Takes `/v1/help/<place>/join`, `/ask` or `/let-in` apart.
 pub(crate) fn target<B>(request: &Request<B>) -> Option<(Wish, String)> {
     let rest = request.uri().path().strip_prefix("/v1/help/")?;
     let (place, wish) = rest.split_once('/')?;
     let wish = match wish {
         "join" => Wish::Join,
         "ask" => Wish::Ask,
+        "let-in" => Wish::LetIn,
         _ => return None,
     };
     (request.method() == hyper::Method::POST).then(|| (wish, place.to_owned()))
@@ -93,12 +105,13 @@ mod tests {
             target(&request.unwrap())
         };
         let paths = v["help_paths"].as_array().unwrap();
-        assert_eq!(paths.len(), 2);
+        assert_eq!(paths.len(), 3);
         for p in paths {
             let text = |name: &str| p[name].as_str().unwrap();
             let wish = match text("wish") {
                 "join" => Wish::Join,
-                _ => Wish::Ask,
+                "ask" => Wish::Ask,
+                _ => Wish::LetIn,
             };
             let line = text("line");
             assert_eq!(ask("POST", line), Some((wish, text("help").into())));

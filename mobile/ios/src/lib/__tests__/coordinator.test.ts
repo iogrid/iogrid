@@ -221,6 +221,7 @@ describe('requestMobileSession', () => {
           peer_public_key: 'peerpub',
           peer_endpoint: '198.51.100.8:51820',
           inner_ip: '10.64.0.2',
+          customer_inner_cidr: '10.64.0.2/32',
           region: 'us-east',
         },
       }),
@@ -230,7 +231,7 @@ describe('requestMobileSession', () => {
       sessionId: 'sess-9',
       peerPublicKey: 'peerpub',
       peerEndpoint: '198.51.100.8:51820',
-      innerIP: '10.64.0.2',
+      innerCIDR: '10.64.0.2/32',
       region: 'us-east',
       status: 201,
     });

@@ -161,7 +161,7 @@ leaves() {
 }
 
 made_up() {
-    local mac=$work/mac bin=$work/bin token=only-for-this-test url
+    local mac=$work/mac bin=$work/bin token=only-for-this-test url ticket
     local providers=http://127.0.0.1:18081 gateway=http://127.0.0.1:18082 service=http://127.0.0.1:18080
     [ "$(uname -s)" = Linux ] || die "only on Linux"
     export MADE_UP_MAC=$mac
@@ -177,18 +177,24 @@ made_up() {
     # It keeps what it knows in its memory.
     start providers-svc env -u DATABASE_URL LISTEN_ADDR="${providers#http://}" IOGRID_SERVICE_TOKEN=$token "$bin/providers-svc"
     within 60 "providers-svc" curl -fsS "$providers/readyz"
+    # A ticket of this test alone, for two iPhones (docs/contracts/sign-in-help-find-v1.md).
+    FIND_TICKET=$(head -c 32 /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d '=')
+    export FIND_TICKET
+    ticket=$(printf '%s=' "$FIND_TICKET" | tr '_-' '/+' | base64 -d | sha256sum | cut -d' ' -f1)
     # Nobody answers for the keys of customers: no customer has a part in this.
     start program-gateway env LISTEN_ADDR="${gateway#http://}" IOGRID_SERVICE_TOKEN=$token DATABASE_URL="$DATABASE_URL" \
         PROVIDERS_SVC_URL="$providers" BILLING_SVC_URL=http://127.0.0.1:9 \
-        PROGRAM_GATEWAY_LINE=on PROGRAM_GATEWAY_SIGN_IN_HELP=on "$bin/program-gateway"
+        PROGRAM_GATEWAY_LINE=on PROGRAM_GATEWAY_SIGN_IN_HELP=on \
+        SIGN_IN_HELP_FIND_TICKETS="$ticket=2,$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)" "$bin/program-gateway"
     within 60 "program-gateway" curl -fsS "$gateway/readyz"
     start edge "$bin/edge" "${service#http://}" "$providers" "$gateway"
     within 20 "edge" curl -sS "$service"
 
     mkdir -p "$mac/state"
-    # What stands for 'iogridd sign-in-values'.
+    # What stands for 'iogridd sign-in-values'. While 'cannot' lies beside it, it is a Mac that cannot say them.
     cat >"$mac/values" <<'EOF'
 #!/bin/sh
+[ ! -e "$MADE_UP_MAC/cannot" ] || exit 1
 [ "$BREAK" != leak ] || echo "the serial number is MADEUP000001" >&3
 cat <<END
 {"one_time_password":"bWFkZS11cC1wYXNzd29yZA==","machine_id":"bWFkZS11cC1tYWNoaW5l","serial_number":"MADEUP000001",

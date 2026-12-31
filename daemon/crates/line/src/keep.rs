@@ -23,7 +23,7 @@ use tokio_tungstenite::{client_async_with_config, WebSocketStream};
 use url::{Host, Url};
 
 use crate::serve::{serve, Line, Within};
-use crate::{Helps, Key, Message, Place, Why, MAX_BINARY, MOVE_WITHIN, PATH, PROTOCOL};
+use crate::{Helping, Helps, Key, Message, Why, MAX_BINARY, MOVE_WITHIN, PATH, PROTOCOL};
 
 /// What a computer waits before it comes again: twice as long each time, from the first to the second.
 const FIRST_WAIT: Duration = Duration::from_millis(500);
@@ -168,7 +168,7 @@ impl Keeper {
     }
 
     /// Returns once there is something here that needs a line, with the place for its hello.
-    async fn needed(&self, place: &mut watch::Receiver<Option<Place>>) -> Option<Place> {
+    async fn needed(&self, place: &mut watch::Receiver<Option<Helping>>) -> Option<Helping> {
         if self.within.door.is_some() {
             return place.borrow_and_update().clone();
         }
@@ -267,7 +267,7 @@ impl Keeper {
 
     /// Opens a line. The key stays until there is a new one: nobody knows whether it was spent when the answer
     /// to it is lost.
-    async fn open(&self, key: &mut Option<Key>, help: Option<Place>) -> Result<Line, No> {
+    async fn open(&self, key: &mut Option<Key>, help: Option<Helping>) -> Result<Line, No> {
         let later = |e: &dyn std::fmt::Display| No::Later(e.to_string());
         let mut request = self
             .ws
@@ -292,7 +292,8 @@ impl Keeper {
         let hello = Message::Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             key: key.clone(),
-            help,
+            help_others: help.as_ref().is_some_and(|help| help.others),
+            help: help.map(|help| help.place),
         };
         ws.send(WsMessage::text(hello.write()))
             .await
@@ -402,8 +403,8 @@ async fn over(
     lines: &mut JoinSet<Option<Why>>,
     newest: tokio::task::Id,
     told: oneshot::Receiver<()>,
-    said: &Option<Place>,
-    place: &mut watch::Receiver<Option<Place>>,
+    said: &Option<Helping>,
+    place: &mut watch::Receiver<Option<Helping>>,
 ) -> Over {
     let mut told = std::pin::pin!(async {
         if told.await.is_err() {

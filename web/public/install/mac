@@ -227,8 +227,9 @@ get_sudo() {
     sudo true || die 1 "Nothing was changed. Over ssh, sudo needs a terminal: ssh -t. $instead"
 }
 
+# A machine that sets itself up at its first start (cloud-init) has no HOME.
 home_of() {
-    if [ "$1" = "$ME" ]; then
+    if [ "$1" = "$ME" ] && [ -n "${HOME:-}" ]; then
         printf '%s\n' "$HOME"
     elif [ "$OS" = darwin ]; then
         dscl . -read "/Users/$1" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //'
@@ -457,6 +458,7 @@ check_machine() {
         die 1 "The identity of this machine is in $ADOPT, and $STATE holds other files. Move $STATE away, then run this again."
     fi
     if [ -n "$ADOPT" ]; then find_reader; fi
+    get_tools
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
 }
 
@@ -585,9 +587,47 @@ same_file() {
     [ "$said" = yes ]
 }
 
+# The Linuxes of the Red Hat family come without iptables, and small images also without ip. Their
+# own package manager has both. Here it is only looked up; get_tools gets it.
+need_tool() {
+    if command -v apt-get >/dev/null; then
+        GET="env DEBIAN_FRONTEND=noninteractive apt-get -qy install" ip=iproute2 iptables=iptables
+    elif command -v dnf >/dev/null; then
+        GET="dnf -qy install" ip=iproute iptables=iptables-nft
+    elif command -v zypper >/dev/null; then
+        GET="zypper -qn install" ip=iproute2 iptables=iptables
+    else
+        die 1 "A VPN exit needs the command '$1' (package iproute2 or iptables). Install it and run this again."
+    fi
+    [ "$1" = ip ] || ip=$iptables
+    PACKAGES="$PACKAGES $ip"
+}
+
+get_tools() {
+    [ -n "$PACKAGES" ] || return 0
+    say "A VPN exit needs$PACKAGES. Your system gets that now: ${GET#*noninteractive }$PACKAGES"
+    # A new image of Debian or Ubuntu knows no package before it has the lists.
+    case "$GET" in *apt-get*) as_root apt-get -q update >/dev/null 2>&1 || true ;; esac
+    # shellcheck disable=SC2086 # several words
+    as_root $GET $PACKAGES >"$WORK/packages" 2>&1 </dev/null || {
+        tail -n 3 "$WORK/packages" >&2
+        die 1 "Your system could not get$PACKAGES. Install that and run this again."
+    }
+    rm -f "$WORK/packages"
+}
+
+# Rocky and AlmaLinux 10 bring the part of the kernel that iptables needs together with a newer
+# kernel. The one that runs does not have it, so nothing goes through the VPN before a restart.
+waits_for_kernel() {
+    [ "$VPN" = 1 ] && ! as_root modprobe -q xt_MASQUERADE 2>/dev/null \
+        && find /lib/modules/ -name "xt_MASQUERADE.ko*" 2>/dev/null | grep -q .
+}
+
 # May the service be written, and is this machine a VPN exit or a place for programs?
 check_service() {
     VPN=0
+    PACKAGES= # what a VPN exit still needs, and
+    GET=      # the command that gets it
     PROGRAMS=0
     check_state
     if [ "$OS" = darwin ]; then
@@ -629,8 +669,7 @@ check_service() {
     if [ "$WANT_VPN" = 1 ] || { [ -z "$WANT_VPN" ] && grep -qs CAP_NET_ADMIN "$SYSTEM_UNIT"; }; then
         VPN=1
         for tool in ip iptables; do
-            command -v "$tool" >/dev/null \
-                || die 1 "A VPN exit needs the command '$tool' (package iproute2 or iptables). Install it and run this again."
+            command -v "$tool" >/dev/null || need_tool "$tool"
         done
         [ -e /dev/net/tun ] || as_root modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
@@ -821,7 +860,7 @@ ask_about_phones() {
     can_answer || return 0
     room=
     free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
-    if [ -n "$free" ] && [ "$free" -lt 48 ]; then
+    if [ -n "$free" ] && [ "$free" -lt 45 ]; then
         room="
     This Mac has $free GB free. Until you make room it runs no phone and earns nothing."
     fi
@@ -833,7 +872,7 @@ for it, in GRID. GRID is on a test network and has no value today. Before you sa
   - Programs of people whom you do not know run on this Mac. Each one runs in a
     closed virtual machine that is deleted afterwards. It uses your internet line,
     but it reaches neither this Mac nor the other devices in your home.
-  - It takes 8 GB of the disk for good, and 48 GB have to be free now. Apple's Rosetta is
+  - It takes 5 GB of the disk for good, and 45 GB have to be free now. Apple's Rosetta is
     installed with it, under Apple's licence.$room
   - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
     and no new one begins while macOS is short of memory.
@@ -2822,6 +2861,9 @@ the_end() {
     say "Done. This $machine is connected to ioGrid."
     LEFT=2
     [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
+    if waits_for_kernel; then
+        tell "Restart this machine once. It came with an older kernel than the VPN needs; the new one is there and starts with it. ioGrid then goes on by itself."
+    fi
     tell "$(printf '%s\n' "$STATUS" | sed -n -e '/^\(You have\|iogrid has\) paused/p' -e '/^VPN exit: closed/p' | sed -n 1p)"
     # Otherwise the line above says that it is closed.
     if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then

@@ -44,7 +44,7 @@ beforeEach(() => {
     };
   });
   post.mockImplementation(async (path: string) =>
-    path === "/api/v1/providers/list"
+    path === "/api/v1/admin/providers/list"
       ? { providers: [{ id: { value: STOPPED }, ownerUserId: { value: USER }, displayName: "Mac mini" }, { id: { value: BALANCE }, displayName: "Of somebody else" }] }
       : { charged: "6000000000" },
   );
@@ -59,7 +59,7 @@ afterEach(() => {
   post.mockReset();
 });
 
-const sent = () => post.mock.calls.filter(([path]) => path !== "/api/v1/providers/list");
+const sent = () => post.mock.calls.filter(([path]) => path !== "/api/v1/admin/providers/list");
 const looks = () => get.mock.calls.filter(([path]) => path === HISTORY).length;
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const type = (form: string, label: string, value: string) =>

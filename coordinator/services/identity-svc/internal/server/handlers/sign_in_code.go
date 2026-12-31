@@ -7,6 +7,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
@@ -55,6 +56,49 @@ func (a *API) InternalUseCode(serviceToken string, callers *workload.Receiver) h
 	})
 }
 
+// askForCode and signInWithCode are the same for a program of ours that keeps its own session, as
+// the app on an iPhone does. "browser" is a secret that this copy of it has made up. What limits
+// the website limits them too: so many mails for an address and for a caller, so many wrong tries.
+//
+//	POST /v1/auth/code {"email":"…", "browser":"…"}: the answers of InternalAskForCode
+//	POST /v1/auth/code/use {"email":"…", "browser":"…", "code":"six digits"}
+//	200 with the session, as after a link; the refusals of InternalUseCode; 401 who may not come in
+func (a *API) askForCode(w http.ResponseWriter, r *http.Request) {
+	a.answerCode(w, r, fault.TryAgain, func(q codeQuestion) error {
+		if err := a.Auth.AskForCode(r.Context(), q.Email, q.Browser, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusAccepted)
+		return nil
+	})
+}
+
+func (a *API) signInWithCode(w http.ResponseWriter, r *http.Request) {
+	// The code may be used up when the session cannot be made.
+	a.answerCode(w, r, fault.StartAgain, func(q codeQuestion) error {
+		bundle, err := a.Auth.SignInWithCode(r.Context(), q.Email, q.Browser, q.Code, r)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, bundleToJSON(bundle))
+		return nil
+	})
+}
+
+func (a *API) answerCode(w http.ResponseWriter, r *http.Request, advice string, answer func(codeQuestion) error) {
+	if !a.Auth.SendsCodes() {
+		writeNoCodes(w)
+		return
+	}
+	q, err := readCodeQuestion(r)
+	if err == nil {
+		err = answer(q)
+	}
+	if err != nil {
+		writeCodeError(w, r, err, advice)
+	}
+}
+
 type codeQuestion struct {
 	Email   string `json:"email"`
 	Browser string `json:"browser"`
@@ -78,23 +122,33 @@ func (a *API) aboutCodes(serviceToken string, callers *workload.Receiver, status
 		}
 		callers.Count(r, workload.Web)
 		if !a.Auth.SendsCodes() {
-			writeError(w, http.StatusNotFound, "not_found", "nobody signs in with a code here")
+			writeNoCodes(w)
 			return
 		}
-		err := ask(r)
-		switch {
-		case err == nil:
-			w.WriteHeader(status)
-		case errors.Is(err, errNoQuestion), errors.Is(err, mail.ErrNotOneAddress), errors.Is(err, auth.ErrNoBrowser):
-			writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
-		case errors.Is(err, store.ErrTooManyCodes), errors.Is(err, store.ErrCodeTries):
-			writeFailure(w, r, http.StatusTooManyRequests, "rate_limited", err)
-		case errors.Is(err, store.ErrCodeWrong):
-			writeFailure(w, r, http.StatusForbidden, "permission_denied", err)
-		case errors.Is(err, store.ErrCodeOld):
-			writeFailure(w, r, http.StatusGone, "not_found", err)
-		default:
-			writeFault(w, r, err)
+		if err := ask(r); err != nil {
+			writeCodeError(w, r, err, fault.TryAgain)
+			return
 		}
+		w.WriteHeader(status)
+	}
+}
+
+func writeNoCodes(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "not_found", "nobody signs in with a code here")
+}
+
+func writeCodeError(w http.ResponseWriter, r *http.Request, err error, advice string) {
+	switch {
+	case errors.Is(err, errNoQuestion), errors.Is(err, mail.ErrNotOneAddress), errors.Is(err, auth.ErrNoBrowser):
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
+	case errors.Is(err, store.ErrTooManyCodes), errors.Is(err, store.ErrCodeTries):
+		writeFailure(w, r, http.StatusTooManyRequests, "rate_limited", err)
+	case errors.Is(err, store.ErrCodeWrong):
+		writeFailure(w, r, http.StatusForbidden, "permission_denied", err)
+	case errors.Is(err, store.ErrCodeOld):
+		writeFailure(w, r, http.StatusGone, "not_found", err)
+	default:
+		// Who may not come in, and what is no fault of theirs.
+		writeAuthErrorAdvice(w, r, err, http.StatusUnauthorized, "unauthenticated", advice)
 	}
 }

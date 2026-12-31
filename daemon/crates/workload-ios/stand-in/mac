@@ -63,9 +63,15 @@ case "$(basename "$0")" in
     echo sysctl >> "$here/asks-for-memory"
     if has memory-level; then cat "$here/memory-level"; else echo 1; fi
     exit ;;
-  caffeinate) # -i -s -w <process>
-    echo $$ >> "$here/awake"
+  caffeinate) # -i -s -w <process> for a build, -s -w <process> while the Mac waits
+    if [ "$1" = -i ]; then echo $$ >> "$here/awake"; else echo $$ >> "$here/waits-awake"; fi
     hang ;;
+  pmset) # -g ps
+    if has on-battery; then echo "Now drawing from 'Battery Power'"; else echo "Now drawing from 'AC Power'"; fi
+    exit ;;
+  ioreg) # -r -k AppleClamshellState -d 1
+    if has lid-closed; then echo '      "AppleClamshellState" = Yes'; else echo '      "AppleClamshellState" = No'; fi
+    exit ;;
 esac
 
 if [ "$1" = --version ]; then

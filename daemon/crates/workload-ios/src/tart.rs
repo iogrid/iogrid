@@ -44,6 +44,8 @@ pub(crate) struct Limits {
     pub(crate) poll: Duration,
     /// Between two looks at this Mac.
     pub(crate) check: Duration,
+    /// Between two looks at its cable and its lid.
+    pub(crate) power: Duration,
     /// Between two looks at the free space while a build or a job runs. A build can write
     /// more than a GB in a second.
     pub(crate) space: Duration,
@@ -87,6 +89,7 @@ impl Default for Limits {
             pause: Duration::from_secs(2),
             poll: Duration::from_secs(10),
             check: Duration::from_secs(60),
+            power: Duration::from_secs(30),
             space: Duration::from_secs(1),
             look: Duration::from_secs(5),
             again: Duration::from_secs(60),

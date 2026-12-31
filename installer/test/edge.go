@@ -86,6 +86,7 @@ func main() {
 	})
 	all.Handle("POST /v1/sign-in-help/{place}/join", help)
 	all.Handle("POST /v1/sign-in-help/{place}/ask", help)
+	all.Handle("POST /v1/sign-in-help/find", help)
 
 	server := &http.Server{Addr: os.Args[1], Handler: all, ReadHeaderTimeout: 10 * time.Second, Protocols: new(http.Protocols)}
 	server.Protocols.SetHTTP1(true)

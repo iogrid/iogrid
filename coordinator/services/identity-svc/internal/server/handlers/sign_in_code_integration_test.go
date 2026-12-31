@@ -4,6 +4,9 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -14,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 )
 
 // office stands in for the notification service.
@@ -116,3 +120,120 @@ func TestSignInCodes_TheAnswers(t *testing.T) {
 }
 
 var _ auth.Notices = (*office)(nil)
+
+// newDoor is an identity-svc that signs sessions.
+func newDoor(t *testing.T) *auth.Service {
+	svc, _, _ := newCallers(t)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Signer = tokens.NewSignerFromKeys(key, "test", "https://test.example", []string{"x"}, time.Minute)
+	svc.MagicLinkPerIPPerHour = 100
+	return svc
+}
+
+// The app on an iPhone asks for a code and has a session of its own with it, without the token of our services.
+func TestSignInWithCode_AnAppHasItsOwnSession(t *testing.T) {
+	const phone = "a-secret-that-this-copy-of-the-app-has-made-up"
+	const ann, eve = "ann@example.org", "eve@example.org"
+	svc := newDoor(t)
+	svc.InvitedOnly = true
+	if _, _, err := svc.Invite(context.Background(), ann); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Route("/v1", New(svc, svc.Store, nil).MountV1)
+	post := func(what, path, body string, want int) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/v1/auth/"+path, strings.NewReader(body))
+		req.Header.Set("X-Forwarded-For", "203.0.113.7")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		svc.Wait()
+		if w.Code != want {
+			t.Fatalf("%s: %d %s, want %d", what, w.Code, w.Body, want)
+		}
+		var answer map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &answer)
+		return answer
+	}
+	question := func(email, secret, code string) string {
+		return fmt.Sprintf(`{"email":%q,"browser":%q,"code":%q}`, email, secret, code)
+	}
+
+	post("without a mail service", "code", question(ann, phone, ""), 404)
+	post("without a mail service", "code/use", question(ann, phone, "123456"), 404)
+	mails := &office{codes: map[string]string{}}
+	svc.Notices = mails
+	post("no question", "code", "", 400)
+	post("no secret", "code", question(ann, "", ""), 400)
+	post("she asks", "code", question(ann, phone, ""), 202)
+	post("a stranger asks, and hears the same", "code", question(eve, phone, ""), 202)
+	if len(mails.codes) != 1 || len(mails.codes[ann]) != 6 {
+		t.Fatalf("mails: %v", mails.codes)
+	}
+	code := mails.codes[ann]
+	post("with the code from another phone", "code/use", question(ann, phone+"-other", code), 410)
+	post("a stranger guesses", "code/use", question(eve, phone, "123456"), 403)
+	session := post("with the code", "code/use", question(ann, phone, code), 200)
+	if session["access_token"] == "" || session["new_user"] != true {
+		t.Errorf("the session is %v", session)
+	}
+	post("a second time", "code/use", question(ann, phone, code), 410)
+	again := post("the session goes on", "refresh", fmt.Sprintf(`{"refresh_token":%q}`, session["refresh_token"]), 200)
+	if again["user"].(map[string]any)["id"] != session["user"].(map[string]any)["id"] {
+		t.Errorf("she is somebody else after the refresh: %v", again["user"])
+	}
+	post("the old token", "refresh", fmt.Sprintf(`{"refresh_token":%q}`, session["refresh_token"]), 401)
+}
+
+// Between the code and the sign-in she was put off the list: the code is right, and she stays outside.
+func TestSignInWithCode_NoLongerInvited(t *testing.T) {
+	const phone = "a-secret-that-this-copy-of-the-app-has-made-up"
+	const ann = "ann@example.org"
+	svc := newDoor(t)
+	mails := &office{codes: map[string]string{}}
+	svc.Notices = mails
+	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wait()
+	svc.InvitedOnly = true
+	r := chi.NewRouter()
+	r.Route("/v1", New(svc, svc.Store, nil).MountV1)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/auth/code/use", strings.NewReader(
+		fmt.Sprintf(`{"email":%q,"browser":%q,"code":%q}`, ann, phone, mails.codes[ann]))))
+	if w.Code != 401 || strings.Contains(w.Body.String(), "access_token") {
+		t.Errorf("%d %s, want 401", w.Code, w.Body)
+	}
+	var people int
+	if err := svc.Store.Pool.QueryRow(context.Background(), `SELECT count(*) FROM users`).Scan(&people); err != nil || people != 0 {
+		t.Errorf("%d users are left of it (%v)", people, err)
+	}
+}
+
+// The code is used up, and then no session can be made: he is told to start again, for the code is good no more.
+func TestSignInWithCode_NoSessionCanBeMade(t *testing.T) {
+	const phone = "a-secret-that-this-copy-of-the-app-has-made-up"
+	const ann = "ann@example.org"
+	svc := newDoor(t)
+	mails := &office{codes: map[string]string{}}
+	svc.Notices = mails
+	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Wait()
+	if _, err := svc.Store.Pool.Exec(context.Background(), `ALTER TABLE sessions RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Route("/v1", New(svc, svc.Store, nil).MountV1)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/auth/code/use", strings.NewReader(
+		fmt.Sprintf(`{"email":%q,"browser":%q,"code":%q}`, ann, phone, mails.codes[ann]))))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "start the sign-in again") || strings.Contains(w.Body.String(), "relation") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}

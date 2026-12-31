@@ -41,6 +41,7 @@ type buildEnv struct {
 	trustErr error
 	oldTrust bool             // it is from before it knew the terms for owners
 	jobErr   map[string]error // by build id
+	sleeps   bool             // the Macs do not ask while the clock goes on
 }
 
 func newBuildEnv(t *testing.T) *buildEnv {
@@ -117,6 +118,13 @@ func nativeMac(id string) store.Mac {
 // poll returns the builds that the Mac is to begin.
 func (e *buildEnv) poll(d *D, m store.Mac) []Handover {
 	e.t.Helper()
+	if last, err := e.st.Mac(bg, m.ProviderID); err == nil && !e.sleeps {
+		// It has asked every ten seconds since the last time.
+		last.LastPollAt, last.Platforms = d.now(), m.Platforms
+		if err := e.st.SaveMac(bg, &last); err != nil {
+			e.t.Fatal(err)
+		}
+	}
 	_, got, err := d.Poll(bg, m)
 	if err != nil {
 		e.t.Fatal(err)
@@ -724,7 +732,7 @@ func TestJob_HandedOverOrNotAtAll(t *testing.T) {
 
 // A Mac that disappears gives its build back: once, if the build had begun there.
 func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
-	for _, running := range []bool{false, true} {
+	for running, silent := range map[bool]time.Duration{false: SilentBeforeBegin, true: ProviderSilentLimit} {
 		e := newBuildEnv(t)
 		d := e.replica()
 		w := e.submit(d)
@@ -740,14 +748,12 @@ func TestBuild_GivenBackOnceWhenTheMacIsGone(t *testing.T) {
 				e.seen(d, a) // it has asked again
 			}
 			e.sweep(d)
-			for range int(ProviderSilentLimit/time.Minute) - 1 {
-				e.elapsed += time.Minute
-				e.sweep(d)
-			}
+			e.elapsed += silent - 2*time.Second
+			e.sweep(d)
 			if got := e.attempts(w); got[len(got)-1].ID != a.ID || got[len(got)-1].LatestStatus.Terminal() {
 				t.Fatalf("running=%v: taken away too early", running)
 			}
-			e.elapsed += time.Minute + time.Second
+			e.elapsed += 2 * time.Second
 			e.sweep(d)
 			// It comes back after all: refused.
 			if err := d.Report(bg, w.ID, a.ID, store.StatusSucceeded, "", &store.Result{}); !errors.Is(err, store.ErrInvalidState) {
@@ -805,12 +811,43 @@ func TestBuild_HandedToAMacThatHasGone(t *testing.T) {
 		t.Errorf("mac-1 has %v, %v", active, err)
 	}
 	// One that asks again has it, however long it needs to begin.
-	e.elapsed += 10 * time.Second
-	e.seen(d, a)
-	e.elapsed += 10 * AskAgainWithin
+	for range 60 {
+		e.elapsed += 10 * time.Second
+		e.seen(d, a)
+	}
+	e.elapsed += SilentBeforeBegin - time.Second
 	e.sweep(d)
 	if got := e.attempts(w); got[len(got)-1].ID != a.ID || got[len(got)-1].LatestStatus.Terminal() {
 		t.Error("taken from a Mac that is there")
+	}
+}
+
+// A Mac that sleeps wakes for some seconds now and then. It gets no build in such a moment, and one that stays gets the first.
+func TestQueue_AMacThatHasJustWoken(t *testing.T) {
+	e := newBuildEnv(t)
+	e.sleeps = true
+	d := e.replica()
+	e.nothing(d, "mac-1")
+	w := e.submit(d)
+	for range 3 {
+		e.elapsed += connectedFor + time.Second
+		e.nothing(d, "mac-1")
+		e.elapsed += 10 * time.Second
+		e.nothing(d, "mac-1")
+	}
+	if _, why, err := d.Waiting(bg, w); err != nil || why != waitingForIOS[preparing] {
+		t.Errorf("it waits for %q, %v", why, err)
+	}
+	for range 4 {
+		e.elapsed += 10 * time.Second
+		e.nothing(d, "mac-1")
+	}
+	e.elapsed += 10 * time.Second
+	a := e.take(d, "mac-1", w)
+	// What it has it keeps, also when it was away for a moment.
+	e.elapsed += connectedFor + time.Second
+	if got := e.poll(d, newMac("mac-1")); len(got) != 1 || got[0].Attempt.ID != a.ID {
+		t.Errorf("it has %+v", got)
 	}
 }
 
@@ -1371,6 +1408,7 @@ func TestBuild_PlacedByThePreviousRelease(t *testing.T) {
 	e.sweep(d)
 	e.nothing(d, "mac-2")
 	e.elapsed = 2 * time.Minute
+	e.seen(d, here)
 	e.sweep(d)
 	if got := e.want(w, store.StatusQueued); got.GivenBack != 0 {
 		t.Fatal("it counts as lost, although no Mac had it")

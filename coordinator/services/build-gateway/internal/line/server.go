@@ -183,7 +183,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 	}
 
 	l := &held{
-		s: s, id: id, place: m.Help, back: m.Key != "", number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
+		s: s, id: id, place: m.Help, others: bool(m.HelpOthers), back: m.Key != "", number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
 		log: log.With(slog.Uint64("line", number), slog.String("version", m.Version[:min(len(m.Version), 40)])),
 	}
 	l.silent = time.AfterFunc(s.of(GoneAfter), func() { l.end("", "it is silent") })
@@ -235,7 +235,7 @@ func (s *Server) put(l *held) bool {
 	s.mu.Unlock()
 	switch {
 	case old == nil:
-	case l.back && l.place != old.place:
+	case l.back && (l.place != old.place || l.others != old.others):
 		// Its owner has switched the help with signing in on or off: it has opened this line beside the old one,
 		// and still answers there. Without a change the old one is dead, and nobody has to wait to hear that.
 		old.drain()
@@ -390,6 +390,18 @@ func (s *Server) Helps(place string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.places[Place(place)] != nil
+}
+
+// ForOthers implements Lines.
+func (s *Server) ForOthers() (places []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for place, l := range s.places {
+		if l.others {
+			places = append(places, string(place))
+		}
+	}
+	return places
 }
 
 // Help implements Lines. It returns ErrGone when no computer has this place, and else what Do returns but ErrNoRun.

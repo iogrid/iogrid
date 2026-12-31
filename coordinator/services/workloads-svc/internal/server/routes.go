@@ -92,6 +92,9 @@ func Mount(deps Deps) func(chi.Router) {
 		}
 		r.Post("/internal/v1/providers/{providerID}/switch-off", switchOffHandler(deps))
 		r.Get("/internal/v1/macs", macsHandler(deps))
+		if overseer, ok := deps.Store.(store.Overseer); ok {
+			mountOverview(r, overseer)
+		}
 
 		sub := handlers.NewSubmissionHandler(deps.Store, deps.Dispatcher, deps.Log)
 		disp := handlers.NewDispatchHandler(deps.Store, deps.Dispatcher, deps.Log)

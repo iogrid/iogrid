@@ -1,0 +1,270 @@
+import NetworkExtension
+import os
+import WireGuardKit
+
+/// The program that iOS runs while the VPN is on. It has a life of its own: it goes on when the app is closed, and starts
+/// without the app.
+@objc(PacketTunnelProvider)
+final class PacketTunnelProvider: NEPacketTunnelProvider {
+    private lazy var engine = Engine(provider: self)
+
+    override func startTunnel(options: [String: NSObject]? = nil) async throws {
+        let saved = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration
+        guard let order = Order.choose(options: options, saved: saved) else { throw Problem.broken }
+        try await engine.start(order)
+    }
+
+    override func stopTunnel(with reason: NEProviderStopReason) async {
+        await engine.stop()
+    }
+
+    override func handleAppMessage(_ data: Data) async -> Data? {
+        guard let message = try? JSONDecoder().decode(Message.self, from: data) else { return nil }
+        return try? JSONEncoder().encode(await engine.answer(message))
+    }
+
+    /// WireGuardKit switches this on and off with every new configuration, and iOS says "connected" as soon as it goes
+    /// off, also when nobody has answered yet. Only the engine knows whether somebody has.
+    override var reasserting: Bool {
+        get { super.reasserting }
+        set {}
+    }
+
+    func say(moving: Bool) { if super.reasserting != moving { super.reasserting = moving } }
+}
+
+/// Holds WireGuard, and sees to it that there is always somebody at the other end.
+actor Engine {
+    private unowned let provider: PacketTunnelProvider
+    private let log = Logger(subsystem: "io.iogrid.app.PacketTunnelProvider", category: "tunnel")
+    private lazy var adapter = WireGuardAdapter(with: provider) { [log] _, text in log.debug("wg: \(text, privacy: .public)") }
+
+    private var order: Order?
+    private var report = Report(place: "", since: .now, received: 0, sent: 0, moving: false)
+    /// What was counted before WireGuard began anew at another place.
+    private var before: (received: UInt64, sent: UInt64) = (0, 0)
+    private var ends = Date.distantFuture
+    private var watch: Task<Void, Never>?
+
+    /// One way is looked for at a time, and the last order counts: the one before gives up as soon as it sees that.
+    private var isBusy = false
+    private var latest = 0
+    private var waiting = 0
+    private var isStopped = false
+    /// The old way is gone, and nobody has answered on a new one.
+    private var isLost = false
+    /// The way that WireGuard has and that has not answered yet. It may still do so.
+    private var untried: (order: Order, session: Coordinator.Session)?
+
+    /// Of our server, for the time when nobody at the other end leads to a name server.
+    private var addresses: [String] = []
+
+    /// A way is good for 24 hours at our server.
+    private static let lasts: TimeInterval = 23 * 3600
+
+    init(provider: PacketTunnelProvider) { self.provider = provider }
+
+    // MARK: what the app and iOS ask
+
+    /// iOS says "connected" as soon as this returns.
+    func start(_ order: Order) async throws {
+        latest += 1
+        let mine = latest
+        isBusy = true
+        defer { isBusy = false }
+        let (session, settings) = try await way(for: order)
+        try stillWanted(mine)
+        try await call { self.adapter.start(tunnelConfiguration: settings, completionHandler: $0) }
+        do {
+            try await handshake(settings, within: 20, for: mine)
+        } catch {
+            await halt()
+            throw error
+        }
+        arrived(order, session)
+        report.since = .now
+        watch = Task { await self.keepWatch() }
+    }
+
+    func stop() async {
+        isStopped = true
+        watch?.cancel()
+        watch = nil
+        await halt()
+    }
+
+    func answer(_ message: Message) async -> Report {
+        if case .go(let order) = message {
+            do {
+                try await move(to: order)
+                report.problem = nil
+            } catch {
+                report.problem = Problem(error)
+                log.error("not there: \(String(describing: error), privacy: .public)")
+            }
+        }
+        await count()
+        return report
+    }
+
+    // MARK: from one place to another
+
+    /// The tunnel stays up the whole time, so nothing leaves the phone beside it.
+    private func move(to order: Order) async throws {
+        latest += 1
+        let mine = latest
+        waiting += 1
+        while isBusy, !isStopped { try? await Task.sleep(for: .milliseconds(100)) }
+        waiting -= 1
+        try stillWanted(mine)
+        isBusy = true
+        show(moving: true)
+        defer {
+            isBusy = false
+            show(moving: isLost)
+        }
+        let (session, settings) = try await way(for: order)
+        try stillWanted(mine)
+        await count()
+        let old = before
+        before = (report.received, report.sent)
+        do {
+            try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+        } catch {
+            before = old
+            throw error
+        }
+        isLost = true
+        untried = (order: order, session: session)
+        try await handshake(settings, within: 20, for: mine)
+        arrived(order, session)
+    }
+
+    private func stillWanted(_ mine: Int) throws {
+        if isStopped || mine != latest { throw Problem.broken }
+    }
+
+    private func arrived(_ order: Order, _ session: Coordinator.Session) {
+        self.order = order
+        isLost = false
+        untried = nil
+        report.place = session.place
+        ends = Date(timeIntervalSinceNow: Self.lasts)
+        log.info("through \(session.place, privacy: .public)")
+    }
+
+    /// Tells the app and iOS. Not before the first arrival: iOS would take it for one.
+    private func show(moving: Bool) {
+        report.moving = moving
+        provider.say(moving: moving)
+    }
+
+    private func way(for order: Order) async throws -> (Coordinator.Session, TunnelConfiguration) {
+        let session = try await session(for: order)
+        guard let mine = PrivateKey(base64Key: order.privateKey), let address = IPAddressRange(from: session.address),
+              let key = PublicKey(base64Key: session.peerKey), let endpoint = Endpoint(from: session.peerEndpoint)
+        else { throw Problem.broken }
+        var phone = InterfaceConfiguration(privateKey: mine)
+        // The second one is only for the iPhone itself, so that it has IPv6 in the tunnel and takes none beside it. It is
+        // of the private kind: a server that has both is asked over IPv4 first (RFC 6724).
+        phone.addresses = [address, IPAddressRange(from: "fd69:6f67:7269:6400::2/128")].compactMap(\.self)
+        phone.mtu = 1280
+        phone.dns = order.shield.servers.compactMap(DNSServer.init(from:))
+        var other = PeerConfiguration(publicKey: key)
+        other.endpoint = endpoint
+        // Both kinds of addresses. The way has IPv4 alone; what a phone sends over IPv6 ends in the tunnel and does not
+        // pass beside it.
+        other.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
+        other.persistentKeepAlive = 25
+        return (session, TunnelConfiguration(name: session.id, interface: phone, peers: [other]))
+    }
+
+    private func session(for order: Order) async throws -> Coordinator.Session {
+        if isLost {
+            for address in addresses.prefix(2) {
+                do { return try await Coordinator.session(for: order, at: address) } catch let problem as Problem where problem != .serviceDown {
+                    throw problem
+                } catch { log.error("by its address: \(String(describing: error), privacy: .public)") }
+            }
+        }
+        return try await Coordinator.session(for: order)
+    }
+
+    /// Waits until the other side has proved who it is: only then the VPN is on. A computer hears of a new phone a moment
+    /// after the phone does, and WireGuard repeats its first word only after five seconds. So the phone begins anew
+    /// sooner, and each time leaves the answer more time than before: it throws away what is still on its way.
+    private func handshake(_ settings: TunnelConfiguration, within: TimeInterval, for mine: Int) async throws {
+        let begun = Date.now
+        var (spoken, pause) = (begun, 1.5)
+        while Date.now.timeIntervalSince(begun) < within {
+            try stillWanted(mine)
+            if let proved = await counters()?.handshake, proved > begun.addingTimeInterval(-2) { return }
+            if Date.now.timeIntervalSince(spoken) > pause {
+                try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+                (spoken, pause) = (.now, min(pause * 1.6, 6))
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        throw Problem.noAnswer
+    }
+
+    // MARK: always somebody at the other end
+
+    private func keepWatch() async {
+        var pulse = Pulse()
+        var pause: TimeInterval = 5
+        let host = Coordinator.base.host() ?? ""
+        addresses = await Task.detached { Direct.addresses(of: host) }.value
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            // No counters: WireGuard rests because the phone itself has no internet.
+            guard !Task.isCancelled, !isBusy, let now = await counters(), !isBusy, waiting == 0, let order else { continue }
+            if isLost, now.handshake != nil, let untried {
+                arrived(untried.order, untried.session)
+                pulse = Pulse()
+            } else if pulse.isLost(now, at: .now) {
+                isLost = true
+            }
+            show(moving: isLost)
+            guard isLost || Date.now > ends else { continue }
+            log.info("no answer any more, looking for another way")
+            do {
+                try await move(to: order)
+                pulse = Pulse()
+                pause = 5
+            } catch {
+                log.error("none yet: \(String(describing: error), privacy: .public)")
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(pause * 2, 20)
+            }
+        }
+    }
+
+    // MARK: WireGuard
+
+    private func count() async {
+        let base = before
+        // Another place in the meantime: these belong to the one before.
+        guard let now = await counters(), base == before else { return }
+        report.received = before.received + now.received
+        report.sent = before.sent + now.sent
+    }
+
+    private func counters() async -> Counters? {
+        await withCheckedContinuation { done in
+            adapter.getRuntimeConfiguration { done.resume(returning: $0.map(Counters.init)) }
+        }
+    }
+
+    private func halt() async {
+        try? await call { self.adapter.stop(completionHandler: $0) }
+    }
+
+    private func call(_ body: (@escaping (WireGuardAdapterError?) -> Void) -> Void) async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            body { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            }
+        }
+    }
+}

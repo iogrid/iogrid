@@ -283,7 +283,7 @@ describe("what a Mac says of itself", () => {
     macs = { [MAC]: { cannot_build: "", hears: true } };
     await open();
     expect(names()).toEqual(["Android phones", "iPhones and builds"]);
-    expect(page()).toHaveTextContent("On. Uses 8 GB of the disk, and 4 GB of memory while a phone runs.");
+    expect(page()).toHaveTextContent("On. Uses 5 GB of the disk, and 4 GB of memory while a phone runs.");
     expect(page()).not.toHaveTextContent("How to switch it on");
   });
 

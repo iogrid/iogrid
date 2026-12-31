@@ -62,7 +62,6 @@ connections:
   - {from: admin, to: gateway-bff, port: 8080, token: shown, at: "admin/src/lib/bff-proxy.ts"}
   # Before each mail with a sign-in link: without it none leaves.
   - {from: admin, to: identity-svc, port: 8080, token: shown, at: "admin/src/lib/sign-in-mail.ts"}
-  - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts"}
   # As for web.
   - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/link-mail.ts"}
@@ -82,6 +81,8 @@ connections:
 
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
+  # An alarm when somebody guesses sign-in codes.
+  - {from: identity-svc, to: billing-svc, port: 8080, at: "coordinator/services/identity-svc/internal/guess/guess.go"}
   - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
   # The notification service that mails sign-in codes is the installation's own (docs/RUNBOOKS.md,
   # "Sign-in codes"), and so is the rule for it.

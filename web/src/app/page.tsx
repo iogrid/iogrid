@@ -103,7 +103,7 @@ export default async function PublicPage() {
           </Details>
           <Details title="Which computers can earn today?">
             Macs with an Apple chip and 16 GB of memory. One with 8 GB runs Android phones, one at a time, and neither iPhones nor app
-            builds. Free on the disk: 48 GB for Android, 90 to 125 GB for the iPhone. Windows and Linux connect today, and earn nothing
+            builds. Free on the disk: 45 GB for Android, 90 to 125 GB for the iPhone. Windows and Linux connect today, and earn nothing
             yet: their work is coming.
           </Details>
         </div>

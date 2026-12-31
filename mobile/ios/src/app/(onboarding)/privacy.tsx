@@ -20,13 +20,12 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { HAS_ACCOUNTS } from '@/lib/build-options';
+import { stampOnboardedAndContinue } from '@/lib/onboarded';
 
-const PROMISES = [
-  'No logs',
-  'Apple-only ID',
-  'No tracking',
-  'Pay with $GRID or Apple Pay',
-] as const;
+const PROMISES = HAS_ACCOUNTS
+  ? ['No logs', 'Apple-only ID', 'No tracking', 'Pay with $GRID or Apple Pay']
+  : ['No logs', 'No account', 'No tracking'];
 
 export default function PrivacyScreen() {
   const theme = useTheme();
@@ -91,8 +90,9 @@ export default function PrivacyScreen() {
               Privacy by default.
             </ThemedText>
             <ThemedText style={[styles.body, { color: theme.textSecondary }]}>
-              iogrid never stores traffic logs. Apple knows your ID; iogrid only
-              sees a salted hash. We can't link your IP back to your account.
+              {HAS_ACCOUNTS
+                ? "iogrid never stores traffic logs. Apple knows your ID; iogrid only sees a salted hash. We can't link your IP back to your account."
+                : 'ioGrid never stores which pages you visit. It needs no name, no e-mail address and no password.'}
             </ThemedText>
           </View>
         </View>
@@ -101,20 +101,26 @@ export default function PrivacyScreen() {
         <View style={styles.ctaWrap}>
           <Pressable
             testID="onboarding-sign-in-apple"
-            onPress={() => router.push('/(onboarding)/sign-in-with-apple' as any)}
+            onPress={() =>
+              HAS_ACCOUNTS
+                ? router.push('/(onboarding)/sign-in-with-apple' as any)
+                : void stampOnboardedAndContinue()
+            }
             style={({ pressed }) => [
               styles.cta,
               { backgroundColor: theme.text },
               pressed ? styles.ctaPressed : null,
             ]}
-            accessibilityLabel="Continue to Sign in with Apple"
+            accessibilityLabel={HAS_ACCOUNTS ? 'Continue to Sign in with Apple' : 'Start'}
             accessibilityRole="button"
           >
-            <ThemedText style={[styles.appleLogo, { color: theme.textInverse }]}>
-              {''}
-            </ThemedText>
+            {HAS_ACCOUNTS ? (
+              <ThemedText style={[styles.appleLogo, { color: theme.textInverse }]}>
+                {''}
+              </ThemedText>
+            ) : null}
             <ThemedText style={[styles.ctaLabel, { color: theme.textInverse }]}>
-              Sign in with Apple
+              {HAS_ACCOUNTS ? 'Sign in with Apple' : 'Start'}
             </ThemedText>
           </Pressable>
         </View>

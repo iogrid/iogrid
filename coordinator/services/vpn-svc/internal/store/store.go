@@ -40,6 +40,9 @@ const (
 	ExitReasonInnerIPReclaimed = "inner_ip_reclaimed"
 )
 
+// MonthDays is how long a paid month lasts, after the day on which it begins.
+const MonthDays = 30
+
 // ErrNotFound is returned for a session, a provider or an escrow that is not there.
 var ErrNotFound = errors.New("not found")
 
@@ -266,7 +269,16 @@ type Store interface {
 
 	// --- Quota enforcement (#548) ---
 
-	// SumCustomerBytesThisMonth returns total bytes_in + bytes_out
+	// AddMonth gives a customer a month without a limit, after the last one that he has. used is the
+	// fingerprint of what he paid with: the same one again adds nothing. It returns until when he has paid.
+	AddMonth(ctx context.Context, customerID uuid.UUID, used string) (time.Time, error)
+
+	// PaidUntil is the end of the last month that a customer has paid, the zero time if there is none.
+	PaidUntil(ctx context.Context, customerID uuid.UUID) (time.Time, error)
+
+	// SumCustomerBytesThisMonth is what counts against the free share: of what the computers have measured, and of what
+	// the phone says where none has. What went through during a paid month that is over does not count. It returns
+	// total bytes_in + bytes_out
 	// across every session this customer created since the start of the
 	// current calendar month (UTC). The free-tier quota check on
 	// RequestSession compares this against FreeTierQuotaBytes.

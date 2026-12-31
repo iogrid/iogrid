@@ -45,7 +45,7 @@ func TestInternalSignInIsGuarded(t *testing.T) {
 // Who may sign in, and who has asked, is for our own services alone.
 func TestInternalInvitedIsGuarded(t *testing.T) {
 	const token = "the-service-token"
-	for _, route := range []string{"POST /invited", "POST /wishes", "GET /wishes", "POST /wishes/invite", "POST /wishes/forget", "POST /people/find"} {
+	for _, route := range []string{"POST /invited", "POST /wishes", "GET /wishes", "POST /wishes/invite", "POST /wishes/forget", "POST /people/find", "GET /people/accounts", "POST /acts", "GET /acts", "POST /acts/1/end"} {
 		for authorization, want := range map[string]int{"": 401, "Bearer other": 401, "Bearer " + token: 400} {
 			method, path, _ := strings.Cut(route, " ")
 			if method == "GET" && want == 400 {

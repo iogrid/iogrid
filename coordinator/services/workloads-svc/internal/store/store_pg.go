@@ -508,18 +508,19 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	}
 	err := p.pool.QueryRow(ctx, `
 		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews,
-		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at, program_guard)
+		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at, program_guard, back_at)
 		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15,
-		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25, $27)
+		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25, $27, $28)
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol,
+		    back_at = EXCLUDED.back_at,
 		    trusted = CASE WHEN $26 THEN build_macs.trusted ELSE EXCLUDED.trusted END,
 		    owner_user_id = CASE WHEN $26 THEN build_macs.owner_user_id ELSE EXCLUDED.owner_user_id END, `+sets+`
 		RETURNING macos, off_order, off_platforms, off_done`,
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
 		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
 		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard, nullTime(m.BackAt)).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
@@ -564,22 +565,25 @@ const selectMacs = `
 		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos, platforms, memory_mib,
 		       off_order, off_platforms, off_done, renews,
 		       processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address,
-		       program_ai, program_poll_at, program_guard
+		       program_ai, program_poll_at, program_guard, back_at
 		  FROM build_macs`
 
 func scanMac(row pgx.CollectableRow) (Mac, error) {
 	var m Mac
-	var builds, programs *time.Time
+	var builds, programs, back *time.Time
 	err := row.Scan(&m.ProviderID, &m.Protocol, &m.Native, &m.MaxBuilds, &m.CannotBuild, &m.CannotFetch, &m.Images,
 		&m.CannotStart, &builds, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB,
 		&m.OffOrder, &m.OffPlatforms, &m.OffDone, &m.Renews,
 		&m.Program.Processor, &m.Program.CPUs, &m.Program.MemoryMiB, &m.Program.CardMemoryMiB, &m.Program.DiskMiB, &m.Program.Internet,
-		&m.Country, &m.Address, &m.Program.AI, &programs, &m.Program.Guard)
+		&m.Country, &m.Address, &m.Program.AI, &programs, &m.Program.Guard, &back)
 	if builds != nil {
 		m.LastPollAt = *builds
 	}
 	if programs != nil {
 		m.ProgramPollAt = *programs
+	}
+	if back != nil {
+		m.BackAt = *back
 	}
 	m.SaysMemory, m.MemoryMiB = m.MemoryMiB != saysNoMemory, max(m.MemoryMiB, 0)
 	return m, err

@@ -36,7 +36,7 @@ export const MOST_MACS = 200;
 
 export async function readMacs(): Promise<MacList> {
   const body = { page: { pageSize: MOST_MACS } };
-  const got = answer(await browserApi().post<{ providers?: Mac[]; page?: { nextPageToken?: string } }>("/api/v1/providers/list", body));
+  const got = answer(await browserApi().post<{ providers?: Mac[]; page?: { nextPageToken?: string } }>("/api/v1/admin/providers/list", body));
   return { macs: got.providers ?? [], more: !!got.page?.nextPageToken };
 }
 export const useMacs = () => useLook(readMacs);

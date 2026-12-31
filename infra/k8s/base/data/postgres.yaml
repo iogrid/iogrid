@@ -47,6 +47,8 @@ spec:
       wal_buffers: 16MB
       wal_compression: "on"
       log_min_duration_statement: "250"
+      # Without the values: they name people, and a payment beside the month of the VPN that it bought.
+      log_parameter_max_length: "0"
       log_checkpoints: "on"
       log_connections: "off"
       log_disconnections: "off"

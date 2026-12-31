@@ -34,14 +34,14 @@ pub struct Pack {
 
 /// The one that this version of iogridd starts.
 pub const PACK: Pack = Pack {
-    name: "ai-mac-2",
+    name: "ai-mac-3",
     models: "ai-mac-1",
     archive: File {
-        name: "ai-mac-2.tar.gz",
-        bytes: 27_725_669,
-        sha256: "bf13f438ee43eefb46dbc88b2a7e8b72b876fe58e4ca8df04916eae37a8dc11b",
+        name: "ai-mac-3.tar.gz",
+        bytes: 27_730_609,
+        sha256: "5857067c920da59910e390f837e7fcb6d563edc813dc09735c484b56bc37605d",
     },
-    files_sha256: "9545390f4508661a2a040e352e06576af38481531ef0a29ddf0141fb4bce0693",
+    files_sha256: "721fd8ad20cfd56c6d6e48e40a8532f8c5f07fd98bb2bf7d070cf12a071eacb6",
 };
 
 /// What a model does. Each kind takes calls at one address.
@@ -297,6 +297,11 @@ pub static MODELS: &[Model] = &[
             "savannah={model}/zonos3-savannah.codes.npy",
             "-voice",
             "wyatt={model}/zonos3-wyatt.codes.npy",
+            // The engine speaks far too quietly, each voice in its own way. So many decibels, measured (docs/operator/ai-models.md).
+            "-louder",
+            "savannah=13",
+            "-louder",
+            "wyatt=3.7",
             "--",
             "{pack}/bin/audiocpp_server",
             "--model",

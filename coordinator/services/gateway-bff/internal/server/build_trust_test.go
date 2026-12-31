@@ -57,6 +57,7 @@ func TestBuildTrust(t *testing.T) {
 		jwt.claims.Subject = admin
 		r := chi.NewRouter()
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{
+			IdentityRaw:  actsKept(t),
 			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: providers.URL, ServiceToken: "s3cret", HTTPClient: providers.Client()},
 		}})(r)
 		if code := send(r, c.method, c.path, "a login", c.body); code != c.want || len(got) != c.calls {

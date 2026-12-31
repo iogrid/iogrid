@@ -1,0 +1,197 @@
+/** The network for administrators: every computer, every customer, who is on which computer, and what administrators did. */
+import "@testing-library/jest-dom/vitest";
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { placeName } from "@/components/network/data";
+import { Days, everyDay } from "@/components/network/days";
+import { actWords, Log } from "@/components/network/log";
+import { Network } from "@/components/network/network";
+import { OneComputer, OneCustomer } from "@/components/network/one";
+
+const id = (n: number) => `${n}1111111-0000-4000-8000-000000000001`;
+const past = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const [MILAN, STUDIO, OFF, SAM, WORKSPACE, PHONE] = [1, 2, 3, 4, 5, 6].map(id) as [string, string, string, string, string, string];
+
+let answers: Record<string, unknown>;
+let asked: string[];
+
+beforeEach(() => {
+  asked = [];
+  answers = {
+    "/network": {
+      machines: [
+        { id: MILAN, region: "it-milan", status: "active", online: true, since: past(600), last_seen: past(0), open: 2, active: 1, connections_24h: 3, month_bytes_in: 1_048_576, month_bytes_out: 1_048_576 },
+        { id: OFF, region: "in-hyderabad", status: "active", online: false, since: past(900), last_seen: past(180), open: 0, connections_24h: 0 },
+      ],
+      customers: [
+        { id: WORKSPACE, open: 1, connections_month: 4, last: past(5), regions: ["it-milan"], month_bytes_in: 1_048_576, month_bytes_out: 0 },
+        { id: PHONE, open: 1, connections_month: 1, last: past(1), regions: ["it-milan"] },
+      ],
+    },
+    "/work/offers": { offers: [{ id: STUDIO, platforms: ["ios"], ai: ["voice"], country: "OM", open: 1, orders_month: 7, seconds_month: 4_200 }] },
+    "/programs": {
+      machines: [
+        { provider_id: STUDIO, name: "Studio Mac", platform: "PLATFORM_MACOS", version: "0.1.16", state: "runs", customers: 1, seen_at: past(1), silent: false, always: true, pressed: false, refused: false },
+      ],
+    },
+    "/providers/list": { providers: [{ id: { value: STUDIO }, displayName: "Studio Mac", ownerUserId: { value: SAM }, lastSeenAt: past(1) }] },
+    "/people/accounts": { accounts: [{ user: SAM, mail: "sam@example.com", since: past(5_000), last: past(9), workspaces: [WORKSPACE] }], more: false },
+    "/network/connections": {
+      connections: [
+        { id: id(7), customer: WORKSPACE, machine: MILAN, region: "it-milan", began: past(5), open: true, last_seen: past(1), bytes_in: 1_048_576, bytes_out: 0 },
+        { id: id(8), customer: PHONE, machine: MILAN, region: "it-milan", began: past(9), ended: past(8), why: "replaced_by_same_device", open: false },
+      ],
+      more: false,
+    },
+    "/work/orders": { orders: [{ id: "a".repeat(32), customer: WORKSPACE, person: SAM, machine: STUDIO, kind: "ios_build", status: "running", computers: 2, ordered: past(3), began: past(2) }], more: false },
+    "/network/traffic": { days: [{ day: past(0), region: "it-milan", connections: 4, customers: 2, bytes_in: 2_097_152, bytes_out: 0 }] },
+    "/work/days": { days: [{ day: past(0), kind: "ios_build", orders: 7, failed: 1, customers: 2, seconds: 4_200 }] },
+    "/acts": { acts: [{ id: 9, at: past(3), by: SAM, who: "sam@example.com", act: `GET /network/connections machine=${MILAN}`, said: {}, status: 200 }], more: true },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    asked.push(url);
+    const path = url.replace(/^.*\/api\/v1(\/admin)?/, "").split("?")[0]!;
+    const answer = answers[path];
+    return answer ? Response.json(answer) : Response.json({ message: "vpn-svc does not answer" }, { status: 503 });
+  }));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const cells = (row: HTMLElement) => [...row.children].map((c) => c.textContent);
+const part = async (name: string) => within(await screen.findByRole("region", { name }));
+const fact = (name: string) => screen.getByText(name).nextSibling;
+
+describe("the network", () => {
+  it("shows each computer once, those that are there first, with all that it does", async () => {
+    render(<Network />);
+    const rows = await screen.findAllByTestId("computer");
+    expect(rows.map((r) => cells(r).slice(0, 4))).toEqual([
+      ["Computer 11111111", "Italy, Milan", "Yes", "VPN"],
+      ["Studio Mac", "Oman", "Yes", "iPhone builds, AI: voice"],
+      ["Computer 31111111", "India, Hyderabad", "No, seen 3 hours ago", "nothing now"],
+    ]);
+    expect(within(rows[0]!).getByRole("link")).toHaveAttribute("href", `/network/computer/${MILAN}`);
+    expect(fact("Computers that are there now")).toHaveTextContent("2 of 3");
+    expect(fact("Countries with the VPN")).toHaveTextContent("1");
+    expect(fact("Went through the VPN this month")).toHaveTextContent("2.0 MB");
+  });
+
+  it("says that nobody has measured it, and never zero, of a computer that does not count", async () => {
+    render(<Network />);
+    const rows = await screen.findAllByTestId("computer");
+    expect(cells(rows[0]!).slice(4)).toEqual(["1", "2.0 MB", "0"]);
+    expect(cells(rows[2]!).slice(4)).toEqual(["0", "not measured", "0"]);
+  });
+
+  it("says who is connected over which computer, by the address where there is an account", async () => {
+    render(<Network />);
+    const now = await part("Connected to the VPN now");
+    const [first, second] = await now.findAllByTestId("connection");
+    await waitFor(() => expect(cells(first!)).toEqual(["sam@example.com", "Computer 11111111", "Italy, Milan", "5 minutes ago", "Open, heard 1 minute ago", "1.0 MB"]));
+    expect(cells(second!)[0]).toBe("Customer 61111111");
+    expect(cells(second!)[4]).toBe("Ended 8 minutes ago: the phone made a new one");
+    expect(asked).toContain("/api/v1/admin/network/connections?open=yes");
+    const order = (await screen.findAllByTestId("order"))[0]!;
+    expect(cells(order)).toEqual(["iPhone build aaaaaaaa", "sam@example.com", "Studio Mac", "3 minutes ago", "running, on 2 computers one after another", "2 min"]);
+  });
+
+  it("has a customer with an account once, also when the VPN knows the workspace only", async () => {
+    render(<Network />);
+    const rows = await screen.findAllByTestId("customer");
+    expect(rows.map((r) => cells(r)[0])).toEqual(["Customer 61111111", "sam@example.com"]);
+    expect(cells(rows[0]!)[1]).toBe("has no account");
+    expect(within(rows[1]!).getByRole("link")).toHaveAttribute("href", `/network/customer/${WORKSPACE}`);
+  });
+
+  it("shows what it has when one service is away, and says which part is not there", async () => {
+    delete answers["/network"];
+    render(<Network />);
+    expect(cells((await screen.findAllByTestId("computer"))[0]!)[0]).toBe("Studio Mac");
+    expect(screen.getByText(/^Not all of it could be loaded/)).toHaveTextContent("vpn-svc does not answer");
+    expect(screen.queryByText("Customers of the VPN this month")).toBeNull();
+  });
+
+  it("finds a computer by what it does", async () => {
+    answers["/network"] = { customers: [], machines: Array.from({ length: 14 }, (_, i) => ({ id: `${40 + i}111111-0000-4000-8000-000000000001`, region: "it-milan", status: "active", online: true, since: past(9), open: 0, connections_24h: 0 })) };
+    render(<Network />);
+    expect(await screen.findAllByTestId("computer")).toHaveLength(12);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 15" }));
+    expect(screen.getAllByTestId("computer")).toHaveLength(15);
+    fireEvent.change(screen.getByLabelText("A part of the name, place, number or work"), { target: { value: "voice" } });
+    expect(screen.getAllByTestId("computer").map((r) => cells(r)[0])).toEqual(["Studio Mac"]);
+  });
+});
+
+describe("one of them", () => {
+  it("says of a computer whose it is, and asks only for what was on it", async () => {
+    render(<OneComputer id={STUDIO} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Studio Mac" })).toBeInTheDocument();
+    await waitFor(() => expect(fact("Belongs to")).toHaveTextContent("sam@example.com"));
+    expect(fact("Orders in 30 days")).toHaveTextContent("7, for 1 h 10 min");
+    expect(asked).toContain(`/api/v1/admin/network/connections?machine=${STUDIO}`);
+    expect(asked).toContain(`/api/v1/admin/work/orders?machine=${STUDIO}`);
+    expect(screen.queryByRole("columnheader", { name: "Computer" })).toBeNull();
+  });
+
+  it("shows a customer that is only a number, and one that has an account", async () => {
+    render(<OneCustomer id={PHONE} />);
+    expect(await screen.findByText(/Has no account here/)).toBeInTheDocument();
+    expect(await screen.findByText("Went through this month")).toBeInTheDocument();
+    expect(fact("Went through this month")).toHaveTextContent("not measured");
+    cleanup();
+    render(<OneCustomer id={WORKSPACE} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "sam@example.com" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Balance and computers" })).toHaveAttribute("href", `/people/person?u=${SAM}&b=${WORKSPACE}`);
+  });
+});
+
+describe("the days", () => {
+  const now = Date.parse("2026-12-30T21:00:00Z");
+  it("leaves no day out, and adds up the regions of one day", () => {
+    const all = everyDay([{ day: "2026-12-30T00:00:00Z", value: 2 }, { day: "2026-12-30T00:00:00Z", value: 3 }, { day: "2026-12-28T00:00:00Z", value: 1 }], now, 3);
+    expect(all.map((d) => d.value)).toEqual([1, 0, 5]);
+  });
+
+  it("says the number of a day under the arrow keys, and has them all in a table", () => {
+    render(<Days title="Orders" days={[{ day: "2026-12-29T00:00:00Z", value: 4 }]} words={String} now={now} length={3} />);
+    const bars = screen.getByRole("img");
+    expect(bars).toHaveAccessibleName("Orders, one bar for each of the last 3 days. The most on one day: 4.");
+    expect(screen.getByText("4 in 3 days")).toBeInTheDocument();
+    fireEvent.keyDown(bars, { key: "ArrowLeft" });
+    fireEvent.keyDown(bars, { key: "ArrowLeft" });
+    expect(screen.getByText("29 Dec: 4")).toBeInTheDocument();
+    expect(screen.getAllByRole("row", { hidden: true })).toHaveLength(4);
+  });
+});
+
+describe("the log", () => {
+  it("says who did what and to whom, and goes back in time", async () => {
+    render(<Log />);
+    const row = (await screen.findAllByTestId("act"))[0]!;
+    expect(cells(row).slice(1)).toEqual(["sam@example.com", "Looked at VPN connections", "Computer 11111111", "–", "Done"]);
+    answers["/acts"] = { acts: [{ id: 4, at: past(99), by: SAM, act: "POST /credit/grants", said: { workspace_id: WORKSPACE, amount: "5000000000" }, status: 403 }], more: false };
+    fireEvent.click(screen.getByRole("button", { name: "Show older ones" }));
+    await waitFor(() => expect(screen.getAllByTestId("act")).toHaveLength(2));
+    expect(asked.at(-1)).toBe("/api/v1/admin/acts?before=9");
+    expect(cells(screen.getAllByTestId("act")[1]!).slice(1)).toEqual(["a person, 41111111", "Gave GRID", "Customer 51111111", "amount: 5 GRID", "Refused (403)"]);
+    expect(screen.queryByRole("button", { name: "Show older ones" })).toBeNull();
+  });
+
+  it("shows an act that has no words yet as it was called", () => {
+    expect(actWords("POST /something/new")).toBe("POST /something/new");
+  });
+});
+
+it.each([
+  ["it-milan", "Italy, Milan"],
+  ["us-north-virginia", "United States, North Virginia"],
+  ["sg-singapore", "Singapore"],
+  ["eu-1", "eu-1"],
+  ["", ""],
+])("calls %s %s", (region, name) => expect(placeName(region)).toBe(name));
+

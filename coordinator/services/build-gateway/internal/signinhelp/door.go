@@ -27,16 +27,19 @@ const (
 	questionWithin = 3 * time.Second
 	answerWithin   = 12 * time.Second
 
-	paths = "/v1/sign-in-help/{place}/"
-	words = "application/json"
+	paths    = "/v1/sign-in-help/{place}/"
+	findPath = "/v1/sign-in-help/find"
+	words    = "application/json"
 )
 
-// kinds is what a Mac answers to each question.
-var kinds = map[string]string{"join": words, "ask": "application/octet-stream"}
+// kinds is what a Mac answers to each question. An iPhone asks ioGrid for a Mac, and never one for letIn itself.
+var kinds = map[string]string{"join": words, "ask": "application/octet-stream", letIn: words}
 
 // LargerBodies is for the server's option of this name: the door counts for itself, also in a body that does not
 // say its length. Nobody holds more than maxQuestion here, and nobody for longer than questionWithin.
-var LargerBodies = map[string]int64{"POST " + paths + "join": sharedserver.OwnSize, "POST " + paths + "ask": sharedserver.OwnSize}
+var LargerBodies = map[string]int64{
+	"POST " + paths + "join": sharedserver.OwnSize, "POST " + paths + "ask": sharedserver.OwnSize, "POST " + findPath: sharedserver.OwnSize,
+}
 
 // codes are the refusals of a Mac.
 var codes = map[int]string{
@@ -54,11 +57,12 @@ type answer struct {
 	status     int
 	code, kind string
 	body       []byte
+	retryAfter string // in seconds, "" when it does not say so
 }
 
 func refusal(status int, code, message string) answer {
 	body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": message}})
-	return answer{status, code, words, body}
+	return answer{status: status, code: code, kind: words, body: body}
 }
 
 // The refusals of ours.
@@ -71,6 +75,9 @@ var (
 func (a answer) write(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", a.kind)
 	w.Header().Set("Cache-Control", "no-store")
+	if a.retryAfter != "" {
+		w.Header().Set("Retry-After", a.retryAfter)
+	}
 	w.WriteHeader(a.status)
 	_, _ = w.Write(a.body)
 }
@@ -82,28 +89,37 @@ type Door struct {
 	limit   limiter
 	guesses limiter // for places that nobody has: a flood of them shuts out no iPhone whose Mac is there
 	unknown sharedserver.UnknownCallers
+	finder  finder // for iPhones that look for a Mac by themselves
 }
 
-func New(log *slog.Logger, lines line.Lines) *Door { return &Door{log: log, lines: lines} }
+// New makes one. Only an iPhone that comes with one of the tickets finds a Mac by itself.
+func New(log *slog.Logger, lines line.Lines, tickets Tickets, phones Phones) *Door {
+	return &Door{log: log, lines: lines, finder: finder{tickets: tickets, phones: phones}}
+}
 
 // Mount attaches the routes.
-func (d *Door) Mount(r chi.Router) { mount(r, d.serve) }
+func (d *Door) Mount(r chi.Router) { mount(r, d.serve, d.find) }
 
 // Off attaches them where this is not switched on: no Mac can be asked.
 func Off(r chi.Router) {
-	mount(r, func(w http.ResponseWriter, _ *http.Request, _ string) { macGone.write(w) })
+	mount(r, func(w http.ResponseWriter, _ *http.Request, _ string) { macGone.write(w) },
+		func(w http.ResponseWriter, _ *http.Request) { noneFree.write(w) })
 }
 
 // mount gives each question questionWithin to arrive, whatever becomes of it: the server reads what a refusal has
 // left of it before it sends the refusal, and closes the connection when that comes too late. It ends this limit
 // itself with the last byte. Nobody else may: without it the server waits for the rest for ever.
-func mount(r chi.Router, serve func(w http.ResponseWriter, r *http.Request, what string)) {
-	for what := range kinds {
-		r.Post(paths+what, func(w http.ResponseWriter, r *http.Request) {
+func mount(r chi.Router, serve func(w http.ResponseWriter, r *http.Request, what string), find http.HandlerFunc) {
+	soon := func(then http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(questionWithin)) // a test's recorder has none
-			serve(w, r, what)
-		})
+			then(w, r)
+		}
 	}
+	for _, what := range []string{"join", "ask"} {
+		r.Post(paths+what, soon(func(w http.ResponseWriter, r *http.Request) { serve(w, r, what) }))
+	}
+	r.Post(findPath, soon(find))
 }
 
 func (d *Door) serve(w http.ResponseWriter, r *http.Request, what string) {
@@ -115,11 +131,7 @@ func (d *Door) serve(w http.ResponseWriter, r *http.Request, what string) {
 	if !d.lines.Helps(chi.URLParam(r, "place")) {
 		limit = &d.guesses
 	}
-	ok, first := limit.allow(who)
-	if first {
-		d.log.Warn("so many questions for help with signing in come from one address, or in all, that some are refused in this minute")
-	}
-	if !ok {
+	if !d.may(limit, who) {
 		enough.write(w)
 		return
 	}
@@ -128,13 +140,31 @@ func (d *Door) serve(w http.ResponseWriter, r *http.Request, what string) {
 	a.write(w)
 }
 
-func (d *Door) ask(w http.ResponseWriter, r *http.Request, what string) answer {
+// may counts one more question of this caller, and says whether it is not one too many.
+func (d *Door) may(limit *limiter, who string) bool {
+	ok, first := limit.allow(who)
+	if first {
+		d.log.Warn("so many questions for help with signing in come from one address, or in all, that some are refused in this minute")
+	}
+	return ok
+}
+
+// read takes the question. With a status, no is the answer to it.
+func read(r *http.Request) (question []byte, no answer) {
 	question, err := io.ReadAll(io.LimitReader(r.Body, maxQuestion+1))
 	if err != nil {
-		return refusal(sharedserver.BodyStatus(err), "bad_question", "The question did not arrive.")
+		return nil, refusal(sharedserver.BodyStatus(err), "bad_question", "The question did not arrive.")
 	}
 	if len(question) > maxQuestion {
-		return refusal(http.StatusRequestEntityTooLarge, "bad_question", "A question has at most 1 KB.")
+		return nil, refusal(http.StatusRequestEntityTooLarge, "bad_question", "A question has at most 1 KB.")
+	}
+	return question, no
+}
+
+func (d *Door) ask(w http.ResponseWriter, r *http.Request, what string) answer {
+	question, no := read(r)
+	if no.status != 0 {
+		return no
 	}
 
 	// The question goes on when the iPhone goes away: see line.Server.Help.
@@ -149,6 +179,11 @@ func (d *Door) ask(w http.ResponseWriter, r *http.Request, what string) answer {
 	case err != nil:
 		return macFailed
 	}
+	return passed(what, resp)
+}
+
+// passed reads the answer of a Mac to its end.
+func passed(what string, resp *http.Response) answer {
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil || len(body) > maxAnswer {
@@ -162,7 +197,7 @@ func (d *Door) ask(w http.ResponseWriter, r *http.Request, what string) answer {
 func passes(what string, resp *http.Response, body []byte) answer {
 	kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode == http.StatusOK && kind == kinds[what] {
-		return answer{resp.StatusCode, "answered", kind, body}
+		return answer{status: resp.StatusCode, code: "answered", kind: kind, body: body}
 	}
 	var said struct {
 		Error struct {
@@ -173,5 +208,5 @@ func passes(what string, resp *http.Response, body []byte) answer {
 	if !ok || kind != words || json.Unmarshal(body, &said) != nil || said.Error.Code != code {
 		return macFailed
 	}
-	return answer{resp.StatusCode, code, kind, body}
+	return answer{status: resp.StatusCode, code: code, kind: kind, body: body}
 }

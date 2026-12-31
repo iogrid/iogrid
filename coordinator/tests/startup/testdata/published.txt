@@ -15,6 +15,8 @@
 identity-svc POST /v1/auth/magic-link/request 200 {"email":"ada@example.org"}
 identity-svc POST /v1/auth/magic-link/complete fault {"token":"t"}
 identity-svc GET /v1/auth/magic-link/complete?token=t fault
+identity-svc POST /v1/auth/code 404 {"email":"ada@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up"}
+identity-svc POST /v1/auth/code/use 404 {"email":"ada@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up","code":"123456"}
 identity-svc POST /v1/auth/refresh fault {"refresh_token":"t"}
 identity-svc POST /v1/auth/sign-out fault {"refresh_token":"t"}
 
@@ -50,6 +52,8 @@ vpn-svc POST /v1/vpn/sessions/{id}/bind-provider fault {"provider_wg_public_key"
 vpn-svc POST /v1/vpn/sessions/{id}/bind-customer-wg-key fault {"customer_wg_public_key":"k"}
 vpn-svc GET /v1/vpn/customers/{id}/sessions fault
 vpn-svc POST /v1/vpn/customers/{id}/sessions/terminate-all fault {}
+vpn-svc GET /v1/vpn/customers/{id}/plan fault
+vpn-svc POST /v1/vpn/months fault {"api_key":"{apiKey}","secret":"abababababababababababababababababababababababababababababababab"}
 # The two of the direct way are 404 while VPN_DIRECT is off.
 vpn-svc GET /v1/vpn/way 401
 vpn-svc POST /v1/vpn/devices fault {"code":"ABCDE-FGHJK","name":"n","public_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
@@ -57,6 +61,7 @@ vpn-svc POST /v1/vpn/providers/{id}/register fault {"region":"r"}
 vpn-svc POST /v1/vpn/providers/{id}/candidates fault {}
 vpn-svc GET /v1/vpn/providers/{id}/candidates fault
 vpn-svc POST /v1/vpn/providers/{id}/health fault {"status":"healthy"}
+vpn-svc POST /v1/vpn/providers/{id}/traffic fault {"run":"11111111-1111-4111-8111-111111111111","sessions":[]}
 vpn-svc POST /v1/vpn/providers/{id}/offline fault {}
 vpn-svc GET /v1/vpn/providers/{id}/assigned-sessions fault
 vpn-svc GET /v1/vpn/providers/{id}/bound-sessions fault
@@ -127,6 +132,7 @@ program-gateway POST /v1/ai/audio/transcriptions 503 x
 program-gateway POST /v1/ai/audio/speech 503 {}
 program-gateway POST /v1/sign-in-help/{link}/join 503 {}
 program-gateway POST /v1/sign-in-help/{link}/ask 503 {}
+program-gateway POST /v1/sign-in-help/find 503 {}
 
 gateway-bff GET /healthz 200
 gateway-bff GET /status/transparency 200
@@ -201,6 +207,7 @@ gateway-bff GET /api/v1/customer/billing/balance?workspace_id=11111111-1111-4111
 gateway-bff GET /api/v1/customer/billing/topups?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/topups fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","units":10}
 gateway-bff POST /api/v1/customer/billing/topups/{id}/cancel fault {"workspace_id":"11111111-1111-4111-8111-111111111111"}
+gateway-bff POST /api/v1/customer/billing/vpn-months fault {"workspace_id":"11111111-1111-4111-8111-111111111111","paid":"abababababababababababababababababababababababababababababababab","most":"60000000000"}
 gateway-bff GET /api/v1/customer/billing/sends?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/sends fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","amount":"1000000000","wallet":1}
 gateway-bff GET /api/v1/customer/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault
@@ -231,8 +238,16 @@ gateway-bff POST /api/v1/customer/links fault {"workspace_id":"11111111-1111-411
 gateway-bff DELETE /api/v1/customer/links/{id}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff DELETE /api/v1/customer/links/{id}/visits/{visit}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff GET /api/v1/admin/abuse-queue 200
+gateway-bff GET /api/v1/admin/acts fault
+gateway-bff GET /api/v1/admin/network fault
+gateway-bff GET /api/v1/admin/network/connections fault
+gateway-bff GET /api/v1/admin/network/traffic fault
+gateway-bff GET /api/v1/admin/work/offers fault
+gateway-bff GET /api/v1/admin/work/orders fault
+gateway-bff GET /api/v1/admin/work/days fault
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
+gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}
 gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault
 gateway-bff PUT /api/v1/admin/providers/{id}/build-trust fault {"trusted":true,"reason":"r"}
 gateway-bff GET /api/v1/admin/programs fault
@@ -259,6 +274,7 @@ gateway-bff GET /api/v1/admin/wishes fault
 gateway-bff POST /api/v1/admin/wishes/invite fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/admin/wishes/forget fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/admin/people/find fault {"mail":"a@example.org"}
+gateway-bff GET /api/v1/admin/people/accounts fault
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}
 gateway-bff GET /api/v1/workspaces fault
 gateway-bff POST /api/v1/workspaces fault {"name":"n"}

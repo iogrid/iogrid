@@ -16,13 +16,14 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // talker speaks one text at a time. It is the only thing that differs from one engine to the next.
 type talker interface {
 	// say gives the plain sound of a text to hear, in pieces, as soon as each is made: one channel, 16 bits,
-	// and so many samples in a second.
-	say(ctx context.Context, voice, text string, hear func(rate int, sound []byte) error) error
+	// and so many samples in a second. speed is how fast the listener hears it, 1 is as it was spoken.
+	say(ctx context.Context, voice, text string, speed float64, hear func(rate int, sound []byte) error) error
 }
 
 // speaker has -at-once talkers for each voice. A server has all voices at once; a Piper has one.
@@ -36,6 +37,11 @@ func startSpeak(ctx context.Context, o options) (engine, error) {
 	if len(o.voices) == 0 {
 		return nil, errors.New("no -voice is named")
 	}
+	for name := range o.louder {
+		if _, ok := o.voices[name]; !ok {
+			return nil, fmt.Errorf("-louder names %s, and there is no such -voice", name)
+		}
+	}
 	s := &speaker{options: o, free: map[string]chan talker{}, failed: make(chan error, o.atOnce*len(o.voices))}
 	var all chan talker
 	if o.voiceAs != "" {
@@ -45,7 +51,7 @@ func startSpeak(ctx context.Context, o options) (engine, error) {
 			if err != nil {
 				return nil, err
 			}
-			all <- &spoken{o, server}
+			all <- &spoken{o, server, map[string]float64{}}
 		}
 	}
 	for name, file := range o.voices {
@@ -59,10 +65,10 @@ func startSpeak(ctx context.Context, o options) (engine, error) {
 				s.free[name] <- p
 			}
 		}
-		// The first sentence loads what has to be loaded, and shows that the voice speaks.
+		// The first sentence loads what has to be loaded, and shows that the voice speaks, and how fast.
 		for range o.atOnce {
 			t, sound := <-s.free[name], 0
-			if err := t.say(ctx, name, "This is the first sentence.", func(_ int, piece []byte) error { sound += len(piece); return nil }); err != nil || sound == 0 {
+			if err := t.say(ctx, name, firstSentence, 1, func(_ int, piece []byte) error { sound += len(piece); return nil }); err != nil || sound == 0 {
 				return nil, fmt.Errorf("the voice %s does not speak: %w", name, err)
 			}
 			s.free[name] <- t
@@ -77,12 +83,14 @@ func (s *speaker) Failed() <-chan error { return s.failed }
 type spoken struct {
 	options
 	server *http.Client
+	pace   map[string]float64 // the seconds that each voice needs for a letter
 }
 
-func (s *spoken) say(ctx context.Context, voice, text string, hear func(int, []byte) error) error {
+// once has a text said by the engine. That it ends well says only that the voice came to an end, not that the text did.
+func (s *spoken) once(ctx context.Context, voice, text string, hear func([]byte) error) error {
 	// Of a customer there is only the text in it. The server has more fields, and some of them name files.
 	body, _ := json.Marshal(map[string]any{
-		"model": "voice", "input": strings.Join(strings.Fields(text), " "), "response_format": "pcm", "stream_format": "sse",
+		"model": "voice", "input": text, "response_format": "pcm", "stream_format": "sse",
 		"options": map[string]string{s.voiceAs: s.voices[voice]},
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://engine/v1/audio/speech", bytes.NewReader(body))
@@ -98,7 +106,7 @@ func (s *spoken) say(ctx context.Context, voice, text string, hear func(int, []b
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the engine answers %d", resp.StatusCode)
 	}
-	var last []byte // the last sample of what was heard, and what is no whole one yet
+	heard := 0
 	events := bufio.NewReader(resp.Body)
 	for {
 		line, err := events.ReadBytes('\n')
@@ -122,16 +130,15 @@ func (s *spoken) say(ctx context.Context, voice, text string, hear func(int, []b
 			if err != nil {
 				return errors.New("a piece of the sound is broken")
 			}
-			if err := hear(s.rate, piece); err != nil {
+			if err := hear(piece); err != nil {
 				return err
 			}
-			last = append(last, piece...)
-			last = append([]byte(nil), last[max(0, len(last)-2):]...)
+			heard += len(piece)
 		case "speech.audio.done":
-			if len(last) < 2 {
+			if heard < 2 {
 				return errors.New("the engine made no sound")
 			}
-			return hear(s.rate, tail(s.rate, int(int16(binary.LittleEndian.Uint16(last)))))
+			return nil
 		default:
 			// Its own words are not repeated: there may be some of the customer in them.
 			return errors.New("the engine could not finish")
@@ -185,7 +192,7 @@ func (s *speaker) startPiper(ctx context.Context, voice string) (*piper, error) 
 }
 
 // say speaks sentence by sentence: Piper gives a sound only when it is whole.
-func (p *piper) say(ctx context.Context, _, text string, hear func(int, []byte) error) error {
+func (p *piper) say(ctx context.Context, _, text string, _ float64, hear func(int, []byte) error) error {
 	for _, one := range sentences(text) {
 		sound, rate, err := p.sentence(one)
 		if err := errors.Join(err, ctx.Err()); err != nil {
@@ -261,8 +268,10 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out := &flushed{ResponseWriter: w}
 	var in io.WriteCloser
+	var short *shorter
+	var loud *louder
 	end := func() error { return nil }
-	err := t.say(ctx, q.Voice, q.Input, func(rate int, sound []byte) (err error) {
+	err := t.say(ctx, q.Voice, q.Input, q.Speed, func(rate int, sound []byte) (err error) {
 		if in == nil {
 			args := append([]string{"-v", "quiet", "-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", strconv.Itoa(rate), "-ac", "1", "-i", "pipe:0", "-af", tempo(q.Speed)}, codec...)
 			cmd := command(ctx, s.ffmpeg, append(args, "-flush_packets", "1", "pipe:1")...)
@@ -274,11 +283,15 @@ func (s *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			end = cmd.Wait
+			short, loud = newShorter(rate), newLouder(rate, s.louder[q.Voice])
 		}
-		_, err = in.Write(sound)
+		_, err = in.Write(loud.hear(short.hear(sound)))
 		return err
 	})
 	if in != nil {
+		if err == nil {
+			_, err = in.Write(append(loud.hear(short.rest()), loud.rest()...))
+		}
 		_ = in.Close()
 	}
 	if err := errors.Join(err, end(), ctx.Err()); err != nil {
@@ -317,6 +330,11 @@ func tempo(speed float64) string {
 	return fmt.Sprintf("atempo=%g", speed)
 }
 
+const firstSentence = "This is the first sentence, and it shows how long this voice needs for what it has to say."
+
+// noEnd are words before a point that does not end the sentence. Where one is missing, the voice takes a breath there.
+var noEnd = map[string]bool{"Mr": true, "Mrs": true, "Ms": true, "Dr": true, "Prof": true, "St": true, "No": true, "Nr": true, "Fig": true, "vs": true}
+
 // sentences cuts a text where a voice takes a breath, so that the first sound comes before the last one is
 // made. A sentence is one line.
 func sentences(text string) []string {
@@ -332,10 +350,19 @@ func sentences(text string) []string {
 	for i, r := range runes {
 		one.WriteRune(r)
 		last := i == len(runes)-1 || unicode.IsSpace(runes[i+1])
-		if r == '\n' || strings.ContainsRune("。！？", r) || strings.ContainsRune(".!?", r) && last && one.Len() > 20 {
+		if r == '\n' || strings.ContainsRune("。！？", r) || strings.ContainsRune(".!?", r) && last && one.Len() > 20 && (r != '.' || !goesOn(one.String(), runes[i+1:])) {
 			end()
 		}
 	}
 	end()
 	return all
+}
+
+// goesOn says whether a sentence goes on after its last point: after "e.g." or "Dr.", or when a small letter follows.
+func goesOn(said string, rest []rune) bool {
+	word := strings.TrimSuffix(said[strings.LastIndexFunc(said, unicode.IsSpace)+1:], ".")
+	word = word[strings.LastIndex(word, ".")+1:]
+	next := strings.TrimSpace(string(rest[:min(len(rest), 9)]))
+	first, _ := utf8.DecodeRuneInString(next)
+	return next != "" && (unicode.IsLower(first) || noEnd[word] || utf8.RuneCountInString(word) == 1 && unicode.IsLetter([]rune(word)[0]))
 }

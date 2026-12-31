@@ -138,6 +138,12 @@ A code is a one-time password that is bound to the browser that asked for it:
 - **One mail for each code.** The call to the mail service is made again when it got no
   answer, with the same idempotency key.
 
+**The app on an iPhone** signs in with the same code and keeps its own session, because it has no
+browser: `POST https://api.iogrid.org/v1/auth/code` with the address and a secret that this copy of the
+app has made up, then `/v1/auth/code/use` with the code. The answer is the session that a link gives, and
+`/v1/auth/refresh` goes on with it. The rules of the table hold for it as they are, and so does the list:
+nothing here lets anybody in whom the website keeps out.
+
 ## Asking for an invitation
 
 There is one door. While ioGrid is closed, whoever types an address at `/in` or `/ask` asks for a

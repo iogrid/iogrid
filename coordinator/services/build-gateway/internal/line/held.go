@@ -21,6 +21,7 @@ type held struct {
 	s      *Server
 	id     string // of the computer
 	place  Place  // where it helps with signing in, if it does
+	others bool   // it helps other people too
 	back   bool   // its program was here before, and has come with its key
 	number uint64
 	ws     *websocket.Conn

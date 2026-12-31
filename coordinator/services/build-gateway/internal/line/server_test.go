@@ -216,6 +216,21 @@ func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc, pl
 
 func newComputerOf(t *testing.T, p *pod, id, key string, programs http.HandlerFunc, place ...Place) *computer {
 	t.Helper()
+	hello := Message{Key: key}
+	if len(place) > 0 {
+		hello.Help = place[0]
+	}
+	return newComputerWith(t, p, id, hello, programs)
+}
+
+// newComputerForOthers has an owner who lets other people in too.
+func newComputerForOthers(t *testing.T, p *pod, key string, programs http.HandlerFunc, place Place) *computer {
+	t.Helper()
+	return newComputerWith(t, p, home, Message{Key: key, Help: place, HelpOthers: true}, programs)
+}
+
+func newComputerWith(t *testing.T, p *pod, id string, hello Message, programs http.HandlerFunc) *computer {
+	t.Helper()
 	ws, _, err := dial(t, p, id)
 	if err != nil {
 		t.Fatal(err)
@@ -223,10 +238,7 @@ func newComputerOf(t *testing.T, p *pod, id, key string, programs http.HandlerFu
 	ws.SetReadLimit(MaxBinary)
 	c := &computer{ws: ws, quiet: make(chan struct{}), moved: make(chan struct{}), ended: make(chan struct{})}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	hello := Message{Kind: Hello, Version: "0.2.0", Key: key}
-	if len(place) > 0 {
-		hello.Help = place[0]
-	}
+	hello.Kind, hello.Version = Hello, "0.2.0"
 	c.say(t, hello)
 	_, raw, err := ws.Read(t.Context())
 	if err != nil {

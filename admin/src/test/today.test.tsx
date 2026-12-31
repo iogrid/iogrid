@@ -44,7 +44,7 @@ let more: boolean;
 const get = vi.fn();
 const post = vi.fn();
 const put = vi.fn();
-const lists = () => post.mock.calls.filter(([path]) => path === "/api/v1/providers/list").length;
+const lists = () => post.mock.calls.filter(([path]) => path === "/api/v1/admin/providers/list").length;
 
 beforeEach(() => {
   [answers, macs, more] = [{ ...QUIET }, [], false];
@@ -53,7 +53,7 @@ beforeEach(() => {
     return answers[path];
   });
   post.mockImplementation(async (path: string, body: unknown) => {
-    if (path !== "/api/v1/providers/list") return undefined;
+    if (path !== "/api/v1/admin/providers/list") return undefined;
     expect(body).toEqual({ page: { pageSize: 200 } });
     return { providers: macs, page: more ? { nextPageToken: "x" } : {} };
   });

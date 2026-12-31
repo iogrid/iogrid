@@ -138,6 +138,9 @@ Good to know:
   ([auto-update/](./auto-update/README.md)).
 - `iogridd status` says whether the Mac builds, and if not, why: too little space or
   memory, no protection of the network, or an image that is still being made.
+- **A Mac that builds stays awake while it is plugged in,** so that an order finds it. The screen
+  goes dark as before. On battery it sleeps as its owner is used to, and with the lid closed it takes no
+  build then. A pause ends that, too.
 - **The icon at the top of the screen** comes with the `.pkg`. A Mac that was set up in the
   Terminal gets it with the first new version that comes by itself, out of that signed package,
   once: `/Library/Application Support/iogrid/icon` notes that it was there, and whoever throws it
@@ -154,7 +157,8 @@ Good to know:
   goes and what is in that folder stays.
 - **No `sudo` for your own folder.** `sudo` keeps `HOME` on a Mac, so root refuses `run`,
   `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
-- **VPN exit:** the internet must reach UDP port 51820
+- **VPN exit:** where `ip` or `iptables` is missing (the Red Hat family, small images), the installer
+  gets it from the system's own packages (`apt-get`, `dnf`, `zypper`) and says so. The internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Programs of customers** (`IOGRID_PROGRAMS=1`, Linux only, [ADR 0014](../docs/adr/)): a second
   system service, `iogrid-programs`, is root and locks each program in with gVisor. Its tools (gVisor
@@ -164,8 +168,28 @@ Good to know:
   sentence when it does not. An update of the program ends what runs there. The `.deb` and `.rpm` do not
   bring the tools: this option of the command does, also on a computer that has one of them.
   `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it.
-- **Linux needs systemd and glibc 2.35 or newer** (Ubuntu 22.04, Debian 12,
-  Fedora 36). There is no build for Alpine.
+- **Linux needs systemd and glibc 2.34 or newer** (Ubuntu 22.04, Debian 12, Fedora 35, Red Hat 9
+  and its family, Amazon Linux 2023). There is no build for Alpine.
+- **With apt and dnf.** `releases.iogrid.org/latest` is also a repository for both, so that new
+  versions come with the updates of the system. Once, for Debian and Ubuntu:
+
+  ```sh
+  sudo curl -fsSLo /etc/apt/sources.list.d/iogrid.sources https://releases.iogrid.org/latest/iogrid.sources
+  sudo apt update && sudo apt install iogrid
+  ```
+
+  and for Fedora, Red Hat and its family, and Amazon Linux:
+
+  ```sh
+  sudo curl -fsSLo /etc/yum.repos.d/iogrid.repo https://releases.iogrid.org/latest/iogrid.repo
+  sudo dnf install iogrid
+  ```
+
+  The command from the website then pairs the machine and starts the service, as without them. An
+  update starts the services that run again, with the new program. New versions come with `apt upgrade` and
+  `dnf upgrade`; the updates that Ubuntu and Debian make by themselves at night take only their own packages.
+
+  The key that dnf asks about is `5506 0335 4B25 5EAF F2C5 C3E6 A87C C39B F5A4 8365`.
 - **Windows on ARM** runs the amd64 program.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
@@ -196,9 +220,12 @@ already it opens nothing and asks nothing.
 
 1. Raise `version` in `daemon/Cargo.toml` and merge it.
 2. Push the tag `provider-v<version>`. `installer-ci.yml` refuses a tag that differs
-   from that version. All that needs a Mac is one order to ioGrid
-   (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`; a commit that is not on `main` is not ordered. To see
-   before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
+   from that version, and one that is not on `main`. What needs a Mac runs on those of GitHub. When it has none (it cancels a job that got none
+   within 15 minutes), set the variable `MAC_FILES_FROM` of the repository to `iogrid` and start all jobs again (with the failed ones alone, what was skipped stays skipped, and nothing is published):
+   then all of that is one order to ioGrid (`test/on-a-mac.sh`), with the key in the secret `IOGRID_API_KEY`. A commit that is not on `main`
+   is not ordered, and only results of the Macs in `.github/our-macs.pub` are taken: the program runs as root on
+   everybody's Mac, so nobody else's Mac makes it. An order takes the first Mac that is free: when that is another one, the run
+   is red. To see before the tag whether all of it goes well, start `installer-ci.yml` by hand on `main`: it does the same and publishes nothing.
 3. When all its jobs are green, it publishes the programs, the packages, the phone
    for Android orders (`iogrid-phone-linux-arm64.tar.gz`, which the program for a Mac
    names by its checksum), a
@@ -208,7 +235,7 @@ already it opens nothing and asks nothing.
 5. The package for a Mac comes after that, because Apple's signature is made elsewhere. The
    release of the tag has `Mac.tar.gz`, the two programs. The signing service puts
    `Mac-signed.tar.gz` beside it, and what it says of that order as `programs.json`. Start
-   `mac-release.yml` with the version and the step `package`: a Mac of ioGrid makes the package, and the step adds `iogrid-unsigned.pkg` and,
+   `mac-release.yml` with the version and the step `package`: a Mac of GitHub makes the package, and the job after it adds `iogrid-unsigned.pkg` and,
    beside it, `iogrid-unsigned.pkg.order` with the commit and the sums of what is in it. The
    signing service puts three files beside it: `iogrid-signed.pkg`, its `result.json` as
    `iogrid-signed.json`, and the seal of that as `iogrid-signed.json.p7s`.
@@ -255,9 +282,16 @@ already it opens nothing and asks nothing.
    a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
    `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
+The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
+is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
+[`linux/iogrid.asc`](./linux/iogrid.asc) is its public half; a second copy of the key lies outside of GitHub. A pull request
+makes the same repositories with a key of its own, and `test/linux-repo.sh` installs and updates from them on ten Linux systems.
+The key has no end. Before it is ever changed, a version of our packages has to bring the new one to the computers.
+
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
-`https://releases.iogrid.org/v<version>/<file>` to that version. Both are redirects in
-`infra/k8s/traefik/ingressroutes.yaml`. Programs are called
+`https://releases.iogrid.org/v<version>/<file>` to that version. They are redirects in
+`infra/k8s/traefik/middlewares.yaml`, and `ingressroutes.yaml` names them: apply the first file before the second,
+or the whole address stops. Programs are called
 `iogridd-<linux|darwin|windows>-<amd64|arm64>[.exe]`.
 
 The package for Windows is signed only where the signing secrets exist
@@ -267,8 +301,7 @@ the website does not run into that. No key that signs for a Mac is in GitHub, an
 
 ## Tests
 
-`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub for a pull request and
-for `main`, of ioGrid for a release) and `test/e2e.ps1` on Windows,
+`installer-ci.yml` runs `test/e2e.sh` on Ubuntu and macOS (a Mac of GitHub, or of ioGrid for a release) and `test/e2e.ps1` on Windows,
 with the program built in the same run, a local download server and the real
 providers-svc. It checks the first installation, a restart, an update, a wrong
 checksum, a program that does not come up, a `sudo` that refuses, Ctrl-C at the moments
