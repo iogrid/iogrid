@@ -106,7 +106,7 @@ function List({ workspace }: { workspace: string }) {
             Your program with all that it needs, packed into one file that a registry keeps. Docker makes one. Today the registry has to be one that everybody can read.
           </Details>
           <Details title="From a terminal?">
-            The ioGrid tool does the same: <code>iogrid up</code> starts a program that stays, <code>iogrid run</code> one that ends by itself. It takes the key that your builds take.
+            The ioGrid tool does the same: <code>iogrid up</code> starts a program that stays, <code>iogrid run</code> one that ends by itself. It needs a key for programs, which you get from us. One that you make for builds orders builds and nothing else.
           </Details>
           <Details title="What about my data?">
             A program keeps nothing when it ends or changes the computer. Write what has to stay to a place of yours.

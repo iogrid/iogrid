@@ -84,6 +84,35 @@ func publicKey(_ context.Context, id string) ([]byte, error) {
 	return nil, providerauth.ErrInvalid
 }
 
+// computers are those of publicKey. Which of them an administrator has stopped can change while a line stands, and
+// nobody may be there to say it.
+type computers struct {
+	mu      sync.Mutex
+	stopped string
+	silent  bool
+}
+
+func (c *computers) Key(ctx context.Context, id string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.silent {
+		return nil, errors.New("nobody can say")
+	}
+	return publicKey(ctx, id)
+}
+
+func (c *computers) Held(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopped == id
+}
+
+func (c *computers) set(stopped string, silent bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped, c.silent = stopped, silent
+}
+
 // pod is one of ours, until it is told to stop.
 type pod struct {
 	*Server
@@ -93,7 +122,12 @@ type pod struct {
 
 func newPod(t *testing.T, n Numbers) *pod {
 	t.Helper()
-	s, err := NewServer(slog.New(slog.DiscardHandler), publicKey, n)
+	return newPodWith(t, n, &computers{})
+}
+
+func newPodWith(t *testing.T, n Numbers, c *computers) *pod {
+	t.Helper()
+	s, err := NewServer(slog.New(slog.DiscardHandler), c, n)
 	if err != nil {
 		t.Fatal(err)
 	}

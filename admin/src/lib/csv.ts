@@ -11,8 +11,8 @@ function cell(value: Cell): string {
 /** A table as a file (RFC 4180). The first sign says that it is UTF-8: without it Excel reads "ü" wrongly. */
 export const csv = (rows: Cell[][]) => `\uFEFF${rows.map((row) => `${row.map(cell).join(",")}\r\n`).join("")}`;
 
-export function save(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+export function save(name: string, text: string, type = "text/csv") {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

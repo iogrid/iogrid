@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -18,17 +19,18 @@ import (
 
 // held is one line of one computer.
 type held struct {
-	s      *Server
-	id     string // of the computer
-	place  Place  // where it helps with signing in, if it does
-	others bool   // it helps other people too
-	back   bool   // its program was here before, and has come with its key
-	number uint64
-	ws     *websocket.Conn
-	log    *slog.Logger
-	since  time.Time
-	silent *time.Timer // ends the line when nothing has come for GoneAfter
-	piece  io.Reader   // the rest of a binary message; only pipe.Read has it
+	s       *Server
+	id      string      // of the computer
+	place   Place       // where it helps with signing in, if it does
+	others  bool        // it helps other people too
+	stopped atomic.Bool // by an administrator
+	back    bool        // its program was here before, and has come with its key
+	number  uint64
+	ws      *websocket.Conn
+	log     *slog.Logger
+	since   time.Time
+	silent  *time.Timer // ends the line when nothing has come for GoneAfter
+	piece   io.Reader   // the rest of a binary message; only pipe.Read has it
 
 	once sync.Once
 	gone chan struct{} // closed when the line is over

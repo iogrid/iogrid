@@ -1423,6 +1423,131 @@ async fn a_mac_whose_only_image_starts_again_is_ready() {
     assert_eq!(service.end_of(TWO).await["status"], "succeeded");
 }
 
+/// Wait until no look is due for a day: an order that meets one goes back into the line.
+async fn the_looks_pause(settings: &Settings) {
+    let images = Images::new(settings);
+    let look = Job::Look(IMAGES[2]);
+    let day = || images.pause_left(&look) > Duration::from_secs(3600);
+    wait_for("the last look", day).await;
+}
+
+// A Mac offers builds for the iPhone only after a machine with macOS has started on it once.
+#[tokio::test]
+async fn a_mac_on_which_no_machine_ever_started_takes_no_build() {
+    let mac = Mac::without_image();
+    mac.has_unseen("26.5", IMAGE, &[]);
+    mac.write("fail-run", "Failed to create new HostKey");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_millis(300);
+    settings.limits.check = Duration::from_millis(100);
+    let closed = |service: &Service| {
+        let polls = service.seen().polls.clone();
+        let open = polls.iter().find(|p| !p.contains("&cannot_build="));
+        assert_eq!(open, None);
+    };
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("cannot build: ").await;
+    program.says("no key for its hardware").await;
+    // Not even when the looks have a pause of a day.
+    the_looks_pause(&settings).await;
+    service.more_polls(5).await;
+    let state = program.state.lock().unwrap().clone();
+    assert!(state.contains("no key for its hardware"), "{state}");
+    // A service that gives it a build all the same gets it back, and nothing was tried with it.
+    service.give(vec![build(ONE, "true")]);
+    let end = service.end_of(ONE).await;
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("no key for its hardware"), "{note}");
+    assert_eq!(end["retry"], true);
+    closed(&service);
+    program.end().await;
+
+    // A new start of the program does not open it either.
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("no key for its hardware").await;
+    service.more_polls(5).await;
+    closed(&service);
+
+    // It finds out by itself that they start now.
+    std::fs::remove_file(mac.path("fail-run")).unwrap();
+    let open = || !service.last_poll().contains("&cannot_build=");
+    wait_for("a machine that starts", open).await;
+    assert!(!service.last_poll().contains("cannot_start"));
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["status"], "succeeded");
+    program.end().await;
+}
+
+#[tokio::test]
+async fn a_mac_whose_first_look_failed_once_goes_on_by_itself() {
+    let mac = Mac::without_image();
+    std::fs::create_dir_all(mac.path("faults")).unwrap();
+    mac.write("fail-run", "Failed to create new HostKey");
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::from_secs(2);
+    settings.limits.check = Duration::from_millis(100);
+    let service = Service::new(vec![]).await;
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    // It has fetched the image itself, and the look belongs to that.
+    program.says("no key for its hardware").await;
+    assert!(service.last_poll().contains("&cannot_build="));
+    std::fs::remove_file(mac.path("fail-run")).unwrap();
+    // A trial may open it before the next look, and an order that meets a look goes back.
+    let images = Images::new(&settings);
+    let looked = || images.here().iter().any(|i| i.record.pods.is_some());
+    wait_for("a look that works", looked).await;
+    service.more_polls(2).await;
+    program.says("ready, each build").await;
+    service.give(vec![build(ONE, "true")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    program.end().await;
+}
+
+// Whatever is wrong now: it has worked here, and one image alone says nothing about the Mac.
+#[tokio::test]
+async fn a_mac_that_has_looked_before_is_not_closed_by_a_new_start() {
+    let mac = Mac::without_image();
+    mac.has_unseen("26.5", IMAGE, &[]);
+    let images = Images::new(&mac.settings());
+    assert!(!images.has_started_macos());
+    let job = images.to_better().await.unwrap();
+    images.run(&job, |_| {}).await.unwrap();
+    // Another image, into which nobody can look, and the first one is gone.
+    std::fs::remove_dir_all(mac.path("state/tart/vms").join(HAS)).unwrap();
+    mac.has_unseen("26.6", OTHER_IMAGE, &[]);
+    mac.write("fail-run", "no memory");
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings());
+    assert!(runner.ready().await.unwrap().cannot_start.is_empty());
+
+    // An older program wrote nothing down but what it did with an image.
+    for has in [Mac::has, |mac: &Mac, xcode: &str, from: &str| {
+        mac.has_cold(xcode, from, &[])
+    }] {
+        let mac = Mac::without_image();
+        has(&mac, "26.5", IMAGE);
+        mac.has_unseen("26.6", OTHER_IMAGE, &[]);
+        let runner = Runner::new(RunnerKind::Tart, &mac.settings());
+        assert!(runner.ready().await.unwrap().cannot_start.is_empty());
+    }
+}
+
+// One broken image must not keep the Mac closed when it has another one.
+#[tokio::test]
+async fn the_first_machine_is_tried_with_each_image() {
+    let mac = Mac::without_image();
+    mac.has_unseen("26.5", IMAGE, &[]);
+    mac.has_unseen("26.6", OTHER_IMAGE, &[]);
+    let mut settings = mac.settings();
+    settings.limits.again = Duration::ZERO;
+    let runner = Runner::new(RunnerKind::Tart, &settings);
+    let tried = || runner.tart.trial().unwrap().name;
+    let (one, two, three) = (tried(), tried(), tried());
+    assert_ne!(one, two);
+    assert_eq!(one, three);
+}
+
 #[tokio::test]
 async fn a_new_mac_goes_on_after_a_broken_image() {
     let mac = Mac::without_image();

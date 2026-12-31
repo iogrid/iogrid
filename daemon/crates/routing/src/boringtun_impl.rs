@@ -104,8 +104,13 @@ struct Wire {
 
 impl Wire {
     async fn send(&self, message: &[u8], way: Way) -> std::io::Result<()> {
+        self.send_within(message, way, usize::MAX).await
+    }
+
+    /// In disguise no longer than `most`; without one a message is as long as it is.
+    async fn send_within(&self, message: &[u8], way: Way, most: usize) -> std::io::Result<()> {
         let n = if way.disguised {
-            let packet = self.disguise.close(message);
+            let packet = self.disguise.close_within(message, most);
             self.socket.send_to(&packet, way.to).await?
         } else {
             self.socket.send_to(message, way.to).await?
@@ -705,6 +710,7 @@ async fn run_pump(
                     continue;
                 }
 
+                let asked_with = n;
                 let mut way = Way { to: src, disguised: false };
                 if !is_plain(&recv_buf[..n]) {
                     if let Some(length) = wire.disguise.open(&mut recv_buf[..n]) {
@@ -722,7 +728,9 @@ async fn run_pump(
                         ),
                         Err(TunnResult::WriteToNetwork(cookie)) => {
                             let to_send = cookie.to_vec();
-                            wire.send_back(&to_send, way).await;
+                            if let Err(e) = wire.send_within(&to_send, way, asked_with).await {
+                                tracing::warn!(error = %e, "a cookie did not go out");
+                            }
                             continue;
                         }
                         Err(_) => (Vec::new(), false),

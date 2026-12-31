@@ -96,9 +96,10 @@ func TestActs(t *testing.T) {
 	grant := `{"id":"g1","workspace_id":"` + other + `","amount":"5","reason":"a gift"}`
 	said := map[string]any{"id": "g1", "workspace_id": other, "amount": "5", "reason": "(not kept)"}
 	sent := "billing POST /v1/credit/grants " + strings.TrimSuffix(grant, "}") + `,"by":"` + person + `"}`
-	call("ADMIN", "POST", "/credit/grants", grant, 200, act("POST /credit/grants", said), sent, end(200))
+	stands := "billing GET /v1/credit/accounts/" + other + "/balance"
+	call("ADMIN", "POST", "/credit/grants", grant, 200, stands, act("POST /credit/grants", said), sent, end(200))
 	says = http.StatusConflict
-	call("ADMIN", "POST", "/credit/grants", grant, 409, act("POST /credit/grants", said), sent, end(409))
+	call("ADMIN", "POST", "/credit/grants", grant, 409, stands, act("POST /credit/grants", said), sent, end(409))
 	says = http.StatusOK
 
 	// Nobody else gets as far as the log.
@@ -154,6 +155,8 @@ func TestActs(t *testing.T) {
 	call("CUSTOMER", "GET", "/people/accounts", "", 403)
 	call("ADMIN", "GET", "/work/offers", "", 200, act("GET /work/offers", none), "workloads GET /internal/v1/operator/offers", end(200))
 	call("ADMIN", "GET", "/work/days?days=7", "", 200, "workloads GET /internal/v1/operator/days?days=7")
+	call("ADMIN", "GET", "/network/health", "", 200, "vpn GET /v1/vpn/operator/health")
+	call("ADMIN", "GET", "/work/health", "", 200, "workloads GET /internal/v1/operator/health")
 	call("ADMIN", "GET", "/work/orders?machine="+other, "", 200, act("GET /work/orders machine="+other, none), "workloads GET /internal/v1/operator/orders?machine="+other, end(200))
 	call("CUSTOMER", "GET", "/work/orders", "", 403)
 	call("CUSTOMER", "GET", "/network", "", 403)
@@ -161,7 +164,7 @@ func TestActs(t *testing.T) {
 
 	// The log cannot be written: nothing happens, and nobody is looked at.
 	full = true
-	call("ADMIN", "POST", "/credit/grants", grant, 503)
+	call("ADMIN", "POST", "/credit/grants", grant, 503, stands)
 	call("ADMIN", "GET", "/credit/accounts/"+person+"/balance", "", 503)
 	call("ADMIN", "GET", "/alarms", "", 200, "billing GET /v1/alarms")
 }

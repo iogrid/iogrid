@@ -615,6 +615,42 @@ async fn a_trial_that_waits_for_memory_keeps_none_from_an_order() {
     program.end().await;
 }
 
+// That no machine with macOS starts there is no matter of Android.
+#[tokio::test]
+async fn a_mac_without_a_first_iphone_machine_builds_for_android() {
+    let (mac, mut settings) = a_mac_for_both().await;
+    settings.limits.again = Duration::from_millis(300);
+    settings.limits.check = Duration::from_millis(100);
+    std::fs::remove_dir_all(mac.path("state/tart/vms").join(HAS)).unwrap();
+    mac.has_unseen("26.5", IMAGE, &[]);
+    mac.write("fail-image", IMAGE);
+    let service = Service::new(vec![]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("; also for Android; no iPhone builds: ").await;
+    program.says("a broken image").await;
+    the_looks_pause(&settings).await;
+    service.more_polls(5).await;
+    service.give(vec![order(ONE, "true")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["retry"], true);
+    for poll in &service.seen().polls {
+        // A look into an image needs the Mac for itself.
+        if !poll.contains("&cannot_build=preparing") {
+            assert!(!poll.contains("&cannot_build="), "{poll}");
+            assert!(poll.contains("&platforms=ios%2Candroid&"), "{poll}");
+            assert!(poll.contains("&cannot_start="), "{poll}");
+        }
+    }
+    std::fs::remove_file(mac.path("fail-image")).unwrap();
+    let open = || !service.last_poll().contains("cannot_start");
+    wait_for("a machine that starts", open).await;
+    service.give(vec![build(THREE, "true")]);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    program.end().await;
+}
+
 #[tokio::test]
 async fn an_order_that_this_mac_cannot_take_goes_back() {
     let (mac, mut settings) = a_mac_for_both().await;
@@ -759,6 +795,57 @@ async fn a_demo_needs_no_kit() {
         log.contains("stdout: 0\n") && !log.contains("Google"),
         "{log}"
     );
+    program.end().await;
+}
+
+/// Its owner has the last word on it, for a phone and for nothing else.
+#[tokio::test]
+async fn visitors_come_straight_to_this_mac_only_while_its_owner_lets_them() {
+    let (mac, settings) = a_mac_for_both().await;
+    let hidden = mac.path("hidden");
+    let runner = Runner::new(RunnerKind::Tart, &settings).direct_when(move || !hidden.exists());
+    let service = Service::new(Vec::new()).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_runner(runner, &service);
+    let command = r#"echo "$IOGRID_PLATFORM: ${DEMO_DIRECT-nothing}""#;
+    let mut number = 0;
+    let mut says = async |platform: Platform, env: Value, secrets: Value| {
+        number += 1;
+        let id = format!("{number:08}-1111-4111-8111-111111111111");
+        let mut a = match platform {
+            Ios => upload(&id, command),
+            Android => demo(&id, command),
+        };
+        (a["env"], a["secrets"]) = (env, secrets);
+        service.seen().log.clear();
+        service.give(vec![a]);
+        let end = service.end_of(&id).await;
+        let log = service.seen().log.clone();
+        assert_eq!(end["status"], "succeeded", "{end}, {log}");
+        let begin = format!("stdout: {}: ", platform.word());
+        let mut lines = log.lines().filter_map(|l| l.strip_prefix(&begin));
+        lines.next().expect(&log).to_string()
+    };
+    let phone = json!({ "DEMO_ID": "d-1" });
+    let asks = json!({ "DEMO_ID": "d-1", "DEMO_DIRECT": "on" });
+    let both = [Ios, Android];
+    for platform in both {
+        assert_eq!(says(platform, phone.clone(), json!({})).await, "nothing");
+    }
+    // It counts from the next phone on, whatever the order says.
+    mac.write("hidden", "");
+    for platform in both {
+        assert_eq!(says(platform, phone.clone(), json!({})).await, "off");
+        assert_eq!(says(platform, asks.clone(), json!({})).await, "off");
+        let secret = json!({ "DEMO_DIRECT": "a-secret-on" });
+        assert_eq!(says(platform, phone.clone(), secret).await, "off");
+    }
+    // An ordinary build is as it was ordered.
+    assert_eq!(says(Ios, json!({}), json!({})).await, "nothing");
+    let its_own = json!({ "DEMO_DIRECT": "its-own" });
+    assert_eq!(says(Ios, its_own, json!({})).await, "its-own");
+    std::fs::remove_file(mac.path("hidden")).unwrap();
+    assert_eq!(says(Ios, phone, json!({})).await, "nothing");
     program.end().await;
 }
 

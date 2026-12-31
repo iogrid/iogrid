@@ -560,6 +560,7 @@ func TestGetProviderDashboard_ProtoJSONWireShape(t *testing.T) {
 		Id:          &commonv1.UUID{Value: pid},
 		OwnerUserId: &commonv1.UUID{Value: fakeUserID},
 		Status:      providersv1.ProviderStatus_PROVIDER_STATUS_ACTIVE,
+		HostInfo:    &providersv1.HostInfo{Model: "Mac16,10"},
 	}
 	set := &clients.Set{
 		ProvidersDashboard: &mockDashboard{
@@ -594,12 +595,21 @@ func TestGetProviderDashboard_ProtoJSONWireShape(t *testing.T) {
 	var env struct {
 		Earnings    json.RawMessage `json:"earnings"`
 		HasProvider bool            `json:"has_provider"`
+		Providers   []struct {
+			HostInfo struct {
+				Model string `json:"model"`
+			} `json:"hostInfo"`
+		} `json:"providers"`
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
 		t.Fatalf("unmarshal dashboard: %v: %s", err, body)
 	}
 	if !env.HasProvider {
 		t.Fatalf("has_provider=false, want true: %s", body)
+	}
+	// The website draws the computer by it.
+	if len(env.Providers) != 1 || env.Providers[0].HostInfo.Model != "Mac16,10" {
+		t.Fatalf("the owner does not get the model of the computer: %s", body)
 	}
 	// Dig into earnings.summary.totalEarned — every level must be camelCase
 	// proto3-JSON.
@@ -1016,6 +1026,30 @@ func TestCreateAndListAPIKeys(t *testing.T) {
 	mustReadJSON(t, w2.Body, &got)
 	if len(got.Keys) != 1 || got.Keys[0].Plaintext != "" {
 		t.Fatalf("list result wrong: %+v", got.Keys)
+	}
+}
+
+// A key that orders builds, and what it may cost in a day. The texts are what the website sends and reads.
+func TestCreateAPIKey_ForBuilds(t *testing.T) {
+	api := newWorld(t).api
+	api.Workspaces = allowAllWorkspaces{}
+	ws := uuid.NewString()
+	for name, c := range map[string]struct {
+		more   string
+		status int
+		said   string // of the answer
+	}{
+		"for builds":           {`,"scope":"builds"`, http.StatusCreated, `"scope":"builds"`},
+		"with a limit":         {`,"scope":"builds","daily_limit":"30000000000"`, http.StatusCreated, `"daily_limit":"30000000000"`},
+		"a limit for the rest": {`,"daily_limit":"1"`, http.StatusBadRequest, "daily_limit"},
+		"a limit below zero":   {`,"scope":"builds","daily_limit":"-1"`, http.StatusBadRequest, "daily_limit"},
+		"for programs":         {`,"scope":"programs"`, http.StatusBadRequest, "scope"},
+	} {
+		w := httptest.NewRecorder()
+		api.CreateAPIKey(w, withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/customer/api-keys", strings.NewReader(`{"workspace_id":"`+ws+`","label":"ci"`+c.more+`}`))))
+		if w.Code != c.status || !strings.Contains(w.Body.String(), c.said) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
 	}
 }
 

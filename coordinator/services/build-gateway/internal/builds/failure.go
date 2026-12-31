@@ -69,7 +69,7 @@ func failureOf(b *Build, u statusUpdate) Failure {
 func (b *Build) end(u statusUpdate) (gone []Artifact) {
 	b.Failure, b.Measured = failureOf(b, u), u.measured
 	if b.Status != StatusFailed && b.Status != StatusTimedOut || u.abandoned {
-		gone, b.ArtifactsOnFailure = b.ArtifactsOnFailure, nil
+		gone, b.ArtifactsOnFailure, b.Errors = b.ArtifactsOnFailure, nil, nil
 	}
 	// A signature under good results stays with a build that went well, one under files of a
 	// failure with those files.

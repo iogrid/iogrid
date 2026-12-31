@@ -50,11 +50,12 @@ type guardedVPN struct {
 	session      uuid.UUID
 	router       chi.Routes
 	traffic      *told
+	held         map[string]bool // the computers that an administrator has stopped
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}}
+	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
 		id := uuid.New()
@@ -80,6 +81,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 		}
 		return nil, providerauth.ErrInvalid
 	}}
+	access.Held = func(id string) bool { return g.held[id] }
 	access.Traffic = g.traffic
 	access.Months = paidMonths{}
 	if validator != nil {
@@ -178,8 +180,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 26 {
-		t.Errorf("%d routes checked, want 26: add the new route's caller to guard.go and to this test", n)
+	if n != 27 {
+		t.Errorf("%d routes checked, want 27: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {

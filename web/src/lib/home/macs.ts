@@ -20,8 +20,8 @@ export const small = (n: number) => count(n).toLowerCase();
 export const earns = (m: HomeMac) => m.state === "works" && m.now.some((r) => !r.own);
 /** Its sign: Apple, Windows or Linux. */
 export const osOf = (m: HomeMac): Os => (m.mac ? "mac" : /windows/i.test(`${m.about.system ?? ""} ${m.about.program?.platform ?? ""}`) ? "win" : "linux");
-/** Its box, as its names tell it: the one of its owner, and the one that its network gave it. */
-export const boxOf = (m: HomeMac) => boxNamed(osOf(m), `${m.name} ${m.about.technical ?? ""}`);
+/** Its box, as its model tells it, or its names: the one of its owner, and the one that its network gave it. */
+export const boxOf = (m: HomeMac) => boxNamed(osOf(m), `${m.name} ${m.about.technical ?? ""}`, m.about.model);
 /** What the small mark on its sign says. */
 export const markOf = (m: HomeMac): OsMark | undefined => (m.state === "silent" || m.state === "paused" ? m.state : undefined);
 export const inTrouble = (m: HomeMac) => ["silent", "refused", "stopped", "old"].includes(m.state);
@@ -197,7 +197,13 @@ export function macSays(m: HomeMac): Says {
       return { is: "cannot work right now.", text, short: "not now" };
     }
     case "stopped":
-      return { is: "takes no work.", text: "ioGrid has stopped it. Write to us at support@iogrid.org.", short: "is stopped" };
+      return {
+        is: "takes no work.",
+        text: m.why
+          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new, and what runs there goes to its end. Questions? Write to us at support@iogrid.org.`
+          : "ioGrid has stopped it. Write to us at support@iogrid.org.",
+        short: "is stopped",
+      };
     case "small":
       return { is: "is connected.", text: tooSmall(m), short: "is connected" };
     default:

@@ -242,9 +242,9 @@ func TestLeaving_NothingStays(t *testing.T) {
 			('ready', 'computer-1', 'computer-1', $1, '', now(), 'sent', now()),
 			('silent', 'computer-1', 'computer-1', $1, '', now() + interval '1 day', 'waiting', NULL),
 			('invited', 'x', 'invited', NULL, 'zoe@example.org', now(), 'unsure', now())`: {id},
-		`INSERT INTO admin_acts (by, act, said) VALUES ($1, 'GET /people', '{}')`:                                 {id},
-		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                           {own, name + " — Personal"},
-		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`: {id},
+		`INSERT INTO admin_acts (by, act, said) VALUES ($1, 'GET /people', '{}'), ($2, 'GET /people/' || $1::text, '{}')`: {id, e.ann},
+		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                                   {own, name + " — Personal"},
+		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`:         {id},
 	} {
 		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
 			t.Fatalf("%s: %v", sql, err)
@@ -261,14 +261,31 @@ func TestLeaving_NothingStays(t *testing.T) {
 	if _, err := e.ask(e.workspace(e.carol), e.carol, "zoe.b", store.RoleReadOnly); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.st.Ask(ctx, id, store.WantsSee, time.Now(), e.ann, "The mail came from zoe@example.org"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.st.Leave(ctx, id, LeavingAfter, 0); err != nil {
 		t.Fatal(err)
 	}
 	marks := []string{id.String(), name, "zoe", wallet, subject, "192.0.2.7", "xiu@", "yan@"}
-	erasetest.Knows(t, e.pool, map[string]string{
+	nobody := map[string]string{
 		"gone_addresses": "it has them from the last step on, as a hash",
 		"admin_act_ends": "only how an act of admin_acts ended",
-	}, marks...)
+	}
+	erasetest.Knows(t, e.pool, nobody, marks...)
+
+	// The file that she gets when she asks what we keep has all of it, and nothing of the others.
+	erasetest.Shows(t, e.pool, store.Kept, nobody, "key_makers.key_id")
+	of, err := e.st.PersonOf(ctx, id)
+	if err != nil || len(of.Workspaces) != 1 || len(of.Mails) != 2 {
+		t.Fatalf("%+v, %v", of, err)
+	}
+	file := erasetest.Found(t, e.pool, store.Kept, of, e.ann.String(), e.carol.String(), "ann@", "carol@")
+	for _, mark := range marks {
+		if mark != "yan@" && !strings.Contains(file, mark) { // yan got no invitation in the end
+			t.Errorf("%q is not in the file", mark)
+		}
+	}
 
 	e.sevenDaysLater()
 	if err := e.st.Begin(ctx, id); err != nil {
@@ -283,10 +300,15 @@ func TestLeaving_NothingStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	erasetest.Forgotten(t, e.pool, map[string]string{
-		"users":      id.String() + " records of payments name it, and it must never be somebody else's",
-		"admin_acts": id.String() + " who looked after ioGrid has to answer for it later too; it names people by number only",
-		"workspaces": id.String() + " the same, for what the workspace has paid",
+		"users":         id.String() + " records of payments name it, and it must never be somebody else's",
+		"admin_acts":    id.String() + " who looked after ioGrid has to answer for it later too; it names people by number only",
+		"workspaces":    id.String() + " the same, for what the workspace has paid",
+		"data_requests": id.String() + " it shows that she was erased, and when",
 	}, marks...)
+	all, err := e.st.RequestsOf(ctx, id)
+	if err != nil || len(all) != 2 || all[0].State != store.Erased || all[1].State != store.Erased || all[0].Mail != nil {
+		t.Errorf("the register after the end: %+v, %v", all, err)
+	}
 	if n := e.count(`workspace_members`); n != 4 { // ann, bob and carol, and carol in her own
 		t.Errorf("%d memberships of the others", n)
 	}

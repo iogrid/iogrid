@@ -306,3 +306,37 @@ func TestRemoteKeys_Removed(t *testing.T) {
 		t.Errorf("joined again: %v", err)
 	}
 }
+
+// A provider that an administrator has stopped by hand still connects, and what the last answer said of
+// it counts as long as its key does.
+func TestRemote_Held(t *testing.T) {
+	held, down := true, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	r := NewRemote(srv.URL, "s3cret")
+	r.now = func() time.Time { return clock }
+	const id = "11111111-1111-4111-8111-111111111111"
+	if r.Held(id) {
+		t.Error("nobody has asked yet")
+	}
+	is := func(when string, want bool) {
+		t.Helper()
+		if key, err := r.Key(context.Background(), id); err != nil || string(key) != "key" || r.Held(id) != want {
+			t.Errorf("%s: %q, %v, held %v; want %v", when, key, err, r.Held(id), want)
+		}
+	}
+	is("stopped", true)
+	held = false
+	is("within the minute", true)
+	down, clock = true, clock.Add(keyTTL)
+	is("without an answer", true)
+	down, clock = false, clock.Add(keyRetry)
+	is("it works again", false)
+}

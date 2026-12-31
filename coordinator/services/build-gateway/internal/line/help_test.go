@@ -131,6 +131,51 @@ func TestWhoHelpsOtherPeople(t *testing.T) {
 	eventually(t, "its line to be over", func() bool { return len(p.ForOthers()) == 0 })
 }
 
+// A computer that an administrator stops gets no iPhone of somebody else any more, and answers none, on the line that is
+// open. Neither while nobody can say whether it is stopped. Once it may work again it helps again.
+func TestAStoppedComputerHelpsNobodyElse(t *testing.T) {
+	t.Parallel()
+	of := &computers{}
+	p := newPodWith(t, tables{home: {}, away: {}}, of)
+	strangers := newComputerForOthers(t, p, "", says("yes"), itsPlace)
+	newComputerOf(t, p, away, "", says("own"), otherPlace)
+	want := func(when string, helps bool) {
+		t.Helper()
+		eventually(t, when, func() bool { return (len(p.ForOthers()) == 1) == helps })
+		for _, what := range []string{"let-in", "ask", "join"} {
+			got, err := p.question(t, itsPlace, what)
+			if helps && got != "yes" || !helps && !errors.Is(err, ErrGone) {
+				t.Errorf("%s, %s: %q, %v", when, what, got, err)
+			}
+		}
+		if p.Helps(string(itsPlace)) != helps {
+			t.Errorf("%s: Helps says %v", when, !helps)
+		}
+		if !p.Alive(home) {
+			t.Errorf("%s: its line is over", when)
+		}
+	}
+	want("at first", true)
+	of.set(home, false)
+	want("stopped while its line stands", false)
+	of.set("", false)
+	want("it may work again", true)
+	of.set("", true)
+	want("nobody can say", false)
+	of.set(home, false)
+	newComputerForOthers(t, p, strangers.key, says("yes"), itsPlace)
+	if got := p.ForOthers(); len(got) != 0 {
+		t.Errorf("stopped before its line stood: %v", got)
+	}
+	want("stopped before its line stood", false)
+	// Whoever helps his own iPhone alone goes on: that is nothing new for anybody else.
+	of.set(away, false)
+	time.Sleep(3 * p.of(signEvery))
+	if got, err := p.question(t, otherPlace, "ask"); got != "own" {
+		t.Errorf("a stopped computer and the iPhone of its owner: %q, %v", got, err)
+	}
+}
+
 func TestAQuestionGoesToItsPlace(t *testing.T) {
 	t.Parallel()
 	p := newPod(t, &table{})

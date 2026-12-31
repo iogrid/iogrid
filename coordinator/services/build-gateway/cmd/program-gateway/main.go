@@ -40,6 +40,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
@@ -59,7 +60,7 @@ type parts struct {
 	// the keys from the website beside them.
 	settings  auth.Validator
 	closed    func(ctx context.Context, id string) (bool, error)
-	computers providerauth.KeyFunc
+	computers *providerauth.Remote
 	tables    *programs.Tables
 }
 
@@ -115,7 +116,20 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		// What stands below a program's address is its customer's and in no trace. And nothing says which Mac helps
 		// whom with signing in.
 		SecretPaths: []string{"/v1/programs/", "/v1/sign-in-help/"},
-		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r); help(r) },
+		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r); help(r); mountKept(r, p.pool) },
+	})
+}
+
+// mountKept says what is kept about one person. build-gateway has the same tables and the same door: this one is asked where
+// an installation has no build-gateway.
+func mountKept(r chi.Router, pool *pgxpool.Pool) {
+	token, answer := os.Getenv(svcauth.EnvVar), store.KeptBy(pool)
+	r.Post(kept.Path, func(w http.ResponseWriter, r *http.Request) {
+		if !svcauth.Allowed(r, token) {
+			svcauth.Refuse(w, token)
+			return
+		}
+		answer(w, r)
 	})
 }
 
@@ -156,7 +170,7 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 	}
 	return parts{
 		logger: logger, pool: pool, tables: tables, closed: store.Closed(pool), settings: keys.Validator(logger),
-		computers: providerauth.RemoteKeys(providers, token),
+		computers: providerauth.NewRemote(providers, token),
 	}, nil
 }
 

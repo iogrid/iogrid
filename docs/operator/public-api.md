@@ -19,7 +19,7 @@ what it answers while the databases are away.
 | Credential | Held by | Checked by |
 |---|---|---|
 | Login: `Authorization: Bearer <JWT>` | signed-in user | gateway-bff `internal/auth/auth.go`, identity-svc `internal/server/middleware/middleware.go` |
-| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway: only the keys in its own settings, which the operator gives out. It refuses (401) a key made on the website until #868 connects the two |
+| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway asks it as well, and knows the keys in its own settings, which the operator gives out. A key made on the website opens there only what its scope names: `builds`, `programs` or `ai` |
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
 | Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
 | Token of the pod: `X-Iogrid-Workload` | gateway-bff, build-gateway, workloads-svc, web, admin, the transparency report; beside the service token | `coordinator/shared/workload`: counted, nobody is refused because of it. The edge takes it out of a request from outside |
@@ -215,10 +215,14 @@ else. Handlers are in
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `GET /admin/credit/accounts/{id}/balance` | any workspace id | ADMIN role. What its members see of it, without the wallets. The log of gateway-bff says who has opened whose, and when |
 | `POST /admin/people/find` | an address, whole, in the body | ADMIN role. Who has an account with it, that person's own workspace, and whether it is invited; nothing for a part of one. No log has the address |
+| `GET /admin/requests`, `GET`, `POST /admin/people/{id}/requests` | any user id; `kind`, `arrived`, `reason` | ADMIN role. Who wants to see what we keep about them, or that we erase it, with what was done about it. A request of a person who is erased has only a number |
+| `POST /admin/people/{id}/requests/{request}/file` | user id and number of one of that person's requests | ADMIN role. Everything that the services keep about the person, in the answer and nowhere else. Never where a connection went, never a secret or the hash of one, never who else was in it |
+| `POST /admin/people/{id}/requests/{request}/erase`, `/keep`, `/end` | as above; `gives_up`, `how`, `reason` | ADMIN role. Erasing is the deletion of `POST /me/leaving`: seven days, in which the owner can keep the account. They get a mail about it, and `mailed` says whether one leaves. `/keep` takes back in these days what an administrator has set, never what the person has set alone. All are in the log of what administrators do and among the steps of the request |
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
 | `POST /admin/providers/{id}/removal` | any id | ADMIN role. Takes a computer that is gone out of the list of its owner, who can add it again. The act is in the log of what administrators do |
+| `PUT /admin/providers/{id}/stop` | any id; `stopped`, `reason` | ADMIN role. The computer gets nothing new until it is let go on, also after it was added again with the same key, under whatever account; its owner reads the reason. The act is in the log of what administrators do and in the provider's audit log |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 
@@ -238,10 +242,10 @@ else. Handlers are in
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}`, `…/artifacts-on-failure/{name}` | API key for builds, given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}`, `…/artifacts-on-failure/{name}` | API key for builds, made on the website (scope `builds`) or given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
 | | `GET /v1/builds/credit` | the same API key: what its own workspace has left to build with |
-| | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | the same API key |
-| | `GET /v1/demos`, `DELETE /v1/demos/{id}` | the same API key; the phones of the links of its workspace that run |
+| | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | API key given out by the operator |
+| | `GET /v1/demos`, `DELETE /v1/demos/{id}` | the API key of the links; the phones of the links of its workspace that run |
 | | `POST /v1/demos` | the reference of a link, in the body. From a web page only the website's own, by its `Origin` |
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |

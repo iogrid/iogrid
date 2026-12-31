@@ -99,6 +99,7 @@ func Mount(deps Deps) func(chi.Router) {
 	api.OffRamp = deps.OffRamp
 	api.HTTPClient.Transport = deps.Transport
 	api.TelemetrySvcURL = deps.TelemetrySvcURL
+	api.BuildsOff = deps.Config.BuildsOff
 	api.ProxyEndpoint = deps.Config.ProxyEndpoint
 	// Phase 0: default to an in-memory customer-onboard store so
 	// POST /api/v1/onboard/customer works end-to-end without further
@@ -357,10 +358,12 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/network", api.Network("network"))
 				r.Get("/network/connections", api.Network("connections"))
 				r.Get("/network/traffic", api.Network("traffic"))
+				r.Get("/network/health", api.Network("health"))
 				// The rest of the work: what each computer does, who has ordered what, how much.
 				r.Get("/work/offers", api.Work("offers"))
 				r.Get("/work/orders", api.Work("orders"))
 				r.Get("/work/days", api.Work("days"))
+				r.Get("/work/health", api.Work("health"))
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
@@ -377,6 +380,8 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
 				r.Put("/providers/{id}/build-trust", api.BuildTrust)
 				r.Post("/providers/{id}/removal", api.RemoveComputer)
+				// It gets nothing new, and what runs there goes to its end.
+				r.Put("/providers/{id}/stop", api.StopComputer)
 				// Which version of iogridd the machines have and should have.
 				r.Get("/programs", api.Programs)
 				r.Post("/programs/orders", api.Programs)
@@ -407,6 +412,14 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/people/find", api.FindPerson)
 				// The customers.
 				r.Get("/people/accounts", api.OfIdentity("/internal/v1/people/accounts"))
+				// Who wants to see what we keep about them, or that we erase it.
+				r.Get("/requests", api.OfIdentity("/internal/v1/requests"))
+				r.Get("/people/{id}/requests", api.RequestsOf)
+				r.Post("/people/{id}/requests", api.RequestsOf)
+				r.Post("/people/{id}/requests/{request}/file", api.DataFile)
+				r.Post("/people/{id}/requests/{request}/erase", api.ErasePerson)
+				r.Post("/people/{id}/requests/{request}/keep", api.KeepPerson)
+				r.Post("/people/{id}/requests/{request}/end", api.EndRequest)
 			})
 
 			// /transparency ----------------------------------------------

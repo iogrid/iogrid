@@ -24,6 +24,7 @@ and the outbox (table `mails`). No other service gets an address or a login for 
 | `paid` | GRID that somebody bought are in the balance. It goes to the person who placed the order, not to the others of a team; to the owner of the workspace when that account is deleted | for a payment | no: it is about money |
 | `invited` | an operator has invited an address | for an invitation | no: it is about getting in |
 | `opened` | something opens that people have asked for | for a person and a thing, for ever | yes |
+| `leaves` | somebody who looks after ioGrid has set an account to be deleted. It goes to every proven address of the person, and not when they set it themselves | for an address and each time that it is set | no: it is about access |
 
 **2. Who knows an event tells it, and nobody asks around.** `providers-svc`, `billing-svc` and `build-gateway` look once a minute into
 their own tables and send what is new to `POST /internal/v1/mails` (package `news`). The tables are the memory: an event has a name that

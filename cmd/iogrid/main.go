@@ -110,6 +110,7 @@ func printUsage() {
 
 Usage:
   iogrid build --command CMD      # build the app in this folder ("iogrid build --help")
+  iogrid build --test SCHEME      # run its tests on a simulated iPhone, with a film
   iogrid phone new|open|look|tap  # use a phone in the cloud ("iogrid phone --help")
   iogrid up IMAGE --port 8080     # your program on somebody's computer, it stays ("iogrid up --help")
   iogrid run IMAGE -- ARGUMENTS   # the same, and it ends by itself

@@ -22,6 +22,7 @@ type Traffic interface {
 	Customers(ctx context.Context, limit int) ([]store.Customer, error)
 	Days(ctx context.Context, days int) ([]store.Day, error)
 	Refusals(ctx context.Context, days int) ([]store.Refusal, error)
+	Health(ctx context.Context, span time.Duration) (store.Health, error)
 }
 
 const (
@@ -89,6 +90,41 @@ func MountTraffic(h chi.Router, t Traffic) {
 		}
 		say(w, map[string]any{"at": time.Now().UTC(), "days": all, "refusals": refusals})
 	})
+	h.Get("/v1/vpn/operator/health", func(w http.ResponseWriter, r *http.Request) {
+		spans := []span{}
+		for _, days := range []int{1, 7} {
+			s, err := lately(r.Context(), t, days)
+			if err != nil {
+				respondFault(w, r, err)
+				return
+			}
+			spans = append(spans, s)
+		}
+		say(w, map[string]any{"at": time.Now().UTC(), "spans": spans})
+	})
+}
+
+// span is how the VPN did in the last hours.
+type span struct {
+	Hours int `json:"hours"`
+	store.Health
+	// TurnedAway are the phones that got no connection at all, by the reason. They are counted by the day (UTC), so
+	// they are those of every day that the hours touch, from TurnedSince on.
+	TurnedAway  map[string]int64 `json:"turned_away"`
+	TurnedSince string           `json:"turned_since"`
+}
+
+func lately(ctx context.Context, t Traffic, days int) (span, error) {
+	s := span{Hours: 24 * days, TurnedAway: map[string]int64{}, TurnedSince: time.Now().UTC().AddDate(0, 0, -days).Format(time.DateOnly)}
+	var err error
+	if s.Health, err = t.Health(ctx, time.Duration(s.Hours)*time.Hour); err != nil {
+		return s, err
+	}
+	refusals, err := t.Refusals(ctx, days+1)
+	for _, r := range refusals {
+		s.TurnedAway[r.Why] += r.Times
+	}
+	return s, err
 }
 
 func asked(r *http.Request) (store.Which, bool) {

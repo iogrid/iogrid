@@ -88,6 +88,8 @@ In this order:
 
 Then it asks the Macs that say on [their line](./line-v1.md) that they help other people (`help_others` in `hello`; one that could not give the nine values when it was asked last does not say it), first the one where this iPhone was before: `POST /v1/help/<place>/let-in`, with the question without `ticket`. When one says no, the next. When it is not known whether the iPhone has a place at one (its answer did not come, or not whole; or it was there before and that Mac has too much to do at this moment), no other one is asked, so that the iPhone does not get two places: `mac_failed`, and with the next question the same Mac is the first.
 
+**A Mac that an administrator of ioGrid has stopped is not asked,** also when its line stood before. ioGrid hears of the stop within about a minute, and while nobody can tell it whether a Mac is stopped, that Mac is not asked either. Its `place` answers `mac_gone` to everybody then, because ioGrid cannot tell the iPhone of its owner from one that it has let in. An iPhone that was there gets another Mac when it asks again. A Mac that helps only its own person goes on.
+
 ## 5. What the Mac checks
 
 In this order:

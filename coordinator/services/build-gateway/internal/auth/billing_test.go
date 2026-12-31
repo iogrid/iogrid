@@ -301,3 +301,33 @@ func TestMadeUpKeysKeepNoGoodOneOut(t *testing.T) {
 		})
 	})
 }
+
+// each calls every key valid and says scope of it, as a billing-svc from before the keys for builds does with "".
+type each struct {
+	billingv1connect.UnimplementedApiKeyServiceHandler
+	scope string
+}
+
+func (e each) ValidateApiKey(context.Context, *connect.Request[billingv1.ValidateApiKeyRequest]) (*connect.Response[billingv1.ValidateApiKeyResponse], error) {
+	id := func(v string) *commonv1.UUID { return &commonv1.UUID{Value: v} }
+	return connect.NewResponse(&billingv1.ValidateApiKeyResponse{Valid: true, WorkspaceId: id("ws"), KeyId: id("key"), UserId: id("person"), Scope: e.scope}), nil
+}
+
+// A key orders builds only when billing-svc says that it is for builds. From an older one, which cannot say it, no key
+// opens this door, and none counts as a wrong one.
+func TestAKeyForBuildsIsNamedSo(t *testing.T) {
+	for said, good := range map[string]bool{"builds": true, "": false, "ai": false} {
+		mux := http.NewServeMux()
+		mux.Handle(billingv1connect.NewApiKeyServiceHandler(each{scope: said}))
+		s := httptest.NewServer(mux)
+		got, err := Billing(s.URL, "builds", nil).Validate(t.Context(), "iog_"+strings.Repeat("a", 64))
+		var unsure cannotTell
+		if (err == nil) != good || (got.WorkspaceID == "ws") != good || !good && !errors.As(err, &unsure) {
+			t.Errorf("billing-svc says %q: %+v, %v", said, got, err)
+		}
+		if _, err := Billing(s.URL, "ai", nil).Validate(t.Context(), "iog_"+strings.Repeat("a", 64)); err != nil {
+			t.Errorf("the door of the AI, billing-svc says %q: %v", said, err)
+		}
+		s.Close()
+	}
+}

@@ -167,6 +167,20 @@ func (b *Box) Invited(ctx context.Context, tx pgx.Tx, address string) error {
 	})
 }
 
+// Leaves writes to each of these addresses of a person that their account is deleted at that moment, because somebody
+// who looks after ioGrid has set it. It reports whether a mail leaves.
+func (b *Box) Leaves(ctx context.Context, tx pgx.Tx, user uuid.UUID, addresses []string, at time.Time) (bool, error) {
+	if !b.On() {
+		return false, nil
+	}
+	for _, a := range addresses {
+		if err := put(ctx, tx, row{kind: Leaves, event: uuid.NewString(), about: Leaves, address: a, user: &user, facts: facts{At: at}, ends: at}); err != nil {
+			return false, err
+		}
+	}
+	return len(addresses) > 0, nil
+}
+
 // Run sends what is due until ctx ends. It does not leave a mail in the middle: it returns when the
 // one that it has begun is over.
 func (b *Box) Run(ctx context.Context) {
