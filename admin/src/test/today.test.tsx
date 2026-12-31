@@ -38,6 +38,7 @@ const QUIET: Answers = {
   "/api/v1/admin/credit": { accounts: [], open_holds: [] },
   "/api/v1/admin/programs": { machines: [] },
   "/api/v1/admin/requests": { requests: [] },
+  "/api/v1/admin/misuse?open=yes": { reports: [] },
 };
 let answers: Answers;
 let macs: Mac[];
@@ -105,6 +106,15 @@ describe("the headline", () => {
     render(<Today />);
     await title("Three things need you.");
     expect(screen.getByRole("link", { name: "Two people ask to come in" })).toHaveAttribute("href", "#ask");
+  });
+
+  it("counts the reports of misuse without a decision, and says how old the first one is", async () => {
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+    answers["/api/v1/admin/misuse?open=yes"] = { reports: [3, 1].map((n) => ({ id: id(n), arrived_on: day(n), happened_at: hours(90), noted_at: hours(1), did: [] })) };
+    render(<Today />);
+    await title("Two things need you.");
+    expect(screen.getByText("2 reports are open, the first came 3 days ago.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the reports of misuse" })).toHaveAttribute("href", "/network/misuse");
   });
 
   it("counts who waits for an answer about their data, and not a deletion that goes by itself", async () => {
