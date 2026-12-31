@@ -49,6 +49,8 @@ type Options struct {
 	// OnlyOn has, for a workspace, the only computers that its calls may go to. The calls of one that is not in it go
 	// to none: nobody's words reach somebody's computer because a setting was forgotten.
 	OnlyOn map[string][]string
+	// Tally counts how the calls end. Without one nothing is counted.
+	Tally *Tally
 }
 
 // Door answers the calls.
@@ -220,10 +222,11 @@ type call struct {
 	atLeast     time.Duration // so long is the sound; 0: nobody knows before it is read
 }
 
-// answer is what a copy says. end has to be called, with what is charged: 0 for a call that failed.
+// answer is what a copy says. end has to be called, with how it ended (tally.go) and what is charged: 0 for a call that failed.
 type answer struct {
 	*http.Response
-	end func(units int)
+	begun func() // the first word or the first piece of sound is there
+	end   func(how string, units int)
 }
 
 // tillItsEnd says when the last byte has been read.
@@ -240,8 +243,39 @@ func (t *tillItsEnd) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ask sends the call to the copy that suits the workspace best, see seat.
+// refuse says no before the call has gone to a computer.
+func (d *Door) refuse(w http.ResponseWriter, r *http.Request, kind Kind, no *failure) {
+	d.Tally.refused(kind, no)
+	no.refuse(w, r)
+}
+
+// ask sends the call to a copy, and counts how it ends. The time is the customer's: from when his call is here.
 func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
+	came := time.Now()
+	a, no := d.reach(ctx, c)
+	if no != nil {
+		if ctx.Err() != nil {
+			d.Tally.count(c.model.Kind, hungUp, 0, 0)
+		} else {
+			d.Tally.refused(c.model.Kind, no)
+		}
+		return nil, no
+	}
+	var first time.Duration
+	a.begun = func() { first = time.Since(came) }
+	end := a.end
+	a.end = func(how string, units int) {
+		if units == 0 && ctx.Err() != nil {
+			how = hungUp // whoever goes away breaks his call off himself
+		}
+		d.Tally.count(c.model.Kind, how, first, time.Since(came))
+		end(how, units)
+	}
+	return a, nil
+}
+
+// reach sends the call to the copy that suits the workspace best, see seat.
+func (d *Door) reach(ctx context.Context, c call) (*answer, *failure) {
 	tried := map[string]bool{}
 	var last *failure
 	for left := attempts; left > 0; {
@@ -433,9 +467,9 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		// With its last byte the copy is free, and only then the customer has all of the answer. Later, his next
 		// question could find the copy still taken by this one.
 		resp.Body = &tillItsEnd{resp.Body, func() { leave(false) }}
-		return &answer{resp, func(units int) {
+		return &answer{Response: resp, end: func(how string, units int) {
 			_ = resp.Body.Close()
-			finish(units, "answered")
+			finish(units, how)
 		}}, nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()

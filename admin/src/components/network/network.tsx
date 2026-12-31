@@ -40,6 +40,9 @@ export function Network() {
           <ButtonLink href="/network/reports" look="line">
             Reports
           </ButtonLink>
+          <ButtonLink href="/network/misuse" look="line">
+            Reports of misuse
+          </ButtonLink>
           <ButtonLink href="/network/log" look="line">
             What administrators did
           </ButtonLink>

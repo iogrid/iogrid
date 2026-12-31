@@ -98,7 +98,7 @@ Tokens:
 | POST   | `/internal/v1/users/sign-in`          | service token | Finds or creates the user of a website sign-in |
 | DELETE | `/v1/users/{id}`                      | bearer      | 410 `moved`: an account goes by `POST /api/v1/me/leaving` of gateway-bff ([ADR 0016](../../../docs/adr/0016-a-team-and-leaving.md)) |
 
-The routes of a team stand in `internal/server/handlers/team.go`, those of a deletion in `internal_leaving.go` and those of the requests about personal data in `internal_requests.go` beside it.
+The routes of a team stand in `internal/server/handlers/team.go`, those of a deletion in `internal_leaving.go` those of the requests about personal data in `internal_requests.go` and those of the reports of misuse in `internal_misuse.go` beside it.
 
 \* SIWS endpoints accept an optional bearer token. A `user_id` in the
 body must be the bearer's own; without a bearer no `user_id` is

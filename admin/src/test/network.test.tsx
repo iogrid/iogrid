@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { placeName } from "@/components/network/data";
 import { Days, everyDay } from "@/components/network/days";
-import { actWords, change, Log } from "@/components/network/log";
+import { actWords, change, Log, whom } from "@/components/network/log";
 import { Network } from "@/components/network/network";
 import { OneComputer, OneCustomer } from "@/components/network/one";
 
@@ -311,6 +311,20 @@ describe("the log", () => {
       "Made the file with the data of a person",
       "Took back that an account is to be deleted",
       "Ended a request about personal data",
+    ]);
+  });
+
+  it("says what was done about a report of misuse, and to whom", () => {
+    const acts = ["GET /misuse open=yes", `GET /misuse/${SAM}`, `GET /misuse/${SAM}/exit`, "POST /misuse", `POST /misuse/${SAM}/computers/${MILAN}/stop`, `POST /misuse/${SAM}/customers/${WORKSPACE}/stop`, `POST /misuse/${SAM}/end`, `POST /misuse/${SAM}/forget`];
+    expect(acts.map((act) => [actWords(act), whom({ act })?.name])).toEqual([
+      ["Looked at the reports of misuse", undefined],
+      ["Looked at a report of misuse", "Report 41111111"],
+      ["Looked up who had the exit of a report of misuse", "Report 41111111"],
+      ["Wrote down a report of misuse", undefined],
+      ["Stopped a computer because of a report", "Computer 11111111"],
+      ["Stopped a balance because of a report", "Customer 51111111"],
+      ["Ended a report of misuse", "Report 41111111"],
+      ["Forgot who told us of a misuse", "Report 41111111"],
     ]);
   });
 

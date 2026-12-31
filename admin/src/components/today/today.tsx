@@ -16,6 +16,7 @@ import { Alarms, ALARMS, useAlarms } from "../money/alarms";
 import { useBalances } from "../money/balances";
 import { Receipts, RECEIPTS, useReceipts } from "../money/receipts";
 import { MONEY, useWaitingMoney, WaitingMoney } from "../money/waiting-money";
+import { openWords, useOpenMisuse } from "../network/misuse";
 import { search } from "../people/find";
 import { needing, useRequests, waitWords } from "../people/requests";
 import { Find } from "../people/search";
@@ -24,7 +25,7 @@ import { Now, version, VersionNow } from "./now";
 
 /** So many who ask stand here, and so many more with each press; all of them on their own page. */
 const FIRST = 6;
-/** How often it looks at the requests about personal data, which have a month. */
+/** How often it looks at what has days and not minutes: requests about personal data, reports of misuse. */
 const RARELY = 600_000;
 
 /** What needs a person, by what each look has found. Null: that one has not worked yet. */
@@ -57,6 +58,7 @@ function Parts() {
   const balances = useBalances();
   const programs = usePrograms();
   const requests = useRequests(RARELY);
+  const misuse = useOpenMisuse(RARELY);
   const alarmed = useStanding(alarms, ALARMS);
   const paid = useStanding(receipts, RECEIPTS);
   const sent = useStanding(money, MONEY);
@@ -66,8 +68,9 @@ function Parts() {
   const [most, setMost] = React.useState(FIRST);
 
   const everybody = wishes.data && people(wishes.data.wishes);
-  const looks = [alarms, receipts, money, macs, wishes, requests];
+  const looks = [alarms, receipts, money, macs, wishes, requests, misuse];
   const answers = requests.data && needing(requests.data.requests).length;
+  const misused = misuse.data && misuse.data.reports.length;
   const trouble = looks.some((look) => look.error);
   const title = headline(
     [
@@ -77,11 +80,12 @@ function Parts() {
       macs.data && waiting(macs.data.macs).length,
       ask.places && Math.min(1, ask.open),
       answers,
+      misused,
     ],
     trouble,
   );
-  // Not that one: it looks rarely, and would make the rest seem old.
-  const times = looks.filter((look) => look !== requests).map((look) => look.at);
+  // Not these two: they look rarely, and would make the rest seem old.
+  const times = looks.filter((look) => look !== requests && look !== misuse).map((look) => look.at);
   const at = times.includes(null) ? null : Math.min(...(times as number[]));
   const newest = programs.data && version(programs.data).newest;
 
@@ -123,6 +127,15 @@ function Parts() {
                 <Rows>
                   <Row title="Requests about personal data" more={`${waitWords(requests.data!.requests, now)}.`}>
                     <ButtonLink href="/people/requests" look="line" small about="the requests about personal data">
+                      Open
+                    </ButtonLink>
+                  </Row>
+                </Rows>
+              ) : null}
+              {misused ? (
+                <Rows>
+                  <Row title="Reports of misuse" more={`${openWords(misuse.data!.reports, now)}.`}>
+                    <ButtonLink href="/network/misuse" look="line" small about="the reports of misuse">
                       Open
                     </ButtonLink>
                   </Row>

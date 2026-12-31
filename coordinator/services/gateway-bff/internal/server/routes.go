@@ -366,6 +366,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/work/orders", api.Work("orders"))
 				r.Get("/work/days", api.Work("days"))
 				r.Get("/work/health", api.Work("health"))
+				r.Get("/ai/health", api.AIHealth)
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
@@ -422,6 +423,15 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/people/{id}/requests/{request}/erase", api.ErasePerson)
 				r.Post("/people/{id}/requests/{request}/keep", api.KeepPerson)
 				r.Post("/people/{id}/requests/{request}/end", api.EndRequest)
+				// Who has told us that ioGrid was misused, over which computer, and what was done.
+				r.Get("/misuse", api.OfIdentity("/internal/v1/misuse"))
+				r.Post("/misuse", api.NoteMisuse)
+				r.Get("/misuse/{id}", api.OneMisuse)
+				r.Get("/misuse/{id}/exit", api.MisuseExit)
+				r.Post("/misuse/{id}/computers/{machine}/stop", api.StopComputerFor())
+				r.Post("/misuse/{id}/customers/{workspace}/stop", api.StopCustomerFor())
+				r.Post("/misuse/{id}/end", api.EndMisuse)
+				r.Post("/misuse/{id}/forget", api.ForgetWhoTold)
 			})
 
 			// /transparency ----------------------------------------------

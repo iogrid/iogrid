@@ -11,6 +11,7 @@ const ofTheirs = `x.provider_id IN (SELECT id FROM providers WHERE owner_user_id
 // keptOf is what this service keeps about the owner of computers, for the file that they get when they ask to see it.
 var keptOf = []kept.Table{
 	{Name: "providers", What: "Your computers", Whose: `x.owner_user_id = the_person`, Without: "public_key build_trusted_by build_trusted_key computer_mark"},
+	{Name: "provider_addresses", What: "Which address your computers had when, of the last month", Whose: ofTheirs, Newest: "since"},
 	{Name: "pairing_tokens", What: "When you have connected a computer", Whose: `x.owner_user_id = the_person`, Without: "token", Newest: "issued_at"},
 	{Name: "owner_terms", What: "Your answers to our terms for owners", Whose: `x.owner_user_id = the_person`},
 	{Name: "scheduling_configs", What: "What you allow on your computers", Whose: ofTheirs},

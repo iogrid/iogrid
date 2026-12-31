@@ -696,6 +696,13 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
 - **A deletion on the website** is a request as well and stands in the same list, without a hand of ours.
 - **An address without an account** has no page there. Under `People`, `Who asked` its wish can be deleted; news of the status page end with the link in each of these mails.
 
+**Somebody writes that ioGrid was misused.** In the console: `Network`, then `Reports of misuse`, then "Write one down", with the day on which it came, about when it happened, and the address of the exit that they saw or the number of an order. An open report is also on `Today`, with its age.
+
+- **Which computer it was, and who used it:** the page of the report shows the computers that had the address from an hour before to an hour after, and who was connected or had something running there. When more than one customer was there, nobody can say which of them it was: ioGrid does not keep what anybody visits, nor which connection had which port. After a month it does not know the customer of a VPN connection any more, nor which computer had an address that it no longer has. Addresses are written down since the version with migration 0019 of `providers-svc`; of the time before only the last one of each computer is known.
+- **What can be done:** the computer gets nothing new, or the balance of the customer is stopped. Both end nothing that runs, and both are let go on where they always are: on the page of the computer, on the page of the customer. A customer of the VPN alone has no such stop. Whoever is stopped can read the reason, so never write there who told us.
+- **An order of a court or of the police** is a matter for a lawyer before anything is answered.
+- **Who told us** is forgotten 90 days after the end of the report, with their words, the exit and our notes. When they ask for it earlier: "Forget who told us" on the page of the report. With an account it also goes with the account.
+
 **After a restore of the databases** the accounts that were deleted since that copy are there again, with name and address, and nothing notices it by itself. So, before people come in again:
 
 1. Who were they? Their numbers stay in `identity-svc` for ever. Ask the database from before the restore, and when it cannot be read any more the newest copy that can: `SELECT id FROM users WHERE deleted_at > '<time of the restored copy>';`. For the hours after that newest copy, the log of `gateway-bff` has the line `an account that its owner deletes` with the `user_id`.
@@ -1648,6 +1655,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 | In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
+| The AI misses its goal for … | From `program-gateway`, once a day at most for each kind of call. The text says why the others got no answer, or that the answers came too late: [when the AI misses its goal](operator/ai-models.md#when-the-ai-misses-its-goal) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 

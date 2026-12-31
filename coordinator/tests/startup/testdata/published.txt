@@ -248,6 +248,7 @@ gateway-bff GET /api/v1/admin/work/offers fault
 gateway-bff GET /api/v1/admin/work/orders fault
 gateway-bff GET /api/v1/admin/work/days fault
 gateway-bff GET /api/v1/admin/work/health fault
+gateway-bff GET /api/v1/admin/ai/health 503
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
 gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}
@@ -287,6 +288,14 @@ gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/file fault {}
 gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/erase fault {"gives_up":"0"}
 gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/keep fault {}
 gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/end fault {"how":"refused","reason":"r"}
+gateway-bff GET /api/v1/admin/misuse fault
+gateway-bff POST /api/v1/admin/misuse fault {"arrived":"{today}","happened":"{today}T00:00:00Z","address":"203.0.113.9","says":"s"}
+gateway-bff GET /api/v1/admin/misuse/{id} fault
+gateway-bff GET /api/v1/admin/misuse/{id}/exit fault
+gateway-bff POST /api/v1/admin/misuse/{id}/computers/{machine}/stop fault {"reason":"r"}
+gateway-bff POST /api/v1/admin/misuse/{id}/customers/{workspace}/stop fault {"reason":"r"}
+gateway-bff POST /api/v1/admin/misuse/{id}/end fault {"how":"nothing","reason":"r"}
+gateway-bff POST /api/v1/admin/misuse/{id}/forget fault {}
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}
 gateway-bff GET /api/v1/workspaces fault
 gateway-bff POST /api/v1/workspaces fault {"name":"n"}

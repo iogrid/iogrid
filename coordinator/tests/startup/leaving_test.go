@@ -186,8 +186,12 @@ func TestAnAccountIsGoneForGood(t *testing.T) {
 	p.runs["workloads-svc"].query(t, `INSERT INTO build_macs (provider_id, owner_user_id, last_poll_at, address) VALUES ($1, $1, now(), 'mark-of-a-home')
 		ON CONFLICT (provider_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, address = EXCLUDED.address`, somebody)
 
+	// They told us of a misuse once.
+	p.as(t, other, "POST", "/api/v1/admin/misuse", `{"arrived":"`+time.Now().UTC().Format(time.DateOnly)+`","happened":"`+time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)+
+		`","address":"203.0.113.9","mail":"`+mailOf(somebody)+`","says":"mark-of-a-report"}`, 201)
+
 	// They write to us that they want to see what we have. The file has what each service keeps.
-	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key", "mark-of-a-program", "mark-of-a-home"}
+	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key", "mark-of-a-program", "mark-of-a-home", "mark-of-a-report"}
 	file := string(p.theyAsk(t, "see", "file", "{}", 200))
 	for _, want := range append([]string{`"from":"telemetry-svc"`}, marks...) {
 		if !strings.Contains(file, want) {

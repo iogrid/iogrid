@@ -94,9 +94,10 @@ func TestOperator_AsksForWhatIsNamed(t *testing.T) {
 		t.Error(code, body)
 	}
 	g.traffic.rows = mostRows + 1
-	at := "2026-12-30T18:00:00.123Z"
-	code, body := get("connections?open=yes&customer=" + g.one.String() + "&machine=" + g.provA.String() + "&before=" + at)
-	if w := g.traffic.which; code != http.StatusOK || !w.OnlyOpen || *w.Customer != g.one || *w.Machine != g.provA || w.Before.Format(time.RFC3339Nano) != at {
+	at, since := "2026-12-30T18:00:00.123Z", "2026-12-30T16:00:00Z"
+	code, body := get("connections?open=yes&customer=" + g.one.String() + "&machine=" + g.provA.String() + "&before=" + at + "&since=" + since)
+	if w := g.traffic.which; code != http.StatusOK || !w.OnlyOpen || *w.Customer != g.one || *w.Machine != g.provA ||
+		w.Before.Format(time.RFC3339Nano) != at || w.Since.Format(time.RFC3339Nano) != since {
 		t.Errorf("%d, asked for %+v", code, w)
 	}
 	if strings.Count(body, `"began"`) != mostRows || !strings.Contains(body, `"more":true`) {
@@ -119,7 +120,7 @@ func TestOperator_AsksForWhatIsNamed(t *testing.T) {
 		t.Errorf("without a database: %d %s", code, body)
 	}
 	g.traffic.fault = nil
-	for _, bad := range []string{"connections?customer=x", "connections?machine=x", "connections?before=today", "traffic?days=0", "traffic?days=93"} {
+	for _, bad := range []string{"connections?customer=x", "connections?machine=x", "connections?before=today", "connections?since=today", "traffic?days=0", "traffic?days=93"} {
 		if code, _ := get(bad); code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", bad, code)
 		}

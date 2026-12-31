@@ -219,6 +219,9 @@ else. Handlers are in
 | `GET /admin/requests`, `GET`, `POST /admin/people/{id}/requests` | any user id; `kind`, `arrived`, `reason` | ADMIN role. Who wants to see what we keep about them, or that we erase it, with what was done about it. A request of a person who is erased has only a number |
 | `POST /admin/people/{id}/requests/{request}/file` | user id and number of one of that person's requests | ADMIN role. Everything that the services keep about the person, in the answer and nowhere else. Never where a connection went, never a secret or the hash of one, never who else was in it |
 | `POST /admin/people/{id}/requests/{request}/erase`, `/keep`, `/end` | as above; `gives_up`, `how`, `reason` | ADMIN role. Erasing is the deletion of `POST /me/leaving`: seven days, in which the owner can keep the account. They get a mail about it, and `mailed` says whether one leaves. `/keep` takes back in these days what an administrator has set, never what the person has set alone. All are in the log of what administrators do and among the steps of the request |
+| `GET /admin/misuse`, `/admin/misuse/{id}`, `/{id}/exit` | number of a report | ADMIN role. Who has told us of a misuse, and which computer had the exit at that time, with who used it then. Never what a customer visited, and nothing from longer ago than a month |
+| `POST /admin/misuse` | `arrived`, `happened`, `address` of the exit, `port`, `order`, `mail` of who told us, `says` | ADMIN role. A report that came by mail. The log of what administrators do has neither the address nor the mail nor the words |
+| `POST /admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/end`, `/forget` | number of the report, a computer or a workspace; `how`, `reason` | ADMIN role. The same stops as `PUT /admin/providers/{id}/stop` and `POST /admin/credit/accounts/{id}/freeze`, and each is a step of the report, which is only added to |
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
@@ -270,7 +273,7 @@ else. Handlers are in
 | | `DELETE /v1/installs/current` | the same key. It forgets that installation. Every key in the right form hears `204`, also one that never was |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
-| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
+| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*`, `/internal/v1/ai/health` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `home.iogrid.org:443` | HTTP CONNECT inside TLS, which ends in program-gateway | the pass of one device. It gets into the internet through its owner's own computer only, and the owner has said yes there ([the contract](../contracts/vpn-v1.md)). Closed while `PROGRAM_GATEWAY_VPN` is off. **No access log at the edge or in the pod may keep where a device goes** |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |

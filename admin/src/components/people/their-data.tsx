@@ -10,7 +10,7 @@ import { formatGrid } from "@/lib/grid";
 import { useNow } from "@/lib/look";
 import { count, when } from "@/lib/words";
 
-import { Done, sayProblem, useSend } from "../cases";
+import { Done, sayProblem, useReason, useSend } from "../cases";
 import { pageOf } from "./find";
 import { type DataRequest, dayName, pathOf, setByUs, standing, stepWords, today, useRequests, useRequestsOf, WANTS } from "./requests";
 
@@ -194,33 +194,6 @@ interface Asks {
   user: string;
   onDone: (says: string) => void;
   onClose: () => void;
-}
-
-/** A sentence that has to be there, and is asked for when the button is pressed without it. */
-function useReason() {
-  const [text, setText] = React.useState("");
-  const [missing, setMissing] = React.useState(0);
-  const ref = React.useRef<HTMLTextAreaElement>(null);
-  return {
-    text: text.trim(),
-    there: () => {
-      if (text.trim()) return true;
-      setMissing((n) => n + 1);
-      ref.current?.focus();
-      return false;
-    },
-    field: {
-      ref,
-      maxLength: 300,
-      value: text,
-      onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        setText(e.target.value);
-        setMissing(0);
-      },
-      asked: missing,
-      mistake: missing ? "Write it down first." : undefined,
-    },
-  };
 }
 
 /** The file about a person has the steps of their requests with it. */
