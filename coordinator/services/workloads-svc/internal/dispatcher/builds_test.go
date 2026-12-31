@@ -1558,6 +1558,35 @@ func TestQueue_DemosDoNotKeepBuildsWaiting(t *testing.T) {
 	}
 }
 
+// What waits for another kind of Mac is not before a build that this one runs.
+func TestWaiting_WhatOnlyOtherMacsRun(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	busy := e.submit(d)
+	e.trusted["here"] = Trust{OwnerUserID: "customer"} // without a VM it builds only for its owner
+	e.poll(d, nativeMac("here"))
+	needsVM := e.submit(d, "needs_vm=true")
+	forAndroid := e.android(d, 4096, nil)
+	next := e.submit(d)
+	last := e.submit(d)
+	places := func(want ...int) {
+		t.Helper()
+		for i, w := range []*store.Workload{needsVM, forAndroid, next, last} {
+			if place, _, err := d.Waiting(bg, w); err != nil || place != want[i] {
+				t.Errorf("order %d has place %d (%v), want %d", i, place, err, want[i])
+			}
+		}
+	}
+	e.want(busy, store.StatusDispatched)
+	places(1, 2, 1, 2) // nobody knows what the next Mac for the first two can run
+	other := newMac("other")
+	other.LastPollAt = d.now()
+	if err := e.st.SaveMac(bg, &other); err != nil {
+		t.Fatal(err)
+	}
+	places(1, 2, 2, 3) // that one would take the first one before them
+}
+
 // What the visitor of a demo reads (ADR 0006): how many builds go before him, and how many
 // before the next visitor. It is the truth of the queue, for each way in which that can be.
 // Whoever waits for a phone reads whether it is a line, or whether no connected Mac can run it at all.

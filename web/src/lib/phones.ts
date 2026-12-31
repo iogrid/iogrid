@@ -354,7 +354,7 @@ export function stopped(reason = "", phone?: Its): Over {
     case "start_failed":
       return say(`${name} did not open.`, `Its Mac brought no picture in time. ${free}, and your phone is as you left it. If that happens again, ${hasNone(phone) ? "write to us" : "an app on it may not work here"}.`);
     case "no_machine":
-      return say("No Mac is free right now.", `All of them were busy for a long time. ${free}.`);
+      return say("No Mac is free right now.", `None that can run it was free in time. ${free}.`);
     case "no_room":
       return say("There is no room to open it.", `Your apps and the files of your builds take all the room you have. ${free}. The files of a build go 3 days after its end, the app of a deleted phone after 7 days.`);
     case "switched_off":
