@@ -69,6 +69,9 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			if leaver, ok := deps.Store.(store.Leaver); ok {
 				r.Delete("/internal/v1/owners/{owner}", EndOwner(leaver))
 			}
+			if book, ok := deps.Store.(store.AddressBook); ok {
+				r.Post("/internal/v1/addresses", hadAddress(book))
+			}
 			if keeper, ok := deps.Store.(kept.Keeper); ok {
 				r.Post(kept.Path, keeper.Kept())
 			}

@@ -90,6 +90,9 @@ func main() {
 			os.Exit(1)
 		}
 		st = store.NewPostgres(pool)
+		if book, ok := st.(store.AddressBook); ok {
+			go store.CleanAddresses(ctx, book, logger)
+		}
 		// Their owners get a mail about it when IOGRID_MAILS is on at identity-svc.
 		go mailnews.Run(ctx, pool, os.Getenv("IDENTITY_SVC_URL"), serviceToken, logger)
 		logger.Info("providers store ready", slog.String("store", "postgres"))

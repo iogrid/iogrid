@@ -191,7 +191,7 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 		}
 		return fmt.Errorf("insert provider: %w", err)
 	}
-	return nil
+	return noteAddress(ctx, tx, pr, pr.LastSeenAt)
 }
 
 // UpdateLastSeen bumps just providers.last_seen_at for one row. Called on
@@ -284,7 +284,7 @@ func updateProvider(ctx context.Context, tx pgx.Tx, pr *Provider, seenAt time.Ti
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return noteAddress(ctx, tx, pr, seenAt)
 }
 
 // cardsColumn is never NULL: the column takes none.
