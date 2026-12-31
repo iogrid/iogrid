@@ -860,7 +860,7 @@ update_unit=$L/etc/systemd/system/iogrid-update
 notes=$L/usr/local/lib/iogrid-update
 version_is() { same "$("$bin/iogridd" version)" "iogridd $1 (test)" "$2: the program"; }
 job_waits() { # <what>
-    same "$(ls "$L/units/update" | tr '\n' ' ')" "iogrid-update.path.enabled iogrid-update.path.runs iogrid-update.timer.enabled iogrid-update.timer.runs " \
+    same "$(cd "$L/units/update" && echo *)" "iogrid-update.path.enabled iogrid-update.path.runs iogrid-update.timer.enabled iogrid-update.timer.runs" \
         "$1: what starts the job"
 }
 no_job() { # <what>
@@ -882,7 +882,7 @@ by_itself() {
     env -i "PATH=$work/bin:$PATH" "L=$L" ME_NOW=root "TMPDIR=$L/tmp" "HOME=$L/root" "IOGRID_BIN_DIR=$bin" "IOGRID_STATE_DIR=$state" "$@" \
         timeout 120 /bin/sh "$work/install.sh" update "$notes/job/new" </dev/null >"$work/out" 2>&1 || rc=$?
     root_stays_out "by itself, $*"
-    same "$(ls "$L/tmp" "$L/root" | grep -v :)" "" "by itself, $*: copies that are left"
+    same "$(find "$L/tmp" "$L/root" -mindepth 1 -maxdepth 1 ! -name '.*')" "" "by itself, $*: copies that are left"
     same "$(cat "$L/update-calls")" "" "by itself, $*: what it does with the job that has started it"
 }
 
