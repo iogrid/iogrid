@@ -6,6 +6,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+- `retry_after_seconds` says how long the server asks to wait. It was always
+  empty, because the server says it in the header `Retry-After`.
+
 ## [0.1.0] — TBD
 
 ### Added

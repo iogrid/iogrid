@@ -18,7 +18,7 @@
 // @ts-nocheck
 
 import type { BinaryReadOptions, FieldList, JsonReadOptions, JsonValue, PartialMessage, PlainMessage } from "@bufbuild/protobuf";
-import { Message, proto3, Timestamp } from "@bufbuild/protobuf";
+import { Message, proto3, protoInt64, Timestamp } from "@bufbuild/protobuf";
 import { PageRequest, PageResponse, UUID } from "../../common/v1/types_pbjs";
 import { SubscriptionTier } from "./subscription_pbjs";
 
@@ -79,11 +79,18 @@ export class ApiKey extends Message<ApiKey> {
   revokedAt?: Timestamp;
 
   /**
-   * The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
+   * The one thing that the key is good for, "ai", "programs" or "builds"; empty: all but programs and builds.
    *
    * @generated from field: string scope = 9;
    */
   scope = "";
+
+  /**
+   * What its builds may cost in 24 hours, in nano-GRID; 0: no limit of its own.
+   *
+   * @generated from field: int64 daily_limit = 10;
+   */
+  dailyLimit = protoInt64.zero;
 
   constructor(data?: PartialMessage<ApiKey>) {
     super();
@@ -102,6 +109,7 @@ export class ApiKey extends Message<ApiKey> {
     { no: 7, name: "last_used_at", kind: "message", T: Timestamp },
     { no: 8, name: "revoked_at", kind: "message", T: Timestamp },
     { no: 9, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
+    { no: 10, name: "daily_limit", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ApiKey {
@@ -136,7 +144,7 @@ export class CreateApiKeyRequest extends Message<CreateApiKeyRequest> {
   label = "";
 
   /**
-   * The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
+   * The one thing that the key is good for, "ai", "programs" or "builds"; empty: all but programs and builds.
    *
    * @generated from field: string scope = 3;
    */
@@ -150,6 +158,13 @@ export class CreateApiKeyRequest extends Message<CreateApiKeyRequest> {
    */
   userId?: UUID;
 
+  /**
+   * Only with the scope "builds": what its builds may cost in 24 hours, in nano-GRID; 0: no limit of its own.
+   *
+   * @generated from field: int64 daily_limit = 5;
+   */
+  dailyLimit = protoInt64.zero;
+
   constructor(data?: PartialMessage<CreateApiKeyRequest>) {
     super();
     proto3.util.initPartial(data, this);
@@ -162,6 +177,7 @@ export class CreateApiKeyRequest extends Message<CreateApiKeyRequest> {
     { no: 2, name: "label", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 3, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
     { no: 4, name: "user_id", kind: "message", T: UUID },
+    { no: 5, name: "daily_limit", kind: "scalar", T: 3 /* ScalarType.INT64 */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): CreateApiKeyRequest {
@@ -400,7 +416,7 @@ export class ValidateApiKeyRequest extends Message<ValidateApiKeyRequest> {
   apiKey = "";
 
   /**
-   * What the caller lets this key in for: "ai" or "programs". A key with a scope is valid only for a
+   * What the caller lets this key in for: "ai", "programs" or "builds". A key with a scope is valid only for a
    * caller that names this scope, so one that names nothing never takes it.
    *
    * @generated from field: string scope = 2;
@@ -521,6 +537,14 @@ export class ValidateApiKeyResponse extends Message<ValidateApiKeyResponse> {
    */
   userId?: UUID;
 
+  /**
+   * What the key is good for alone; empty: it names nothing. A caller that takes only keys of its own scope wants to
+   * read it here, because a billing-svc from before that scope would call any other key valid.
+   *
+   * @generated from field: string scope = 12;
+   */
+  scope = "";
+
   constructor(data?: PartialMessage<ValidateApiKeyResponse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -540,6 +564,7 @@ export class ValidateApiKeyResponse extends Message<ValidateApiKeyResponse> {
     { no: 9, name: "resolved_at", kind: "message", T: Timestamp },
     { no: 10, name: "key_id", kind: "message", T: UUID },
     { no: 11, name: "user_id", kind: "message", T: UUID },
+    { no: 12, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateApiKeyResponse {

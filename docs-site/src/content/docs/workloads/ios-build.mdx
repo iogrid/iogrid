@@ -1,35 +1,25 @@
 ---
-title: iOS build CI workload
-description: Real Macs, ephemeral Tart VMs, 0.5 GRID per started minute on a test network. By invitation.
+title: Builds
+description: Your iPhone app is built on a real Mac, in a virtual machine of its own. 0.5 GRID per started minute on a test network. By invitation.
 sidebar:
-  label: iOS build CI
+  label: Builds
   order: 4
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-iOS build CI is iogrid's flagship workload. The market for managed iOS CI is
-$500M–$1B annually with structurally high prices because Apple's licensing
-locks builds to real Mac hardware. iogrid runs ephemeral macOS VMs on a mesh
-of home and small-shop Mac Minis.
+An iPhone app can only be built on a Mac. ioGrid builds yours on the Mac of somebody who shares
+it, in a virtual machine that is made for this one build and deleted afterwards.
+
+This page is about the iPhone. An Android app is ordered in nearly the same way, with
+`iogrid build --platform android`:
+[Build an Android app](https://github.com/iogrid/iogrid/blob/main/docs/how-to/build-an-android-app.md).
 
 ## Pricing
 
 **0.5 GRID for each started minute**, from a balance that you fill in advance. An owner or
-admin of the workspace buys GRID through Ping on the page **Billing**; 1 GRID costs 0.08 US
+admin of the workspace buys GRID through Ping under [Balance](https://iogrid.org/balance); 1 GRID costs 0.08 US
 dollars. GRID is a token on a test network, without value. Waiting costs nothing.
-
-What others take:
-
-| Provider | Cost/min | Notes |
-|---|---|---|
-| GitHub Actions `macos-latest` | $0.08 | 14-day rate quota, queues common |
-| GitHub Actions `macos-latest-large` | $0.16 | Faster M-series |
-| Bitrise | $0.10–0.30 | App-focused, integrations |
-| Codemagic | $0.10–0.20 | Flutter / RN focused |
-| CircleCI macOS | $0.10–0.15 | |
-| AWS EC2 Mac (`mac1.metal`) | $0.018 effective | **24-hour minimum lease** ($26 floor / session) |
-| MacStadium dedicated | $0.05–0.20 effective | Long-term lease only |
 
 ## How it works
 
@@ -50,12 +40,11 @@ What others take:
 ## Submit a build
 
 iOS builds have an API of their own, `https://build.iogrid.org/v1/builds`. It is
-the only way in: `POST /v1/workloads`, the SDKs and the workloads form of the
-dashboard take none.
+the only way in: the SDKs order no builds.
 
 <Aside type="caution" title="By invitation">
-  You get the key for iOS builds from us. One made in the dashboard does not work here
-  and gets `401`.
+  You get the key for builds [from us](https://iogrid.org/help). One made on the website does not work
+  here and gets `401`.
 </Aside>
 
 The `iogrid` tool sends the folder you are in, shows the log and brings the results back:
@@ -171,4 +160,4 @@ secrets with the names `IOS_CERTIFICATE_P12`, `IOS_CERTIFICATE_PASSWORD` and
 - [GitHub Actions](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md#from-github-actions): a `uses:` step, also on Linux runners
 - [Concepts: workloads](/concepts/workloads/)
 - [Provider quickstart for Mac providers](/getting-started/provider-quickstart/)
-- [Billing: plans](/billing/plans/)
+- [Prices](/billing/plans/)

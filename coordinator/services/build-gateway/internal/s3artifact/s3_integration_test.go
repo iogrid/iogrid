@@ -116,6 +116,7 @@ func TestS3_FilesDoNotGoThroughMemory(t *testing.T) {
 	// Like GOMEMLIMIT in infra/k8s. Without it the peak is what a busy host lets the
 	// collector leave behind, up to two times what is in use.
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(100 << 20))
+	runtime.GC() // what the tests before this one left is not from this file
 	var peak uint64
 	stop := make(chan struct{})
 	done := make(chan struct{})

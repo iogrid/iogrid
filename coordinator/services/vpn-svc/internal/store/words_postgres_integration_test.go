@@ -3,9 +3,13 @@
 package store
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 )
 
 // What every column that can hold words is for, and what becomes of it when a person leaves.
@@ -49,4 +53,45 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
 		`,
 	})
+}
+
+// Whoever asks what is kept about them gets every row of theirs, whether it stands under them or under their workspace.
+func TestPostgresTheFileOfAPerson(t *testing.T) {
+	pool, cleanup := newPostgresFixture(t)
+	defer cleanup()
+	erasetest.Shows(t, pool, keptOf, map[string]string{
+		"ice_candidates":              "addresses for one connection, which CleanCandidates deletes",
+		"vpn_payment_nonces":          "a wallet and a number that counts once, from before the balance",
+		"vpn_providers":               "a computer that carries others, under its number; providers-svc names the computers of a person",
+		"vpn_provider_inner_ip_alloc": "the same",
+		"vpn_traffic_hours":           "how much a computer carried in an hour",
+		"vpn_refusals":                "how often a place could not be given to somebody; nothing says to whom",
+	}, "")
+
+	zoe := kept.Person{ID: uuid.New(), Workspaces: []uuid.UUID{uuid.New()}}
+	other, mac := uuid.New(), uuid.New()
+	for _, who := range []uuid.UUID{zoe.ID, zoe.Workspaces[0], other} {
+		id := uuid.New()
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id) VALUES ($1, $2, 'eu', $3, $3)`, []any{id, who, mac}},
+			{`INSERT INTO vpn_traffic (session_id, provider_id, run, bytes_in, bytes_out) VALUES ($1, $2, $2, 5, 6)`, []any{id, mac}},
+			{`INSERT INTO vpn_months VALUES (encode(sha256($1::uuid::text::bytea), 'hex'), $1::uuid, now())`, []any{who}},
+			{`INSERT INTO vpn_session_escrow (session_id, customer_id, wallet_address, escrowed_grid_atomic, max_grid_per_min_atomic, nonce) VALUES ($1, $2, 'w', 1, 1, 'n')`, []any{id, who}},
+			{`INSERT INTO vpn_way_devices (id, account_id, name, public_key, secret_hash) VALUES ($1, $2::uuid::text, 'My phone', sha256($2::uuid::text::bytea), '\x00')`, []any{id, who}},
+			{`INSERT INTO vpn_way_codes VALUES (sha256($1::uuid::text::bytea), $1::uuid::text, now())`, []any{who}},
+		} {
+			if _, err := pool.Exec(t.Context(), q.sql, q.args...); err != nil {
+				t.Fatalf("%s: %v", q.sql, err)
+			}
+		}
+	}
+	file := erasetest.Found(t, pool, keptOf, zoe, other.String(), mac.String())
+	for _, k := range keptOf {
+		if n := strings.Count("\n"+file, "\n"+k.Name+" "); n != 2 {
+			t.Errorf("%d rows of %s, want the one of the person and the one of the workspace", n, k.Name)
+		}
+	}
 }

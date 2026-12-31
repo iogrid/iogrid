@@ -92,9 +92,9 @@ type Door struct {
 	finder  finder // for iPhones that look for a Mac by themselves
 }
 
-// New makes one. Only an iPhone that comes with one of the tickets finds a Mac by itself.
-func New(log *slog.Logger, lines line.Lines, tickets Tickets, phones Phones) *Door {
-	return &Door{log: log, lines: lines, finder: finder{tickets: tickets, phones: phones}}
+// New makes one. Only an iPhone that comes with one of the tickets, or with a pass, finds a Mac by itself.
+func New(log *slog.Logger, lines line.Lines, tickets Tickets, passes Passes, phones Phones) *Door {
+	return &Door{log: log, lines: lines, finder: finder{tickets: tickets, passes: passes, phones: phones}}
 }
 
 // Mount attaches the routes.

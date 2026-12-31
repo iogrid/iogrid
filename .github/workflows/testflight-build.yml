@@ -25,6 +25,7 @@ on:
       - mobile/ios/scripts/ios_signing.py
       - mobile/ios/scripts/test_ios_signing.py
       - mobile/ios/scripts/requirements.txt
+      - .github/workflows/mobile-ios-ci.yml
       - .github/workflows/testflight-build.yml
 
 permissions:

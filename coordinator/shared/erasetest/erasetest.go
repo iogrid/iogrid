@@ -5,6 +5,7 @@ package erasetest
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -20,16 +21,20 @@ type DB interface {
 // Knows fails for every table that has nothing with one of the marks, but for those in nobody, each
 // with the reason why it can know nobody. So a test cannot pass by leaving a new table out: either
 // it puts the person into the table, or somebody has thought about it.
+//
+// IOGRID_NEW_TABLES names tables that are younger than the test: scripts/old-code-on-new-tables.sh runs the tests of the
+// version before on the tables of this one, and that version cannot have thought about them.
 func Knows(t *testing.T, db DB, nobody map[string]string, marks ...string) {
 	t.Helper()
 	all := tables(t, db)
+	younger := strings.Fields(os.Getenv("IOGRID_NEW_TABLES"))
 	for _, table := range all {
 		_, without := nobody[table]
 		found := with(t, db, table, marks)
 		switch {
 		case without && len(found) > 0:
 			t.Errorf("%s has the person in it, and the test says that it knows nobody: %s", table, found[0])
-		case !without && len(found) == 0:
+		case !without && len(found) == 0 && !slices.Contains(younger, table):
 			t.Errorf("%s: the test has not put the person in it. Do that, or say why it knows nobody", table)
 		}
 	}

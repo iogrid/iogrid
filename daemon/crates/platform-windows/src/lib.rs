@@ -51,6 +51,53 @@ fn get_last_input_idle_secs() -> Option<u64> {
     Some(u64::from(elapsed_ms) / 1000)
 }
 
+/// The number for the kind of case (laptop, tower, ...), and the names of the maker and of the model, as the
+/// maker of this computer wrote them into it (SMBIOS). 0 and an empty text are "not known".
+#[cfg(target_os = "windows")]
+pub fn case_and_maker() -> (u8, String) {
+    use windows_sys::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
+    // SAFETY: without a buffer the call only says how many bytes there are.
+    let size = unsafe { GetSystemFirmwareTable(RSMB, 0, std::ptr::null_mut(), 0) };
+    let mut table = vec![0; size as usize];
+    // SAFETY: `table` is owned and has `size` bytes; the call writes no more than that.
+    unsafe { GetSystemFirmwareTable(RSMB, 0, table.as_mut_ptr(), size) };
+    in_table(&table)
+}
+
+/// The table has serial numbers too: only these two leave this function.
+///
+/// Eight bytes, then one entry after the other. An entry: its kind, its length, a number of two bytes, its
+/// fields; then its texts, each with a zero at the end, and one zero more. A field with a text has its number.
+#[cfg(any(target_os = "windows", test))]
+fn in_table(table: &[u8]) -> (u8, String) {
+    const COMPUTER: u8 = 1;
+    const CASE: u8 = 3;
+    let (mut case, mut maker) = (0, String::new());
+    let mut rest = table.get(8..).unwrap_or_default();
+    while let [kind, length, ..] = *rest {
+        let Some((fields, after)) = rest.split_at_checked(length.into()) else {
+            break;
+        };
+        let Some(end) = after.windows(2).position(|two| two == [0, 0]) else {
+            break;
+        };
+        let field = |at: usize| fields.get(at).copied().unwrap_or(0);
+        let text = |at| {
+            let before = usize::from(field(at)).checked_sub(1)?;
+            let text = after[..end].split(|byte| *byte == 0).nth(before)?;
+            Some(String::from_utf8_lossy(text))
+        };
+        match kind {
+            COMPUTER => maker = [text(4), text(5)].map(Option::unwrap_or_default).join(" "),
+            // The highest bit says whether it has a lock.
+            CASE if case == 0 => case = field(5) & 0x7f,
+            _ => {}
+        }
+        rest = &after[end + 2..];
+    }
+    (case, maker)
+}
+
 /// True if this binary was compiled for Windows.
 pub const fn is_supported() -> bool {
     cfg!(target_os = "windows")
@@ -92,5 +139,37 @@ mod tests {
     #[test]
     fn idle_returns_value() {
         let _ = idle_seconds();
+    }
+
+    /// One entry: the bytes after its number, and its texts.
+    fn entry(kind: u8, fields: &[u8], texts: &str) -> Vec<u8> {
+        let length = u8::try_from(4 + fields.len()).unwrap();
+        let end: &[u8] = if texts.is_empty() { b"\0\0" } else { b"\0" };
+        [&[kind, length, 7, 0], fields, texts.as_bytes(), end].concat()
+    }
+
+    #[test]
+    fn the_case_and_the_maker_are_found_and_no_serial_number() {
+        let bios = entry(0, &[1, 2, 0, 0], "Maker\0F.21\0");
+        let computer = entry(1, &[1, 2, 0, 3], "LENOVO\0E14 Gen 2\0SERIAL-1\0");
+        let case = entry(3, &[1, 0x80 | 10, 0, 2], "LENOVO\0SERIAL-2\0");
+        let dock = entry(3, &[0, 12], "");
+        let end = entry(127, &[], "");
+        let table = [vec![0; 8], bios, computer, case, dock, end].concat();
+        assert_eq!(in_table(&table), (10, "LENOVO E14 Gen 2".into()));
+        // A table that is cut anywhere, or is none, is no reason to stop.
+        for length in 0..table.len() {
+            let (case, maker) = in_table(&table[..length]);
+            assert!(case == 0 || case == 10);
+            assert!(!maker.contains("SERIAL"), "{maker}");
+        }
+        assert_eq!(in_table(&[0; 64]), (0, String::new()));
+        assert_eq!(in_table(&[255; 64]), (0, String::new()));
+    }
+
+    #[test]
+    fn a_case_without_texts_is_read_too() {
+        let table = [vec![0; 8], entry(1, &[0, 9], ""), entry(3, &[0, 23], "")].concat();
+        assert_eq!(in_table(&table), (23, " ".into()));
     }
 }

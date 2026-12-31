@@ -17,11 +17,13 @@ const both = [
 ];
 
 /** A page with everything that knows the workspace, after a fresh load. */
-async function open(search: string, workspaces = both) {
+async function open(
+  search: string,
+  workspaces = both,
+  answer: () => Promise<Response> = async () => Response.json({ workspace_id: OWN, workspaces }),
+) {
   address = search;
-  vi.stubGlobal("fetch", async () =>
-    Response.json({ workspace_id: OWN, workspaces }),
-  );
+  vi.stubGlobal("fetch", answer);
   vi.resetModules();
   const { useWorkspace, useWorkspaceLink } = await import("@/lib/use-workspace");
   const { WorkspaceChoice } = await import("@/components/dashboard/workspace-choice");
@@ -76,6 +78,17 @@ describe("the workspace of the customer pages", () => {
     expect(await screen.findByTestId("workspace-not-yours")).toBeVisible();
     expect(screen.queryByTestId("shown")).toBeNull();
     expect(link(/your own workspace/)).toHaveAttribute("href", "/builds");
+  });
+
+  it.each([
+    ["no answer at all", async () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["the page of a server between us", async () => new Response("<html>502 Bad Gateway</html>", { status: 502 })],
+    ["our own answer", async () => Response.json({ code: "x", message: "This did not work just now. Please try again in a few minutes." }, { status: 502 })],
+  ])("says in a sentence that it is not known: %s", async (_name, answer) => {
+    await open("", both, answer);
+    expect(await screen.findByTestId("workspace-unavailable")).toHaveTextContent(
+      "This did not work just now. Please try again in a few minutes. Nothing is lost.",
+    );
   });
 
   it("is no question for a person with one", async () => {

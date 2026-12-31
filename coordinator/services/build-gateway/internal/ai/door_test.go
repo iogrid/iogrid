@@ -55,6 +55,9 @@ type world struct {
 	homes []*home
 	log   bytes.Buffer
 
+	has    credit.Account    // what every workspace has
+	silent error             // the ledger does not say what somebody has
+	looked int               // so many times it was asked for that
 	refuse error             // what the ledger says to a new call
 	deaf   int               // so many ends are not heard
 	free   bool              // it is the caller's own computer
@@ -127,6 +130,13 @@ func (w *world) Do(ctx context.Context, provider, run string, r *http.Request) (
 	return resp, nil
 }
 
+func (w *world) Account(context.Context, string) (credit.Account, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.looked++
+	return w.has, w.silent
+}
+
 func (w *world) Begin(_ context.Context, c Charge) (bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -161,7 +171,7 @@ func (w *world) End(_ context.Context, call, ws string, units int) error {
 
 // newWorld opens the door for one model with so many copies.
 func newWorld(t *testing.T, model string, answers ...http.HandlerFunc) *world {
-	w := &world{t: t, held: map[string]Charge{}, paid: map[string]int{}}
+	w := &world{t: t, has: credit.Account{Available: credit.Grid}, held: map[string]Charge{}, paid: map[string]int{}}
 	var all []string
 	for i, a := range answers {
 		all = append(all, fmt.Sprintf("pc-%d", i+1))
@@ -733,6 +743,28 @@ func TestWhatBillingSays(t *testing.T) {
 		if known := errors.As(err, &no); known != (says != "" && says != "a word from later") || known && (no.Code != says || no.Needed != 500*credit.Grid) {
 			t.Errorf("%q: %v", says, err)
 		}
+	}
+}
+
+func TestWhatBillingSaysSomebodyHas(t *testing.T) {
+	const somebody = "33333333-3333-4333-8333-333333333333"
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method+" "+r.URL.Path != "GET /v1/credit/accounts/"+somebody {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, `{"available":"5","reserved":"7","frozen":true}`)
+	}))
+	b, err := NewBilling(far.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := b.Account(t.Context(), somebody); err != nil || a.Available != 5 || a.Reserved != 7 || !a.Frozen {
+		t.Errorf("%+v, %v", a, err)
+	}
+	far.Close()
+	if a, err := b.Account(t.Context(), somebody); err == nil {
+		t.Errorf("nobody answers: %+v", a)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
@@ -95,10 +96,20 @@ func (a *API) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		Plan: plan,
 	})
 	if err != nil {
-		writeUpstreamError(w, r, err)
+		writeNoWorkspace(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+// writeNoWorkspace answers when no workspace was made. Who owns too many hears the code and the words
+// that identity-svc has for it at its own door.
+func writeNoWorkspace(w http.ResponseWriter, r *http.Request, err error) {
+	if no, ok := errors.AsType[*connect.Error](err); ok && no.Code() == connect.CodeFailedPrecondition {
+		writeError(w, http.StatusConflict, "too_many_workspaces", no.Message())
+		return
+	}
+	writeUpstreamError(w, r, err)
 }
 
 // GetWorkspace returns one workspace.

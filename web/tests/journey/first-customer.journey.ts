@@ -11,6 +11,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   expect,
   type Locator,
   type Page,
@@ -46,8 +47,8 @@ let second: Person;
 
 type Person = { page: Page; id: string; workspace: string; key: string };
 
-const newContext = async () => {
-  const context = await browser.newContext();
+const newContext = async (options?: BrowserContextOptions) => {
+  const context = await browser.newContext(options);
   await followsTheDevice(context);
   return context;
 };
@@ -645,6 +646,14 @@ async function runs(id: string, workspace: string, milliseconds: number) {
   });
 }
 
+/** The mails to somebody that GRID which he has bought are here. */
+const arrivals = (email: string) => grid.mail.mails.filter((m) => m.to === email && m.text.includes("Your GRID are here."));
+/** Starts billing-svc again: then it tells at once what is new, and else within a minute. */
+async function tellsNow() {
+  await grid.billing.stop();
+  await grid.billing.start();
+}
+
 const MONEY = ["[data-testid=balance]", "[data-testid=history]"];
 const BUYS = ["[data-testid=buy-tokens]"];
 
@@ -694,6 +703,9 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   // It waits for a minute of the build to pass, beside all it looks at: 50 to 60 seconds on a machine of the round.
   test.setTimeout(150_000);
   const { page, workspace: ws } = first;
+  // From here on people get mails about what happens. The steps before this one count each mail that comes.
+  await grid.identity.stop();
+  await grid.identity.start({ IOGRID_MAILS: "true", IOGRID_SITE_URL: grid.webUrl });
   await page.goto(billingPage());
   const balance = page.getByTestId("available");
   const returned = page.getByTestId("returned");
@@ -811,7 +823,19 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await lines(page).filter({ hasText: "Bought" }).getByRole("link", { name: "receipt" }).click();
   await expect(page.getByTestId("receipt")).toContainText("200 GRID");
   await expect(page.getByTestId("receipt")).toContainText("16.00 dollars");
+  await expect(page.getByTestId("receipt")).toContainText(sign);
+  await expect(page.getByTestId("receipt")).toContainText("Test payment, nobody was charged");
+  await expect(page.getByTestId("receipt")).toContainText("This is a receipt, not a tax invoice.");
   await forCustomers(page, ["[data-testid=receipt]"]);
+
+  // One mail told him, without the amount: it lies open on its way. Its button opens the balance.
+  await tellsNow();
+  await expect.poll(() => arrivals(FIRST).length, { timeout: 30_000 }).toBe(1);
+  const { text } = arrivals(FIRST)[0]!;
+  expect(text).toContain("It was a test payment: nobody was charged.");
+  expect(text).toContain("They are in your own balance, and so is the receipt.");
+  expect(text).toContain(`${grid.webUrl}/balance?workspace=${first.workspace}\n`);
+  expect(text).not.toMatch(/\b200\b|16\.00/);
 });
 
 test("each end of a payment has its sentence, and is counted once", async () => {
@@ -959,6 +983,26 @@ test("a second person buys for himself, and sees nothing of the first one's purc
   await expect(lines(page)).toHaveCount(1);
   expect(await credit(ws)).toBe(10);
   expect(await credit(first.workspace)).toBe(247.5);
+
+  // The receipt of the first one is not there for him.
+  await page.goto(`${billingPage()}/receipt/${theirs!.id}?workspace=${ws}`);
+  await expect(page.getByTestId("no-receipt")).toBeVisible();
+  await expect(page.getByTestId("receipt")).toHaveCount(0);
+
+  // Each payment that is credit is one mail to the person who made it. billing-svc starts again here and tells all
+  // the older ones once more before this one, so when his mail is there, a second one to the first person would be too.
+  await tellsNow();
+  await expect.poll(() => arrivals(SECOND).length, { timeout: 30_000 }).toBe(1);
+  const [paid] = await inside(
+    "billing",
+    (sql) => sql`SELECT count(*)::int AS all, count(*) FILTER (WHERE taken_back = 0)::int AS kept
+                   FROM ping_money WHERE workspace_id = ${first.workspace} AND state = 'booked'`,
+  );
+  const his = arrivals(FIRST);
+  // Where the money went back to him, the mail may have left before that.
+  expect(his.length).toBeGreaterThanOrEqual(paid!.kept);
+  expect(his.length).toBeLessThanOrEqual(paid!.all);
+  expect(his.some((m) => m.text.includes("Your payment came after its time, and it counts all the same."))).toBe(true);
 });
 
 /** A wallet at Ping: it signs what a link asks for and brings the proof to the API. */
@@ -1186,7 +1230,9 @@ async function newMac(owner: string) {
 
 test("whoever earns with his Mac and buys tokens too has one wallet, the same on every page", async () => {
   test.setTimeout(300_000); // the ledger looks once a minute
-  const context = await newContext();
+  // His page counts since the first of the month, by his clock. Where he is it is noon: all of his work today is in this month.
+  const behind = new Date().getUTCHours() - 12;
+  const context = await newContext({ timezoneId: `Etc/GMT${behind < 0 ? behind : `+${behind}`}` });
   const page = await signIn(context, HAS_A_MAC);
   const [id, ws] = [await userId(page), await workspace(page)];
   const bar = page.getByTestId("bar-balance");

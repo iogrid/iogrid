@@ -17,6 +17,7 @@
 # database, because the suites drop each other's tables.
 #
 # PART=1 to 5 runs only that part of the packages (part_of below), for the five jobs in CI.
+# ONLY=<pattern of grep -P> runs only the packages it fits (old-code-on-new-tables.sh).
 #
 # The tests in go-integration-not-gated.txt are not run; they are printed with
 # their reason.
@@ -82,7 +83,7 @@ done <"$NOT_GATED"
 
 mapfile -t PACKAGES < <(cd "$COORDINATOR" \
   && grep -rlE '^//go:build .*\bintegration\b' --include='*_test.go' . \
-  | sed -e 's|^\./||' -e 's|/[^/]*$||' | sort -u)
+  | sed -e 's|^\./||' -e 's|/[^/]*$||' | sort -u | grep -P -- "${ONLY:-}")
 if [ -n "${PART:-}" ]; then
   for i in "${!PACKAGES[@]}"; do
     [ "$(part_of "${PACKAGES[i]}")" = "$PART" ] || unset "PACKAGES[i]"

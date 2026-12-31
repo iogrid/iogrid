@@ -83,12 +83,12 @@ func TestBuildTrust_Postgres(t *testing.T) {
 	}
 
 	got.DisplayName = "renamed"
-	if err := st.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, st, got); err != nil {
 		t.Fatal(err)
 	}
 	want("after an update", `"trusted":true`)
 	got.PublicKey = []byte("key-2")
-	if err := st.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, st, got); err != nil {
 		t.Fatal(err)
 	}
 	want("another machine under the same name", `"trusted":false`)

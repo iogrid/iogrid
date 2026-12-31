@@ -12,6 +12,10 @@ import (
 // status, so a machine that ioGrid has stopped stays stopped.
 func (p *Provider) Paused() bool { return !p.PausedAt.IsZero() }
 
+// Rests reports whether the machine gets no new connection, whoever has said so: its owner on the
+// website or at the machine itself, or an administrator. What is open there goes to its end.
+func (p *Provider) Rests() bool { return p.Paused() || p.SaysPaused || p.Held() }
+
 func (m *memStore) SetPaused(_ context.Context, id, owner string, on bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

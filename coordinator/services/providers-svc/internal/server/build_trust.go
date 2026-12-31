@@ -26,6 +26,7 @@ type buildTrust struct {
 	MustHave string `json:"must_have,omitempty"`
 	Cut      bool   `json:"cut,omitempty"`
 	Paused   bool   `json:"paused,omitempty"`  // by its owner on the website
+	Held     bool   `json:"held,omitempty"`    // by an administrator, store.Provider.Held
 	Country  string `json:"country,omitempty"` // of its address, two capital letters
 	Earns    bool   `json:"earns"`             // store.Store.Earns
 	// Programs: its owner has said yes to the terms that name programs and AI. Without it none goes there.
@@ -88,7 +89,7 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p 
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
-		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Paused: p.Paused(), Country: p.NetworkInfo.CountryCode, Earns: earns, Programs: terms.ForPrograms()}
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Paused: p.Paused(), Held: p.Held(), Country: p.NetworkInfo.CountryCode, Earns: earns, Programs: terms.ForPrograms()}
 		if out.Trusted {
 			out.TrustedAt, out.TrustedBy = &p.BuildTrust.At, p.BuildTrust.By
 		}

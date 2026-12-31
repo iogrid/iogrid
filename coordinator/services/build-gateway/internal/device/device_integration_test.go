@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/limit"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -72,7 +73,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w := &world{T: t, keys: &keyMaker{}, pool: pool, at: time.Now().Truncate(time.Second)}
-	w.s = New(tables, w.keys, slog.New(slog.DiscardHandler))
+	w.s = New(tables, w.keys, &Programs{May: func(workspace string) bool { return workspace == home }, GridADay: "70"}, slog.New(slog.DiscardHandler))
 	w.s.now = func() time.Time { return w.at }
 	return w
 }
@@ -188,11 +189,18 @@ func TestANoAndSilence(t *testing.T) {
 	if err := w.s.Say(t.Context(), silent.Code, Answer{Yes: true, WorkspaceID: home, UserID: person}); !errors.Is(err, ErrCode) {
 		t.Fatalf("a yes that comes late: %v", err)
 	}
-	w.later(kept + time.Second)
-	w.asks()
-	if n := w.rows(`true`); n != 1 {
-		t.Fatalf("%d questions are kept", n)
+	w.later(kept - time.Second)
+	young := w.asks()
+	for _, left := range []int{4, 4, 1} {
+		if err := w.s.tables.Sweep(t.Context(), w.at); err != nil {
+			t.Fatal(err)
+		}
+		if n := w.rows(`true`); n != left {
+			t.Fatalf("%d questions are kept, want %d", n, left)
+		}
+		w.later(time.Second)
 	}
+	w.comes(young, ErrPending)
 	w.comes(silent, ErrGrant)
 	if n := w.keys.made.Load(); n != 0 {
 		t.Fatalf("%d keys were made", n)
@@ -268,6 +276,48 @@ SELECT int4send(n), n::text, 'x', 'x', 'ai', 'waiting', $1, 5 FROM generate_seri
 	w.asks()
 }
 
+// Nobody gets a key that opens nothing: not while programs are off, and not for a workspace that may order none.
+func TestAKeyForProgramsOnlyWhereTheyAreTaken(t *testing.T) {
+	const other = "7a1d6c9e-0000-4000-8000-000000000002"
+	w := newWorld(t)
+	asks := func() Asked {
+		t.Helper()
+		a, err := w.s.Ask(t.Context(), "agenity", "Agenity", "programs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	sees := func(a Asked, gridADay string) {
+		t.Helper()
+		if ask, err := w.s.Look(t.Context(), a.Code); err != nil || ask.GridADay != gridADay {
+			t.Errorf("the person sees %+v, %v; want %q a day", ask, err, gridADay)
+		}
+	}
+	a, early := asks(), asks()
+	sees(a, "70")
+	sees(w.asks(), "") // for the AI
+	if err := w.s.Say(t.Context(), a.Code, Answer{Yes: true, WorkspaceID: other, UserID: person}); !errors.Is(err, ErrOff) {
+		t.Fatalf("a yes for a workspace that may order nothing: %v", err)
+	}
+	w.comes(a, ErrPending) // the person may take another one
+	w.says(a.Code, true)
+	w.later(pause)
+	w.comes(a, nil)
+
+	w.s.programs = nil
+	if _, err := w.s.Ask(t.Context(), "agenity", "Agenity", "programs"); !errors.Is(err, ErrScope) {
+		t.Errorf("a question while programs are off: %v", err)
+	}
+	sees(early, "")
+	if err := w.s.Say(t.Context(), early.Code, Answer{Yes: true, WorkspaceID: home, UserID: person}); !errors.Is(err, ErrOff) {
+		t.Errorf("a yes while programs are off: %v", err)
+	}
+	w.says(early.Code, false)
+	w.comes(early, ErrNo)
+	w.says(w.asks().Code, true) // the AI has nothing to do with it
+}
+
 func TestWhoGoesTakesTheAnswersAlong(t *testing.T) {
 	w := newWorld(t)
 	for _, end := range []func() error{
@@ -333,8 +383,15 @@ func TestTheRoutes(t *testing.T) {
 	refuses("/v1/device/token", doc, `[]`, "invalid_request")
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"all"}`, "invalid_scope")
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"ai programs"}`, "invalid_scope") // one key is for one thing
-	if got := sentences[ErrScope]; got != "scope must be one of these: ai, programs. A key is for one thing." {
-		t.Errorf("a wrong scope hears %q", got)
+	programs := w.s.programs
+	for _, c := range []struct {
+		on   *Programs
+		says string
+	}{{nil, "scope must be one of these: ai. A key is for one thing."}, {programs, "scope must be one of these: ai, programs. A key is for one thing."}} {
+		w.s.programs = c.on
+		if _, said := call("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"all"}`); said["error_description"] != c.says {
+			t.Errorf("a wrong scope hears %q", said["error_description"])
+		}
 	}
 	refuses("/v1/device/code", doc, `{"client_id":"agenity","client_name":7,"scope":"ai"}`, "invalid_request")
 
@@ -368,6 +425,11 @@ func TestTheRoutes(t *testing.T) {
 		if code, said := call("/internal/v1/device/answer", doc, `{"code":"`+seen+`","yes":true}`, ours...); code != 400 {
 			t.Fatalf("a yes of nobody: %d %v", code, said)
 		}
+		if c.scope == "programs" {
+			if code, said := call("/internal/v1/device/answer", doc, strings.Replace(yes, home, person, 1), ours...); code != 409 || said["code"] != "programs_off" {
+				t.Fatalf("yes for a workspace without programs: %d %v", code, said)
+			}
+		}
 		if code, said := call("/internal/v1/device/answer", doc, yes, ours...); code != 204 {
 			t.Fatalf("yes: %d %v", code, said)
 		}
@@ -394,7 +456,7 @@ func TestTheRoutes(t *testing.T) {
 	}
 
 	// One caller begins so many in ten minutes. The test comes from an address that is nobody's: the larger limit.
-	for range mostOfUnknown {
+	for range limit.OfUnknown {
 		code, _ := call("/v1/device/code", doc, `{"client_id":"agenity","client_name":"Agenity","scope":"ai"}`)
 		if code == http.StatusTooManyRequests {
 			return

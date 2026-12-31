@@ -2,7 +2,7 @@
 
 import { Button, Row, Section, Switch, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
-import { onThatDay } from "@/lib/home/macs";
+import { kind, onThatDay } from "@/lib/home/macs";
 import { onMachine } from "@/lib/home/use-pauses";
 import type { MachineProgram } from "@/lib/types";
 import { CopyLine, useCall } from "./parts";
@@ -37,8 +37,8 @@ function told({ state, why, customers, wanted }: MachineProgram): [title: string
 }
 
 /**
- * A new version of the program on a Mac: its owner takes it with one button, and ioGrid can set a time for it
- * (docs/adr/0012). `switches`: see programHasSwitches(): without them there is no newer one for an old program.
+ * A new version of the program: its owner takes it with one button where the program can change itself, and ioGrid can
+ * set a time for it (docs/adr/0012 and 0029). `switches`: see programHasSwitches(): without them there is no newer one for an old program.
  */
 export function NewVersion({ mac, switches, again }: { mac: HomeMac; switches: boolean; again: () => void }) {
   const say = useSay();
@@ -78,7 +78,7 @@ export function NewVersion({ mac, switches, again }: { mac: HomeMac; switches: b
           <div className="w" role="status">
             <b>{title}</b>
             <span>
-              {[wanted.what, text, mine ? "It takes over when nobody uses the Mac. Nothing is switched on by it." : ""].filter(Boolean).join(" ")}
+              {[wanted.what, text, mine ? `It takes over when nobody uses the ${kind(mac)}. Nothing is switched on by it.` : ""].filter(Boolean).join(" ")}
             </span>
           </div>
           {mine ? (

@@ -34,6 +34,16 @@ pub struct Click {
 pub enum What {
     /// Nothing: the page looks how it is.
     Look,
+    /// That this Mac stays awake on its charger.
+    Awake {
+        /// Or sleeps as it likes.
+        on: bool,
+    },
+    /// That visitors of a demo connect straight to this Mac, and see the address of this home.
+    DemoDirect {
+        /// Or through ioGrid only.
+        on: bool,
+    },
     /// ioGrid's AI models on this Mac.
     Models {
         /// Or off.
@@ -192,6 +202,8 @@ mod tests {
         let own = [HOST, ORIGIN, KIND];
         for what in [
             r#"{"do":"look"}"#,
+            r#"{"do":"awake","on":false}"#,
+            r#"{"do":"demo-direct","on":false}"#,
             r#"{"do":"models","on":false}"#,
             r#"{"do":"help","on":true}"#,
             r#"{"do":"help-others","on":true}"#,
@@ -205,6 +217,8 @@ mod tests {
         let heard: Vec<What> = services.0.lock().iter().map(|c| c.what.clone()).collect();
         let want = [
             What::Look,
+            What::Awake { on: false },
+            What::DemoDirect { on: false },
             What::Models { on: false },
             What::Help { on: true },
             What::HelpOthers { on: true },
@@ -217,8 +231,30 @@ mod tests {
     /// The owner reads this before he switches it on.
     #[test]
     fn the_page_counts_its_switches() {
-        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 3);
-        assert!(SCRIPT.contains("Each of the three is off until you switch it on."));
+        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 5);
+        let text = "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other three is off until you switch it on.";
+        assert!(SCRIPT.contains(text));
+        let words: Vec<&str> = PAGE.split_whitespace().collect();
+        assert!(words.join(" ").contains(
+            "On its battery it sleeps as you are used to. While it builds an app for somebody, gets ready what it \
+             builds with or takes a new version of ioGrid, it stays awake until that is done, whatever you choose here."
+        ));
+    }
+
+    /// What a visitor learns, what the switch does not hide, and from when on it counts.
+    #[test]
+    fn the_page_says_who_sees_the_address_of_his_home() {
+        let words: Vec<&str> = PAGE.split_whitespace().collect();
+        assert!(words.join(" ").contains(
+            "These visitors of a demo may connect straight to this Mac, because the app answers them sooner that way. They \
+             can then see the address of your home on the internet (its IP address), and look up from it your region and \
+             your internet provider. </p> <p> With this off, everything between them and the phone goes through ioGrid. \
+             The app itself still uses your internet connection: its maker can see that address all the same, and a visitor \
+             too if the app shows it. What you choose counts from the next phone on; one that runs now goes on as it is. </p> \
+             <label><input id=\"direct-on\""
+        ));
+        assert!(SCRIPT.contains(r#"by("direct-on").checked = now.demo_direct;"#));
+        assert!(SCRIPT.contains(r#"wants({ do: "demo-direct", on: e.target.checked })"#));
     }
 
     #[test]

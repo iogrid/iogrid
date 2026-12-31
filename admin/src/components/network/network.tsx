@@ -34,6 +34,9 @@ export function Network() {
     <>
       <Head title="Network" lead="Who provides, who uses it, and what goes through.">
         <div className="row">
+          <ButtonLink href="/network/service" look="line">
+            How the service does
+          </ButtonLink>
           <ButtonLink href="/network/reports" look="line">
             Reports
           </ButtonLink>
@@ -123,7 +126,8 @@ function Flow() {
   );
 }
 
-const NO: Record<string, string> = {
+/** Why a phone got no connection. */
+export const NO: Record<string, string> = {
   no_peer: "no computer was there",
   share_used: "the free share of the month was used up",
   internal_error: "a fault of ours",
@@ -185,7 +189,7 @@ function Computers({ all, now }: { all: Computer[] | null; now: number }) {
             <tr key={c.id} data-testid="computer">
               <th scope="row">
                 <span className="withos">
-                  <Machine platform={c.platform} name={c.name} />
+                  <Machine platform={c.platform} name={c.name} model={c.model} />
                   <Link href={pageOfComputer(c.id) as Route}>{c.name}</Link>
                 </span>
               </th>

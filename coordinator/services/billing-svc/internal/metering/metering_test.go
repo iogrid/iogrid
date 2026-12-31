@@ -11,6 +11,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
+func number(n int64) *int64 { return &n }
+
 func TestEventToStoreEvent_Happy(t *testing.T) {
 	workloadID := uuid.New().String()
 	workspaceID := uuid.New().String()
@@ -21,8 +23,8 @@ func TestEventToStoreEvent_Happy(t *testing.T) {
 		WorkspaceID:  workspaceID,
 		ProviderID:   providerID,
 		WorkloadType: "DOCKER",
-		Quantity:     1024,
-		CostCents:    250,
+		Quantity:     number(1024),
+		CostCents:    number(250),
 		RecordedAt:   now,
 	}
 	row, err := e.ToStoreEvent()
@@ -71,8 +73,8 @@ func TestEventToStoreEvent_NoProvider(t *testing.T) {
 		WorkloadID:   uuid.New().String(),
 		WorkspaceID:  uuid.New().String(),
 		WorkloadType: "BANDWIDTH",
-		Quantity:     1 << 30,
-		CostCents:    10,
+		Quantity:     number(1 << 30),
+		CostCents:    number(10),
 		RecordedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 	row, err := e.ToStoreEvent()
@@ -96,6 +98,9 @@ func TestReadSaysWhyAndNoValue(t *testing.T) {
 		if field != "" {
 			fields[field] = value
 		}
+		if value == "" {
+			delete(fields, field)
+		}
 		list := []string{}
 		for k, v := range fields {
 			list = append(list, `"`+k+`":`+v)
@@ -105,10 +110,21 @@ func TestReadSaysWhyAndNoValue(t *testing.T) {
 	if _, err := read([]byte(event("", ""))); err != nil {
 		t.Fatalf("a whole event: %v", err)
 	}
+	for _, field := range []string{"quantity", "cost_cents"} {
+		if _, err := read([]byte(event(field, "0"))); err != nil {
+			t.Errorf("a %s of 0 is a number like any other: %v", field, err)
+		}
+	}
 	quoted := `"` + mark + `"`
 	for data, want := range map[string]string{
 		mark:                          "it is not JSON of the agreed form",
 		event("quantity", quoted):     `the field "quantity" has the wrong type`,
+		event("quantity", ""):         "quantity is missing",
+		event("quantity", "null"):     "quantity is missing",
+		event("quantity", "-7"):       "quantity is negative",
+		event("cost_cents", ""):       "cost_cents is missing",
+		event("cost_cents", "null"):   "cost_cents is missing",
+		event("cost_cents", "-7"):     "cost_cents is negative",
 		event("workload_id", quoted):  "workload_id is not a UUID",
 		event("workspace_id", quoted): "workspace_id is not a UUID",
 		event("provider_id", quoted):  "provider_id is not a UUID",

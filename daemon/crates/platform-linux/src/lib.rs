@@ -15,10 +15,14 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
+pub mod answer;
+#[cfg(target_os = "linux")]
 mod folders;
+#[cfg(target_os = "linux")]
+pub mod update_host;
 #[cfg(target_os = "linux")]
 pub use folders::{is_mine_alone, remove_folder};
 #[cfg(target_os = "linux")]
@@ -29,6 +33,27 @@ pub const SYSTEMD_UNIT: &str = "iogridd.service";
 
 /// Where the system unit of a VPN exit machine lies.
 pub const SYSTEM_UNIT_PATH: &str = "/etc/systemd/system/iogridd.service";
+
+/// The same where OpenRC starts the services, as on Alpine.
+pub const OPENRC_PATH: &str = "/etc/init.d/iogridd";
+
+/// Only our .deb and .rpm bring this file.
+pub const PACKAGE_UNIT: &str = "/usr/lib/systemd/user/iogridd.service";
+
+/// Whether the program is one of the package manager. It would put its own back.
+pub fn is_from_a_package() -> bool {
+    Path::new(PACKAGE_UNIT).exists()
+}
+
+/// The file of the service that belongs to the system. Where there is none, the one of systemd.
+pub fn system_service() -> PathBuf {
+    let openrc = PathBuf::from(OPENRC_PATH);
+    if openrc.exists() {
+        openrc
+    } else {
+        SYSTEM_UNIT_PATH.into()
+    }
+}
 
 /// Idle seconds — see crate docs.
 ///

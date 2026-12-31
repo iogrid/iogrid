@@ -132,7 +132,7 @@ func TestTheRoutes(t *testing.T) {
 	is(402, `"insufficient_credit"`)(ask("POST", "/v1/programs", order, "Authorization", mine))
 
 	one := "/v1/programs/" + p.ID
-	is(200, p.ID)(ask("GET", "/v1/programs", "", "Authorization", mine))
+	is(200, `"key":"`+keyID+`"`)(ask("GET", "/v1/programs", "", "Authorization", mine))
 	if body, _ := is(200, `{"programs":[]}`)(ask("GET", "/v1/programs", "", "Authorization", "Bearer other")); strings.Contains(body, p.ID) {
 		t.Errorf("another workspace sees %s", body)
 	}
@@ -170,8 +170,8 @@ func TestTheRoutes(t *testing.T) {
 	is(200, p.ID)(ask("GET", inner, "", "Authorization", "Bearer ours"))
 	body, _ = is(201, `"waiting"`)(ask("POST", inner, order, "Authorization", "Bearer ours", "X-Iogrid-User-Id", customer))
 	var second Program
-	if err := json.Unmarshal([]byte(body), &second); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal([]byte(body), &second); err != nil || strings.Contains(body, `"key"`) {
+		t.Fatalf("ordered on the website: %s, %v", body, err)
 	}
 	if r := w.queue.runs[w.newestRun(second.ID, 1)]; r.UserID != customer || r.WorkspaceID != home {
 		t.Errorf("it was ordered for %q in %q", r.UserID, r.WorkspaceID)

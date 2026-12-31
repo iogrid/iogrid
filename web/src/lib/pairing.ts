@@ -25,7 +25,7 @@ export const SYSTEMS: ReadonlyArray<{
     id: "linux",
     label: "Linux",
     shell: "a terminal",
-    rights: "The installer asks for your password when it needs it.",
+    rights: "The installer asks for your password when it needs it. A new Alpine has no curl: start with apk add curl, as root.",
     stop: "iogridd stop",
     remove: "iogridd uninstall",
   },

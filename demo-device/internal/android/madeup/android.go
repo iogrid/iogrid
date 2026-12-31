@@ -626,6 +626,9 @@ func view(script string) error {
 }
 
 func start(activity string) error {
+	if long, err := time.ParseDuration(asks("slow start")); err == nil {
+		time.Sleep(long)
+	}
 	if shut() {
 		return fmt.Errorf("Error type 3\nError: Activity class {%s} does not exist.", activity)
 	}

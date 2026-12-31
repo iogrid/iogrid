@@ -38,6 +38,8 @@ At the host for builds, with the same API key or with one from the website that 
 | `GET /v1/programs/{id}/logs?copy=1&from=0` | `text/plain`: what the newest run of the copy has written, from this byte on. `Iogrid-Next` is the `from` of the next call, `Iogrid-Run` the run: with another one it begins at 0. `wait=20` waits up to 20 s for something new. We keep the last MiB, for 7 days |
 | any method on `/v1/programs/{id}/http/…` | Goes to the program. Section 5 |
 
+**A program** in an answer (`programs.Program`, in `coordinator/services/build-gateway/internal/programs/programs.go`) has the name of the `key` that ordered it, never the key: for a key from the website its id, as the list of keys has it. An order from the website has none.
+
 **The order** (`programs.Order`, with its limits, in `coordinator/services/build-gateway/internal/programs/order.go`):
 
 | Field | Without it | |

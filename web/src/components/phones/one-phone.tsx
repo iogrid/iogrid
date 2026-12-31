@@ -27,6 +27,7 @@ import {
   needsTokens,
   nextMinutes,
   goesOnOpen,
+  noneCanOpen,
   phonesOf,
   STAYS,
   removeApp,
@@ -158,7 +159,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
 function news(phone: Phone, credit?: PhoneCredit): string {
   const { state, opening, last, stays } = phone;
   if (state === "running") {
-    if (opening?.state === "waiting") return "It waits for a Mac. It costs nothing until it is open.";
+    if (opening?.state === "waiting") return `${opening.none_can ? noneCanOpen(opening) : "It waits for a Mac."} It costs nothing until it is open.`;
     if (opening?.state !== "running") return "It is opening. It costs nothing until it is open.";
     const used = usedSoFar(phone, credit);
     if (used) return `Open, ${inMinutes(used.minutes)} so far: ${formatGrid(used.tokens)}.`;

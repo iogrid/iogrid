@@ -44,6 +44,9 @@ const TRIES_TO_READ: u32 = 3;
 /// Tries with a service that does not know files of a failed build, or is being updated.
 const TRIES_WITHOUT_ROUTE: u32 = 3;
 
+/// The program in the machine offers no visitor a direct way then (docs/contracts/demo-v1).
+const HIDES: &str = "export DEMO_DIRECT=off\n";
+
 /// The two lists of files that a build can return. Each is the last but one part of the
 /// address under which the service takes a file.
 const RESULTS: &str = "artifacts";
@@ -143,7 +146,12 @@ impl End {
 /// it answers within `patience`.
 pub(crate) async fn steps(
     place: &Place,
-    Job { a, attempt, ahead }: Job<'_>,
+    Job {
+        a,
+        attempt,
+        ahead,
+        direct,
+    }: Job<'_>,
     logs: &Logs,
     made: &mut Made,
     measured: &mut Measured,
@@ -157,7 +165,12 @@ pub(crate) async fn steps(
     if !in_vm {
         prelude += &scripts::own_xcode(&a.xcode_version);
     }
-    let command = scripts::build(&prelude, &a.env, &a.secrets, &a.build_command);
+    // Not in the settings of the order: behind them and its secrets, so that the word of this Mac's owner is the
+    // last one, and what is signed about the order stays as it came.
+    let hides = a.is_a_demo() && !direct();
+    let own = if hides { HIDES } else { "" };
+    let command = format!("{own}{}", a.build_command);
+    let command = scripts::build(&prelude, &a.env, &a.secrets, &command);
     let command = command.map_err(refused)?;
     let signing = a.platform.signing(&a.secrets);
     if signing.is_some() && !in_vm {
@@ -283,6 +296,8 @@ pub(crate) struct Job<'a> {
     pub(crate) a: &'a Assignment,
     pub(crate) attempt: &'a Attempt,
     pub(crate) ahead: Ahead,
+    /// See [`crate::Runner::direct_when`].
+    pub(crate) direct: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
 /// The source of a build, on its way while the machine for it starts. Dropped, it stops.

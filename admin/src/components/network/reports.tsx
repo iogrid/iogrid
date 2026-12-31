@@ -9,28 +9,62 @@ import { answer, read } from "@/lib/look";
 import { count } from "@/lib/words";
 
 import { idOf, type Mac, MOST_MACS, nameOf } from "../macs/macs";
-import { type Account, type Act, type Connection, kindName, placeName, type WorkOrder } from "./data";
-import { actWords } from "./log";
+import { type Account, type Act, both, type Connection, kindName, placeName, type WorkOrder } from "./data";
+import { actWords, change, whom } from "./log";
+
+const DAY = 86_400_000;
+
+/** From the begin of a day until the end of a day, in UTC. The end itself does not belong to it. */
+type Time = { since: number; end: number };
 
 /** What a list of a service answers: some rows, the newest first, and whether there are more before them. */
 type Page<K extends string, T> = { [key in K]: T[] } & { more: boolean };
 
-/** All rows since then, page after page, from the newest back. */
-async function all<K extends string, T>(path: string, name: K, at: (row: T) => string, before: (row: T) => string | number, since: number): Promise<T[]> {
+/**
+ * All rows of that time, page after page, from the newest back. A list that is asked by time begins at the end of it;
+ * one that is asked by the number of a line (before) has to be read from the newest line on.
+ */
+async function all<K extends string, T>(path: string, name: K, at: (row: T) => string, { since, end }: Time, before?: (row: T) => number): Promise<T[]> {
   const rows: T[] = [];
-  for (let from = ""; ; ) {
+  for (let from = !before && end < Date.now() ? new Date(end).toISOString() : ""; ; ) {
     const page: Page<K, T> = await read(`${path}${from && `?before=${encodeURIComponent(from)}`}`);
     const got = page[name];
-    rows.push(...got.filter((row) => Date.parse(at(row)) >= since));
+    rows.push(...got.filter((row) => Date.parse(at(row)) >= since && Date.parse(at(row)) < end));
     const last = got.at(-1);
     if (!page.more || !last || Date.parse(at(last)) < since) return rows;
-    from = String(before(last));
+    from = before ? String(before(last)) : at(last);
   }
 }
 
-const short = (id?: string) => id?.slice(0, 8);
+const connections = (t: Time) => all<"connections", Connection>("/api/v1/admin/network/connections", "connections", (c) => c.began, t);
+const orders = (t: Time) => all<"orders", WorkOrder>("/api/v1/admin/work/orders", "orders", (o) => o.ordered, t);
 
-type Report = { name: string; about: string; file: string; heads: string[]; rows: (since: number) => Promise<Cell[][]> };
+const short = (id?: string) => id?.slice(0, 8);
+const FAILED = ["failed", "timed_out", "rejected"];
+const plus = (a?: number, b?: number) => both(a, b) ?? undefined;
+
+type Use = { day: string; what: string; customer?: string; times: number; failed?: number; in?: number; out?: number; seconds?: number };
+
+/** What each customer used on each day, the newest day first. What nobody has measured stays empty and is no 0. */
+async function usage(t: Time): Promise<Use[]> {
+  const [vpn, work] = await Promise.all([connections(t), orders(t)]);
+  const sums = new Map<string, Use>();
+  const add = (use: Use) => {
+    const key = [use.day, use.what, use.customer].join();
+    const so = sums.get(key);
+    sums.set(key, so ? { ...so, times: so.times + 1, failed: plus(so.failed, use.failed), in: plus(so.in, use.in), out: plus(so.out, use.out), seconds: plus(so.seconds, use.seconds) } : use);
+  };
+  for (const c of vpn) add({ day: c.began.slice(0, 10), what: "VPN", customer: c.customer, times: 1, in: c.bytes_in, out: c.bytes_out });
+  for (const o of work) {
+    const seconds = o.began && o.ended ? Math.max(0, Date.parse(o.ended) - Date.parse(o.began)) / 1000 : undefined;
+    add({ day: o.ordered.slice(0, 10), what: kindName(o.kind), customer: o.customer, times: 1, failed: FAILED.includes(o.status) ? 1 : 0, seconds });
+  }
+  return [...sums.values()].sort((a, b) => b.day.localeCompare(a.day) || a.what.localeCompare(b.what) || (a.customer ?? "").localeCompare(b.customer ?? ""));
+}
+
+const values = (said?: Record<string, unknown>) => (Object.keys(said ?? {}).length ? JSON.stringify(said) : "");
+
+type Report = { name: string; about: string; file: string; heads: string[]; rows: (time: Time) => Promise<Cell[][]> };
 
 const REPORTS: Report[] = [
   {
@@ -38,42 +72,45 @@ const REPORTS: Report[] = [
     about: "Which customer, over which computer, from when to when, how much, and why it ended. Never what somebody visited: nobody keeps that.",
     file: "vpn-connections",
     heads: ["Connection", "Customer", "Computer", "Place", "Began", "Ended", "Why it ended", "Bytes in", "Bytes out"],
-    rows: async (since) =>
-      (await all<"connections", Connection>("/api/v1/admin/network/connections", "connections", (c) => c.began, (c) => c.began, since)).map((c) => [
-        c.id, short(c.customer), short(c.machine), placeName(c.region), c.began, c.ended, c.why, c.bytes_in, c.bytes_out,
-      ]),
+    rows: async (time) =>
+      (await connections(time)).map((c) => [c.id, short(c.customer), short(c.machine), placeName(c.region), c.began, c.ended, c.why, c.bytes_in, c.bytes_out]),
+  },
+  {
+    name: "Usage",
+    about: "What each customer used on each day: connections of the VPN and how much went through, and builds, phones and programs with their minutes. Everything counts on the day on which it began. What nobody measured stays empty.",
+    file: "usage",
+    heads: ["Day", "What", "Customer", "How many", "Failed", "Bytes in", "Bytes out", "Minutes on a computer"],
+    rows: async (time) =>
+      (await usage(time)).map((u) => [u.day, u.what, short(u.customer), u.times, u.failed, u.in, u.out, u.seconds === undefined ? undefined : Math.round(u.seconds / 6) / 10]),
   },
   {
     name: "Orders",
     about: "Builds, phones and programs: who ordered them, which computer had them, how long they ran and how they ended.",
     file: "orders",
     heads: ["Order", "What", "Customer", "Computer", "State", "Ordered", "Began", "Ended", "Computers that had it"],
-    rows: async (since) =>
-      (await all<"orders", WorkOrder>("/api/v1/admin/work/orders", "orders", (o) => o.ordered, (o) => o.ordered, since)).map((o) => [
-        o.id, kindName(o.kind), short(o.customer), short(o.machine), o.status, o.ordered, o.began, o.ended, o.computers,
-      ]),
+    rows: async (time) => (await orders(time)).map((o) => [o.id, kindName(o.kind), short(o.customer), short(o.machine), o.status, o.ordered, o.began, o.ended, o.computers]),
   },
   {
     name: "What administrators did",
-    about: "Each act and each look at people or computers. The database refuses to change or delete a line.",
+    about: "Each act and each look at people or computers: who, when, what, on whom, and how it stood before and after. The database refuses to change or delete a line.",
     file: "administrators",
-    heads: ["Line", "When", "Who", "What", "The call", "With", "Answer"],
-    rows: async (since) =>
-      (await all<"acts", Act>("/api/v1/admin/acts", "acts", (a) => a.at, (a) => a.id, since)).map((a) => [
-        a.id, a.at, a.who ?? short(a.by), actWords(a.act), a.act, Object.keys(a.said ?? {}).length ? JSON.stringify(a.said) : "", a.status,
+    heads: ["Line", "When", "Who", "What", "On whom", "With", "Before and after", "The call", "Answer"],
+    rows: async (time) =>
+      (await all<"acts", Act>("/api/v1/admin/acts", "acts", (a) => a.at, time, (a) => a.id)).map((a) => [
+        a.id, a.at, a.who ?? short(a.by), actWords(a.act), whom(a)?.name, values(a.said), change(a), a.act, a.status,
       ]),
   },
   {
     name: "Accounts",
-    about: "Who has an account that was opened since then, with the address. It is personal data: keep the file only as long as you need it.",
+    about: "Who opened an account in that time and still has it, with the address. It is personal data: keep the file only as long as you need it.",
     file: "accounts",
     heads: ["Number", "Address", "Opened", "Last signed in", "Closes"],
-    rows: async (since) =>
-      (await all<"accounts", Account>("/api/v1/admin/people/accounts", "accounts", (a) => a.since, (a) => a.since, since)).map((a) => [short(a.user), a.mail, a.since, a.last, a.leaving ? "yes" : ""]),
+    rows: async (time) =>
+      (await all<"accounts", Account>("/api/v1/admin/people/accounts", "accounts", (a) => a.since, time)).map((a) => [short(a.user), a.mail, a.since, a.last, a.leaving ? "yes" : ""]),
   },
   {
     name: "Computers",
-    about: "Every computer that was ever added, also those that were taken out, whatever the day above.",
+    about: "Every computer that was ever added, also those that were taken out, whatever the days above.",
     file: "computers",
     heads: ["Number", "Name", "Owner", "System", "Version", "Last heard of", "Taken out"],
     rows: async () => {
@@ -89,21 +126,24 @@ const REPORTS: Report[] = [
 ];
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+const beginOf = (date: string) => Date.parse(`${date}T00:00:00Z`);
 
 /** Tables for whoever has to look at ioGrid from outside: an auditor, an authority, the books. */
 export function Reports() {
-  const [since, setSince] = React.useState(() => day(Date.now() - 30 * 86_400_000));
+  const [since, setSince] = React.useState(() => day(Date.now() - 30 * DAY));
+  const [until, setUntil] = React.useState(() => day(Date.now()));
   const [busy, setBusy] = React.useState<string | null>(null);
   const [said, setSaid] = React.useState<{ name: string; words: string; bad?: boolean } | null>(null);
-  const from = Date.parse(`${since}T00:00:00Z`);
+  const time = { since: beginOf(since), end: beginOf(until) + DAY };
+  const right = time.since < time.end;
 
   async function download(r: Report) {
     if (busy) return;
     setBusy(r.name);
     setSaid(null);
     try {
-      const rows = await r.rows(from);
-      save(`iogrid-${r.file}-${since}-to-${day(Date.now())}.csv`, csv([r.heads, ...rows]));
+      const rows = await r.rows(time);
+      save(`iogrid-${r.file}-${since}-to-${until}.csv`, csv([r.heads, ...rows]));
       setSaid({ name: r.name, words: `${count(rows.length, "line")} in the file.` });
     } catch (e) {
       setSaid({ name: r.name, words: `There is no file: ${(e as Error).message}`, bad: true });
@@ -114,11 +154,17 @@ export function Reports() {
 
   return (
     <>
-      <Head title="Reports" lead="Tables for an auditor or an authority. All times are UTC. Each download stands in the log of what administrators did." back={{ href: "/network", word: "Network" }} />
+      <Head title="Reports" lead="Tables for an auditor or an authority, of what began in the days that you choose. All times are UTC. Each download stands in the log of what administrators did." back={{ href: "/network", word: "Network" }} />
       <div className="sec end">
-        <div style={{ maxWidth: 260 }}>
-          <Input label="Since" type="date" value={since} max={day(Date.now())} onChange={(e) => setSince(e.target.value)} />
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
+          <div style={{ flex: "0 1 220px" }}>
+            <Input label="Since" type="date" value={since} max={until || day(Date.now())} onChange={(e) => setSince(e.target.value)} />
+          </div>
+          <div style={{ flex: "0 1 220px" }}>
+            <Input label="Until, this day too" type="date" value={until} min={since} max={day(Date.now())} onChange={(e) => setUntil(e.target.value)} />
+          </div>
         </div>
+        {right ? null : <Trouble>Choose two days, the first one not after the last one.</Trouble>}
         <ul className="list" aria-label="Reports">
           {REPORTS.map((r) => (
             <li key={r.name} data-testid="report" style={{ flexWrap: "wrap" }}>
@@ -128,14 +174,15 @@ export function Reports() {
                 {said?.name === r.name && !said.bad ? <p role="status">{said.words}</p> : null}
                 {said?.name === r.name && said.bad ? <Trouble>{said.words}</Trouble> : null}
               </div>
-              <Button look="line" about={r.name} busy={busy === r.name} disabled={!Number.isFinite(from)} onClick={() => void download(r)}>
+              <Button look="line" about={r.name} busy={busy === r.name} disabled={!right} onClick={() => void download(r)}>
                 Download
               </Button>
             </li>
           ))}
         </ul>
         <p className="soft" style={{ marginTop: 24 }}>
-          What we keep, why and for how long stands on <a href="https://iogrid.org/privacy">iogrid.org/privacy</a>. Customers and computers stand here with the first eight signs of their number, as on the other pages.
+          What we keep, why and for how long stands on <a href="https://iogrid.org/privacy">iogrid.org/privacy</a>. Customers and computers stand here with the first eight signs of their number, as on the other pages. The VPN names a customer
+          by the account, everything else by the workspace.
         </p>
       </div>
     </>

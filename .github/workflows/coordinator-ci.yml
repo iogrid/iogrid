@@ -41,6 +41,7 @@ on:
       - 'daemon/crates/workload-ios/testdata/**'
       - '.github/images.yml'
       - 'scripts/images-to-build.py'
+      - 'scripts/*check-migrations.py'
       - '.github/workflows/coordinator-ci.yml'
 
 permissions:
@@ -68,7 +69,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0 # for "Which images to build"
+          fetch-depth: 0 # for "Which images to build", and for the new migrations
+
+      - name: A new migration only adds
+        run: |
+          python3 scripts/test-check-migrations.py
+          python3 scripts/check-migrations.py
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0

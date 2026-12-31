@@ -75,12 +75,21 @@ impl Disguise {
         Some(end - filled)
     }
 
-    /// Puts a message of WireGuard into its disguise.
+    #[cfg(test)]
     pub(crate) fn close(&self, message: &[u8]) -> Vec<u8> {
+        self.close_within(message, usize::MAX)
+    }
+
+    /// Puts a message of WireGuard into its disguise. The packet is no longer than `most`: an answer to somebody who has not shown yet that the address
+    /// is their own must not be longer than the question, or a stranger could send more to an address than they send us.
+    pub(crate) fn close_within(&self, message: &[u8], most: usize) -> Vec<u8> {
         let mut chance = rand::thread_rng();
         let is_data = message[0] == DATA;
         let filled: u8 = match message.len() {
-            _ if !is_data => chance.gen_range(SAMPLE as u8..=136),
+            _ if !is_data => {
+                let room = most.saturating_sub(message.len()).clamp(SAMPLE, 136);
+                chance.gen_range(SAMPLE as u8..=room as u8)
+            }
             length if length + 63 <= FILLED => chance.gen_range(0..=63),
             _ => 0,
         };
@@ -159,6 +168,23 @@ mod tests {
                 let n = disguise.open(&mut packet).expect("ours");
                 assert_eq!(packet[..n], message);
             }
+        }
+    }
+
+    #[test]
+    fn an_answer_is_no_longer_than_the_question() {
+        let disguise = Disguise::of(&[9; 32]);
+        // The shortest question that gets a cookie: a second word with the least filling.
+        let cookie = message(3, 64);
+        for asked in [92 + SAMPLE, 148 + SAMPLE, 148 + 136] {
+            let mut longest = 0;
+            for _ in 0..500 {
+                let mut packet = disguise.close_within(&cookie, asked);
+                longest = longest.max(packet.len());
+                let n = disguise.open(&mut packet).expect("ours");
+                assert_eq!(packet[..n], cookie);
+            }
+            assert!(longest <= asked, "{longest} for {asked}");
         }
     }
 

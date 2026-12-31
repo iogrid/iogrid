@@ -301,6 +301,9 @@ func TestRequestMobileSession_503NoPeer(t *testing.T) {
 	if !errors.As(err, &ie) || ie.Status != 503 {
 		t.Errorf("err = %+v, want Status=503", err)
 	}
+	if wait, ok := iogrid.RetryAfterSeconds(err); !ok || wait != 15 {
+		t.Errorf("RetryAfterSeconds = %d, %t; want 15", wait, ok)
+	}
 }
 
 func TestRequestMobileSession_ValidatesRequiredFields(t *testing.T) {

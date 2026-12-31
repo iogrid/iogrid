@@ -143,6 +143,12 @@ func TestPgStore_Pause(t *testing.T) {
 	testPause(t, NewPostgres(pool))
 }
 
+func TestPgStore_Hold(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	testHold(t, NewPostgres(pool))
+}
+
 func TestPgStore_Programs(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()
@@ -225,6 +231,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 			DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8,
 			GPUModels: []string{},
 			Cards:     []Card{{Name: "a card", MemoryMiB: 12288, Driver: "550.90.12", Cannot: "a sentence"}},
+			Model:     "Mac16,10",
 		},
 		Capabilities: Capability{
 			SupportedTypes:   []string{"bandwidth", "ios_build"},
@@ -268,7 +275,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 
 	got.DisplayName, got.Capabilities.AndroidBuildEnabled = "renamed", false
 	got.Capabilities.InternetEnabled = false
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	after, _ := s.GetProvider(ctx, p.ID)
@@ -279,12 +286,12 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 		after.Capabilities.InternetEnabled || !after.Capabilities.ProgramEnabled {
 		t.Fatalf("update did not stick: %q, %+v", after.DisplayName, after.Capabilities)
 	}
-	after.HostInfo.Cards = nil
-	if err := s.UpdateProvider(ctx, after); err != nil {
+	after.HostInfo.Cards, after.HostInfo.Model = nil, "laptop"
+	if err := put(ctx, s, after); err != nil {
 		t.Fatalf("a computer without a card: %v", err)
 	}
-	if none, _ := s.GetProvider(ctx, p.ID); len(none.HostInfo.Cards) != 0 {
-		t.Fatalf("cards that are gone: %+v", none.HostInfo.Cards)
+	if none, _ := s.GetProvider(ctx, p.ID); len(none.HostInfo.Cards) != 0 || none.HostInfo.Model != "laptop" {
+		t.Fatalf("cards that are gone, and another model: %+v", none.HostInfo)
 	}
 
 	if _, err := s.GetProvider(ctx, uuid.NewString()); err == nil {

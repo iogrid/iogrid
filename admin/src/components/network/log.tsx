@@ -9,6 +9,7 @@ import { formatGrid } from "@/lib/grid";
 import { read } from "@/lib/look";
 import { when } from "@/lib/words";
 
+import { pageOf } from "../people/find";
 import { type Act, pageOfComputer, pageOfCustomer, useActs } from "./data";
 import { Table } from "./table";
 
@@ -18,6 +19,13 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^GET \/acts/, "Read this log"],
   [/^GET \/people\/accounts/, "Looked at the customers"],
   [/^POST \/people\/find/, "Searched for a person"],
+  [/^GET \/requests/, "Looked at the requests about personal data"],
+  [/^GET \/people\/.*\/requests$/, "Looked at what a person asked about their data"],
+  [/^POST \/people\/.*\/requests$/, "Wrote down a request about personal data"],
+  [/^POST \/people\/.*\/file$/, "Made the file with the data of a person"],
+  [/^POST \/people\/.*\/erase$/, "Set the account of a person to be deleted"],
+  [/^POST \/people\/.*\/keep$/, "Took back that an account is to be deleted"],
+  [/^POST \/people\/.*\/end$/, "Ended a request about personal data"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
   [/^GET \/network/, "Looked at the network"],
@@ -38,6 +46,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/alarms/, "Closed an alarm"],
   [/build-trust$/, "Said whether a computer may work"],
   [/^POST \/providers\/.*removal$/, "Took a computer out"],
+  [/^PUT \/providers\/.*stop$/, "Stopped a computer, or let it work again"],
   [/^GET \/providers/, "Looked at a computer"],
   [/^POST \/programs/, "Ordered a version of the program"],
   [/^POST \/earnings/, "Stopped payouts, or let them go on"],
@@ -47,19 +56,46 @@ const ACTS: [call: RegExp, words: string][] = [
 export const actWords = (act: string) => ACTS.find(([is]) => is.test(act))?.[1] ?? act;
 
 /** The computer or the customer that it was about, when the call names one. */
-function About({ act, said }: Act) {
+export function whom({ act, said }: Pick<Act, "act" | "said">): { name: string; page: string } | null {
   const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/credit/accounts/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
   const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/providers/(${ID})`))?.[1];
-  if (customer) return <Link href={pageOfCustomer(customer) as Route}>Customer {customer.slice(0, 8)}</Link>;
-  if (machine) return <Link href={pageOfComputer(machine) as Route}>Computer {machine.slice(0, 8)}</Link>;
-  return <span className="soft">–</span>;
+  if (customer) return { name: `Customer ${customer.slice(0, 8)}`, page: pageOfCustomer(customer) };
+  const person = act.match(new RegExp(`/people/(${ID})`))?.[1];
+  if (person) return { name: `Person ${person.slice(0, 8)}`, page: pageOf({ user: person }) };
+  if (machine) return { name: `Computer ${machine.slice(0, 8)}`, page: pageOfComputer(machine) };
+  return null;
 }
+
+function About(a: Act) {
+  const it = whom(a);
+  return it ? <Link href={it.page as Route}>{it.name}</Link> : <span className="soft">–</span>;
+}
+
+const word = (name: string, value: unknown) =>
+  value === "(not kept)" ? "not kept here"
+    : (name === "amount" || name === "available") && /^-?\d+$/.test(String(value)) ? formatGrid(String(value))
+      : typeof value === "boolean" ? (value ? "yes" : "no")
+        : typeof value === "object" ? JSON.stringify(value) : String(value);
 
 const details = (said?: Record<string, unknown>) =>
   Object.entries(said ?? {})
     .filter(([name]) => name !== "workspace_id")
-    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${value === "(not kept)" ? "not kept here" : name === "amount" && /^\d+$/.test(String(value)) ? formatGrid(String(value)) : typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${word(name, value)}`)
     .join(", ");
+
+const STANDS: Record<string, string> = {
+  open: "open requests", files: "files made", state: "the request is",
+  held: "stopped", trusted: "may work with private apps", removed: "taken out", available: "balance", frozen: "stopped", stopped: "payouts stopped",
+};
+
+/** How it stood and how it stands: "stopped: no, then yes". Of what was refused only how it stood. */
+export const change = ({ before, after }: Pick<Act, "before" | "after">) =>
+  [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
+    .map((name) => {
+      const [was, is] = [before, after].map((all) => (all && name in all ? word(name, all[name]) : undefined));
+      return `${STANDS[name] ?? name.replace(/_/g, " ")}: ${was === undefined ? `now ${is}` : is === undefined ? was : `${was}, then ${is}`}`;
+    })
+    .join("; ");
 
 const how = ({ status }: Act) => (status === undefined ? "Not known" : status < 400 ? "Done" : `Refused (${status})`);
 
@@ -93,7 +129,7 @@ export function Log() {
         {!first.data && !first.error ? <p className="soft none">It is being looked at.</p> : null}
         {first.data && !all.length ? <p className="soft none">Nothing stands here yet.</p> : null}
         {all.length ? (
-          <Table label="What administrators did" heads={["When", "Who", "What", "About", "With", "How it ended"]}>
+          <Table label="What administrators did" heads={["When", "Who", "What", "About", "With", "Before, then after", "How it ended"]}>
             {all.map((a) => (
               <tr key={a.id} data-testid="act">
                 <td className="nw">{when(a.at)}</td>
@@ -101,6 +137,7 @@ export function Log() {
                 <td>{actWords(a.act)}</td>
                 <td><About {...a} /></td>
                 <td>{details(a.said) || <span className="soft">–</span>}</td>
+                <td>{change(a) || <span className="soft">–</span>}</td>
                 <td style={a.status !== undefined && a.status >= 400 ? { color: "var(--bad)" } : undefined}>{how(a)}</td>
               </tr>
             ))}

@@ -306,3 +306,79 @@ func TestRemoteKeys_Removed(t *testing.T) {
 		t.Errorf("joined again: %v", err)
 	}
 }
+
+// A provider that an administrator has stopped by hand still connects, and what the last answer said of
+// it counts as long as its key does.
+func TestRemote_Held(t *testing.T) {
+	held, down := true, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	r := NewRemote(srv.URL, "s3cret")
+	r.now = func() time.Time { return clock }
+	const id = "11111111-1111-4111-8111-111111111111"
+	if r.Held(id) {
+		t.Error("nobody has asked yet")
+	}
+	is := func(when string, want bool) {
+		t.Helper()
+		if key, err := r.Key(context.Background(), id); err != nil || string(key) != "key" || r.Held(id) != want {
+			t.Errorf("%s: %q, %v, held %v; want %v", when, key, err, r.Held(id), want)
+		}
+	}
+	is("stopped", true)
+	held = false
+	is("within the minute", true)
+	down, clock = true, clock.Add(keyTTL)
+	is("without an answer", true)
+	down, clock = false, clock.Add(keyRetry)
+	is("it works again", false)
+}
+
+// Whoever gives a provider something new asks again, within the minute too.
+func TestRemote_HeldNow(t *testing.T) {
+	const ok = http.StatusOK
+	held, code, asked := false, ok, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	r := NewRemote(srv.URL, "s3cret")
+	r.now = func() time.Time { return clock }
+	const id = "11111111-1111-4111-8111-111111111111"
+	is := func(when string, answers int, says, want bool, questions int) {
+		t.Helper()
+		code, held = answers, says
+		before := asked
+		if got := r.HeldNow(context.Background(), id); got != want || asked-before != questions {
+			t.Errorf("%s: %v after %d questions; want %v after %d", when, got, asked-before, want, questions)
+		}
+	}
+	const down = http.StatusServiceUnavailable
+	is("an outage at the start stops nobody", down, false, false, 1)
+	is("it works", ok, false, false, 1)
+	is("paused a moment later", ok, true, true, 1)
+	if !r.Held(id) {
+		t.Error("the last answer counts for Held too")
+	}
+	is("an outage: the last answer", down, false, true, 1)
+	is("and nobody waits for it each time", down, false, true, 0)
+	if key, err := r.Key(context.Background(), id); err != nil || string(key) != "key" {
+		t.Errorf("its key: %q, %v", key, err)
+	}
+	clock = clock.Add(keyRetry)
+	is("it goes on", ok, false, false, 1)
+	is("removed", http.StatusGone, false, true, 1)
+	is("nobody knows it", http.StatusNotFound, false, true, 1)
+	r.url = "http://127.0.0.1:1"
+	is("nobody is there, and there is no last answer", ok, true, false, 0)
+}

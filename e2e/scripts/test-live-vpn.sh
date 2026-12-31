@@ -35,21 +35,29 @@ look() { # <name> <answer of the API> <credentials> <wanted exit> <wanted output
   check "$1" "$4 $5" "$([ "$rc" -eq 0 ] && echo runs || echo fails) $(paste -sd' ' "$GITHUB_OUTPUT")"
 }
 
-look "a machine is online" '{"count":2}' true runs "count=2 missing="
-look "no machine" '{"count":0,"providers":[]}' true runs "count=0 missing=no VPN machine is online in us-east-1"
-look "no credentials" '{"count":2}' false runs \
-  "count=2 missing=the secrets VPN_SMOKE_API_KEY and VPN_SMOKE_CUSTOMER_ID are not set"
+regions() { # <region>=<machines online>...
+  jq -n '{regions: [$ARGS.positional[] | split("=") | {region: .[0], healthy_providers: (.[1] | tonumber)}]}' --args "$@"
+}
+
+look "Frankfurt is online: always that one" "$(regions ca-toronto=5 de-frankfurt=1)" true runs "region=de-frankfurt missing="
+look "Frankfurt is not: the first that is" "$(regions de-frankfurt=0 ca-toronto=0 fr-paris=1 ie-dublin=2)" true runs "region=fr-paris missing="
+look "Frankfurt is not in the list" "$(regions ie-dublin=2)" true runs "region=ie-dublin missing="
+look "no machine is online" "$(regions de-frankfurt=0 ca-toronto=0)" true fails ""
+look "no region at all" "$(regions)" true fails ""
+look "no region at all, no credentials" "$(regions)" false fails ""
+look "no credentials" "$(regions de-frankfurt=1)" false runs \
+  "region=de-frankfurt missing=the secrets VPN_SMOKE_API_KEY and VPN_SMOKE_CUSTOMER_ID are not set"
 look "the API does not answer" '' true fails ""
-look "an answer without a number" '{"error":"no such region"}' true fails ""
+look "an answer without a list" '{"error":"internal"}' true fails ""
 look "an answer that is no JSON" '<html>' true fails ""
 
 for gh_exit in 0 1; do # GitHub takes the request but the run goes on; it refuses
   rm -f "$WORK/gh" "$WORK/summary"
   rc=0
-  GH_EXIT=$gh_exit bash "$SCRIPT" not-run "no machine" >/dev/null 2>&1 || rc=$?
+  GH_EXIT=$gh_exit bash "$SCRIPT" not-run "no key" >/dev/null 2>&1 || rc=$?
   check "not run, gh ends with $gh_exit: never green" 1 "$rc"
   check "not run, gh ends with $gh_exit: cancels this run" "run cancel 7 --repo o/r" "$(cat "$WORK/gh")"
-  check "not run, gh ends with $gh_exit: says why" "NOT RUN: no machine. Nobody has tested the live VPN with this run." "$(cat "$WORK/summary")"
+  check "not run, gh ends with $gh_exit: says why" "NOT RUN: no key. Nobody has tested the live VPN with this run." "$(cat "$WORK/summary")"
 done
 
 exit "$fail"

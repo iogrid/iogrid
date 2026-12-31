@@ -64,7 +64,7 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		builds.Post("/v1/credit/holds/{buildID}/extend", d.extend)
 		builds.Post("/v1/credit/holds/{buildID}/close", d.closeHold)
 		builds.Post("/v1/credit/storage", d.storage)
-		builds.Get("/v1/credit/accounts/{workspaceID}", d.account)
+		r.With(callers.From(workload.BuildGateway, workload.ProgramGateway)).Get("/v1/credit/accounts/{workspaceID}", d.account)
 		d.mountAI(r.With(callers.From(workload.ProgramGateway)))
 
 		operators := r.With(callers.From(workload.GatewayBFF))

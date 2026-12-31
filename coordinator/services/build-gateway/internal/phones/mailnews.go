@@ -20,9 +20,9 @@ const (
 )
 
 // TellNews tells identity-svc of what people get a mail about, until ctx ends: their GRID last for a
-// few minutes more, and their GRID are used up while a phone keeps something (package news).
+// few minutes more, their GRID are used up while a phone keeps something, and a phone begins for which no Mac was connected (package news).
 func (s *Service) TellNews(ctx context.Context, identityURL, serviceToken string) {
-	news.New(identityURL, serviceToken, s.log, s.low, s.unpaidNews).Run(ctx)
+	news.New(identityURL, serviceToken, s.log, s.low, s.unpaidNews, s.begins).Run(ctx)
 }
 
 // low are the workspaces whose open phones pause in a few minutes. Phones of a link alone are not
@@ -70,6 +70,21 @@ func (s *Service) low(ctx context.Context) ([]news.Event, error) {
 		})
 	}
 	return events, failed
+}
+
+// begins are the phones for which a Mac is there again, and whose people have asked to hear that.
+func (s *Service) begins(ctx context.Context) ([]news.Event, error) {
+	all, err := s.demos.ToTell(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("look for phones that begin: %w", err)
+	}
+	var events []news.Event
+	for _, b := range all {
+		if user, err := uuid.Parse(b.Person); err == nil {
+			events = append(events, news.Event{Kind: news.Opens, Name: b.Demo, About: b.Demo, User: user, At: b.At})
+		}
+	}
+	return events, nil
 }
 
 // unpaidNews are the workspaces whose GRID did not suffice for what their phones keep, since the last

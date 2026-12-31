@@ -5,12 +5,14 @@ package ledger
 import (
 	"testing"
 
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
 )
 
 // What every column that can hold words is for, and what becomes of it when a person leaves.
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
-	erasetest.Words(t, fresh(t, wide).pool, map[string]string{
+	pool := fresh(t, wide).pool
+	erasetest.Words(t, pool, map[string]string{
 		"goes: Store.CloseAccount empties or deletes it": `
 			api_key.label api_key.user_id payout_methods.charity_id payout_methods.destination_address payout_methods.kind
 		`,
@@ -85,4 +87,22 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			ping_shop.address ping_shop.wallet solana_reader.mint solana_reader.rpc_fingerprint solana_reader.rpc_host
 		`,
 	})
+	const byWallet = "a wallet, a transaction or a computer, from before there was a balance: the service says so in words"
+	erasetest.Shows(t, pool, store.Kept, map[string]string{
+		"solana_burn":              "what ioGrid has taken out of the world",
+		"solana_reader":            "how this service is set up",
+		"price":                    "our prices",
+		"ping_shop":                "our own shop",
+		"ping_small":               "payments too small to count, with the number of the payment alone",
+		"vpn_month":                "a fingerprint of a secret that only the phone knew: nobody can say whose it is",
+		"payout_known":             "transfers out of our own wallets that this service did not make",
+		"payout_look":              "how far we have looked for them",
+		"alarm":                    "what an operator has to look at, and what was done about it",
+		"grid_settlement":          byWallet,
+		"grid_build_settlement":    byWallet,
+		"grid_payout_attempt":      byWallet,
+		"grid_payout_attempt_row":  byWallet,
+		"grid_payout_legacy_check": byWallet,
+		"grid_devnet_faucet_log":   byWallet,
+	}, "credit_hold.api_key ai_hold.api_key ping_money.token tax_report.token_cents") // the number of a key, a kind of token and an amount
 }

@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   mirror:
-    # Same runner image and Xcode as both jobs of mobile-ios-ci.yml (see RUNNER
+    # Same runner image and Xcode as the job of mobile-ios-ci.yml (see RUNNER
     # PIN there), so the mirrored Xcode EXACTLY matches the one the real
     # TestFlight build uses. Change them together. Never take the
     # image's *default* xcode-select: it is a different version.
