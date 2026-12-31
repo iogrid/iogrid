@@ -75,6 +75,12 @@ func (m *Memory) createSession(session *Session) error {
 	return nil
 }
 
+// copy is what goes out of the store: the one inside changes while somebody reads.
+func (s *Session) copy() *Session {
+	out := *s
+	return &out
+}
+
 // GetSession implements Store.
 func (m *Memory) GetSession(ctx context.Context, sessionID uuid.UUID) (*Session, error) {
 	m.mu.RLock()
@@ -83,7 +89,7 @@ func (m *Memory) GetSession(ctx context.Context, sessionID uuid.UUID) (*Session,
 	if !exists {
 		return nil, fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
-	return session, nil
+	return session.copy(), nil
 }
 
 // UpdateSessionState implements Store.
@@ -137,7 +143,7 @@ func (m *Memory) ListActiveSessionsByRegion(ctx context.Context, region string) 
 	var result []*Session
 	for _, session := range m.sessions {
 		if session.Region == region && session.TerminatedAt == nil {
-			result = append(result, session)
+			result = append(result, session.copy())
 		}
 	}
 	return result, nil
@@ -150,7 +156,7 @@ func (m *Memory) ListSessionsByCustomer(ctx context.Context, customerID uuid.UUI
 	var result []*Session
 	for _, session := range m.sessions {
 		if session.CustomerID == customerID {
-			result = append(result, session)
+			result = append(result, session.copy())
 		}
 	}
 	return result, nil
@@ -563,7 +569,7 @@ func (m *Memory) ListUnbilledTerminatedSessions(ctx context.Context, limit int) 
 	out := make([]*Session, 0)
 	for _, s := range m.sessions {
 		if s.TerminatedAt != nil && s.BilledAt == nil {
-			out = append(out, s)
+			out = append(out, s.copy())
 			if limit > 0 && len(out) >= limit {
 				break
 			}
@@ -679,7 +685,7 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 		if session.CreatedAt.Before(cutoff) && session.LastActivityAt.Before(cutoff) {
 			continue // abandoned bring-up — never bound, don't poll forever (#730)
 		}
-		result = append(result, session)
+		result = append(result, session.copy())
 	}
 	return result, nil
 }
@@ -705,7 +711,7 @@ func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([
 		if session.CustomerWgPublicKey == "" {
 			continue // nothing to upsert as a WG peer
 		}
-		result = append(result, session)
+		result = append(result, session.copy())
 	}
 	return result, nil
 }
