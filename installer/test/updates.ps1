@@ -233,6 +233,15 @@ try {
     Wait-Quiet 'after the installation'
     Wait-Read 'current' $old
 
+    Step 'Nobody but the account of the service can make the pipe that the job asks'
+    # Microsoft describes this rule of Windows nowhere.
+    $pipe = 'ProtectedPrefix\LocalService\iogridd-'
+    $listens = [IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_.EndsWith("\$pipe$((Get-Entry 'iogridd').ProcessId)") }
+    Same (@($listens).Count) 1 'pipes of iogridd'
+    $can = $true
+    try { (New-Object IO.Pipes.NamedPipeServerStream "${pipe}1").Dispose() } catch { Write-Host "$_"; $can = $false }
+    Same $can $false 'an administrator can make one'
+
     Step "Somebody else has signed ${foreign}: it does not get in"
     $process = (Get-Entry 'iogridd').ProcessId
     Send-Order $foreign
