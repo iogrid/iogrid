@@ -285,6 +285,19 @@ describe("the page of a phone", () => {
       expect(screen.getByRole("heading", { level: 1, name: "You are next." })).toBeVisible();
     });
 
+    it.each([
+      ["android", "No connected computer can open it right now."],
+      ["ios", "No connected Mac can open it right now."],
+    ])("says at once that nothing connected can open it (%s), and goes on when one is back", async (platform, title) => {
+      begins();
+      await show();
+      await say({ t: "demo", ...demo, platform, state: "waiting", place: 1, machine: true, builds_before: 0, none_can: true, waited_seconds: 2 });
+      expect(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      expect(screen.getByText(/^The one that can is off or asleep\. Come back later, or keep this page open: For Ada opens by itself when it is back\./)).toBeVisible();
+      await say({ t: "demo", ...demo, platform, state: "starting", waited_seconds: 5 });
+      expect(screen.queryByText(title)).toBeNull();
+    });
+
     it("stops when he wants it, and not by the second of two quick presses", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       begins();

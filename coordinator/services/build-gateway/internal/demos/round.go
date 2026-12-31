@@ -211,11 +211,12 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 			}
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos
-   SET builds_before = $2, builds_before_next = $3,
+   SET builds_before = $2, builds_before_next = $3, none_can = $6,
        begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
        status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
  WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
-				v.Status == builds.StatusDispatched && answers) // his Mac makes the machine
+				v.Status == builds.StatusDispatched && answers, // his Mac makes the machine
+				v.NoneCan)
 			return err
 		}())
 	}
