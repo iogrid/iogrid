@@ -2,6 +2,10 @@
 -- +goose StatementBegin
 -- Which address a computer had when: a report of misuse names an exit's address and a time, and a home gets a new address
 -- again and again. Kept for a month after a computer has another one, see store.addressKept.
+--
+-- lock_timeout: the reference to providers waits for whoever writes there, and whoever waits stops every sign of life of
+-- every machine behind him. So the new version ends and starts again.
+SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS provider_addresses (
     provider_id UUID NOT NULL REFERENCES providers (id) ON DELETE CASCADE,
     address     INET NOT NULL,
