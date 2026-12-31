@@ -24,6 +24,7 @@ jobs:
   publish:
     name: build + publish to Maven Central
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment:
       name: maven-central
     permissions:
@@ -37,6 +38,8 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
+        with:
+          gradle-version: "9.9.4" # sdks/java has no wrapper, and not every machine has a Gradle
 
       - name: Verify build.gradle.kts version matches tag
         working-directory: sdks/java

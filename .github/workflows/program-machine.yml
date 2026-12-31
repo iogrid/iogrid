@@ -47,6 +47,7 @@ jobs:
           retention-days: 1
 
   publish:
+    name: publish the program
     if: github.ref_type == 'tag'
     needs: disk
     runs-on: ubuntu-latest

@@ -29,6 +29,7 @@ on:
       - '.github/actions/ios-build/**'
       - '.github/actions/build/**'
       - '.github/actions/install-protoc/**'
+      - '.github/actions/install-rust/**'
       - '.github/workflows/ios-builds-ci.yml'
   pull_request:
     paths:
@@ -52,6 +53,7 @@ on:
       - '.github/actions/ios-build/**'
       - '.github/actions/build/**'
       - '.github/actions/install-protoc/**'
+      - '.github/actions/install-rust/**'
       - '.github/workflows/ios-builds-ci.yml'
 
 permissions:
@@ -69,12 +71,12 @@ jobs:
       matrix:
         part: [1, 2, 3, 4] # as in TestBuilds; TestParts compares them
     runs-on: ubuntu-24.04
-    # A part takes six to nine minutes; with nothing in the cache iogridd alone takes three more.
-    timeout-minutes: 18
+    # A part takes up to 16 minutes when nothing is in the cache.
+    timeout-minutes: 30
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -89,6 +91,9 @@ jobs:
 
       - name: Install protoc
         uses: ./.github/actions/install-protoc
+
+      - name: Install Rust where it is missing
+        uses: ./.github/actions/install-rust
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -144,4 +149,4 @@ jobs:
           CARGO_INCREMENTAL: '0'
           CARGO_PROFILE_DEV_DEBUG: '0'
           IOGRIDD: ${{ steps.iogridd.outputs.cache-hit == 'true' && format('{0}/daemon/target/debug/iogridd', github.workspace) || '' }}
-        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 15m -run '^(TestParts|TestBuilds)$/^${{ matrix.part }}$' .
+        run: bash ../../../scripts/with-s3.sh go test -tags=integration -count=1 -v -timeout 25m -run '^(TestParts|TestBuilds)$/^${{ matrix.part }}$' .

@@ -1,17 +1,17 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # admin/ — independent Next.js 15 admin console (EPIC #422 Phase 1).
 # Mirrors web/Dockerfile shape; built and pushed to
 # ghcr.io/iogrid/admin by .github/workflows/admin-ci.yml.
 
 # ---------- deps ----------
-FROM node:22-alpine AS deps
+FROM mirror.gcr.io/library/node:22-alpine AS deps
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
 # ---------- build ----------
-FROM node:22-alpine AS build
+FROM mirror.gcr.io/library/node:22-alpine AS build
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
@@ -20,7 +20,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
 # ---------- runtime ----------
-FROM node:22-alpine AS runtime
+FROM mirror.gcr.io/library/node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1

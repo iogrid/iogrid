@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 #
 # Example customer (completing a contact card) — runnable container.
 #
@@ -17,7 +17,7 @@
 # (Image is built by the example-vcard-ci workflow; not yet pushed —
 # the push step lands in Phase 1 when we cut external customer images.)
 
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

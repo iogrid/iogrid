@@ -35,6 +35,7 @@ jobs:
   # On main only the list of the images is made here: a merge holds the files that have been checked,
   # and a second round of the same checks would only hold the images back.
   quality:
+    name: Quality (admin)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -42,7 +43,7 @@ jobs:
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -115,12 +116,15 @@ jobs:
         id: images
         env:
           ALL: ${{ github.event_name == 'pull_request' && '--all' || '' }}
+          # With the word `own` a machine of ours builds the images of main, and this workflow none of them.
+          IMAGES_BUILT_AT: ${{ vars.IMAGES_BUILT_AT }}
         run: |
           git fetch --quiet origin main
           images=$(python3 ../scripts/images-to-build.py admin-ci $ALL)
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
   docker:
+    name: Docker (admin)
     runs-on: ubuntu-latest
     needs: quality
     if: needs.quality.outputs.images != '[]'
@@ -139,6 +143,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to ghcr.io
         if: github.event_name == 'push'
@@ -184,12 +190,13 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=admin
-          cache-to: type=gha,scope=admin,mode=max
+          cache-to: type=gha,scope=admin,mode=max,ignore-error=true
 
   # Pins the new image in the manifest on main; the live system follows that
   # entry. A job of its own, so that only these few lines may write to the
   # repository, not the image build.
   deploy:
+    name: Deploy (admin)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: docker
@@ -201,27 +208,4 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Pin the image and push
-        env:
-          # The cluster pulls from harbor, and the reroll job looks for this name.
-          IMAGE: harbor.openova.io/iogrid/admin@${{ needs.docker.outputs.digest }}
-          MANIFEST: infra/k8s/base/admin/deployment.yaml
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::the image build gave no digest"; exit 1; }
-          sed -i -E "s#^( +image: +)(ghcr\.io|harbor\.openova\.io)/iogrid/admin[:@][^ ]+#\1${IMAGE}#" "$MANIFEST"
-          [ "$(grep -cF "image: ${IMAGE}" "$MANIFEST")" = 1 ] || { echo "::error::the image line of the manifest was not found"; exit 1; }
-          if git diff --quiet "$MANIFEST"; then echo "already pinned"; exit 0; fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          # The reroll and scripts/images-to-build.py read this line.
-          git commit -m "infra(admin): deploy ${IMAGE} after CI ${GITHUB_SHA:0:12}" "$MANIFEST"
-          # Another image of the same merge can push at the same moment.
-          for attempt in 1 2 3 4 5; do
-            if git push origin HEAD:main; then exit 0; fi
-            sleep $((attempt * 2))
-            git pull --rebase origin main
-          done
-          echo "::error::the entry did not reach main"
-          exit 1
+      - run: python3 scripts/deploy-images.py --to-main admin ${{ needs.docker.outputs.digest }} ${{ github.sha }}

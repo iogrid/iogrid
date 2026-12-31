@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 
 # ---- builder ----------------------------------------------------------------
 # Multi-stage build: compile a static Go binary, then drop it into a
@@ -8,7 +8,7 @@
 # The container preserves the repo layout under /src so the per-service
 # go.mod 'replace github.com/iogrid/iogrid/coordinator/shared => ../../shared'
 # resolves against the in-tree shared module.
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # ---- the program for the machines of demos ------------------------------------
 # It runs on a Mac and is the same for each platform of this image (demo-device/README.md).
 # Built here, so that build-gateway and what it sends to a Mac always fit together.
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS demo-kit
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26-bookworm AS demo-kit
 
 COPY demo-device /src/demo-device
 RUN --mount=type=cache,target=/root/.cache/go-build \
@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # The same for a phone with Android, in a Linux machine. It has a small app of our own, which
 # is made here with a JDK and Google's kit; nothing of that kit gets into the file or into this
 # image. That kit's programs are for Intel, so this stage is too, wherever the image is built.
-FROM --platform=linux/amd64 golang:1.26-bookworm AS demo-kit-android
+FROM --platform=linux/amd64 mirror.gcr.io/library/golang:1.26-bookworm AS demo-kit-android
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends openjdk-17-jdk-headless && \

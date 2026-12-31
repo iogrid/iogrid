@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of images-to-build.py, and of what comes after it: the step that writes a new image into its manifest, and the reroll.
+"""Tests of images-to-build.py, and of what comes after it: deploy-images.py, which writes a new image into its manifest, and the reroll.
 
 A repository is made for it, with an origin of its own. Its Dockerfiles, manifests, list of images, workflows and scripts
 are ours; only the programs in it are made up, so nothing is fetched. Needs git and Go.
@@ -98,7 +98,7 @@ def image_of(service, commit):
 class Repository:
     def __init__(self, folder):
         self.folder, self.tree, self.clones = folder, folder / "tree", 0
-        ours = [tool.LIST, "scripts/images-to-build.py", "scripts/reroll-iogrid-deployments.sh"]
+        ours = [tool.LIST, "scripts/images-to-build.py", "scripts/deploy-images.py", "scripts/reroll-iogrid-deployments.sh"]
         for workflow, images in LIST.items():
             ours.append(f".github/workflows/{workflow}.yml")
             for image in images:
@@ -140,28 +140,54 @@ class Repository:
             self.write(name, change((self.tree / name).read_text()))
         return self.commit("a change")
 
-    def asked(self, workflow="coordinator-ci", *more):
+    def asked(self, workflow="coordinator-ci", *more, **settings):
         """What images-to-build.py says at this commit: the images, and its reasons."""
         self.git("fetch", "-q", "origin", "main")
-        done = subprocess.run(["python3", "scripts/images-to-build.py", workflow, *more], cwd=self.tree, capture_output=True, text=True)
+        command = ["python3", "scripts/images-to-build.py", workflow, *more]
+        done = subprocess.run(command, cwd=self.tree, env=os.environ | settings, capture_output=True, text=True)
         assert done.returncode == 0, done.stderr
         return json.loads(done.stdout), done.stderr
 
-    def deploy(self, workflow, image, commit=None):
-        """The real step of the workflow, for an image that was built from this commit."""
-        commit = commit or self.git("rev-parse", "HEAD")
-        jobs = yaml.safe_load((self.tree / f".github/workflows/{workflow}.yml").read_text())["jobs"]
-        (step,) = [s for job in jobs.values() for s in job["steps"] if "git push origin HEAD:main" in s.get("run", "")]
+    def clone(self):
         self.clones += 1
         clone = self.folder / f"deploy-{self.clones}"
         self.git("clone", "-q", str(self.folder / "origin.git"), str(clone), at=self.folder)
-        (self.folder / "step.sh").write_text(step["run"])
-        settings = {
-            "IMAGE": image_of(image["service"], commit), "RESTARTED_AT": "2026-12-28T00:00:00Z", "SERVICE": image["service"],
-            "COMMIT_SHA": commit, "GITHUB_SHA": commit, "MANIFEST": image["manifest"], "ALSO": image.get("also", ""),
-        }  # fmt: skip
-        done = subprocess.run(["bash", "-eo", "pipefail", str(self.folder / "step.sh")], cwd=clone, env=os.environ | settings, capture_output=True, text=True)
+        return clone
+
+    def deploy(self, workflow, image, commit=None, clone=None):
+        """The real step of the workflow, for an image that was built from this commit."""
+        commit = commit or self.git("rev-parse", "HEAD")
+        jobs = yaml.safe_load((self.tree / f".github/workflows/{workflow}.yml").read_text())["jobs"]
+        (step,) = [s for job in jobs.values() for s in job["steps"] if "deploy-images.py --to-main" in s.get("run", "")]
+        digest = image_of(image["service"], commit).partition("@")[2]
+        values = {"matrix.service": image["service"], "steps.build.outputs.digest": digest, "needs.docker.outputs.digest": digest, "github.sha": commit}
+        (self.folder / "step.sh").write_text(re.sub(r"\$\{\{ (\S+) \}\}", lambda name: values[name[1]], step["run"]))
+        done = subprocess.run(
+            ["bash", "-eo", "pipefail", str(self.folder / "step.sh")], cwd=clone or self.clone(), env=os.environ | {"GITHUB_ACTIONS": "true"}, capture_output=True, text=True
+        )
         assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout + done.stderr
+
+    def pull_request(self, services, commit, way):
+        """One for all these images, from the list that our own machine gives, merged in one of the ways that GitHub has."""
+        self.git("fetch", "-q", "origin", "main")
+        self.git("checkout", "-q", "-B", "deploy", "origin/main")
+        lines = "".join("{0} {1} {2}\n".format(service, commit, image_of(service, commit).partition("@")[2]) for service in services)
+        done = subprocess.run(["python3", "scripts/deploy-images.py"], cwd=self.tree, input=lines, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+        subjects = self.git("log", "--reverse", "--format=%s", "origin/main..deploy").splitlines()
+        self.git("checkout", "-q", "-B", "main", "origin/main")
+        if way == "merge":
+            self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from deploy", "deploy")
+        elif way == "rebase":
+            self.git("merge", "-q", "--ff-only", "deploy")
+        else:
+            one = len(subjects) == 1
+            message = f"{subjects[0]} (#7)" if one else "infra: new images (#7)\n\n" + "\n\n".join(f"* {subject}" for subject in subjects)
+            self.git("merge", "-q", "--squash", "deploy")
+            self.git("commit", "-q", "-m", message)
+        self.git("push", "-q", "origin", "HEAD:main")
+        return subjects
 
     def round(self, workflow="coordinator-ci", lost=()):
         """A round on main, whose builds of `lost` fail. Gives the services that it built."""
@@ -343,8 +369,99 @@ class Images(unittest.TestCase):
         self.assertEqual(self.r.rolls(live), {name: image.partition("@")[2] for name, image in new.items()})
         self.assertEqual(self.r.rolls(live | new), {})
 
+    def test_one_pull_request_for_all_images_of_a_merge(self):
+        first = self.r.git("rev-parse", "HEAD")
+        images = {image["service"]: image for of in LIST.values() for image in of}
+        live = {service: image_of(service, first) for service in [*images, "program-gateway"]}
+        manifests = {name: service for service, image in images.items() for name in filter(None, (image["manifest"], image.get("also")))}
+
+        def rest(name):
+            """The manifest without what a new image changes in it."""
+            text = (self.r.tree / name).read_text()
+            text = re.sub(rf"/iogrid/{manifests[name]}[@:]\S+", "", text)
+            return re.sub(r'(restartedAt: ")[^"]+', r"\1", text)
+
+        before = {name: rest(name) for name in manifests}
+        for way in ("merge", "rebase", "squash"):
+            with self.subTest(way):
+                commit = self.r.merge(tool.LIST)  # changes every image
+                subjects = self.r.pull_request(images, commit, way)
+                self.assertEqual(subjects, [f"infra({s}): deploy {image_of(s, commit)} after CI {commit}" for s in images])
+                for name, service in manifests.items():
+                    self.assertEqual((self.r.tree / name).read_text().count(f"image: {image_of(service, commit)}\n"), 3 if service == "image-roller" else 1, name)
+                self.assertEqual({name: rest(name) for name in manifests}, before)
+                for workflow in LIST:
+                    self.expect([], workflow)
+                new = {service: image_of(service, commit) for service in images} | {"program-gateway": image_of("build-gateway", commit)}
+                # Two that the reroll leaves alone, and a CronJob, which the made-up cluster does not have.
+                left_alone = ("web", "image-roller", "antiabuse-svc-transparency-report")
+                self.assertEqual(self.r.rolls(live), {s: image.partition("@")[2] for s, image in new.items() if s not in left_alone})
+                self.assertEqual(self.r.rolls(new), {})
+        with self.subTest("a pull request with one image, whose line gets a number behind it"):
+            commit = self.r.merge("web/src/page.tsx")
+            self.r.pull_request(["web"], commit, "squash")
+            self.assertTrue(self.r.git("log", "-1", "--format=%s").endswith(f"after CI {commit} (#7)"))
+            self.expect([], "web-ci")
+        with self.subTest("an image that was taken back is not sure"):
+            self.r.git("revert", "--no-edit", "HEAD")
+            self.r.git("push", "-q", "origin", "HEAD:main")
+            self.expect(["web"], "web-ci", because="web/src/page.tsx changed since")
+
+    def test_what_deploy_images_refuses(self):
+        web = [image_of("web", "a").partition("@")[2], "0" * 40]
+        for what, words, says, at_github in (
+            ("nothing", [], "Give three words", False),
+            ("a word too few", ["web", web[0]], "Give three words", False),
+            ("an image that nobody has listed", ["website", *web], "website is not in .github/images.yml", False),
+            ("a digest that is cut off", ["web", web[0][:-1], web[1]], "web: needs a digest", False),
+            ("a commit that is cut off", ["web", web[0], "0" * 12], "web: needs a digest", False),
+            ("a good one before a bad one", ["web", *web, "admin", "latest", web[1]], "admin: needs a digest", False),
+            ("a push to main from a person's machine", ["--to-main", "web", *web], "--to-main is for the workflows at GitHub", False),
+            ("a build that gave no digest", ["--to-main", "web", web[1]], "Give three words", True),
+        ):
+            with self.subTest(what):
+                command = ["python3", "scripts/deploy-images.py", *words]
+                settings = os.environ | {"GITHUB_ACTIONS": "true" if at_github else ""}
+                done = subprocess.run(command, cwd=self.r.tree, env=settings, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                self.assertEqual((done.returncode, says in done.stderr), (1, True), done.stdout + done.stderr)
+                self.assertEqual(self.r.git("status", "--porcelain"), "")
+                self.assertEqual(self.r.git("log", "--oneline", "origin/main.."), "")
+
+    def test_two_images_that_reach_main_at_the_same_moment(self):
+        images = {image["service"]: image for image in LIST["coordinator-ci"]}
+        late = self.r.clone()
+        self.r.deploy("coordinator-ci", images["vpn-svc"])
+        self.assertIn("rejected", self.r.deploy("coordinator-ci", images["billing-svc"], clone=late))
+        self.expect(SERVICES - {"vpn-svc", "billing-svc"})
+        self.r.git("fetch", "-q", "origin", "main")
+        self.assertEqual(self.r.git("log", "-1", "--format=%an, %cn", "origin/main"), "github-actions[bot], github-actions[bot]")
+
+    def test_who_builds(self):
+        """The repository variable IMAGES_BUILT_AT, and `act` on a machine of ours."""
+        self.r.round("web-ci")
+        for what, more, settings, services in (
+            ("nobody has set it", [], {"IMAGES_BUILT_AT": ""}, SERVICES),
+            ("another word is none: better built twice than not at all", [], {"IMAGES_BUILT_AT": "Own"}, SERVICES),
+            ("our own machine", [], {"IMAGES_BUILT_AT": "own"}, []),
+            ("a pull request shows that they can be built", ["--all"], {"IMAGES_BUILT_AT": "own"}, SERVICES),
+            ("but not where it has no Docker", ["--all"], {"ACT": "true"}, []),
+            ("a merge that our own machine plays", [], {"ACT": "true"}, SERVICES),
+        ):
+            with self.subTest(what):
+                images, said = self.r.asked("coordinator-ci", *more, **settings)
+                self.assertEqual({image["service"] for image in images}, set(services), said)
+                self.assertEqual("::notice::For our own machine, not built here: identity-svc " in said, settings.get("IMAGES_BUILT_AT") == "own" and not more, said)
+        images, said = self.r.asked("web-ci", IMAGES_BUILT_AT="own")
+        self.assertEqual((images, "::notice::" in said), ([], False), said)  # nothing has changed, so nobody is told to build
+
 
 class Workflows(unittest.TestCase):
+    def test_each_workflow_asks_who_builds(self):
+        for workflow in LIST:
+            jobs = yaml.safe_load((ROOT / f".github/workflows/{workflow}.yml").read_text())["jobs"]
+            (step,) = [s for job in jobs.values() for s in job["steps"] if "scripts/images-to-build.py" in s.get("run", "")]
+            self.assertEqual(step["env"]["IMAGES_BUILT_AT"], "${{ vars.IMAGES_BUILT_AT }}", workflow)
+
     def test_a_change_of_an_image_starts_its_workflow(self):
         for workflow, images in LIST.items():
             # YAML reads the word "on" as true.

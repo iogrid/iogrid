@@ -1,7 +1,7 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # Speech to text: whisper.cpp with whisper-large-v3-turbo in it, and ai-sound in front of it.
 # It needs no internet and writes to /dev/shm only. How to build it: images/README.md.
-FROM golang:1.26-bookworm AS build
+FROM mirror.gcr.io/library/golang:1.26-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /ai-sound .

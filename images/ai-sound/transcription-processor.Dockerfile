@@ -1,10 +1,10 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # Speech to text without a graphics card: transcribe.cpp with cohere-transcribe-2.0 in it, and ai-sound in front.
 # The same model, sources and calls as on a Mac (images/ai-mac/build.sh); keep the two commits the same.
 # It needs no internet and writes to /dev/shm only: 100 MB there are enough. It answers one call at a time, so
 # more calls at once are more copies. Memory: 3 GB. The processor must have AVX2, as each for servers since 2013.
 #   docker build -f images/ai-sound/transcription-processor.Dockerfile -t REGISTRY/ai-transcription-processor images
-FROM golang:1.26-bookworm AS build
+FROM mirror.gcr.io/library/golang:1.26-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends cmake g++
 WORKDIR /src
 RUN git init -q transcribe.cpp && cd transcribe.cpp && \
@@ -21,7 +21,7 @@ RUN cd /src/transcribe-server && \
   CGO_LDFLAGS="-Wl,--start-group $(find /b -name '*.a' | sort | tr '\n' ' ') -Wl,--end-group -lstdc++ -lm" \
   go build -tags transcribe -trimpath -ldflags="-s -w" -o /transcribe-server .
 
-FROM debian:bookworm-slim
+FROM mirror.gcr.io/library/debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libstdc++6 && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca --chmod=444 \
   https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf /model.gguf

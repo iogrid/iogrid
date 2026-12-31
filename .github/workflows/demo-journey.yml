@@ -68,7 +68,7 @@ jobs:
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
         ports:

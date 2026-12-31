@@ -81,7 +81,7 @@ commands that only ask or pause reach it through a socket (`crates/core/src/cont
 | `aarch64-unknown-linux-gnu`   | `ubuntu-latest` | `iogridd-aarch64-unknown-linux-gnu` (cross via `aarch64-linux-gnu-gcc`) |
 | `x86_64-pc-windows-msvc`      | `windows-latest`| `iogridd-x86_64-pc-windows-msvc.exe` |
 
-The full matrix runs in `.github/workflows/daemon-ci.yml` on every pull request and every push to `main` that touches `daemon/`, and on every `v*` tag.
+Linux runs in `.github/workflows/daemon-ci.yml`, macOS and Windows in `daemon-other-systems.yml`, on every pull request and every push to `main` that touches `daemon/`.
 
 ## Feature flags
 
