@@ -86,14 +86,17 @@ fn serve() -> Result<()> {
 fn job_main(_args: Vec<OsString>) {
     let (say, ends) = mpsc::channel();
     let stop = say.clone();
-    let Ok(manager) = Manager::hears(PROGRAM, move || drop(stop.send(0))) else {
+    let stop = move || {
+        let _ = stop.send(0);
+    };
+    let Ok(manager) = Manager::hears(PROGRAM, stop) else {
         return;
     };
     std::thread::spawn(move || {
         if let Err(e) = update_host::stay() {
             println!("it cannot look for new versions: {e}");
         }
-        drop(say.send(1));
+        let _ = say.send(1);
     });
     // What it has started ends with this process, wherever it is.
     let _ = manager.ended(ends.recv().unwrap_or(1));
