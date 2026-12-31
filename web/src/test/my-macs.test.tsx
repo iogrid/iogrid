@@ -398,7 +398,7 @@ describe("a pause", () => {
     programs = { [MAC]: program({ paused_at: new Date().toISOString(), stopped_at: new Date().toISOString(), stopped_why: "It gives wrong answers" }) };
     await open();
     expect(headline()).toBe("Mac mini takes no work.");
-    expect(page()).toHaveTextContent("ioGrid has stopped it: It gives wrong answers. It gets nothing new, and what runs there goes to its end.");
+    expect(page()).toHaveTextContent("ioGrid has stopped it: It gives wrong answers. It gets nothing new. A build that runs there is finished, and an open phone stays until its user closes it.");
     expect(shared()).toBeNull();
   });
 });

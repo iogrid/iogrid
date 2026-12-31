@@ -202,7 +202,7 @@ export function macSays(m: HomeMac): Says {
       return {
         is: "takes no work.",
         text: m.why
-          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new, and what runs there goes to its end. Questions? Write to us at support@iogrid.org.`
+          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new. A build that runs there is finished, and an open phone stays until its user closes it. Questions? Write to us at support@iogrid.org.`
           : "ioGrid has stopped it. Write to us at support@iogrid.org.",
         short: "is stopped",
       };

@@ -381,7 +381,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
 				r.Put("/providers/{id}/build-trust", api.BuildTrust)
 				r.Post("/providers/{id}/removal", api.RemoveComputer)
-				// It gets nothing new, and what runs there goes to its end.
+				// It gets nothing new. What becomes of what runs there: store.Provider.Held of providers-svc.
 				r.Put("/providers/{id}/stop", api.StopComputer)
 				// Which version of iogridd the machines have and should have.
 				r.Get("/programs", api.Programs)
