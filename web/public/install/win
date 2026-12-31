@@ -288,11 +288,14 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         & $file pair @options | Out-Host
     }
     # A new file beside it and then the exchange, so that the identity is whole at every
-    # moment. A file that did not change is not touched.
+    # moment. Nobody knows its name before. A file that did not change is not touched.
     function Restore-File([string]$path, [byte[]]$was) {
         if ((Test-Path $path) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -eq [Convert]::ToBase64String($was)) { return }
-        [IO.File]::WriteAllBytes("$path.back", $was)
-        if (Test-Path $path) { [IO.File]::Replace("$path.back", $path, [NullString]::Value) } else { [IO.File]::Move("$path.back", $path) }
+        $back = Join-Path (Split-Path $path) ([Guid]::NewGuid())
+        Write-File $back $was
+        try {
+            if (Test-Path $path) { [IO.File]::Replace($back, $path, [NullString]::Value) } else { [IO.File]::Move($back, $path) }
+        } catch { throw "$_ The file from before is $back now." }
     }
 
     # --- before anything changes
@@ -451,11 +454,16 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                 $hold = Get-Hold $aside
                 try { Copy-Files $files } finally { $hold.Close() }
             }
-            $saved = @{}
+            $all = @{}
             foreach ($name in $stateFiles) {
                 $path = Join-Path $state $name
-                if (Test-Path $path) { $saved[$name] = [IO.File]::ReadAllBytes($path) }
+                if (-not (Test-Path $path)) { continue }
+                $all[$name] = Read-File $path
+                # It would come back as a file that the service may read, and perhaps it may not read this one.
+                if ($null -eq $all[$name]) { throw "$path is a link or a second name for another file. Put a copy there, then run this again. Nothing was changed." }
             }
+            # Only when it is all of them: going back takes away what is not in it.
+            $saved = $all
         }
         if ($adopt) {
             Say "Using the identity in $adopt. That folder stays until 'iogridd uninstall', and is not used any more."
@@ -552,9 +560,9 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                 foreach ($name in $stateFiles) {
                     $path = Join-Path $state $name
                     try {
-                        if ($saved.ContainsKey($name)) { Restore-File $path $saved[$name] } elseif (Test-Path $path) { Remove-Item $path -Force }
+                        if ($saved.ContainsKey($name)) { Restore-File $path $saved[$name] } else { [IO.File]::Delete($path) }
                     } catch {
-                        Say "$path could not be put back: $_ If there is a $path.back, it is the file from before."
+                        Say "$path could not be put back: $_"
                     }
                 }
             }
