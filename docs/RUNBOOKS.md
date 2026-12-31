@@ -2212,11 +2212,11 @@ sql "SELECT occurred_at, metadata FROM audit_events WHERE metadata->>'transition
 
 An entry names the kinds, the end and the `pairing_id` of the code, never the code. The account is not in it: it stands in `pairing_tokens`, whose `token` is this id, while the account exists. The id of a code with a limit begins with `only:`.
 
-**Order of an update.** `providers-svc` first, until no older one is left. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. When the versions are mixed all the same, a limited Mac gets less, never more:
+**Order of an update.** `providers-svc` first and alone, until the new one is ready and no older one is left. If it does not get ready, put the old one back and do not touch the others. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. When the versions are mixed all the same, a limited Mac gets less, never more:
 
 | Older than the limits | What happens |
 |---|---|
 | `workloads-svc`, `vpn-svc` or `program-gateway` | It does not know a limited Mac, and refuses it. All others work |
-| `providers-svc`, while one of the other three is new | It refuses a code with a limit. The new ones take it for one that does not answer: they go by its last answer for 15 minutes, and then **no computer at all gets in**, limited or not, until a new `providers-svc` is back |
+| `providers-svc`, while one of the other three is new | It refuses a code with a limit. The new ones take it for one that does not answer. A pod that has just started has no answer from before, so there **no computer at all gets in from its first minute**, limited or not; one that knows a computer goes by the last answer for 15 minutes. It ends when a new `providers-svc` is there |
 
 **The way back** is the other way round: first remove the limited Macs on the page of their owner, or stop them, because four older services let them do everything. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and `providers-svc` last.
