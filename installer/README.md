@@ -216,7 +216,7 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -292,9 +292,10 @@ already it opens nothing and asks nothing.
    a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
    `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
-7. For computers with Linux to take the version by themselves, the signing service puts `iogridd.json.sig` into the
+7. For computers with Linux and Windows to take the version by themselves, the signing service puts `iogridd.json.sig` into the
    release of the tag, beside `iogridd.json`: the Ed25519 signature over exactly the bytes of that file, in base64
-   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). Without it they stay as they are, and the command
+   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). The tag does not build without the variable
+   `UPDATE_KEY`, the public half of that key: without it this version would be the last one that comes by itself. Without the signature they stay as they are, and the command
    works. It asks GitHub first who made the file, as for `Mac.tar.gz`:
 
    ```bash
@@ -341,3 +342,4 @@ run them only on a machine that can be thrown away.
 `installer-ci.yml` does not run `test/updates.sh`: it needs three programs that are built for it, and emulates
 another processor for about an hour. Run it by hand after a change of what gets new versions on Linux
 (`daemon/crates/update`, `update_host.rs` of `platform-linux`, the parts of `install.sh` for it).
+For Windows it does all of that by itself: the job `windows-updates` builds two versions and walks `test/updates.ps1`.

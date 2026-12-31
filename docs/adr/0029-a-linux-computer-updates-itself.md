@@ -17,7 +17,8 @@ the pauses, and what the account of `iogridd` can ask for. This says only what i
 
 **The way through an update is one piece of code for every system** (`daemon/crates/update`, a
 template method). A system says how it loads, checks, saves, changes and puts back. The Mac moved onto
-it with its tests unchanged. Windows can come to it with a service of its own.
+it with its tests unchanged. Windows came to it with a service of its own
+([ADR 0030](./0030-a-windows-computer-updates-itself.md)).
 
 ### Whose a file is
 
@@ -111,8 +112,8 @@ the job runs in them. Only the install command renews them, so a later version h
   ([installer/README.md](../../installer/README.md#release)).
 - Whoever loses the key reaches no Linux computer any more, except with the command. The second place
   is there for that: the next key should be in the programs before it is needed.
-- **Windows** still gets the command. It has the same list and the same signature; a service of its own
-  that makes the change is missing.
+- **Windows** has the same list and the same signature, and a service of its own that makes the change
+  ([ADR 0030](./0030-a-windows-computer-updates-itself.md)).
 - A customer's VPN connection stops for the seconds of the restart, as on a Mac.
 
 ## Not chosen

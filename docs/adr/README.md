@@ -40,3 +40,4 @@
 - [0026 — The VPN through two countries: in at one computer, out at another](./0026-through-two-countries.md)
 - [0028 — The VPN in disguise: where a network stops WireGuard](./0028-a-vpn-in-disguise.md)
 - [0029 — A Linux computer gets new versions as a Mac does, and our own key says whose they are](./0029-a-linux-computer-updates-itself.md)
+- [0030 — A Windows computer gets new versions by itself, through a service of the system](./0030-a-windows-computer-updates-itself.md)
