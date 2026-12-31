@@ -142,6 +142,16 @@ const draw = (box: Box, os: Os, m: Metal): React.ReactElement => {
   }
 };
 
+/** The device alone; inside a drawing with its place and its height there. */
+export function DeviceInside({ os, box = USUAL[os], height, ...at }: { os: Os; box?: Box; x?: number; y?: number; height?: number }) {
+  const wide = box === "iphone" || box === "android" ? 44 : 100;
+  return (
+    <svg viewBox={`0 0 ${wide} 80`} width={height && (height * wide) / 80} height={height} {...at} fill="none">
+      {draw(box, os, os === "mac" || os === "ios" ? SILVER : DARK)}
+    </svg>
+  );
+}
+
 export interface DeviceProps {
   os: Os;
   /** Its box, where one knows it. */
@@ -152,12 +162,9 @@ export interface DeviceProps {
 
 /** One em high, as the signs are, and as wide as its box is. The words always stand beside or below it, so it is hidden from a screen reader. */
 export function Device({ os, box = USUAL[os], mark, className }: DeviceProps) {
-  const phone = box === "iphone" || box === "android";
   return (
     <span className={cn("os dev", box, className)} aria-hidden="true">
-      <svg viewBox={phone ? "0 0 44 80" : "0 0 100 80"} fill="none">
-        {draw(box, os, os === "mac" || os === "ios" ? SILVER : DARK)}
-      </svg>
+      <DeviceInside os={os} box={box} />
       {mark ? <Mark says={mark} /> : null}
     </span>
   );
