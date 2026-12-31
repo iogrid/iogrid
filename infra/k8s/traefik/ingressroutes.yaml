@@ -181,7 +181,7 @@ spec:
       serversTransport: plain-calls
   # The list of the places alone, which the website reads from the browser of a visitor.
   - kind: Rule
-    match: Host(`api.iogrid.org`) && Path(`/v1/vpn/regions`) && Method(`GET`, `OPTIONS`)
+    match: Host(`api.iogrid.org`) && Path(`/v1/vpn/regions`) && Method(`GET`)
     middlewares:
     - name: from-outside
     - name: cors-website-reads

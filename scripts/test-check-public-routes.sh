@@ -178,6 +178,9 @@ expect fail "an expression for hosts" "publishes gateway-bff on the hosts of an 
 expect fail "a rule for every host" "publishes gateway-bff at any.other.host/healthz" "$(route 'Path(`/healthz`)' "$bff" '{name: from-outside}')"
 expect pass "a rule for one method" ", 0 wrong" "$(route "$api_path && Method(\`GET\`)" "$bff" '{name: from-outside}')"
 
+expect fail "a rule for two methods in one word" "Method with 2 values" \
+  "$(route "$api_path && Method(\`GET\`, \`OPTIONS\`)" "$bff" '{name: from-outside}')"
+
 # What may be public is a list, and all else is an error. No path of these stands in the check.
 open_at() { # <name> <service> <rule for the path> <what the check finds>
   expect fail "$1" "publishes $2 at $4" "$(route "Host(\`${4%%/*}\`) && $3" "{name: $2}" '{name: from-outside}')"
@@ -217,7 +220,7 @@ written fail "the host in double quotes" "$open/internal" 'Host("build.iogrid.or
 written fail "the path in double quotes" "$open/internal" "$built"' && PathPrefix("/internal")'
 written fail "both in double quotes" "$open/internal" 'Host("build.iogrid.org") && PathPrefix("/internal")'
 written fail "all of a service, in double quotes" "$open/" 'Host("build.iogrid.org")'
-written fail "a second host in double quotes" "$open/internal" 'Host(`x.org`, "build.iogrid.org") && PathPrefix(`/internal`)'
+written fail "a second host in double quotes" "$open/internal" '(Host(`x.org`) || Host("build.iogrid.org")) && PathPrefix(`/internal`)'
 written fail "a space before the bracket" "$open/internal" 'Host (`build.iogrid.org`) && PathPrefix ( `/internal` )'
 written fail "large letters in the host" "$open/internal" 'Host("Build.ioGrid.org") && PathPrefix(`/internal`)'
 written fail "the name of a function inside a path" "$open/Method(" "$built"' && (Path(`/v1/builds`) || Path(`/Method(`))'
