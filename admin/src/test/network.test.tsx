@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { placeName } from "@/components/network/data";
 import { Days, everyDay } from "@/components/network/days";
-import { actWords, Log } from "@/components/network/log";
+import { actWords, change, Log } from "@/components/network/log";
 import { Network } from "@/components/network/network";
 import { OneComputer, OneCustomer } from "@/components/network/one";
+
+// A press that comes at once is taken: nobody waits a second here (lib/use-settled.ts).
+vi.mock("@/lib/use-settled", () => ({ useSettled: () => true }));
 
 const id = (n: number) => `${n}1111111-0000-4000-8000-000000000001`;
 const past = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -16,9 +19,11 @@ const [MILAN, STUDIO, OFF, SAM, WORKSPACE, PHONE] = [1, 2, 3, 4, 5, 6].map(id) a
 
 let answers: Record<string, unknown>;
 let asked: string[];
+let put: [url: string, body: unknown][];
 
 beforeEach(() => {
   asked = [];
+  put = [];
   answers = {
     "/network": {
       machines: [
@@ -52,8 +57,9 @@ beforeEach(() => {
     "/work/days": { days: [{ day: past(0), kind: "ios_build", orders: 7, failed: 1, customers: 2, seconds: 4_200 }] },
     "/acts": { acts: [{ id: 9, at: past(3), by: SAM, who: "sam@example.com", act: `GET /network/connections machine=${MILAN}`, said: {}, status: 200 }], more: true },
   };
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     asked.push(url);
+    if (init?.method === "PUT") put.push([url, JSON.parse(String(init.body))]);
     const path = url.replace(/^.*\/api\/v1(\/admin)?/, "").split("?")[0]!;
     const answer = answers[path];
     return answer ? Response.json(answer) : Response.json({ message: "vpn-svc does not answer" }, { status: 503 });
@@ -169,6 +175,61 @@ describe("one of them", () => {
   });
 });
 
+describe("a computer that we stop", () => {
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const inSheet = (name: string) => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
+  const write = (value: string) => fireEvent.change(screen.getByLabelText("What its owner reads"), { target: { value } });
+  const studio = (more: object) => Object.assign((answers["/programs"] as { machines: object[] }).machines[0]!, more);
+
+  it("is stopped with a reason, and says since when and why", async () => {
+    answers[`/providers/${STUDIO}/stop`] = { stopped: true, before: false };
+    render(<OneComputer id={STUDIO} />);
+    await screen.findByRole("button", { name: "Stop this computer" });
+    press("Stop this computer");
+    inSheet("Stop it");
+    expect(screen.getByRole("alert")).toHaveTextContent("Write a reason first.");
+    expect(put).toEqual([]);
+    write(" It gives wrong answers ");
+    inSheet("Stop it");
+    await waitFor(() => expect(put).toEqual([[`/api/v1/admin/providers/${STUDIO}/stop`, { stopped: true, reason: "It gives wrong answers" }]]));
+    studio({ stopped_at: past(1), stopped_why: "It gives wrong answers" });
+    expect(await screen.findByText("Studio Mac is stopped and gets nothing new. Its owner reads why.")).toBeInTheDocument();
+  });
+
+  it("works again, and the list says which one is stopped", async () => {
+    studio({ stopped_at: past(60), stopped_why: "It gives wrong answers" });
+    answers[`/providers/${STUDIO}/stop`] = { stopped: false, before: true };
+    render(<Network />);
+    expect((await screen.findAllByTestId("computer")).map((r) => cells(r)[3])).toContain("stopped by us");
+    cleanup();
+    render(<OneComputer id={STUDIO} />);
+    expect(await screen.findByText(/It is there now\. We have stopped it: it gets nothing new, and what runs there goes to its end\.$/)).toBeInTheDocument();
+    expect(fact("Why")).toHaveTextContent("It gives wrong answers.");
+    expect(screen.getByText("Stopped by us")).toBeInTheDocument();
+    press("Let it work again");
+    write("Its owner has repaired it");
+    inSheet("Let it work again");
+    await waitFor(() => expect(put).toEqual([[`/api/v1/admin/providers/${STUDIO}/stop`, { stopped: false, reason: "Its owner has repaired it" }]]));
+  });
+
+  it("is not stopped a second time when somebody else was faster", async () => {
+    render(<OneComputer id={STUDIO} />);
+    await screen.findByRole("button", { name: "Stop this computer" });
+    press("Stop this computer");
+    write("It is slow");
+    studio({ stopped_at: past(0), stopped_why: "another reason" });
+    inSheet("Stop it");
+    expect(await screen.findByText("Studio Mac is stopped: somebody has done it already.")).toBeInTheDocument();
+    expect(put).toEqual([]);
+  });
+
+  it("has no button for one that no service names", async () => {
+    render(<OneComputer id={MILAN} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Computer 11111111" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop this computer" })).toBeNull();
+  });
+});
+
 describe("the days", () => {
   const now = Date.parse("2026-12-30T21:00:00Z");
   it("leaves no day out, and adds up the regions of one day", () => {
@@ -192,14 +253,22 @@ describe("the log", () => {
   it("says who did what and to whom, and goes back in time", async () => {
     render(<Log />);
     const row = (await screen.findAllByTestId("act"))[0]!;
-    expect(cells(row).slice(1)).toEqual(["sam@example.com", "Looked at VPN connections", "Computer 11111111", "–", "Done"]);
+    expect(cells(row).slice(1)).toEqual(["sam@example.com", "Looked at VPN connections", "Computer 11111111", "–", "–", "Done"]);
     answers["/acts"] = { acts: [{ id: 4, at: past(99), by: SAM, act: "POST /credit/grants", said: { workspace_id: WORKSPACE, amount: "5000000000" }, status: 403 }], more: false };
     fireEvent.click(screen.getByRole("button", { name: "Show older ones" }));
     await waitFor(() => expect(screen.getAllByTestId("act")).toHaveLength(2));
     expect(asked.at(-1)).toBe("/api/v1/admin/acts?before=9");
-    expect(cells(screen.getAllByTestId("act")[1]!).slice(1)).toEqual(["a person, 41111111", "Gave GRID", "Customer 51111111", "amount: 5 GRID", "Refused (403)"]);
+    expect(cells(screen.getAllByTestId("act")[1]!).slice(1)).toEqual(["a person, 41111111", "Gave GRID", "Customer 51111111", "amount: 5 GRID", "–", "Refused (403)"]);
     expect(screen.queryByRole("button", { name: "Show older ones" })).toBeNull();
   });
+
+  it.each([
+    [{ before: { held: false }, after: { held: true } }, "stopped: no, then yes"],
+    [{ before: { available: "5000000000" }, after: { available: "8000000000" } }, "balance: 5 GRID, then 8 GRID"],
+    [{ before: { frozen: true } }, "stopped: yes"],
+    [{ after: { trusted: false } }, "may work with private apps: now no"],
+    [{}, ""],
+  ])("says how it stood and how it stands: %j", (act, words) => expect(change(act)).toBe(words));
 
   it("shows an act that has no words yet as it was called", () => {
     expect(actWords("POST /something/new")).toBe("POST /something/new");

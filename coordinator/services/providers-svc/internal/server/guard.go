@@ -62,6 +62,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			Mount(deps)(r)
 			r.Get("/internal/v1/providers/{id}/build-trust", getBuildTrust(deps.Store))
 			r.Put("/internal/v1/providers/{id}/build-trust", putBuildTrust(deps.Store))
+			r.Put("/internal/v1/providers/{id}/stop", stopProvider(deps.Store))
 			r.Post("/internal/v1/providers/{id}/build-check", askForCheck(deps.Store))
 			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
 			if leaver, ok := deps.Store.(store.Leaver); ok {
@@ -92,7 +93,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				if p.Removed() {
 					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
 				}
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey})
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Held()})
 			})
 		})
 	}

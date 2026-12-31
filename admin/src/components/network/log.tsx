@@ -38,6 +38,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/alarms/, "Closed an alarm"],
   [/build-trust$/, "Said whether a computer may work"],
   [/^POST \/providers\/.*removal$/, "Took a computer out"],
+  [/^PUT \/providers\/.*stop$/, "Stopped a computer, or let it work again"],
   [/^GET \/providers/, "Looked at a computer"],
   [/^POST \/programs/, "Ordered a version of the program"],
   [/^POST \/earnings/, "Stopped payouts, or let them go on"],
@@ -55,11 +56,30 @@ function About({ act, said }: Act) {
   return <span className="soft">–</span>;
 }
 
+const word = (name: string, value: unknown) =>
+  value === "(not kept)" ? "not kept here"
+    : (name === "amount" || name === "available") && /^-?\d+$/.test(String(value)) ? formatGrid(String(value))
+      : typeof value === "boolean" ? (value ? "yes" : "no")
+        : typeof value === "object" ? JSON.stringify(value) : String(value);
+
 const details = (said?: Record<string, unknown>) =>
   Object.entries(said ?? {})
     .filter(([name]) => name !== "workspace_id")
-    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${value === "(not kept)" ? "not kept here" : name === "amount" && /^\d+$/.test(String(value)) ? formatGrid(String(value)) : typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${word(name, value)}`)
     .join(", ");
+
+const STANDS: Record<string, string> = {
+  held: "stopped", trusted: "may work with private apps", removed: "taken out", available: "balance", frozen: "stopped", stopped: "payouts stopped",
+};
+
+/** How it stood and how it stands: "stopped: no, then yes". Of what was refused only how it stood. */
+export const change = ({ before, after }: Pick<Act, "before" | "after">) =>
+  [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
+    .map((name) => {
+      const [was, is] = [before, after].map((all) => (all && name in all ? word(name, all[name]) : undefined));
+      return `${STANDS[name] ?? name.replace(/_/g, " ")}: ${was === undefined ? `now ${is}` : is === undefined ? was : `${was}, then ${is}`}`;
+    })
+    .join("; ");
 
 const how = ({ status }: Act) => (status === undefined ? "Not known" : status < 400 ? "Done" : `Refused (${status})`);
 
@@ -93,7 +113,7 @@ export function Log() {
         {!first.data && !first.error ? <p className="soft none">It is being looked at.</p> : null}
         {first.data && !all.length ? <p className="soft none">Nothing stands here yet.</p> : null}
         {all.length ? (
-          <Table label="What administrators did" heads={["When", "Who", "What", "About", "With", "How it ended"]}>
+          <Table label="What administrators did" heads={["When", "Who", "What", "About", "With", "Before, then after", "How it ended"]}>
             {all.map((a) => (
               <tr key={a.id} data-testid="act">
                 <td className="nw">{when(a.at)}</td>
@@ -101,6 +121,7 @@ export function Log() {
                 <td>{actWords(a.act)}</td>
                 <td><About {...a} /></td>
                 <td>{details(a.said) || <span className="soft">–</span>}</td>
+                <td>{change(a) || <span className="soft">–</span>}</td>
                 <td style={a.status !== undefined && a.status >= 400 ? { color: "var(--bad)" } : undefined}>{how(a)}</td>
               </tr>
             ))}

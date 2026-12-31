@@ -35,7 +35,8 @@ const oneLook = time.Hour
 var kept = map[string]bool{
 	"id": true, "workspace_id": true, "amount": true, "frozen": true, "transaction": true, "looked": true, "sent_back": true,
 	"transfers": true, "stopped": true, "sender": false, "reason": false, "by": false, // ledgerCall
-	"trusted": true,                                                                                                                              // BuildTrust
+	// BuildTrust; "stopped" and "reason" are of StopComputer too
+	"trusted": true,
 	"version": true, "way": true, "share": true, "machines": true, "every_system": true, "due": true, "now": true, "insist": true, "what": false, // Programs
 	"mail": false, "wants": false, // Wishes, FindPerson
 }
@@ -61,7 +62,7 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 				return
 			}
-			route, act, err := actOf(r)
+			route, act, ids, err := actOf(r)
 			if err != nil {
 				writeError(w, http.StatusBadRequest, "bad_request", "invalid id")
 				return
@@ -83,7 +84,10 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 					return
 				}
 			}
-			id, err := a.beginAct(r.Context(), by, act, said)
+			// How the thing stands belongs to the log too. A look changes nothing.
+			change := r.Method + " " + route
+			before := a.stands(r.Context(), change, ids, said)
+			id, err := a.beginAct(r.Context(), by, act, said, before)
 			if err != nil {
 				writeFault(w, r, fmt.Errorf("%s by %s could not be written down, so it was not done: %w", act, by, err))
 				return
@@ -96,7 +100,11 @@ func (a *API) Acts() func(http.Handler) http.Handler {
 				// The page may be closed by now. How it ended is written down all the same.
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 				defer cancel()
-				if err := a.endAct(ctx, id, status); err != nil {
+				var after map[string]any
+				if before != nil && status < http.StatusBadRequest {
+					after = a.stands(ctx, change, ids, said)
+				}
+				if err := a.endAct(ctx, id, status, after); err != nil {
 					a.Logger.ErrorContext(ctx, "how an act ended could not be written down", slog.Int64("id", id),
 						slog.Int("status", status), slog.String("err", err.Error()))
 				}
@@ -201,11 +209,12 @@ func asIs(r *http.Request) string {
 // computer that a look is about. The name is made from the route and not from the path as it came. An id stands in it in
 // one form only, whichever of its forms was asked with, and what cannot be an id is an error: the log would not say whom
 // it was about, and two people would count as the same look.
-func actOf(r *http.Request) (route, act string, err error) {
+func actOf(r *http.Request) (route, act string, ids map[string]string, err error) {
 	here, found := chi.RouteContext(r.Context()), chi.NewRouteContext()
 	if here == nil || here.Routes == nil || !here.Routes.Match(found, r.Method, r.URL.Path) {
-		return "", "", nil
+		return "", "", nil, nil
 	}
+	ids = map[string]string{}
 	route = strings.TrimPrefix(strings.TrimPrefix(found.RoutePattern(), "/api/v1"), "/admin")
 	act = r.Method + " " + route
 	for i, name := range found.URLParams.Keys {
@@ -216,8 +225,9 @@ func actOf(r *http.Request) (route, act string, err error) {
 		if id, err := uuid.Parse(value); err == nil {
 			value = id.String()
 		} else if !partID.MatchString(value) {
-			return "", "", errors.New("invalid id")
+			return "", "", nil, errors.New("invalid id")
 		}
+		ids[name] = value
 		act = strings.Replace(act, "{"+name+"}", value, 1)
 	}
 	for _, name := range []string{"customer", "machine"} {
@@ -225,7 +235,7 @@ func actOf(r *http.Request) (route, act string, err error) {
 			act += " " + name + "=" + id.String()
 		}
 	}
-	return route, act, nil
+	return route, act, ids, nil
 }
 
 // listOfComputers is asked with POST and changes nothing (Computers).
@@ -313,16 +323,24 @@ func asKept(value any) (any, bool) {
 	return nil, false
 }
 
-func (a *API) beginAct(ctx context.Context, by, act string, said map[string]any) (int64, error) {
+func (a *API) beginAct(ctx context.Context, by, act string, said, before map[string]any) (int64, error) {
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	err := a.tellActs(ctx, "/internal/v1/acts", map[string]any{"by": by, "act": act, "said": said}, http.StatusCreated, &out)
+	in := map[string]any{"by": by, "act": act, "said": said}
+	if before != nil {
+		in["before"] = before
+	}
+	err := a.tellActs(ctx, "/internal/v1/acts", in, http.StatusCreated, &out)
 	return out.ID, err
 }
 
-func (a *API) endAct(ctx context.Context, id int64, status int) error {
-	return a.tellActs(ctx, fmt.Sprintf("/internal/v1/acts/%d/end", id), map[string]int{"status": status}, http.StatusNoContent, nil)
+func (a *API) endAct(ctx context.Context, id int64, status int, after map[string]any) error {
+	in := map[string]any{"status": status}
+	if after != nil {
+		in["after"] = after
+	}
+	return a.tellActs(ctx, fmt.Sprintf("/internal/v1/acts/%d/end", id), in, http.StatusNoContent, nil)
 }
 
 func (a *API) tellActs(ctx context.Context, path string, in any, want int, out any) error {

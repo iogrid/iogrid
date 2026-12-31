@@ -143,6 +143,12 @@ func TestPgStore_Pause(t *testing.T) {
 	testPause(t, NewPostgres(pool))
 }
 
+func TestPgStore_Hold(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	testHold(t, NewPostgres(pool))
+}
+
 func TestPgStore_Programs(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()

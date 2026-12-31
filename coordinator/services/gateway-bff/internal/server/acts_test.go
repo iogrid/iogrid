@@ -96,9 +96,10 @@ func TestActs(t *testing.T) {
 	grant := `{"id":"g1","workspace_id":"` + other + `","amount":"5","reason":"a gift"}`
 	said := map[string]any{"id": "g1", "workspace_id": other, "amount": "5", "reason": "(not kept)"}
 	sent := "billing POST /v1/credit/grants " + strings.TrimSuffix(grant, "}") + `,"by":"` + person + `"}`
-	call("ADMIN", "POST", "/credit/grants", grant, 200, act("POST /credit/grants", said), sent, end(200))
+	stands := "billing GET /v1/credit/accounts/" + other + "/balance"
+	call("ADMIN", "POST", "/credit/grants", grant, 200, stands, act("POST /credit/grants", said), sent, end(200))
 	says = http.StatusConflict
-	call("ADMIN", "POST", "/credit/grants", grant, 409, act("POST /credit/grants", said), sent, end(409))
+	call("ADMIN", "POST", "/credit/grants", grant, 409, stands, act("POST /credit/grants", said), sent, end(409))
 	says = http.StatusOK
 
 	// Nobody else gets as far as the log.
@@ -161,7 +162,7 @@ func TestActs(t *testing.T) {
 
 	// The log cannot be written: nothing happens, and nobody is looked at.
 	full = true
-	call("ADMIN", "POST", "/credit/grants", grant, 503)
+	call("ADMIN", "POST", "/credit/grants", grant, 503, stands)
 	call("ADMIN", "GET", "/credit/accounts/"+person+"/balance", "", 503)
 	call("ADMIN", "GET", "/alarms", "", 200, "billing GET /v1/alarms")
 }

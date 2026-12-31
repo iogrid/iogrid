@@ -62,6 +62,7 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
+| PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
 
 ### Consumer VPN (`/vpn`)
 

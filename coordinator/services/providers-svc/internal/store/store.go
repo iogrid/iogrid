@@ -138,6 +138,8 @@ type Provider struct {
 	RemovedAt  time.Time
 	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
 	PausedAt time.Time
+	// HeldAt is changed by Hold only. See Held.
+	HeldAt time.Time
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -233,11 +235,15 @@ type Store interface {
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer.
+	// surfaced as a warning by the caller). paused, for the answer: Provider.Paused or Provider.Held.
 	UpdateLastSeen(ctx context.Context, id string, at time.Time) (paused bool, err error)
 	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
+	// Hold is for Provider.Held, with an audit entry for each word. by is the administrator's user id,
+	// and the owner reads the reason. was: it was held before. ErrNotTrustable: it has no key, so it
+	// cannot connect at all.
+	Hold(ctx context.Context, id string, on bool, by, reason string) (was bool, err error)
 	// CountOwnersAt returns how many owners have an active provider that is
 	// seen under this address and was heard after since.
 	CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error)
@@ -367,6 +373,7 @@ type memStore struct {
 	ai            []AIComputer
 	listeners     map[string][]string // which models a machine shall listen with; "": all
 	terms         map[string]map[string]bool // the last answer of an owner to a version of the terms
+	held          map[string]hold // by the key of the machine
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent
@@ -379,6 +386,7 @@ func NewInMemory() Store {
 		configs:   make(map[string]*SchedulingConfig),
 		tokens:    make(map[string]*PairingToken),
 		programs:  make(map[string]Program),
+		held:      make(map[string]hold),
 		subs:      make(map[string][]chan AuditEvent),
 	}
 }
@@ -430,7 +438,8 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	}
 	copy := *p
 	was := m.providers[p.ID]
-	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
+	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
+	copy.PausedAt, copy.HeldAt = was.PausedAt, was.HeldAt
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -447,7 +456,7 @@ func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) (b
 		return false, ErrNotFound
 	}
 	p.LastSeenAt = at
-	return p.Paused(), nil
+	return p.Paused() || p.Held(), nil
 }
 
 func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {
@@ -714,6 +723,7 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 	if _, err := mergePaired(p, owned, now); err != nil {
 		return nil, err
 	}
+	p.HeldAt = m.held[string(p.PublicKey)].at
 	stored := *p
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID

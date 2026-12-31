@@ -587,6 +587,9 @@ export interface MachineProgram {
   refused: boolean;
   /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
   paused_at?: string;
+  /** Since when ioGrid has stopped it, and the reason for its owner. What runs there goes to its end. */
+  stopped_at?: string;
+  stopped_why?: string;
 }
 
 export interface MacSays {

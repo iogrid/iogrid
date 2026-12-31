@@ -114,6 +114,7 @@ type Trust struct {
 	MustHave string `json:"must_have"`
 	Cut      bool   `json:"cut"`
 	Paused   bool   `json:"paused"` // by its owner on the website
+	Held     bool   `json:"held"`   // by an administrator
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
 	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
@@ -124,9 +125,18 @@ type Trust struct {
 // agreed: programs of others may go there.
 func (t Trust) agreed() bool { return t.Programs != nil && *t.Programs }
 
-// mayNotHave: the machine must not have this program, also when it runs there already.
-func (t Trust) mayNotHave(w *store.Workload) bool {
-	return w.Type == store.TypeProgram && t.Programs != nil && !*t.Programs && !t.ofItsOwner(w)
+// mustLeave says why this program must not go on there, or nothing. A machine that an administrator has stopped keeps
+// what comes to an end by itself. A program that stays for as long as its customer wants would never leave, and
+// customers would go on to be sent to it.
+func (t Trust) mustLeave(w *store.Workload) string {
+	switch {
+	case w.Type != store.TypeProgram || t.ofItsOwner(w):
+	case t.Programs != nil && !*t.Programs:
+		return "its computer is not for programs any more"
+	case t.Held && t.OwnerUserID != "" && w.Program.EndsAfterSecs == 0:
+		return "ioGrid has stopped its computer"
+	}
+	return ""
 }
 
 func (t Trust) ofItsOwner(w *store.Workload) bool {
@@ -138,6 +148,8 @@ func (t Trust) nothingNew() string {
 	switch {
 	case t.MustHave != "":
 		return preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	case t.Held:
+		return "ioGrid has stopped this machine; its page on the website says why"
 	case t.Paused:
 		return "you have paused this machine on the website"
 	}
@@ -446,8 +458,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		if err != nil {
 			return nil, nil, err
 		}
-		if t.mayNotHave(w) {
-			if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err == nil {
+		if why := t.mustLeave(w); why != "" {
+			if err := d.takeProgram(ctx, a, why); err == nil {
 				continue
 			}
 		}
@@ -679,7 +691,7 @@ func (d *D) CheckTrust(ctx context.Context, w *store.Workload, providerID string
 }
 
 // trust asks providers-svc about a machine. If that does not answer, there is an error, and with it
-// what held the machine back in the last answer (MustHave, Paused), and nothing else of it. That counts
+// what held the machine back in the last answer (MustHave, Paused, Held), and nothing else of it. That counts
 // until the next answer, however long it takes; a service that has just started has had no answer yet
 // and holds nothing back, so then only the pause that the program itself knows of counts.
 func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
@@ -694,7 +706,7 @@ func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 		return Trust{}, err
 	}
 	if t.nothingNew() != "" {
-		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused})
+		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused, Held: t.Held})
 	} else {
 		d.heldBack.Delete(providerID)
 	}

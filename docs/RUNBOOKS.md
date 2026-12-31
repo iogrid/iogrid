@@ -1304,6 +1304,8 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
 
 **That is no way around a stop by ioGrid.** A suspended machine that its owner removes stays suspended, and cannot be added again until an administrator has lifted that.
 
+**An administrator stops a computer** with "Stop this computer" on its page in the console (`Network`, then `Computers`), with a reason that its owner reads. From then on it gets no new build, phone or program, and no new VPN connection. What runs there goes to its end; a customer's program without an end moves to another computer. "Let it work again" lifts it. The stop lies on the key of the computer: taking it out and adding it again, also under another account, changes nothing. It is not the suspension above, which voids the key and cuts off everything that runs at once.
+
 The program stays on the Mac until somebody runs `iogridd uninstall` there. That does not tell the server: the machine then stands in the owner's list as not reachable until he removes it.
 
 ### 7.5 Limits

@@ -76,7 +76,9 @@ export type WorkOrder = {
 };
 
 export type Account = { user: string; mail: string; since: string; last?: string; workspaces: string[] | null; leaving?: boolean };
-export type Act = { id: number; at: string; by: string; who?: string; act: string; said?: Record<string, unknown>; status?: number };
+export type Act = { id: number; at: string; by: string; who?: string; act: string; said?: Record<string, unknown>; status?: number; before?: Standing; after?: Standing };
+/** What an act changes, as it stood before it or stands after it. */
+export type Standing = Record<string, unknown>;
 export type VpnDay = { day: string; region: string; connections: number; customers: number; bytes_in: number; bytes_out: number };
 export type Refusal = { day: string; region: string; why: string; times: number };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
@@ -159,7 +161,8 @@ export function useComputers(): { all: Computer[] | null; looks: Look<object>[];
 const PLATFORM: Record<string, string> = { ios: "iPhone builds", android: "Android builds" };
 
 /** What a computer does for others now, in words. */
-export function does({ vpn, offer }: Computer): string[] {
+export function does({ vpn, offer, program }: Computer): string[] {
+  if (program?.stopped_at) return ["stopped by us"];
   const builds = (offer?.platforms ?? []).map((p) => PLATFORM[p] ?? `${p} builds`);
   return [
     ...(vpn?.online ? ["VPN"] : []),

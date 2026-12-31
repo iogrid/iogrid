@@ -4,20 +4,24 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Facts, Head, Machine, Section, Trouble } from "@/design";
+import { Button, ButtonLink, Facts, Head, Machine, Section, Trouble } from "@/design";
 import { useNow } from "@/lib/look";
-import { ago, count, when } from "@/lib/words";
+import { ago, count, sentence, when } from "@/lib/words";
 
 import { writeTo } from "../asked/people";
+import { Done } from "../cases";
 import { pageOf, pageOfMac } from "../people/find";
 import { both, does, type Of, placeName, useAccounts, useComputers, useConnections, useOrders, whose } from "./data";
 import { Again, bytes, Connections, duration, namesOf, Orders, Who } from "./network";
+import { StopComputer } from "./stop";
 
 /** One computer: what it is, what it does, who is on it now and who was. */
 export function OneComputer({ id }: { id: string }) {
   const now = useNow();
   const { all, looks } = useComputers();
   const accounts = useAccounts();
+  const [asks, setAsks] = React.useState(false);
+  const [says, setSays] = React.useState<string | null>(null);
   const c = all?.find((one) => one.id === id);
   const failed = looks.find((l) => l.error)?.error;
   const owner = c?.owner && whose(accounts.data?.accounts, c.owner);
@@ -32,19 +36,30 @@ export function OneComputer({ id }: { id: string }) {
             </span>
           ) : all ? "A computer that is not in the list" : "A computer"
         }
-        lead={c ? `${c.place ? `${c.place}. ` : ""}${c.there ? "It is there now." : `It is not there. Seen ${ago(c.seen, now)}.`}` : all ? id : "It is being looked at."}
+        lead={c ? `${c.place ? `${c.place}. ` : ""}${c.there ? "It is there now." : `It is not there. Seen ${ago(c.seen, now)}.`}${c.program?.stopped_at ? " We have stopped it: it gets nothing new, and what runs there goes to its end." : ""}` : all ? id : "It is being looked at."}
         back={{ href: "/network", word: "Network" }}
       >
-        <ButtonLink href={pageOfMac(id)} look="line">
-          Settings and earnings
-        </ButtonLink>
+        <div className="row">
+          <ButtonLink href={pageOfMac(id)} look="line">
+            Settings and earnings
+          </ButtonLink>
+          {c?.program ? (
+            <Button look="line" onClick={() => setAsks(true)}>
+              {c.program.stopped_at ? "Let it work again" : "Stop this computer"}
+            </Button>
+          ) : null}
+        </div>
       </Head>
       <div className="sec end">
+        {says ? <Done>{says}</Done> : null}
         {failed ? <Trouble>Not all of it could be loaded: {failed}</Trouble> : null}
         {c ? (
           <Facts
             facts={[
-              { name: "Does for others now", value: does(c).join(", ") || "nothing" },
+              c.program?.stopped_at
+                ? { name: "Stopped by us", value: when(c.program.stopped_at), bad: true }
+                : { name: "Does for others now", value: does(c).join(", ") || "nothing" },
+              c.program?.stopped_at ? { name: "Why", value: sentence(c.program.stopped_why ?? "") } : null,
               c.offer?.cannot_build ? { name: "Takes no builds, because", value: c.offer.cannot_build, bad: true } : null,
               c.version ? { name: "Version of ioGrid", value: c.version } : null,
               c.owner ? { name: "Belongs to", value: <Link href={pageOf({ user: c.owner }) as Route}>{owner ? owner.mail : `a person, ${c.owner.slice(0, 8)}`}</Link> } : null,
@@ -58,6 +73,15 @@ export function OneComputer({ id }: { id: string }) {
         ) : null}
         <Did of={{ machine: id }} without="computer" now={now} names={namesOf(all)} accounts={accounts} />
       </div>
+      <StopComputer
+        ask={asks && c?.program ? { name: c.name, program: c.program } : null}
+        onClose={() => setAsks(false)}
+        onDone={(so) => {
+          setAsks(false);
+          setSays(so);
+          void Promise.all(looks.map((l) => l.again()));
+        }}
+      />
     </>
   );
 }

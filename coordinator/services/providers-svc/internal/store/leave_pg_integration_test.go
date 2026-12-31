@@ -38,6 +38,7 @@ func TestPgStore_NothingIsLeftOfAnOwner(t *testing.T) {
 	nobody := map[string]string{
 		"ai_listeners":     "the number of a computer and what an operator has chosen for it; EndOwner deletes it all the same",
 		"earnings_entries": "the number of a computer and what it did",
+		"held_computers":   "the key of a computer that an administrator has stopped, and why; it stays, so that the computer cannot come back under another account",
 		"programs":         "the number of a computer and its version",
 		"program_orders":   "what an operator has ordered for computers",
 		"proofs":           "the last proof a computer showed of itself, by its provider id; EndOwner deletes it with the computer",

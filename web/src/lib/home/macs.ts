@@ -197,7 +197,13 @@ export function macSays(m: HomeMac): Says {
       return { is: "cannot work right now.", text, short: "not now" };
     }
     case "stopped":
-      return { is: "takes no work.", text: "ioGrid has stopped it. Write to us at support@iogrid.org.", short: "is stopped" };
+      return {
+        is: "takes no work.",
+        text: m.why
+          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new, and what runs there goes to its end. Questions? Write to us at support@iogrid.org.`
+          : "ioGrid has stopped it. Write to us at support@iogrid.org.",
+        short: "is stopped",
+      };
     case "small":
       return { is: "is connected.", text: tooSmall(m), short: "is connected" };
     default:

@@ -15,6 +15,10 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
+// mayWork leaves out the computers that their owner or ioGrid lets rest.
+const mayWork = ` p.build_trusted_at IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL AND p.status IN ('active', 'offline')
+			   AND NOT EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = p.public_key) `
+
 // Run tells it until ctx ends.
 func Run(ctx context.Context, pool *pgxpool.Pool, identityURL, serviceToken string, log *slog.Logger) {
 	news.New(identityURL, serviceToken, log, ready(pool), silent(pool)).Run(ctx)
@@ -28,13 +32,13 @@ func ready(pool *pgxpool.Pool) news.Look {
 			SELECT p.id, p.owner_user_id, max(c.answered_at), p.id::text
 			  FROM build_checks c JOIN providers p ON p.id = c.provider_id
 			 WHERE c.answer AND c.answered_at > now() - interval '24 hours'
-			   AND p.build_trusted_at IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL AND p.status IN ('active', 'offline')
+			   AND `+mayWork+`
 			 GROUP BY p.id ORDER BY p.id`)
 	}
 }
 
 // silent are the computers that may work and gave no sign for more than an hour, and less than three.
-// One that its owner has paused or taken away is silent with a reason.
+// One that its owner has paused or taken away, or that ioGrid has stopped, is silent with a reason.
 //
 // When most of all computers fall silent together, it is not they that are silent but we that do
 // not hear them. Nobody gets a mail about that.
@@ -48,7 +52,7 @@ func silent(pool *pgxpool.Pool) news.Look {
 			SELECT p.id, p.owner_user_id, p.last_seen_at, p.id || ' ' || extract(epoch FROM p.last_seen_at)::bigint
 			  FROM providers p, heard h
 			 WHERE p.last_seen_at BETWEEN now() - interval '3 hours' AND now() - interval '1 hour'
-			   AND p.build_trusted_at IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL AND p.status IN ('active', 'offline')
+			   AND `+mayWork+`
 			   AND NOT (h.before >= 3 AND h.before > h.now)
 			 ORDER BY p.id`)
 	}
