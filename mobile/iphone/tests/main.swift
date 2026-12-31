@@ -115,6 +115,7 @@ check("answers keep it alive", (1..<60).allSatisfy { !pulse.isLost(counters($0 *
 let lostAt = (1..<20).first { pulse.isLost(counters(59_000, 59_000 + $0 * 148, at(295)), at: at(295 + $0 * 5)) }
 check("20 seconds of questions without an answer are enough", lostAt == 5)
 pulse = Pulse()
+_ = pulse.isLost(counters(59_000, 59_000, at(295)), at: at(295))
 let deafAt = (1..<20).first { pulse.isLost(counters(59_000 + $0 * 148, 59_000 + $0 * 500, at(295)), at: at(295 + $0 * 5)) }
 check("a computer that only begins anew does not answer", deafAt == 5)
 pulse = Pulse()
