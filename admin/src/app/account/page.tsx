@@ -17,6 +17,10 @@ import { Door } from "./door";
 
 export const metadata = { title: "Sign in" };
 
+/** This page again, with what to say. Not inside the page: a step can take no function with it. */
+const thisPage = (callbackUrl: string, problem?: string) =>
+  `/account?${new URLSearchParams({ callbackUrl, ...(problem && { code: problem }) })}` as Route;
+
 /**
  * The sign-in page of this app. Its cookie holds for this address alone (src/auth.config.ts): signing in
  * here is no sign-in at the website, and the other way round. Whoever is in already goes on to where he
@@ -72,11 +76,9 @@ export default async function SignInPage({
     );
     redirect(url as Route);
   }
-  const here = (problem?: string) =>
-    `/account?${new URLSearchParams({ callbackUrl: next, ...(problem && { code: problem }) })}` as Route;
   async function sendCode(formData: FormData) {
     "use server";
-    redirect(here(await askForCode(String(formData.get("email") ?? ""))));
+    redirect(thisPage(next, await askForCode(String(formData.get("email") ?? ""))));
   }
   async function signInWithCode(formData: FormData) {
     "use server";
@@ -88,12 +90,12 @@ export default async function SignInPage({
       problem = err instanceof CodeRefused ? err.code : "fault";
       if (problem === "stranger") await forgetCode(); // the code is used up
     }
-    redirect(problem ? here(problem) : (next as Route));
+    redirect(problem ? thisPage(next, problem) : (next as Route));
   }
   async function anotherAddress() {
     "use server";
     await forgetCode();
-    redirect(here());
+    redirect(thisPage(next));
   }
 
   if (sent) {
