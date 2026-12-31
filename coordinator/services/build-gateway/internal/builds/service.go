@@ -1163,9 +1163,14 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 		}
 	}
 	if lives {
-		// No other Mac can go on with a phone: it has ended, and the minutes that it ran are paid.
+		// No other Mac can go on with a phone: it has ended, and the minutes that it ran are paid, until the last
+		// sign of life of its Mac. What an end charges stays charged, so without an answer it is tried again.
+		st, err := s.dispatcher.Lookup(ctx, b.ID)
+		if err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild) {
+			return nil, fmt.Errorf("the last sign of life of its Mac: %w", err)
+		}
 		ended, err := s.applyStatus(ctx, b.ID, statusUpdate{
-			next: StatusCancelled, note: "the " + b.Host() + " of this phone stopped", exitCode: -1, withdraw: true,
+			next: StatusCancelled, note: "the " + b.Host() + " of this phone stopped", exitCode: -1, finishedAt: st.LeftAt, withdraw: true,
 		})
 		if err == nil {
 			s.withdraw(ctx, ended)

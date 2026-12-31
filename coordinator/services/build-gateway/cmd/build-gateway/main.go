@@ -207,7 +207,7 @@ func main() {
 	validator := keys.Validator(logger)
 	callers := workload.NewReceiver(workload.BuildGateway, logger)
 
-	mountPrograms, runningPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, builds: svc, validator: validator, ledger: ledger, callers: callers})
+	mountPrograms, runningPrograms, keysForPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, builds: svc, validator: validator, ledger: ledger, callers: callers})
 	mount := server.New(server.Deps{
 		Service:       svc,
 		Programs:      runningPrograms,
@@ -222,7 +222,7 @@ func main() {
 	})
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
 	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers, validator)
-	mountDevice := buildDevice(ctx, logger, pool, svc, callers)
+	mountDevice := buildDevice(ctx, logger, pool, svc, callers, keysForPrograms)
 
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,

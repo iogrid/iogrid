@@ -14,6 +14,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/device"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
@@ -46,12 +47,13 @@ type programParts struct {
 //	BUILD_GATEWAY_PROGRAMS_RUNS      copies of programs of a workspace at the same time, default 20.
 //	BUILD_GATEWAY_PROGRAMS_PER_HOUR  orders of a workspace in an hour, default 60.
 //	BUILD_GATEWAY_PROGRAMS_GRID      what the programs of a workspace may cost in a day, in GRID, default 500.
-//	                                 The page /connect/app names the 500 before a yes.
+//	                                 The page /connect/app names it before a yes.
 //	BUILD_GATEWAY_PROGRAMS_OURS      the workspaces of ioGrid's own programs, separated by commas. They go
 //	                                 first, have no limits and cost nothing. Without it there are none.
 //
-// The second answer is what of them runs on some computers, nil while they are off.
-func buildPrograms(p programParts) (func(chi.Router), func(context.Context, string, []string) ([]builds.Running, error)) {
+// The second answer is what of them runs on some computers, and the third what a key for them is good for. Both are
+// nil while they are off.
+func buildPrograms(p programParts) (func(chi.Router), func(context.Context, string, []string) ([]builds.Running, error), *device.Programs) {
 	billing := os.Getenv("BILLING_SVC_URL") // buildCredit has refused to start without it
 	h := programs.HTTP{
 		Validator:    auth.Customers(p.validator, billing, "programs", svcauth.Transport(os.Getenv(svcauth.EnvVar), workload.Transport(nil, map[string]string{workload.BillingSvc: billing})), p.builds.Closed),
@@ -68,7 +70,7 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 			p.builds.EndsWith(tables.EndWorkspace)
 			p.builds.EndsWithPerson(tables.EndPerson)
 		}
-		return h.Mount, nil // which says that they are off
+		return h.Mount, nil, nil // which says that they are off
 	}
 	queue, ok := buildDispatcher(p.logger).(programs.Queue)
 	providers := os.Getenv("PROVIDERS_SVC_URL")
@@ -113,5 +115,5 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 	go s.Run(p.ctx)
 	p.logger.InfoContext(p.ctx, "customers' programs", "ours", len(ours), "invited", len(invited), "everybody", everybody)
 	h.Service = s
-	return h.Mount, s.RunningOn
+	return h.Mount, s.RunningOn, &device.Programs{May: s.MayOrder, GridADay: strings.TrimSuffix(s.Limits.PerDay.String(), " GRID")}
 }

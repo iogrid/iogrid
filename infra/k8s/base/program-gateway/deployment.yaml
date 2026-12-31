@@ -145,6 +145,14 @@ spec:
             - name: SIGN_IN_HELP_FIND_TICKETS
               valueFrom:
                 configMapKeyRef: {name: build-gateway-config, key: SIGN_IN_HELP_FIND_TICKETS, optional: true}
+            # Or with a pass, which one of these public keys has signed (docs/operator/passes-for-a-mac.md): one, or two with
+            # a space between them. Empty: no pass is taken. And how many new iPhones a day takes with one: 100 without it.
+            - name: SIGN_IN_HELP_FIND_PASS_KEYS
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: SIGN_IN_HELP_FIND_PASS_KEYS, optional: true}
+            - name: SIGN_IN_HELP_FIND_SEATS_A_DAY
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: SIGN_IN_HELP_FIND_SEATS_A_DAY, optional: true}
           resources:
             requests:
               cpu: 50m

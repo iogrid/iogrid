@@ -1037,6 +1037,19 @@ describe("the time of a purchase", () => {
     expect(line).toHaveTextContent("4.00 dollars, paid late with Ping.");
   });
 
+  it.each<[string, object, Record<string, string | undefined>, boolean]>([
+    ["paid", { added: String(50 * GRID) }, { Balance: LABEL, Kind: undefined }, true],
+    ["a test", { added: String(50 * GRID), test: true }, { Balance: LABEL, Kind: "Test payment, nobody was charged" }, true],
+    ["given back", { state: "taken_back", taken_back: String(50 * GRID) }, { Balance: LABEL }, true],
+    ["never paid", { state: "expired" }, { Balance: LABEL, Paid: undefined }, false],
+  ])("says whose balance it was for, and that it is no tax invoice: %s", async (_, order, says, receipt) => {
+    topups.mockResolvedValue(shop([top("added", { id: OWN, ...order })]));
+    render(<Paper />);
+    const rows = await facts();
+    expect(Object.fromEntries(Object.keys(says).map((name) => [name, rows[name]]))).toEqual(says);
+    expect(screen.queryAllByText("This is a receipt, not a tax invoice.")).toHaveLength(receipt ? 1 : 0);
+  });
+
   it("is not made up where only the time of the order is known", async () => {
     topups.mockResolvedValue(shop([top("added", { id: OWN, added: String(50 * GRID) })]));
     const { unmount } = render(<Paper />);

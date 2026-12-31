@@ -45,7 +45,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right`. And `clear`, which our page never sends: it empties the field that has the cursor. Only an Android phone does it, and whoever asks looks first whether a field has the cursor. A relay or a device from before drops the word |
 | `{"t":"button","name":"home"}` | our page sends it only to [the phone of its owner](#the-phone-of-its-owner): a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
-| `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
+| `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture. Another `restart` before that word is the same one, not a second |
 | `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, or on [the phone of its owner](#the-phone-of-its-owner) the address of a web page, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |

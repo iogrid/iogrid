@@ -581,6 +581,50 @@ func TestAppStops(t *testing.T) {
 	}
 }
 
+// states are those among what the relay has heard.
+func states(all []got) (said []string) {
+	for _, g := range all {
+		if s, ok := g.message["state"].(string); ok {
+			said = append(said, s)
+		}
+	}
+	return said
+}
+
+const again = `{"t":"restart"}`
+
+// Who waits for the app presses "Start the app again" more than once. That is one restart, and all else that he does gets to the
+// new app in its order. When he has heard how it went, the next press is a new one.
+func TestManyPressesAreOneRestart(t *testing.T) {
+	const anew = "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toEnd
+	toEnd = 500 * time.Millisecond // all presses come before the first restart is over
+	defer func() { toEnd = before }()
+	w := newWorld(t)
+	w.connected()
+	w.until("the visitor has the phone", isState(running))
+	n := len(w.calls())
+	w.send(again, `{"t":"text","text":"abc"}`, again, `{"t":"key","key":"tab"}`, again, again, `{"t":"text","text":"d"}`, again)
+	if said := states(w.until("it runs", isState(running))); !slices.Equal(said, []string{launching, running}) {
+		t.Errorf("five presses: %q", said)
+	}
+	w.has(anew, anew, "letters: abc", "key 43", "letters: d")
+	w.send(again, `{"t":"key","key":"escape"}`)
+	if said := states(w.until("it runs once more", isState(running))); !slices.Equal(said, []string{launching, running}) {
+		t.Errorf("the press after that: %q", said)
+	}
+	w.has("key 41")
+	did := slices.DeleteFunc(w.calls()[n:], func(call string) bool {
+		return call != anew && !strings.HasPrefix(call, "letters: ") && !strings.HasPrefix(call, "key ")
+	})
+	if !slices.Equal(did, []string{anew, "letters: abc", "key 43", "letters: d", anew, "key 41"}) {
+		t.Errorf("what was done: %q", did)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestScreenStartsAgain(t *testing.T) {
 	w := newWorld(t)
 	w.connected()

@@ -108,9 +108,10 @@ the slice is never visible as a limit.
   about 32 times and ending it before it is there. That costs the maker no tokens, and is accepted: before, the same stranger could spend his tokens.
   *Rejected:* the hello of our program (it costs him the start); a price for a start (nobody asks for one, and the owner of the Mac would earn with slow starts);
   a number of starts a day (it hits who uses many phones for real); a free minute or two (a guess, and wrong for each platform).
-- **What a slice charges:** the full minutes until then, for the owner of the Mac earns them while the phone runs
+- **What a slice charges:** the full minutes until the last sign of life of the Mac, for the owner of the Mac earns them while the phone runs
   ([ADR 0009, section 10](./0009-providers-earn.md#10-a-phone-that-runs-for-days-an-earning-for-every-slice)). The end charges the
-  rest, so that all together are the started minutes of section 5.
+  rest, so that all together are the started minutes of section 5. Both take the same clock: a silent Mac gets nothing for its silent time, whichever of the
+  two comes first (#970). While `workloads-svc` does not answer, a slice counts until then, as before: a phone must not run unpaid because of a fault of ours.
 - **The balance ends:** the ledger gives the minutes that it still pays for. The page is told about 5 minutes ahead, the phone ends
   with `no_credit`, and what it used is charged. Credit that comes in between goes on with the phone. A start without any credit is refused.
 - **No answer:** the phone goes on for 24 hours beyond what is reserved: nothing ends a phone but its owner or an empty balance, and a
@@ -158,9 +159,9 @@ exactly this time**, source and results included (#887).
 |---|---|
 | never `running`: refused, cancelled before, no Mac in 24 hours, the VM did not start, or not within 8 hours | nothing |
 | the Mac was silent for 15 minutes, or its program says with `retry` that it was stopped | nothing for this attempt (READ `G:internal/builds/service.go:876-898`). Another Mac starts anew, once, on the same hold; if it ends in the same way there, the build is free. A phone starts nowhere else: see the next two rows |
-| the same silence, for a phone | what its slices have charged stays charged: the full minutes until the last slice, of the silent time too. What came after that slice is free. An operator can give back the slices too (`refund`, for the parts that are in no payout yet) |
+| the same silence, for a phone | every started minute until the last sign of life of the Mac, and none of the silent time. An operator can give back the slices too (`refund`, for the parts that are in no payout yet) |
 | the program says that it was stopped, for a phone | every started minute until then: that is the end of the phone |
-| cancelled after `running` | until the last sign of life of the Mac. A phone at least what its slices have charged: when the program of the Mac had been silent for some minutes before, up to 14 minutes more |
+| cancelled after `running` | until the last sign of life of the Mac, a phone too |
 | **everything else:** the command ended, time over, `exit_code` -1 | every started minute |
 | the Mac belongs to the one who has ordered ([ADR 0009](./0009-providers-earn.md)) | nothing, and he earns nothing. The credit is reserved all the same, for the Mac is not known at the order. A phone gives it back at its first slice (section 4) |
 
@@ -399,6 +400,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | Call | Only from |
 |---|---|
 | reserve, renew, close, "is the hold good" and a day of kept data at `billing-svc`, until piece 5 the end of a build there; an iOS build at `workloads-svc` | `build-gateway` |
+| what a workspace has, at `billing-svc` | `build-gateway`, and `program-gateway` before it reads a call for the AI |
 | grant, takeback, money from our wallet, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
 | the first workspace that a person owns, at `identity-svc` | `billing-svc` |

@@ -35,6 +35,7 @@ var noSecret = map[string]string{
 	"PHONE_KEY":                     "no setting: the name under which an order carries it, sealed",
 	"REFRESH_TOKEN_TTL":             "a duration",
 	"SERVER_PUBLIC_KEY_B64":         "a public key",
+	"SIGN_IN_HELP_FIND_PASS_KEYS":   "public keys",
 	"TLS_KEY_PATH":                  "a file already",
 	"USER_ROLE_ADMIN":               "no setting: a value of an enum",
 	"USER_ROLE_PROVIDER":            "no setting: a value of an enum",
