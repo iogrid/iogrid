@@ -1640,6 +1640,7 @@ dependencies = [
  "iogrid-sign-in-help",
  "iogrid-transport",
  "iogrid-ui-bridge",
+ "iogrid-update",
  "iogrid-wipe",
  "iogrid-workload-ai",
  "iogrid-workload-ios",
@@ -1757,7 +1758,12 @@ name = "iogrid-platform-linux"
 version = "0.1.19"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "iogrid-update",
+ "ring",
+ "rustix",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tracing",

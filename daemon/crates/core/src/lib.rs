@@ -18,6 +18,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(target_os = "linux")]
+pub mod answer;
 mod awake;
 pub mod capability_report;
 pub mod connect;
@@ -794,6 +796,36 @@ impl Supervisor {
             }
         }
 
+        #[cfg(not(target_os = "macos"))]
+        {
+            let program = self.program.clone();
+            self.bridge.update = Some(Arc::new(move || program.press()));
+        }
+        #[cfg(target_os = "linux")]
+        match answer::listen(&self.config.state_dir) {
+            Ok(listener) => {
+                let program = self.program.clone();
+                let state = self.config.state_dir.clone();
+                program.use_files(program::Files::of_the_service(&state));
+                let answers = answer::serve(listener, program.clone());
+                tasks.spawn(async {
+                    answers.await;
+                    Ok(())
+                });
+                // The installer sets up the job of root when this program has proved itself.
+                tasks.spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        program.use_files(program::Files::of_the_service(&state));
+                    }
+                });
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "root cannot ask this program how it is, so no new version comes by itself"
+            ),
+        }
+
         #[cfg(target_os = "macos")]
         tasks.spawn(async {
             log_file::keep_short(iogrid_platform_mac::service::LOG_FILE.as_ref()).await;
@@ -1215,9 +1247,6 @@ impl Supervisor {
             guard.clone(),
         ));
 
-        #[cfg(not(target_os = "macos"))]
-        self.program
-            .use_files(program::Files::of_the_service(&self.config.state_dir));
         if live_transport_config(&self.config).is_some() {
             let (program, view) = (self.program.clone(), self.bridge.view.clone());
             let http = coordinator_http(&self.config);
@@ -1346,7 +1375,7 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
 /// The certificate authority of a test, whose services have no public name.
 fn test_ca() -> Option<PathBuf> {
     let file = std::env::var_os("IOGRID_TEST_CA")?;
-    cfg!(feature = "stand-in-mac").then(|| file.into())
+    cfg!(any(feature = "stand-in-mac", feature = "update-kit")).then(|| file.into())
 }
 
 /// The credential of this host, or `None` (with an error in the log) when it

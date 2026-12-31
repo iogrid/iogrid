@@ -306,10 +306,15 @@ enum Cmd {
         #[arg(long, default_value = iogrid_workload_program::host::RUN)]
         run: PathBuf,
     },
-    /// What launchd starts as root to get a new version of iogridd, see docs/adr/0012.
+    /// What launchd or systemd starts as root to get a new version of iogridd, see docs/adr/0012 and 0029.
     #[cfg(unix)]
     #[command(hide = true)]
-    UpdateHost,
+    UpdateHost {
+        /// Only say, with the exit code, whether this build takes new versions by itself.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        can: bool,
+    },
     /// Print the installer of this version. The version before starts it for an update.
     #[command(hide = true)]
     Installer,
@@ -382,8 +387,21 @@ fn main() -> Result<()> {
         });
         std::process::exit(code);
     }
-    #[cfg(unix)]
-    if matches!(cli.command, Some(Cmd::UpdateHost)) {
+    #[cfg(target_os = "linux")]
+    if let Some(Cmd::UpdateHost { can }) = cli.command {
+        use iogrid_platform_linux::update_host;
+        if can {
+            anyhow::ensure!(
+                update_host::takes_updates(),
+                "this build does not update itself"
+            );
+            return Ok(());
+        }
+        let state_dir = cli.state_dir.context("the unit names the state folder")?;
+        return Ok(update_host::host(&state_dir)?);
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    if matches!(cli.command, Some(Cmd::UpdateHost {})) {
         let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
         return Ok(iogrid_platform_mac::update_host::host(&state_dir)?);
     }
@@ -532,7 +550,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost | Cmd::AiHost { .. }) => {
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost { .. } | Cmd::AiHost { .. }) => {
             unreachable!("main does it")
         }
         Some(Cmd::Installer) => unreachable!("main does it"),
@@ -561,10 +579,12 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Update) => match service_socket(&state_dir) {
             Some(socket) => ask_service(&socket, Question::Update).await,
-            None => anyhow::bail!(
-                "this machine gets a new version with the command of its installation, without a \
-                 code: https://iogrid.org/onboard"
-            ),
+            None => {
+                let said = status::update(&DaemonConfig::read(&state_dir)?).await;
+                let said = said.map_err(|why| anyhow::anyhow!("iogridd does not do that: {why}"));
+                println!("{}", said?);
+                Ok(())
+            }
         },
     }
 }
@@ -573,7 +593,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
 fn is_about_the_service(command: Option<&Cmd>) -> bool {
     matches!(
         command,
-        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume)
+        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume | Cmd::Update)
     )
 }
 
@@ -1469,6 +1489,11 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
         .collect();
     let folders = folders_to_remove(state_dir, &services);
     if cfg!(unix) && services.is_empty() && !folders.iter().any(|folder| folder.exists()) {
+        // The person has done his part, and this is the one of root.
+        #[cfg(target_os = "linux")]
+        if my_uid()? == 0 && Path::new(iogrid_platform_linux::update_host::WATCH).exists() {
+            return remove_the_updates();
+        }
         anyhow::bail!(
             "nothing is installed for this account: there is neither a service nor {}. Run this as the person who installed it, or name the folder with --state-dir",
             folders[0].display()
@@ -1503,7 +1528,10 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     #[cfg(unix)]
     run_stop().await?;
     #[cfg(target_os = "linux")]
-    remove_the_place()?;
+    {
+        remove_the_place()?;
+        remove_the_updates()?;
+    }
 
     println!("removed the service");
     for folder in folders.iter().filter(|folder| folder.exists()) {
@@ -1539,6 +1567,51 @@ fn remove_the_place() -> Result<()> {
             println!("removed {}", folder.display());
         }
     }
+    Ok(())
+}
+
+/// The job of root that gets new versions, if there is one. Somebody with a service of his own cannot
+/// remove it.
+#[cfg(target_os = "linux")]
+fn remove_the_updates() -> Result<()> {
+    use iogrid_platform_linux::update_host::{FOLDER, WATCH};
+    let watch = Path::new(WATCH);
+    if !watch.exists() {
+        return Ok(());
+    }
+    let me = std::env::current_exe()?;
+    if my_uid()? != 0 {
+        println!(
+            "What gets new versions of this program belongs to root and is still there. To remove \
+             that too: sudo {} uninstall",
+            me.display()
+        );
+        return Ok(());
+    }
+    let units = [
+        watch.with_extension("timer"),
+        watch.with_extension("service"),
+    ];
+    // The one that starts the others goes last, so whatever breaks off can be done again.
+    for unit in units.iter().map(PathBuf::as_path).chain([watch]) {
+        let name = unit.file_name().unwrap_or_default().to_string_lossy();
+        run_quietly("systemctl", &["disable", "--now", &name]);
+    }
+    let folder = Path::new(FOLDER);
+    if folder.exists() {
+        std::fs::remove_dir_all(folder).with_context(|| format!("remove {FOLDER}"))?;
+    }
+    let program = me.with_file_name(iogrid_update::PROGRAM);
+    for file in units.iter().chain([&program, &watch.to_path_buf()]) {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", file.display()))
+            }
+            _ => {}
+        }
+    }
+    run_quietly("systemctl", &["daemon-reload"]);
+    println!("removed what gets new versions of this program");
     Ok(())
 }
 
@@ -1678,6 +1751,19 @@ mod cli_tests {
     fn service_managers_can_start_run() {
         let cli = Cli::try_parse_from(["iogridd", "run"]).unwrap();
         assert!(matches!(cli.command, Some(Cmd::Run)));
+    }
+
+    /// What the unit and the installer of every version call.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_job_of_root_has_its_command() {
+        for (all, only_asks) in [
+            (&["iogrid-update", "update-host"][..], false),
+            (&["iogridd", "update-host", "--can"], true),
+        ] {
+            let cli = Cli::try_parse_from(all).unwrap();
+            assert!(matches!(cli.command, Some(Cmd::UpdateHost { can }) if can == only_asks));
+        }
     }
 
     /// The yes at a computer without an icon: Windows and Linux, and a Mac in its Terminal.

@@ -3,7 +3,7 @@
 //! Once a minute the program tells our service which version runs here and how far a new one
 //! is, and hears which one we want here. That is all the service can say: a version and
 //! whether it comes by itself. The rest is decided here and by root
-//! ([`iogrid_platform_mac::update_host`]), which takes only what Apple has signed for us.
+//! (`update_host` in the crate of each system), which takes only what is signed by us.
 //!
 //! - A version that is only offered waits for the owner: the button on the website, in the menu
 //!   at the top of his screen, or `iogridd update`.
@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, Utc};
-use iogrid_platform_mac::update::{said, want, Said, Step, Version, Wish, WISH};
+use iogrid_update::{said, want, Said, Step, Version, Wish, WISH};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -60,26 +60,11 @@ pub struct Files {
 }
 
 impl Files {
-    /// Where the service of this Mac has them, if root listens there.
-    #[cfg(target_os = "macos")]
+    /// Where the service of this computer has them, if root listens there.
     pub fn of_the_service(state_dir: &Path) -> Option<Self> {
-        let job = format!(
-            "/Library/LaunchDaemons/{}.plist",
-            iogrid_platform_mac::update_host::LABEL
-        );
-        Path::new(&job).exists().then(|| Self {
+        Some(Self {
             wish: state_dir.join(WISH),
-            said: iogrid_platform_mac::update::said_file(),
-        })
-    }
-
-    /// For coordinator/tests/builds, which plays root.
-    #[cfg(not(target_os = "macos"))]
-    pub fn of_the_service(state_dir: &Path) -> Option<Self> {
-        let said = std::env::var_os("IOGRID_TEST_UPDATE_SAID").map(PathBuf::from)?;
-        cfg!(feature = "stand-in-mac").then(|| Self {
-            wish: state_dir.join(WISH),
-            said,
+            said: where_root_says(state_dir)?,
         })
     }
 
@@ -106,6 +91,42 @@ impl Files {
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn where_root_says(_: &Path) -> Option<PathBuf> {
+    let label = iogrid_platform_mac::update_host::LABEL;
+    let job = format!("/Library/LaunchDaemons/{label}.plist");
+    let said = iogrid_platform_mac::update::said_file;
+    Path::new(&job).exists().then(said)
+}
+
+#[cfg(target_os = "linux")]
+fn where_root_says(state_dir: &Path) -> Option<PathBuf> {
+    use iogrid_platform_linux::update_host::{listens, said_file};
+    // coordinator/tests/builds plays root.
+    if cfg!(feature = "stand-in-mac") {
+        return std::env::var_os("IOGRID_TEST_UPDATE_SAID").map(PathBuf::from);
+    }
+    listens(state_dir).then(said_file)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn where_root_says(_: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// How a new version comes to a computer where root does not listen.
+fn by_hand() -> String {
+    let command = "To get it, run the command of the installation again, without a code: \
+                   https://iogrid.org/onboard";
+    #[cfg(target_os = "linux")]
+    if iogrid_platform_linux::is_from_a_package() {
+        return "It comes with the updates of this system, from its package manager.".into();
+    } else if !iogrid_platform_linux::update_host::takes_updates() {
+        return format!("This build does not update itself. {command}");
+    }
+    command.into()
 }
 
 /// `None`: it is not there. A clock that was set back makes it old: then it is tried again.
@@ -192,7 +213,7 @@ pub struct Update {
 }
 
 /// What this program says of itself: the job of root asks for the first four, and wants them of
-/// every later version ([`iogrid_platform_mac::update_host::Program`]).
+/// every later version ([`iogrid_update::Program`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Itself {
     /// Its version.
@@ -555,11 +576,10 @@ impl Program {
                     words += &format!(" {}", offer.what);
                 }
                 words
-                    + if can {
-                        " To get it: iogridd update"
+                    + &if can {
+                        " To get it: iogridd update".into()
                     } else {
-                        " To get it, run the command of the installation again, without a code: \
-                         https://iogrid.org/onboard"
+                        format!(" {}", by_hand())
                     }
             }
             State::Fetching if now.why.is_empty() => format!("Version {version} is on its way."),
@@ -811,7 +831,7 @@ mod tests {
         assert!(said.starts_with("Version 9.0.1 comes now"), "{said}");
         mac.program.go_on();
         assert_eq!(mac.wish(), "fetch 9.0.1\n");
-        // launchd has forgotten it: then root hears it again, but not all the time.
+        // The system has forgotten it: then root hears it again, but not all the time.
         let wish = mac.dir.path().join(WISH);
         for (old, again) in [(ASK / 2, false), (ASK, true)] {
             let file = std::fs::File::options().write(true).open(&wish).unwrap();

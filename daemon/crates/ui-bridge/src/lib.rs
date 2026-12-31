@@ -5,6 +5,7 @@
 //!  * `GET  /audit/stream`   — Server-Sent Events stream of every audit-log line.
 //!  * `GET  /audit/filters`  — active anti-abuse filter ruleset (for provider audit).
 //!  * `POST /config`         — replace the daemon's runtime config (JSON body).
+//!  * `POST /update`         — the owner takes the new version that is there.
 //!  * `GET  /earnings`       — today / this-week / this-month earnings summary.
 //!  * `POST /pair`           — one-time pairing token submission.
 //!  * `GET  /healthz`        — liveness probe (used by installers).
@@ -15,7 +16,7 @@
 //!
 //! Binds to `127.0.0.1:7777` by default (loopback only). The pairing
 //! endpoint enforces a one-shot token; every subsequent call to a
-//! protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
+//! protected route (`/state`, `/config`, `/update`, `/earnings`, `/audit/*`)
 //! requires `Authorization: Bearer <token>` where
 //! `<token>` is the pairing-derived bearer the supervisor generates +
 //! persists at pair time. Pre-pair the layer is pass-through (the
@@ -207,6 +208,9 @@ pub struct BridgeState {
     pub door: Option<Arc<dyn Door>>,
     /// What this Mac does, for its owner. When `None`, there is no such page.
     pub services: Option<Arc<dyn Services>>,
+    /// The owner says yes to a new version, and reads the answer. When `None`, POST /update
+    /// returns 503.
+    pub update: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// Pairing-derived bearer token (#438). When `Some(token)`, every
     /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
     /// requires `Authorization: Bearer <token>` and
@@ -238,6 +242,7 @@ impl Default for BridgeState {
             pair_handler: None,
             door: None,
             services: None,
+            update: None,
             bearer_token: Arc::new(Mutex::new(None)),
         }
     }
@@ -384,6 +389,7 @@ pub fn router(state: BridgeState) -> Router {
         .route("/audit/stream", get(get_audit_stream))
         .route("/audit/filters", get(get_audit_filters))
         .route("/config", post(post_config))
+        .route("/update", post(post_update))
         .route("/earnings", get(get_earnings))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -508,6 +514,11 @@ async fn post_config(
             Json(serde_json::json!({"ok": false, "error": "scheduler not wired"})),
         )
     }
+}
+
+async fn post_update(State(state): State<BridgeState>) -> Result<String, StatusCode> {
+    let take = state.update.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(take())
 }
 
 async fn get_earnings(State(state): State<BridgeState>) -> Json<EarningsView> {
@@ -771,6 +782,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_takes_a_new_version() {
+        let mut state = BridgeState::default().with_bearer_token(Some("tok-xyz".into()));
+        let ask = |state: &BridgeState, bearer| {
+            let mut ask = fresh_request("/update", bearer);
+            *ask.method_mut() = axum::http::Method::POST;
+            router(state.clone()).oneshot(ask)
+        };
+        let status = ask(&state, Some("tok-xyz")).await.unwrap().status();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let pressed = Arc::new(Mutex::new(0));
+        let button = pressed.clone();
+        state.update = Some(Arc::new(move || {
+            *button.lock() += 1;
+            "it comes".into()
+        }));
+        let status = ask(&state, None).await.unwrap().status();
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(*pressed.lock(), 0);
+        let status = ask(&state, Some("tok-xyz")).await.unwrap().status();
+        assert_eq!((status, *pressed.lock()), (StatusCode::OK, 1));
     }
 
     #[tokio::test]

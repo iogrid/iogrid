@@ -12,11 +12,23 @@ description = "iogridd platform-linux — systemd user unit paths, idle detectio
 name = "iogrid_platform_linux"
 path = "src/lib.rs"
 
+[features]
+# For installer/test/updates.sh: where the versions are, says the environment (src/update_host.rs).
+# It does not compile into a release.
+update-kit = []
+
 [dependencies]
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+iogrid-update = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["net"] }
 
 [dev-dependencies]
 tempfile = "3"
+base64 = "0.22"
+ring = "0.17"

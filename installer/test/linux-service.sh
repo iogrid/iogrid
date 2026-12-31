@@ -45,6 +45,8 @@ sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
     -e "s|=/run/iogrid-programs|=$L/run/iogrid-programs|" \
     -e "s|/sys/fs/cgroup/|$L/sys/fs/cgroup/|" \
     -e "s|=/etc/systemd/system/|=$L/etc/systemd/system/|" \
+    -e "s|=/usr/local/lib/iogrid-update|=$L/usr/local/lib/iogrid-update|" \
+    -e "s|=/usr/lib/systemd/user/|=$L/usr/lib/systemd/user/|" \
     -e "s|/var/lib/iogrid|$L/var/lib/iogrid|g" \
     -e "s|=/root\$|=$L/root|" \
     -e "s|/run/systemd/system|$L/run/systemd/system|" \
@@ -198,8 +200,29 @@ done
 [ "$to" != - ] || exec /bin/cat "$WWW/${1#https://*/}"
 exec cp "$WWW/${1#https://*/}" "$to"
 EOF
+# What starts the job that gets new versions: $L/units/update has a file for each that is enabled
+# and for each that runs. $L/update-pid is the job itself while it is at work.
 stand_in systemctl <<'EOF'
 #!/bin/bash
+case "$*" in *iogrid-update.*)
+    [ "$1" != show ] || { cat "$L/update-pid" 2>/dev/null || echo 0; exit; }
+    [ "$ME_NOW" = root ] || { echo "Interactive authentication required" >&2; exit 1; }
+    echo "$*" >>"$L/update-calls"
+    [ "$1" != enable ] || [ ! -e "$L/no-enable" ] || exit 1
+    for name in "$@"; do
+        case "$1 $name" in
+            *" iogrid-update.service")
+                pid=$(cat "$L/update-pid") && kill "$pid"
+                while alive "$pid"; do /bin/sleep 0.02; done
+                /bin/rm -f "$L/update-pid" ;;
+            "stop iogrid-update."*) /bin/rm -f "$L/units/update/$name.runs" ;;
+            "disable iogrid-update."*) /bin/rm -f "$L/units/update/$name."* ;;
+            "enable iogrid-update."*) [ -e "$L/etc/systemd/system/$name" ] && : >"$L/units/update/$name.enabled" || exit 1 ;;
+            *"start iogrid-update."*) [ -e "$L/etc/systemd/system/$name" ] && : >"$L/units/update/$name.runs" || exit 5 ;;
+        esac
+    done
+    exit ;;
+esac
 scope=system who=root file=$L/etc/systemd/system/iogridd.service
 if [ "$1" = --user ]; then shift; scope=user who=me file=$L/home/me/.config/systemd/user/iogridd.service; fi
 the-notes
@@ -270,6 +293,9 @@ case "$1" in
 here = socket.socket(socket.AF_UNIX)
 here.bind("place.sock")
 time.sleep(1000)' ;;
+    update-host)
+        KEY
+        [ "$*" = "update-host --can" ] ;;
     pair)
         read -r code
         [ "$code" = good ] || { echo "this code is wrong"; exit 4; }
@@ -283,15 +309,16 @@ time.sleep(1000)' ;;
             echo "programs = \"$IOGRID_PROGRAMS\""; } >"$state/config.toml" ;;
 esac
 EOF
-# offer <version> [broken, no-place or broken-place]: what the download server has
+# offer <version> [broken, no-place, broken-place or no-key]: what the download server has
 offer() {
-    broken=: place=:
+    broken=: place=: key=:
     case "${2:-}" in
+        no-key) key='exit 1' ;;
         broken) broken='echo changed >"$state/key.pem"; exit 1' ;;
         no-place) place='exit 2' ;;
         broken-place) place='[ "$2" = --help ] || exit 1' ;;
     esac
-    sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" -e "s/^        PLACE$/        $place/" "$work/iogridd" >"$work/www/latest/iogridd-linux-amd64"
+    sed -e "s/VERSION/$1/" -e "s|BROKEN|$broken|" -e "s/^        PLACE$/        $place/" -e "s/^        KEY$/        $key/" "$work/iogridd" >"$work/www/latest/iogridd-linux-amd64"
     sha256sum "$work/www/latest/iogridd-linux-amd64" >"$work/www/latest/iogridd-linux-amd64.sha256"
 }
 
@@ -304,7 +331,7 @@ bin=$L/usr/local/bin
 new_machine() {
     stop_all
     rm -rf "$L"
-    mkdir -p "$L"/{procs,tmp,root,var/lib,run/systemd/system,etc/systemd/system,opt,units/{system,user,place}} "$home" "$bin"
+    mkdir -p "$L"/{procs,tmp,root,var/lib,run/systemd/system,etc/systemd/system,opt,units/{system,user,place,update}} "$home" "$bin"
     mkdir -p "$L/sys/fs/cgroup" "$L/usr/local/lib"
     touch "$L/sys/fs/cgroup/cgroup.controllers"
     echo "$home" >"$L/persons"
@@ -329,11 +356,11 @@ go() {
     grep -q "could not be put back" "$work/out" || same "$(ls "$L/tmp" "$L/root")" "$left" "$how $*: copies that are left"
 }
 # Root asks what is in a folder of the person, and does nothing there.
-root_stays_out() {
+root_stays_out() { # <what> [another folder]
     local asks='test "\$1" "\$2" && echo yes|cat "\$1" 2>/dev/null|one=\$\(cksum <"\$1"\) && two=.*'
     asks+='|\{ test -L "\$1" && stat -c .*|left=40 way\(\) \{ .* \} way "\$1"|cd "\$1" 2>/dev/null && pwd -P'
     asks+='|if test -d "\$1"; then ls -A "\$1" 2>/dev/null .*'
-    if grep -F "$(sed 's|$|/|' "$L/persons")" "$L/by-root" | grep -vE "^sh -c ($asks) printf \. " \
+    if grep -F "$(sed 's|$|/|' "$L/persons"; [ -z "${2:-}" ] || echo "$2/")" "$L/by-root" | grep -vE "^sh -c ($asks) printf \. " \
         | grep -vE '^cat [^ ]*/config\.toml *$'; then
         fail "$1: root does something in a folder of the person"
     fi
@@ -826,3 +853,178 @@ done
 settings | grep -qx 'programs = "0"' || fail "the settings do not say it"
 runs_as iogrid "programs switched off"
 echo "passed: programs of customers, from the owner's yes to his no"
+
+# ---- new versions that come by themselves ----
+updater=$bin/iogrid-update
+update_unit=$L/etc/systemd/system/iogrid-update
+notes=$L/usr/local/lib/iogrid-update
+version_is() { same "$("$bin/iogridd" version)" "iogridd $1 (test)" "$2: the program"; }
+job_waits() { # <what>
+    same "$(ls "$L/units/update" | tr '\n' ' ')" "iogrid-update.path.enabled iogrid-update.path.runs iogrid-update.timer.enabled iogrid-update.timer.runs " \
+        "$1: what starts the job"
+}
+no_job() { # <what>
+    same "$rc" 0 "$1"
+    same "$(ls -d "$update_unit".* "$notes" "$updater" "$L/units/update/"* 2>/dev/null)" "" "$1: what is there of the job"
+}
+job_files() { sha256sum "$update_unit".* "$updater" "$notes/job/journal"; }
+# As that job calls it, when it has got a version: fetched <version> [broken], by_itself NAME=value...
+fetched() {
+    offer "$@"
+    mkdir -p "$notes/job/new"
+    /usr/bin/install -m 755 "$work/www/latest/iogridd-linux-amd64" "$notes/job/new/iogridd"
+    echo "{}" >"$notes/job/journal"
+}
+by_itself() {
+    rc=0
+    : >"$L/by-root"
+    : >"$L/update-calls"
+    env -i "PATH=$work/bin:$PATH" "L=$L" ME_NOW=root "TMPDIR=$L/tmp" "HOME=$L/root" "IOGRID_BIN_DIR=$bin" "IOGRID_STATE_DIR=$state" "$@" \
+        timeout 120 /bin/sh "$work/install.sh" update "$notes/job/new" </dev/null >"$work/out" 2>&1 || rc=$?
+    root_stays_out "by itself, $*"
+    same "$(ls "$L/tmp" "$L/root" | grep -v :)" "" "by itself, $*: copies that are left"
+    same "$(cat "$L/update-calls")" "" "by itself, $*: what it does with the job that has started it"
+}
+
+for kind in person system; do
+    new_machine
+    state=$home/.iogrid account=me whose=SUDO_USER=me
+    if [ "$kind" = system ]; then
+        state=$L/var/lib/iogrid account=iogrid whose=ANOTHER=1
+        an_identity "$state"
+        rm "$state/notes"
+    fi
+    offer 0.1.7
+    go me IOGRID_PAIR_CODE=good
+    same "$rc" 0 "$kind: a new machine"
+    runs_as "$account" "$kind: a new machine"
+    job_waits "$kind: a new machine"
+    [ "$updater" -ef "$bin/iogridd" ] || fail "$kind: root gets new versions with another program"
+    grep -qx "PathChanged=$state/update-wanted" "$update_unit.path" || fail "$kind: the job looks for the wish elsewhere"
+    for line in "ExecStart=$updater update-host" "Environment=\"IOGRID_STATE_DIR=$state\"" "Environment=\"IOGRID_BIN_DIR=$bin\""; do
+        grep -qxF "$line" "$update_unit.service" || fail "$kind: the unit of the job has no $line"
+    done
+    same "$(grep -c '^Environment="SUDO_USER=me"$' "$update_unit.service")" "$([ "$kind" = system ] && echo 0 || echo 1)" "$kind: whose service it is"
+
+    # The new one does not come up. The job that has started this is still there, with its files.
+    snapshot "$state" >"$work/before"
+    fetched 0.1.8 broken
+    job_files >"$work/job"
+    by_itself "$whose"
+    same "$rc" 3 "$kind: a version that does not come up"
+    version_is 0.1.7 "$kind: after going back"
+    same "$(snapshot "$state")" "$(cat "$work/before")" "$kind: the state folder after going back"
+    runs_as "$account" "$kind: after going back"
+    same "$(job_files)" "$(cat "$work/job")" "$kind: the files of the job after going back"
+
+    # The next one works. In the folder of the service root does nothing: what lies there may lead
+    # anywhere. It only takes away what the version that failed has made.
+    fetched 0.1.9
+    by_itself "$whose"
+    same "$rc" 0 "$kind: a new version"
+    version_is 0.1.9 "$kind: a new version"
+    same "$("$updater" version)" "iogridd 0.1.7 (test)" "$kind: what gets new versions, until the new one has proved itself"
+    same "$(snapshot "$state")" "$(cat "$work/before")" "$kind: the state folder after a new version"
+    runs_as "$account" "$kind: a new version"
+    job_waits "$kind: a new version"
+    root_stays_out "$kind: a new version" "$state"
+
+    # What somebody has started by hand would end with the job, so it comes later.
+    fetched 0.1.10
+    /usr/bin/install -m 755 "$bin/iogridd" "$L/opt/iogridd"
+    by_hand root "$L/opt/iogridd" --state-dir "$state" run
+    ran=$(ls "$L/procs")
+    by_itself "$whose"
+    same "$rc" 1 "$kind: another program that somebody has started"
+    grep -q "started another iogridd by hand (process .*Nothing was changed" "$work/out" || fail "$kind: it does not say why"
+    same "$(ls "$L/procs")" "$ran" "$kind: what runs meanwhile"
+    version_is 0.1.9 "$kind: another program that somebody has started"
+    stop_all
+    # Nor does it take the identity of anybody else.
+    rm "$state/cert.pem"
+    an_identity "$home/hand"
+    by_itself "$whose"
+    same "$rc" 1 "$kind: a machine that is not paired"
+    grep -q "This machine is not paired. Nothing was changed" "$work/out" || fail "$kind: it does not say why"
+done
+echo "passed: a new version comes by itself, and one that does not come up goes"
+
+# By hand meanwhile: not two at a time. After that the one by hand counts, and forgets the rest.
+new_machine
+state=$home/.iogrid
+offer 0.1.7
+go me IOGRID_PAIR_CODE=good
+fetched 0.1.8
+/bin/sleep 1000 &
+echo "$!" >"$L/update-pid"
+disown
+job_files >"$work/job"
+for how in me sudo; do
+    go "$how"
+    same "$rc" 1 "$how: the command while a new version comes"
+    grep -q "This computer is updating itself right now. Nothing was changed" "$work/out" || fail "$how: it does not say why"
+    same "$(job_files)" "$(cat "$work/job")" "$how: the files of the job meanwhile"
+    job_waits "$how: the command while a new version comes"
+done
+kill "$(cat "$L/update-pid")"
+# It begins while the command asks and fetches: that of root goes on.
+rm "$notes/job/journal"
+/bin/sh -c 'trap "echo {} >\"$1\"; exit" TERM; while :; do /bin/sleep 0.1; done' job "$notes/job/journal" &
+echo "$!" >"$L/update-pid"
+disown
+go me
+same "$rc" 1 "the command when a new version has just begun"
+grep -q "This computer is updating itself right now. Nothing was changed" "$work/out" || fail "it does not say why"
+version_is 0.1.7 "when a new version has just begun"
+runs_as me "when a new version has just begun"
+job_waits "when a new version has just begun"
+# It only fetches: that is ended.
+rm "$notes/job/journal"
+/bin/sleep 1000 &
+other=$!
+echo "$other" >"$L/update-pid"
+disown
+go me
+same "$rc" 0 "the command while a new version is fetched"
+! alive "$other" || fail "two at a time"
+version_is 0.1.8 "the command while a new version is fetched"
+[ ! -e "$notes" ] || fail "what is noted of the versions before is still there"
+[ "$updater" -ef "$bin/iogridd" ] || fail "root gets new versions with another program"
+job_waits "the command while a new version is fetched"
+offer 0.1.9 broken
+go me
+same "$rc" 3 "the command, and the program does not come up"
+cmp -s "$updater" "$bin/iogridd" || fail "going back leaves another program of root"
+job_waits "the command, and the program does not come up"
+# The program works without it.
+offer 0.1.9
+touch "$L/no-enable"
+go me
+same "$rc" 0 "a system that does not take the job"
+grep -q "New versions of the program will not come by themselves" "$work/out" || fail "it does not say so"
+rm "$L/no-enable"
+echo "passed: the command and the job of root are never at work together"
+
+# Where it cannot be, nothing of it stays: a build without our key, a program of the package
+# manager, and a folder that others can change.
+go me
+job_waits "once more"
+offer 0.1.10 no-key
+go me
+no_job "a build without our key"
+offer 0.1.11
+go me
+job_waits "a build with our key"
+mkdir -p "$L/usr/lib/systemd/user"
+touch "$L/usr/lib/systemd/user/iogridd.service"
+go me
+no_job "a program of the package manager"
+for folder in "$L/opt/shared" "$home/bin"; do
+    new_machine
+    mkdir -p "$L/opt/shared"
+    chmod 775 "$L/opt/shared"
+    go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$folder"
+    no_job "the program in $folder"
+    [ ! -e "$folder/iogrid-update" ] || fail "root would start what lies in $folder"
+done
+echo "passed: only a program that is root's alone is changed by root"
