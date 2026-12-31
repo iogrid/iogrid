@@ -241,9 +241,11 @@ gateway-bff GET /api/v1/admin/acts fault
 gateway-bff GET /api/v1/admin/network fault
 gateway-bff GET /api/v1/admin/network/connections fault
 gateway-bff GET /api/v1/admin/network/traffic fault
+gateway-bff GET /api/v1/admin/network/health fault
 gateway-bff GET /api/v1/admin/work/offers fault
 gateway-bff GET /api/v1/admin/work/orders fault
 gateway-bff GET /api/v1/admin/work/days fault
+gateway-bff GET /api/v1/admin/work/health fault
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
 gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}

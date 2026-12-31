@@ -24,6 +24,7 @@ const (
 //	GET /internal/v1/operator/offers                                              what each computer does for others
 //	GET /internal/v1/operator/orders[?open=yes&customer=&machine=&before=<time>]  who has ordered what, and which computer has it
 //	GET /internal/v1/operator/days[?days=30]                                      how many orders on each day
+//	GET /internal/v1/operator/health                                              how the builds did in the last 24 hours and 7 days
 func mountOverview(r chi.Router, s store.Overseer) {
 	answer := func(ask func(*http.Request) (map[string]any, error)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +86,21 @@ func mountOverview(r chi.Router, s store.Overseer) {
 		}
 		all, err := s.OrderDays(r.Context(), days)
 		return map[string]any{"days": some(all)}, err
+	}))
+	r.Get("/internal/v1/operator/health", answer(func(r *http.Request) (map[string]any, error) {
+		type span struct {
+			Hours int                 `json:"hours"`
+			Kinds []store.BuildHealth `json:"kinds"`
+		}
+		spans := []span{}
+		for _, hours := range []int{24, 7 * 24} {
+			all, err := s.BuildHealth(r.Context(), time.Duration(hours)*time.Hour)
+			if err != nil {
+				return nil, err
+			}
+			spans = append(spans, span{hours, some(all)})
+		}
+		return map[string]any{"spans": spans}, nil
 	}))
 }
 

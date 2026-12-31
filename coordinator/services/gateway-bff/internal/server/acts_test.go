@@ -155,6 +155,8 @@ func TestActs(t *testing.T) {
 	call("CUSTOMER", "GET", "/people/accounts", "", 403)
 	call("ADMIN", "GET", "/work/offers", "", 200, act("GET /work/offers", none), "workloads GET /internal/v1/operator/offers", end(200))
 	call("ADMIN", "GET", "/work/days?days=7", "", 200, "workloads GET /internal/v1/operator/days?days=7")
+	call("ADMIN", "GET", "/network/health", "", 200, "vpn GET /v1/vpn/operator/health")
+	call("ADMIN", "GET", "/work/health", "", 200, "workloads GET /internal/v1/operator/health")
 	call("ADMIN", "GET", "/work/orders?machine="+other, "", 200, act("GET /work/orders machine="+other, none), "workloads GET /internal/v1/operator/orders?machine="+other, end(200))
 	call("CUSTOMER", "GET", "/work/orders", "", 403)
 	call("CUSTOMER", "GET", "/network", "", 403)

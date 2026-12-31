@@ -83,6 +83,35 @@ export type VpnDay = { day: string; region: string; connections: number; custome
 export type Refusal = { day: string; region: string; why: string; times: number };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
 
+/** How the VPN did in the last hours. Connected, failed and unknown are all connections; the times are in milliseconds. */
+export type VpnSpan = {
+  hours: number;
+  connected: number;
+  failed: number;
+  unknown: number;
+  timed: number;
+  half_ms?: number;
+  nine_ms?: number;
+  turned_away: Record<string, number>;
+  turned_since: string;
+};
+/** How the builds of one kind did. The numbers after `ordered` are all of them; the times are in seconds. */
+export type BuildHealth = {
+  kind: string;
+  ordered: number;
+  succeeded: number;
+  failed_theirs: number;
+  failed_ours: number;
+  failed_unknown: number;
+  cancelled: number;
+  open: number;
+  wait_half_s?: number;
+  wait_nine_s?: number;
+  run_half_s?: number;
+  run_nine_s?: number;
+};
+export type BuildSpan = { hours: number; kinds: BuildHealth[] };
+
 export const useNetwork = () => useLook(() => read<Network>("/api/v1/admin/network"));
 export const useOffers = () => useLook(() => read<{ offers: Offer[] }>("/api/v1/admin/work/offers"));
 export const useVpnDays = () => useLook(() => read<{ days: VpnDay[]; refusals?: Refusal[] }>("/api/v1/admin/network/traffic?days=30"), 300_000);

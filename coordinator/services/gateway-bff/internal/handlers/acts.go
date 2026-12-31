@@ -164,6 +164,7 @@ func (a *API) Computers(w http.ResponseWriter, r *http.Request) {
 //	GET /api/v1/admin/network                                                    computers and customers
 //	GET /api/v1/admin/network/connections[?open=yes&customer=&machine=&before=]
 //	GET /api/v1/admin/network/traffic[?days=]
+//	GET /api/v1/admin/network/health                                             how many connections worked, and how fast
 func (a *API) Network(what string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !mustAdmin(w, r) {
@@ -182,6 +183,7 @@ func (a *API) Network(what string) http.HandlerFunc {
 //	GET /api/v1/admin/work/offers                                        what each computer does
 //	GET /api/v1/admin/work/orders[?open=yes&customer=&machine=&before=]
 //	GET /api/v1/admin/work/days[?days=]
+//	GET /api/v1/admin/work/health                                        how many builds worked, and how fast
 func (a *API) Work(what string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !mustAdmin(w, r) {
@@ -244,7 +246,7 @@ const listOfComputers = "/providers/list"
 
 // sums are the looks that tell about nobody in particular, and the alarms, which have to be there also when the log is
 // not. A look at anything else is written down, also at what comes later.
-var sums = map[string]bool{"/alarms": true, "/network/traffic": true, "/work/days": true}
+var sums = map[string]bool{"/alarms": true, "/network/traffic": true, "/network/health": true, "/work/days": true, "/work/health": true}
 
 // saidIn reads what the log keeps of the body, and puts the body back. A body that could mean something else to whoever
 // handles the call than it does to the log is refused: a second value behind the first, a field that comes twice, or one

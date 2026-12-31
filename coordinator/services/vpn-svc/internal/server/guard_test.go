@@ -180,8 +180,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 26 {
-		t.Errorf("%d routes checked, want 26: add the new route's caller to guard.go and to this test", n)
+	if n != 27 {
+		t.Errorf("%d routes checked, want 27: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {
