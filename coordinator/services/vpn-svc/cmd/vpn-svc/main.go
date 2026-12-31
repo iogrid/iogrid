@@ -122,7 +122,7 @@ func main() {
 	// without it (or without IOGRID_SERVICE_TOKEN) no provider can connect.
 	serviceToken := svcauth.FromEnv(logger)
 	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
-	access := server.Access{ServiceToken: serviceToken, ProviderKeys: computers.Key, Held: computers.Held}
+	access := server.Access{ServiceToken: serviceToken, ProviderKeys: computers.Key, Held: computers.Held, HeldNow: computers.HeldNow}
 	if pool != nil {
 		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})
 		if err != nil {

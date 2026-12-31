@@ -141,6 +141,8 @@ type Provider struct {
 	RemovedAt  time.Time
 	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
 	PausedAt time.Time
+	// SaysPaused is changed by UpdateLastSeen only: its program has said that it is paused.
+	SaysPaused bool
 	// HeldAt is changed by Hold only. See Held.
 	HeldAt time.Time
 }
@@ -238,8 +240,9 @@ type Store interface {
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller). paused, for the answer: Provider.Paused or Provider.Held.
-	UpdateLastSeen(ctx context.Context, id string, at time.Time) (paused bool, err error)
+	// surfaced as a warning by the caller). saysPaused is for Provider.SaysPaused. paused, for the
+	// answer: Provider.Paused or Provider.Held.
+	UpdateLastSeen(ctx context.Context, id string, at time.Time, saysPaused bool) (paused bool, err error)
 	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
@@ -442,7 +445,7 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	copy := *p
 	was := m.providers[p.ID]
 	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
-	copy.PausedAt, copy.HeldAt = was.PausedAt, was.HeldAt
+	copy.PausedAt, copy.HeldAt, copy.SaysPaused = was.PausedAt, was.HeldAt, was.SaysPaused
 	m.providers[p.ID] = &copy
 	return nil
 }
@@ -451,14 +454,14 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) (bool, error) {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time, saysPaused bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
 	if !ok {
 		return false, ErrNotFound
 	}
-	p.LastSeenAt = at
+	p.LastSeenAt, p.SaysPaused = at, saysPaused
 	return p.Paused() || p.Held(), nil
 }
 

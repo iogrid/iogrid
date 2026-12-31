@@ -40,6 +40,13 @@ type SchedulingHandler struct {
 	liveStates map[string]liveState
 }
 
+// saysPaused reports whether a program says that its owner has paused the computer. A pause at the
+// computer itself has no value of its own (see every_pause_has_its_own_value in daemon/crates/transport).
+// The one of the website hides that one while both hold, so it counts too until the next heartbeat.
+func saysPaused(s providersv1.SchedulerState) bool {
+	return s == providersv1.SchedulerState_SCHEDULER_STATE_UNSPECIFIED || s == providersv1.SchedulerState_SCHEDULER_STATE_PAUSED_OPERATIONS
+}
+
 type liveState struct {
 	State providersv1.SchedulerState
 	Usage *providersv1.CurrentUsageSnapshot
@@ -224,7 +231,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		// and pushing heartbeats over the wire. Failure here is
 		// non-fatal: the stream stays open and the next heartbeat (~5s)
 		// retries.
-		if is, err := h.Store.UpdateLastSeen(ctx, id, now); err != nil {
+		if is, err := h.Store.UpdateLastSeen(ctx, id, now, saysPaused(hb.GetState())); err != nil {
 			h.Log.Warn("heartbeat: update last_seen_at failed",
 				slog.String("provider_id", id),
 				slog.String("error", err.Error()),

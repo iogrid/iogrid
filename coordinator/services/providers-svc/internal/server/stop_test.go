@@ -39,7 +39,7 @@ func TestAComputerIsStopped(t *testing.T) {
 		if code, body := call(t, http.MethodPost, base+"/api/v1/providers/"+id+"/program", cred, `{"version":"0.1.9","state":"current"}`); code != http.StatusOK {
 			t.Errorf("%s: it does not reach us: %d %s", when, code, body)
 		}
-		if paused, err := st.UpdateLastSeen(context.Background(), id, time.Now().UTC()); err != nil || paused != held {
+		if paused, err := st.UpdateLastSeen(context.Background(), id, time.Now().UTC(), false); err != nil || paused != held {
 			t.Errorf("%s: its program hears %v, %v", when, paused, err)
 		}
 	}

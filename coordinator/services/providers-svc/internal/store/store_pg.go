@@ -199,15 +199,15 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time) (paused bool, err error) {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time, saysPaused bool) (paused bool, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return false, ErrNotFound
 	}
 	err = p.pool.QueryRow(ctx, `
-		UPDATE providers SET last_seen_at = $2 WHERE id = $1
+		UPDATE providers SET last_seen_at = $2, says_paused = $3 WHERE id = $1
 		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key)`,
-		id, at).Scan(&paused)
+		id, at, saysPaused).Scan(&paused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound
 	}
@@ -321,6 +321,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trust                BuildTrust
 		removedAt            *time.Time
 		pausedAt, heldAt     *time.Time
+		saysPaused           bool
 		check                []byte
 	)
 	if err := row.Scan(
@@ -334,7 +335,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards, &model,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &heldAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &saysPaused, &heldAt, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -359,6 +360,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		IsPrimary:    isPrimary,
 		BuildTrust:   trust,
 		Check:        asked,
+		SaysPaused:   saysPaused,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -417,7 +419,7 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards, model,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at,
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, says_paused,
 	(SELECT h.held_at FROM held_computers h WHERE h.public_key = providers.public_key), ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {

@@ -2123,9 +2123,11 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 
 ## 12. Macs that their owners have paused on the website
 
-An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it.
+An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it: `says_paused` is what its program said of that with its last heartbeat.
 
-While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first.
+Either pause also ends new VPN connections: `vpn-svc` asks `providers-svc` before it gives a customer a computer, writes a paused one down as `stopped` in `vpn_providers`, and takes another. Connections that are open go to their end. The computer gets new ones again with its first report after the pause, within half a minute.
+
+While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first. `vpn-svc` does the same: it goes by its last answer, and without one it takes the computer for not paused.
 
 ### 12.1 The way back to an older website
 

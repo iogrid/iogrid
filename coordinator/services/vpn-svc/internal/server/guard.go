@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -22,9 +23,10 @@ type Access struct {
 	ServiceToken string
 	// ProviderKeys checks the credential of a provider daemon.
 	ProviderKeys providerauth.KeyFunc
-	// Held says of a provider that ProviderKeys has just let in whether an administrator has stopped
-	// it by hand. nil: nobody is.
-	Held func(providerID string) bool
+	// Held says of a provider that ProviderKeys has just let in whether it gets nothing new: see
+	// holding. HeldNow asks for that before a customer gets it. nil: nobody is held.
+	Held    func(providerID string) bool
+	HeldNow func(ctx context.Context, providerID string) bool
 	// Customers checks a customer's API key. nil refuses all customers.
 	Customers APIKeyValidator
 	// Traffic takes what the computers measure and answers the operator. nil: there are no such routes.
@@ -58,7 +60,7 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held}, logger, validator, escrow); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held, access.HeldNow}, logger, validator, escrow); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {

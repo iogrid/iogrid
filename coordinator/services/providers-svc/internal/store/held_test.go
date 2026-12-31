@@ -37,7 +37,7 @@ func testHold(t *testing.T, s Store) {
 		check(err)
 		it, err := s.Program(ctx, id)
 		check(err)
-		heard, err := s.UpdateLastSeen(ctx, id, time.Now().UTC())
+		heard, err := s.UpdateLastSeen(ctx, id, time.Now().UTC(), false)
 		check(err)
 		if p.Held() != held || heard != held || it.HeldAt.IsZero() == held || it.HeldWhy != why || !it.HeldAt.Equal(p.HeldAt) {
 			t.Errorf("%s: %v, the heartbeat hears %v, its owner reads %v %q; want %v %q", when, p.Held(), heard, it.HeldAt, it.HeldWhy, held, why)
