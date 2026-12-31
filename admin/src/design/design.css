@@ -142,15 +142,15 @@
   }
   .field.bad {
     --bg: var(--bad-pale);
-    --fg: #0E1A1E;
-    --soft: #653A33;
-    --line: #E4B9B0;
-    --edge: #95655D;
+    --fg: #FBEBE8;
+    --soft: #E2B5AD;
+    --line: #5E302A;
+    --edge: #A9776F;
   }
   .field.ink {
-    --bg: #0E1A1E;
+    --bg: #111D46;
     --fg: #FFFFFF;
-    --soft: #B7C8CC;
+    --soft: #B7C3E0;
     --line: rgba(255, 255, 255, 0.24);
     --edge: rgba(255, 255, 255, 0.7);
   }
@@ -852,22 +852,10 @@
   }
 }
 
-/* In the dark: only what the values do not already say. */
-@media (prefers-color-scheme: dark) {
-  :where(.io) {
-    /* Tux is black: a light line around him */
-    .os.linux > img {
-      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
-    }
-    .field.bad {
-      --fg: #FBEBE8;
-      --soft: #E2B5AD;
-      --line: #5E302A;
-      --edge: #A9776F;
-    }
-    .field.ink {
-      --bg: #1B2C31;
-    }
+:where(.io) {
+  /* Tux is black: a light line around him */
+  .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
   }
 }
 
