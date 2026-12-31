@@ -65,10 +65,14 @@ enum Pictures {
         case "problem": vpn.play(.off, at: place, problem: .noAnswer)
         case "places": open(.places)
         case "protection": open(.protection)
-        case "wallet", "buy":
+        case "wallet", "buy", "month", "month-ask":
             Wallet.shared.play(email: "you@example.org")
+            Pass.shared.play(isPaid: name == "month")
             open(.wallet)
-        case "signin": open(.wallet)
+        case "signin":
+            Pass.shared.play(isPaid: false)
+            open(.wallet)
+        case "used-up": vpn.play(.off, at: place, problem: .shareUsed)
         case "code":
             Wallet.shared.play(email: nil, asked: "you@example.org")
             open(.wallet)

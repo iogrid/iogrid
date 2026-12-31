@@ -42,7 +42,7 @@ fi
     CONFIGURATION_BUILD_DIR="$out" CONFIGURATION_TEMP_DIR="$PWD/build/wireguard"
 } >build/wireguard.log 2>&1 &
 wireguard=$!
-xcrun --sdk macosx swiftc -o build/test Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift tests/main.swift
+xcrun --sdk macosx swiftc -o build/test Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Month.swift tests/main.swift
 build/test
 part "tests"
 wait $wireguard || { tail -n 30 build/wireguard.log; exit 1; }

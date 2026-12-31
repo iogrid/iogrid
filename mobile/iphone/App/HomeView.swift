@@ -30,6 +30,7 @@ struct HomeView: View {
                     vpn.watch(true)
                 }
                 await world.refresh()
+                await Pass.shared.refresh()
                 await wallet.refresh()
             }
             .sensoryFeedback(trigger: vpn.phase) { (_: Phase, now: Phase) -> SensoryFeedback? in
@@ -287,6 +288,8 @@ struct HomeView: View {
                 if problem.elsewhere, let next = world.suggested(besides: vpn.place) {
                     Button { go(to: next) } label: { Text("Go to \(next.name) instead").multilineTextAlignment(.leading) }
                         .font(.footnote.weight(.semibold)).padding(.top, 4)
+                } else if problem == .shareUsed {
+                    Button("Open the wallet") { sheet = .wallet }.font(.footnote.weight(.semibold)).padding(.top, 4)
                 }
             }
             Spacer(minLength: 0)
