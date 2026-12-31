@@ -311,6 +311,29 @@ fn it_stays_until_the_new_one_takes_over() {
     assert_eq!(test.runs(), "0.1.8");
 }
 
+/// A .msi changes only iogridd, so the job stays the one of 0.1.7.
+#[test]
+fn nothing_older_than_the_program_that_is_there_comes() {
+    let test = Test::new();
+    let says = "{\"version\":\"0.1.9\",\"reached\":true,\"up\":900}";
+    for version in ["0.1.8", "0.1.9", "0.1.10"] {
+        test.release_well(version);
+    }
+    let program = test.read(&format!("releases/v0.1.9/{FILE}"));
+    test.put_program("programs/iogridd", &program);
+    test.put("runs", says);
+    for version in ["0.1.8", "0.1.9"] {
+        for what in ["fetch", "install"] {
+            assert_eq!(test.wish(&format!("{what} {version}")), None);
+        }
+    }
+    assert!(!test.has_begun_a_change());
+    assert_eq!(test.runs(), "0.1.9");
+    assert_eq!(test.step("fetch 0.1.10").0, Step::Ready);
+    assert_eq!(test.step("install 0.1.10").0, Step::Done);
+    assert_eq!(test.runs(), "0.1.10");
+}
+
 #[test]
 fn what_is_not_ours_is_refused() {
     let test = Test::new();
@@ -511,8 +534,15 @@ fn a_name_stays_a_name_for_powershell() {
 fn a_program_that_runs_is_out_of_the_way() {
     let test = Test::new();
     let (host, program) = (test.host(), test.path("programs/iogridd"));
-    fs::copy("/bin/sleep", &program).unwrap();
-    let mut runs = Command::new(&program).arg("60").spawn().unwrap();
+    // A shell runs under any name. Other tools of a system can be one program that goes by its name.
+    let mut install = Command::new("/usr/bin/install");
+    install.args(["-m", "755", "/bin/sh"]).arg(&program);
+    assert!(install.status().unwrap().success());
+    let mut runs = Command::new(&program)
+        .args(["-c", "read line"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     host.put(&test.path("programs/iogrid-update"), &program)
         .unwrap();
     assert!(test.read("programs/iogridd").contains("0.1.7"));

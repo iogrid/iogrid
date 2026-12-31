@@ -108,6 +108,10 @@ pub trait System {
 
     /// The version of this program.
     fn own(&self) -> Version;
+    /// A new version has to be newer than this one. iogridd can be newer than this program.
+    fn newest(&self) -> Version {
+        self.own()
+    }
     /// How long things may take here.
     fn patience(&self) -> Patience;
     /// In the folder of root for this. Nobody else can look into it.
@@ -286,9 +290,9 @@ impl<S: System> Job<'_, S> {
 
     /// Whether this version may be tried here. If not, everybody hears why.
     fn may(&self, version: Version) -> bool {
-        let own = self.0.own();
-        if version <= own {
-            println!("{version} is not newer than {own}");
+        let newest = self.0.newest();
+        if version <= newest {
+            println!("{version} is not newer than {newest}");
             return false;
         }
         match self.failed().iter().find(|it| it.version == version) {
