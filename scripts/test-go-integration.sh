@@ -85,6 +85,9 @@ PART=1 check part 0 'ok      services/billing-svc/internal/a: 1 tests passed'
 PART=5 check part 1 'part 5'
 PART=2 check part 1 'no integration-tagged test found'
 
+ONLY='^services/(?!new$)' check part 0 'ok      services/billing-svc/internal/a: 1 tests passed'
+ONLY='^services/old$' check part 1 'no integration-tagged test found'
+
 suite none-found services/unit unit ''
 check none-found 1 'no integration-tagged test found'
 

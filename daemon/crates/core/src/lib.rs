@@ -18,6 +18,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(target_os = "linux")]
+pub mod answer;
 mod awake;
 pub mod capability_report;
 pub mod connect;
@@ -27,6 +29,7 @@ pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
 mod log_file;
+mod model;
 pub mod pair;
 pub mod program;
 #[cfg(unix)]
@@ -198,6 +201,10 @@ pub struct DaemonConfig {
     /// `keep_awake` does not say that, because every file has it.
     #[serde(default)]
     pub may_sleep: bool,
+    /// Visitors of a demo may connect straight to this Mac, and can then see the address of this home. Its owner
+    /// says no at this Mac, and nobody says it for him. A file from before this has no line for it: yes.
+    #[serde(default = "default_demo_direct")]
+    pub demo_direct: bool,
     /// VPN-542 (#542): VPN module configuration. `None` means
     /// disabled — pure SOCKS5 mode (the legacy default). The CLI
     /// flags `--vpn-svc / --vpn-listen-addr / --stun-server /
@@ -210,6 +217,9 @@ fn default_web_url() -> String {
     "https://iogrid.org".into()
 }
 fn yes() -> bool {
+    true
+}
+fn default_demo_direct() -> bool {
     true
 }
 fn default_ios_max_builds() -> usize {
@@ -317,6 +327,7 @@ impl Default for DaemonConfig {
             ios_min_free_gb: default_ios_min_free_gb(),
             keep_awake: false,
             may_sleep: false,
+            demo_direct: default_demo_direct(),
             vpn: VpnConfig::default(),
         }
     }
@@ -355,6 +366,18 @@ impl DaemonConfig {
     pub fn stay_awake(&mut self, on: bool) {
         self.keep_awake = on;
         self.may_sleep = !on;
+    }
+
+    /// [`Self::demo_direct`] as it is stored now, so that a word of the owner counts without a new start. While
+    /// the settings are not to be read the address of his home stays hidden: that costs a visitor speed only.
+    fn demo_direct_now(state_dir: &Path) -> bool {
+        match Self::read(state_dir) {
+            Ok(config) => config.demo_direct,
+            Err(e) => {
+                tracing::warn!("the settings cannot be read, no visitor connects straight: {e:#}");
+                false
+            }
+        }
     }
 
     /// Whether it takes builds.
@@ -623,9 +646,12 @@ impl Supervisor {
         let changes = connector.clone();
         let awake = connector.awake().clone();
         let may_sleep = move || awake.may_sleep();
+        let settings_in = config.state_dir.clone();
+        let direct = move || DaemonConfig::demo_direct_now(&settings_in);
         let ios = ios.ok().map(|r| {
             r.pause_when(why)
                 .sleeps_when(may_sleep)
+                .direct_when(direct)
                 .with_changes(changes)
         });
         let builds = ios.as_ref().map(|r| r.workload_types());
@@ -835,6 +861,36 @@ impl Supervisor {
                     "not the service of this Mac: nobody can pause this program"
                 ),
             }
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let program = self.program.clone();
+            self.bridge.update = Some(Arc::new(move || program.press()));
+        }
+        #[cfg(target_os = "linux")]
+        match answer::listen(&self.config.state_dir) {
+            Ok(listener) => {
+                let program = self.program.clone();
+                let state = self.config.state_dir.clone();
+                program.use_files(program::Files::of_the_service(&state));
+                let answers = answer::serve(listener, program.clone());
+                tasks.spawn(async {
+                    answers.await;
+                    Ok(())
+                });
+                // The installer sets up the job of root when this program has proved itself.
+                tasks.spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        program.use_files(program::Files::of_the_service(&state));
+                    }
+                });
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "root cannot ask this program how it is, so no new version comes by itself"
+            ),
         }
 
         #[cfg(target_os = "macos")]
@@ -1284,9 +1340,6 @@ impl Supervisor {
             guard.clone(),
         ));
 
-        #[cfg(not(target_os = "macos"))]
-        self.program
-            .use_files(program::Files::of_the_service(&self.config.state_dir));
         if live_transport_config(&self.config).is_some() {
             let (program, view) = (self.program.clone(), self.bridge.view.clone());
             let http = coordinator_http(&self.config);
@@ -1415,7 +1468,7 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
 /// The certificate authority of a test, whose services have no public name.
 fn test_ca() -> Option<PathBuf> {
     let file = std::env::var_os("IOGRID_TEST_CA")?;
-    cfg!(feature = "stand-in-mac").then(|| file.into())
+    cfg!(any(feature = "stand-in-mac", feature = "update-kit")).then(|| file.into())
 }
 
 /// The credential of this host, or `None` (with an error in the log) when it
@@ -1883,14 +1936,16 @@ mod tests {
         cfg.android_builds = true;
         cfg.share_connection = true;
         cfg.ios_max_builds = 2;
+        cfg.demo_direct = false;
         cfg.save().unwrap();
         let path = dir.path().join("config.toml");
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("ios_runner = \"native\"") && body.contains("keep_awake = true"));
+        assert!(!DaemonConfig::demo_direct_now(dir.path()));
         let old: String = body
             .lines()
             .filter(|l| {
-                let new = ["ios_", "android_", "keep_awake", "share_"];
+                let new = ["ios_", "android_", "keep_awake", "share_", "demo_"];
                 !new.iter().any(|begin| l.starts_with(begin))
             })
             .map(|l| format!("{l}\n"))
@@ -1903,6 +1958,9 @@ mod tests {
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
         assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
         assert!(!cfg.keep_awake && !cfg.android_builds && !cfg.share_connection);
+        assert!(cfg.demo_direct && DaemonConfig::demo_direct_now(dir.path()));
+        std::fs::write(&path, "demo_direct = \"what").unwrap();
+        assert!(!DaemonConfig::demo_direct_now(dir.path()));
     }
 
     #[tokio::test]

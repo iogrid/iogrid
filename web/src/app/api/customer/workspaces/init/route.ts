@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { identityUrl } from "@/lib/sign-in-mail";
 import { workloadHeader } from "@/lib/workload";
+import { LATER, SIGN_IN_AGAIN } from "@/lib/workspace-words";
 
 /**
  * POST /api/customer/workspaces/init — the workspaces of whoever is signed in
@@ -11,33 +12,26 @@ import { workloadHeader } from "@/lib/workload";
  *
  *   200 {person, workspace_id, name, created, workspaces: [{id, name, created_at, own?}]}
  *   503 when web has no service token, 502 when identity-svc does not answer
+ *
+ * `message` of every other answer is for the page. Why it did not work stands in the log.
  */
 export async function POST() {
   const session = await auth();
   if (!session?.user) {
     return NextResponse.json(
-      { code: "unauthenticated", message: "sign in first" },
+      { code: "unauthenticated", message: SIGN_IN_AGAIN },
       { status: 401 },
     );
   }
 
   const userId = (session.user as { id?: string }).id ?? "";
   if (!userId) {
-    return NextResponse.json(
-      { code: "no_user_id", message: "session is missing user id" },
-      { status: 500 },
-    );
+    return failed(500, "no_user_id", "session is missing user id", SIGN_IN_AGAIN);
   }
 
   const serviceToken = process.env.IOGRID_SERVICE_TOKEN ?? "";
   if (!serviceToken) {
-    return NextResponse.json(
-      {
-        code: "auto_init_unavailable",
-        message: "IOGRID_SERVICE_TOKEN is not configured",
-      },
-      { status: 503 },
-    );
+    return failed(503, "auto_init_unavailable", "IOGRID_SERVICE_TOKEN is not configured");
   }
 
   const baseHeaders: Record<string, string> = {
@@ -59,26 +53,13 @@ export async function POST() {
       redirect: "error", // it would take the tokens to another host
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        code: "identity_unreachable",
-        message: `identity-svc unreachable: ${(err as Error).message}`,
-      },
-      { status: 502 },
-    );
+    return failed(502, "identity_unreachable", (err as Error).message);
   }
   if (listRes.status === 401 || listRes.status === 403) {
-    return NextResponse.json(
-      { code: "unauthenticated", message: "identity-svc rejected the BFF token" },
-      { status: 401 },
-    );
+    return failed(401, "unauthenticated", "identity-svc rejected the service token", SIGN_IN_AGAIN);
   }
   if (!listRes.ok) {
-    const t = await safeText(listRes);
-    return NextResponse.json(
-      { code: "list_failed", message: t || listRes.statusText },
-      { status: 502 },
-    );
+    return failed(502, "list_failed", await said(listRes));
   }
   const listBody = (await listRes.json()) as {
     workspaces?: Array<Workspace & { owner_user_id?: string }>;
@@ -111,20 +92,10 @@ export async function POST() {
       body: JSON.stringify({ name: defaultName, plan: "FREE" }),
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        code: "identity_unreachable",
-        message: `identity-svc unreachable on create: ${(err as Error).message}`,
-      },
-      { status: 502 },
-    );
+    return failed(502, "identity_unreachable", `on create: ${(err as Error).message}`);
   }
   if (!createRes.ok) {
-    const t = await safeText(createRes);
-    return NextResponse.json(
-      { code: "create_failed", message: t || createRes.statusText },
-      { status: 502 },
-    );
+    return failed(502, "create_failed", await said(createRes));
   }
   const created = (await createRes.json()) as Workspace;
   return NextResponse.json({
@@ -146,12 +117,14 @@ const shown = ({ id, name, created_at }: Workspace, own: boolean) => ({
   ...(own && { own }),
 });
 
-async function safeText(res: Response): Promise<string> {
-  try {
-    return await res.text();
-  } catch {
-    return "";
-  }
+function failed(status: number, code: string, reason: string, message = LATER): NextResponse {
+  console.error(`the workspaces of whoever is signed in: ${code}: ${JSON.stringify(reason)}`);
+  return NextResponse.json({ code, message }, { status });
+}
+
+/** What identity-svc has answered, for the log. */
+async function said(res: Response): Promise<string> {
+  return `${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`;
 }
 
 function workspaceNameFromEmail(email: string | null | undefined): string {

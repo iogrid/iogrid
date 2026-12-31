@@ -25,6 +25,8 @@ case "$name $1" in
     [ ! -e "$root/curl-ends" ] || { echo "curl: it broke" >&2; echo half >"${last%%:*}.x" 2>/dev/null
         while [ "$1" != -o ]; do shift; done; echo half >>"$2"; exit "$(cat "$root/curl-ends")"; }
     while [ "$1" != -o ]; do shift; done
+    [ ! -e "$root/curl-breaks" ] || { mv "$root/curl-breaks" "$root/curl-broke"; echo half >>"$2"
+        echo "curl: (92) it broke" >&2; exit 92; }
     [ ! -e "$root/meanwhile" ] || mv "$root/meanwhile" "$root/private/var/iogrid/update-wanted"
     file=$root/releases/$(basename "$(dirname "$last")").pkg
     [ -e "$file" ] || { echo "curl: (22) 404" >&2; exit 22; }
@@ -868,6 +870,26 @@ fn a_line_that_breaks_costs_only_what_is_missing() {
         !there.iter().any(|f| f.to_string_lossy().ends_with(".part")),
         "{there:?}"
     );
+    test.is_as_before();
+}
+
+/// A laptop may be awake for a few minutes only, and the next look is ten minutes away.
+#[test]
+fn after_a_line_that_broke_it_goes_on_at_once() {
+    let test = Test::new();
+    test.release_well("0.1.8");
+    test.put("curl-breaks", "");
+    assert_eq!(test.step("fetch 0.1.8"), (Step::Ready, String::new()));
+    let calls = test.read("calls");
+    let gets = calls
+        .lines()
+        .filter(|it| it.starts_with("curl -fsSL -C - --http1.1 "));
+    assert_eq!(gets.count(), 2);
+    // Not for ever, and not at all where nothing comes.
+    fs::remove_file(test.path("usr/local/iogrid/update/0.1.8.pkg")).unwrap();
+    test.put("curl-ends", "56");
+    assert_eq!(test.step("fetch 0.1.8").0, Step::Later);
+    assert_eq!(test.read("calls").matches("curl -fsSL").count(), 2 + 5);
     test.is_as_before();
 }
 

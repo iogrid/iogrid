@@ -499,11 +499,12 @@ def starts(says, **known):
     return eval(" ".join(says.split()), {"contains": lambda many, one: one in many, **known})
 
 
-def states(job, file, gives):
-    """The job makes GitHub sign that it has made this file, and only then gives it on."""
+def states(job, files, gives):
+    """The job makes GitHub sign that it has made exactly these files, and only then gives them on."""
     steps = job["steps"]
     said = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/attest@")]
-    assert len(said) == 1 and steps[said[0]]["with"] == {"subject-path": file}
+    assert len(said) == 1 and list(steps[said[0]]["with"]) == ["subject-path"]
+    assert steps[said[0]]["with"]["subject-path"].split() == files
     assert re.fullmatch("actions/attest@[0-9a-f]{40}", steps[said[0]]["uses"])
     given = [i for i, step in enumerate(steps) if gives in step.get("run", "")]
     assert given and said[0] < given[0], "it is given on before that"
@@ -567,7 +568,7 @@ def workflow():
     last = jobs["publish"]
     assert last["needs"] == "notarize"
     # The signing service gets a file only with a statement about it.
-    states(jobs["add"], "made/iogrid-unsigned.pkg", "signed.sh add")
+    states(jobs["add"], ["made/iogrid-unsigned.pkg"], "signed.sh add")
     # What builds may not write, and what writes builds nothing: it takes the files of the job before it.
     assert {name for name, job in jobs.items() if "permissions" in job} == {"add", "publish"} and jobs["add"]["needs"] == "package"
     assert [step["run"] for step in jobs["add"]["steps"] if "run" in step] == ['installer/macos/signed.sh add "$VERSION"']
@@ -612,7 +613,8 @@ def builders():
             for name in way - {"build-mac"}:
                 assert not runs("publish", event, ref, **well | {name: "skipped"}), f"published without {name}"
     assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
-    states(jobs["publish"], "mac/Mac.tar.gz", 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
+    # The list says to a computer with Linux what the programs of this version are (docs/adr/0029).
+    states(jobs["publish"], ["mac/Mac.tar.gz", "files/iogridd.json"], 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
     assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
     assert jobs["e2e-mac"]["needs"] == "build-mac" and "build-mac" in jobs["macos-package"]["needs"]
     # What a release is built from comes with its checksum from Cargo.lock, and not out of a cache that other jobs have written.

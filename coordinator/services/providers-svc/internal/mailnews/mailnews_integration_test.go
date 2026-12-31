@@ -96,6 +96,8 @@ func TestLooks(t *testing.T) {
 	computer("silent", "70 minutes", "")
 	computer("silent for days", "3 days", "")
 	computer("paused", "70 minutes", "paused_at = now()")
+	computer("stopped by hand", "70 minutes", "public_key = 'its key'")
+	sql(`INSERT INTO held_computers (public_key, held_at, held_by, reason) VALUES ('its key', now(), gen_random_uuid(), 'too slow')`)
 	computer("removed", "70 minutes", "removed_at = now()")
 	computer("not looked at", "70 minutes", "build_trusted_at = NULL")
 	is("silent", silent(pool), "silent")

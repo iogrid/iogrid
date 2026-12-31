@@ -1,4 +1,4 @@
-/** The reports: every row since a day, page after page, in a file that a program for tables reads and does not run. */
+/** The reports: every row of the chosen days, page after page, in a file that a program for tables reads and does not run. */
 import "@testing-library/jest-dom/vitest";
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -77,10 +77,64 @@ it("has every computer, also when there are more than one page of them", async (
   expect(bodies).toEqual(["", "next"]);
 });
 
+it("begins at the end of the last day that somebody picks, and leaves out what is no part of the days", async () => {
+  const order = (n: number, ordered: string) => ({ id: id(n), customer: id(8), kind: "ios_build", status: "succeeded", computers: 1, ordered });
+  answer = () => Response.json({ orders: [order(1, "2026-03-05T23:59:59.5Z"), order(2, "2026-03-04T00:00:00Z"), order(3, "2026-03-03T23:59:59Z")], more: true });
+  render(<Reports />);
+  fireEvent.change(screen.getByLabelText("Since"), { target: { value: "2026-03-04" } });
+  fireEvent.change(screen.getByLabelText("Until, this day too"), { target: { value: "2026-03-05" } });
+  press("Orders");
+  expect(await screen.findByText("2 lines in the file.")).toBeInTheDocument();
+  expect(asked).toEqual([`/work/orders?before=${encodeURIComponent("2026-03-06T00:00:00.000Z")}`]);
+  expect(files[0]!.name).toBe("iogrid-orders-2026-03-04-to-2026-03-05.csv");
+});
+
+it("makes no file of days that are not there", () => {
+  render(<Reports />);
+  fireEvent.change(screen.getByLabelText("Since"), { target: { value: "2026-03-04" } });
+  fireEvent.change(screen.getByLabelText("Until, this day too"), { target: { value: "2026-03-03" } });
+  expect(screen.getByText("Choose two days, the first one not after the last one.")).toBeInTheDocument();
+  for (const b of screen.getAllByRole("button", { name: /^Download/ })) expect(b).toBeDisabled();
+});
+
+it("sums up what each customer used on each day, and leaves empty what nobody measured", async () => {
+  const at = (hour: string) => `2026-03-04T${hour}:00Z`;
+  const vpn = (n: number, customer: string | undefined, sizes: object) => ({ id: id(n), customer, machine: id(9), region: "it-milan", began: at(`0${n}:00`), open: false, ...sizes });
+  const build = (n: number, status: string, times: object) => ({ id: id(n), customer: id(7), kind: "ios_build", status, computers: 1, ordered: at(`0${n}:00`), ...times });
+  answer = (url) =>
+    Response.json(
+      url.includes("/connections")
+        ? { connections: [vpn(4, id(8), { bytes_in: 5, bytes_out: 1 }), vpn(3, id(8), {}), vpn(2, id(8), { bytes_in: 2, bytes_out: 0 }), vpn(1, undefined, {})], more: false }
+        : { orders: [build(3, "failed", { began: at("03:00"), ended: at("03:06") }), build(2, "succeeded", { began: at("02:00"), ended: at("02:03") }), build(1, "cancelled", {})], more: false },
+    );
+  render(<Reports />);
+  fireEvent.change(screen.getByLabelText("Since"), { target: { value: "2026-03-04" } });
+  press("Usage");
+  expect(await screen.findByText("3 lines in the file.")).toBeInTheDocument();
+  await vi.waitFor(() => expect(files[0]?.text).toContain("VPN"));
+  expect(files[0]!.text.replace("\uFEFF", "").trimEnd().split("\r\n").slice(1)).toEqual([
+    "2026-03-04,iPhone build,71111111,3,1,,,9",
+    "2026-03-04,VPN,,1,,,,",
+    "2026-03-04,VPN,81111111,3,,7,1,",
+  ]);
+});
+
+it("says of each act on whom it was, and how it stood before and after", async () => {
+  answer = () =>
+    Response.json({ acts: [{ id: 9, at: past(1), by: id(4), who: "root@example.org", act: `PUT /providers/${id(9)}/stop`, said: { stopped: true, why: "Too hot" }, status: 200, before: { held: false }, after: { held: true } }], more: false });
+  render(<Reports />);
+  press("What administrators did");
+  expect(await screen.findByText("1 line in the file.")).toBeInTheDocument();
+  await vi.waitFor(() => expect(files[0]?.text).toContain("Too hot"));
+  const [heads, line] = files[0]!.text.replace("\uFEFF", "").split("\r\n");
+  expect(heads).toBe("Line,When,Who,What,On whom,With,Before and after,The call,Answer");
+  expect(line).toContain('"Stopped a computer, or let it work again",Computer 91111111,"{""stopped"":true,""why"":""Too hot""}","stopped: no, then yes",');
+});
+
 it("offers each report once, and takes the day that somebody picks", async () => {
   answer = () => Response.json({ orders: [], more: false });
   render(<Reports />);
-  expect(screen.getAllByTestId("report").map((r) => r.querySelector("b")!.textContent)).toEqual(["Connections of the VPN", "Orders", "What administrators did", "Accounts", "Computers"]);
+  expect(screen.getAllByTestId("report").map((r) => r.querySelector("b")!.textContent)).toEqual(["Connections of the VPN", "Usage", "Orders", "What administrators did", "Accounts", "Computers"]);
   fireEvent.change(screen.getByLabelText("Since"), { target: { value: "2026-12-01" } });
   press("Orders");
   expect(await screen.findByText("0 lines in the file.")).toBeInTheDocument();

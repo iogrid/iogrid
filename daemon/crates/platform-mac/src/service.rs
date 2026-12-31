@@ -55,13 +55,15 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 12] = [
+const OF_THE_SERVICE: [&str; 13] = [
     // Help with signing in (the crate sign-in-help).
     "sign-in-help.json",
     "connect.json",
     "iogridd.log",
     "update-wanted",
     "vm.sock",
+    // Only on Linux.
+    "program.sock",
     "ios-image",
     "tart",
     "tart-incoming",

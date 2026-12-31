@@ -11,12 +11,12 @@ import (
 // (ADR 0023). build-gateway has the questions and hands out the key, to the program and never to this service.
 //
 //	POST /api/v1/customer/connect/look  {"code": "WDJB-MJHT"}
-//	  -> {"name": "...", "scope": "ai", "code": "WDJB-MJHT", "until": "..."}
+//	  -> {"name": "...", "scope": "programs", "code": "WDJB-MJHT", "until": "...", "grid_a_day": "500"}
 //	POST /api/v1/customer/connect       {"code": "WDJB-MJHT", "yes": true, "workspace_id": "..."}
 //	  -> 204
 //
-// 404 code_unknown: nobody waits with this code, or somebody has answered. The code stands in the body: an address
-// is written down in more places.
+// 404 code_unknown: nobody waits with this code, or somebody has answered. 409 programs_off: no programs are taken from
+// this workspace. The code stands in the body: an address is written down in more places.
 
 // LookAtProgram shows what a program wants. Everybody who is signed in may see it who has its code.
 func (a *API) LookAtProgram(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +32,8 @@ func (a *API) LookAtProgram(w http.ResponseWriter, r *http.Request) {
 		Scope string    `json:"scope"`
 		Code  string    `json:"code"`
 		Until time.Time `json:"until"`
+		// What the programs of a workspace may cost in a day. Only with the scope programs.
+		GridADay string `json:"grid_a_day,omitempty"`
 	}
 	if err := tell(r.Context(), "build-gateway", a.Clients.BuildsRaw, http.MethodPost, "/internal/v1/device/look", in, &ask); err != nil {
 		writeTold(w, r, err)

@@ -875,9 +875,9 @@ The limits in `config.toml` (idle time, GB per month, processor, memory) do not 
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools` and `org.iogrid.update`, root, only while they get the tools or a new version | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools` and `org.iogrid.update`, root, only while they get the tools or a new version | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid`; on Alpine always the second, as `/etc/init.d/iogridd` | Windows service `iogridd`, account LocalService |
 | Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `/private/var/log/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
+| Log | `/private/var/log/iogrid/iogridd.log` | the journal; on Alpine `/var/log/messages` | `%ProgramData%\iogrid\iogridd.log` |
 | Only after a yes to builds or phones: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
 | Only after a yes to builds or phones: VMs and images | `/private/var/iogrid/tart`, 50 GB or more for the iPhone, 5 GB for Android | — | — |
 

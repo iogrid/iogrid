@@ -43,13 +43,17 @@ const SDK_VERSION = '0.1.0';
  * IogridClient is the top-level customer SDK entry point.
  *
  * ```ts
- * const iogrid = new IogridClient({ apiKey: process.env.IOGRID_API_KEY! });
- * const w = await iogrid.createWorkload({
- *   type: 'BANDWIDTH',
- *   bandwidth: { targetUrl: 'https://example.com' },
+ * const iogrid = new IogridClient({ apiKey });
+ * const s = await iogrid.requestMobileSession({
+ *   customer_id: customerId,
+ *   region: 'auto',
+ *   client_public_key: publicKey,
+ *   api_key: apiKey,
  * });
- * console.log(w.id, w.status);
+ * console.log(s.peer_endpoint, s.customer_inner_cidr);
  * ```
+ *
+ * This is the one call that works today: the server answers all others with 404.
  */
 export class IogridClient {
   private readonly transport: Transport;
@@ -239,7 +243,7 @@ export class IogridClient {
    *
    * Distinct from the legacy daemon-driven flow at POST
    * /v1/vpn/sessions. On 503 the SDK surfaces an IogridError whose
-   * `metadata['retry-after']` carries the server's Retry-After hint —
+   * `metadata['retry_after_seconds']` carries the server's Retry-After hint —
    * use {@link retryAfterSeconds} to read it.
    *
    * ```ts
@@ -247,6 +251,7 @@ export class IogridClient {
    *   customer_id: 'aaaa-bbbb-cccc-dddd',
    *   region: 'auto',
    *   client_public_key: 'base64-wg-public-key',
+   *   api_key: 'iog_…',
    * });
    * console.log(s.peer_endpoint, s.customer_inner_cidr);
    * ```

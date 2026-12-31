@@ -15,6 +15,7 @@ members = [
     "crates/anti-abuse",
     "crates/scheduler",
     "crates/ui-bridge",
+    "crates/update",
     "crates/platform-mac",
     "crates/platform-linux",
     "crates/platform-windows",
@@ -22,7 +23,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.19"
+version = "0.1.20"
 edition = "2021"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -130,6 +131,7 @@ iogrid-workload-program = { path = "crates/workload-program" }
 iogrid-anti-abuse = { path = "crates/anti-abuse" }
 iogrid-scheduler = { path = "crates/scheduler" }
 iogrid-ui-bridge = { path = "crates/ui-bridge" }
+iogrid-update = { path = "crates/update" }
 iogrid-platform-mac = { path = "crates/platform-mac" }
 iogrid-platform-linux = { path = "crates/platform-linux" }
 iogrid-platform-windows = { path = "crates/platform-windows" }

@@ -72,11 +72,19 @@ type Numbers interface {
 	Seen(ctx context.Context, providerIDs []string) (map[string]time.Time, error)
 }
 
+// Computers is what the lines need of providers-svc. providerauth.Remote has it.
+type Computers interface {
+	// Key is a providerauth.KeyFunc.
+	Key(ctx context.Context, id string) ([]byte, error)
+	// Held says whether an administrator has stopped this computer, as Key has heard it last.
+	Held(id string) bool
+}
+
 // Server has the lines that computers have opened to this pod. It is the handler of Path, and Lines for the
 // doors.
 type Server struct {
 	log       *slog.Logger
-	computers providerauth.KeyFunc
+	computers Computers
 	numbers   Numbers
 	requests  *http2.Transport
 	began     time.Time
@@ -89,7 +97,7 @@ type Server struct {
 	came   chan struct{}    // closed, and made anew, when a line is there
 }
 
-func NewServer(log *slog.Logger, computers providerauth.KeyFunc, numbers Numbers) (*Server, error) {
+func NewServer(log *slog.Logger, computers Computers, numbers Numbers) (*Server, error) {
 	requests, err := http2.ConfigureTransports(&http.Transport{
 		// An answer goes through as the program has packed it.
 		DisableCompression:     true,
@@ -124,7 +132,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this is for a WebSocket with the subprotocol "+Protocol, http.StatusBadRequest)
 		return
 	}
-	id, ok := providerauth.Authenticate(w, r, s.computers)
+	id, ok := providerauth.Authenticate(w, r, s.computers.Key)
 	if !ok {
 		return
 	}
@@ -182,6 +190,7 @@ func (s *Server) open(ctx context.Context, id string, ws *websocket.Conn) *held 
 		s: s, id: id, place: m.Help, others: bool(m.HelpOthers), back: m.Key != "", number: number, ws: ws, since: time.Now(), gone: make(chan struct{}), runs: map[string]int{},
 		log: log.With(slog.Uint64("line", number), slog.String("version", m.Version[:min(len(m.Version), 40)])),
 	}
+	l.stopped.Store(s.computers.Held(id)) // Authenticate has just asked
 	l.silent = time.AfterFunc(s.of(GoneAfter), func() { l.end("", "it is silent") })
 	if err := l.say(Message{Kind: Welcome, Number: number, Key: key}); err != nil {
 		l.end("", "it went away at the welcome")
@@ -287,6 +296,7 @@ func (s *Server) keep(l *held, stop <-chan struct{}) {
 				l.end("", "it takes nothing any more")
 			}
 		case <-sign.C:
+			s.askWhetherStopped(l)
 			ctx, cancel := context.WithTimeout(context.Background(), takeWithin)
 			newest, err := s.numbers.Sign(ctx, l.id, l.number)
 			cancel()
@@ -304,6 +314,18 @@ func (s *Server) keep(l *held, stop <-chan struct{}) {
 			l.end("", "its time to move is up")
 		}
 	}
+}
+
+// askWhetherStopped hears whether an administrator has stopped this computer since: a line stays open for days. While
+// nobody can say it, its place is not one for other people. The answer is as old as Key lets one be, a minute.
+func (s *Server) askWhetherStopped(l *held) {
+	if !l.others {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), takeWithin)
+	defer cancel()
+	_, err := s.computers.Key(ctx, l.id)
+	l.stopped.Store(err != nil || s.computers.Held(l.id))
 }
 
 // Alive implements Lines.
@@ -376,7 +398,17 @@ func (s *Server) Do(ctx context.Context, providerID, runID string, r *http.Reque
 func (s *Server) Helps(place string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.places[Place(place)] != nil
+	return s.at(place) != nil
+}
+
+// at returns the line of the computer that has this place, and nil when there is none. One that helps other people and
+// was stopped by an administrator helps nobody: whose iPhone asks, only the computer could say. s.mu is held.
+func (s *Server) at(place string) *held {
+	l := s.places[Place(place)]
+	if l != nil && l.others && l.stopped.Load() {
+		return nil
+	}
+	return l
 }
 
 // ForOthers implements Lines.
@@ -384,7 +416,7 @@ func (s *Server) ForOthers() (places []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for place, l := range s.places {
-		if l.others {
+		if l.others && !l.stopped.Load() {
 			places = append(places, string(place))
 		}
 	}
@@ -396,7 +428,7 @@ func (s *Server) ForOthers() (places []string) {
 // too, and a computer may take many of them for an attack and end the line.
 func (s *Server) Help(ctx context.Context, place, what string, question []byte) (*http.Response, error) {
 	s.mu.Lock()
-	l := s.places[Place(place)]
+	l := s.at(place)
 	s.mu.Unlock()
 	if l == nil {
 		return nil, ErrGone

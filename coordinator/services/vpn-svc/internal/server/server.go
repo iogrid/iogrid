@@ -117,6 +117,12 @@ func respondError(w http.ResponseWriter, status int, message string) {
 	svcauth.Error(w, status, cmp.Or(codes[status], fault.Internal), message)
 }
 
+// respondNoProvider says that nobody's computer is there to connect to. The phone tells its owner
+// to pick another place then, and only then: every other 503 is about us.
+func respondNoProvider(w http.ResponseWriter, message string) {
+	svcauth.Error(w, http.StatusServiceUnavailable, "no_provider", message)
+}
+
 // respondFault answers r when err came of it, which is no fault of the caller. Package fault
 // says what he hears of it.
 func respondFault(w http.ResponseWriter, r *http.Request, err error) {

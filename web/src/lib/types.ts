@@ -447,6 +447,8 @@ export interface HostInfo {
   totalMemoryMib?: string | number;
   cpuModel?: string;
   cpuLogicalCores?: number;
+  /** "Mac16,10" of a Mac, else "laptop", "desktop" or "server". Older programs do not say it. */
+  model?: string;
 }
 
 /**
@@ -587,6 +589,9 @@ export interface MachineProgram {
   refused: boolean;
   /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
   paused_at?: string;
+  /** Since when ioGrid has stopped it, and the reason for its owner. What runs there goes to its end. */
+  stopped_at?: string;
+  stopped_why?: string;
 }
 
 export interface MacSays {
@@ -625,7 +630,9 @@ export interface APIKey {
   /** Its beginning and its last four characters. */
   prefix: string;
   /** What alone it is good for. Without it: the VPN and the AI. */
-  scope?: "ai" | "programs";
+  scope?: "ai" | "programs" | "builds";
+  /** What the builds that it orders may cost in 24 hours, as in `lib/grid.ts`. Without it: as much as there is. */
+  daily_limit?: string;
   created_at: string;
   /** Plaintext is only returned on create. */
   plaintext?: string;

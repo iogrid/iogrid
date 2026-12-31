@@ -3,7 +3,7 @@ export * from "./amount";
 export * from "./button";
 export * from "./frame";
 export * from "./input";
-export * from "./os";
+export * from "./machine";
 export * from "./sheet";
 export * from "./small";
 export * from "./still";

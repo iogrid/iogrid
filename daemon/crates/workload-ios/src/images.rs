@@ -211,6 +211,12 @@ impl Record {
         }
     }
 
+    /// A virtual machine with this image has started here: nothing of this comes without one.
+    fn has_started(&self) -> bool {
+        let made = self.made_here() || self.pods.is_some();
+        self.platform == Platform::Ios && made
+    }
+
     /// Fetched as a whole. The one for Android never is, though it has no Xcode.
     fn is_ready_made(&self) -> bool {
         self.platform == Platform::Ios && !self.made_here()
@@ -425,6 +431,9 @@ struct Failure {
     program: u64,
 }
 
+/// The file that says that a virtual machine with macOS has started on this Mac once.
+const STARTED: &str = "macos-has-started";
+
 /// The file in which it is written down that Google's kit is another one.
 const OTHER_KIT: &str = "android-kit.json";
 
@@ -570,6 +579,28 @@ impl Images {
         let mut images: Vec<Image> = names.filter_map(image).collect();
         images.sort_by_key(|i| std::cmp::Reverse(i.used));
         images
+    }
+
+    /// Whether a virtual machine with macOS has started on this Mac once, for any program of
+    /// it. Older ones did not write it down, and their images tell it.
+    pub(crate) fn has_started_macos(&self) -> bool {
+        let here = || self.here().iter().any(|i| i.record.has_started());
+        self.file(STARTED).exists() || here()
+    }
+
+    pub(crate) fn macos_starts(&self) {
+        let file = self.file(STARTED);
+        if !file.exists() {
+            if let Err(e) = write_whole(&file, b"") {
+                tracing::warn!(error = %e, "cannot write down that a virtual machine has started");
+            }
+        }
+    }
+
+    /// Why nobody could look into this image.
+    pub(crate) fn why_not_seen(&self, image: &Image) -> Option<String> {
+        let ready = self.entry(&image.record.xcode)?;
+        self.failure(&Job::Look(*ready)).map(|f| f.why)
     }
 
     /// Those of them for which the owner allows builds.

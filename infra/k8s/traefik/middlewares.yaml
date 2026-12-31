@@ -11,6 +11,23 @@
 # applied to prod until off-prod-validated. Pairs with the IngressRoutes that
 # reference these middlewares (#637 killer #3 / routing layer).
 ---
+# The start page and the page of the VPN show how many places are online now. They ask from the browser of a visitor, for
+# this one list, which is public and has nobody in it: without cookies, and nothing else may be read this way.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: cors-website-reads
+  namespace: iogrid
+spec:
+  headers:
+    accessControlAllowMethods:
+    - GET
+    accessControlAllowOriginList:
+    - https://iogrid.org
+    accessControlMaxAge: 600
+    addVaryHeader: true
+
+---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

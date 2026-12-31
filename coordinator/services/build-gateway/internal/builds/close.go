@@ -124,6 +124,6 @@ func (s *Service) closeBuild(ctx context.Context, b *Build, withdraw func(ctx co
 func (b *Build) forget() {
 	b.GitURL, b.GitRef, b.BuildCommand, b.SigningTeamID = "", "", "", ""
 	b.EnvVars, b.Webhook, b.ArtifactPaths, b.ArtifactPathsOnFailure = nil, nil, []string{}, nil
-	b.Statement = nil // it names the repository and the files
+	b.Statement, b.Errors = nil, nil // they name the repository and the files
 	b.StatusNote, b.ResultsNote = "", accountGone
 }

@@ -354,7 +354,10 @@ describe("words", () => {
     expect(waitingFor({ ...turn, builds_before: 3 })).toBe("3 others are before you.");
     expect(waitingFor({ ...turn, builds_before: 1 })).toBe("1 other is before you.");
     expect(waitingFor({ ...turn, builds_before: 0 })).toBe("It is your turn. We are waiting for a free machine.");
-    expect(waitingFor({ ...turn, builds_before: 2, none_can: true }), "it is no line").toMatch(/^No machine that is connected can run this right now\./);
+    expect(waitingFor({ ...turn, builds_before: 2, none_can: true }), "it is no line").toBe("No connected computer can run this right now. It starts by itself when one is there.");
+    expect(waitingFor({ ...turn, none_can: true, could_run: "a Mac with macOS 26 or newer" })).toBe(
+      "No connected computer can run this right now. A Mac with macOS 26 or newer can. It starts by itself when one is there.",
+    );
     expect(waitingFor(turn), "nobody knows whether it is his turn").toBe("We are waiting for a free machine.");
     const starting = { ...s, state: "starting" } as const;
     expect(waitingFor(starting)).toBe("A fresh machine is being prepared for you.");

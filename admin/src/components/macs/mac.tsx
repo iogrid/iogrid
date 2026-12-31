@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Button, Facts, Head, OsSign, Section, Trouble } from "@/design";
+import { Button, Facts, Head, Machine, Section, Trouble } from "@/design";
 import { useNow } from "@/lib/look";
 import { ago, sentence, when } from "@/lib/words";
 
@@ -44,7 +44,7 @@ export function OneMac({ id }: { id: string }) {
         title={
           mac ? (
             <span className="withos">
-              <OsSign platform={mac.hostInfo?.platform} />
+              <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} model={mac.hostInfo?.model} />
               {nameOf(mac)}
             </span>
           ) : look.data ? "A Mac that is not in the list" : "A Mac"

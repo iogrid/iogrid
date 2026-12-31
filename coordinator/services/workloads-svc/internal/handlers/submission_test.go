@@ -311,6 +311,50 @@ func TestGetWorkload_TellsTheVersionThatWasTaken(t *testing.T) {
 	}
 }
 
+// A phone is charged until its Mac was last heard of, also when that Mac has lost it and another one has the order.
+// A Mac that had not begun has shown no phone.
+func TestGetWorkload_TellsWhenItsMacWasLastHeardOf(t *testing.T) {
+	h, s := newTestSubmission()
+	ctx := context.Background()
+	at := func(minute int) time.Time { return time.Date(2026, 12, 30, 9, minute, 0, 500_000_000, time.UTC) }
+	attempt := func(minute int, status store.Status, accepted bool) store.Assignment {
+		return store.Assignment{ProviderID: "11111111-1111-1111-1111-111111111111", CreatedAt: at(minute - 1), LastSeenAt: at(minute), LatestStatus: status, Accepted: accepted}
+	}
+	silent := attempt(10, store.StatusRejected, true)
+	for name, c := range map[string]struct {
+		status     store.Status
+		givenBack  int
+		attempts   []store.Assignment
+		last, left string
+	}{
+		"it runs":                     {store.StatusRunning, 0, []store.Assignment{attempt(10, store.StatusRunning, true)}, "2026-12-30T09:10:00.5Z", ""},
+		"it was given back":           {store.StatusQueued, 1, []store.Assignment{silent}, "", "2026-12-30T09:10:00.5Z"},
+		"another Mac has it":          {store.StatusDispatched, 1, []store.Assignment{silent, attempt(30, store.StatusDispatched, false)}, "", "2026-12-30T09:10:00.5Z"},
+		"another Mac runs it":         {store.StatusRunning, 1, []store.Assignment{silent, attempt(30, store.StatusRunning, true)}, "2026-12-30T09:30:00.5Z", "2026-12-30T09:10:00.5Z"},
+		"the first Mac did not begin": {store.StatusRunning, 0, []store.Assignment{attempt(10, store.StatusRejected, false), attempt(30, store.StatusRunning, true)}, "2026-12-30T09:30:00.5Z", ""},
+		"nobody has it":               {store.StatusQueued, 0, nil, "", ""},
+	} {
+		w := &store.Workload{Type: store.TypeIOSBuild, Status: c.status, GivenBack: c.givenBack}
+		if err := s.CreateWorkload(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range c.attempts {
+			a.WorkloadID = w.ID
+			if err := s.CreateAssignment(ctx, &a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: w.ID}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := resp.Msg.GetWorkload().GetLabels()
+		if labels["last_seen_at"] != c.last || labels["left_at"] != c.left {
+			t.Errorf("%s: last heard of %q, the one before %q; want %q and %q", name, labels["last_seen_at"], labels["left_at"], c.last, c.left)
+		}
+	}
+}
+
 // The build-gateway must know of every Mac that had the build, also of one that did not
 // begin: it may have sent a file.
 func TestGetWorkload_TellsHowManyMacsHadTheBuild(t *testing.T) {
@@ -350,7 +394,7 @@ func TestGetWorkload_TellsADemoWhatIsBeforeIt(t *testing.T) {
 	for _, c := range []struct {
 		w    *store.Workload
 		want []string
-	}{{build, []string{"", "", ""}}, {demo, []string{"1", "1", "true"}}, {begun, []string{"0", "1", ""}}, {over, []string{"", "", ""}}} {
+	}{{build, []string{"", "", "true"}}, {demo, []string{"1", "1", "true"}}, {begun, []string{"0", "1", ""}}, {over, []string{"", "", ""}}} {
 		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: c.w.ID}}))
 		if err != nil {
 			t.Fatal(err)

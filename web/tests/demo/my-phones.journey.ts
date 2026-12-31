@@ -19,6 +19,7 @@ import { signIn } from "../session";
 import { above, dot, places, press } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
+import { followsTheDevice } from "../look";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const LAPTOP = { width: 1440, height: 900 };
@@ -99,6 +100,7 @@ const onPhone = (n: number, name: string, waits?: boolean): AppOnPhone => ({ id:
 /** Somebody who is signed in, and the services as far as he sees them. */
 async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100, kind: Platform = "android") {
   const context: BrowserContext = await browser.newContext(DEVICES[on]);
+  await followsTheDevice(context);
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "ada@example.org" });
   const device = await PretendPhone.start(browser, kind);
   const phones: Phone[] = [];
@@ -136,6 +138,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
       // The page of Ping, which leads back at once.
       return route.fulfill({ status: 201, json: { ...his, pay_at: `${web.site}/balance?topup=${TOPUP}` } });
     }
+    if (pathname === "/api/v1/account/notifications") return route.fulfill({ json: { prefs: null, mails: true } });
     if (!pathname.startsWith("/api/v1/customer/phones")) return pathname.startsWith("/api/") ? route.fulfill({ status: 503, json: { error: "not_here" } }) : route.fallback();
     const body = (request.postDataJSON() ?? {}) as Record<string, string | boolean>;
     const [, which, step, third] = pathname.replace("/api/v1/customer/phones", "").split("/");
@@ -175,6 +178,7 @@ async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100
       return route.fulfill({ json: about });
     }
     if (step === "pause") pause(about, "paused");
+    if (step === "tell") return route.fulfill({ status: 204 });
     if (step === "bring-back") Object.assign(about, { state: "paused", gone_at: undefined });
     if (step === "open") {
       const fresh = about.state !== "running";
@@ -667,6 +671,36 @@ test("the colour rises while it opens, a line says who is before him, and the fi
     const at = (await picture.boundingBox())!;
     await its.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
     await expect.poll(() => his.device.said.filter((m) => m.t === "touch").length).toBe(2);
+    await his.end();
+  }
+  await browser.close();
+});
+
+test("no connected Mac can open it: he reads that at once and which could, nothing is counted, and it opens when one comes", async () => {
+  const browser = await chromium.launch({ channel: "chromium" });
+  for (const on of ["computer", "mobile"] as const) {
+    const his = await customer(browser, on, 100, "ios");
+    his.phones.push({ ...aPhone, platform: "ios", id: id(1), name: "Corner shop", last: { at: ago(60), reason: "paused" } });
+    await his.list();
+    const step = (state: "starting" | "waiting", more: object = {}) => ({ t: "demo", app: "Corner shop", platform: "ios", waited_seconds: 1, start_up_to_seconds: 240, state, ...more }) as const;
+    his.device.now = step("waiting", { place: 1, machine: true, builds_before: 0, none_can: true, could_run: "a trusted Mac with macOS 26 or newer" });
+    his.device.steps = [
+      [12_000, step("starting")],
+      [12_500, { t: "state", state: "booting" }],
+      [13_500, { t: "state", state: "launching" }],
+    ];
+    const its = await goIn(his.page, on);
+    await expect(its.getByRole("heading", { name: "No connected Mac can open it right now." })).toBeVisible({ timeout: 5_000 });
+    await expect(its.getByText(/^A trusted Mac with macOS 26 or newer can, and none is here now\. Corner shop opens by itself if one comes within 24 hours\. You can close this page\. It costs nothing until it is open\.$/)).toBeVisible();
+    await expect(its.getByText(/You have been waiting|before you|minutes? left/)).toHaveCount(0);
+    await accessible(its, "no Mac can");
+    await fits(its);
+    await keep(its, `${on}-31-no-mac-can`);
+    await its.getByRole("button", { name: "Write me a mail when it opens" }).click();
+    await expect(its.getByText("We write you one mail when it opens.")).toBeVisible();
+    expect(his.said).toContain("POST Corner shop/tell");
+    await expect(glass(its), "the Mac is there").toBeVisible({ timeout: 30_000 });
+    expect(his.openings(), "it is still the order of his one press").toBe(1);
     await his.end();
   }
   await browser.close();

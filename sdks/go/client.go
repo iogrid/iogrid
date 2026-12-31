@@ -128,7 +128,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any,
 			Code:      env.Code,
 			Message:   env.Message,
 			FieldPath: env.FieldPath,
-			Metadata:  env.Metadata,
+			Metadata:  withHint(env.Metadata, resp.Header),
 			RequestID: env.RequestID,
 		}
 	}
@@ -235,7 +235,7 @@ func (c *Client) StreamWorkloadEvents(ctx context.Context, id string) (<-chan Wo
 			Code:      env.Code,
 			Message:   env.Message,
 			FieldPath: env.FieldPath,
-			Metadata:  env.Metadata,
+			Metadata:  withHint(env.Metadata, resp.Header),
 			RequestID: env.RequestID,
 		}
 	}

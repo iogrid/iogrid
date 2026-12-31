@@ -1,0 +1,26 @@
+{
+  "workspaces": [
+    {
+      "id": {
+        "value": "721b0950-fe28-4333-b0c4-e568c59d545a"
+      },
+      "owner_user_id": {
+        "value": "c5b081bf-2e08-4e87-a9c2-48cb46c40ec8"
+      },
+      "name": "you@example.org — Personal",
+      "plan": 1,
+      "created_at": {
+        "seconds": 1798733500,
+        "nanos": 222134000
+      },
+      "updated_at": {
+        "seconds": 1798733500,
+        "nanos": 222134000
+      }
+    }
+  ],
+  "roles": [
+    1
+  ],
+  "page": {}
+}

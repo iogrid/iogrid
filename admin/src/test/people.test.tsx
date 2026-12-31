@@ -41,6 +41,7 @@ beforeEach(() => {
       all: 1,
     },
     "/api/v1/admin/credit/money": { money: [], all: 0 },
+    "/api/v1/admin/requests": { requests: [{ id: id(3), user: id(9), mail: MAIL, wants: "see", state: "open", arrived_on: "2098-12-20", due_on: "2099-01-20", held: "", files: 0 }] },
   };
   get.mockImplementation(async (path: string) => answers[path]);
   post.mockImplementation(async (path: string) => {
@@ -164,7 +165,7 @@ describe("the page itself", () => {
     await waitFor(() => expect(expected.getByText("b@example.org")).toBeInTheDocument());
     expect(expected.queryByText("a@example.org")).toBeNull();
     expect(expected.queryByText("c@example.org")).toBeNull();
-    for (const [name, to] of [["Open who asked", "/people/asked"], ["Open the Macs", "/people/macs"], ["Open the balances", "/people/balances"]]) {
+    for (const [name, to] of [["Open who asked", "/people/asked"], ["Open the Macs", "/people/macs"], ["Open the balances", "/people/balances"], ["Open the requests about personal data", "/people/requests"]]) {
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", to);
     }
   });

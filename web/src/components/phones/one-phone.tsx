@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, Button, Input, OsSign, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
+import { AppSign, Button, Input, Device, Phone as Drawn, Row, Rows, Section, Still, useSay } from "@/design";
 import { isOpen } from "@/lib/home/words";
 import { useOffer } from "@/lib/pay-and-open";
 import {
@@ -27,6 +27,7 @@ import {
   needsTokens,
   nextMinutes,
   goesOnOpen,
+  noneCanOpen,
   phonesOf,
   STAYS,
   removeApp,
@@ -158,7 +159,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
 function news(phone: Phone, credit?: PhoneCredit): string {
   const { state, opening, last, stays } = phone;
   if (state === "running") {
-    if (opening?.state === "waiting") return "It waits for a Mac. It costs nothing until it is open.";
+    if (opening?.state === "waiting") return `${opening.none_can ? noneCanOpen(opening) : "It waits for a Mac."} It costs nothing until it is open.`;
     if (opening?.state !== "running") return "It is opening. It costs nothing until it is open.";
     const used = usedSoFar(phone, credit);
     if (used) return `Open, ${inMinutes(used.minutes)} so far: ${formatGrid(used.tokens)}.`;
@@ -233,7 +234,7 @@ function About({ workspace, all, phone, failed, ready, bring, again, onGone }: P
             </div>
             <div>
               <div className="only-m kindm">
-                <OsSign os={platform} mark={open ? undefined : "paused"} />
+                <Device os={platform} mark={open ? undefined : "paused"} />
               </div>
               <h1 tabIndex={-1}>{name}</h1>
               <p role="status" className="lead" style={{ marginTop: 10 }}>

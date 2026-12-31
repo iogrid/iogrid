@@ -360,7 +360,7 @@
 }
 :is(.op-bar, .ctl, .thin) .op-stop {
   background: #fff;
-  color: #0b3b47;
+  color: #14357f;
 }
 /* Beside the signs it is a little lower, and takes a finger as high as they do. */
 :is(.op-bar, .thin) .op-stop {
@@ -407,7 +407,7 @@
 .op-name small {
   margin-top: 0.0625rem;
   font: 400 0.8125rem/1.2 var(--fs);
-  color: #c6e4ea;
+  color: #c9d8ff;
 }
 .op-bar .op-tiles {
   display: flex;
@@ -460,7 +460,7 @@
 }
 :is(.op-bar, .thin) .op-tile[aria-pressed="true"] {
   background: #fff;
-  color: #0b3b47;
+  color: #14357f;
 }
 :is(.op-bar, .thin) .op-tile[aria-pressed="true"] .op-sign {
   background: none;
@@ -493,7 +493,7 @@
 }
 .ctl .op-tile[aria-pressed="true"] .op-sign {
   background: #fff;
-  color: #0b3b47;
+  color: #14357f;
 }
 
 /* ---------- The menu: a panel below its button ---------- */

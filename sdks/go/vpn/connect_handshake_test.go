@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,8 +133,12 @@ func (p *wgProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func connectToWgProvider(t *testing.T) (*BastionClient, *wgProvider) {
+// newWgProvider is a provider that is up, and a client that has not connected yet.
+func newWgProvider(t *testing.T) (*BastionClient, *wgProvider) {
 	t.Helper()
+	was := platform
+	t.Cleanup(func() { platform = was })
+	platform = "linux" // these tunnels need no routes
 	priv, pub, err := GenerateKeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -143,12 +148,16 @@ func connectToWgProvider(t *testing.T) (*BastionClient, *wgProvider) {
 	server := httptest.NewServer(provider)
 	t.Cleanup(server.Close)
 	client := NewBastionClientWith(server.URL, "cust", "key", unprivilegedTunnels{NewRealTunnelManager()})
-	defer func(was string) { platform = was }(platform)
-	platform = "linux" // these tunnels need no routes
+	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+	return client, provider
+}
+
+func connectToWgProvider(t *testing.T) (*BastionClient, *wgProvider) {
+	t.Helper()
+	client, provider := newWgProvider(t)
 	if err := client.Connect(context.Background(), "us-east-1"); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
 	return client, provider
 }
 
@@ -158,6 +167,23 @@ func TestConnect_HandshakesWithAProvider(t *testing.T) {
 	// The failover detector needs to know whose key this is.
 	if client.providerID != "prov" || client.providerWgPubKey != provider.pub {
 		t.Errorf("connected to key %q of provider %q", client.providerWgPubKey, client.providerID)
+	}
+}
+
+// TestConnect_NoProviderAnswers: the server names a provider that hears the client and never answers.
+// Connect must say so, not that the tunnel is there.
+func TestConnect_NoProviderAnswers(t *testing.T) {
+	client, provider := newWgProvider(t)
+	silent, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	provider.port = uint32(silent.LocalAddr().(*net.UDPAddr).Port)
+	client.handshakeWait = time.Second
+	err = client.Connect(context.Background(), "us-east-1")
+	if err == nil || !strings.Contains(err.Error(), "tunnel NOT established") {
+		t.Fatalf("Connect: %v; want that the tunnel is NOT established", err)
 	}
 }
 

@@ -1,112 +1,75 @@
 # iogrid Java SDK
 
-Official Java SDK for the [iogrid](https://iogrid.org) customer API.
+Java SDK for [ioGrid](https://iogrid.org). It is not on Maven Central yet: build it from this repository. You need Gradle.
+
+```bash
+git clone https://github.com/iogrid/iogrid
+cd iogrid/sdks/java
+gradle publishToMavenLocal -Psigning.skip=true
+```
 
 ```kotlin
-// build.gradle.kts
+// build.gradle.kts of your project
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
 dependencies {
     implementation("com.iogrid:sdk:0.1.0")
 }
 ```
 
-```xml
-<!-- pom.xml -->
-<dependency>
-  <groupId>com.iogrid</groupId>
-  <artifactId>sdk</artifactId>
-  <version>0.1.0</version>
-</dependency>
-```
-
-Java 17+. Built on OkHttp 4 + Jackson 2.
+Java 17 or newer. Built on OkHttp 4 and Jackson 2.
 
 ## Quick start
+
+One call works today: it opens a VPN connection. You need an [invitation](https://manassa.om/#contact),
+a key and the id of your workspace. Both are at [iogrid.org/builds](https://iogrid.org/builds).
 
 ```java
 import com.iogrid.sdk.IogridClient;
 import com.iogrid.sdk.Types;
 
-var iogrid = IogridClient.builder()
-    .apiKey(System.getenv("IOGRID_API_KEY"))
-    .build();
+String apiKey = System.getenv("IOGRID_API_KEY");
+var iogrid = IogridClient.builder().apiKey(apiKey).build();
 
-Types.Workload w = iogrid.createWorkload(new Types.CreateWorkloadRequest(
-    Types.WorkloadType.BANDWIDTH, null, null,
-    new Types.BandwidthRequest("https://example.com", null, null, null, null, null),
-    null, null, null));
-System.out.println(w.id() + " " + w.status());
+var s = iogrid.requestMobileSession(new Types.RequestMobileSessionRequest(
+    System.getenv("IOGRID_CUSTOMER_ID"), // the id of your workspace
+    "auto",                              // region
+    System.getenv("WG_PUBLIC_KEY"),      // wg genkey | tee private.key | wg pubkey
+    apiKey,
+    null));
+System.out.println(s.peerEndpoint() + " " + s.peerPublicKey() + " " + s.customerInnerCidr());
 ```
 
-## Examples
+The answer has all that a WireGuard program needs for the connection. 2 GB a month are free, and there is no
+price for more yet.
 
-### 1. Submit a Docker workload
+## What is not open yet
 
-```java
-Types.Workload w = iogrid.createWorkload(new Types.CreateWorkloadRequest(
-    Types.WorkloadType.DOCKER, null, null, null,
-    new Types.DockerRequest(
-        "ghcr.io/example/scraper@sha256:abc...",
-        java.util.List.of("./run.sh"),
-        java.util.Map.of("CONCURRENCY", "4"),
-        900L, 2, 1024L, null),
-    null, null));
-```
+The other methods are for what cannot be ordered yet, and the server answers them with `404`:
 
-### 2. Stream a workload to completion
+| Methods | State |
+|---|---|
+| `createWorkload` with `BANDWIDTH`, `DOCKER` or `GPU`, and `getWorkload`, `listWorkloads`, `cancelWorkload`, `streamWorkloadEvents` | refused today |
+| `createApiKey`, `listApiKeys`, `deleteApiKey` | not there yet: make and end keys at [iogrid.org/builds](https://iogrid.org/builds) |
+| `getUsage`, `getInvoices` | not there yet: see [iogrid.org/balance](https://iogrid.org/balance) |
 
-```java
-iogrid.streamWorkloadEvents(w.id(), ev ->
-    System.out.printf("[%s] %s — %s%n", ev.occurredAt(), ev.newStatus(),
-        ev.note() == null ? "" : ev.note()));
-```
+**Builds of iPhone and Android apps** can be ordered by invitation, with the tool `iogrid` or an API of their own, and
+not with this SDK: [how to](../../docs/how-to/submit-ios-build.md).
 
-### 3. Rotate API keys
+## Error handling
 
-```java
-Types.CreatedApiKey created = iogrid.createApiKey(
-    new Types.CreateApiKeyRequest("ci-pipeline-2026", null, null));
-String secret = created.secret(); // only returned at creation
-
-for (var k : iogrid.listApiKeys()) {
-    System.out.println(k.id() + " " + k.name() + " " + k.prefix());
-}
-
-iogrid.deleteApiKey("00000000-0000-0000-0000-000000000000");
-```
-
-### 4. Pull usage and invoices
-
-```java
-var opts = new IogridClient.GetUsageOptions();
-opts.windowStart = java.time.Instant.parse("2026-01-01T00:00:00Z");
-opts.windowEnd   = java.time.Instant.parse("2026-02-01T00:00:00Z");
-opts.type = Types.WorkloadType.BANDWIDTH;
-opts.pageSize = 200;
-
-long totalBytes = iogrid.getUsage(opts).stream().mapToLong(Types.UsageRecord::quantity).sum();
-System.out.printf("bandwidth in January: %.2f GB%n", totalBytes / 1e9);
-
-for (var inv : iogrid.getInvoices(null)) {
-    System.out.println(inv.id() + " " + inv.status() + " " + inv.total().micros());
-}
-```
-
-### 5. Error handling
+The SDK throws `IogridException` when the server refuses. Decide by `status()`, not by the text of the message.
 
 ```java
 import com.iogrid.sdk.IogridException;
 
 try {
-    iogrid.createWorkload(/* … */);
+    iogrid.requestMobileSession(request);
 } catch (IogridException ex) {
-    switch (ex.code()) {
-        case IogridException.CODE_INVALID_ARGUMENT -> System.out.println("field: " + ex.fieldPath());
-        case IogridException.CODE_ABUSE_RATE_LIMITED -> {
-            int delay = ex.retryAfterSeconds();
-            if (delay > 0) System.out.println("retry in " + delay + "s");
-        }
-        default -> System.out.println("iogrid: " + ex.code() + " " + ex.getMessage() + " (reqId=" + ex.requestId() + ")");
-    }
+    if (ex.status() != 503) throw ex;
+    System.out.println("no computer is free in this region: try again in 15 seconds");
 }
 ```
 

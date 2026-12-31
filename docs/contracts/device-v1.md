@@ -12,7 +12,7 @@ Address: `https://build.iogrid.org`. Both calls are a `POST` without a key, with
 |---|---|
 | `client_id` | the program, in small letters, digits and `-`, at most 40: `agenity` |
 | `client_name` | what the person reads, 1 to 40 letters: `Agenity`. The key gets this name |
-| `scope` | one of the two: `ai` opens [`/v1/ai`](../operator/ai-models.md), `programs` opens [`/v1/programs`](./programs-v1.md) and what is below it. Whoever needs both asks twice |
+| `scope` | one of the two: `ai` opens [`/v1/ai`](../operator/ai-models.md), `programs` opens [`/v1/programs`](./programs-v1.md) and what is below it, and is there only while ioGrid takes programs. Whoever needs both asks twice |
 
 ```json
 {
@@ -37,6 +37,8 @@ Open `verification_uri_complete` in the browser of the person, and **show `user_
 | `device_code` | from the first answer |
 | `client_id` | the same as before |
 
+Nobody can say yes to `programs` for a workspace that may not order any yet: the page says so, and the question stays open.
+
 After the yes: `{"access_token": "iog_...", "token_type": "Bearer"}`. **The key comes once.** Keep it as you keep a password. It is good for its `scope` alone, until somebody ends it on the website under "Builds and keys" or whoever said yes leaves the workspace.
 
 Before that, 400 with `{"error": "...", "error_description": "..."}`:
@@ -48,6 +50,7 @@ Before that, 400 with `{"error": "...", "error_description": "..."}`:
 | `access_denied` | the person has said no: stop |
 | `expired_token` | the ten minutes are over, or the key was lost on our side: ask anew, if the person wants |
 | `invalid_grant` | there is no such code, or its key was handed out: stop |
-| `invalid_request`, `invalid_scope`, `unsupported_grant_type` | a mistake of the program |
+| `invalid_scope` | there is no such `scope`, or for `programs`: ioGrid takes none at the moment. Go on without it, or ask for `ai` alone |
+| `invalid_request`, `unsupported_grant_type` | a mistake of the program |
 
 Other answers: 429 `temporarily_unavailable` (20 questions in ten minutes from one address), 503 `temporarily_unavailable` and 500 `server_error`: keep the code, wait, and come again.

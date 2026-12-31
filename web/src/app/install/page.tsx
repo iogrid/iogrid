@@ -31,7 +31,7 @@ const DETAILS: Record<SystemId, { runsOn: string; files: { label: string; file: 
     files: [{ label: "x64 (.msi)", file: "iogrid-windows-x64.msi" }],
   },
   linux: {
-    runsOn: "amd64 and arm64, with systemd. It can be connected, but there is no work for it yet.",
+    runsOn: "amd64 and arm64: Ubuntu, Debian, Fedora, Red Hat and its family, Amazon Linux, Arch, and Alpine. It can be connected, but there is no work for it yet.",
     files: [
       { label: "amd64 (.deb)", file: "iogrid-linux-amd64.deb" },
       { label: "arm64 (.deb)", file: "iogrid-linux-arm64.deb" },
@@ -125,8 +125,8 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
         ))}
         <p className="soft mt-7">
           Came for the VPN?{" "}
-          <ButtonLink look="word" href="/soon/vpn">
-            It is not open yet
+          <ButtonLink look="word" href="/vpn">
+            It is an app for the iPhone
           </ButtonLink>
         </p>
       </Section>

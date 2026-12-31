@@ -14,8 +14,9 @@ The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
   opens it.
 - **App and widgets share nothing.** The three programs have no app group: what a widget shows it finds out by itself, and its
   buttons run in the app (`Common/Buttons.swift`).
-- **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`, with one part of ours: the way through two countries
-  (`Sources/WireGuardKitGo/entry`, [ADR 0026](../../docs/adr/0026-through-two-countries.md)). Its tests need no Mac.
+- **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`, with two parts of ours in
+  `Sources/WireGuardKitGo/entry`: the way through two countries ([ADR 0026](../../docs/adr/0026-through-two-countries.md))
+  and the disguise for networks that stop a VPN ([ADR 0028](../../docs/adr/0028-a-vpn-in-disguise.md)). Their tests need no Mac.
 - **The second key** of a connection, against a quantum computer of the future: `Shared/SecondKey.swift`,
   [ADR 0025](../../docs/adr/0025-a-second-key-for-the-vpn.md).
 
@@ -29,3 +30,11 @@ COMMIT=$(git rev-parse HEAD) bash scripts/build.sh phone   # for an iPhone, not 
 ```
 
 Both build `tests/main.swift` first and run it. The simulator has no VPN: whether it connects shows only a real iPhone.
+
+The wallet is tried without a Mac: `web/tests/journey/iphone-app-buys.journey.ts` makes the calls of `App/Wallet.swift` and
+`App/Pass.swift` to the real services. It keeps what they answer in `tests/answers`, and `tests/main.swift` reads that with
+the types of the app. After a change on purpose, `IPHONE_ANSWERS=write pnpm test:journey journey/iphone-app-buys` in `web/`
+writes the answers again.
+
+A pull request that changes the app runs the first on a Mac of GitHub and keeps the pictures
+([`iphone-app.yml`](../../.github/workflows/iphone-app.yml)).

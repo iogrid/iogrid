@@ -30,6 +30,11 @@ on:
       - "scripts/join-users/**"
       - "scripts/sign-in-link.sh"
       - "scripts/with-s3.sh"
+      - "infra/k8s/traefik/ingressroutes.yaml"
+      - "mobile/iphone/App/Identity.swift"
+      - "mobile/iphone/App/Pass.swift"
+      - "mobile/iphone/App/Wallet.swift"
+      - "mobile/iphone/tests/answers/**"
       - ".github/workflows/first-customer.yml"
   pull_request:
     paths:
@@ -53,6 +58,11 @@ on:
       - "scripts/join-users/**"
       - "scripts/sign-in-link.sh"
       - "scripts/with-s3.sh"
+      - "infra/k8s/traefik/ingressroutes.yaml"
+      - "mobile/iphone/App/Identity.swift"
+      - "mobile/iphone/App/Pass.swift"
+      - "mobile/iphone/App/Wallet.swift"
+      - "mobile/iphone/tests/answers/**"
       - ".github/workflows/first-customer.yml"
 
 permissions:
@@ -64,10 +74,15 @@ concurrency:
 
 jobs:
   journey:
-    name: A new customer, with the real services
+    name: A new customer, with the real services (${{ matrix.part }} of 2)
     # Pinned, because Playwright has browsers for named releases only.
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # All of it took 21 minutes in one, and 25 once on a slow machine. Each file stays whole.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       REDIS_URL: redis://localhost:6379/0
@@ -147,13 +162,13 @@ jobs:
         working-directory: web
 
       - name: The journey
-        run: bash ../scripts/with-s3.sh pnpm test:journey
+        run: bash ../scripts/with-s3.sh pnpm test:journey --shard=${{ matrix.part }}/2
         working-directory: web
 
       - name: Keep the trace of a failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: first-customer-trace
+          name: first-customer-trace-${{ matrix.part }}
           path: web/test-results/journey
           retention-days: 7

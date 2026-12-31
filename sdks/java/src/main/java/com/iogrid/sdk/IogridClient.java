@@ -19,8 +19,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -250,7 +252,7 @@ public final class IogridClient implements AutoCloseable {
     try (Response resp = http.newCall(req).execute()) {
       if (resp.code() == 204) return null;
       String text = resp.body() == null ? "" : resp.body().string();
-      if (!resp.isSuccessful()) throw decodeErrorBody(resp.code(), text);
+      if (!resp.isSuccessful()) throw decodeErrorBody(resp, text);
       if (outType == Void.class || text.isEmpty()) return null;
       return mapper.readValue(text, outType);
     }
@@ -271,10 +273,11 @@ public final class IogridClient implements AutoCloseable {
 
   private IogridException decodeError(Response resp) throws IOException {
     String text = resp.body() == null ? "" : resp.body().string();
-    return decodeErrorBody(resp.code(), text);
+    return decodeErrorBody(resp, text);
   }
 
-  private IogridException decodeErrorBody(int status, String text) {
+  private IogridException decodeErrorBody(Response resp, String text) {
+    int status = resp.code();
     Types.ErrorEnvelope env;
     try {
       env = text.isEmpty() ? null : mapper.readValue(text, Types.ErrorEnvelope.class);
@@ -283,6 +286,14 @@ public final class IogridClient implements AutoCloseable {
     }
     if (env == null || env.code() == null) {
       env = new Types.ErrorEnvelope("INTERNAL", "HTTP " + status, null, null, null);
+    }
+    // The server says in a header how long to wait. retryAfterSeconds() looks for it in the metadata.
+    String wait = resp.header("Retry-After");
+    if (wait != null) {
+      Map<String, String> metadata = new HashMap<>();
+      metadata.put("retry_after_seconds", wait);
+      if (env.metadata() != null) metadata.putAll(env.metadata());
+      env = new Types.ErrorEnvelope(env.code(), env.message(), env.fieldPath(), metadata, env.requestId());
     }
     return new IogridException(status, env);
   }

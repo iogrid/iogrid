@@ -86,8 +86,8 @@ var (
 		"a build that ends by that costs nothing")
 	// ErrTooManyBuilds: the customer has to wait for one of theirs.
 	ErrTooManyBuilds = errors.New("too many of your builds are under way or in the queue")
-	// ErrTooManyReaders is the same for logs.
-	ErrTooManyReaders = errors.New("too many connections of yours follow a log")
+	// ErrTooManyReaders is the same for logs, and for who waits for a build.
+	ErrTooManyReaders = errors.New("too many connections of yours follow a build")
 )
 
 // Usage is what the object store holds, and what is on its way there. Of a file that was
@@ -196,9 +196,9 @@ func (s *Service) nearlyFull(u Usage) {
 	}
 }
 
-// FollowLog takes one of the places for readers of a log. After a nil error comes a call
-// of done.
-func (s *Service) FollowLog(workspaceID string) (done func(), err error) {
+// Follow takes one of the places for readers of a log and for who waits for a build. After a
+// nil error comes a call of done.
+func (s *Service) Follow(workspaceID string) (done func(), err error) {
 	switch ok, own := s.logReaders.take(workspaceID); {
 	case own:
 		return nil, fmt.Errorf("%w, at most %d at a time", ErrTooManyReaders, s.limits.LogReaders)

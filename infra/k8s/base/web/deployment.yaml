@@ -45,7 +45,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot sed in the workflow — do not hand-edit unless you intend
         # to roll the pods.
-        kubectl.kubernetes.io/restartedAt: "2026-12-31T06:52:22Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-31T18:39:34Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: web
@@ -69,7 +69,7 @@ spec:
           #   (c) imagePullPolicy: Always belt-and-braces guarantees the
           #       node pulls the digest even when the tag string is unchanged
           # Refs #332.
-          image: harbor.openova.io/iogrid/web@sha256:31dbfd82ba57373e00155e7e82a3ea0d411efb697b794139da1c318af2624cec
+          image: harbor.openova.io/iogrid/web@sha256:ff9b873693b18ccf6f3079a86b4191e40fcb849a6499e726d0ba9e642cbdbb04
           imagePullPolicy: Always
           ports:
             - name: http
@@ -96,6 +96,14 @@ spec:
             # identity-svc, which is the lock.
             - name: IOGRID_PRIVATE_BETA
               value: "true"
+            # Who runs ioGrid is shown the way to the administrator view: the list of that view itself
+            # (base/admin), which alone decides who comes in there. Without it nobody sees a link.
+            - name: IOGRID_ADMIN_URL
+              valueFrom:
+                configMapKeyRef: {name: admin-config, key: AUTH_URL, optional: true}
+            - name: IOGRID_ADMIN_EMAILS
+              valueFrom:
+                configMapKeyRef: {name: admin-config, key: IOGRID_ADMIN_EMAILS, optional: true}
             # The login at the mail server, for the sign-in links. Host, port and sender
             # are settings of web-config. Without it no link goes out by mail.
             - name: EMAIL_SERVER_USER

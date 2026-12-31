@@ -1,0 +1,23 @@
+{
+  "available": "40000000000",
+  "reserved": "0",
+  "frozen": false,
+  "price_per_minute": "500000000",
+  "low": false,
+  "lines": [
+    {
+      "id": 2,
+      "at": "2026-12-31T16:11:41.880127Z",
+      "kind": "vpn",
+      "amount": "-60000000000"
+    },
+    {
+      "id": 1,
+      "at": "2026-12-31T16:11:41.382905Z",
+      "kind": "topup",
+      "amount": "100000000000",
+      "test": true,
+      "topup": "f5a2536a-5a0c-4e5e-a261-fd157612834a"
+    }
+  ]
+}

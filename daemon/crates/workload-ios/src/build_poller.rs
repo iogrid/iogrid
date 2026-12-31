@@ -726,12 +726,8 @@ impl Poller {
                     }
                     _ => {}
                 }
-                for slow in &self.offer.slow {
-                    ready += &format!("; {slow}");
-                }
-                if !self.offer.cannot_start.is_empty() {
-                    let images = self.offer.cannot_start.join(", ");
-                    ready += &format!("; none starts with {images}");
+                for words in self.offer.slow.iter().chain(&self.offer.broken) {
+                    ready += &format!("; {words}");
                 }
                 if let Err(why) = self.runner.tart.images.outside.addresses() {
                     ready += &format!("; {why}. Builds could reach it, and the owner allows that");

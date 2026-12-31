@@ -114,10 +114,24 @@ describe("all machines", () => {
     expect(first).toHaveTextContent("Apple M1 · 8 processors · 16 GB memory");
     await waitFor(() => expect(first).toHaveTextContent("Settled on the chain: 0.85 GRID for 7 builds."));
     expect(second).toHaveTextContent("It has not said what it is.");
-    // Its sign is seen first. Of one that has not said what it is, the place stays empty.
-    expect(first!.querySelector(".os")).toHaveClass("mac");
+    // Its box is seen first, with the sign of its system on it. Of one that has not said what it is, the place stays empty.
+    expect(first!.querySelector(".os")).toHaveClass("dev", "studio");
     expect(second!.querySelector(".os")).toBeEmptyDOMElement();
     await waitFor(() => expect(second).toHaveTextContent("could not be loaded"));
+  });
+
+  it("draws each as the box that it is, whatever its name is", async () => {
+    const host = (platform: string, model: string) => ({ displayName: "Studio Mac", hostInfo: { platform, model } });
+    macs = [
+      mac(1, { ...host("PLATFORM_MACOS", "Mac16,10"), ...asked("2026-12-25T08:00:00Z") }),
+      mac(2, host("PLATFORM_LINUX", "laptop")),
+      mac(3, host("PLATFORM_WINDOWS", "desktop")),
+      mac(4, host("PLATFORM_MACOS", "Mac99,1")),
+    ];
+    render(<Macs />);
+    const all = await screen.findAllByTestId("mac");
+    expect(all.map((row) => row.querySelector(".os")!.className)).toEqual(["os dev mini", "os dev laptop", "os dev tower", "os dev studio"]);
+    expect(screen.getByRole("region", { name: "Wait for a yes" }).querySelector(".os")).toHaveClass("mini");
   });
 
   it("finds one by a part of its name or number, and says when not every machine is in the list", async () => {

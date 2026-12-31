@@ -70,7 +70,7 @@ cd "$REPO_ROOT"
 # by its own Flux Kustomization from another repository. With both, this script
 # and Flux replaced each other's image on every run (seen live on 2026-12-23).
 SERVICES=(
-  gateway-bff billing-svc identity-svc providers-svc vpn-svc
+  gateway-bff identity-svc billing-svc providers-svc vpn-svc
   workloads-svc vpn-gateway telemetry-svc proxy-gateway build-gateway antiabuse-svc
   admin demo-gateway payout-svc
 )

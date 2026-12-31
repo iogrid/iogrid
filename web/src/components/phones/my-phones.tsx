@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, Button, ButtonLink, OsSign, Phone as Drawn, PLACES, Row, Rows, Section, Sheet, useSay } from "@/design";
+import { AppSign, Button, ButtonLink, Device, Phone as Drawn, PLACES, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { phoneWindow } from "@/lib/demo/own-window";
 import { count } from "@/lib/home/macs";
 import { inOrder, isOpen } from "@/lib/home/words";
@@ -18,6 +18,7 @@ import {
   enough,
   firstMinutes,
   goToPhone,
+  inLine,
   inMinutes,
   isLost,
   keepingOne,
@@ -66,7 +67,7 @@ export function doesNow(phone: Phone, credit?: PhoneCredit): string {
     if (last?.reason === "no_credit" && needsTokens(phone, credit)) return "Paused, your GRID are used up";
     return last ? `Paused ${short(last.at)}` : "Not opened yet";
   }
-  if (opening?.state === "waiting") return "Waits for a Mac";
+  if (opening?.state === "waiting") return opening.none_can ? inLine(opening).replace(/\.$/, "") : "Waits for a Mac";
   if (opening?.state !== "running") return "Is opening";
   const used = usedSoFar(phone, credit)?.minutes ?? (opening.picture_at ? BigInt(Math.max(1, Math.ceil((Date.now() - Date.parse(opening.picture_at)) / 60_000))) : undefined);
   return used ? `Open, ${inMinutes(used)} so far` : "Open";
@@ -232,7 +233,7 @@ function List({ workspace }: { workspace: string }) {
       key={p.id}
       picture={
         <Picture className="th" phone={p} workspace={workspace}>
-          <OsSign os={p.platform} mark={isOpen(p) ? undefined : "paused"} />
+          <Device os={p.platform} mark={isOpen(p) ? undefined : "paused"} />
         </Picture>
       }
       title={<Link href={aboutOf(workspace, p.id) as Route}>{p.name}</Link>}
@@ -414,7 +415,7 @@ function Deleted({ workspace, phones, onChanged }: { workspace: string; phones: 
             key={p.id}
             picture={
               <span className="gph">
-                <OsSign os={p.platform} />
+                <Device os={p.platform} />
               </span>
             }
             title={p.name}

@@ -793,6 +793,24 @@ func TestBuild_Cancel(t *testing.T) {
 	}
 }
 
+// No connected Mac can run it: whoever has ordered it reads that and what kind could, and no place in a line that there is not.
+func TestBuild_NoneCan(t *testing.T) {
+	statusEvery = 5 * time.Millisecond
+	for could, want := range map[string]string{
+		"a Mac with macOS 26 or newer": "waiting: no connected Mac can run it right now, a Mac with macOS 26 or newer can. It begins by itself when one is there, and costs nothing until then (its macOS is too old)\n",
+		"":                             "waiting: no connected Mac can run it right now. It begins by itself when one is there, and costs nothing until then (its macOS is too old)\n",
+	} {
+		s, client, said := startService(t, buildView{Status: "queued", QueuePosition: 2, WaitingReason: "its macOS is too old", NoneCan: true, CouldRun: could})
+		s.hang = true
+		o := buildOptions{command: "x", maxWait: 50 * time.Millisecond, dir: t.TempDir()}
+		write(t, o.dir, "a", "x")
+		runBuild(context.Background(), client, &o, io.Discard)
+		if !strings.Contains(said.String(), want) || strings.Contains(said.String(), "place") {
+			t.Errorf("said:\n%s\nwant %s", said, want)
+		}
+	}
+}
+
 // ioGrid cancels a build that nobody asks for. So the tool says that at the order and asks
 // also while the build runs, unless somebody wants to leave it alone.
 func TestBuild_Lease(t *testing.T) {

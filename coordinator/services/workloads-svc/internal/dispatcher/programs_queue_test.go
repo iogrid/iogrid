@@ -107,6 +107,7 @@ func TestPrograms_OnlyAComputerThatCanGiveAllOfIt(t *testing.T) {
 		{"it says nothing of what it can give", nil, func(m *store.Mac, _ *Trust) { m.Program = store.Offer{} }, notOffered},
 		{"nobody knows whose it is", nil, func(_ *store.Mac, t *Trust) { t.OwnerUserID = "" }, notOffered},
 		{"its owner has paused it", nil, func(_ *store.Mac, t *Trust) { t.Paused = true }, notOffered},
+		{"an administrator has stopped it", nil, func(_ *store.Mac, t *Trust) { t.Held = true }, notOffered},
 		{"it needs a new version first", nil, func(_ *store.Mac, t *Trust) { t.MustHave = "0.2.0" }, notOffered},
 		{"it does not understand protocol 2", nil, func(m *store.Mac, _ *Trust) { m.Protocol = 1 }, oldProgram},
 		{"it is from before the protections for a customer's program", nil, func(m *store.Mac, _ *Trust) { m.Program.Guard = 0 }, oldProgram},

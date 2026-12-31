@@ -65,6 +65,9 @@ func (t *Traffic) Add(ctx context.Context, provider, run uuid.UUID, all []Measur
 		if !free {
 			return ErrReporting
 		}
+		if err := noteTimes(ctx, tx, provider, ids, shakes); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `
 			WITH told AS (
 				SELECT DISTINCT ON (x.id) x.id, x.bytes_in, x.bytes_out, x.shake

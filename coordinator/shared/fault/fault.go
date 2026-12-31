@@ -12,7 +12,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -53,9 +55,21 @@ type Answer struct {
 // caller has sent; one that is not, or a status of 500 or more, makes it a fault.
 func Of(r *http.Request, status int, code string, err error) Answer {
 	if status < http.StatusInternalServerError && ours(err) {
-		return Answer{status, code, err.Error()}
+		return Answer{status, code, words(err)}
 	}
 	return New(r, err, TryAgain)
+}
+
+// words are those of err, but for one of encoding/json that names the types of our program.
+func words(err error) string {
+	wrong, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	switch {
+	case !ok:
+		return err.Error()
+	case wrong.Field == "":
+		return "the body has the wrong type"
+	}
+	return fmt.Sprintf("the field %q has the wrong type", wrong.Field)
 }
 
 // New is the answer to r for a fault, with what the caller can do about it.

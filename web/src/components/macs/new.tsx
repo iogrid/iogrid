@@ -2,7 +2,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Details, Foot, Head, OsSign, PLACES, Row, Rows, Section } from "@/design";
+import { ButtonLink, Details, Foot, Head, Device, PLACES, Row, Rows, Section } from "@/design";
 import { KINDS } from "@/components/home/kinds";
 import { BEFORE } from "@/content/before-switches";
 import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
@@ -58,7 +58,7 @@ export function WhichComputer({ here }: { here: SystemId | null }) {
       <Head tone="sun" title="Which computer is it?">
         <ul className="bigopts three">
           {kinds.map(({ name, earns, href, system }) =>
-            option(href, <OsSign os={system} />, name, earns ? "Earns today, with an Apple chip" : "Connects today, work is coming", system === here),
+            option(href, <Device os={system} />, name, earns ? "Earns today, with an Apple chip" : "Connects today, work is coming", system === here),
           )}
         </ul>
         <p className="small soft mt-6 max-w-[40rem]">
@@ -141,7 +141,7 @@ export function WhatItBrings(visitor: Visitor) {
             title="It needs room"
             more={!visitor.switches ? `${BEFORE.macNeeds} ${BEFORE.macDisk}` : `Android phones take ${android.taken} GB of the disk, iPhones ${withXcode.taken} to ${withoutXcode.taken}. To begin, ${android.free} GB have to be free for Android, and ${withXcode.free} to ${withoutXcode.free} for iPhones. You choose at the Mac.`}
           />
-          <Row title="It has to be awake" more="A Mac that sleeps takes no work. First it gets ready, for an hour or more, and then we look at it, within a day." />
+          <Row title="It has to be awake" more="A Mac that sleeps takes no work. On the charger it stays awake by itself, until you switch that off at the Mac. First it gets ready, for an hour or more, and then we look at it, within a day." />
           <Row title="You can stop at any time" more="Take it out here from any device, and remove the program at the Mac with one line. What it earned stays yours." />
         </Rows>
       </Section>
@@ -159,7 +159,7 @@ export function SmallMac(visitor: Visitor) {
           tone="sun"
           title="Welcome, small Mac."
           back={{ href: NEW.mac, word: "Another Mac" }}
-          picture={<OsSign os="mac" />}
+          picture={<Device os="mac" />}
           lead={`With ${phones.memory} GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need ${memory}.`}
         >
           <div className="row acts1">
@@ -178,7 +178,7 @@ export function SmallMac(visitor: Visitor) {
               more="Each phone runs in a computer of its own inside your Mac, which is deleted afterwards. You switch it on yourself, at the Mac."
             />
             <Row title="It needs room" more={`Android phones take ${android.taken} GB of the disk. To begin, ${android.free} GB have to be free.`} />
-            <Row title="It has to be awake" more="A Mac that sleeps takes no work. First it gets ready, for an hour or more, and then we look at it, within a day." />
+            <Row title="It has to be awake" more="A Mac that sleeps takes no work. On the charger it stays awake by itself, until you switch that off at the Mac. First it gets ready, for an hour or more, and then we look at it, within a day." />
           </Rows>
         </Section>
         <Foot />
@@ -191,7 +191,7 @@ export function SmallMac(visitor: Visitor) {
         tone="sun"
         title="Welcome, small Mac."
         back={{ href: NEW.mac, word: "Another Mac" }}
-        picture={<OsSign os="mac" />}
+        picture={<Device os="mac" />}
         lead={`With ${phones.memory} GB it can earn nothing yet: phones and app builds need ${memory}.`}
       >
         <div className="row acts1">

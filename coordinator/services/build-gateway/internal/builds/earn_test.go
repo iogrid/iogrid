@@ -3,6 +3,7 @@ package builds_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -392,6 +393,173 @@ func TestEarn_ItsMacStops(t *testing.T) {
 	if got, want := e.balance(t), (builds.Balance{Balance: left, Available: left, Prices: prices, Phones: phonePrices, Minutes: onePhone(left)}); !reflect.DeepEqual(got, want) {
 		t.Errorf("he has %+v, want %+v", got, want)
 	}
+}
+
+// macSays is what workloads-svc knows of the running phone when its Mac was last heard of so long after its begin.
+func (e *restartEnv) macSays(t *testing.T, id string, last time.Duration) workloadclient.State {
+	t.Helper()
+	start := *e.stored(t, id).StartedAt
+	st := workloadclient.State{Status: "running", StartedAt: start, LastSeen: start.Add(last)}
+	e.disp.SetState(id, st)
+	return st
+}
+
+// The program of the Mac hangs, and after a while the customer ends the phone himself. He pays until the last sign of
+// life, as an end does, and the slices before it have not charged more than that.
+func TestEarn_ItsMacIsSilentUntilHeEndsIt(t *testing.T) {
+	for _, c := range []struct {
+		last, end time.Duration
+		slices    int // that were taken until the end
+		charged   int
+		want      []credittest.Part
+	}{
+		{6 * time.Minute, 12 * time.Minute, 2, 6, []credittest.Part{part(1, 5), part(2, 1)}},
+		{6 * time.Minute, 18 * time.Minute, 3, 6, []credittest.Part{part(1, 5), part(2, 1)}},
+		{10 * time.Minute, 24 * time.Minute, 4, 10, []credittest.Part{part(1, 5), part(2, 5)}},
+		{6*time.Minute + time.Second, 18 * time.Minute, 3, 7, []credittest.Part{part(1, 5), part(2, 1), part(0, 1)}},
+	} {
+		t.Run(fmt.Sprintf("%s of %s", c.last, c.end), func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.owned(macOwner)
+			const have = 100 * credittest.Price
+			e.credit.Grant("ws-1", have)
+			id := e.phoneOf(t, buyer)
+			e.slice(t, id)
+			st := e.macSays(t, id, c.last)
+			e.runs(t, id, c.end)
+			if h := e.credit.Hold(id); h.Slice != c.slices || h.EarnedMinutes > int(c.last/time.Minute) {
+				t.Fatalf("while it runs: %+v", h)
+			}
+			st.Status, st.FinishedAt = "cancelled", st.LastSeen
+			e.disp.SetState(id, st)
+			for range 2 { // told twice, it counts once
+				e.reconcile(t, id)
+			}
+			e.wantCharged(t, id, c.charged)
+			e.left(t, have-credit.Amount(c.charged)*credittest.Price)
+			if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, c.want) {
+				t.Errorf("earned %+v, want %+v", h.Earned, c.want)
+			}
+		})
+	}
+}
+
+// A Mac that is silent for good: workloads-svc takes the order from it, and the phone ends at its last sign of life. That
+// is so also when another Mac has the order before we look, and when a slice comes between the two.
+func TestEarn_ItsMacIsSilentForGood(t *testing.T) {
+	const last = 6*time.Minute + 30*time.Second
+	for name, c := range map[string]struct {
+		next  workloadclient.State
+		slice bool
+	}{
+		"it waits again":                  {next: workloadclient.State{Status: "queued"}},
+		"another Mac has it":              {next: workloadclient.State{Status: "dispatched"}},
+		"another Mac runs it":             {next: workloadclient.State{Status: "running", ProviderID: "mac-2"}},
+		"a slice before we hear of it":    {next: workloadclient.State{Status: "queued"}, slice: true},
+		"a slice while the other runs it": {next: workloadclient.State{Status: "running", ProviderID: "mac-2"}, slice: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.owned(macOwner)
+			const have = 100 * credittest.Price
+			e.credit.Grant("ws-1", have)
+			id := e.phoneOf(t, buyer)
+			left := e.macSays(t, id, last).LastSeen
+			e.slice(t, id)
+			e.runs(t, id, 16*time.Minute+30*time.Second)
+			c.next.GivenBack, c.next.LeftAt = 1, left
+			if c.next.Status == "running" {
+				c.next.StartedAt, c.next.LastSeen = e.clock.Now(), e.clock.Now()
+			}
+			e.disp.SetState(id, c.next)
+			if c.slice {
+				e.slice(t, id)
+			}
+			for range 2 {
+				if b := e.reconcile(t, id); b.Status != builds.StatusCancelled || !b.FinishedAt.Equal(left) || b.ProviderID != "mac-1" {
+					t.Fatalf("it is %s on %q since %s, want the last sign of life, %s", b.Status, b.ProviderID, b.FinishedAt, left)
+				}
+			}
+			e.wantCharged(t, id, 7)
+			e.left(t, have-7*credittest.Price)
+			if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5), part(2, 1), part(0, 1)}) {
+				t.Errorf("earned %+v", h.Earned)
+			}
+		})
+	}
+}
+
+// A Mac that comes back ran the phone all the time: the next slice carries the minutes that the one before left out.
+func TestEarn_ItsMacIsSilentAndComesBack(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	const have = 100 * credittest.Price
+	e.credit.Grant("ws-1", have)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	e.macSays(t, id, 6*time.Minute)
+	e.slice(t, id)
+	if h := e.credit.Hold(id); h.EarnedMinutes != 6 || h.ReservedMinutes != 22 {
+		t.Fatalf("while it is silent: %+v", h)
+	}
+	e.macSays(t, id, 17*time.Minute)
+	e.slice(t, id)
+	e.macSays(t, id, 5*time.Minute) // an answer that is older than the last one takes nothing back
+	e.slice(t, id)
+	e.runs(t, id, 25*time.Minute)
+	e.report(t, id, builds.StatusSucceeded, 0)
+	e.wantCharged(t, id, 25)
+	e.left(t, have-25*credittest.Price)
+	if h := e.credit.Hold(id); !reflect.DeepEqual(h.Earned, []credittest.Part{part(1, 5), part(2, 1), part(3, 11), part(0, 8)}) {
+		t.Errorf("earned %+v", h.Earned)
+	}
+}
+
+// Nobody says when the Mac was last heard of: a slice counts until now, and no phone stops for that.
+func TestEarn_NobodySaysWhenItsMacWasLastHeardOf(t *testing.T) {
+	for name, prepare := range map[string]func(e *restartEnv, id string){
+		"workloads-svc is older": func(e *restartEnv, id string) { e.disp.SetState(id, workloadclient.State{Status: "running"}) },
+		"workloads-svc is away":  func(e *restartEnv, _ string) { e.disp.FailLookups(errors.New("connection refused")) },
+		"its clock is ahead": func(e *restartEnv, id string) {
+			e.disp.SetState(id, workloadclient.State{Status: "running", LastSeen: e.clock.Now().Add(time.Hour)})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRestartEnv(t)
+			e.owned(macOwner)
+			e.credit.Grant("ws-1", 100*credittest.Price)
+			id := e.phoneOf(t, buyer)
+			prepare(e, id)
+			for _, want := range []int{5, 11, 17} {
+				e.slice(t, id)
+				if h := e.credit.Hold(id); h.EarnedMinutes != want {
+					t.Fatalf("%+v, want %d minutes", h, want)
+				}
+			}
+		})
+	}
+}
+
+// What an end charges is never taken back. So the phone of a Mac that is gone does not end as long as nobody can say when
+// that one was last heard of: the file of the next Mac is refused, and it ends right as soon as there is an answer.
+func TestEarn_NoEndWithoutTheLastSignOfLife(t *testing.T) {
+	e := newRestartEnv(t)
+	e.owned(macOwner)
+	e.credit.Grant("ws-1", 100*credittest.Price)
+	id := e.phoneOf(t, buyer)
+	e.slice(t, id)
+	left := e.macSays(t, id, 6*time.Minute).LastSeen
+	e.runs(t, id, 20*time.Minute)
+	e.disp.FailLookups(errors.New("connection refused"))
+	if err := e.result(id, "a.txt", "of the next one", 1); err == nil || e.stored(t, id).Status != builds.StatusRunning {
+		t.Fatalf("%v, and it is %s", err, e.stored(t, id).Status)
+	}
+	e.disp.FailLookups(nil)
+	e.disp.SetState(id, workloadclient.State{Status: "dispatched", GivenBack: 1, LeftAt: left})
+	if err := e.result(id, "a.txt", "of the next one", 1); !errors.Is(err, builds.ErrInvalidTransition) {
+		t.Fatalf("a file for a phone that has ended: %v", err)
+	}
+	e.wantCharged(t, id, 6)
 }
 
 // The phone on somebody's own Mac ends while its first slice still asks whose Mac it is, and at

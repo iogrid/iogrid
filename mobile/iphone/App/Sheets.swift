@@ -41,8 +41,8 @@ struct ProtectionView: View {
     @State private var number = (try? Identity.mine())?.shown ?? ""
 
     /// What the tunnel has to hear of.
-    private struct Told: Equatable { let shield: Shield, isDouble: Bool, always: Choices.Always, trusted: [String] }
-    private var state: Told { Told(shield: choices.shield, isDouble: choices.isDouble, always: choices.always, trusted: choices.trusted) }
+    private struct Told: Equatable { let shield: Shield, isDouble: Bool, isDisguised: Bool, always: Choices.Always, trusted: [String] }
+    private var state: Told { Told(shield: choices.shield, isDouble: choices.isDouble, isDisguised: choices.isDisguised, always: choices.always, trusted: choices.trusted) }
 
     var body: some View {
         Panel(title: "Protection") {
@@ -66,6 +66,12 @@ struct ProtectionView: View {
                     .tint(.sun)
             } footer: {
                 Text("In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.")
+            }
+            Section {
+                Toggle(isOn: $choices.isDisguised) { Label("Always in disguise", systemImage: "theatermasks.fill") }
+                    .tint(.sun)
+            } footer: {
+                Text("Some hotels, offices and countries stop every VPN. ioGrid then changes its connection by itself, so that it does not look like one. Switch this on to have it so from the start.")
             }
             Section {
                 Picker(selection: $choices.always) {
@@ -98,7 +104,7 @@ struct ProtectionView: View {
                 }
             }
             Section("Your privacy") {
-                fact("lock.shield.fill", "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one. Nothing leaves beside it.")
+                fact("lock.shield.fill", "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one.")
                 fact("eye.slash.fill", "What you open stays closed to your internet provider. It knows only that you use a VPN.")
                 fact("desktopcomputer", "What you read and write on websites with a lock stays closed to the computer you go out through. It knows only which servers you reach, as your provider does without a VPN.")
                 fact("person.fill.questionmark", "ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.")
@@ -148,6 +154,7 @@ struct ProofView: View {
                 check(vpn.seen != nil && vpn.seen?.country == vpn.place?.country, "Websites see \(vpn.place?.countryName ?? "")")
                 if vpn.isOn, let place = vpn.place {
                     if let entry = vpn.entry { check(true, "In at \(entry.name): the computer in \(place.name) does not see your address") }
+                    if vpn.isDisguised { check(true, "In disguise: to your network it does not look like a VPN") }
                     if vpn.hasSecondKey { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
                 }
                 if let delay = vpn.seen?.delay { LabeledContent("To the internet and back", value: "\(delay) ms") }

@@ -60,13 +60,16 @@ test.describe("/install + proxy onboarding surface", () => {
     ]);
   });
 
-  test("the public page says that the VPN is coming, and leads to the page about it", async ({ page }) => {
+  test("the public page leads to the VPN, and that page to a mail for the devices that it is not there for", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    const vpn = page.getByRole("list", { name: "The five services" }).getByRole("listitem").filter({ hasText: "VPN" });
-    await expect(vpn).toContainText("Coming");
-    await vpn.getByRole("link", { name: /^Tell me when/ }).click();
+    const vpn = page.getByRole("list", { name: "The five services" }).getByRole("listitem").filter({ hasText: "Go online from another country." });
+    await expect(vpn).toContainText("Runs today, by invitation");
+    await vpn.getByRole("link", { name: /^See the VPN/ }).click();
+    await expect(page).toHaveURL(/\/vpn$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Be somewhere else, in one tap.");
+    await page.getByRole("link", { name: /^Tell me when/ }).click();
     await expect(page).toHaveURL(/\/soon\/vpn$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The VPN is not open yet.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The VPN for Android and computers is not open yet.");
   });
 
   test("non-existent page returns a 404 not a server crash", async ({

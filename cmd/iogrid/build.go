@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,6 +43,7 @@ const buildUsage = `iogrid build — build an app for the iPhone or for Android 
 
 Usage:
   iogrid build --command CMD [options]
+  iogrid build --test SCHEME [--device NAME] [options]
   iogrid build --attach BUILD_ID [--out DIR] [--signed-by KEY --nonce VALUE]
   iogrid build verify --signed-by KEY [DIR]    ("iogrid build verify --help")
 
@@ -52,20 +54,28 @@ ioGrid when the tool is away for more than 5 minutes.
 
 Options:
   --command CMD         what to run, in the project folder, with bash
+  --test SCHEME         instead of --command: run the tests of this scheme of Xcode on a
+                        simulated iPhone. What comes back, also when a test fails:
+                        build/tests.xcresult, the report for Xcode; build/tests.mp4, a film
+                        of the iPhone; build/screenshots/*.png, the pictures of the tests.
+                        The exit code is the one of xcodebuild
+  --device NAME         the simulator for --test, for example "iPhone 17" (default: the
+                        newest iPhone there)
   --platform NAME       ios (default) or android
-  --dir DIR             the project folder (default: the present one)
+  --dir DIR             the project folder (default: the present one). --project-directory
+                        is the same
   --result PATTERN      what to bring back, relative to the project folder; can be
                         repeated. * matches in one folder, ** any number of folders
                         (default: .ipa, .xcarchive and simulator .app under build/; for
                         Android .apk, .aab, mapping.txt and test reports where Gradle puts them)
-  --no-results          bring nothing back, also not the test reports of a failed build for
-                        Android
+  --no-results          bring nothing back, also not the test reports of a failed build that
+                        would come by themselves (--test, Android)
   --result-on-failure PATTERN
                         what to bring back when the command ends with something else than
                         0 or runs out of time, for example a report of the tests; can be
-                        repeated (default: nothing; for Android the reports and results of
-                        tests where Gradle puts them). A file that does not come changes no
-                        exit code. When the time was over, one that was still being written
+                        repeated (default: nothing; see --test; for Android the reports and
+                        results of tests where Gradle puts them). A file that does not come
+                        changes no exit code. When the time was over, one that was still being written
                         is not complete. Nothing comes back of a build that was cancelled
                         or whose Mac is gone
   --out DIR             where the results go (default: iogrid-results). What comes back of
@@ -104,8 +114,8 @@ Options:
                         does not need the tool any more, and Ctrl-C only ends that
 
 Environment:
-  IOGRID_API_KEY        the API key for builds. ioGrid gives it to you; the one of
-                        "iogrid login" is for the VPN and does not work here
+  IOGRID_API_KEY        the API key for builds. You make it on https://iogrid.org; the one
+                        of "iogrid login" is for the VPN and does not work here
   IOGRID_BUILD_URL      another address of the service
   IOGRID_BUILD_COMMAND, IOGRID_BUILD_RESULTS, IOGRID_BUILD_ENV, IOGRID_BUILD_SECRETS,
   IOGRID_BUILD_ALLOW_KEY_FILES, IOGRID_BUILD_RESULTS_ON_FAILURE
@@ -233,10 +243,14 @@ func addLines(to map[string]string, variable string, secret bool) error {
 func parseBuild(args []string) (*buildOptions, error) {
 	o := &buildOptions{env: map[string]string{}, secrets: map[string]string{}}
 	var env, secrets, signedBy listFlag
+	var scheme, device string
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.command, "command", os.Getenv("IOGRID_BUILD_COMMAND"), "")
+	fs.StringVar(&scheme, "test", "", "")
+	fs.StringVar(&device, "device", "", "")
 	fs.StringVar(&o.dir, "dir", ".", "")
+	fs.StringVar(&o.dir, "project-directory", ".", "") // so the GitHub action calls it
 	fs.StringVar(&o.out, "out", defaultOut, "")
 	fs.StringVar(&o.xcode, "xcode", "", "")
 	fs.StringVar(&o.platform, "platform", "ios", "")
@@ -286,8 +300,17 @@ func parseBuild(args []string) (*buildOptions, error) {
 	case o.attach != "":
 		return o, nil
 	}
-	if strings.TrimSpace(o.command) == "" {
-		return nil, usagef("--command is needed")
+	switch given := strings.TrimSpace(o.command) != ""; {
+	case scheme != "" && given:
+		return nil, usagef("--test makes the command itself: leave out --command and IOGRID_BUILD_COMMAND")
+	case scheme != "" && o.platform == android:
+		return nil, usagef("--test is for the iPhone. For Android: --command './gradlew test'")
+	case scheme != "":
+		o.command = testCommand(scheme, device)
+	case device != "":
+		return nil, usagef("--device goes with --test")
+	case !given:
+		return nil, usagef("--command or --test is needed")
 	}
 	if len(o.results) == 0 {
 		o.results = lines("IOGRID_BUILD_RESULTS")
@@ -304,6 +327,13 @@ func parseBuild(args []string) (*buildOptions, error) {
 			"  Name a result that comes then, for example a log")
 	case o.noResults:
 		o.results = listFlag{}
+	case scheme != "":
+		if len(o.results) == 0 {
+			o.results = slices.Clone(testResults)
+		}
+		if len(o.onFailure) == 0 {
+			o.onFailure = slices.Clone(testResults)
+		}
 	case o.platform == android:
 		// Whoever orders has to ask for the files of a failed build, for the time that they take is
 		// paid. Without them nobody sees the film of a test that failed, so the tool asks.
@@ -372,6 +402,18 @@ func parseBuild(args []string) (*buildOptions, error) {
 	return o, nil
 }
 
+// testScheme runs the tests of a scheme, films them and takes their pictures out of the report.
+//
+//go:embed test-scheme.sh
+var testScheme string
+
+// testResults is what comes back then, however the tests end.
+var testResults = listFlag{"build/tests.xcresult", "build/tests.mp4", "build/screenshots/*.png"}
+
+func testCommand(scheme, device string) string {
+	return "scheme=" + quoted(scheme) + "\ndevice=" + quoted(device) + "\n" + testScheme
+}
+
 const android = "android"
 
 // What comes back of a build for Android when the customer names no patterns
@@ -389,6 +431,15 @@ func hostOf(platform string) string {
 		return "machine"
 	}
 	return "Mac"
+}
+
+// noneCan says that nothing connected can do it, and what kind could, if the service knows one.
+func noneCan(host, do, could string) string {
+	said := "no connected " + host + " can " + do + " right now"
+	if could != "" {
+		said += ", " + printable(could) + " can"
+	}
+	return said
 }
 
 // readNonce reads what --attach was given as --nonce. A part of a value, or one that is
@@ -554,6 +605,17 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 	}
 	fetchOnFailure(ctx, c, b, o)
 	b.Measured.describe(c.say)
+	if len(b.Errors) > 0 {
+		text := "errors in the log:"
+		for _, e := range b.Errors {
+			text += "\n  "
+			if e.File != "" {
+				text += fmt.Sprintf("%s:%d: ", e.File, e.Line)
+			}
+			text += e.Text
+		}
+		c.say("%s", text)
+	}
 	failure, note := "", ""
 	if b.Failure != "" {
 		failure = ", failure: " + b.Failure
@@ -744,7 +806,12 @@ func showWaiting(ctx context.Context, c *buildClient, id, host string, maxWait t
 			now = fmt.Sprintf("asking for the build: %v; trying again", err)
 		case b.Status == "queued" || b.Status == "awaiting_source" || b.Status == "awaiting_credit":
 			now = "waiting: " + b.WaitingReason
-			if b.QueuePosition > 0 {
+			if b.NoneCan { // then there is no line, whatever its place is
+				now = "waiting: " + noneCan(host, "run it", b.CouldRun) + ". It begins by itself when one is there, and costs nothing until then"
+				if b.WaitingReason != "" {
+					now += " (" + b.WaitingReason + ")"
+				}
+			} else if b.QueuePosition > 0 {
 				now += fmt.Sprintf(" (place %d in the queue)", b.QueuePosition)
 			}
 			if maxWait > 0 && time.Since(since) >= maxWait {

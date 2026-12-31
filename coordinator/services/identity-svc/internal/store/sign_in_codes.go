@@ -21,10 +21,13 @@ type CodeQuestion struct {
 	Address string
 	Mailbox string // the same for every spelling of the address
 	Browser string // the hash of the secret in the browser's cookie
+	Known   bool   // she has signed in there with this address before
 }
 
 // CodesAnHour are the limits of the questions. A code that signed somebody in counts
-// only for MailboxAll and InAll: who signs in on many devices is no attacker.
+// only for MailboxAll and InAll: who signs in on many devices is no attacker. For a mailbox
+// the questions of known browsers are counted apart from the others: somebody else who asks
+// again and again keeps her out of her own browser no more.
 type CodesAnHour struct {
 	Mailbox    int // questions for one mailbox whose code was not used
 	MailboxAll int // all questions for it
@@ -46,19 +49,19 @@ const codesOfTheHour = 7_310_201
 // last hour has reached a limit. What it says does not depend on who the address
 // belongs to.
 func (s *Store) CountCodeQuestion(ctx context.Context, q CodeQuestion, most CodesAnHour) (id int64, err error) {
-	err = s.countingCodes(ctx, q.Mailbox, func(tx pgx.Tx, were CodesAnHour) error {
+	err = s.countingCodes(ctx, q.Mailbox, q.Known, func(tx pgx.Tx, were CodesAnHour) error {
 		if were.Mailbox >= most.Mailbox || were.MailboxAll >= most.MailboxAll || were.InAll >= most.InAll {
 			return ErrTooManyCodes
 		}
-		return tx.QueryRow(ctx, `INSERT INTO sign_in_codes (address, mailbox, browser) VALUES ($1, $2, $3) RETURNING id`,
-			q.Address, q.Mailbox, q.Browser).Scan(&id)
+		return tx.QueryRow(ctx, `INSERT INTO sign_in_codes (address, mailbox, browser, known) VALUES ($1, $2, $3, $4) RETURNING id`,
+			q.Address, q.Mailbox, q.Browser, q.Known).Scan(&id)
 	})
 	return id, err
 }
 
 // SetCode gives the question its code, unless inAll were made meanwhile.
 func (s *Store) SetCode(ctx context.Context, id int64, codeHash string, inAll int) error {
-	return s.countingCodes(ctx, "", func(tx pgx.Tx, were CodesAnHour) error {
+	return s.countingCodes(ctx, "", false, func(tx pgx.Tx, were CodesAnHour) error {
 		if were.InAll >= inAll {
 			return ErrTooManyCodes
 		}
@@ -67,17 +70,17 @@ func (s *Store) SetCode(ctx context.Context, id int64, codeHash string, inAll in
 	})
 }
 
-// countingCodes calls then with what the last hour has for a mailbox and in all. Read
+// countingCodes calls then with what the last hour has for a mailbox, in known browsers or in others, and in all. Read
 // committed, so that the counts are those after the lock.
-func (s *Store) countingCodes(ctx context.Context, mailbox string, then func(tx pgx.Tx, were CodesAnHour) error) error {
+func (s *Store) countingCodes(ctx context.Context, mailbox string, known bool, then func(tx pgx.Tx, were CodesAnHour) error) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, codesOfTheHour); err != nil {
 			return err
 		}
 		var were CodesAnHour
-		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE mailbox = $1 AND NOT used), count(*) FILTER (WHERE mailbox = $1),
+		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE mailbox = $1 AND known = $2 AND NOT used), count(*) FILTER (WHERE mailbox = $1 AND known = $2),
 			count(*) FILTER (WHERE code_hash <> '')
-			FROM sign_in_codes WHERE asked_at > now() - interval '1 hour'`, mailbox).Scan(&were.Mailbox, &were.MailboxAll, &were.InAll); err != nil {
+			FROM sign_in_codes WHERE asked_at > now() - interval '1 hour'`, mailbox, known).Scan(&were.Mailbox, &were.MailboxAll, &were.InAll); err != nil {
 			return err
 		}
 		return then(tx, were)

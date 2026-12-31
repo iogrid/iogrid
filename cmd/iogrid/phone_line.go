@@ -43,6 +43,9 @@ type heardOf struct {
 	Reason       string `json:"reason"`
 	BuildsBefore int    `json:"builds_before"`
 	Machine      bool   `json:"machine"`
+	Platform     string `json:"platform"`
+	NoneCan      bool   `json:"none_can"` // no connected machine can open it. CouldRun says what kind could
+	CouldRun     string `json:"could_run"`
 	Seconds      int    `json:"seconds"` // of "warning"
 
 	Still   []string `json:"still"` // of "hello"
@@ -267,9 +270,20 @@ func (p *phoneTool) comesBack(ctx context.Context, is *pass) (*phoneLine, error)
 	for try := 1; ; try++ {
 		l, err := p.line(ctx, is)
 		if err == nil {
+			none := ""
 			soon, cancel := context.WithTimeout(ctx, readyIn)
-			err = p.ready(soon, l, false, func(m heardOf) { starts = starts || m.T == "demo" && (m.State == "waiting" || m.State == "starting") })
+			err = p.ready(soon, l, false, func(m heardOf) {
+				starts = starts || m.T == "demo" && (m.State == "waiting" || m.State == "starting")
+				if m.T == "demo" && m.NoneCan { // nobody knows when, so it does not wait for it
+					none = noneCan(hostOf(m.Platform), "open the phone", m.CouldRun)
+					cancel()
+				}
+			})
 			cancel()
+			if err != nil && none != "" && ctx.Err() == nil {
+				l.close()
+				return nil, notOpen(is.Phone, none+". It opens by itself when one is there, and this waits for it")
+			}
 			if err == nil {
 				if !l.can("picture") {
 					l.close()
@@ -306,6 +320,8 @@ func (p *phoneTool) opened(ctx context.Context, is *pass) (*phoneLine, error) {
 			err = p.ready(ctx, l, true, func(m heardOf) {
 				try = 1
 				switch {
+				case m.T == "demo" && m.State == "waiting" && m.NoneCan:
+					l.says("%s. It opens by itself when one is there, and costs nothing until then", noneCan(hostOf(m.Platform), "open the phone", m.CouldRun))
 				case m.T == "demo" && m.State == "waiting" && m.Machine:
 					l.says("it is this phone's turn, and it waits for a machine")
 				case m.T == "demo" && m.State == "waiting" && m.Place > 0:

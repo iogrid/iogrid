@@ -49,6 +49,14 @@ const MARK: Record<OsMark, React.ReactElement> = {
   silent: <path d="M12 5.6v7.6M12 18.2v.01" />,
 };
 
+export const Mark = ({ says }: { says: OsMark }) => (
+  <i>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round">
+      {MARK[says]}
+    </svg>
+  </i>
+);
+
 export interface OsSignProps {
   os: Os;
   mark?: OsMark;
@@ -60,11 +68,7 @@ export const OsSign = ({ os, mark, className }: OsSignProps) => (
   <span className={cn("os", os, className)} aria-hidden="true">
     {SIGN[os]}
     {mark ? (
-      <i>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round">
-          {MARK[mark]}
-        </svg>
-      </i>
+      <Mark says={mark} />
     ) : null}
   </span>
 );

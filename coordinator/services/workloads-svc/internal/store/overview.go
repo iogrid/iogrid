@@ -12,6 +12,7 @@ type Overseer interface {
 	Offers(ctx context.Context, since time.Time) ([]Does, error)
 	Orders(ctx context.Context, w WhichOrders) ([]Order, error)
 	OrderDays(ctx context.Context, days int) ([]OrderDay, error)
+	BuildHealth(ctx context.Context, span time.Duration) ([]BuildHealth, error)
 }
 
 // Does is what one computer does for others besides the VPN: builds and phones, programs, AI.

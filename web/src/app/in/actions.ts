@@ -5,7 +5,7 @@ import { signIn } from "@/lib/auth";
 import { isClosed } from "@/lib/closed";
 import { codeMessage } from "@/lib/code-message";
 import { SignInRefused } from "@/lib/identity";
-import { asked, askForCode, CodeRefused, forgetCode } from "@/lib/sign-in-code";
+import { asked, askForCode, CodeRefused, forgetCode, ledToFault } from "@/lib/sign-in-code";
 import { leaveWish, wishMessage } from "@/lib/wishes";
 
 const say = (problem?: string): Said => ({ problem, at: Date.now() });
@@ -37,6 +37,7 @@ export async function signInWithCode(callbackUrl: string, form: FormData): Promi
   try {
     // NextAuth lets it lead to no other website.
     const to: string = await signIn("code", { code: text(form, "code"), redirectTo: callbackUrl, redirect: false });
+    if (ledToFault(to)) return say(codeMessage("fault", isClosed()));
     await forgetCode();
     return { to, at: Date.now() };
   } catch (err) {

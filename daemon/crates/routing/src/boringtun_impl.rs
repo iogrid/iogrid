@@ -53,6 +53,7 @@ use rand::RngCore;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::UdpSocket;
 
+use crate::disguise::{is_plain, Disguise};
 use crate::inner_sink::{
     InnerFamily, InnerPacket, InnerPacketSink, OutboundEncapsulator, OutboundError,
 };
@@ -87,6 +88,46 @@ impl std::fmt::Debug for BoringTunConfig {
     }
 }
 
+/// Where a phone is, and whether it speaks in disguise: then it is answered in disguise.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Way {
+    to: SocketAddr,
+    disguised: bool,
+}
+
+/// The way out of this machine for all that the pumps send.
+struct Wire {
+    socket: Arc<UdpSocket>,
+    meter: Arc<Meter>,
+    disguise: Disguise,
+}
+
+impl Wire {
+    async fn send(&self, message: &[u8], way: Way) -> std::io::Result<()> {
+        self.send_within(message, way, usize::MAX).await
+    }
+
+    /// In disguise no longer than `most`; without one a message is as long as it is.
+    async fn send_within(&self, message: &[u8], way: Way, most: usize) -> std::io::Result<()> {
+        let n = if way.disguised {
+            let packet = self.disguise.close_within(message, most);
+            self.socket.send_to(&packet, way.to).await?
+        } else {
+            self.socket.send_to(message, way.to).await?
+        };
+        self.meter.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Errors are logged but never propagated: the WG protocol is
+    /// loss-tolerant at this layer.
+    async fn send_back(&self, message: &[u8], way: Way) {
+        if let Err(e) = self.send(message, way).await {
+            tracing::warn!(error = %e, dst = %way.to, bytes = message.len(), "WG send_back failed");
+        }
+    }
+}
+
 /// One registered peer plus its boringtun state.
 struct PeerEntry {
     /// boringtun state machine. Held behind a Mutex because Tunn is
@@ -100,7 +141,7 @@ struct PeerEntry {
     /// successful decapsulate; used by encapsulate to know where to
     /// send the outbound WG datagram. None until the first packet
     /// arrives (caller may still pre-populate via WireGuardPeer.endpoint).
-    endpoint: RwLock<Option<SocketAddr>>,
+    endpoint: RwLock<Option<Way>>,
     second_key: Option<SecondKey>,
     /// The phone has used this connection, so both ends have the same keys.
     /// Its first message does not show that: WireGuard mixes the second key in
@@ -233,8 +274,8 @@ fn asked(
 }
 
 /// A packet of the phone has come through this connection.
-fn has_proved(peers: &Peers, entry: &Arc<PeerEntry>, from: SocketAddr) {
-    *entry.endpoint.write() = Some(from);
+fn has_proved(peers: &Peers, entry: &Arc<PeerEntry>, way: Way) {
+    *entry.endpoint.write() = Some(way);
     if entry.proved.swap(true, Ordering::Relaxed) {
         return;
     }
@@ -278,6 +319,7 @@ pub struct BoringTun {
     /// Computed once at construction so the packet path never re-reads
     /// `wg.key` or re-hashes the static key.
     mac1_key: [u8; 32],
+    disguise: Disguise,
 }
 
 impl std::fmt::Debug for BoringTun {
@@ -303,6 +345,7 @@ impl BoringTun {
         // the decap-FAIL diagnostic (#762/#701) can recompute a handshake
         // init's MAC1 without re-hashing on every dropped packet.
         let mac1_key = wg_mac1_key(static_public.as_bytes());
+        let disguise = Disguise::of(static_public.as_bytes());
         Self {
             config,
             static_public_b64,
@@ -314,7 +357,16 @@ impl BoringTun {
             rate_limiter,
             no_limit,
             mac1_key,
+            disguise,
         }
+    }
+
+    fn wire(&self, socket: Arc<UdpSocket>) -> Arc<Wire> {
+        Arc::new(Wire {
+            socket,
+            meter: self.meter.clone(),
+            disguise: self.disguise.clone(),
+        })
     }
 
     /// Our static public key as the WG canonical base64.
@@ -344,8 +396,7 @@ impl BoringTun {
         let socket = self.socket.read().as_ref().cloned()?;
         Some(Arc::new(PumpEncap {
             peers: self.peers.clone(),
-            socket,
-            meter: self.meter.clone(),
+            wire: self.wire(socket),
         }))
     }
 }
@@ -364,7 +415,7 @@ impl Tunnel for BoringTun {
         *self.shutdown_tx.lock() = Some(tx);
 
         let peers = self.peers.clone();
-        let meter = self.meter.clone();
+        let wire = self.wire(socket);
         let sink = self.sink.clone();
         let mac1_key = self.mac1_key;
         let private = self.config.static_private.clone();
@@ -417,8 +468,7 @@ impl Tunnel for BoringTun {
         // last-observed endpoint. One that has not proved itself hears
         // nothing from us, see `PeerEntry::proved`.
         let timer_peers = self.peers.clone();
-        let timer_meter = self.meter.clone();
-        let timer_socket = socket.clone();
+        let timer_wire = wire.clone();
         let mut timer_shutdown = rx.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -440,7 +490,7 @@ impl Tunnel for BoringTun {
                             if !entry.is_proved() {
                                 continue;
                             }
-                            let Some(dst) = *entry.endpoint.read() else {
+                            let Some(way) = *entry.endpoint.read() else {
                                 continue;
                             };
                             let res = {
@@ -450,7 +500,7 @@ impl Tunnel for BoringTun {
                             match res {
                                 TunnResult::WriteToNetwork(out) => {
                                     let owned = out.to_vec();
-                                    send_back(&timer_socket, &owned, dst, &timer_meter).await;
+                                    timer_wire.send_back(&owned, way).await;
                                 }
                                 TunnResult::Err(e) => {
                                     // ConnectionExpired etc. — boringtun has
@@ -472,17 +522,7 @@ impl Tunnel for BoringTun {
         });
 
         tokio::spawn(async move {
-            run_pump(
-                socket,
-                peers,
-                meter,
-                sink,
-                private,
-                pump_limiter,
-                mac1_key,
-                rx,
-            )
-            .await;
+            run_pump(wire, peers, sink, private, pump_limiter, mac1_key, rx).await;
         });
         Ok(())
     }
@@ -560,7 +600,10 @@ impl Tunnel for BoringTun {
         let entry = Arc::new(PeerEntry {
             tunn: Mutex::new(tunn),
             public_key_b64: peer.public_key.clone(),
-            endpoint: RwLock::new(peer.endpoint),
+            endpoint: RwLock::new(peer.endpoint.map(|to| Way {
+                to,
+                disguised: false,
+            })),
             second_key: peer.second_key,
             proved: AtomicBool::new(false),
         });
@@ -622,9 +665,8 @@ const WG_DATA: u8 = 4;
 ///     datagram" convention (this is how `Tunn` flushes pending
 ///     handshake-related packets it built earlier).
 async fn run_pump(
-    socket: Arc<UdpSocket>,
+    wire: Arc<Wire>,
     peers: Peers,
-    meter: Arc<Meter>,
     sink: Arc<dyn InnerPacketSink>,
     private: StaticSecret,
     limiter: Arc<RateLimiter>,
@@ -639,8 +681,7 @@ async fn run_pump(
     // lifetime, holds Arcs into the same socket + peer table.
     let encap = PumpEncap {
         peers: peers.clone(),
-        socket: socket.clone(),
-        meter: meter.clone(),
+        wire: wire.clone(),
     };
     let public = PublicKey::from(&private);
     let mut recv_buf = vec![0u8; RECV_BUF];
@@ -654,19 +695,28 @@ async fn run_pump(
                     return;
                 }
             }
-            res = socket.recv_from(&mut recv_buf) => {
-                let (n, src) = match res {
+            res = wire.socket.recv_from(&mut recv_buf) => {
+                let (mut n, src) = match res {
                     Ok(v) => v,
                     Err(e) => {
                         tracing::warn!(error = %e, "WG socket recv failed; pump continuing");
                         continue;
                     }
                 };
-                meter.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
+                wire.meter.bytes_in.fetch_add(n as u64, Ordering::Relaxed);
                 if n == 0 {
                     // Boringtun takes an empty datagram of anybody for a call
                     // to flush the queue, and "claims" it for the first peer.
                     continue;
+                }
+
+                let asked_with = n;
+                let mut way = Way { to: src, disguised: false };
+                if !is_plain(&recv_buf[..n]) {
+                    if let Some(length) = wire.disguise.open(&mut recv_buf[..n]) {
+                        n = length;
+                        way.disguised = true;
+                    }
                 }
 
                 let from = Some(src.ip());
@@ -678,7 +728,9 @@ async fn run_pump(
                         ),
                         Err(TunnResult::WriteToNetwork(cookie)) => {
                             let to_send = cookie.to_vec();
-                            send_back(&socket, &to_send, src, &meter).await;
+                            if let Err(e) = wire.send_within(&to_send, way, asked_with).await {
+                                tracing::warn!(error = %e, "a cookie did not go out");
+                            }
                             continue;
                         }
                         Err(_) => (Vec::new(), false),
@@ -710,20 +762,20 @@ async fn run_pump(
                             // ends here too, needs only what everybody can
                             // know, so it says nothing about who sent it.
                             if recv_buf[0] == WG_DATA {
-                                has_proved(&peers, entry, src);
+                                has_proved(&peers, entry, way);
                             }
                             claimed = true;
                             break;
                         }
                         TunnResult::WriteToNetwork(out) => {
-                            *entry.endpoint.write() = Some(src);
+                            *entry.endpoint.write() = Some(way);
                             let to_send = out.to_vec();
-                            send_back(&socket, &to_send, src, &meter).await;
+                            wire.send_back(&to_send, way).await;
                             if entry.is_proved() {
                                 // Drain queued packets — boringtun
                                 // signals more pending via repeated
                                 // empty-input calls.
-                                drain_queued(&entry.tunn, &mut out_buf, &socket, src, &meter).await;
+                                drain_queued(&entry.tunn, &mut out_buf, &wire, way).await;
                             }
                             claimed = true;
                             if !is_first_word {
@@ -734,7 +786,7 @@ async fn run_pump(
                             // takes the answer that fits.
                         }
                         TunnResult::WriteToTunnelV4(inner, dst) => {
-                            has_proved(&peers, entry, src);
+                            has_proved(&peers, entry, way);
                             let inner_owned = inner.to_vec();
                             sink.deliver(
                                 InnerPacket {
@@ -751,7 +803,7 @@ async fn run_pump(
                             break;
                         }
                         TunnResult::WriteToTunnelV6(inner, dst) => {
-                            has_proved(&peers, entry, src);
+                            has_proved(&peers, entry, way);
                             let inner_owned = inner.to_vec();
                             sink.deliver(
                                 InnerPacket {
@@ -832,30 +884,10 @@ async fn run_pump(
     }
 }
 
-/// Send a queued/handshake response out via the socket and bump
-/// `bytes_out`. Errors are logged but never propagated — the WG
-/// protocol is loss-tolerant at this layer.
-async fn send_back(socket: &UdpSocket, data: &[u8], dst: SocketAddr, meter: &Meter) {
-    match socket.send_to(data, dst).await {
-        Ok(n) => {
-            meter.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, %dst, bytes = data.len(), "WG send_back failed");
-        }
-    }
-}
-
 /// After boringtun emits a WriteToNetwork, more packets may be queued
 /// (cookie reply, handshake continuation). Calling decapsulate with
 /// an empty datagram drains them per the boringtun API contract.
-async fn drain_queued(
-    tunn: &Mutex<Tunn>,
-    out_buf: &mut [u8],
-    socket: &UdpSocket,
-    dst: SocketAddr,
-    meter: &Meter,
-) {
+async fn drain_queued(tunn: &Mutex<Tunn>, out_buf: &mut [u8], wire: &Wire, way: Way) {
     loop {
         let res = {
             let mut t = tunn.lock();
@@ -864,7 +896,7 @@ async fn drain_queued(
         match res {
             TunnResult::WriteToNetwork(out) => {
                 let owned = out.to_vec();
-                send_back(socket, &owned, dst, meter).await;
+                wire.send_back(&owned, way).await;
             }
             _ => break,
         }
@@ -1036,8 +1068,7 @@ fn next_peer_index() -> u32 {
 /// encrypted with the right per-peer Tunn state and metered as outbound.
 struct PumpEncap {
     peers: Peers,
-    socket: Arc<UdpSocket>,
-    meter: Arc<Meter>,
+    wire: Arc<Wire>,
 }
 
 #[async_trait]
@@ -1056,7 +1087,7 @@ impl OutboundEncapsulator for PumpEncap {
             let used = peer.used().cloned();
             used.ok_or_else(|| OutboundError::NoEndpoint(peer_public_key_b64.to_owned()))?
         };
-        let endpoint = entry
+        let way = entry
             .endpoint
             .read()
             .ok_or_else(|| OutboundError::NoEndpoint(peer_public_key_b64.to_owned()))?;
@@ -1068,13 +1099,10 @@ impl OutboundEncapsulator for PumpEncap {
         match result {
             TunnResult::WriteToNetwork(packet) => {
                 let owned = packet.to_vec();
-                match self.socket.send_to(&owned, endpoint).await {
-                    Ok(n) => {
-                        self.meter.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
-                        Ok(())
-                    }
-                    Err(e) => Err(OutboundError::Send(e)),
-                }
+                self.wire
+                    .send(&owned, way)
+                    .await
+                    .map_err(OutboundError::Send)
             }
             TunnResult::Done => Ok(()),
             TunnResult::Err(e) => Err(OutboundError::Encap(format!("{e:?}"))),
@@ -1114,11 +1142,21 @@ pub(crate) mod device {
         pub key: String,
         tunn: Tunn,
         pub socket: UdpSocket,
+        /// It speaks in this disguise, and takes only answers in it.
+        pub disguise: Option<Disguise>,
     }
 
     impl Device {
         /// A device with a new key and a session at `server`.
         pub(crate) async fn connect(server: &BoringTun, allowed_ips: &[&str]) -> Self {
+            Self::connect_as(server, allowed_ips, None).await
+        }
+
+        pub(crate) async fn connect_as(
+            server: &BoringTun,
+            allowed_ips: &[&str],
+            disguise: Option<Disguise>,
+        ) -> Self {
             let private = BoringTun::generate_private_key();
             let public = PublicKey::from(&private);
             let key = base64::engine::general_purpose::STANDARD.encode(public.as_bytes());
@@ -1137,21 +1175,30 @@ pub(crate) mod device {
                 key,
                 tunn: Tunn::new(private, server_key, None, None, next_peer_index(), None),
                 socket,
+                disguise,
             };
             let mut buf = [0u8; RECV_BUF];
             let init = device.tunn.format_handshake_initiation(&mut buf, false);
             let TunnResult::WriteToNetwork(init) = init else {
                 panic!("no handshake: {init:?}")
             };
-            device.socket.send(init).await.unwrap();
+            device.speak(init).await;
             assert_eq!(device.receive().await, None, "the handshake's answer");
             device
+        }
+
+        async fn speak(&self, message: &[u8]) {
+            let packet = match &self.disguise {
+                Some(disguise) => disguise.close(message),
+                None => message.to_vec(),
+            };
+            self.socket.send(&packet).await.unwrap();
         }
 
         pub(crate) async fn send(&mut self, inner: &[u8]) {
             let mut buf = [0u8; RECV_BUF];
             match self.tunn.encapsulate(inner, &mut buf) {
-                TunnResult::WriteToNetwork(out) => self.socket.send(out).await.unwrap(),
+                TunnResult::WriteToNetwork(out) => self.speak(out).await,
                 other => panic!("no packet: {other:?}"),
             };
         }
@@ -1162,13 +1209,17 @@ pub(crate) mod device {
             let (mut datagram, mut buf) = ([0u8; RECV_BUF], [0u8; RECV_BUF]);
             let wait = Duration::from_millis(500);
             let n = tokio::time::timeout(wait, self.socket.recv(&mut datagram)).await;
-            match self
-                .tunn
-                .decapsulate(None, &datagram[..n.ok()?.unwrap()], &mut buf)
-            {
+            let mut n = n.ok()?.unwrap();
+            assert_eq!(is_plain(&datagram[..n]), self.disguise.is_none());
+            if let Some(disguise) = &self.disguise {
+                n = disguise
+                    .open(&mut datagram[..n])
+                    .expect("the disguise of ours");
+            }
+            match self.tunn.decapsulate(None, &datagram[..n], &mut buf) {
                 TunnResult::WriteToTunnelV4(inner, _) => Some(inner.to_vec()),
                 TunnResult::WriteToNetwork(out) => {
-                    self.socket.send(out).await.unwrap();
+                    self.speak(out).await;
                     None
                 }
                 _ => None,
@@ -1748,9 +1799,10 @@ mod tests {
     }
 
     fn endpoint(server: &BoringTun, device: &Device) -> Option<SocketAddr> {
-        *server.peers.read().by_key[&device.key].entries[0]
+        let way = *server.peers.read().by_key[&device.key].entries[0]
             .endpoint
-            .read()
+            .read();
+        way.map(|way| way.to)
     }
 
     async fn settle() {
@@ -1759,6 +1811,30 @@ mod tests {
 
     /// Answers go where the customer is. Only a packet that he has sent, with
     /// his key, can say that he is somewhere else.
+    /// It is answered as it speaks, and can change that at any time.
+    #[tokio::test]
+    async fn a_phone_in_disguise() {
+        let server = device::server(Arc::new(crate::inner_sink::LoggingSink)).await;
+        let disguise = server.disguise.clone();
+        let mut phone =
+            Device::connect_as(&server, &["10.66.0.9/32"], Some(disguise.clone())).await;
+        let packet = build_minimal_ipv4([10, 66, 0, 9], [9, 9, 9, 9], &[7; 900]);
+        let back = server.outbound_encapsulator().unwrap();
+        for disguise in [Some(disguise.clone()), None, Some(disguise)] {
+            phone.disguise = disguise;
+            phone.send(&packet).await;
+            settle().await;
+            for length in [1, 900, 1380] {
+                let answer = build_minimal_ipv4([9, 9, 9, 9], [10, 66, 0, 9], &vec![5; length]);
+                back.encapsulate_for_peer(&phone.key, &answer)
+                    .await
+                    .unwrap();
+                assert_eq!(phone.receive().await, Some(answer));
+            }
+        }
+        server.stop().await.unwrap();
+    }
+
     #[tokio::test]
     async fn only_the_customer_can_move_his_endpoint() {
         let server = device::server(Arc::new(RecordingSink::default())).await;
@@ -2220,7 +2296,10 @@ mod tests {
         let ann = rand_key();
         let_in(&server, &ann, Some(1)).await;
         let answered = server.peers.read().by_key[&public_b64(&ann)].entries[0].clone();
-        *answered.endpoint.write() = Some("127.0.0.1:1".parse().unwrap());
+        *answered.endpoint.write() = Some(Way {
+            to: "127.0.0.1:1".parse().unwrap(),
+            disguised: false,
+        });
         for second in 11..=16 {
             let_in(&server, &ann, Some(second)).await;
         }

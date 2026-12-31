@@ -52,6 +52,8 @@ chmod +x "$tool"
 args=(--dir "${PROJECT_DIR:-.}" --out "${OUTPUT_DIR:-iogrid-results}")
 # A tool from before Android takes every order that does not name a platform.
 [ -z "${PLATFORM:-}" ] || [ "$PLATFORM" = ios ] || args+=(--platform "$PLATFORM")
+[ -z "${TEST_SCHEME:-}" ] || args+=(--test "$TEST_SCHEME")
+[ -z "${TEST_DEVICE:-}" ] || args+=(--device "$TEST_DEVICE")
 [ -z "${XCODE_VERSION:-}" ] || args+=(--xcode "$XCODE_VERSION")
 [ -z "${TIMEOUT:-}" ] || args+=(--timeout "$TIMEOUT")
 [ -z "${MAX_WAIT:-}" ] || args+=(--max-wait "$MAX_WAIT")

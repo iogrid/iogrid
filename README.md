@@ -14,7 +14,7 @@ Mobile users (iOS / Android) are VPN consumers only — they never share resourc
 
 One command adds your always-on home device to the network. When it is a Mac and a customer's build runs on it, you get 85 % of what he pays, in $GRID to your wallet, on a test network and without value. Shared bandwidth is recorded and not paid yet. Cash, a free VPN or a donation to a charity instead of $GRID are planned.
 
-You see every byte flowing through your IP in real-time, categorized. The machine passes on customer traffic as long as the program on it runs; you can stop or uninstall it any time. Blocking a single category, destination, or customer is planned.
+You see every byte flowing through your IP in real-time, categorized. Your internet connection carries nobody's traffic unless you switch that on, and that is not open yet. You can stop or uninstall the program any time. Blocking a single category, destination, or customer is planned.
 
 Mobile devices cannot be providers (iOS / Android platform policy prohibits background bandwidth-sharing).
 
@@ -30,23 +30,21 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 
 ### To consumers — a VPN
 
-Free unlimited VPN. No subscription required, no ads, no data sale. We make money from the B2B side, not from you.
+Go online from another country, with an app for the iPhone, by invitation. The VPN for Android and computers is not open yet. 2 GB a month are free, and there is no price for more yet. No ads, no data sale. The computers at the other end are ioGrid's own today; [iogrid.org/vpn](https://iogrid.org/vpn) says more.
 
-- **Free tier** — 2 GB/month, 1 server location
-- **Plus** — $2.99/month — unlimited bandwidth, 30 countries
-- **Pro** — $4.99/month — Plus + ad/tracker blocking, kill switch
-
-#### Quick start (Linux)
+#### For developers: the command-line tool on Linux
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh         # 1. install
 # Make a key at https://iogrid.org/builds, then:
 iogrid login --api-key=iog_YOUR_KEY --customer-id=YOUR_ID  # 2. login
-iogrid vpn regions                                         # 3. pick a region
-iogrid vpn run --region us-east-1                          # 4. tunnel up (Ctrl-C to exit)
+iogrid vpn connect                                         # 3. tunnel up (Ctrl-C to exit)
 # in another shell:
-curl ifconfig.me                                           # 5. verify exit IP changed
+curl ifconfig.me                                           # 4. verify exit IP changed
 ```
+
+It connects to the region with the most machines online. `iogrid vpn regions` lists all of them, and
+`iogrid vpn connect --region NAME` takes the one you want.
 
 This CLI works on Linux only so far: on macOS and Windows it cannot send the traffic through the tunnel yet.
 The iOS app is in a closed beta test; the phone apps are not in the App Store or the Play Store yet.
@@ -56,8 +54,7 @@ one command it shows on that machine ([iogrid.org/install](https://iogrid.org/in
 
 `iogrid vpn doctor` runs a connectivity self-check; paste the output to a GitHub issue
 if anything fails. The control plane is at `https://api.iogrid.org/v1/vpn/*`; the WG
-data plane is direct peer-to-peer between your machine and an opted-in residential
-provider — iogrid never sees your decrypted traffic.
+data plane goes directly between your machine and the computer at the other end.
 
 If a step fails, [docs/runbooks/vpn/customer-onboarding.md](./docs/runbooks/vpn/customer-onboarding.md)
 documents what each command does, the expected output, and the operator-side fix for
@@ -68,29 +65,16 @@ every failure mode. Operators standing up provider daemons should see
 
 ## Mobile app (iOS)
 
-The iogrid iOS app ([`mobile/ios/`](./mobile/ios/)) is the consumer surface for
-the VPN. v2 ships:
+The app for the iPhone is [`mobile/iphone/`](./mobile/iphone/), in Swift. It replaces the older one in
+[`mobile/ios/`](./mobile/ios/).
 
-- **Sign in with Apple** — native ASAuthorization flow; no email, no password, no
-  account-recovery flow to forget. Anonymous Mullvad-style account number is still
-  generated and recoverable on Settings.
-- **$GRID payments via Phantom and Ping wallets** — Plus / Pro tiers can be paid
-  in $GRID over Solana. Phantom binds via deep-link signature challenge; the
-  top-up will go through Ping's payment service, one signed amount at a time
-  ([#884](https://github.com/iogrid/iogrid/issues/884)). Stripe remains the fiat fallback. (Note: the $GRID **mainnet
-  mint is not deployed yet** — devnet only — so token payments are devnet/testnet
-  until TGE.)
-- **Real WireGuard data plane** — vendored WireGuardKit drives a
-  `NEPacketTunnelProvider` extension. The main app never sees decrypted traffic;
-  the tunnel runs in its own process and answers the app's questions about it.
-- **Mullvad-grade UX** — one toggle, region picker with latency, quota banner,
-  account-number recovery, NWPathMonitor-driven seamless WiFi↔cellular roaming.
-  Maestro flows (`.maestro/00-all.yaml`) run before every TestFlight upload; a crash
-  of the app stops it.
+- **No account for the VPN.** The iPhone makes up a number of its own; only the wallet asks for an address.
+- **$GRID.** The wallet shows the balance and buys $GRID through Ping, on a test network and without value. The
+  VPN takes nothing from it.
+- **WireGuard**, in a process of its own (`NEPacketTunnelProvider`).
 
-Tunnel bring-up calls the coordinator at `POST /v1/vpn/sessions/mobile`, which
-returns the WireGuard peer config (provider pubkey, endpoint, AllowedIPs, DNS)
-the PacketTunnelProvider consumes. Android client tracks behind iOS.
+The tunnel asks `POST /v1/vpn/sessions/mobile` for a computer and gets back what WireGuard needs: public key,
+endpoint, AllowedIPs, DNS. A VPN for Android is planned.
 
 ---
 
@@ -123,9 +107,8 @@ iogrid/
 │                   The apex iogrid.org serves this single app (route-segmented
 │                   /home, /macs, /phones, /balance, /builds, /you). TypeScript,
 │                   Tailwind 4, real-time SSE.
-├── mobile/ios/     Expo React Native consumer VPN app — Sign in with Apple,
-│                   $GRID via Phantom/Ping, native PacketTunnelProvider with
-│                   vendored WireGuardKit, Maestro smoke gate. On TestFlight.
+├── mobile/         The VPN app for the iPhone: iphone/ in Swift, and the older
+│                   ios/ in React Native, with the WireGuard copy of both.
 ├── proto/          Buf-managed protobuf schemas for all services.
 ├── infra/k8s/      k8s manifests (NOT Flux-wired yet — reference Kustomizations
 │                   suspended). Live deploy = scripts/reroll-iogrid-deployments.sh

@@ -64,7 +64,8 @@ Only "run":
   --for DURATION        it ends at the latest after this, 1s to 6h (default: 1h)
 
 Environment:
-  IOGRID_API_KEY        the same API key as for "iogrid build"
+  IOGRID_API_KEY        an API key for programs. One that you have made for builds orders builds
+                        only
   IOGRID_BUILD_URL      another address of the service
 
 Exit code of "run": that of the program. 124: its time was up. 125: ioGrid could not do its

@@ -39,7 +39,7 @@ func startPeople(t *testing.T, name string, before ...func(*all)) people {
 	return p
 }
 
-// as asks gateway-bff for a person who has just signed in.
+// as asks gateway-bff for a person who has just signed in, and the administrator view for one of us.
 func (p people) as(t *testing.T, person, method, path, body string, want int) []byte {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, "http://"+p.bff.health+path, strings.NewReader(body))
@@ -49,6 +49,9 @@ func (p people) as(t *testing.T, person, method, path, body string, want int) []
 	for name, value := range map[string]string{"Authorization": "Bearer " + p.identity.value["IOGRID_SERVICE_TOKEN"], "Content-Type": "application/json",
 		"X-Iogrid-User-Id": person, "X-Iogrid-User-Email": mailOf(person), "X-Iogrid-Signed-In-At": time.Now().UTC().Format(time.RFC3339)} {
 		req.Header.Set(name, value)
+	}
+	if strings.HasPrefix(path, "/api/v1/admin/") {
+		req.Header.Set("X-Iogrid-User-Roles", "admin")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -97,6 +100,15 @@ func (p people) opens(t *testing.T, key string) bool {
 		t.Fatalf("%v: %s", err, answer)
 	}
 	return said.Valid
+}
+
+// theyAsk is a request about the data of somebody that came by mail: other writes it down and does what it asks for.
+func (p people) theyAsk(t *testing.T, kind, what, body string, want int) []byte {
+	t.Helper()
+	of := "/api/v1/admin/people/" + somebody + "/requests"
+	var made struct{ ID string }
+	into(t, p.as(t, other, "POST", of, `{"kind":"`+kind+`","arrived":"`+time.Now().UTC().Format(time.DateOnly)+`","reason":"It came from `+mailOf(somebody)+`"}`, 201), &made)
+	return p.as(t, other, "POST", of+"/"+made.ID+"/"+what, body, want)
 }
 
 // traces names every table of every service in which a row has one of the words.
@@ -171,17 +183,25 @@ func TestAnAccountIsGoneForGood(t *testing.T) {
 	p.runs["build-gateway"].query(t, `INSERT INTO program_logs (run_id, begins, text) VALUES ('mark-of-a-program run', 0, 'it says')`)
 	// What their computer has said about itself, and where it was.
 	p.runs["providers-svc"].query(t, `INSERT INTO ai_computers (provider_id, version, said_at, report) VALUES ($1, '1', now(), '{"missing": ["mark-of-a-computer"]}')`, somebody)
-	p.runs["workloads-svc"].query(t, `INSERT INTO build_macs (provider_id, last_poll_at, address) VALUES ($1, now(), 'mark-of-a-home')
-		ON CONFLICT (provider_id) DO UPDATE SET address = EXCLUDED.address`, somebody)
+	p.runs["workloads-svc"].query(t, `INSERT INTO build_macs (provider_id, owner_user_id, last_poll_at, address) VALUES ($1, $1, now(), 'mark-of-a-home')
+		ON CONFLICT (provider_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id, address = EXCLUDED.address`, somebody)
 
-	// The owner asks, changes their mind, and asks again.
+	// They write to us that they want to see what we have. The file has what each service keeps.
+	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key", "mark-of-a-program", "mark-of-a-home"}
+	file := string(p.theyAsk(t, "see", "file", "{}", 200))
+	for _, want := range append([]string{`"from":"telemetry-svc"`}, marks...) {
+		if !strings.Contains(file, want) {
+			t.Errorf("%s is not in the file:\n%s", want, file)
+		}
+	}
+
+	// The owner deletes the account, changes their mind, and then writes to us that we do it.
 	p.as(t, somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
 	p.as(t, somebody, "DELETE", "/api/v1/me/leaving", "", 204)
-	p.as(t, somebody, "POST", "/api/v1/me/leaving", `{"gives_up":"0"}`, 201)
+	p.theyAsk(t, "erase", "erase", `{"gives_up":"0"}`, 201)
 	if !p.opens(t, own) {
 		t.Fatal("nothing changes for seven days")
 	}
-	marks := []string{mailOf(somebody), "mark-of-a-workspace", "mark-of-a-computer", "mark-of-a-key", "mark-of-a-program", "mark-of-a-home"}
 	for _, mark := range marks {
 		if len(p.traces(t, mark)) == 0 {
 			t.Fatalf("%s stands nowhere, so this proves nothing", mark)
@@ -208,6 +228,10 @@ func TestAnAccountIsGoneForGood(t *testing.T) {
 		t.Error("the colleague is gone too")
 	}
 	p.round(t, "true") // the last look, and nothing is left of the wish itself
+	asked := p.identity.query(t, `SELECT string_agg(wants || ' ' || ended_how, ', ' ORDER BY noted_at) FROM data_requests WHERE user_id = $1`, somebody)
+	if want := "see erased, erase withdrawn, erase erased"; asked[0][0] != want {
+		t.Errorf("what they asked is written down as %v, want %s", asked[0][0], want)
+	}
 }
 
 // TestAColleagueIsGoneForGood deletes the account of somebody who works in the team of another: more

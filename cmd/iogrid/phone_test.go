@@ -1182,11 +1182,13 @@ func TestPhone_TheLine(t *testing.T) {
 		}
 	}
 	c.set(func() {
-		c.begins = []string{`{"t":"demo","state":"waiting","place":2}`, `{"t":"demo","state":"waiting","place":1,"machine":true}`, `{"t":"demo","state":"starting"}`, `{"t":"state","state":"booting"}`}
+		c.begins = []string{`{"t":"demo","state":"waiting","place":2}`, `{"t":"demo","state":"waiting","place":1,"machine":true}`,
+			`{"t":"demo","state":"waiting","place":1,"machine":true,"platform":"ios","none_can":true,"could_run":"a Mac with macOS 26 or newer"}`, `{"t":"demo","state":"starting"}`, `{"t":"state","state":"booting"}`}
 	})
 	c.next(cut, closes(1012), cut)
 	all := k.does(0, "is open", "open", aPhone)
-	for _, one := range []string{"place 2", "waits for a machine", "a machine starts the phone", "the phone starts"} {
+	for _, one := range []string{"place 2", "waits for a machine",
+		"no connected Mac can open the phone right now, a Mac with macOS 26 or newer can. It opens by itself when one is there, and costs nothing until then", "a machine starts the phone", "the phone starts"} {
 		if strings.Count(all, one) != 1 {
 			t.Errorf("%q is not there once:\n%s", one, all)
 		}
@@ -1201,6 +1203,12 @@ func TestPhone_TheLine(t *testing.T) {
 	k.does(125, "", "tap", aPhone, "0", "0")
 	c.next(says(`{"t":"demo","state":"starting"}`))
 	k.does(4, "still starts", "tap", aPhone, "0", "0")
+	c.next(says(`{"t":"demo","state":"waiting","place":1,"machine":true,"platform":"android","none_can":true}`))
+	now := time.Now()
+	k.does(4, "no connected machine can open the phone right now. It opens by itself when one is there", "tap", aPhone, "0", "0")
+	if took := time.Since(now); took >= readyIn {
+		t.Errorf("it waited %s for what nobody knows", took)
+	}
 	c.next(says(helloAndroid, `{"t":"state","state":"running"}`, `{"t":"state","state":"reconnecting"}`))
 	k.does(125, "look at the screen before you do it again", "tap", aPhone, "0", "0") // it broke behind that
 	c.next(says(helloAndroid, `{"t":"state","state":"reconnecting"}`))

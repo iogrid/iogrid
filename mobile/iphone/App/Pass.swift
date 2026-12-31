@@ -16,9 +16,12 @@ final class Pass {
     /// Also ends what was broken off: a month that is paid and not used yet.
     func refresh() async {
         if let month = Month(kept: Keychain.text(Self.place)), (try? await use(month)) == true { return }
-        guard let me = try? Identity.mine(), let (data, status) = try? await ask("GET", "customers/\(me.customer)/plan", nil, key: me.number), status == 200
-        else { return }
-        plan = try? JSONDecoder().decode(Plan.self, from: data)
+        guard let me = try? Identity.mine(), let (data, status) = try? await ask("GET", "customers/\(me.customer)/plan", nil, key: me.number) else { return }
+        switch status {
+        case 200: plan = try? JSONDecoder().decode(Plan.self, from: data)
+        case 401: plan = Plan.unused
+        default: break
+        }
     }
 
     /// The secret of the next month. It stays on the iPhone until the month is there, so whatever breaks on the way, the
@@ -64,7 +67,7 @@ final class Pass {
 
     #if targetEnvironment(simulator)
     func play(isPaid: Bool) {
-        plan = Plan(paid_until: isPaid ? Date.now.addingTimeInterval(30 * 86_400).formatted(.iso8601) : nil, used_bytes: 1_310_000_000, free_bytes: 2_147_483_648)
+        plan = Plan(paid_until: isPaid ? Date.now.addingTimeInterval(30 * 86_400).formatted(.iso8601) : nil, used_bytes: 1_310_000_000, free_bytes: Plan.unused.free_bytes)
     }
     #endif
 }

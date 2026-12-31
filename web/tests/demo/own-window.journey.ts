@@ -16,6 +16,7 @@ import type { PhoneSize } from "../../src/lib/phone-size";
 import { above, dot, openPhone, places, press, starts } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
+import { followsTheDevice } from "../look";
 
 const OUTSIDE = "https://build.example";
 const REFERENCE = "r".repeat(43);
@@ -58,6 +59,7 @@ const computer = (screen: { width: number; height: number }) => chromium.launch(
 async function visitor(browser: Browser, platform: "ios" | "android" = "ios", options: BrowserContextOptions = { viewport: null }, his?: BrowserContext, size?: PhoneSize) {
   const phone = await PretendPhone.start(browser, platform, size);
   const context = his ?? (await browser.newContext(options));
+  await followsTheDevice(context);
   const wrong: string[] = [];
   const started: string[] = [];
   context.on("weberror", (e) => wrong.push(`error: ${e.error().message}`));

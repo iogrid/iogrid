@@ -51,6 +51,9 @@ import { COMING } from "@/lib/services";
  * has no value.
  *
  * And no page says of what is there that it is still to come.
+ *
+ * The documentation (docs-site) and the README files of the SDKs are held to the same, by the page and not by the
+ * sentence: they are instructions, and name on purpose what the server refuses.
  */
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
@@ -97,14 +100,18 @@ const ONLY_INVITED = /(?:^|[,(]\s?)by invitation\)?\.?$/i;
 const byInvitation = (k: Key) => product(k).state === "by invitation";
 
 const MONEY =
-  /[$€£]\s?\d|\d\s?[$€£]|\d\s?(?:USDC?|EUR|GBP|OMR|dollars?|euros?|\$?GRID)\b|\b(?:USDC?|EUR|GBP|OMR)\s?\d|\bcents?\b|¢/i;
+  /[$€£]\s?\d|\d\s?[$€£]|\d\s?(?:USDC?|EUR|GBP|OMR|(?:US )?dollars?|euros?|\$?GRID)\b|\b(?:USDC?|EUR|GBP|OMR)\s?\d|\bcents?\b|¢/i;
 const WORK_RATE =
   /(?:\d[.,]\d+\s*(?:[A-Z]+\s*)?|\d\s*)(?:\/|\bper\b|\ban?\b|\beach\b)\s*(?:v?CPU|GPU|core|xcode|container|build|job|hour|hr|h|second|sec|s|minute|min)\b/i;
 const CHEAPER = /\bcheaper\b|\bhalf[\s-](?:the[\s-])?price\b/i;
 const isPrice = (s: string) =>
   MONEY.test(s) || WORK_RATE.test(s) || CHEAPER.test(s);
 
-const PER_GB = /[$€£]?\d[\d.,–-]*\s*(?:USD\s*)?(?:\/|per)\s*(?:GB|gigabyte)\b/i;
+const PER_GB =
+  /\d[\d.,–-]*\s*(?:[$€£¢]|USD|EUR|dollars?|euros?|cents?|\$?GRID)?\s*(?:\/|\b(?:per|an?|each)\b)\s*(?:GB|TB|gigabyte|terabyte)\b/i;
+/** Says of some work that one can have it now. */
+const LIVE = /\b(?:is|are|went|goes)\s+(?:now\s+)?live\b|\b(?:live|open|available|ready|running)\s+(?:today|now)\b/i;
+const NOT_LIVE = /\b(?:not|cannot|nobody|nothing|no|once|when|until)\b/i;
 /** Prices per GB that are not ours: competitors, and what a provider earns. */
 const OTHER_PRICE = /Bright Data|Honeygain|Pawns|of bandwidth shared/;
 
@@ -255,6 +262,11 @@ function findings(body: Element, route = "", invited = false): Finding[] {
       if (named.length) {
         report(`names ${named.join(" and ")} without the state`);
       }
+      const live = clauses(sentence)
+        .filter((c) => LIVE.test(c) && !NOT_LIVE.test(c))
+        .flatMap(mentions)
+        .filter(isOff);
+      if (live.length) report(`says that ${live.join(" and ")} is there, which nobody can use`);
 
       // What a price is for: said in the sentence, else around it.
       const about =
@@ -270,6 +282,9 @@ function findings(body: Element, route = "", invited = false): Finding[] {
       }
       if (PER_GB.test(sentence) && !OTHER_PRICE.test(sentence)) {
         report("has a price per gigabyte, and nothing is sold by the gigabyte");
+      }
+      if (about.length === 0 && MONEY.test(sentence) && !hasOnlyOurNumbers(sentence) && !OTHER_PRICE.test(sentence)) {
+        report("has a price for something that we do not sell");
       }
       if (about.length > 0 && about.every(isOff) && SELLING.test(sentence)) {
         report(`sells ${about.join(" and ")}, which nobody can use`);
@@ -374,16 +389,32 @@ const OUR_NUMBERS = new Set([
   ...[60, 24 * 60].flatMap((minutes) => [phoneDay(minutes), ownerDay(minutes)]),
   Math.round(phoneDay(60) * 30), // a month
   Math.round(phoneDay(60) * 30 * GRID_DOLLARS),
-  0.43, // a minute for the owner, 0.425
+  0.425, // a minute of a build for the owner
+  0.43, // the same, rounded
 ]);
 const MONEY_NUMBER =
-  /[$€£]\s?(\d[\d.,]*)|(\d[\d.,]*)\s*(?:[$€£]|(?:USDC?|EUR|GBP|OMR|dollars?|euros?|cents?|\$?GRID)\b)|(\d[\d.,]*)\s+(?:an?|per|(?:for )?each)\s+(?:started )?(?:minute|hour|day|month)\b/gi;
+  /[$€£]\s?(\d[\d.,]*)|(\d[\d.,]*)\s*(?:[$€£]|(?:USDC?|EUR|GBP|OMR|(?:US )?dollars?|euros?|cents?|\$?GRID)\b)|(\d[\d.,]*)\s+(?:an?|per|(?:for )?each)\s+(?:started )?(?:minute|hour|day|month)\b/gi;
 function hasOnlyOurNumbers(sentence: string): boolean {
   if (CHEAPER.test(sentence)) return false;
-  const numbers = [...sentence.replace(/\b1 GRID stands for\b/, "").matchAll(MONEY_NUMBER)].map((m) =>
+  const numbers = [...sentence.replace(/\b1 GRID (?:stands for|costs)\b/, "").matchAll(MONEY_NUMBER)].map((m) =>
     Number((m[1] ?? m[2] ?? m[3]).replace(/[.,]+$/, "")),
   );
   return numbers.length > 0 && numbers.every((n) => OUR_NUMBERS.has(n));
+}
+
+/** What a page of the documentation or a README may not say: a promise of the old plans, or work that is off without its state. */
+const OLD_PLANS =
+  /[$€£]\s?\d|\bStripe\b|\bSLAs?\b|\bSLOs?\b|\bsandbox\b|\bcredit cards?\b|\bfree credits?\b|\bdiscounts?\b|\b(?:sk|pk)_live_|\bdashboard\.iogrid\.org\b/i;
+function unusable(text: string): Finding[] {
+  const out = text
+    .split("\n")
+    .filter((line) => OLD_PLANS.test(line) || PER_GB.test(line) || NOT_BUILT.test(line))
+    .map((line) => ({ text: line, why: "sells or claims what is not there" }));
+  const off = mentions(text).filter(isOff);
+  if (off.length && !/\bnot open yet\b|\brefused today\b/i.test(text)) {
+    out.push({ text: off.join(" and "), why: "is not open yet, and the page does not say so" });
+  }
+  return out;
 }
 
 // --------------------------------------------------------- where links may go
@@ -608,7 +639,36 @@ describe("work that cannot be ordered is not sold", () => {
     expect((await render(file, route)).flatMap(emptyPromises), route).toEqual([]);
   }, 60_000);
 
+  const ROOT = path.resolve(SRC, "../..");
+  const read = (name: string) => fs.readFileSync(path.join(ROOT, name), "utf8");
+  const LANGUAGES = ["typescript", "python", "go", "java"];
+  const DOCS = files(path.join(ROOT, "docs-site/src/content/docs"), /\.mdx?$/).map(
+    ({ name }) => `docs-site/src/content/docs/${name}`,
+  );
+  const READMES = ["sdks/README.md", ...LANGUAGES.map((l) => `sdks/${l}/README.md`)];
+
+  it.each([...DOCS, ...READMES])("nor in %s", (name) => {
+    expect(unusable(read(name))).toEqual([]);
+  });
+
+  it.each(LANGUAGES.flatMap((l) => [`sdks/${l}/README.md`, `docs-site/src/content/docs/sdks/${l}.mdx`]))(
+    "and the first example in %s is the call that works today",
+    (name) => {
+      const examples = [...read(name).matchAll(/^```(?:ts|python|go|java)\n([\s\S]*?)^```/gm)].map((m) => m[1]);
+      expect(examples[0]).toMatch(/\brequest_?mobile_?session\b/i);
+      expect(examples.join("\n")).not.toMatch(/create_?workload|\b(?:BANDWIDTH|DOCKER|GPU)\b/i);
+    },
+  );
+
+  it("and the documentation has our prices", () => {
+    const prices = read("docs-site/src/content/docs/billing/plans.mdx");
+    expect(prices).toContain(PRODUCTS.iosBuild.price);
+    expect(prices).toContain(PRODUCTS.phones.price.split("; ")[0]);
+    expect(prices).toContain(`${GRID_DOLLARS} US dollars`);
+  });
+
   it("finds the pages", () => {
+    expect(DOCS.length).toBeGreaterThan(20);
     expect(SIGNED_IN.map((p) => p.route)).toEqual(
       expect.arrayContaining(["/macs", "/balance/earned", "/you"]),
     );
@@ -664,6 +724,17 @@ describe("the rules themselves", () => {
     "<p>Buying services? Start with the proxy.</p>",
     "<p>The proxy is not open yet and costs $0.40 per GB.</p>",
     "<p>Traffic by the byte: $0.40 per GB.</p>",
+    "<p>Traffic for 30 cents per GB.</p>",
+    "<p>30 cents per GB</p>",
+    "<p>$300 per TB</p>",
+    // The state of yesterday, and what is said to be there today.
+    "<p>Containers and GPU jobs, planned since May, are live today.</p>",
+    "<h3>AI models (not open yet)</h3><p>They are planned, and the AI models are open now.</p>",
+    // A price for what we do not sell.
+    "<p>Virtual machines, $9 a month</p>",
+    "<p>AI models, $0.10 per million tokens</p>",
+    "<p>TestFlight builds, $3 each</p>",
+    "<p>$5 free credit</p>",
     "<h3>Residential proxy (not open yet)</h3><p>Get a key today.</p>",
     "<h3>Residential proxy (not open yet)</h3><p>10% discount from $500 a month.</p>",
     "<h3>Residential proxy (not open yet)</h3><a href='/phones'>I have an invitation</a>",
@@ -675,6 +746,25 @@ describe("the rules themselves", () => {
     "<p>Bounty: $500 to $25k.</p>",
   ])("find %s", (html) => {
     expect(found(html)).not.toEqual([]);
+  });
+
+  it.each([
+    "Workloads from $0.40",
+    "Pay by credit card or by Stripe Connect",
+    "The proxy costs 2 GRID per GB, and is not open yet",
+    "Create a sandbox key: sk_live_123",
+    "Every container is cosign-signed. It is not open yet.",
+    "# Docker compute\nSend your container.",
+  ])("find %s in the documentation", (text) => {
+    expect(unusable(text)).not.toEqual([]);
+  });
+
+  it.each([
+    "A build costs 0.5 GRID per started minute. 2 GB a month are free.",
+    "Workloads of the type `DOCKER` are refused today.",
+    "Residential proxy: not open yet.",
+  ])("leave %s in the documentation alone", (text) => {
+    expect(unusable(text)).toEqual([]);
   });
 
   it("find an order link anywhere on the page of work that is not on sale", () => {
@@ -698,6 +788,9 @@ describe("the rules themselves", () => {
     "<h3>Containers</h3><p>Planned</p><a href='/soon/box'>Containers: our plan</a>",
     "<ul><li><div>Runs an AI model on a graphics card</div><div>AI models <em>Coming</em></div></li></ul>",
     "<p>Bright Data asks for $5–20/GB.</p>",
+    "<p>Containers are planned, and nobody can order them today.</p>",
+    "<p>Containers are not open yet and not live today.</p>",
+    "<p>1 GRID stands for 0.08 US dollars.</p>",
     "<p>No more than 10 requests/second.</p>",
   ])("leave %s alone", (html) => {
     expect(found(html)).toEqual([]);

@@ -140,11 +140,22 @@ fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
 /// Pause this machine or let it go on, through the web interface of the daemon that
 /// belongs to this state folder.
 pub async fn pause(cfg: &DaemonConfig, on: bool) -> Result<(), String> {
-    let http = local_client()?;
-    let ask = http.post(format!("http://{}/config", cfg.ui_listen));
-    let ask = with_bearer(ask, cfg).json(&serde_json::json!({ "manual_pause": on }));
-    match ask.send().await {
-        Ok(answer) if answer.status().is_success() => Ok(()),
+    let pause = serde_json::json!({ "manual_pause": on });
+    say(cfg, "config", &pause).await.map(drop)
+}
+
+/// Take the new version that is there. Returns what the owner reads.
+pub async fn update(cfg: &DaemonConfig) -> Result<String, String> {
+    say(cfg, "update", &serde_json::Value::Null).await
+}
+
+/// Say something to the daemon that belongs to this state folder.
+async fn say(cfg: &DaemonConfig, what: &str, how: &serde_json::Value) -> Result<String, String> {
+    let ask = local_client()?.post(format!("http://{}/{what}", cfg.ui_listen));
+    match with_bearer(ask, cfg).json(how).send().await {
+        Ok(answer) if answer.status().is_success() => {
+            answer.text().await.map_err(|e| e.to_string())
+        }
         Ok(answer) => Err(format!(
             "{} answers with {}",
             cfg.ui_listen,
@@ -375,6 +386,20 @@ mod tests {
         assert_eq!(scheduler.current(), paused);
         pause(&cfg, false).await.unwrap();
         assert_ne!(scheduler.current(), paused);
+    }
+
+    #[tokio::test]
+    async fn the_owner_takes_a_new_version_from_the_command_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut bridge = BridgeState::default().with_bearer_token(Some("secret".into()));
+        bridge.update = Some(std::sync::Arc::new(|| "Version 9.0.1 comes now.".into()));
+        tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
+        let cfg = machine(dir.path(), addr, true);
+        assert!(update(&cfg).await.is_err(), "without the bearer");
+        IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
+        assert_eq!(update(&cfg).await.unwrap(), "Version 9.0.1 comes now.");
     }
 
     #[tokio::test]

@@ -1,162 +1,90 @@
 ---
 title: Customer quickstart
-description: From zero to a paid API call in five minutes — proxy, Docker, GPU, or iOS-build.
+description: From the invitation to your first build, your first phone in the browser and your first call to the speech service.
 sidebar:
   label: Quickstart (customers)
   order: 1
 ---
 
-import { Tabs, TabItem, Steps, Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Tabs, TabItem, Steps, Aside } from '@astrojs/starlight/components';
 
-This page takes you from "I just heard about iogrid" to a first successful API
-call in about five minutes. You'll need a credit card and (optionally) a
-terminal.
-
-<Aside type="note" title="Closed beta">
-  Until Phase 1 GA (Q3 2026 target), the customer dashboard requires an invite
-  code. Request access at [iogrid.org/early-access](https://iogrid.org/early-access).
-  Sandbox keys are available without an invite — read on.
+<Aside type="note" title="By invitation">
+  ioGrid is closed: who is invited signs in. [Write to us](https://manassa.om/#contact)
+  and say what you want to do.
 </Aside>
 
-## 1. Create an account
+## 1. Get ready
 
 <Steps>
 
-1. Open [dashboard.iogrid.org](https://dashboard.iogrid.org) and sign in with
-   Google or send yourself a magic link.
+1. Sign in at [iogrid.org](https://iogrid.org) with the address that we have invited.
 
-2. Add a payment method. We use Stripe — no card data ever touches iogrid
-   servers.
+2. Fill your balance under [Balance](https://iogrid.org/balance). You pay in GRID, through
+   Ping. ioGrid runs on a test network, and its $GRID has no value.
 
-3. Go to **Settings → API keys**, click **Create key**. Two key types:
-   - **`sandbox_`** — no billing, fixtures only, no real provider traffic.
-   - **`live_`** — bills against your card. Requires email verification.
+3. A program needs a key. The one for builds comes [from us](https://iogrid.org/help), the one
+   for speech you make yourself under [Builds](https://iogrid.org/builds). A phone in the browser
+   and the VPN app need none.
 
 </Steps>
 
-## 2. Make your first call
+## 2. Order a build
 
-Pick the workload you care about most.
+Install the tool, go to the folder of your app, and say how it is built:
+
+```bash
+curl -fsSL https://iogrid.org/install-cli.sh | sh
+export IOGRID_API_KEY=...
+```
 
 <Tabs>
-  <TabItem label="Bandwidth proxy">
+  <TabItem label="iPhone">
 
 ```bash
-# A residential proxy session in Germany, sticky for 30 minutes.
-curl -X POST https://api.iogrid.org/v1/proxy/sessions \
-  -H "Authorization: Bearer sk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "geo": { "country": "DE" },
-    "stickiness_seconds": 1800
-  }'
-```
-
-Response:
-
-```json
-{
-  "session_id": "ses_01HXY...",
-  "endpoint": "proxy.iogrid.org:443",
-  "username": "ses_01HXY",
-  "password": "...",
-  "expires_at": "2026-05-19T12:00:00Z",
-  "metered_usage_gb": 0
-}
-```
-
-Then point any HTTPS client at the SOCKS5 endpoint:
-
-```bash
-curl --proxy socks5://ses_01HXY:...@proxy.iogrid.org:443 https://example.com
+iogrid build \
+  --command 'xcodebuild -scheme MyApp -sdk iphonesimulator -derivedDataPath build build'
 ```
 
   </TabItem>
-  <TabItem label="Docker compute">
+  <TabItem label="Android">
 
 ```bash
-curl -X POST https://api.iogrid.org/v1/workloads \
-  -H "Authorization: Bearer sk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "docker",
-    "image": "ghcr.io/myorg/etl:v1.4.2",
-    "command": ["python", "-m", "etl", "--batch", "2026-05"],
-    "resources": { "cpu": 4, "memory_gb": 8, "time_limit_seconds": 1800 },
-    "category": "batch"
-  }'
+iogrid build --platform android --command './gradlew assembleRelease'
 ```
-
-Logs stream over Server-Sent Events at the returned `logs_url`.
-
-  </TabItem>
-  <TabItem label="GPU inference">
-
-```bash
-curl -X POST https://api.iogrid.org/v1/workloads \
-  -H "Authorization: Bearer sk_live_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "type": "gpu",
-    "image": "ghcr.io/myorg/llm-inference:latest",
-    "gpu_class": "consumer-rtx4090",
-    "min_vram_gb": 16,
-    "command": ["./serve.sh", "--model", "llama3-8b"]
-  }'
-```
-
-`gpu_class` accepts `consumer-rtx3060`, `consumer-rtx3090`, `consumer-rtx4090`,
-`pro-a4000`, `pro-a6000`, or `apple-silicon-m2-pro`.
-
-  </TabItem>
-  <TabItem label="iOS build">
-
-iOS builds are by invitation. You get the key for them from us: one made in the
-dashboard does not work here.
-
-```bash
-curl -sS -X POST https://build.iogrid.org/v1/builds \
-  -H "Authorization: Bearer $IOGRID_API_KEY" \
-  -H 'Content-Type: application/json' \
-  --data '{
-    "git_url": "https://github.com/myorg/myapp.git",
-    "git_ref": "main",
-    "build_command": "xcodebuild -workspace MyApp.xcworkspace -scheme MyApp -destination \"platform=iOS Simulator,name=iPhone 16 Pro\" build"
-  }'
-```
-
-The answer has the build id and the address of the live logs. More in the
-[iOS build guide](/workloads/ios-build/).
 
   </TabItem>
 </Tabs>
 
-## 3. Watch it in your dashboard
+It sends the folder, shows the log and puts the finished app into `iogrid-results/`.
+More in the [guide for builds](/workloads/ios-build/).
 
-Every API call shows up at
-[dashboard.iogrid.org/usage](https://dashboard.iogrid.org/usage) within ~2 s.
-You'll see:
+## 3. Open a phone in the browser
 
-- Bytes / CPU-hours / GPU-hours / Xcode-minutes consumed
-- Provider geos that served you (aggregated, never individual IPs)
-- Per-workload cost
-- Live anti-abuse decisions (anything blocked pre-flight)
+Go to [iogrid.org/phones](https://iogrid.org/phones) and press **New phone**. Choose your
+app, and it opens on an Android phone or, where iPhones are open for you, on an iPhone.
+The [guide](https://github.com/iogrid/iogrid/blob/main/docs/how-to/show-an-app-in-the-browser.md)
+says how to show it to others by a link.
 
-## 4. Wire up a real SDK
+## 4. Use speech
 
-The official SDKs ship typed clients, retry logic, and Server-Sent Event
-helpers for streaming workloads.
+We open speech for each customer by name: tell us that you want it. Until then a call answers
+`503 model_not_ready` and costs nothing.
 
-<CardGrid>
-  <LinkCard title="TypeScript" href="/sdks/typescript/" />
-  <LinkCard title="Python" href="/sdks/python/" />
-  <LinkCard title="Go" href="/sdks/go/" />
-  <LinkCard title="Java" href="/sdks/java/" />
-</CardGrid>
+```bash
+curl -sS https://build.iogrid.org/v1/ai/audio/transcriptions \
+  -H "Authorization: Bearer $IOGRID_API_KEY" \
+  -F file=@talk.wav -F model=cohere-transcribe-2.0
+```
 
-## Where next
+The other calls are in the [overview of the API](/api/overview/#speech).
 
-- [API overview](/api/overview/) — REST + gRPC, auth, rate limits, errors
-- [Workload guides](/workloads/proxy/) — deeper dives per workload
-- [Billing](/billing/plans/) — plans, metering, invoices
-- [Security posture](/security/privacy/) — what we see, what we don't
+## 5. Use the VPN
+
+The app for the iPhone goes to the people we have invited. [iogrid.org/vpn](https://iogrid.org/vpn)
+says what it does.
+
+## Read on
+
+- [Prices](/billing/plans/)
+- [What is not open yet](/concepts/workloads/#not-open-yet)
+- [Privacy and safety](/security/privacy/)

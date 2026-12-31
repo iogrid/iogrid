@@ -19,17 +19,19 @@ import { test, expect } from "@playwright/test";
 test.describe("Public marketing routes", () => {
   test("the public page: what to share, what to use, and the way to each", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: "One network of people’s own computers.", level: 1 })).toBeVisible();
-    for (const name of ["Share your computer.", "Use what others share.", "Computers", "AI models", "VPN", "Phones", "App builds"]) {
+    await expect(page.getByRole("heading", { name: "Everyone’s computers, one network.", level: 1 })).toBeVisible();
+    for (const name of ["What you can use.", "Your computer can earn.", "Your computer stays yours."]) {
       await expect(page.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
     }
-    for (const href of ["/prices", "/today", "/help", "/soon/vpn"]) {
+    for (const name of ["Go online from another country.", "An iPhone or Android in your browser.", "Your code becomes a finished app.", "Answers, pictures and speech.", "A home for your website or bot."]) {
+      await expect(page.getByRole("heading", { name, level: 3, exact: true })).toBeVisible();
+    }
+    for (const href of ["/vpn", "/providers", "/prices", "/today", "/help", "/soon/gpu"]) {
       await expect(page.locator(`a[href="${href}"]`).first()).toBeVisible();
     }
     // Open to everybody here: the phones are behind the door, and what a Mac would bring everybody may read.
     await expect(page.getByRole("link", { name: "Open a phone" }).first()).toHaveAttribute("href", /^\/in\?to=/);
-    await expect(page.getByRole("link", { name: "Add a computer" })).toHaveAttribute("href", "/macs/new");
-    await expect(page.getByRole("link", { name: "Share a computer" })).toHaveAttribute("href", "/macs/new");
+    await expect(page.getByRole("region", { name: "Share your computer" }).getByRole("link", { name: "Share a computer" })).toHaveAttribute("href", "/macs/new");
   });
 
   test("from there to the phones without signing in, where one opens by itself", async ({ page }) => {

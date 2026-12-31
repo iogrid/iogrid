@@ -19,7 +19,7 @@
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
 //!  * `iogridd services`          — open the page on which the owner of a Mac lets it run ioGrid's
-//!    AI models and help his iPhone with signing in.
+//!    AI models and help his iPhone with signing in, and hides his address from visitors.
 //!  * `iogridd update`            — take the new version that is there.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
@@ -213,6 +213,11 @@ enum Cmd {
         /// this computer, so that no website can switch it on. Both count at once.
         #[arg(long, value_parser = BoolishValueParser::new())]
         own_devices: Option<bool>,
+        /// Whether the visitors of a demo that runs on this Mac may connect straight to it (true or
+        /// false). Normally yes: it is faster, and they can then see the address of your home on
+        /// the internet. Only here and in the browser on this Mac. Counts from the next phone on.
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        demo_direct: Option<bool>,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -252,8 +257,9 @@ enum Cmd {
         print: bool,
     },
     /// Open the page "What this Mac does" in your browser: ioGrid's AI models, and help with
-    /// signing in to Apple. Both are off until you switch them on there. The page counts for as
-    /// long as this runs. Only on a Mac.
+    /// signing in to Apple. Both are off until you switch them on there. There you also hide the
+    /// address of your home from the visitors of a demo. The page counts for as long as this
+    /// runs. Only on a Mac.
     Services {
         /// Open it at the switch for help with signing in.
         #[arg(long)]
@@ -316,10 +322,15 @@ enum Cmd {
         #[arg(long, default_value = iogrid_workload_program::host::RUN)]
         run: PathBuf,
     },
-    /// What launchd starts as root to get a new version of iogridd, see docs/adr/0012.
+    /// What launchd or systemd starts as root to get a new version of iogridd, see docs/adr/0012 and 0029.
     #[cfg(unix)]
     #[command(hide = true)]
-    UpdateHost,
+    UpdateHost {
+        /// Only say, with the exit code, whether this build takes new versions by itself.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        can: bool,
+    },
     /// Print the installer of this version. The version before starts it for an update.
     #[command(hide = true)]
     Installer,
@@ -392,8 +403,21 @@ fn main() -> Result<()> {
         });
         std::process::exit(code);
     }
-    #[cfg(unix)]
-    if matches!(cli.command, Some(Cmd::UpdateHost)) {
+    #[cfg(target_os = "linux")]
+    if let Some(Cmd::UpdateHost { can }) = cli.command {
+        use iogrid_platform_linux::update_host;
+        if can {
+            anyhow::ensure!(
+                update_host::takes_updates(),
+                "this build does not update itself"
+            );
+            return Ok(());
+        }
+        let state_dir = cli.state_dir.context("the unit names the state folder")?;
+        return Ok(update_host::host(&state_dir)?);
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    if matches!(cli.command, Some(Cmd::UpdateHost {})) {
         let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
         return Ok(iogrid_platform_mac::update_host::host(&state_dir)?);
     }
@@ -455,7 +479,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
     let configures = matches!(cli.command, Some(Cmd::Configure { .. }));
     let state_dir = match &cli.state_dir {
         Some(folder) => folder.clone(),
-        None if configures => folder_of_the_service().unwrap_or_else(default_state_dir),
+        None if is_about_the_service(cli.command.as_ref()) => {
+            folder_of_the_service().unwrap_or_else(default_state_dir)
+        }
         None => default_state_dir(),
     };
     if configures
@@ -508,6 +534,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             programs_of_others,
             ai_models,
             own_devices,
+            demo_direct,
         }) => {
             if let Some(yes) = own_devices {
                 println!("{}", let_own_devices(&state_dir, yes)?);
@@ -519,6 +546,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 programs,
                 programs_of_others,
                 ai_models,
+                demo_direct,
             )
         }
         #[cfg(target_os = "linux")]
@@ -553,7 +581,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost | Cmd::AiHost { .. }) => {
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost { .. } | Cmd::AiHost { .. }) => {
             unreachable!("main does it")
         }
         Some(Cmd::Installer) => unreachable!("main does it"),
@@ -582,12 +610,22 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Update) => match service_socket(&state_dir) {
             Some(socket) => ask_service(&socket, Question::Update).await,
-            None => anyhow::bail!(
-                "this machine gets a new version with the command of its installation, without a \
-                 code: https://iogrid.org/onboard"
-            ),
+            None => {
+                let said = status::update(&DaemonConfig::read(&state_dir)?).await;
+                let said = said.map_err(|why| anyhow::anyhow!("iogridd does not do that: {why}"));
+                println!("{}", said?);
+                Ok(())
+            }
         },
     }
+}
+
+/// What somebody asks or sets at the program that runs here already.
+fn is_about_the_service(command: Option<&Cmd>) -> bool {
+    matches!(
+        command,
+        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume | Cmd::Update)
+    )
 }
 
 fn default_state_dir() -> PathBuf {
@@ -608,12 +646,12 @@ fn default_state_dir() -> PathBuf {
     }
 }
 
-/// The folder of the program that runs here as a service. Whoever configures something means that
-/// one: on Linux it is not always below `HOME`. What a person has written there, root does not follow.
+/// The folder of the program that runs here as a service. Whoever asks or configures something means
+/// that one: on Linux it is not always below `HOME`. What a person has written there, root does not follow.
 #[cfg(target_os = "linux")]
 fn folder_of_the_service() -> Option<PathBuf> {
-    use iogrid_platform_linux::{is_mine_alone, systemd_unit_path, SYSTEM_UNIT_PATH};
-    let system = PathBuf::from(SYSTEM_UNIT_PATH);
+    use iogrid_platform_linux::{is_mine_alone, system_service, systemd_unit_path};
+    let system = system_service();
     let unit = if system.exists() {
         system
     } else {
@@ -884,6 +922,7 @@ fn run_configure(
     programs: Option<bool>,
     programs_of_others: Option<bool>,
     ai_models: Option<bool>,
+    demo_direct: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
@@ -900,6 +939,7 @@ fn run_configure(
         }
         config.ai_models = models;
     }
+    config.demo_direct = demo_direct.unwrap_or(config.demo_direct);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
@@ -1463,8 +1503,8 @@ async fn asked_to_end() {
 async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     #[cfg(target_os = "linux")]
     let services = {
-        use iogrid_platform_linux::{systemd_unit_path, SYSTEM_UNIT_PATH};
-        let system = PathBuf::from(SYSTEM_UNIT_PATH);
+        use iogrid_platform_linux::{system_service, systemd_unit_path};
+        let system = system_service();
         // Before anything is gone: half of it would leave the identity here.
         if system.exists()
             && std::fs::OpenOptions::new()
@@ -1495,6 +1535,11 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
         .collect();
     let folders = folders_to_remove(state_dir, &services);
     if cfg!(unix) && services.is_empty() && !folders.iter().any(|folder| folder.exists()) {
+        // The person has done his part, and this is the one of root.
+        #[cfg(target_os = "linux")]
+        if my_uid()? == 0 && Path::new(iogrid_platform_linux::update_host::WATCH).exists() {
+            return remove_the_updates();
+        }
         anyhow::bail!(
             "nothing is installed for this account: there is neither a service nor {}. Run this as the person who installed it, or name the folder with --state-dir",
             folders[0].display()
@@ -1503,9 +1548,13 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
 
     #[cfg(target_os = "linux")]
     {
-        use iogrid_platform_linux::{SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
+        use iogrid_platform_linux::{OPENRC_PATH, SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
         if services.iter().any(|s| s == Path::new(SYSTEM_UNIT_PATH)) {
             run_quietly("systemctl", &["disable", "--now", SYSTEMD_UNIT]);
+        }
+        if services.iter().any(|s| s == Path::new(OPENRC_PATH)) {
+            run_quietly("rc-service", &["iogridd", "stop"]);
+            run_quietly("rc-update", &["del", "iogridd", "default"]);
         }
         run_quietly("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
     }
@@ -1525,7 +1574,10 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     #[cfg(unix)]
     run_stop().await?;
     #[cfg(target_os = "linux")]
-    remove_the_place()?;
+    {
+        remove_the_place()?;
+        remove_the_updates()?;
+    }
 
     println!("removed the service");
     for folder in folders.iter().filter(|folder| folder.exists()) {
@@ -1561,6 +1613,51 @@ fn remove_the_place() -> Result<()> {
             println!("removed {}", folder.display());
         }
     }
+    Ok(())
+}
+
+/// The job of root that gets new versions, if there is one. Somebody with a service of his own cannot
+/// remove it.
+#[cfg(target_os = "linux")]
+fn remove_the_updates() -> Result<()> {
+    use iogrid_platform_linux::update_host::{FOLDER, WATCH};
+    let watch = Path::new(WATCH);
+    if !watch.exists() {
+        return Ok(());
+    }
+    let me = std::env::current_exe()?;
+    if my_uid()? != 0 {
+        println!(
+            "What gets new versions of this program belongs to root and is still there. To remove \
+             that too: sudo {} uninstall",
+            me.display()
+        );
+        return Ok(());
+    }
+    let units = [
+        watch.with_extension("timer"),
+        watch.with_extension("service"),
+    ];
+    // The one that starts the others goes last, so whatever breaks off can be done again.
+    for unit in units.iter().map(PathBuf::as_path).chain([watch]) {
+        let name = unit.file_name().unwrap_or_default().to_string_lossy();
+        run_quietly("systemctl", &["disable", "--now", &name]);
+    }
+    let folder = Path::new(FOLDER);
+    if folder.exists() {
+        std::fs::remove_dir_all(folder).with_context(|| format!("remove {FOLDER}"))?;
+    }
+    let program = me.with_file_name(iogrid_update::PROGRAM);
+    for file in units.iter().chain([&program, &watch.to_path_buf()]) {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("remove {}", file.display()))
+            }
+            _ => {}
+        }
+    }
+    run_quietly("systemctl", &["daemon-reload"]);
+    println!("removed what gets new versions of this program");
     Ok(())
 }
 
@@ -1669,7 +1766,8 @@ fn folders_to_remove(asked: Option<PathBuf>, services: &[PathBuf]) -> Vec<PathBu
     folders
 }
 
-/// The state folder in a service file that `installer/install.sh` wrote.
+/// The state folder in a service file that `installer/install.sh` wrote. For systemd and for OpenRC it is
+/// in the same words, `"IOGRID_STATE_DIR=<folder>"`.
 fn state_dir_in(service: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(service).ok()?;
     let (_, rest) = text
@@ -1699,6 +1797,19 @@ mod cli_tests {
     fn service_managers_can_start_run() {
         let cli = Cli::try_parse_from(["iogridd", "run"]).unwrap();
         assert!(matches!(cli.command, Some(Cmd::Run)));
+    }
+
+    /// What the unit and the installer of every version call.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_job_of_root_has_its_command() {
+        for (all, only_asks) in [
+            (&["iogrid-update", "update-host"][..], false),
+            (&["iogridd", "update-host", "--can"], true),
+        ] {
+            let cli = Cli::try_parse_from(all).unwrap();
+            assert!(matches!(cli.command, Some(Cmd::UpdateHost { can }) if can == only_asks));
+        }
     }
 
     /// The yes at a computer without an icon: Windows and Linux, and a Mac in its Terminal.
@@ -1744,7 +1855,7 @@ mod cli_tests {
         // What is stored beside it says nothing about it.
         let_own_devices(&state, true).unwrap();
         let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
-        run_configure(&state, &cli, None, None, None, None).unwrap();
+        run_configure(&state, &cli, None, None, None, None, None).unwrap();
         assert!(own_devices::chosen(&state));
     }
 
@@ -1764,45 +1875,52 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None, None, None, None).unwrap();
-        assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
-        // This one belongs to `configure`, so nothing that starts the program can bring it.
-        let share = ["--share-connection", "yes"];
+        run_configure(dir.path(), &cli, None, None, None, None, None).unwrap();
+        let cfg = DaemonConfig::read(dir.path()).unwrap();
+        assert!(!cfg.share_connection && cfg.demo_direct);
+        // These belong to `configure`, so nothing that starts the program can bring them.
+        let share = ["--share-connection", "yes", "--demo-direct", "no"];
+        assert!(Cli::try_parse_from(["iogridd", "run", "--demo-direct", "yes"]).is_err());
         let args = |all: &[&str]| Cli::try_parse_from(all.iter().chain(&share));
         assert!(args(&["iogridd", "run"]).is_err() && args(&["iogridd"]).is_err());
         let Some(Cmd::Configure {
             share_connection,
             programs,
             programs_of_others,
+            demo_direct,
             ..
         }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
         assert_eq!((programs, programs_of_others), (None, None));
+        let set = |share, programs, others, models, direct| {
+            run_configure(dir.path(), &cli, share, programs, others, models, direct)
+        };
         // On a Mac this is a yes beside the first one, never without it.
-        assert!(run_configure(dir.path(), &cli, None, None, Some(true), None).is_err());
-        run_configure(dir.path(), &cli, share_connection, Some(true), None, None).unwrap();
+        assert!(set(None, None, Some(true), None, None).is_err());
+        set(share_connection, Some(true), None, None, demo_direct).unwrap();
         let of_others = || DaemonConfig::read(dir.path()).unwrap().programs_of_others;
         assert!(!of_others());
         // Without ioGrid's models a Mac runs those of customers, or nothing at all.
         let models = || DaemonConfig::read(dir.path()).unwrap().ai_models;
-        assert!(run_configure(dir.path(), &cli, None, None, None, Some(false)).is_err());
+        assert!(set(None, None, None, Some(false), None).is_err());
         assert!(models());
-        run_configure(dir.path(), &cli, None, None, Some(true), Some(false)).unwrap();
+        set(None, None, Some(true), Some(false), None).unwrap();
         assert!(of_others() && !models());
-        run_configure(dir.path(), &cli, None, None, None, None).unwrap();
+        set(None, None, None, None, None).unwrap();
         assert!(of_others() && !models());
         // Whoever switches all of it off and on again has the models, as everybody.
-        run_configure(dir.path(), &cli, None, Some(false), None, None).unwrap();
+        set(None, Some(false), None, None, None).unwrap();
         assert!(!of_others() && models());
-        run_configure(dir.path(), &cli, None, Some(true), Some(true), None).unwrap();
+        set(None, Some(true), Some(true), None, None).unwrap();
         assert!(of_others() && models());
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None, None, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
         assert!(cfg.share_connection && cfg.programs && cfg.programs_of_others);
+        assert!(!cfg.demo_direct);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);
@@ -1870,6 +1988,10 @@ mod cli_tests {
             "org.iogrid.daemon.plist",
             "  <dict>\n    <key>IOGRID_STATE_DIR</key><string>/Users/me/.iogrid</string>\n",
         );
+        let openrc = put(
+            "iogridd",
+            "#!/sbin/openrc-run\nexport \"IOGRID_STATE_DIR=/var/lib/iogrid\"\nsupervisor=supervise-daemon\n",
+        );
         let without = put("old.service", "[Service]\nExecStart=/x run\n");
         let found = |asked: Option<&str>, services: &[&PathBuf]| {
             let services: Vec<PathBuf> = services.iter().map(|s| (*s).clone()).collect();
@@ -1877,6 +1999,7 @@ mod cli_tests {
         };
         assert_eq!(found(None, &[&unit]), [PathBuf::from("/var/lib/io grid")]);
         assert_eq!(found(None, &[&plist]), [PathBuf::from("/Users/me/.iogrid")]);
+        assert_eq!(found(None, &[&openrc]), [PathBuf::from("/var/lib/iogrid")]);
         assert_eq!(found(None, &[&without]), [default_state_dir()]);
         assert_eq!(found(None, &[]), [default_state_dir()]);
         assert_eq!(found(Some("/mine"), &[&unit]), [PathBuf::from("/mine")]);

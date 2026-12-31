@@ -28,9 +28,10 @@ daemon/
     ├── workload-ios/          iOS builds, each in its own Tart VM; used on macOS only
     ├── anti-abuse/            local pre-flight filters mirroring antiabuse-svc
     ├── scheduler/             caps + calendar + idle state machine
+    ├── update/                how a new version comes by itself: what is the same on every system
     ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`; `/connect`, the way back from the browser; `/services`, the page "What this Mac does")
     ├── platform-mac/          IOKit idle, the service of macOS and its account
-    ├── platform-linux/        systemd user unit paths, XScreenSaver idle (cfg-gated)
+    ├── platform-linux/        systemd user unit paths, XScreenSaver idle, the job of root for new versions (cfg-gated)
     └── platform-windows/      Windows Service paths, GetLastInputInfo idle (cfg-gated)
 ```
 
@@ -58,7 +59,7 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd pair` | gets this machine its identity, with a token from <https://iogrid.org/onboard>. It asks for the token, or reads it from `IOGRID_PAIR_CODE` or the standard input: other people can read a command line. The same token again is the same machine. `--check` only asks whether the server would accept it. Exit code 5: the machine is in another account, `--change-account` moves it |
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
 | `iogridd connect` | opens the page in the browser that connects this Mac with an account, or changes what a connected one does for others ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)). The icon at the top of the screen does the same. `--print` only says the address, which has a secret for 30 minutes in it |
-| `iogridd services` | opens the page "What this Mac does", on this Mac alone: whether it stays awake on its charger, voice and other AI of ioGrid, and help with signing in to Apple ([the contract](../docs/contracts/sign-in-help-v1.md)), also for [other people](../docs/contracts/sign-in-help-find-v1.md), each off until the owner switches it on. Without `sudo`. It stays until the page is given up, ten minutes after the last click. `--sign-in` opens it at that switch. The icon at the top of the screen does the same |
+| `iogridd services` | opens the page "What this Mac does", on this Mac alone: whether it stays awake on its charger, whether the visitors of a demo connect straight to it and can see the address of this home ([ADR 0006](../docs/adr/0006-demo-in-the-browser.md)), voice and other AI of ioGrid, programs of other people ([ADR 0027](../docs/adr/0027-a-customers-program-on-a-mac.md)), and help with signing in to Apple ([the contract](../docs/contracts/sign-in-help-v1.md)), also for [other people](../docs/contracts/sign-in-help-find-v1.md). The last four are off until the owner switches them on. Without `sudo`. It stays until the page is given up, ten minutes after the last click. `--sign-in` opens it at that switch. The icon at the top of the screen does the same |
 | `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart |
 | `iogridd [options] configure` | keeps the options in `config.toml`, those of the service that runs here. On a Mac and for a Linux system service with `sudo`, on Windows as administrator |
 | `iogridd configure --own-devices yes` | lets the owner's own iPhone, iPad and Mac into the internet through this computer ([ADR 0020](../docs/adr/0020-the-vpn-through-ones-own-home.md)); `no` ends it at once. It is a file of its own, not a line in `config.toml`, and goes when the computer joins another account. On a Mac the page of `iogridd connect` does the same |
@@ -142,6 +143,7 @@ fresh Tart VM (`crates/workload-ios`). The contract with the coordinator is
 | `ios_runner`: `off` until the owner says yes; `auto` in older files means `off` | `--ios-runner off\|tart\|native` | `off` |
 | `android_builds`: Android apps too, see [below](#android-builds) | `--android-builds true` | `false` |
 | `web_url`: the website of another iogrid server. `iogridd connect --print` names its page; by itself the browser opens only pages of `https://iogrid.org` | `--web-url` | `https://iogrid.org` |
+| `demo_direct`: visitors of a demo may connect straight to this Mac. That is faster, and they can then see the address of this home. `false`: all goes through ioGrid. It counts from the next phone on | `iogridd configure --demo-direct no`, behind the word `configure` | `true` |
 | `ios_max_builds`: how many run at the same time. Two for the iPhone only with 24 GB of memory and 10 processors; one for Android beside one for the iPhone where [the memory is left](#android-builds) | `--ios-max-builds 1\|2` | 1 |
 | `ios_keep_images`: how many VM images to keep for iOS. For Android there is always one | `--ios-keep-images` | 2 |
 | `ios_without_home_address`: build also while the home's address is not known; a build could then reach what the router has opened to the internet | `--ios-without-home-address true` | `false` |
@@ -180,10 +182,12 @@ A build needs an image with macOS, Xcode and the iOS platform. The program bring
 itself when it is needed: made on this Mac from a small base and the Mac's own Xcode where
 that is possible, otherwise ready-made. Into a ready-made one it looks once, in a copy: if
 CocoaPods does not work there because of version 3 of the gem `json`, that version goes.
-Then it starts the iPhone in a copy for the first time, which takes minutes and which each
-build would wait for otherwise. That runs in the place of a build: with two places beside
-another build, with one only while there is none, and a build that needs the place or its
-memory ends it.
+The look also shows whether a virtual machine with macOS starts on this Mac at all. Until one
+has, the Mac takes no iPhone builds, `iogridd status` says why, and the program tries again by
+itself. After the look it starts the iPhone in a copy for the first time, which takes minutes
+and which each build would wait for otherwise. That runs in the place of a build: with two
+places beside another build, with one only while there is none, and a build that needs the
+place or its memory ends it.
 The owner can do it himself:
 
 | Command | What it does |

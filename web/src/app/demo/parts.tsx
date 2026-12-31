@@ -141,11 +141,12 @@ export interface WaitingProps {
 }
 
 export function Waiting({ state, progress, happens, held, late, away }: WaitingProps) {
+  const line = !state?.none_can; // else there is nothing to count
   return (
     <div>
       <p className="text-lg font-medium">{happens}</p>
-      {!away && <StartBar progress={progress} late={late} />}
-      {state?.state === "waiting" && (
+      {!away && line && <StartBar progress={progress} late={late} />}
+      {state?.state === "waiting" && line && (
         <p className="mt-4 text-sm text-muted-foreground">
           You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.
         </p>
@@ -240,8 +241,8 @@ interface QuestionProps {
   onClose(): void;
   /** It is open. */
   asked?: boolean;
-  /** What ends by it: his place in the line, a phone that starts, or one that runs. */
-  ends?: "line" | "start" | "phone";
+  /** What ends by it: his place in the line, an order that nothing connected can run, a phone that starts, or one that runs. */
+  ends?: "line" | "order" | "start" | "phone";
 }
 
 /** Before the end: the next demo has to wait for a machine again. */

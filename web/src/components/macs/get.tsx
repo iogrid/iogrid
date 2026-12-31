@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Button, ButtonLink, Choice, Choices, Details, Foot, Head, OsSign, PLACES, Section } from "@/design";
+import { Button, ButtonLink, Choice, Choices, Details, Foot, Head, Device, PLACES, Section } from "@/design";
 import { BEFORE } from "@/content/before-switches";
 import { CONNECTION, CONNECTION_OF_A_MAC } from "@/content/products";
 import { ApiError, browserApi } from "@/lib/api";
@@ -177,7 +177,7 @@ export function Get({ initialSystem, installation, macDownload = "", switches = 
             <p className="mb-4">A computer with Windows or Linux can be connected too. It earns nothing yet.</p>
             <Choices label="Which system does it have?">
               {SYSTEMS.map((s) => (
-                <Choice key={s.id} name="system" value={s.id} picture={<OsSign os={s.id} />} title={s.label} checked={s.id === system} onChange={() => setSystem(s.id)} />
+                <Choice key={s.id} name="system" value={s.id} picture={<Device os={s.id} />} title={s.label} checked={s.id === system} onChange={() => setSystem(s.id)} />
               ))}
             </Choices>
             {isMac ? null : (
@@ -272,7 +272,7 @@ function NextSteps({ system, switches }: { system: SystemId; switches: boolean }
     <div className="mt-4">
       <h3>What happens now</h3>
       {system === "mac" ? (
-        <p className="soft mt-2">If you said yes to phones and apps, the Mac now gets ready. That takes an hour or more, and it has to stay awake. Its page says how far it is.</p>
+        <p className="soft mt-2">If you said yes to phones and apps, the Mac now gets ready. That takes an hour or more. Leave it switched on, a MacBook on its charger and with its lid open. Its page says how far it is.</p>
       ) : null}
       <p className="soft mt-2">{!switches ? BEFORE.connection : system === "mac" ? CONNECTION_OF_A_MAC : CONNECTION}</p>
       <p className="soft mt-2">

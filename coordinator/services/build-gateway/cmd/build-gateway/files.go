@@ -113,23 +113,25 @@ func buildLimits(logger *slog.Logger) builds.Limits {
 // startPurge deletes results and logs after their retention time, and what the transfers of
 // stopped pods have left: until then nobody else gets that room.
 func startPurge(ctx context.Context, svc *builds.Service, installs *install.Service, logger *slog.Logger) {
-	repeat := func(every time.Duration, what string, purge func(context.Context) error) {
-		ticker := time.NewTicker(every)
-		defer ticker.Stop()
-		for {
-			if err := purge(ctx); err != nil && ctx.Err() == nil {
-				logger.Warn(what+" not deleted, will be tried again", slog.String("error", err.Error()))
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}
-	go repeat(time.Hour, "old results and logs", svc.Purge)
-	go repeat(time.Minute, "the rest of broken transfers", svc.Sweep)
+	go repeat(ctx, logger, time.Hour, "old results and logs", svc.Purge)
+	go repeat(ctx, logger, time.Minute, "the rest of broken transfers", svc.Sweep)
 	if installs != nil {
-		go repeat(time.Minute, "files for iPhones that nobody needs", installs.Sweep)
+		go repeat(ctx, logger, time.Minute, "files for iPhones that nobody needs", installs.Sweep)
+	}
+}
+
+// repeat purges at once and then again and again, until ctx ends.
+func repeat(ctx context.Context, logger *slog.Logger, every time.Duration, what string, purge func(context.Context) error) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		if err := purge(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn(what+" not deleted, will be tried again", slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }

@@ -12,12 +12,16 @@ import { ThemeProvider as NextThemesProvider } from "next-themes";
  *   - `attribute="class"` — next-themes adds/removes `.dark` on
  *     `<html>` which lines up with the `@custom-variant dark` rule in
  *     `globals.css`.
- *   - `defaultTheme="system"` + `enableSystem` — first paint follows
- *     `prefers-color-scheme`, so we don't override the OS-level
+ *   - `defaultTheme="dark"`: ioGrid is the deep blue of its app until somebody
+ *     chooses. With `enableSystem` one can also choose to follow the computer,
+ *     and then we don't override the OS-level
  *     choice until the user picks an explicit value via the toggle.
- *   - `storageKey="iogrid-theme"` — namespaced localStorage key so a
+ *   - `storageKey="iogrid-look"` — namespaced localStorage key so a
  *     sibling app on the same origin (another console, future
  *     dashboards) can't collide.
+ *     Its name is new since 31 December: a choice made for the look before
+ *     it ("iogrid-theme") says nothing about this one, so everybody begins
+ *     in the blue and can choose again.
  *   - `disableTransitionOnChange={false}` — we DO want the brief
  *     150ms cross-fade defined in `globals.css` (.theme-transitioning)
  *     to smooth the swap; we only suppress transitions for the very
@@ -48,9 +52,9 @@ export function ThemeProvider({ children, ...rest }: ProviderProps) {
   return (
     <TypedProvider
       attribute="class"
-      defaultTheme="system"
+      defaultTheme="dark"
       enableSystem
-      storageKey="iogrid-theme"
+      storageKey="iogrid-look"
       disableTransitionOnChange={false}
       {...rest}
     >

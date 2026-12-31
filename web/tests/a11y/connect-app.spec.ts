@@ -36,7 +36,7 @@ const STATES: Record<string, State> = {
   },
   programs: {
     path: `/connect/app?code=${CODE}`,
-    look: { status: 200, json: { ...ASK, scope: "programs" } },
+    look: { status: 200, json: { ...ASK, scope: "programs", grid_a_day: "500" } },
     then: async (page) => {
       await expect(page.getByText(/goes on and costs until it is stopped/)).toBeVisible();
       await expect(page.getByRole("button", { name: "Yes, connect it" })).toBeEnabled();

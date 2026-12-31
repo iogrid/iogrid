@@ -1,0 +1,124 @@
+{
+  "now": 1800000000,
+  "passes": [
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL",
+      "seat": "wvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4",
+      "what": "good for an hour"
+    },
+    {
+      "pass": "AQAAAABrSdIBwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft6h6ZDGuaA7o2EGf_7LSD0paO6EdWyVVVm1bAUgsQ3ocUUB2roeC1BZP6UcInuvnGjRjwfNwnLaOl28Z8Rt0YYG",
+      "seat": "wvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4",
+      "what": "good for one more second"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft63lCPhkh3tfIpJbW2m7a5f7TvNFY_ls7VsD5Kk1DIemPRzl30YleqIZQH2XTkP3RwC-ykOK-zigG0U_KuLkdEI",
+      "seat": "wvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4",
+      "what": "signed with the other one of the two keys"
+    },
+    {
+      "pass": "AQAAAABrSdIAwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft75LkZb8D8WHxVIxGYWaL-Awil97OypH1j1KsDh3L46Q0-uDW2i4yDGLsPxfT3TkJxXowBGRCHVX6piQWJvwTcJ",
+      "seat": null,
+      "what": "over since this second"
+    },
+    {
+      "pass": "AQAAAABrScPwwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4faAJ65TT6tnSumTr6YwRJLYkAXzJ6B6RMJaIlf37Qp3Uv7_cNkgaV2IkigaMZl-aBID0N-8ui5OgreFuDyEIN",
+      "seat": null,
+      "what": "over for an hour"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4EFuCR3vWIBi_-GSZemm9B1-q-K9N8W7sCQ5G2jCqNaF0jSPUjj-2y_tmZy7j8qqjRg_3A21KAoIkCVlTLMVMG",
+      "seat": null,
+      "what": "signed with a key that nobody has named"
+    },
+    {
+      "pass": "AQAAAABrSe4hwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft51vaMTOisdjjxIGrSkOfF8wDSpkoDQZHygTBQ7hDc0-L8nqRCVZn9dtFD0H7oiuwu0KcuZO8JznrJ380I_LxUC",
+      "seat": null,
+      "what": "good for more than two hours"
+    },
+    {
+      "pass": "Af__________wvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft6E2saXWJgIuPe_rrWfFV59HP31h9u1Os5JaowzT3TfRexmGZcAKiFvHVB2F53Of27ycqY5WMxnj0lg7wQ_3vwO",
+      "seat": null,
+      "what": "good for ever"
+    },
+    {
+      "pass": "AQAAAABrSfAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL",
+      "seat": null,
+      "what": "made longer by somebody else"
+    },
+    {
+      "pass": "AQAAAABrSeAQw_apPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL",
+      "seat": null,
+      "what": "for another seat"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4-kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL",
+      "seat": null,
+      "what": "with another signature"
+    },
+    {
+      "pass": "AgAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft5B-GcaerX-8ZLQgXJEhBaw3COSJYrFTIHtMT1afHfB6SC8X9mP27-xqI6DhX7jzC4mN4ZkFSieM2TrGw5ERgME",
+      "seat": null,
+      "what": "of another form, and signed"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft6F-eUk_O-9U8BmC1dFU1vR47jbKB1CtPWGO0a2LjGvsulF5GKiCiQNzdIOgL5FhICS2eaWeyZE570fYKQ_th4J",
+      "seat": null,
+      "what": "with the signature of a stamp"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft734XZqyNpaXNdGrY5vM0xWK1mdefyiMOz9hPx2xvzZYPaKZuEOinO80lEUauxpBuSijf5fnnuUYuTIwjlDD6oP",
+      "seat": null,
+      "what": "signed without the words in front"
+    },
+    {
+      "pass": "AQIEAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMAAAABusR4fHcQkp7n1h0zaEchucxaXG_cMLDNqz1MLgahD9wPn769R60j2mpd9ed0v7BjRTU75cmEAexvcs-lOtVIDQ",
+      "seat": null,
+      "what": "a stamp, which only the app and we know"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3c",
+      "seat": null,
+      "what": "one letter too few"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cLA",
+      "seat": null,
+      "what": "one letter too many"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cLAAAA",
+      "seat": null,
+      "what": "four letters too many"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL====",
+      "seat": null,
+      "what": "with padding"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37-hKuGrZdPoi-LqwPxllx5JZIjgmft4_kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL\n",
+      "seat": null,
+      "what": "with the end of a line"
+    },
+    {
+      "pass": "AQAAAABrSeAQwvapPPQskNc37+hKuGrZdPoi+LqwPxllx5JZIjgmft4/kNBYygumMdGRyacpVi4X5SvZejniBi4IFewBtnJ8D63TMirwPKVPxv9maetIJbPbqilZsRis2CZKPD7fo3cL",
+      "seat": null,
+      "what": "in the other alphabet of base64"
+    },
+    {
+      "pass": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE",
+      "seat": null,
+      "what": "a ticket of the old kind"
+    },
+    {
+      "pass": "",
+      "seat": null,
+      "what": "nothing"
+    }
+  ],
+  "public": [
+    "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw",
+    "E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o"
+  ]
+}

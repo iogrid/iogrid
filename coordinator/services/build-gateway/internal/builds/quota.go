@@ -18,7 +18,9 @@ import (
 // owner earns it while the phone still runs. The end charges the rest. The figure counts from the
 // begin of the phone, so nothing is charged twice, and what a slice could not say, the next one
 // does: as long as the owner is not known, for example. It counts full minutes, for only the end
-// knows whether the last one was begun: the phone may have stopped a moment ago. A phone on somebody's own Mac costs him
+// knows whether the last one was begun: the phone may have stopped a moment ago. And it counts until
+// the last sign of life of the Mac, as the end does: a slice that charged a silent Mac could not be
+// taken back by the end. A phone on somebody's own Mac costs him
 // nothing, so it gives its hold back and takes no slices.
 //
 // billing-svc takes each slice once, by its number, and the number is stored here only after its
@@ -33,6 +35,8 @@ const (
 	moreAfter = 30 * time.Second
 	// billingRetry is that time after a question without an answer.
 	billingRetry = 10 * time.Second
+	// workloadsWait bounds the question to workloads-svc when a Mac was last heard of.
+	workloadsWait = 3 * time.Second
 	// billingGrace is how long a phone goes on when billing-svc does not answer, counted from
 	// the end of what is paid. Only its owner or an empty balance ends a phone, and a fault of
 	// ours is neither. The minutes are booked by the next slice that billing-svc answers, or at
@@ -222,8 +226,12 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time, c *cou
 	if b.orderedBy(owner) {
 		return s.giveBack(ctx, b, owner, now)
 	}
+	used, err := s.counts(ctx, b, s.lastSign(ctx, b, now))
+	if err != nil {
+		return nil, err
+	}
 	ask, cancel := context.WithTimeout(ctx, billingWait)
-	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(ran)+sliceMinutes, b.use(owner, c))
+	got, err := s.credit.Extend(ask, b.ID, b.WorkspaceID, slice, startedMinutes(ran)+sliceMinutes, b.use(owner, used))
 	cancel()
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err() // we stop; that says nothing about billing-svc
@@ -256,6 +264,25 @@ func (s *Service) nextSlice(ctx context.Context, b *Build, now time.Time, c *cou
 		return nil, fmt.Errorf("store a slice: %w", err)
 	}
 	return stored.Hold, nil
+}
+
+// lastSign is the last sign of life of the Mac that runs the phone b. When nobody can say it, it is now.
+func (s *Service) lastSign(ctx context.Context, b *Build, now time.Time) time.Time {
+	ask, cancel := context.WithTimeout(ctx, workloadsWait)
+	defer cancel()
+	st, err := s.dispatcher.Lookup(ask, b.ID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "a slice of a phone counts until now, for nobody says when its Mac was last heard of", "build_id", b.ID, "err", err)
+		return now
+	}
+	last := st.LastSeen
+	if st.GivenBack > b.GivenBack { // its Mac has lost it, which is not stored here yet
+		last = st.LeftAt
+	}
+	if last.IsZero() || last.After(now) {
+		return now
+	}
+	return last
 }
 
 // giveBack ends the hold of a phone on somebody's own Mac: he pays nothing for it, so it must not
