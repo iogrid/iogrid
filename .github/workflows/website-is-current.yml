@@ -1,0 +1,62 @@
+name: website-is-current
+
+# Is the website that people see the one of main? Each change of web/ makes an image, and
+# rolling it out is another step, which can stand still without a word. Once a day this
+# prints how old the live website is. It is red when a change has been on main for more
+# than 24 hours and is not live: then roll the website out. While the runs of the timer
+# are red, one open issue says so (e2e/scripts/timer-issue.sh).
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/*website-is-current.mjs"
+      - ".github/workflows/website-is-current.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # which changes came after the live one
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Is it red when it must be?
+        run: node scripts/test-website-is-current.mjs
+
+      # A pull request cannot change what is live.
+      - name: Ask the live website
+        if: github.event_name != 'pull_request'
+        run: node scripts/website-is-current.mjs
+
+  report:
+    name: Say it in an issue
+    needs: live
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+
+      - name: Open the issue, add a line to it, or close it
+        timeout-minutes: 2
+        run: bash e2e/scripts/timer-issue.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}

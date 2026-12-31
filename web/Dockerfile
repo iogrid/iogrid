@@ -40,6 +40,10 @@ COPY --from=build /app/request-size.cjs /app/larger-bodies.cjs ./
 # For the operator: makes a ready sign-in link (docs/RUNBOOKS.md, "Closed website").
 COPY --from=build /app/sign-in-link.cjs ./
 
+# The commit that the image is from, for /healthz. Last, so that the layers above stay in the cache.
+ARG IOGRID_COMMIT=
+ENV IOGRID_COMMIT=$IOGRID_COMMIT
+
 USER iogrid
 EXPOSE 3000
 CMD ["node", "-r", "./settings-from-files.cjs", "-r", "./request-size.cjs", "server.js"]

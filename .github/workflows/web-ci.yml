@@ -196,6 +196,7 @@ jobs:
           # unset, so the build never breaks.
           build-args: |
             NEXT_PUBLIC_APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}
+            IOGRID_COMMIT=${{ github.sha }}
 
   deploy:
     # CD bump: rewrite infra/k8s/base/web/deployment.yaml to pin the freshly
