@@ -101,6 +101,7 @@ async fn main() {
             endpoint: None,
             allowed_ips: vec!["10.98.0.0/16".into()],
             persistent_keepalive: 0,
+            second_key: None,
         })
         .await
         .expect("upsert decoy");
@@ -110,6 +111,7 @@ async fn main() {
         endpoint: None,
         allowed_ips: vec!["10.99.0.2/32".into()],
         persistent_keepalive: 0,
+        second_key: None,
     })
     .await
     .expect("upsert client");

@@ -57,14 +57,16 @@ pub struct Report {
 struct Stretch {
     session: String,
     before: (u64, u64),
+    /// Of this connection, when the key belonged to another one in between.
+    earlier: (u64, u64),
 }
 
 impl Stretch {
     fn told(&self, count: &PeerCount) -> Told {
         Told {
             session_id: self.session.clone(),
-            bytes_in: count.bytes_in.saturating_sub(self.before.0),
-            bytes_out: count.bytes_out.saturating_sub(self.before.1),
+            bytes_in: self.earlier.0 + count.bytes_in.saturating_sub(self.before.0),
+            bytes_out: self.earlier.1 + count.bytes_out.saturating_sub(self.before.1),
             handshake_age_s: count.handshake_age.map(|age| age.as_secs()),
         }
     }
@@ -77,6 +79,8 @@ pub struct Ledger {
     open: HashMap<String, Stretch>,
     /// The last word about connections that have ended, until it has arrived.
     ended: Vec<Told>,
+    /// What went through connections that are still there and have no key at the moment.
+    aside: HashMap<String, (u64, u64)>,
 }
 
 impl Default for Ledger {
@@ -85,6 +89,7 @@ impl Default for Ledger {
             run: Uuid::new_v4(),
             open: HashMap::new(),
             ended: Vec::new(),
+            aside: HashMap::new(),
         }
     }
 }
@@ -96,12 +101,22 @@ impl Ledger {
             return;
         }
         if let (Some(old), Some(count)) = (self.open.get(key), count) {
-            self.ended.push(old.told(count));
+            let told = old.told(count);
+            let sums = (told.bytes_in, told.bytes_out);
+            self.aside.insert(told.session_id.clone(), sums);
+            self.ended.push(told);
         }
-        let before = count.map_or((0, 0), |c| (c.bytes_in, c.bytes_out));
-        let session = session.to_owned();
-        self.open
-            .insert(key.to_owned(), Stretch { session, before });
+        let stretch = Stretch {
+            session: session.to_owned(),
+            before: count.map_or((0, 0), |c| (c.bytes_in, c.bytes_out)),
+            earlier: self.aside.remove(session).unwrap_or_default(),
+        };
+        self.open.insert(key.to_owned(), stretch);
+    }
+
+    /// Forgets the connections that are over: none of them comes back.
+    pub fn knows_only(&mut self, is_there: impl Fn(&str) -> bool) {
+        self.aside.retain(|session, _| is_there(session));
     }
 
     /// Everything there is to tell. `stays` says whether the connection of a key goes on; one that does not is told
@@ -182,6 +197,20 @@ mod tests {
             report.sessions,
             [told("second", 3, 40), told("first", 5, 50)]
         );
+    }
+
+    #[test]
+    fn a_connection_that_comes_back_goes_on_counting() {
+        let mut ledger = Ledger::default();
+        ledger.begins("ann", "hers", None);
+        ledger.begins("ann", "another", Some(&count("ann", 5, 50)));
+        ledger.knows_only(|_| true);
+        ledger.begins("ann", "hers", Some(&count("ann", 6, 60)));
+        let report = ledger.report(&[count("ann", 9, 90)], |_| true);
+        assert_eq!(report.sessions[0], told("hers", 8, 80));
+        ledger.begins("ann", "another", Some(&count("ann", 9, 90)));
+        ledger.knows_only(|session| session == "another");
+        assert!(ledger.aside.is_empty(), "hers is over");
     }
 
     #[test]

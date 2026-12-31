@@ -679,7 +679,7 @@ func TestIntegration_MobileSession_MissingRegion(t *testing.T) {
 	srv, _ := boot(t)
 
 	body := map[string]string{
-		"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444=",
+		"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555AAA=",
 		// region intentionally omitted
 	}
 	buf := &bytes.Buffer{}
@@ -728,7 +728,7 @@ func TestIntegration_MobileSession_NoProviders(t *testing.T) {
 
 	body := map[string]string{
 		"customer_id":       uuid.New().String(),
-		"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444=",
+		"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555AAA=",
 		"region":            "us-east-1",
 	}
 	buf := &bytes.Buffer{}
@@ -753,7 +753,7 @@ func TestIntegration_MobileSession_NoProviders(t *testing.T) {
 func TestIntegration_MobileSession_MissingCustomerID(t *testing.T) {
 	srv, _ := boot(t)
 	body := map[string]string{
-		"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444=",
+		"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555AAA=",
 		"region":            "us-east-1",
 	}
 	buf := &bytes.Buffer{}
@@ -953,10 +953,10 @@ func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
 		t.Errorf("bound session still in the bind poll: %v", got)
 	}
 
-	if code := post("/bind-customer-wg-key", map[string]string{"customer_wg_public_key": "customer-key-2"}); code != http.StatusOK {
+	if code := post("/bind-customer-wg-key", map[string]string{"customer_wg_public_key": "Y3VzdG9tZXIta2V5LTIuLi4uLi4uLi4uLi4uLi4uLi4="}); code != http.StatusOK {
 		t.Fatalf("bind-customer-wg-key: status=%d", code)
 	}
-	if got := assignedKeys(provB); len(got) != 1 || got[0] != "customer-key-2" {
+	if got := assignedKeys(provB); len(got) != 1 || got[0] != "Y3VzdG9tZXIta2V5LTIuLi4uLi4uLi4uLi4uLi4uLi4=" {
 		t.Fatalf("bind poll after key change = %v, want [customer-key-2]", got)
 	}
 	if code := bind(provB, "provider-key-B", "customer-key-1"); code != http.StatusNotFound {
@@ -965,7 +965,7 @@ func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
 	if code := post("/bind-provider", map[string]string{"provider_wg_public_key": "k", "provider_id": "x"}); code != http.StatusBadRequest {
 		t.Errorf("malformed provider_id: status=%d, want 400", code)
 	}
-	if code := bind(provB, "provider-key-B", "customer-key-2"); code != http.StatusOK {
+	if code := bind(provB, "provider-key-B", "Y3VzdG9tZXIta2V5LTIuLi4uLi4uLi4uLi4uLi4uLi4="); code != http.StatusOK {
 		t.Errorf("bind with the current key: status=%d", code)
 	}
 	if got := providerKey(); got != "provider-key-B" {
@@ -976,7 +976,7 @@ func TestIntegration_RebindAfterFailoverAndKeyChange(t *testing.T) {
 	if code := post("/terminate", map[string]string{"reason": "client_disconnect"}); code != http.StatusOK {
 		t.Fatalf("terminate: status=%d", code)
 	}
-	if code := post("/bind-customer-wg-key", map[string]string{"customer_wg_public_key": "customer-key-3"}); code != http.StatusNotFound {
+	if code := post("/bind-customer-wg-key", map[string]string{"customer_wg_public_key": "Y3VzdG9tZXIta2V5LTMuLi4uLi4uLi4uLi4uLi4uLi4="}); code != http.StatusNotFound {
 		t.Errorf("bind-customer-wg-key on a terminated session: status=%d, want 404", code)
 	}
 	if got := assignedKeys(provB); len(got) != 0 {

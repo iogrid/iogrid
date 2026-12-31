@@ -760,6 +760,41 @@
     }
    }
   },
+  "Appearance": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "المظهر"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Erscheinungsbild"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Apariencia"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Apparence"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Görünüm"
+     }
+    }
+   }
+  },
   "Asked just now at 1.1.1.1, through the VPN.": {
    "extractionState": "manual",
    "localizations": {
@@ -900,6 +935,41 @@
     }
    }
   },
+  "Black and white": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "أبيض وأسود"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Schwarz und Weiß"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Blanco y negro"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Noir et blanc"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Siyah beyaz"
+     }
+    }
+   }
+  },
   "Block": {
    "extractionState": "manual",
    "localizations": {
@@ -1036,6 +1106,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "GRID al"
+     }
+    }
+   }
+  },
+  "Buy GRID with Ping, by card": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "اشترِ GRID عبر Ping بالبطاقة"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "GRID mit Ping kaufen, per Karte"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Compra GRID con Ping, con tarjeta"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Achetez du GRID avec Ping, par carte"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ping ile kartla GRID satın al"
      }
     }
    }
@@ -1281,6 +1386,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Cape Town"
+     }
+    }
+   }
+  },
+  "Checking your connection": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "جارٍ فحص اتصالك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Deine Verbindung wird geprüft"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Comprobando tu conexión"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Vérification de votre connexion"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bağlantın kontrol ediliyor"
      }
     }
    }
@@ -1600,6 +1740,76 @@
     }
    }
   },
+  "Daylight": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ضوء النهار"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tageslicht"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Luz del día"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Lumière du jour"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Gün ışığı"
+     }
+    }
+   }
+  },
+  "Deep ocean": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "المحيط العميق"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tiefer Ozean"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Océano profundo"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Océan profond"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Derin okyanus"
+     }
+    }
+   }
+  },
   "Disconnect": {
    "extractionState": "manual",
    "localizations": {
@@ -1880,37 +2090,37 @@
     }
    }
   },
-  "Every light is a computer of the ioGrid network. Tap one, and the internet sees you there.": {
+  "Every light is a computer of the ioGrid network. Tap one and browse from there.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "كل ضوء حاسوب في شبكة ioGrid. انقر واحدًا، فيراك الإنترنت هناك."
+      "value": "كل ضوء حاسوب في شبكة ioGrid. انقر واحدًا وتصفّح من هناك."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Jedes Licht ist ein Computer im Netz von ioGrid. Tippe auf eines, und das Internet sieht dich dort."
+      "value": "Jedes Licht ist ein Computer im Netz von ioGrid. Tippe auf eines und surfe von dort."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Cada luz es un ordenador de la red ioGrid. Toca una y internet te verá allí."
+      "value": "Cada luz es un ordenador de la red de ioGrid. Toca una y navega desde allí."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Chaque lumière est un ordinateur du réseau ioGrid. Touchez-en une, et Internet vous voit là-bas."
+      "value": "Chaque lumière est un ordinateur du réseau ioGrid. Touchez-en une et naviguez depuis là-bas."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Her ışık, ioGrid ağındaki bir bilgisayar. Birine dokun, internet seni orada görsün."
+      "value": "Her ışık, ioGrid ağında bir bilgisayardır. Birine dokun ve oradan gez."
      }
     }
    }
@@ -2557,6 +2767,76 @@
     }
    }
   },
+  "In at %@: the computer in %@ does not see your address": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الدخول عبر %@: الحاسوب في %@ لا يرى عنوانك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hinein in %@: Der Computer in %@ sieht deine Adresse nicht"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrada por %@: el ordenador en %@ no ve tu dirección"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrée par %@ : l’ordinateur à %@ ne voit pas votre adresse"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Giriş %@: %@ konumundaki bilgisayar adresini görmez"
+     }
+    }
+   }
+  },
+  "In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الدخول عبر حاسوب قريب منك والخروج حيث تختار. هكذا لا يعرف أي حاسوب في الطريق من أنت وإلى أين تذهب معًا. أبطأ قليلًا، وما يمر يُحسب مرتين."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hinein bei einem Computer in deiner Nähe, hinaus, wo du möchtest. So kennt kein Computer auf dem Weg beides, dich und dein Ziel. Es ist etwas langsamer, und die Datenmenge zählt doppelt."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entras por un ordenador cerca de ti y sales donde eliges. Así, ningún ordenador del camino sabe a la vez quién eres y adónde vas. Es un poco más lento y los datos cuentan doble."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrée par un ordinateur près de vous, sortie où vous voulez. Ainsi, aucun ordinateur en chemin ne sait à la fois qui vous êtes et où vous allez. C’est un peu plus lent, et les données comptent double."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Yakınındaki bir bilgisayardan gir, istediğin yerden çık. Böylece yoldaki hiçbir bilgisayar hem seni hem nereye gittiğini bilmez. Biraz daha yavaştır ve veriler iki kez sayılır."
+     }
+    }
+   }
+  },
   "In every app, not only in the browser.": {
    "extractionState": "manual",
    "localizations": {
@@ -2977,41 +3257,6 @@
     }
    }
   },
-  "Looking what websites see": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "نتحقق مما تراه المواقع"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Wir schauen, was Websites sehen"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Comprobando qué ven las webs"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "On regarde ce que voient les sites"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Sitelerin ne gördüğüne bakılıyor"
-     }
-    }
-   }
-  },
   "Manama": {
    "extractionState": "manual",
    "localizations": {
@@ -3327,6 +3572,76 @@
     }
    }
   },
+  "Night and sun": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ليل وشمس"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Nacht und Sonne"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Noche y sol"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Nuit et soleil"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Gece ve güneş"
+     }
+    }
+   }
+  },
+  "No first computer is there": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا يوجد حاسوب أول الآن"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kein erster Computer ist da"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "No hay un primer ordenador"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Aucun premier ordinateur n’est là"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "İlk bilgisayar yok"
+     }
+    }
+   }
+  },
   "No internet": {
    "extractionState": "manual",
    "localizations": {
@@ -3533,6 +3848,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Şu anda orada kimse yok"
+     }
+    }
+   }
+  },
+  "Northern light": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الشفق القطبي"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Nordlicht"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Aurora boreal"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Aurore boréale"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kuzey ışığı"
      }
     }
    }
@@ -4657,6 +5007,41 @@
     }
    }
   },
+  "Safe from future quantum computers too, as far as %@": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "محمي أيضًا من حواسيب الكم في المستقبل، حتى %@"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bis %@ auch vor künftigen Quantencomputern sicher"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "A salvo también de los futuros ordenadores cuánticos, hasta %@"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "À l’abri aussi des futurs ordinateurs quantiques, jusqu’à %@"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ konumuna kadar geleceğin kuantum bilgisayarlarına karşı da güvenli"
+     }
+    }
+   }
+  },
   "Santiago": {
    "extractionState": "manual",
    "localizations": {
@@ -4758,6 +5143,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "VPN açık mı ve nereden çıkıyor, söyler."
+     }
+    }
+   }
+  },
+  "See what you have and what you paid": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "اطّلع على رصيدك وما دفعته"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sehen, was du hast und was du bezahlt hast"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Mira lo que tienes y lo que has pagado"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Voyez votre solde et vos paiements"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bakiyeni ve ödediklerini gör"
      }
     }
    }
@@ -5217,37 +5637,37 @@
     }
    }
   },
-  "Support asks for this number. It is all that the VPN knows about you.": {
+  "Support asks for this number. The VPN does not know your name.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "يسأل الدعم عن هذا الرقم. وهو كل ما يعرفه الـ VPN عنك."
+      "value": "يسأل الدعم عن هذا الرقم. والـ VPN لا يعرف اسمك."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Der Support fragt nach dieser Nummer. Mehr weiß das VPN nicht über dich."
+      "value": "Der Support fragt nach dieser Nummer. Deinen Namen kennt das VPN nicht."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Soporte te pedirá este número. Es todo lo que la VPN sabe de ti."
+      "value": "Soporte te pedirá este número. La VPN no sabe tu nombre."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "L’assistance demande ce numéro. C’est tout ce que le VPN sait de vous."
+      "value": "L’assistance demande ce numéro. Le VPN ne connaît pas votre nom."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Destek bu numarayı sorar. VPN’in hakkında bildiği tek şey budur."
+      "value": "Destek bu numarayı sorar. VPN adını bilmez."
      }
     }
    }
@@ -5567,6 +5987,41 @@
     }
    }
   },
+  "Tap a light and browse from there": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "انقر ضوءًا وتصفّح من هناك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tippe auf ein Licht und surfe von dort"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Toca una luz y navega desde allí"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Touchez une lumière et naviguez depuis là-bas"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bir ışığa dokun ve oradan gez"
+     }
+    }
+   }
+  },
   "Tel Aviv": {
    "extractionState": "manual",
    "localizations": {
@@ -5703,6 +6158,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Kod bu değil. En yeni postaya bak."
+     }
+    }
+   }
+  },
+  "The VPN is off": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الـ VPN متوقف"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Das VPN ist aus"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "La VPN está apagada"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Le VPN est désactivé"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "VPN kapalı"
      }
     }
    }
@@ -6197,6 +6687,41 @@
     }
    }
   },
+  "Through two countries": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "عبر بلدين"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Durch zwei Länder"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "A través de dos países"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "En passant par deux pays"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "İki ülke üzerinden"
+     }
+    }
+   }
+  },
   "To the internet and back": {
    "extractionState": "manual",
    "localizations": {
@@ -6298,6 +6823,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Çok fazla deneme. Lütfen bir saat bekle."
+     }
+    }
+   }
+  },
+  "Try again in a minute, or switch “Through two countries” off under Protection.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "حاول بعد دقيقة، أو أوقف «عبر بلدين» ضمن الحماية."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Versuche es in einer Minute noch einmal oder schalte „Durch zwei Länder“ unter Schutz aus."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Inténtalo en un minuto o desactiva «A través de dos países» en Protección."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Réessayez dans une minute, ou désactivez « En passant par deux pays » dans Protection."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bir dakika sonra yeniden dene ya da Koruma altında “İki ülke üzerinden” seçeneğini kapat."
      }
     }
    }
@@ -6582,6 +7142,41 @@
     }
    }
   },
+  "Violet evening": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "مساء بنفسجي"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Violetter Abend"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Atardecer violeta"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Soir violet"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Menekşe akşamı"
+     }
+    }
+   }
+  },
   "Virginia": {
    "extractionState": "manual",
    "localizations": {
@@ -6613,41 +7208,6 @@
      "stringUnit": {
       "state": "translated",
       "value": "Virginia"
-     }
-    }
-   }
-  },
-  "Visible": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "مكشوف"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Sichtbar"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Visible"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Visible"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Görünür"
      }
     }
    }
@@ -6722,76 +7282,6 @@
     }
    }
   },
-  "Websites see %@ and not you": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "ترى المواقع %@ ولا تراك"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Websites sehen %@ und nicht dich"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Las webs ven %@ y no a ti"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Les sites voient ceci, pas vous : %@"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Siteler seni değil, şunu görüyor: %@"
-     }
-    }
-   }
-  },
-  "Websites see where you really are": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "ترى المواقع مكانك الحقيقي"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Websites sehen, wo du wirklich bist"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Las webs ven dónde estás de verdad"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Les sites voient où vous êtes vraiment"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Siteler gerçekte nerede olduğunu görüyor"
-     }
-    }
-   }
-  },
   "What happened": {
    "extractionState": "manual",
    "localizations": {
@@ -6862,72 +7352,72 @@
     }
    }
   },
-  "What websites see": {
+  "What you open stays closed to your internet provider. It knows only that you use a VPN.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "ما تراه المواقع"
+      "value": "ما تفتحه يبقى مغلقًا أمام مزوّد الإنترنت لديك. يعرف فقط أنك تستخدم VPN."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Was Websites sehen"
+      "value": "Was du öffnest, bleibt deinem Internetanbieter verschlossen. Er weiß nur, dass du ein VPN nutzt."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Lo que ven las webs"
+      "value": "Lo que abres queda cerrado para tu proveedor de internet. Solo sabe que usas una VPN."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Ce que voient les sites"
+      "value": "Ce que vous ouvrez reste fermé à votre fournisseur d’accès. Il sait seulement que vous utilisez un VPN."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Sitelerin gördüğü"
+      "value": "Açtıkların internet sağlayıcına kapalı kalır. Yalnızca VPN kullandığını bilir."
      }
     }
    }
   },
-  "What websites see, and other places with one tap.": {
+  "What you read and write on websites with a lock stays closed to the computer you go out through. It knows only which servers you reach, as your provider does without a VPN.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "ما تراه المواقع، وأماكن أخرى بنقرة واحدة."
+      "value": "ما تقرؤه وتكتبه في المواقع ذات القفل يبقى مغلقًا أمام الحاسوب الذي تخرج عبره. يعرف فقط الخوادم التي تصل إليها، كما يعرفها مزوّدك من دون VPN."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Was Websites sehen, und andere Orte mit einem Tippen."
+      "value": "Was du auf Websites mit Schloss liest und schreibst, bleibt dem Computer verschlossen, durch den du hinausgehst. Er weiß nur, welche Server du erreichst, wie dein Anbieter ohne VPN."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Lo que ven las webs, y otros lugares con un toque."
+      "value": "Lo que lees y escribes en webs con candado queda cerrado para el ordenador por el que sales. Solo sabe a qué servidores llegas, como tu proveedor sin VPN."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Ce que voient les sites, et d’autres lieux d’un toucher."
+      "value": "Ce que vous lisez et écrivez sur les sites à cadenas reste fermé à l’ordinateur par lequel vous sortez. Il sait seulement quels serveurs vous joignez, comme votre fournisseur sans VPN."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Sitelerin gördüğü ve tek dokunuşla başka yerler."
+      "value": "Kilitli sitelerde okudukların ve yazdıkların, çıktığın bilgisayara kapalı kalır. Yalnızca hangi sunuculara ulaştığını bilir; VPN olmadan sağlayıcının bildiği gibi."
      }
     }
    }
@@ -6963,6 +7453,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "VPN açıkken bir bilgisayar giderse, ioGrid başkasını bulana kadar internetin bekler. Dışından hiçbir şey geçmez."
+     }
+    }
+   }
+  },
+  "When you are signed in": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "بعد تسجيل الدخول"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Wenn du angemeldet bist"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cuando hayas iniciado sesión"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Une fois votre session ouverte"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Giriş yaptıktan sonra"
      }
     }
    }
@@ -7142,41 +7667,6 @@
     }
    }
   },
-  "Who sees what": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "من يرى ماذا"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Wer was sieht"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Quién ve qué"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Qui voit quoi"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Kim neyi görür"
-     }
-    }
-   }
-  },
   "You are in %@": {
    "extractionState": "manual",
    "localizations": {
@@ -7278,41 +7768,6 @@
      "stringUnit": {
       "state": "translated",
       "value": "Çevrimdışısın"
-     }
-    }
-   }
-  },
-  "You are visible": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "أنت مكشوف"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Du bist sichtbar"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Eres visible"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Vous êtes visible"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Görünürsün"
      }
     }
    }
@@ -7457,6 +7912,41 @@
     }
    }
   },
+  "Your connection": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "اتصالك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Deine Verbindung"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu conexión"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre connexion"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bağlantın"
+     }
+    }
+   }
+  },
   "Your e-mail address": {
    "extractionState": "manual",
    "localizations": {
@@ -7527,41 +8017,6 @@
     }
    }
   },
-  "Your internet provider sees that you use a VPN, and not what you open.": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "يرى مزوّد الإنترنت أنك تستخدم VPN، لا ما تفتحه."
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Dein Internetanbieter sieht, dass du ein VPN nutzt, und nicht, was du öffnest."
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Tu proveedor de internet ve que usas una VPN, y no lo que abres."
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Votre fournisseur d’accès voit que vous utilisez un VPN, pas ce que vous ouvrez."
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "İnternet sağlayıcın VPN kullandığını görür, ne açtığını görmez."
-     }
-    }
-   }
-  },
   "Your number": {
    "extractionState": "manual",
    "localizations": {
@@ -7628,6 +8083,76 @@
      "stringUnit": {
       "state": "translated",
       "value": "Ödemen ve VPN’in birbirinden ayrı tutulur."
+     }
+    }
+   }
+  },
+  "Your place, and others with one tap.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "مكانك، وأماكن أخرى بنقرة واحدة."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dein Ort, und andere mit einem Tippen."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu lugar, y otros con un toque."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre lieu, et d’autres d’un seul geste."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Yerin ve tek dokunuşla başkaları."
+     }
+    }
+   }
+  },
+  "Your privacy": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "خصوصيتك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Deine Privatsphäre"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu privacidad"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre vie privée"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Gizliliğin"
      }
     }
    }
@@ -7845,37 +8370,72 @@
     }
    }
   },
-  "ioGrid knows a number and no name. It counts how much goes through, not what.": {
+  "ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "يعرف ioGrid رقمًا لا اسمًا. ويحسب كم يمر، لا ماذا يمر."
+      "value": "يعرف ioGrid رقمًا لا اسمًا. ويحسب كم يمر، لا ماذا يمر. وبعد شهر لا يعود يعرف أي حاسوب استخدمت."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid kennt eine Nummer und keinen Namen. Es zählt, wie viel hindurchgeht, nicht was."
+      "value": "ioGrid kennt eine Nummer und keinen Namen. Es zählt, wie viel hindurchgeht, nicht was. Einen Monat später weiß es nicht mehr, welchen Computer du benutzt hast."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid conoce un número y ningún nombre. Cuenta cuánto pasa, no qué."
+      "value": "ioGrid conoce un número y ningún nombre. Cuenta cuánto pasa, no qué. Un mes después ya no sabe qué ordenador usaste."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid connaît un numéro, pas un nom. Il compte combien passe, pas quoi."
+      "value": "ioGrid connaît un numéro, pas un nom. Il compte combien passe, pas quoi. Un mois plus tard, il ne sait plus quel ordinateur vous avez utilisé."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil."
+      "value": "ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil. Bir ay sonra hangi bilgisayarı kullandığını artık bilmez."
+     }
+    }
+   }
+  },
+  "through %@": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "عبر %@"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "über %@"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "por %@"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "via %@"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ üzerinden"
      }
     }
    }
@@ -7889,31 +8449,31 @@
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "⁦“Hey Siri, connect ioGrid”⁩"
+      "value": "«يا Siri، فعّل ioGrid»"
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "„Hey Siri, connect ioGrid“"
+      "value": "„Hey Siri, ioGrid verbinden“"
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "«Hey Siri, connect ioGrid»"
+      "value": "«Oye Siri, conecta ioGrid»"
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "« Hey Siri, connect ioGrid »"
+      "value": "« Dis Siri, connecte ioGrid »"
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "“Hey Siri, connect ioGrid”"
+      "value": "“Hey Siri, ioGrid ile bağlan”"
      }
     }
    }

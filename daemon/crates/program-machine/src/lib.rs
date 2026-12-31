@@ -1,4 +1,4 @@
-//! The small Linux machine in which a customer's program runs on a Mac (docs/adr/0025).
+//! The small Linux machine in which a customer's program runs on a Mac (docs/adr/0027).
 //!
 //! * here: what the machine and iogridd say to each other, for both of them.
 //! * [`user`]: which user of an image a program is.

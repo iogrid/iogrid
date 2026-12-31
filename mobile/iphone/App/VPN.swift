@@ -1,5 +1,6 @@
 import NetworkExtension
 import Observation
+import UIKit
 import WidgetKit
 
 /// The VPN of this iPhone, as the screen, Siri and the button in Control Center see it.
@@ -15,10 +16,14 @@ final class VPN {
     private(set) var phase = Phase.off
     /// Where it goes out, or is about to.
     private(set) var place: Place?
+    /// Where it goes in, when it goes through two countries.
+    private(set) var entry: Place?
     private(set) var since: Date?
     private(set) var speed = Speed()
     private(set) var received: UInt64 = 0
     private(set) var sent: UInt64 = 0
+    /// A quantum computer does not open this connection either.
+    private(set) var hasSecondKey = false
     /// The last minute, a second each.
     private(set) var history: [Speed] = []
     /// What a website sees, asked through the tunnel itself. nil: not known yet.
@@ -46,6 +51,11 @@ final class VPN {
     @ObservationIgnored private var isTurning = false
     /// The entry of the VPN is being saved.
     @ObservationIgnored private var isKeeping = false
+    /// The last order that went to the tunnel.
+    @ObservationIgnored private var asked: Order?
+    /// When the tunnel last heard of "two countries" once more.
+    @ObservationIgnored private var reminded: ContinuousClock.Instant?
+    @ObservationIgnored private var awake = UIBackgroundTaskIdentifier.invalid
 
     private init() {
         NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] note in
@@ -58,38 +68,46 @@ final class VPN {
 
     func go(to place: Place) async {
         if self.place == place, phase == .on || phase == .connecting || (phase == .moving && hasAsked) { return }
+        await set(out: place)
+    }
+
+    private func set(out place: Place) async {
         let mine = wish(on: true)
         let earlier = self.place
         self.place = place
+        entry = Choices.shared.isDouble ? World.shared.entries(to: place).first : nil
         Choices.shared.went(to: place)
         forgetProof()
         if isOn {
             Journey.begin(to: place)
             return await move(to: place, from: earlier, mine)
         }
-        if phase == .leaving || (phase == .connecting && (hasStarted || hasBegun)) {
-            // iOS starts nothing before the earlier one has ended.
-            isTurning = hasStarted || hasBegun || !hasEnded
-            phase = .connecting
-            await disarm()
-            guard mine == wishes else { return }
-            manager?.connection.stopVPNTunnel()
-            for _ in 0..<150 where isTurning { try? await Task.sleep(for: .milliseconds(100)) }
-            guard mine == wishes else { return }
-            isTurning = false
-        }
+        let isUnderWay = phase == .leaving || (phase == .connecting && (hasStarted || hasBegun))
+        if isUnderWay { isTurning = hasStarted || hasBegun || !hasEnded }
         phase = .connecting
         Journey.begin(to: place)
         do {
-            // By itself only after the first arrival: otherwise iOS would try again and again.
+            // First of all: iOS may start what is saved without the app, and that has to be what is set now. By itself
+            // only after the first arrival: otherwise iOS would try again and again.
             try await keep(order(for: place), on: false)
             guard mine == wishes else { return }
             guard let manager else { throw Problem.broken }
-            hasStarted = true
-            try manager.connection.startVPNTunnel(options: [Order.key: order(for: place).text as NSString])
+            if isUnderWay {
+                // iOS starts nothing before the earlier one has ended.
+                manager.connection.stopVPNTunnel()
+                for _ in 0..<150 where isTurning && mine == wishes { try? await Task.sleep(for: .milliseconds(100)) }
+                guard mine == wishes else { return }
+                isTurning = false
+            }
+            let order = try order(for: place)
+            (asked, hasStarted) = (order, true)
+            try manager.connection.startVPNTunnel(options: [Order.key: order.text as NSString])
             giveUp(mine)
         } catch {
-            if mine == wishes { fail(Problem(error)) }
+            guard mine == wishes else { return }
+            if isUnderWay { manager?.connection.stopVPNTunnel() }
+            isTurning = false
+            fail(Problem(error))
         }
     }
 
@@ -135,37 +153,75 @@ final class VPN {
         wishes += 1
         wantsOn = on
         (problem, hasAsked, isTurning) = (nil, false, false)
+        stayAwake()
         return wishes
+    }
+
+    /// iOS puts an app to sleep a moment after somebody has left it. What they asked for is brought to its end first.
+    private func stayAwake() {
+        guard awake == .invalid else { return }
+        awake = UIApplication.shared.beginBackgroundTask(withName: "VPN") { [weak self] in self?.rest() }
+        Task {
+            // What follows an arrival is saved, too: so two quiet seconds.
+            var quiet = 0
+            while quiet < 2 {
+                try? await Task.sleep(for: .seconds(1))
+                quiet = phase == .connecting || phase == .leaving || hasAsked ? 0 : quiet + 1
+            }
+            rest()
+        }
+    }
+
+    private func rest() {
+        guard awake != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awake)
+        awake = .invalid
     }
 
     /// The tunnel stays up, so nothing leaves the phone beside it on the way.
     private func move(to place: Place, from earlier: Place?, _ mine: Int) async {
         (phase, hasAsked) = (.moving, true)
         var report: Report?
-        if let order = try? order(for: place) { report = try? await tell(.go(order)) }
+        if let order = try? order(for: place) {
+            asked = order
+            report = try? await tell(.go(order))
+        }
         guard mine == wishes, isOn else { return }
         hasAsked = false
         if let report, report.problem == nil {
             heard(report)
             arrived()
-            if let order = try? order(for: place) { try? await keep(order, on: true) }
         } else {
             // It is still where it was, or looks for a way back there.
             let why = report?.problem ?? .broken
             self.place = report.map { Place(id: $0.place) } ?? earlier
+            entry = report?.entry.map(Place.init(id:))
             phase = report?.moving == true ? .moving : .on
             problem = why
             Journey.fail(at: place, why)
             prove()
         }
+        // iOS may start it without the app: at the place where it is now, with what is set now.
+        if let place = self.place, let order = try? order(for: place) { try? await keep(order, on: true) }
     }
 
-    /// Takes over what was changed under "Protection".
+    /// Takes over what was changed under "Protection", and at once, also while the VPN is on its way: whoever leaves the
+    /// app after the change would otherwise go on with what was set before.
     func adopt() async {
-        guard let place, manager != nil, phase == .on || phase == .off, let order = try? order(for: place) else { return }
-        try? await keep(order, on: phase == .on)
-        guard phase == .on else { return }
-        await move(to: place, from: place, wish(on: true))
+        guard let place, manager != nil, let order = try? order(for: place) else { return }
+        let isNew = order != asked
+        switch phase {
+        case .off, .leaving:
+            try? await keep(order, on: false)
+        case .connecting:
+            if isNew { await set(out: place) }
+        case .on, .moving:
+            let before = wishes
+            try? await keep(order, on: true)
+            // Whatever was asked for in the meantime has what is set now.
+            guard isNew, before == wishes, isOn, let place = self.place else { return }
+            await move(to: place, from: place, wish(on: true))
+        }
     }
 
     /// In case that iOS says nothing at all.
@@ -219,7 +275,12 @@ final class VPN {
 
     private func order(for place: Place) throws -> Order {
         let me = try Identity.mine()
-        return Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
+        var order = Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
+        if Choices.shared.isDouble {
+            (order.privateKey, order.publicKey) = (me.exit.privateKey, me.exit.publicKey)
+            order.entry = Order.Entry(places: World.shared.entries(to: place).map(\.id), privateKey: me.entry.privateKey, publicKey: me.entry.publicKey)
+        }
+        return order
     }
 
     /// The one entry under "VPN" in the settings of the iPhone. It stays for good: iOS asks for the passcode at every
@@ -260,8 +321,9 @@ final class VPN {
             since = manager?.connection.connectedDate ?? .now
             let mine = wishes
             Task {
-                if let report = try? await tell(.report), mine == wishes { heard(report) }
+                let report = try? await tell(.report)
                 guard mine == wishes, isOn else { return }
+                if let report { heard(report) } else { entry = nil }
                 arrived()
                 await arm()
             }
@@ -291,6 +353,7 @@ final class VPN {
     private func ended() {
         (hasStarted, hasBegun, hasAsked) = (false, false, false)
         (speed, history, last, since) = (Speed(), [], nil, nil)
+        hasSecondKey = false
         phase = .off
         forgetProof()
         tellWidgets()
@@ -331,13 +394,22 @@ final class VPN {
         }
         last = (report, now)
         (received, sent, since) = (report.received, report.sent, report.since)
+        hasSecondKey = report.hasSecondKey
         guard isOn, !hasAsked else { return }
         let wasMoving = phase == .moving
         phase = report.moving ? .moving : .on
+        entry = report.entry.map(Place.init(id:))
         let isElsewhere = !report.place.isEmpty && report.place != place?.id
         if isElsewhere { place = Place(id: report.place) }
         // The tunnel has found another way by itself.
         if isElsewhere || (wasMoving && phase == .on) { prove() }
+        // It said so while the tunnel looked for one.
+        if wasMoving, phase == .on, problem == .noEntry { problem = nil }
+        // The switch says two countries, and the tunnel has one: the app has ended before it could tell it.
+        if phase == .on, Choices.shared.isDouble, report.entry == nil, (reminded.map { $0.duration(to: now) > .seconds(20) } ?? true) {
+            (reminded, asked) = (now, nil)
+            Task { await adopt() }
+        }
     }
 
     // MARK: the proof
@@ -381,6 +453,8 @@ final class VPN {
         speed = history[59]
         (received, sent) = (1_840_000_000, 96_000_000)
         seen = Seen(address: "203.0.113.24", country: place.country, delay: 46)
+        hasSecondKey = true
+        entry = Choices.shared.isDouble ? Place(id: "it-milan") : nil
     }
     #endif
 }

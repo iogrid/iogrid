@@ -1,4 +1,4 @@
-//! The disk that the machines of customers' programs start from (docs/adr/0025). It comes from a public release of
+//! The disk that the machines of customers' programs start from (docs/adr/0027). It comes from a public release of
 //! ours, as the programs and models for AI do, and only after the owner's yes. Nobody can put another one in its
 //! place: its checksum is compiled in. With his no it goes (`iogrid_workload_ios::forget_programs`).
 

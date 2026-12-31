@@ -51,7 +51,7 @@ func TestAMonthOfTheVPN(t *testing.T) {
 	d.VPNMonths = true
 	price("60000000000")
 	ask("/claim", claim(hers), 404, `"unknown_month"`)
-	ask("", strings.Replace(pay, `"6`, `"5`, 1), 409, `"price_changed"`)
+	ask("", strings.Replace(pay, `"most":"6`, `"most":"5`, 1), 409, `"price_changed"`)
 	ask("", pay, 200, `{"charged":"60000000000"}`)
 	ask("", pay, 200, `{"charged":"60000000000"}`)
 	ask("", strings.Replace(pay, paid, finger(), 1), 402, `"available":"40000000000"`)

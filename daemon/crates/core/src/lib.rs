@@ -154,7 +154,7 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub programs: bool,
     /// Whether customers' own programs run on this Mac too, each in a virtual machine of its own
-    /// (docs/adr/0025). It counts beside a yes to `programs` alone, which on a Mac is one to ioGrid's own AI
+    /// (docs/adr/0027). It counts beside a yes to `programs` alone, which on a Mac is one to ioGrid's own AI
     /// models: that was given to a text that says so. Only at the Mac itself, as the other.
     #[serde(default)]
     pub programs_of_others: bool,

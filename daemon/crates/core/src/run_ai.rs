@@ -67,7 +67,7 @@ impl Stay for Ours {
 
 // ---- customers' programs beside them ----
 
-/// The virtual machines of this Mac, for customers' programs (docs/adr/0025).
+/// The virtual machines of this Mac, for customers' programs (docs/adr/0027).
 pub(crate) struct Machines {
     pub runner: Option<Arc<iogrid_workload_ios::Runner>>,
     /// Why there is no runner. While root gets the tools for one, this says so.

@@ -45,6 +45,8 @@ final class World {
         return near.first(where: \.isHub) ?? near.first
     }
 
+    func entries(to goal: Place) -> [Place] { Place.entries(among: places, to: goal, from: here) }
+
     func place(_ id: String?) -> Place? { places.first { $0.id == id } }
 
     /// The places of a search: city, country, or the two letters of the country.

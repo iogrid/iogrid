@@ -2,14 +2,16 @@ import SwiftUI
 
 @main
 struct IoGridApp: App {
+    @AppStorage("look") private var look = 0
+
     init() { Remote.turn = { try await VPN.shared.turn(on: $0, to: $1) } }
 
     var body: some SwiftUI.Scene {
         WindowGroup {
             #if targetEnvironment(simulator)
-            if Pictures.scene == "widgets" { Pictures.Widgets() } else { HomeView() }
+            if Pictures.scene == "widgets" { Pictures.Widgets() } else { HomeView().id(look) }
             #else
-            HomeView()
+            HomeView().id(look)
             #endif
         }
     }
@@ -33,7 +35,7 @@ enum Pictures {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LinearGradient(colors: [.indigo, .teal], startPoint: .top, endPoint: .bottom))
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(.look)
         }
 
         private func card(_ view: some View, _ width: CGFloat, _ height: CGFloat = 158) -> some View {
@@ -58,6 +60,7 @@ enum Pictures {
         guard let name = scene else { return }
         Choices.shared.welcomed = name != "welcome"
         let place = Place(id: UserDefaults.standard.string(forKey: "at") ?? "ch-zurich")
+        Choices.shared.isDouble = name.hasPrefix("two")
         switch name {
         case "connecting": vpn.play(.connecting, at: place)
         case "on": vpn.play(.on, at: place)
@@ -76,6 +79,9 @@ enum Pictures {
         case "code":
             Wallet.shared.play(email: nil, asked: "you@example.org")
             open(.wallet)
+        case "two", "two-proof", "two-on":
+            vpn.play(.on, at: place)
+            if name == "two" { open(.protection) } else if name == "two-proof" { open(.proof) }
         case "proof":
             vpn.play(.on, at: place)
             open(.proof)

@@ -1,4 +1,4 @@
-//! The trial of customers' programs on a real Mac (docs/adr/0025, docs/contracts/programs-v1.md section 8).
+//! The trial of customers' programs on a real Mac (docs/adr/0027, docs/contracts/programs-v1.md section 8).
 //! `iogrid-workload-program/tests/real-mac.sh` starts it there under the account of the service, with a launchd
 //! service of its own that starts its machines, and with folders of its own. It asks the place as iogridd does for a
 //! customer, and tries from inside of the programs what a customer must not be able to do.

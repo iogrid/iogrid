@@ -1,5 +1,5 @@
 //! The images on this Mac, packed as they came: only the machine of a run unpacks one, so no file of a stranger
-//! is ever written here by its own name (docs/adr/0025).
+//! is ever written here by its own name (docs/adr/0027).
 //!
 //! `<digest>.tar` has all parts of an image, and `<digest>.json`, which is written last, says what is needed to
 //! start it. Without that one an image is not here.

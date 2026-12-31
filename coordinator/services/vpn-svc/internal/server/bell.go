@@ -18,6 +18,9 @@ const (
 	newPhoneHold = 6 * time.Second
 	// The provider lets the phone in before the phone hears where to knock, so its first word is not lost.
 	letInHold = 1500 * time.Millisecond
+	// The answer for the second key goes the same way, but without it the connection has none. So it gets more time,
+	// also when the provider is just between two questions.
+	secondKeyHold = 3 * time.Second
 )
 
 // bell tells whoever waits for an ID, inside this process. With several replicas a ring can be missed: every wait has

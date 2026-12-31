@@ -24,6 +24,10 @@ func TestMemory_ProviderSelectionContract(t *testing.T) {
 	runProviderSelectionContract(t, func(*testing.T) Store { return NewMemory() })
 }
 
+func TestMemory_SecondKeyContract(t *testing.T) {
+	runSecondKeyContract(t, func(*testing.T) Store { return NewMemory() })
+}
+
 const (
 	custKey1 = "Y3VzdG9tZXJfa2V5XzE="
 	custKey2 = "Y3VzdG9tZXJfa2V5XzI="
@@ -379,4 +383,89 @@ func runProviderSelectionContract(t *testing.T, newStore func(*testing.T) Store)
 			}
 		}
 	})
+}
+
+// What the phone asks with and what its provider answers go through us once, and nothing of it stays (ADR 0025).
+func runSecondKeyContract(t *testing.T, newStore func(*testing.T) Store) {
+	ctx := context.Background()
+	begin := func(t *testing.T, st Store, ask string) (session, provider uuid.UUID) {
+		t.Helper()
+		s := &Session{
+			ID: uuid.New(), CustomerID: uuid.New(), Region: "us-east-1", State: pb.VpnSessionState_VPN_SESSION_STATE_CREATING,
+			PrimaryProvider: uuid.New(), CreatedAt: time.Now().UTC(), LastActivityAt: time.Now().UTC(),
+			CustomerWgPublicKey: custKey1, ClientPublicKey: custKey1, SecondKeyAsk: ask,
+		}
+		s.CurrentProvider = s.PrimaryProvider
+		if _, err := st.CreateMobileSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID, s.PrimaryProvider
+	}
+	bind := func(st Store, session, provider uuid.UUID, answer string) error {
+		return st.BindProviderToSession(ctx, session, provKeyA, BindExpectation{ProviderID: provider, CustomerWgPublicKey: custKey1, SecondKey: answer})
+	}
+	take := func(t *testing.T, st Store, session uuid.UUID, want string) {
+		t.Helper()
+		if got, err := st.TakeSecondKey(ctx, session); err != nil || got != want {
+			t.Errorf("the phone gets %q, %v; want %q", got, err, want)
+		}
+	}
+	look := func(t *testing.T, st Store, provider uuid.UUID, isBound bool, ask string, has bool) {
+		t.Helper()
+		all, err := st.ListAssignedSessions(ctx, provider)
+		if isBound && err == nil {
+			all, err = st.ListBoundSessions(ctx, provider)
+		}
+		if err != nil || len(all) != 1 || all[0].SecondKeyAsk != ask || all[0].HasSecondKey != has {
+			t.Fatalf("the provider sees %+v, %v; want the question %q, a second key: %v", all, err, ask, has)
+		}
+	}
+
+	t.Run("an answer in time", func(t *testing.T) {
+		st := newStore(t)
+		session, provider := begin(t, st, "ask")
+		look(t, st, provider, false, "ask", false)
+		if err := bind(st, session, provider, "answer"); err != nil {
+			t.Fatal(err)
+		}
+		take(t, st, session, "answer")
+		take(t, st, session, "") // once
+		look(t, st, provider, true, "", true)
+		if err := st.TriggerFailover(ctx, session, provider, provider); err != nil {
+			t.Fatal(err)
+		}
+		look(t, st, provider, false, "", false) // the next one knows no second key
+	})
+	t.Run("an answer that comes too late", func(t *testing.T) {
+		st := newStore(t)
+		session, provider := begin(t, st, "ask")
+		take(t, st, session, "")
+		if err := bind(st, session, provider, "answer"); !errors.Is(err, ErrSessionNotLive) {
+			t.Fatalf("the late answer: %v", err)
+		}
+		look(t, st, provider, false, "", false) // it asks again and hears that there is no question
+		if err := bind(st, session, provider, ""); err != nil {
+			t.Fatal(err)
+		}
+		look(t, st, provider, true, "", false)
+	})
+	t.Run("a provider without a second key", func(t *testing.T) {
+		st := newStore(t)
+		session, provider := begin(t, st, "ask")
+		if err := bind(st, session, provider, ""); err != nil {
+			t.Fatal(err)
+		}
+		take(t, st, session, "")
+		look(t, st, provider, true, "", false)
+	})
+	t.Run("a phone that does not ask", func(t *testing.T) {
+		st := newStore(t)
+		session, provider := begin(t, st, "")
+		if err := bind(st, session, provider, "answer"); !errors.Is(err, ErrSessionNotLive) {
+			t.Fatalf("an answer to nobody: %v", err)
+		}
+	})
+	if _, err := newStore(t).TakeSecondKey(ctx, uuid.New()); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the second key of a session that is not there: %v", err)
+	}
 }

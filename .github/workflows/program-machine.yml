@@ -1,4 +1,4 @@
-# The disk of the machine that a customer's program runs in on a Mac (docs/adr/0025). iogridd has its checksum compiled in,
+# The disk of the machine that a customer's program runs in on a Mac (docs/adr/0027). iogridd has its checksum compiled in,
 # and release.sh ends with an error when the disk is another one: so the tag of the release cannot carry a wrong disk, and
 # a change of what is in it is seen in the pull request.
 #

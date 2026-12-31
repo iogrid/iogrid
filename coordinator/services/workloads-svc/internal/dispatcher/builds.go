@@ -831,6 +831,12 @@ func (d *D) inTheWay(ctx context.Context, w *store.Workload) (fit, error) {
 	return best, nil
 }
 
+// NoneCan says that none of the connected Macs can run w, whatever ends on them: whoever waits for it is not in a line.
+func (d *D) NoneCan(ctx context.Context, w *store.Workload) (bool, error) {
+	f, err := d.inTheWay(ctx, w)
+	return err == nil && f < noMemory, err
+}
+
 // BuildsBefore tells how many builds go before w, the machine of a demo: the ones that the
 // Macs for it have, unless one of these has room, and the ones that wait and that such a Mac
 // gets first. Of several Macs the first one that ends its build takes the next in the line, so

@@ -154,7 +154,7 @@ spec:
 
 ---
 # The programs and models for AI on a Mac (docs/adr/0019), and the disk of the machine for customers' programs there
-# (docs/adr/0025). iogridd knows the checksum of each file.
+# (docs/adr/0027). iogridd knows the checksum of each file.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

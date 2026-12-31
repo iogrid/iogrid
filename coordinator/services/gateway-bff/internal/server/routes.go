@@ -376,6 +376,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// (ADR 0003). Only here: its owner cannot change it.
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
 				r.Put("/providers/{id}/build-trust", api.BuildTrust)
+				r.Post("/providers/{id}/removal", api.RemoveComputer)
 				// Which version of iogridd the machines have and should have.
 				r.Get("/programs", api.Programs)
 				r.Post("/programs/orders", api.Programs)

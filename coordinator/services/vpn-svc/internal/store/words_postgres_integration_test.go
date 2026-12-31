@@ -29,6 +29,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_sessions.client_public_key vpn_sessions.customer_wg_public_key vpn_sessions.exit_reason vpn_sessions.inner_ip vpn_sessions.payment_authorization
 			vpn_sessions.provider_wg_public_key vpn_sessions.region vpn_sessions.state
 		`,
+		"goes: the question of a phone for a second key and the answer; TakeSecondKey empties both when the phone has it": `
+			vpn_sessions.mlkem768_answer vpn_sessions.mlkem768_key
+		`,
 		"stays: a fingerprint of a secret that only the phone knew, so that a paid month counts once": `
 			vpn_months.used
 		`,
@@ -38,6 +41,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"goes: gateway-bff asks for DELETE /internal/v1/vpn/accounts/{account} before the account is emptied, and RemoveAll deletes them": `
 			vpn_way_codes.account_id vpn_way_codes.code_hash
 			vpn_way_devices.account_id vpn_way_devices.id vpn_way_devices.name vpn_way_devices.public_key vpn_way_devices.secret_hash
+		`,
+		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
+			vpn_refusals.region vpn_refusals.why
 		`,
 		"stays: a computer that carries others, under its number": `
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key

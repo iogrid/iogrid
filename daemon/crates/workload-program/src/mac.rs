@@ -1,5 +1,5 @@
 //! The place on a Mac: a small Linux machine for each run, which is switched off and deleted after it
-//! (docs/adr/0025). Its kernel is the wall between a customer's program and the Mac.
+//! (docs/adr/0027). Its kernel is the wall between a customer's program and the Mac.
 //!
 //! The image is fetched here ([`images`]) and lies packed in one file; the machine gets a copy of that file as a
 //! disk that it can only read, and unpacks it itself. It has no network. What it is asked and what it says goes

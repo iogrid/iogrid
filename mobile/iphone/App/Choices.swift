@@ -10,6 +10,8 @@ final class Choices {
     enum Always: String, CaseIterable { case off, wifi, everywhere }
 
     var shield: Shield { didSet { keep(shield.rawValue, "shield") } }
+    /// In at a computer in one country, out in another.
+    var isDouble: Bool { didSet { keep(isDouble, "double") } }
     /// iOS switches the VPN on by itself.
     var always: Always { didSet { keep(always.rawValue, "always") } }
     /// Wi-Fi where it need not.
@@ -24,6 +26,7 @@ final class Choices {
 
     private init() {
         shield = store.string(forKey: "shield").flatMap(Shield.init) ?? .off
+        isDouble = store.bool(forKey: "double")
         always = store.string(forKey: "always").flatMap(Always.init) ?? .off
         trusted = store.stringArray(forKey: "trusted") ?? []
         favourites = store.stringArray(forKey: "favourites") ?? []

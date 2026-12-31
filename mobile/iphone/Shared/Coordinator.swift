@@ -12,10 +12,12 @@ enum Coordinator {
         /// The address of the phone inside the tunnel, with its length: 10.66.1.2/32.
         let address: String
         let place: String
+        /// The answer to the question for a second key. Empty when the other end has none.
+        let secondKey: String?
 
         enum CodingKeys: String, CodingKey {
             case id = "session_id", peerKey = "peer_public_key", peerEndpoint = "peer_endpoint"
-            case address = "customer_inner_cidr", place = "region"
+            case address = "customer_inner_cidr", place = "region", secondKey = "mlkem768_answer"
         }
     }
 
@@ -40,24 +42,24 @@ enum Coordinator {
     }
 
     /// Asks for the way. It ends the earlier one of this phone.
-    static func session(for order: Order) async throws -> Session {
-        let (data, answer) = try await web.data(for: request(for: order))
+    static func session(for order: Order, asking question: String) async throws -> Session {
+        let (data, answer) = try await web.data(for: request(for: order, asking: question))
         return try read(data, status: (answer as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
     /// The same, without a name server.
-    static func session(for order: Order, at address: String) async throws -> Session {
-        let (data, status) = try await Direct.ask(request(for: order), at: address)
+    static func session(for order: Order, asking question: String, at address: String) async throws -> Session {
+        let (data, status) = try await Direct.ask(request(for: order, asking: question), at: address)
         return try read(data, status: status)
     }
 
-    private static func request(for order: Order) throws -> URLRequest {
+    private static func request(for order: Order, asking question: String) throws -> URLRequest {
         var request = URLRequest(url: base.appending(path: "v1/vpn/sessions/mobile"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode([
-            "api_key": order.account, "customer_id": order.customer, "region": order.place, "client_public_key": order.publicKey,
-        ])
+        var body = ["api_key": order.account, "customer_id": order.customer, "region": order.place, "client_public_key": order.publicKey]
+        if !question.isEmpty { body["mlkem768_key"] = question }
+        request.httpBody = try JSONEncoder().encode(body)
         return request
     }
 

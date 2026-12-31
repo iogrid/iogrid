@@ -1,4 +1,4 @@
-//! The machines of customers' programs (docs/adr/0025): a small Linux for each run, in the same room as the
+//! The machines of customers' programs (docs/adr/0027): a small Linux for each run, in the same room as the
 //! machines for builds and phones, and started the same way. What happens in one is the matter of
 //! `iogrid-workload-program`.
 

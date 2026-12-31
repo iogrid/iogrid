@@ -85,10 +85,10 @@ for such words in the answers.
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
 | `GET /regions` | iOS app, CLI | open: region names and counts |
 | `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 |
-| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body |
+| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body. A phone may send `mlkem768_key` and hears `mlkem768_answer` ([ADR 0025](../adr/0025-a-second-key-for-the-vpn.md)) |
 | `GET /sessions/{id}`; `confirm`, `refresh`, `terminate`, `failover`, `bind-customer-wg-key` | iOS app, CLI, Go SDK | API key of the session's customer |
 | `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer |
-| `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to |
+| `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to. It may answer the phone's question for a second key here, once |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
 | `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, and what he has used of the free share |
@@ -218,6 +218,7 @@ else. Handlers are in
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
+| `POST /admin/providers/{id}/removal` | any id | ADMIN role. Takes a computer that is gone out of the list of its owner, who can add it again. The act is in the log of what administrators do |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 

@@ -1,4 +1,4 @@
-# 0025 - A customer's program on a Mac: one small Linux machine for each run
+# 0027 - A customer's program on a Mac: one small Linux machine for each run
 
 Date: 2026-12-30. Refs #864. Builds on [ADR 0014](./0014-programs-on-somebodys-computer.md) (programs, places), [ADR 0001](./0001-ios-build-isolation.md) (Tart, and who starts it), [ADR 0015](./0015-the-line.md) (how a request comes) and [ADR 0022](./0022-what-keeps-content-from-the-owner.md) (guard 1, and point 3: the machine makes the key). What a place has to hold: [`programs-v1.md`](../contracts/programs-v1.md), section 8.
 

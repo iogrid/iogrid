@@ -61,6 +61,7 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/admin/abuse-queue`                | Active anti-abuse rule set + ruleset hash.           |
 | GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
+| POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 
 ### Consumer VPN (`/vpn`)
 

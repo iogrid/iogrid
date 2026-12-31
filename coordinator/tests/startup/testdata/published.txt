@@ -41,7 +41,7 @@ workloads-svc PUT /v1/providers/{id}/assigned-workloads/{id}/statement fault {}
 vpn-svc GET /v1/vpn/regions fault
 vpn-svc GET /v1/vpn/regions/{name}/providers fault
 vpn-svc POST /v1/vpn/sessions fault {"customer_id":"11111111-1111-4111-8111-111111111111","region":"r","api_key":"{apiKey}"}
-vpn-svc POST /v1/vpn/sessions/mobile fault {"customer_id":"11111111-1111-4111-8111-111111111111","client_public_key":"k","api_key":"{apiKey}"}
+vpn-svc POST /v1/vpn/sessions/mobile fault {"customer_id":"11111111-1111-4111-8111-111111111111","client_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=","api_key":"{apiKey}"}
 vpn-svc GET /v1/vpn/sessions/{id} fault
 vpn-svc PUT /v1/vpn/sessions/{id}/confirm fault {"chosen_candidate":{}}
 vpn-svc POST /v1/vpn/sessions/{id}/refresh fault {}
@@ -249,6 +249,7 @@ gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
 gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}
 gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault
 gateway-bff PUT /api/v1/admin/providers/{id}/build-trust fault {"trusted":true,"reason":"r"}
+gateway-bff POST /api/v1/admin/providers/{id}/removal fault
 gateway-bff GET /api/v1/admin/programs fault
 gateway-bff POST /api/v1/admin/programs/orders fault {"version":"0.1.8","way":"offer","what":"w","reason":"r"}
 gateway-bff GET /api/v1/admin/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault

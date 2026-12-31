@@ -47,6 +47,17 @@ func TestApproved_NewestFirst(t *testing.T) {
 	}
 }
 
+// A kept phone is opened with any of these, and its data goes into no older iOS than the one that wrote it. So an image
+// with another iOS comes in here only when each phone says with which iOS it was saved, and is opened with that or a newer one.
+func TestForNone_AllHaveTheSameIOS(t *testing.T) {
+	iOS := map[string]string{"26.5": "26.5", "26.6": "26.5"} // measured in the images, 31 December 2026
+	for _, one := range ForNone() {
+		if iOS[one.Version] == "" || iOS[one.Version] != iOS[Latest] {
+			t.Errorf("Xcode %s has iOS %q, and Xcode %s has %q", one.Version, iOS[one.Version], Latest, iOS[Latest])
+		}
+	}
+}
+
 func TestResolve(t *testing.T) {
 	for in, want := range map[string]string{
 		"": Latest, "latest": Latest, " Latest ": Latest, "26.4": "26.4", "16.0": "16",

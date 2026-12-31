@@ -25,6 +25,8 @@ export interface DemoState {
   machine?: boolean;
   /** How many builds go before him. Not there: nobody knows. */
   builds_before?: number;
+  /** No computer that is connected can run it, so it is no line. */
+  none_can?: boolean;
   waited_seconds: number;
   /** So long a start can take, once a Mac works for him. Until the first picture. */
   start_up_to_seconds?: number;

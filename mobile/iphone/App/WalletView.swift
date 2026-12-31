@@ -18,7 +18,7 @@ struct WalletView: View {
             await pass.refresh()
             await wallet.refresh()
         }
-        .sheet(isPresented: $isBuying) { BuyView().preferredColorScheme(.dark).tint(.sun) }
+        .sheet(isPresented: $isBuying) { BuyView().preferredColorScheme(.look).tint(.sun) }
         .sheet(item: $website) { Website(url: $0.url).ignoresSafeArea() }
         .animation(.smooth, value: wallet.email)
         .animation(.smooth, value: wallet.asked)
@@ -49,6 +49,12 @@ struct WalletView: View {
             CodeEntry(address: address)
         } else {
             AddressEntry()
+        }
+        if wallet.asked == nil {
+            Section("When you are signed in") {
+                Label("Buy GRID with Ping, by card", systemImage: "creditcard").labelStyle(Tinted())
+                Label("See what you have and what you paid", systemImage: "list.bullet").labelStyle(Tinted())
+            }
         }
         vpn
     }
@@ -162,7 +168,7 @@ private struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) { content }
-            .foregroundStyle(Color.night)
+            .foregroundStyle(Color.onSun)
             .frame(maxWidth: .infinity, alignment: .leading).padding(20)
             .background(LinearGradient(colors: [.sunLight, .sun], startPoint: .topLeading, endPoint: .bottomTrailing))
             .listRowInsets(.init())
@@ -175,7 +181,7 @@ private struct Row: View {
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: line.icon).font(.subheadline.weight(.semibold)).foregroundStyle(line.amount.nano > 0 ? Color.sun : .soft)
-                .frame(width: 34, height: 34).background(.white.opacity(0.07), in: .circle)
+                .frame(width: 34, height: 34).background(Color.veil.opacity(0.07), in: .circle)
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.title).foregroundStyle(Color.ink)
                 if let date = line.date { Text(date, format: .relative(presentation: .named)).font(.footnote).foregroundStyle(Color.soft) }
@@ -255,8 +261,8 @@ private struct CodeEntry: View {
         Text(i < code.count ? String(Array(code)[i]) : " ")
             .font(.title.weight(.semibold)).monospacedDigit().foregroundStyle(Color.ink)
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(.white.opacity(0.07), in: .rect(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(i == code.count && isTyping ? Color.sun : .white.opacity(0.12), lineWidth: i == code.count && isTyping ? 2 : 1))
+            .background(Color.veil.opacity(0.07), in: .rect(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(i == code.count && isTyping ? Color.sun : Color.veil.opacity(0.12), lineWidth: i == code.count && isTyping ? 2 : 1))
     }
 }
 
@@ -280,7 +286,7 @@ struct BuyView: View {
                     ForEach(shop.amounts, id: \.self) { amount in choice(amount, shop.price(of: amount)) }
                 }
                 Button { Task { await wallet.buy(units) } } label: {
-                    if wallet.isBusy { ProgressView().tint(.night) } else { Text("Pay \(shop.price(of: units)) with Ping") }
+                    if wallet.isBusy { ProgressView().tint(.onSun) } else { Text("Pay \(shop.price(of: units)) with Ping") }
                 }
                 .buttonStyle(MainButton()).disabled(wallet.isBusy)
                 Group {
@@ -311,8 +317,8 @@ struct BuyView: View {
                 Text(price).font(.subheadline).foregroundStyle(Color.soft)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(.white.opacity(isChosen ? 0.12 : 0.05), in: .rect(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(isChosen ? Color.sun : .white.opacity(0.1), lineWidth: isChosen ? 2 : 1))
+            .background(Color.veil.opacity(isChosen ? 0.12 : 0.05), in: .rect(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(isChosen ? Color.sun : Color.veil.opacity(0.1), lineWidth: isChosen ? 2 : 1))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(amount) GRID, \(price)")
