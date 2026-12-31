@@ -810,9 +810,9 @@ impl Runner {
         match self.kind {
             RunnerKind::Tart => {
                 let offer = self.tart.ready().await?;
-                let trouble = self.tart.trouble();
+                let trouble = self.tart.trouble().map(NotReady::Trouble);
                 let trouble = trouble.or_else(|| self.tart.trouble_with_all());
-                trouble.map_or(Ok(offer), |why| Err(why.into()))
+                trouble.map_or(Ok(offer), Err)
             }
             RunnerKind::Native => {
                 self.native.ready().await?;
@@ -825,7 +825,7 @@ impl Runner {
     async fn trial(&self, image: &Image, stop: &Stop) {
         tracing::info!(
             image = image.name,
-            "a trial start, because the last virtual machine failed"
+            "a trial start, because the last virtual machine failed or there was none yet"
         );
         let platform = image.record.platform;
         let mut vm = self.tart.vm(platform, Uuid::new_v4());
@@ -962,7 +962,7 @@ impl Runner {
                     return End::Fault(Who::Machine, why);
                 }
                 if let Some(why) = self.tart.trouble_with(&image) {
-                    let why = format!("this Mac cannot build with {name}: {why}");
+                    let why = format!("this Mac cannot build with {name}: {}", why.why());
                     return End::NotBegun(why);
                 }
                 // The key of now: the owner may change the account of this Mac meanwhile, and

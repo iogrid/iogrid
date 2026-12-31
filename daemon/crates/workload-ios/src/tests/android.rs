@@ -615,6 +615,42 @@ async fn a_trial_that_waits_for_memory_keeps_none_from_an_order() {
     program.end().await;
 }
 
+// That no machine with macOS starts there is no matter of Android.
+#[tokio::test]
+async fn a_mac_without_a_first_iphone_machine_builds_for_android() {
+    let (mac, mut settings) = a_mac_for_both().await;
+    settings.limits.again = Duration::from_millis(300);
+    settings.limits.check = Duration::from_millis(100);
+    std::fs::remove_dir_all(mac.path("state/tart/vms").join(HAS)).unwrap();
+    mac.has_unseen("26.5", IMAGE, &[]);
+    mac.write("fail-image", IMAGE);
+    let service = Service::new(vec![]).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    program.says("; also for Android; no iPhone builds: ").await;
+    program.says("a broken image").await;
+    the_looks_pause(&settings).await;
+    service.more_polls(5).await;
+    service.give(vec![order(ONE, "true")]);
+    assert_eq!(service.end_of(ONE).await["status"], "succeeded");
+    service.give(vec![build(TWO, "true")]);
+    assert_eq!(service.end_of(TWO).await["retry"], true);
+    for poll in &service.seen().polls {
+        // A look into an image needs the Mac for itself.
+        if !poll.contains("&cannot_build=preparing") {
+            assert!(!poll.contains("&cannot_build="), "{poll}");
+            assert!(poll.contains("&platforms=ios%2Candroid&"), "{poll}");
+            assert!(poll.contains("&cannot_start="), "{poll}");
+        }
+    }
+    std::fs::remove_file(mac.path("fail-image")).unwrap();
+    let open = || !service.last_poll().contains("cannot_start");
+    wait_for("a machine that starts", open).await;
+    service.give(vec![build(THREE, "true")]);
+    assert_eq!(service.end_of(THREE).await["status"], "succeeded");
+    program.end().await;
+}
+
 #[tokio::test]
 async fn an_order_that_this_mac_cannot_take_goes_back() {
     let (mac, mut settings) = a_mac_for_both().await;

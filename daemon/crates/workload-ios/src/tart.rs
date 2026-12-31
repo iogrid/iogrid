@@ -122,6 +122,8 @@ pub(crate) struct Offer {
     pub(crate) cannot_fetch: Option<String>,
     /// Images with which no VM starts here, while the Mac can do it with others.
     pub(crate) cannot_start: Vec<String>,
+    /// The same with the reasons, for the owner.
+    pub(crate) broken: Vec<String>,
     /// Why a simulator starts later in a build than it could, and why there is no Android
     /// phone, for the owner.
     pub(crate) slow: Vec<String>,
@@ -195,6 +197,11 @@ struct Starts {
     /// No VM starts at all, as far as can be seen. Only one that starts clears it: a Mac
     /// that takes builds and cannot begin them would use up the whole queue.
     none: Option<Trouble>,
+    /// As long as no VM with macOS has ever started here: why, empty before one has failed, and
+    /// when the next one is tried. It says nothing about Android.
+    first: Option<Trouble>,
+    /// How often each image was tried for that, by the names of their folders.
+    first_tries: BTreeMap<String, u32>,
 }
 
 /// How large a VM is.
@@ -306,11 +313,10 @@ impl Tart {
         self.images.outside.for_a_build()?;
         // Only a look: each build takes a place of its own.
         self.images.place_for_a_build()?;
-        let failed: Vec<&Image> = {
-            let starts = lock(&self.starts);
-            let failed = |i: &&Image| starts.failed.contains_key(&i.name);
-            here.iter().filter(failed).collect()
-        };
+        let failed = here
+            .iter()
+            .filter_map(|i| Some((i, String::from(self.trouble_with(i)?))));
+        let failed: Vec<(&Image, String)> = failed.collect();
         // The owner who has switched on both reads why only one of them works.
         let mut lacks = None;
         for platform in self.images.platforms.iter().copied() {
@@ -322,9 +328,26 @@ impl Tart {
         Ok(Offer {
             images: self.images.names_of(&here),
             cannot_fetch: Some(job.or(lacks).unwrap_or_else(only)),
-            cannot_start: self.images.names_of(failed),
+            cannot_start: self.images.names_of(failed.iter().map(|(i, _)| *i)),
+            broken: self.broken(&here, &failed),
             slow: here.iter().filter_map(|i| i.record.slow_words()).collect(),
         })
+    }
+
+    /// What the owner reads about the images that have `failed` of those that are `here`.
+    fn broken(&self, here: &[Image], failed: &[(&Image, String)]) -> Vec<String> {
+        let for_the_iphone = |i: &Image| i.record.platform == Platform::Ios;
+        let works = |i: &Image| !failed.iter().any(|(f, _)| f.name == i.name);
+        if !here.iter().any(|i| for_the_iphone(i) && works(i)) {
+            if let Some((_, why)) = failed.iter().find(|(i, _)| for_the_iphone(i)) {
+                return vec![format!("no iPhone builds: {why}")];
+            }
+        }
+        let words = |(i, why): &(&Image, String)| {
+            let names = self.images.names_of([*i]).join(", ");
+            format!("none starts with {names}: {why}")
+        };
+        failed.iter().map(words).collect()
     }
 
     /// Why there is no image at all, for the first platform that has a reason. The Mac is
@@ -383,17 +406,53 @@ impl Tart {
 
     /// Why it starts none with any image that it has: whatever is at fault, no order can
     /// begin here. The trials go on.
-    pub(crate) fn trouble_with_all(&self) -> Option<String> {
+    pub(crate) fn trouble_with_all(&self) -> Option<NotReady> {
         let whys = self.images.offered().into_iter();
-        let whys: Option<Vec<String>> = whys.map(|i| self.trouble_with(&i)).collect();
-        whys?.pop()
+        let whys: Option<Vec<NotReady>> = whys.map(|i| self.trouble_with(&i)).collect();
+        // One that failed says more than one that is still to be tried.
+        let failed = |why: &NotReady| matches!(why, NotReady::Trouble(_));
+        whys?.into_iter().max_by_key(failed)
     }
 
-    /// Why it starts none with this image.
-    pub(crate) fn trouble_with(&self, image: &Image) -> Option<String> {
+    /// Why it starts none with this image. As long as no VM with macOS has started here, it
+    /// begins no build for the iPhone to find that out.
+    pub(crate) fn trouble_with(&self, image: &Image) -> Option<NotReady> {
+        let first = {
+            let starts = lock(&self.starts);
+            if let Some(failed) = starts.failed.get(&image.name) {
+                return Some(NotReady::Trouble(failed.trouble.why.clone()));
+            }
+            starts.first.as_ref().map(|t| t.why.clone())
+        };
+        if !self.is_first(image) {
+            return None;
+        }
+        let tried = first.filter(|why| !why.is_empty());
+        Some(match tried.or_else(|| self.images.why_not_seen(image)) {
+            Some(why) => NotReady::Trouble(why),
+            None => NotReady::Preparing(
+                "it tries whether a virtual machine with macOS starts on this Mac".into(),
+            ),
+        })
+    }
+
+    /// Whether a VM with this image would be the first one with macOS on this Mac.
+    fn is_first(&self, image: &Image) -> bool {
+        image.record.platform == Platform::Ios && !self.images.has_started_macos()
+    }
+
+    /// An image that has to show whether a VM with macOS starts here, when it is time for one:
+    /// each time another one, for one of them may be broken.
+    fn first(&self) -> Option<Image> {
+        let mut there = self.images.offered();
+        there.retain(|i| self.is_first(i));
         let starts = lock(&self.starts);
-        let failed = starts.failed.get(&image.name);
-        failed.map(|f| f.trouble.why.clone())
+        let waits = |t: &Trouble| Instant::now() < t.again;
+        if starts.first.as_ref().is_some_and(waits) {
+            return None;
+        }
+        let tries = |i: &Image| starts.first_tries.get(&i.name).copied();
+        there.into_iter().min_by_key(tries)
     }
 
     /// The image for a trial start, when it is time for one. When no VM starts, it is
@@ -401,11 +460,12 @@ impl Tart {
     /// builds.
     pub(crate) fn trial(&self) -> Option<Image> {
         let now = Instant::now();
+        let first = self.first();
         let due = {
             let starts = lock(&self.starts);
             match &starts.none {
                 Some(t) => now >= t.again,
-                None => starts.failed.values().any(|f| now >= f.trouble.again),
+                None => first.is_some() || starts.failed.values().any(|f| now >= f.trouble.again),
             }
         };
         if !due {
@@ -413,10 +473,23 @@ impl Tart {
         }
         let there = self.images.offered();
         let mut starts = lock(&self.starts);
-        let Starts { good, failed, none } = &mut *starts;
+        let Starts {
+            good,
+            failed,
+            none,
+            first: last,
+            first_tries,
+        } = &mut *starts;
         // One that is gone says nothing any more.
         failed.retain(|name, _| there.iter().any(|i| i.name == *name));
         let Some(none) = none else {
+            if let Some(image) = first {
+                let again = self.images.limits.again;
+                let last = last.get_or_insert_with(|| Trouble::new("", None, again, again));
+                last.again = now + last.pause;
+                *first_tries.entry(image.name.clone()).or_default() += 1;
+                return Some(image);
+            }
             let (name, f) = failed.iter_mut().find(|(_, f)| now >= f.trouble.again)?;
             f.trouble.again = now + f.trouble.pause;
             return there.into_iter().find(|i| i.name == *name);
@@ -460,7 +533,7 @@ impl Tart {
             }
             Err(why) => {
                 let only = self.images.offered().iter().all(|i| i.name == image.name);
-                self.did_not_start(&image.name, why, only);
+                self.did_not_start(&image.name, why, only, self.is_first(image));
             }
         }
         place
@@ -481,10 +554,16 @@ impl Tart {
 
     /// The image or the Mac? The next trials tell, with other images. If this is the
     /// `only` one here, that cannot be told, and the Mac goes on with builds for others.
-    fn did_not_start(&self, image: &str, why: &str, only: bool) {
+    /// `is_first`: none with macOS has ever started here.
+    fn did_not_start(&self, image: &str, why: &str, only: bool, is_first: bool) {
         tracing::warn!(image, why, "a virtual machine did not start");
         let mut starts = lock(&self.starts);
         let first = self.images.limits.again;
+        if is_first && starts.none.is_none() {
+            let last = starts.first.as_ref().filter(|t| !t.why.is_empty());
+            starts.first = Some(Trouble::new(why, last, first, LONGEST_PAUSE));
+            return;
+        }
         let last = starts.failed.get(image);
         let failed = Failed {
             trouble: Trouble::new(why, last.map(|f| &f.trouble), first, LONGEST_PAUSE_OF_IMAGE),
@@ -613,7 +692,12 @@ impl Images {
         let (what, script) = platform.set_up(&self.linux);
         let set_up = place.run(&script, &no_secrets, line);
         let why = match tokio::time::timeout(COMMAND_LIMIT, set_up).await {
-            Ok(Ok(0)) => return Ok(place),
+            Ok(Ok(0)) => {
+                if platform == Platform::Ios {
+                    self.macos_starts();
+                }
+                return Ok(place);
+            }
             Ok(Ok(code)) => format!("exit {code}, {last}"),
             Ok(Err(e)) => e,
             Err(_) => "it was not ready in time".into(),

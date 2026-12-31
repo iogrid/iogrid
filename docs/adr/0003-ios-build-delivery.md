@@ -466,6 +466,10 @@ nowhere must not stop a Mac for everybody else. So a failure is counted for the 
   only the images that failed are left out (`cannot_start`), and a trial that works takes
   each of them back in. If the failed image is the only one on the Mac, nothing is known
   about the Mac itself, and only builds with that image go elsewhere.
+- A Mac takes no iPhone build before a virtual machine with macOS has started on it once:
+  the look into its image shows that, and so does a trial start. Until then it says why it
+  takes none, and tries again by itself, at the latest after half an hour. This is written
+  down, so a new start of the program closes no Mac that has shown it. Android builds go on.
 - A build whose image can have no such name ends as `failed`: no Mac could run it.
 
 The customer pays from the `running` report of the Mac that finished the build

@@ -181,10 +181,12 @@ A build needs an image with macOS, Xcode and the iOS platform. The program bring
 itself when it is needed: made on this Mac from a small base and the Mac's own Xcode where
 that is possible, otherwise ready-made. Into a ready-made one it looks once, in a copy: if
 CocoaPods does not work there because of version 3 of the gem `json`, that version goes.
-Then it starts the iPhone in a copy for the first time, which takes minutes and which each
-build would wait for otherwise. That runs in the place of a build: with two places beside
-another build, with one only while there is none, and a build that needs the place or its
-memory ends it.
+The look also shows whether a virtual machine with macOS starts on this Mac at all. Until one
+has, the Mac takes no iPhone builds, `iogridd status` says why, and the program tries again by
+itself. After the look it starts the iPhone in a copy for the first time, which takes minutes
+and which each build would wait for otherwise. That runs in the place of a build: with two
+places beside another build, with one only while there is none, and a build that needs the
+place or its memory ends it.
 The owner can do it himself:
 
 | Command | What it does |
