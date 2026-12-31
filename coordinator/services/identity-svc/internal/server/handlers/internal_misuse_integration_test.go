@@ -129,6 +129,8 @@ func TestMisuse(t *testing.T) {
 	call("POST", first+"/steps", `{"machine":"`+machine.String()+`",`+by+`}`, 400, "a few words why")
 	call("POST", first+"/steps", why(`"machine":"`+machine.String()+`",`), 204, "")
 	call("POST", first+"/steps", why(`"customer":"`+e.ws.String()+`",`), 204, "")
+	call("POST", first+"/steps", why(`"customer":"`+e.ws.String()+`","vpn":"`+e.ws.String()+`",`), 400, "who was stopped")
+	call("POST", first+"/steps", why(`"vpn":"`+machine.String()+`",`), 204, "")
 	call("POST", first+"/end", why(`"how":"refused",`), 400, "answered or nothing")
 	call("POST", first+"/end", `{"how":"answered",`+by+`}`, 400, "a few words why")
 	call("POST", first+"/end", why(`"how":"answered",`), 204, "")
@@ -136,7 +138,7 @@ func TestMisuse(t *testing.T) {
 	call("POST", first+"/steps", why(`"machine":"`+machine.String()+`",`), 409, "has_ended")
 	call("POST", "/"+uuid.NewString()+"/end", why(`"how":"nothing",`), 404, "not_found")
 	one := read(first)
-	if !slices.Equal(one.Did, []string{"computer", "customer", "answered"}) || one.EndedHow != "answered" || len(one.Steps) != 4 {
+	if !slices.Equal(one.Did, []string{"computer", "customer", "vpn", "answered"}) || one.EndedHow != "answered" || len(one.Steps) != 5 {
 		t.Fatalf("after the end: %+v", one)
 	}
 	if s := one.Steps[1]; *s.Who != "ann@example.org" || *s.Machine != machine || s.Note != "It sent spam." || s.Customer != nil {
@@ -144,6 +146,10 @@ func TestMisuse(t *testing.T) {
 	}
 	if s := one.Steps[2]; s.Customer == nil || *s.Customer != e.ws || s.Machine != nil {
 		t.Errorf("the customer: %+v", s)
+	}
+	// Whoever uses the VPN app without an account is known by the number of the phone only.
+	if s := one.Steps[3]; s.Customer == nil || *s.Customer != machine || s.Machine != nil {
+		t.Errorf("the VPN of a customer: %+v", s)
 	}
 	if ids, _ := list("?open=yes"); !slices.Equal(ids, []string{second}) {
 		t.Errorf("open after the end of the first: %v", ids)

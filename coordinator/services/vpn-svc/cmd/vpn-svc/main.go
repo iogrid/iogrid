@@ -135,6 +135,7 @@ func main() {
 		defer counts.Close()
 		traffic := store.NewTraffic(counts)
 		access.Traffic = traffic
+		access.Stops = store.NewStops(pool)
 		access.Kept = store.Kept(pool)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
 		go store.ForgetEveryHour(ctx, counts, logger)

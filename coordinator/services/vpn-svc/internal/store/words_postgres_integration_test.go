@@ -18,7 +18,7 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	defer cleanup()
 	erasetest.Words(t, pool, map[string]string{
 		"stays: the id of a person. identity-svc has emptied the account, so it leads to nobody": `
-			vpn_months.customer_id vpn_session_escrow.customer_id vpn_sessions.customer_id
+			vpn_months.customer_id vpn_session_escrow.customer_id vpn_sessions.customer_id vpn_stops.customer_id
 		`,
 		"stays: the number of a row or of a computer, and no person": `
 			vpn_provider_inner_ip_alloc.provider_id vpn_providers.id vpn_session_escrow.session_id vpn_sessions.current_provider_id vpn_sessions.id
@@ -48,6 +48,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		`,
 		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
 			vpn_refusals.region vpn_refusals.why vpn_refusal_hours.why
+		`,
+		"stays: an administrator wrote it to a number, with no name": `
+			vpn_stops.reason
 		`,
 		"stays: a computer that carries others, under its number": `
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
@@ -80,6 +83,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 			{`INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id) VALUES ($1, $2, 'eu', $3, $3)`, []any{id, who, mac}},
 			{`INSERT INTO vpn_traffic (session_id, provider_id, run, bytes_in, bytes_out) VALUES ($1, $2, $2, 5, 6)`, []any{id, mac}},
 			{`INSERT INTO vpn_months VALUES (encode(sha256($1::uuid::text::bytea), 'hex'), $1::uuid, now())`, []any{who}},
+			{`INSERT INTO vpn_stops (customer_id, reason) VALUES ($1, 'why')`, []any{who}},
 			{`INSERT INTO vpn_session_escrow (session_id, customer_id, wallet_address, escrowed_grid_atomic, max_grid_per_min_atomic, nonce) VALUES ($1, $2, 'w', 1, 1, 'n')`, []any{id, who}},
 			{`INSERT INTO vpn_way_devices (id, account_id, name, public_key, secret_hash) VALUES ($1, $2::uuid::text, 'My phone', sha256($2::uuid::text::bytea), '\x00')`, []any{id, who}},
 			{`INSERT INTO vpn_way_codes VALUES (sha256($1::uuid::text::bytea), $1::uuid::text, now())`, []any{who}},

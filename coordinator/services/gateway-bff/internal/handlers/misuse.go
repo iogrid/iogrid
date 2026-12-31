@@ -23,13 +23,14 @@ import (
 //	GET  /api/v1/admin/misuse/{id}                                one, with its steps
 //	GET  /api/v1/admin/misuse/{id}/exit                           200 misuseExit: which computer that was, and who used it
 //	POST /api/v1/admin/misuse/{id}/computers/{machine}/stop       204 {"reason"}, which its owner reads; 409 has_ended
-//	POST /api/v1/admin/misuse/{id}/customers/{workspace}/stop     204 {"reason"}
+//	POST /api/v1/admin/misuse/{id}/customers/{workspace}/stop     204 {"reason"}: the balance
+//	POST /api/v1/admin/misuse/{id}/vpn/{customer}/stop            204 {"reason"}, which the customer reads
 //	POST /api/v1/admin/misuse/{id}/end                            204 {"how":"answered|nothing", "reason"}; 409 has_ended
 //	POST /api/v1/admin/misuse/{id}/forget                         204 who told us is not in it any more
 //
-// The register is in identity-svc. A computer is stopped as StopComputer does it and a customer as /credit/accounts/{id}/freeze
-// does it; there is no other way to stop either. Both can be done twice, so when the register did not take the step the same
-// call makes up for it.
+// The register is in identity-svc. A computer is stopped as StopComputer does it, a balance as /credit/accounts/{id}/freeze and
+// a VPN as StopVPN; there is no other way to stop any of them. Each can be done twice, so when the register did not take the
+// step the same call makes up for it.
 
 const (
 	// aroundIt is how far from the time of a report we look: people say about when it was.
@@ -280,6 +281,13 @@ func (a *API) StopCustomerFor() http.HandlerFunc {
 	return a.stopFor("workspace", "customer", func(ctx context.Context, id, by, reason string) error {
 		return tell(ctx, "billing-svc", a.Clients.BillingRaw, http.MethodPost, "/v1/credit/accounts/"+id+"/freeze",
 			map[string]any{"frozen": true, "reason": reason, "by": by}, nil)
+	})
+}
+
+// StopVPNFor stops the VPN of the customer of a report.
+func (a *API) StopVPNFor() http.HandlerFunc {
+	return a.stopFor("customer", "vpn", func(ctx context.Context, id, _, reason string) error {
+		return tell(ctx, "vpn-svc", a.at(a.VPNSvcBaseURL), http.MethodPut, vpnStop+id, map[string]any{"stopped": true, "reason": reason}, nil)
 	})
 }
 

@@ -256,6 +256,8 @@ gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault
 gateway-bff PUT /api/v1/admin/providers/{id}/build-trust fault {"trusted":true,"reason":"r"}
 gateway-bff POST /api/v1/admin/providers/{id}/removal fault
 gateway-bff PUT /api/v1/admin/providers/{id}/stop fault {"stopped":true,"reason":"r"}
+gateway-bff GET /api/v1/admin/vpn/customers/{id}/stop fault
+gateway-bff PUT /api/v1/admin/vpn/customers/{id}/stop fault {"stopped":true,"reason":"r"}
 gateway-bff GET /api/v1/admin/programs fault
 gateway-bff POST /api/v1/admin/programs/orders fault {"version":"0.1.8","way":"offer","what":"w","reason":"r"}
 gateway-bff GET /api/v1/admin/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault
@@ -294,6 +296,7 @@ gateway-bff GET /api/v1/admin/misuse/{id} fault
 gateway-bff GET /api/v1/admin/misuse/{id}/exit fault
 gateway-bff POST /api/v1/admin/misuse/{id}/computers/{machine}/stop fault {"reason":"r"}
 gateway-bff POST /api/v1/admin/misuse/{id}/customers/{workspace}/stop fault {"reason":"r"}
+gateway-bff POST /api/v1/admin/misuse/{id}/vpn/{customer}/stop fault {"reason":"r"}
 gateway-bff POST /api/v1/admin/misuse/{id}/end fault {"how":"nothing","reason":"r"}
 gateway-bff POST /api/v1/admin/misuse/{id}/forget fault {}
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}

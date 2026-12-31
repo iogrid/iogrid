@@ -713,7 +713,7 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		  AND terminated_at IS NULL
 		  AND (provider_wg_public_key IS NULL OR provider_wg_public_key = '')
 		  AND GREATEST(created_at, last_activity_at) > now() - make_interval(secs => $2)
-		  AND (expires_at IS NULL OR expires_at > now())
+		  AND (expires_at IS NULL OR expires_at > now())` + notStopped + `
 		ORDER BY created_at ASC
 	`
 	rows, err := p.pool.Query(ctx, query, providerID, AssignedSessionMaxAge.Seconds())
@@ -760,7 +760,7 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
 		  AND customer_wg_public_key IS NOT NULL
-		  AND customer_wg_public_key <> ''
+		  AND customer_wg_public_key <> ''` + notStopped + `
 		ORDER BY created_at ASC
 	`
 	rows, err := p.pool.Query(ctx, query, providerID)

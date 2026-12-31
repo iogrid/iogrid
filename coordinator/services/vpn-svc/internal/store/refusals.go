@@ -10,6 +10,7 @@ import (
 const (
 	RefusedNoComputer = "no_peer"
 	RefusedShareUsed  = "share_used"
+	RefusedStopped    = "stopped"
 	RefusedFault      = "internal_error"
 )
 

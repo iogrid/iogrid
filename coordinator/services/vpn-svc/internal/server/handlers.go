@@ -1467,7 +1467,11 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_, custID, tier, vErr := h.validator.Validate(r.Context(), req.APIKey)
 		if vErr != nil && !errors.Is(vErr, errInvalidKey) {
-			h.refused(r, req.Region, store.RefusedFault)
+			why := store.RefusedFault
+			if _, ok := isStopped(vErr); ok {
+				why = store.RefusedStopped
+			}
+			h.refused(r, req.Region, why)
 			respondFault(w, r, vErr)
 			return
 		}

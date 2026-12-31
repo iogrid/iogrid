@@ -21,6 +21,7 @@ var keptOf = []kept.Table{
 		Without: "primary_provider_id current_provider_id client_public_key customer_wg_public_key provider_wg_public_key inner_ip mlkem768_key mlkem768_answer payment_authorization"},
 	{Name: "vpn_traffic", What: "How much went through each of them", Whose: ofTheirSession, Without: "provider_id run", Newest: "first_at"},
 	{Name: "vpn_months", What: "The months of the VPN that you have paid", Whose: theirs, Without: "used"},
+	{Name: "vpn_stops", What: "That we have stopped your VPN, and why", Whose: theirs},
 	{Name: "vpn_session_escrow", What: "What was set aside for a connection, from earlier", Whose: ofTheirSession, Without: "nonce"},
 	{Name: "vpn_way_devices", What: "Your devices for your own computers", Whose: ofTheirAccount, Without: "public_key secret_hash"},
 	{Name: "vpn_way_codes", What: "Codes with which you add such a device", Whose: ofTheirAccount, Without: "code_hash"},

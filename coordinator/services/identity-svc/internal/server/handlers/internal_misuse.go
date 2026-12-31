@@ -34,7 +34,7 @@ const (
 //	      "mail":"…", "says":"…", "by":"<user id>"}; an address or an order has to be there, port and mail do not
 //	GET  /internal/v1/misuse/{id}              200 the report, with "says" and "steps"
 //	POST /internal/v1/misuse/{id}/steps        204; 409 has_ended
-//	     {"machine":"<id>"} or {"customer":"<workspace>"} was stopped, with "note" and "by"
+//	     {"machine":"<id>"}, {"customer":"<workspace>"} (its balance) or {"vpn":"<customer of the VPN>"} was stopped, with "note" and "by"
 //	POST /internal/v1/misuse/{id}/end          204; 409 has_ended
 //	     {"how":"answered|nothing", "note":"…", "by":"<user id>"}
 //	POST /internal/v1/misuse/{id}/forget {"by"} 204 who told us, and their words, are gone
@@ -164,6 +164,7 @@ func (a *API) noteMisuse(w http.ResponseWriter, r *http.Request) error {
 type aboutMisuse struct {
 	Machine  *uuid.UUID `json:"machine"`
 	Customer *uuid.UUID `json:"customer"`
+	VPN      *uuid.UUID `json:"vpn"`
 	How      string     `json:"how"`
 	Note     string     `json:"note"`
 	By       uuid.UUID  `json:"by"`
@@ -186,13 +187,21 @@ func readMisuse(r *http.Request, note bool) (id uuid.UUID, in aboutMisuse, err e
 
 func (a *API) misuseStep(w http.ResponseWriter, r *http.Request) error {
 	id, in, err := readMisuse(r, true)
+	who := 0
+	for _, one := range []*uuid.UUID{in.Machine, in.Customer, in.VPN} {
+		if one != nil {
+			who++
+		}
+	}
 	switch {
 	case err != nil:
 		return err
-	case (in.Machine == nil) == (in.Customer == nil):
-		return wrongInput(`"machine" or "customer" says who was stopped`)
+	case who != 1:
+		return wrongInput(`"machine", "customer" or "vpn" says who was stopped`)
 	case in.Machine != nil:
 		err = a.Store.ComputerStopped(r.Context(), id, in.By, *in.Machine, in.Note)
+	case in.VPN != nil:
+		err = a.Store.VPNStopped(r.Context(), id, in.By, *in.VPN, in.Note)
 	default:
 		err = a.Store.CustomerStopped(r.Context(), id, in.By, *in.Customer, in.Note)
 	}

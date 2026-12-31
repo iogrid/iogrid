@@ -33,6 +33,8 @@ type Access struct {
 	Traffic Traffic
 	// Months uses paid months. nil: there are no such routes.
 	Months Months
+	// Stops says whose VPN an administrator has stopped. nil: nobody's, and there are no such routes.
+	Stops Stops
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -47,11 +49,16 @@ type Access struct {
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider
 //	*    customers/{id}/...             that customer
-//	GET  operator/...                   only services of ours (gateway-bff, for an administrator)
+//	*    operator/...                   only services of ours (gateway-bff, for an administrator)
+//
+// A customer whose VPN is stopped reads his plan and his sessions and can end them, and gets nothing else.
 //
 // Every other route, including ones added later, needs the service token.
 func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, access Access) error {
 	var err error
+	if access.Stops != nil && validator != nil {
+		validator = stopping{validator, access.Stops}
+	}
 	h.Group(func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +71,10 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
-			MountMonths(r, st, validator, access.Months, logger)
+			MountMonths(r, st, validator, access.Months, access.Stops, logger)
+		}
+		if access.Stops != nil {
+			MountStops(r, access.Stops)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)
@@ -118,6 +128,13 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			customer, ok := a.customer(w, r)
 			if !ok {
 				return false
+			}
+			looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
+			if !looksOrEnds {
+				if err := mayConnect(r.Context(), a.Stops, customer); err != nil {
+					respondFault(w, r, err)
+					return false
+				}
 			}
 			mine = func(s *store.Session) bool { return s.CustomerID == customer }
 		}

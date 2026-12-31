@@ -51,11 +51,13 @@ type guardedVPN struct {
 	router       chi.Routes
 	traffic      *told
 	held         map[string]bool // the computers that get nothing new
+	stops        *written
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{}}
+	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{},
+		stops: &written{all: map[uuid.UUID]store.Stop{}}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
 		id := uuid.New()
@@ -85,6 +87,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 	access.HeldNow = func(_ context.Context, id string) bool { return g.held[id] }
 	access.Traffic = g.traffic
 	access.Months = paidMonths{}
+	access.Stops = g.stops
 	if validator != nil {
 		v := twoKeys{keyOne: g.one, keyTwo: g.two}
 		validator, access.Customers = v, v
@@ -109,7 +112,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 // path fills in the parameters of a route.
 func (g guardedVPN) path(route string) string {
 	return strings.NewReplacer("{sessionID}", g.session.String(), "{providerID}", g.provA.String(),
-		"{customerID}", g.one.String(), "{region}", "us-east-1").Replace(route)
+		"{customerID}", g.one.String(), "{customer}", g.one.String(), "{region}", "us-east-1").Replace(route)
 }
 
 func (g guardedVPN) call(t *testing.T, method, path, header, value, body string) (int, string) {
@@ -181,8 +184,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 27 {
-		t.Errorf("%d routes checked, want 27: add the new route's caller to guard.go and to this test", n)
+	if n != 29 {
+		t.Errorf("%d routes checked, want 29: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {

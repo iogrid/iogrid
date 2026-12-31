@@ -52,6 +52,9 @@ func TestMisuse(t *testing.T) {
 			case r.Method == http.MethodGet && path == "/misuse/"+ended:
 				_, _ = fmt.Fprintf(w, `{"id":%q,"happened_at":%q,"ended_at":%q,"ended_how":"nothing"}`, ended, at(0), at(time.Hour))
 				return
+			case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/vpn/operator/stops/"):
+				_, _ = fmt.Fprintf(w, `{"stopped":%t,"reason":"Zoe's reason"}`, held)
+				return
 			case strings.HasSuffix(path, "/build-trust"):
 				_, _ = fmt.Fprintf(w, `{"held":%t}`, held)
 				return
@@ -88,6 +91,9 @@ func TestMisuse(t *testing.T) {
 				_, _ = io.WriteString(w, `{"id":"`+report+`"}`)
 			case r.Method == http.MethodGet:
 				_, _ = io.WriteString(w, `{"reports":[]}`)
+			case strings.HasPrefix(path, "/v1/vpn/operator/stops/"):
+				held = true
+				_, _ = io.WriteString(w, `{"stopped":true,"before":false}`)
 			case strings.HasSuffix(path, "/freeze"):
 				_, _ = io.WriteString(w, `{}`)
 			default:
@@ -190,12 +196,23 @@ func TestMisuse(t *testing.T) {
 		`billing POST /v1/credit/accounts/`+workspace+`/freeze {"by":"`+admin+`","frozen":true,"reason":"r"}`,
 		`identity POST /misuse/`+report+`/steps {"by":"`+admin+`","customer":"`+workspace+`","note":"r"}`)
 	logged("the customer", `"before":{"frozen":false}`)
+	held = false
+	call("the VPN", "ADMIN", "POST", "/"+report+"/vpn/"+workspace+"/stop", `{"reason":"Zoe's reason"}`, 204, "",
+		`vpn PUT /v1/vpn/operator/stops/`+workspace+` {"reason":"Zoe's reason","stopped":true}`,
+		`identity POST /misuse/`+report+`/steps {"by":"`+admin+`","note":"Zoe's reason","vpn":"`+workspace+`"}`)
+	logged("the VPN", `"before":{"stopped":false}`, `"after":{"stopped":true}`, `"reason":"(not kept)"`)
+	call("the VPN of nobody", "ADMIN", "POST", "/"+report+"/vpn/x/stop", `{"reason":"r"}`, 400, "")
+	call("the VPN, by a provider", "PROVIDER", "POST", "/"+report+"/vpn/"+workspace+"/stop", `{"reason":"r"}`, 403, "")
+	away = "vpn"
+	call("the VPN is not stopped, so there is no step", "ADMIN", "POST", "/"+report+"/vpn/"+workspace+"/stop", `{"reason":"r"}`, 503, "",
+		`vpn PUT /v1/vpn/operator/stops/`+workspace+` {"reason":"r","stopped":true}`)
 	away = "identity"
 	call("the step is not written down", "ADMIN", "POST", stop, `{"reason":"r"}`, 503, "",
 		`providers PUT /providers/`+mac+`/stop {"by":"`+admin+`","reason":"r","stopped":true}`,
 		`identity POST /misuse/`+report+`/steps {"by":"`+admin+`","machine":"`+mac+`","note":"r"}`)
 	away = ""
 	call("it has ended", "ADMIN", "POST", "/"+ended+"/computers/"+mac+"/stop", `{"reason":"r"}`, 409, "has_ended")
+	call("it has ended, the VPN", "ADMIN", "POST", "/"+ended+"/vpn/"+workspace+"/stop", `{"reason":"r"}`, 409, "has_ended")
 
 	call("the end", "ADMIN", "POST", "/"+report+"/end", `{"how":"answered","reason":"Zoe has it."}`, 204, "",
 		`identity POST /misuse/`+report+`/end {"by":"`+admin+`","how":"answered","note":"Zoe has it."}`)
