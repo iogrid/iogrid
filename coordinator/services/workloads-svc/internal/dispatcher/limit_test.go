@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
@@ -134,6 +135,47 @@ func TestLimit_OfPhonesForPeople(t *testing.T) {
 	e.hands(d, a, build)
 	if _, got, err := d.Poll(bg, b); err != nil || len(got) != 2 || !got[0].Build.Demo() || !got[1].Build.Demo() {
 		t.Errorf("another Mac gets %+v, %v", got, err)
+	}
+}
+
+// The limit is laid on a Mac that has phones: one that has not begun waits for another Mac, and one in use ends. Who
+// looks at it hears that at once. A build beside them goes to its end.
+func TestLimit_OfAMacThatHasPhones(t *testing.T) {
+	e := newBuildEnv(t)
+	l := &limits{of: map[string]providerauth.Limit{}}
+	d := l.on(e.programs())
+	d.BuildsPerMac = 4
+	var told []string
+	d.Tell = func(_ context.Context, id, mac, status, why string, _ int32) error {
+		told = append(told, id+" on "+mac+" "+status+": "+why)
+		return nil
+	}
+	m := e.androidMac("a", 4, 64<<10)
+	e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "owner a"}
+	android, iphone, build := e.android(d, 4096, demo), e.submit(d, "demo=true"), e.submit(d)
+	attempts := map[string]*store.Assignment{}
+	for _, h := range e.poll(d, m) {
+		attempts[h.Build.ID] = h.Attempt
+	}
+	if len(attempts) != 3 {
+		t.Fatalf("it gets %v", attempts)
+	}
+	e.report(d, attempts[android.ID], store.StatusRunning)
+	e.report(d, attempts[build.ID], store.StatusRunning)
+
+	l.of["a"] = buildsOnly
+	for range 3 {
+		e.elapsed += 10 * time.Second
+		active, got, err := d.Poll(bg, m)
+		if err != nil || len(got) != 0 || !slices.Equal(active, []string{attempts[build.ID].ID}) {
+			t.Fatalf("it has %v and gets %+v, %v", active, got, err)
+		}
+	}
+	e.want(android, store.StatusFailed)
+	e.want(iphone, store.StatusQueued)
+	e.want(build, store.StatusRunning)
+	if want := e.now(android).Labels["build_id"] + " on a failed: the machine is not for phones any more"; !slices.Equal(told, []string{want}) {
+		t.Errorf("told: %q, want %q", told, want)
 	}
 }
 

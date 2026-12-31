@@ -108,6 +108,11 @@ func (d *D) release(ctx context.Context, providerID, why string) error {
 	if err != nil {
 		return err
 	}
+	return d.takeAll(ctx, live, why)
+}
+
+// takeAll takes these attempts from their machine.
+func (d *D) takeAll(ctx context.Context, live []*store.Assignment, why string) error {
 	var failed error
 	for _, a := range live {
 		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
@@ -126,7 +131,7 @@ func (d *D) release(ctx context.Context, providerID, why string) error {
 		}
 		// Somebody looks at this phone. Without this call he learns it when the build-gateway asks next.
 		if id := w.Labels["build_id"]; id != "" && d.Tell != nil {
-			if err := d.Tell(ctx, id, providerID, string(store.StatusFailed), why, -1); err != nil {
+			if err := d.Tell(ctx, id, a.ProviderID, string(store.StatusFailed), why, -1); err != nil {
 				d.Log.Warn("end of a phone not passed on", slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 			}
 		}

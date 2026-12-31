@@ -454,6 +454,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			return nil, nil, err
 		}
 	}
+	if limit != nil {
+		if live, err = d.withoutPhones(ctx, live); err != nil {
+			return nil, nil, err
+		}
+	}
 	m = within(limit, m)
 	if why := t.nothingNew(); why != "" {
 		m.CannotBuild = why // whatever its program says of itself
@@ -671,6 +676,24 @@ func (d *D) withoutPrograms(ctx context.Context, live []*store.Assignment) (rest
 		}
 	}
 	return rest, nil
+}
+
+// withoutPhones is withoutPrograms for the phones that people have opened. A build goes to its end, and a phone has none
+// of its own.
+func (d *D) withoutPhones(ctx context.Context, live []*store.Assignment) (rest []*store.Assignment, err error) {
+	var phones []*store.Assignment
+	for _, a := range live {
+		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
+		if err != nil {
+			return nil, err
+		}
+		if w.Demo() {
+			phones = append(phones, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return rest, d.takeAll(ctx, phones, "the %s is not for phones any more")
 }
 
 // backAt tells since when a Mac that asks now is back, zero if it never was away. One that nobody knows yet
