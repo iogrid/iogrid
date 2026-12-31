@@ -560,16 +560,19 @@ func (r *robot) write(text string) {
 	}
 }
 
+// restart is as on an iPhone: what he presses before he hears how it went is this one.
 func (r *robot) restart(ctx context.Context) {
 	r.say(launching)
-	if err := r.phone.Open(ctx, r.app, true); err != nil {
-		if ctx.Err() == nil {
-			r.log("the app does not start again: %v", err)
-			r.say(appStopped)
-		}
-		return
+	err := r.phone.Open(ctx, r.app, true)
+	seen := err == nil && r.appears(ctx)
+	r.hands.forget("restart")
+	switch {
+	case err == nil:
+		r.opened(seen)
+	case ctx.Err() == nil:
+		r.log("the app does not start again: %v", err)
+		r.say(appStopped)
 	}
-	r.opened(r.appears(ctx))
 }
 
 func encoder(folder string) func(width, height, fps, kbps int) (paint.Encoder, error) {
