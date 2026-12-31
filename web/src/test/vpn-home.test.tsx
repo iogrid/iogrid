@@ -150,7 +150,8 @@ describe("the page", () => {
     render(<ThroughHome />);
     await heading();
     const told = screen.getByText("We have stopped your VPN over the computers of others").closest("div");
-    expect(told).toHaveTextContent("The reason: It sent spam. Through your own computer at home you can still go.");
+    expect(told).toHaveTextContent("The reason: It sent spam.");
+    expect(told).toHaveTextContent("Through your own computer at home you can still go.");
     cleanup();
     home = { ...is, stopped: null };
     render(<ThroughHome />);
