@@ -215,10 +215,14 @@ else. Handlers are in
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `GET /admin/credit/accounts/{id}/balance` | any workspace id | ADMIN role. What its members see of it, without the wallets. The log of gateway-bff says who has opened whose, and when |
 | `POST /admin/people/find` | an address, whole, in the body | ADMIN role. Who has an account with it, that person's own workspace, and whether it is invited; nothing for a part of one. No log has the address |
+| `GET /admin/requests`, `GET`, `POST /admin/people/{id}/requests` | any user id; `kind`, `arrived`, `reason` | ADMIN role. Who wants to see what we keep about them, or that we erase it, with what was done about it. A request of a person who is erased has only a number |
+| `POST /admin/people/{id}/requests/{request}/file` | user id and number of one of that person's requests | ADMIN role. Everything that the services keep about the person, in the answer and nowhere else. Never where a connection went, never a secret or the hash of one, never who else was in it |
+| `POST /admin/people/{id}/requests/{request}/erase`, `/end` | as above; `gives_up`, `how`, `reason` | ADMIN role. Erasing is the deletion of `POST /me/leaving`: seven days, in which the owner can keep the account. Both are in the log of what administrators do and among the steps of the request |
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
 | `POST /admin/providers/{id}/removal` | any id | ADMIN role. Takes a computer that is gone out of the list of its owner, who can add it again. The act is in the log of what administrators do |
+| `PUT /admin/providers/{id}/stop` | any id; `stopped`, `reason` | ADMIN role. The computer gets nothing new until it is let go on, also after it was added again, under whatever account; its owner reads the reason. The act is in the log of what administrators do and in the provider's audit log |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 

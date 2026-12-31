@@ -32,4 +32,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			antiabuse_audit.reason antiabuse_audit.target antiabuse_audit.trace_id
 		`,
 	})
+	erasetest.Shows(t, db, nil, map[string]string{
+		"antiabuse_audit": "nothing writes into it today. What does so one day gives this service a list and a door, as the others have them (package kept)",
+	}, "")
 }

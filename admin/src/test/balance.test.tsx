@@ -257,7 +257,7 @@ describe("a person with a balance", () => {
     await open({ user: USER });
     expect(await screen.findByRole("link", { name: "Mac mini" })).toBeInTheDocument();
     expect(screen.queryByRole("form")).toBeNull();
-    expect(get).not.toHaveBeenCalled();
+    expect(get.mock.calls).toEqual([[`/api/v1/admin/people/${USER}/requests`]]); // nothing about a balance
   });
 });
 

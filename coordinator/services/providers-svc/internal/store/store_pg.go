@@ -204,7 +204,10 @@ func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time
 	if err != nil {
 		return false, ErrNotFound
 	}
-	err = p.pool.QueryRow(ctx, `UPDATE providers SET last_seen_at = $2 WHERE id = $1 RETURNING paused_at IS NOT NULL`, id, at).Scan(&paused)
+	err = p.pool.QueryRow(ctx, `
+		UPDATE providers SET last_seen_at = $2 WHERE id = $1
+		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key)`,
+		id, at).Scan(&paused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound
 	}
@@ -317,7 +320,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trustedBy            *uuid.UUID
 		trust                BuildTrust
 		removedAt            *time.Time
-		pausedAt             *time.Time
+		pausedAt, heldAt     *time.Time
 		check                []byte
 	)
 	if err := row.Scan(
@@ -331,7 +334,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards, &model,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &heldAt, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -397,6 +400,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if pausedAt != nil {
 		p.PausedAt = pausedAt.UTC()
 	}
+	if heldAt != nil {
+		p.HeldAt = heldAt.UTC()
+	}
 	return p, nil
 }
 
@@ -411,7 +417,8 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards, model,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, ` + selectCheck
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at,
+	(SELECT h.held_at FROM held_computers h WHERE h.public_key = providers.public_key), ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)

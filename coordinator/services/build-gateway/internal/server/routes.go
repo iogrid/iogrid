@@ -34,6 +34,7 @@
 //
 //	DELETE /internal/v1/workspaces/{workspace}  its owner deletes his account (close_workspace.go)
 //	DELETE /internal/v1/people/{person}         and what they have begun in the workspaces of others
+//	POST   /internal/v1/people/kept             what is kept about somebody who asks (package kept)
 //
 // docs/adr/0003-ios-build-delivery.md is the contract, and
 // docs/contracts/builds-v1 what Android adds to it.
@@ -63,6 +64,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/xcode"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
@@ -79,6 +81,9 @@ type Deps struct {
 
 	// Programs returns the customers' programs that run on these computers of an owner. nil while they are off.
 	Programs func(ctx context.Context, owner string, computers []string) ([]builds.Running, error)
+
+	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
+	Kept http.HandlerFunc
 
 	// Installs brings apps to phones. Without it those routes answer 503.
 	Installs *install.Service
@@ -177,6 +182,9 @@ func (h *handlers) mount(r chi.Router) {
 	h.mountInstalls(r, limit, idle)
 	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/workspaces/{workspace}", h.closeWorkspace)
 	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/people/{person}", h.endPerson)
+	if h.deps.Kept != nil {
+		r.With(noStore, h.serviceTokenMiddleware, limit).Post(kept.Path, h.deps.Kept)
+	}
 
 	// Internal provider/runner-facing subtree — dispatch-token guarded, NEVER
 	// a customer API key. This is the path the daemon's build progress reaches

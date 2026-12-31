@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -86,6 +87,9 @@ func Mount(deps Deps) func(chi.Router) {
 		if closer, ok := deps.Store.(store.Closer); ok {
 			r.Delete("/internal/v1/workspaces/{workspace}", CloseWorkspace(closer))
 			r.Delete("/internal/v1/people/{person}", EndPerson(closer))
+		}
+		if keeper, ok := deps.Store.(kept.Keeper); ok {
+			r.Post(kept.Path, keeper.Kept())
 		}
 		r.Post("/internal/v1/providers/{providerID}/switch-off", switchOffHandler(deps))
 		r.Get("/internal/v1/macs", macsHandler(deps))

@@ -76,10 +76,41 @@ export type WorkOrder = {
 };
 
 export type Account = { user: string; mail: string; since: string; last?: string; workspaces: string[] | null; leaving?: boolean };
-export type Act = { id: number; at: string; by: string; who?: string; act: string; said?: Record<string, unknown>; status?: number };
+export type Act = { id: number; at: string; by: string; who?: string; act: string; said?: Record<string, unknown>; status?: number; before?: Standing; after?: Standing };
+/** What an act changes, as it stood before it or stands after it. */
+export type Standing = Record<string, unknown>;
 export type VpnDay = { day: string; region: string; connections: number; customers: number; bytes_in: number; bytes_out: number };
 export type Refusal = { day: string; region: string; why: string; times: number };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
+
+/** How the VPN did in the last hours. Connected, failed and unknown are all connections; the times are in milliseconds. */
+export type VpnSpan = {
+  hours: number;
+  connected: number;
+  failed: number;
+  unknown: number;
+  timed: number;
+  half_ms?: number;
+  nine_ms?: number;
+  turned_away: Record<string, number>;
+  turned_since: string;
+};
+/** How the builds of one kind did. The numbers after `ordered` are all of them; the times are in seconds. */
+export type BuildHealth = {
+  kind: string;
+  ordered: number;
+  succeeded: number;
+  failed_theirs: number;
+  failed_ours: number;
+  failed_unknown: number;
+  cancelled: number;
+  open: number;
+  wait_half_s?: number;
+  wait_nine_s?: number;
+  run_half_s?: number;
+  run_nine_s?: number;
+};
+export type BuildSpan = { hours: number; kinds: BuildHealth[] };
 
 export const useNetwork = () => useLook(() => read<Network>("/api/v1/admin/network"));
 export const useOffers = () => useLook(() => read<{ offers: Offer[] }>("/api/v1/admin/work/offers"));
@@ -162,7 +193,8 @@ export function useComputers(): { all: Computer[] | null; looks: Look<object>[];
 const PLATFORM: Record<string, string> = { ios: "iPhone builds", android: "Android builds" };
 
 /** What a computer does for others now, in words. */
-export function does({ vpn, offer }: Computer): string[] {
+export function does({ vpn, offer, program }: Computer): string[] {
+  if (program?.stopped_at) return ["stopped by us"];
   const builds = (offer?.platforms ?? []).map((p) => PLATFORM[p] ?? `${p} builds`);
   return [
     ...(vpn?.online ? ["VPN"] : []),

@@ -100,13 +100,26 @@ func ownWorkspaces(ctx context.Context, q Querier, owner uuid.UUID) ([]OwnWorksp
 // Leave writes down that the person wants the account deleted. Asked again it stays with the first
 // day, and only what is given up of the balance changes. ErrOthersInTeam: first the others have to
 // go, or somebody of them has to have the workspace.
-func (s *Store) Leave(ctx context.Context, user uuid.UUID, after time.Duration, givesUp int64) (l *Leaving, err error) {
+func (s *Store) Leave(ctx context.Context, user uuid.UUID, after time.Duration, givesUp int64) (*Leaving, error) {
+	return s.LeaveFor(ctx, user, nil, after, givesUp)
+}
+
+// LeaveFor is Leave, written down by somebody who looks after ioGrid because the person has asked for it. by is nil when
+// the person does it alone. Either way the register of the requests has it (requests.go).
+func (s *Store) LeaveFor(ctx context.Context, user uuid.UUID, by *uuid.UUID, after time.Duration, givesUp int64) (l *Leaving, err error) {
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := holdUser(ctx, tx, user); err != nil {
 			return err
 		}
 		if err := alone(ctx, tx, user); err != nil {
 			return err
+		}
+		if before, err := leavingOf(ctx, tx, user); err != nil {
+			return err
+		} else if before == nil {
+			if err := noteSet(ctx, tx, user, by); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO leavings (user_id, ends_at, next_at, gives_up)
@@ -125,8 +138,12 @@ func (s *Store) Leave(ctx context.Context, user uuid.UUID, after time.Duration, 
 // Keep takes it back. It is no error when nobody has asked for it.
 func (s *Store) Keep(ctx context.Context, user uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM leavings WHERE user_id = $1 AND begun_at IS NULL`, user); err != nil {
+		tag, err := tx.Exec(ctx, `DELETE FROM leavings WHERE user_id = $1 AND begun_at IS NULL`, user)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() > 0 {
+			return endOpen(ctx, tx, user, Withdrawn, WantsErase)
 		}
 		l, err := leavingOf(ctx, tx, user)
 		if err == nil && l != nil {
@@ -184,11 +201,7 @@ func (s *Store) TakeDue(ctx context.Context, lease time.Duration) (*Due, error) 
 	if d.Workspaces, err = ownWorkspaces(ctx, s.Pool, d.UserID); err != nil {
 		return nil, err
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT email::text FROM identifiers WHERE user_id = $1 AND verified AND email <> '' ORDER BY 1`, d.UserID)
-	if err != nil {
-		return nil, err
-	}
-	d.Mails, err = pgx.AppendRows([]string{}, rows, pgx.RowTo[string])
+	d.Mails, err = s.provenBy(ctx, d.UserID)
 	return d, err
 }
 
@@ -228,6 +241,13 @@ func (s *Store) Begin(ctx context.Context, user uuid.UUID) error {
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound // kept a moment ago
+		}
+		if id, err := openRequest(ctx, tx, user, WantsErase); err != nil {
+			return err
+		} else if id != uuid.Nil {
+			if err := addStep(ctx, tx, id, nil, stepBegun, ""); err != nil {
+				return err
+			}
 		}
 		return steps(ctx, tx, beginning, user)
 	})
@@ -285,6 +305,8 @@ var erasing = []step{
 	{"wallets", `DELETE FROM customer_wallet_bindings WHERE user_id = $1`},
 	{"merges", `DELETE FROM merge_audit WHERE primary_user_id = $1 OR merged_user_id = $1`},
 	{"accounts that they have removed", `DELETE FROM removed_sign_ins WHERE user_id = $1`},
+	// The register of the requests stays, with the number of the account alone.
+	{"words about their requests", `UPDATE data_request_steps SET note = '' WHERE request_id IN (SELECT id FROM data_requests WHERE user_id = $1)`},
 	{"ways to sign in", `DELETE FROM identifiers WHERE user_id = $1`},
 	{"user", `
 		UPDATE users
@@ -324,8 +346,13 @@ func (s *Store) Erase(ctx context.Context, user uuid.UUID) error {
 
 // Gone forgets the leaving itself, after the last look at the other services.
 func (s *Store) Gone(ctx context.Context, user uuid.UUID) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM leavings WHERE user_id = $1 AND erased_at IS NOT NULL`, user)
-	return err
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM leavings WHERE user_id = $1 AND erased_at IS NOT NULL`, user)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return endOpen(ctx, tx, user, Erased, WantsErase, WantsSee)
+	})
 }
 
 // Unknown says which of these addresses somebody has given up here in the last 30 days, and nobody has

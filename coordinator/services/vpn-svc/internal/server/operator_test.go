@@ -43,7 +43,12 @@ func (f *told) Refusals(_ context.Context, days int) ([]store.Refusal, error) {
 	if days != f.days {
 		return nil, errors.New("other days than those of the traffic")
 	}
-	return []store.Refusal{{Region: "it-milan", Why: store.RefusedNoComputer, Times: 3}}, nil
+	return []store.Refusal{{Region: "it-milan", Why: store.RefusedNoComputer, Times: 3}, {Region: "de-frankfurt", Why: store.RefusedNoComputer, Times: 1}}, nil
+}
+func (f *told) Health(_ context.Context, span time.Duration) (store.Health, error) {
+	half, nine := 1500.0, 4200.0
+	f.days = int(span.Hours()/24) + 1 // the refusals are those of every day that the span touches
+	return store.Health{Connected: f.days, Failed: 1, Timed: 1, Half: &half, Nine: &nine}, f.fault
 }
 
 func TestTraffic_AComputerReportsForItself(t *testing.T) {
@@ -100,6 +105,20 @@ func TestOperator_AsksForWhatIsNamed(t *testing.T) {
 	if code, body := get("traffic"); code != http.StatusOK || g.traffic.days != 30 || !strings.Contains(body, `"region":"it-milan","why":"no_peer","times":3`) {
 		t.Errorf("%d, %d days, %s", code, g.traffic.days, body)
 	}
+	code, body = get("health")
+	for _, want := range []string{
+		`"spans":[{"hours":24,"connected":2,"failed":1,"unknown":0,"timed":1,"half_ms":1500,"nine_ms":4200,"turned_away":{"no_peer":4},"turned_since":"`,
+		`{"hours":168,"connected":8,`,
+	} {
+		if code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("%d, without %s: %s", code, want, body)
+		}
+	}
+	g.traffic.fault = errors.New("the database is away")
+	if code, body := get("health"); code < 500 || strings.Contains(body, "database") {
+		t.Errorf("without a database: %d %s", code, body)
+	}
+	g.traffic.fault = nil
 	for _, bad := range []string{"connections?customer=x", "connections?machine=x", "connections?before=today", "traffic?days=0", "traffic?days=93"} {
 		if code, _ := get(bad); code != http.StatusBadRequest {
 			t.Errorf("%s: %d, want 400", bad, code)

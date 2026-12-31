@@ -25,6 +25,13 @@ func (*overseer) OrderDays(_ context.Context, days int) ([]store.OrderDay, error
 	return make([]store.OrderDay, days), nil
 }
 
+func (*overseer) BuildHealth(_ context.Context, span time.Duration) ([]store.BuildHealth, error) {
+	if span > 24*time.Hour {
+		return nil, nil
+	}
+	return []store.BuildHealth{{Kind: "ios_build", Ordered: 2, Succeeded: 1, Ours: 1}}, nil
+}
+
 func TestOverview(t *testing.T) {
 	const id = "11111111-1111-4111-8111-111111111111"
 	o := &overseer{}
@@ -49,6 +56,9 @@ func TestOverview(t *testing.T) {
 		t.Errorf("asked for %+v", o.asked)
 	}
 	if got := ask("days?days=7", 200); strings.Count(got, `"day"`) != 7 {
+		t.Error(got)
+	}
+	if got := ask("health", 200); !strings.Contains(got, `"spans":[{"hours":24,"kinds":[{"kind":"ios_build","ordered":2,"succeeded":1,"failed_theirs":0,"failed_ours":1,`) || !strings.Contains(got, `{"hours":168,"kinds":[]}`) {
 		t.Error(got)
 	}
 	for _, path := range []string{"orders?customer=x", "orders?machine=x", "orders?before=x", "days?days=0", "days?days=93", "days?days=x"} {

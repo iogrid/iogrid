@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -21,12 +22,17 @@ type Access struct {
 	ServiceToken string
 	// ProviderKeys checks the credential of a provider daemon.
 	ProviderKeys providerauth.KeyFunc
+	// Held says of a provider that ProviderKeys has just let in whether an administrator has stopped
+	// it by hand. nil: nobody is.
+	Held func(providerID string) bool
 	// Customers checks a customer's API key. nil refuses all customers.
 	Customers APIKeyValidator
 	// Traffic takes what the computers measure and answers the operator. nil: there are no such routes.
 	Traffic Traffic
 	// Months uses paid months. nil: there are no such routes.
 	Months Months
+	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
+	Kept http.HandlerFunc
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
@@ -52,11 +58,14 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, st, logger, validator, escrow); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held}, logger, validator, escrow); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
 			MountMonths(r, st, validator, access.Months, logger)
+		}
+		if access.Kept != nil {
+			r.Post(kept.Path, access.Kept)
 		}
 	})
 	return err
