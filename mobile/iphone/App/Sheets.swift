@@ -96,7 +96,7 @@ struct ProtectionView: View {
                 fact("lock.shield.fill", "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one. Nothing leaves beside it.")
                 fact("eye.slash.fill", "Your internet provider sees that you use a VPN, and not what you open.")
                 fact("desktopcomputer", "The computer you go out through sees which servers you reach, as your provider does without a VPN. What you read and write on websites with a lock stays closed to it.")
-                fact("person.fill.questionmark", "ioGrid knows a number and no name. It counts how much goes through, not what.")
+                fact("person.fill.questionmark", "ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.")
             }
             Section {
                 Button {

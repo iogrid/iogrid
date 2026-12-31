@@ -8055,37 +8055,37 @@
     }
    }
   },
-  "ioGrid knows a number and no name. It counts how much goes through, not what.": {
+  "ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "يعرف ioGrid رقمًا لا اسمًا. ويحسب كم يمر، لا ماذا يمر."
+      "value": "يعرف ioGrid رقمًا لا اسمًا. ويحسب كم يمر، لا ماذا يمر. وبعد شهر لا يعود يعرف أي حاسوب استخدمت."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid kennt eine Nummer und keinen Namen. Es zählt, wie viel hindurchgeht, nicht was."
+      "value": "ioGrid kennt eine Nummer und keinen Namen. Es zählt, wie viel hindurchgeht, nicht was. Einen Monat später weiß es nicht mehr, welchen Computer du benutzt hast."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid conoce un número y ningún nombre. Cuenta cuánto pasa, no qué."
+      "value": "ioGrid conoce un número y ningún nombre. Cuenta cuánto pasa, no qué. Un mes después ya no sabe qué ordenador usaste."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid connaît un numéro, pas un nom. Il compte combien passe, pas quoi."
+      "value": "ioGrid connaît un numéro, pas un nom. Il compte combien passe, pas quoi. Un mois plus tard, il ne sait plus quel ordinateur vous avez utilisé."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil."
+      "value": "ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil. Bir ay sonra hangi bilgisayarı kullandığını artık bilmez."
      }
     }
    }
