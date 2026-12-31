@@ -1614,6 +1614,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | … has booked … from our wallet into workspace …, more than one grant may be | Somebody else than he who booked it looks at the transaction and at the workspace ([section 8.1](#81-money-that-came-to-our-wallet)). When it is wrong: take the credit back |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
+| In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
