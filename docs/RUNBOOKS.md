@@ -373,7 +373,10 @@ SELECT owner_user_id, COUNT(*) AS rows_remaining
   (auto-DELETE on schema-migration could lose evidence of fraud /
   anti-abuse cases), one-off cleanups stay manual.
 - Two machines of one owner with the same host name are two rows; the second
-  is called "name (2)".
+  is called "name (2)". A machine that was set up again keeps its row where the
+  mark of its hardware says that it is the same, and else its owner is asked
+  ([ARCHITECTURE 11.1](ARCHITECTURE.md#111-add-a-machine)). Do not merge two
+  rows by hand.
 
 ---
 
@@ -1318,7 +1321,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
   --data '{"trusted": true, "reason": "our own machine"}'
 ```
 
-`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now. In the console a yes is taken back on the page of the Mac (`People`, then `Macs`).
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again, also where it keeps its entry: its audit log then says "it was set up again", and its owner asks for the check on its page. Links to apps that it had finished before that go on, and what it had earned by then is paid out. A yes for such a Mac must say what you have looked at, with `"looked_at"`: the `set_up_at` from a `GET` of the same address, read before you look at the Mac. Without it, or when the Mac was set up once more since, the answer is `409 set_up_again` and nothing changes: look again. The console sends the time of the owner's question by itself. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now. In the console a yes is taken back on the page of the Mac (`People`, then `Macs`).
 
 **An owner removes his machine** on his overview, or `DELETE /api/v1/provide/machines/{id}` does it for him. From that moment nobody lets its key in:
 

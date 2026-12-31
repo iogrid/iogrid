@@ -174,6 +174,8 @@ function machineSentence(md: Record<string, string>): string {
   switch (md["transition"]) {
     case "paired":
       return "It was added to your account.";
+    case "set_up_again":
+      return "It was set up again. What you had switched on there is asked at the computer again.";
     case "deactivated":
       return "iogrid has stopped it.";
     case "held": {

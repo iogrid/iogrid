@@ -56,7 +56,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 	}
 	decide := func(t *testing.T, p *Provider, yes bool, reason string) {
 		t.Helper()
-		if _, err := s.SetBuildTrust(ctx, p.ID, yes, admin, reason); err != nil {
+		if _, err := s.SetBuildTrust(ctx, p.ID, yes, admin, reason, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +199,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 		if _, err := s.SetPrimaryProvider(ctx, owner, p.ID); !errors.Is(err, ErrNotFound) {
 			t.Errorf("made the first one again: %v", err)
 		}
-		if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "x"); !errors.Is(err, ErrNotTrustable) {
+		if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "x", time.Time{}); !errors.Is(err, ErrNotTrustable) {
 			t.Errorf("marked after that: %v", err)
 		}
 		if _, err := s.AskForCheck(ctx, p.ID, owner, terms); !errors.Is(err, ErrNotFound) {

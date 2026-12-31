@@ -16,6 +16,7 @@ export function whyNot(e: unknown): string {
   if (e instanceof ApiError && e.status === 401) signedOut();
   if (e instanceof ApiError && e.status === 404) return "It is not in your account any more, so nothing was changed.";
   if (e instanceof ApiError && e.code === "owner_or_admin_only") return NOT_A_MEMBER;
+  if (e instanceof ApiError && e.code === "still_at_work") return "The old one has given a sign in the meantime, so they are two computers. Nothing was changed.";
   return "That did not work, and nothing was changed. Try again in a moment.";
 }
 
@@ -23,8 +24,9 @@ const at = (id: string) => `/api/v1/provide/machines/${encodeURIComponent(id)}`;
 
 /** One call about one machine: what its owner does with it from any device. */
 export const onMachine = {
-  post: (id: string, what: "build-check" | "program" | "switch-off" | "pause", body: object) => browserApi().post(`${at(id)}/${what}`, body),
-  remove: (id: string) => browserApi().del(at(id)),
+  post: (id: string, what: "build-check" | "program" | "switch-off" | "pause" | "other-computer", body: object) => browserApi().post(`${at(id)}/${what}`, body),
+  /** `sameAs`: it is that one, set up again, which gets its name. */
+  remove: (id: string, sameAs?: string) => browserApi().del(at(id) + (sameAs ? `?same_as=${encodeURIComponent(sameAs)}` : "")),
 };
 
 interface Pressed {

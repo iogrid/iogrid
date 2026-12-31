@@ -73,7 +73,7 @@ func TestMemStore_UpdateLastSeen(t *testing.T) {
 
 	// Sleep a small slice so the timestamp comparison is unambiguous.
 	target := originalLastSeen.Add(42 * time.Second)
-	if _, err := s.UpdateLastSeen(ctx, p.ID, target, false); err != nil {
+	if _, err := s.UpdateLastSeen(ctx, p.ID, p.PublicKey, target, false); err != nil {
 		t.Fatalf("update last_seen: %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestMemStore_UpdateLastSeen(t *testing.T) {
 			after.DisplayName, originalDisplayName)
 	}
 
-	if _, err := s.UpdateLastSeen(ctx, "no-such-provider", target, false); err == nil {
+	if _, err := s.UpdateLastSeen(ctx, "no-such-provider", nil, target, false); err == nil {
 		t.Fatalf("expected ErrNotFound for unknown id")
 	}
 }
@@ -367,6 +367,6 @@ func TestMemStore_CreditEarnings_DefaultsGrid(t *testing.T) {
 
 // put makes the entry of p like p.
 func put(ctx context.Context, s Store, p *Provider) error {
-	_, err := s.UpdateProvider(ctx, p.ID, func(q *Provider) { *q = *p })
+	_, err := s.UpdateProvider(ctx, p.ID, p.PublicKey, func(q *Provider) { *q = *p })
 	return err
 }

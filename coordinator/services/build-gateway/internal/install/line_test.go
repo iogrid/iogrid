@@ -66,7 +66,7 @@ func (s *slowQuestions) Rights(ctx context.Context, _ string) (Rights, error) {
 func newSlow() (*Service, *slowQuestions) {
 	began := time.Now()
 	store := &slowQuestions{takes: time.Second, file: &File{State: Ready, ProviderID: "mac", Facts: Facts{StartedAt: began}}}
-	return New(Options{Store: store, Storage: s3artifact.NewInMemory(), TrustedSince: func(context.Context, string) (time.Time, error) { return began.Add(-time.Hour), nil }}), store
+	return New(Options{Store: store, Storage: s3artifact.NewInMemory(), Trust: func(context.Context, string) (Trust, error) { return Trust{Since: began.Add(-time.Hour)}, nil }}), store
 }
 
 // ofStrangers are the calls without an account that ask the database, and how often each does.
@@ -336,11 +336,45 @@ func TestCurrent_EndsMeanwhile(t *testing.T) {
 	}
 }
 
+// The mark of a Mac holds for a build that it began with the mark. After the Mac was set up again it is another
+// program, and what the one before had finished under its mark stays what it was.
+func TestTrust(t *testing.T) {
+	at := func(hour int) time.Time { return time.Date(2026, 12, 30, hour, 0, 0, 0, time.UTC) }
+	now := Trust{Since: at(20)}
+	again := Trust{Before: []Period{{From: at(2), Until: at(8)}, {From: at(12), Until: at(16)}}}
+	both := Trust{Since: at(20), Before: again.Before}
+	for what, c := range map[string]struct {
+		trust        Trust
+		began, ended time.Time
+		since        time.Time
+	}{
+		"trusted now":                          {now, at(21), at(22), at(20)},
+		"trusted since it began":               {now, at(20), at(20), at(20)},
+		"trusted later":                        {now, at(19), at(21), time.Time{}},
+		"nothing known":                        {Trust{}, at(3), at(4), time.Time{}},
+		"finished before it was set up again":  {again, at(3), at(8), at(2)},
+		"under the second mark":                {again, at(13), at(14), at(12)},
+		"over the end of a mark":               {again, at(7), at(9), time.Time{}},
+		"over two marks":                       {again, at(7), at(13), time.Time{}},
+		"before the mark":                      {again, at(1), at(3), time.Time{}},
+		"after it was set up again":            {again, at(9), at(10), time.Time{}},
+		"nobody knows when it ended":           {again, at(3), time.Time{}, time.Time{}},
+		"looked at once more, an old build":    {both, at(3), at(4), at(2)},
+		"looked at once more, in between":      {both, at(17), at(18), time.Time{}},
+		"looked at once more, a new build":     {both, at(21), at(22), at(20)},
+		"a period without its begin counts no": {Trust{Before: []Period{{Until: at(8)}}}, at(3), at(4), time.Time{}},
+	} {
+		if got := c.trust.over(c.began, c.ended); !got.Equal(c.since) {
+			t.Errorf("%s: trusted since %v, want %v", what, got, c.since)
+		}
+	}
+}
+
 // Whether we trust a Mac is asked while a person waits. That the person has gone is no error of ours.
 func TestTrusted_TheCallerHasGone(t *testing.T) {
 	var log bytes.Buffer
-	s := New(Options{Logger: slog.New(slog.NewTextHandler(&log, nil)), TrustedSince: func(ctx context.Context, _ string) (time.Time, error) {
-		return time.Time{}, errors.Join(io.ErrUnexpectedEOF, ctx.Err())
+	s := New(Options{Logger: slog.New(slog.NewTextHandler(&log, nil)), Trust: func(ctx context.Context, _ string) (Trust, error) {
+		return Trust{}, errors.Join(io.ErrUnexpectedEOF, ctx.Err())
 	}})
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -349,7 +383,7 @@ func TestTrusted_TheCallerHasGone(t *testing.T) {
 		log bool
 	}{{gone, false}, {t.Context(), true}} {
 		log.Reset()
-		if _, err := s.trusted(c.ctx, "mac", time.Now()); !errors.Is(err, ErrTrustUnknown) || strings.Contains(log.String(), "ERROR") != c.log {
+		if _, err := s.trusted(c.ctx, "mac", time.Now(), time.Now()); !errors.Is(err, ErrTrustUnknown) || strings.Contains(log.String(), "ERROR") != c.log {
 			t.Errorf("%v, log: %s", err, &log)
 		}
 	}

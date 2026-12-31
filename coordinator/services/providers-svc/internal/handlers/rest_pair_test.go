@@ -9,10 +9,17 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 )
 
 // newDaemonCSRPEM mints an ECDSA-P256 keypair, builds a PKCS#10 CSR
@@ -297,5 +304,82 @@ func TestPairDaemonREST_SaysThatTheMachineIsSuspended(t *testing.T) {
 		if status != http.StatusPreconditionFailed || !strings.Contains(reason, "suspended or deactivated by iogrid") {
 			t.Errorf("%v: %d %q", body["check"], status, reason)
 		}
+	}
+}
+
+// It is a new key, so only the mark says that this computer is a stopped one. The installer has to hear it when it asks,
+// and not after it has replaced the program.
+func TestPairDaemonREST_AStoppedComputerWithANewKey(t *testing.T) {
+	h, mark := newTestHandler(t), strings.Repeat("c4", 32)
+	csr, _ := newDaemonCSRPEM(t)
+	token, _ := issueFor(t, h, "owner-1")
+	_, id, _ := postPair(t, h, map[string]any{"pairing_token": token, "csr_pem": csr, "computer_mark": mark})
+	csr, _ = newDaemonCSRPEM(t)
+	token, _ = issueFor(t, h, "owner-1")
+	body := map[string]any{"pairing_token": token, "csr_pem": csr, "computer_mark": mark, "check": true}
+	if status, _, reason := postPair(t, h, body); status != http.StatusOK {
+		t.Errorf("one that is in order: %d %q", status, reason)
+	}
+	if err := h.Store.DeactivateProvider(context.Background(), id, "test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []bool{true, false} {
+		body["check"] = check
+		if status, _, reason := postPair(t, h, body); status != http.StatusPreconditionFailed || !strings.Contains(reason, "suspended or deactivated by iogrid") {
+			t.Errorf("check=%v: %d %q", check, status, reason)
+		}
+	}
+}
+
+// The mark of the hardware comes with a pairing, and nothing that this service says or writes has it (#1075).
+func TestPairDaemonREST_SameComputer(t *testing.T) {
+	var log bytes.Buffer
+	h := newTestHandler(t)
+	h.Log = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx, mark := context.Background(), strings.Repeat("c4", 32)
+	const owner = "3d6f0f0e-6d2b-4a49-8f0e-0d2f6a1f9a11"
+	pair := func(owner, mark string, want int) (id, answer string) {
+		t.Helper()
+		tok, err := h.Store.IssuePairingToken(ctx, owner, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		csr, _ := newDaemonCSRPEM(t) // a new key each time
+		raw, _ := json.Marshal(map[string]any{"pairing_token": tok, "csr_pem": csr, "display_name": "studio", "computer_mark": mark})
+		rr := httptest.NewRecorder()
+		h.PairDaemonREST(rr, httptest.NewRequest(http.MethodPost, "/api/v1/providers/pair", bytes.NewReader(raw)))
+		var out pairingRESTResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || rr.Code != want {
+			t.Fatalf("%d %s, want %d", rr.Code, rr.Body, want)
+		}
+		return out.ProviderID, rr.Body.String()
+	}
+	first, answer := pair(owner, mark, http.StatusOK)
+	again, second := pair(owner, mark, http.StatusOK)
+	if first != again {
+		t.Error("set up again it is another entry")
+	}
+	if other, _ := pair("7a0f2c52-6d0c-4a5c-9a53-0c8f3f0b8d22", mark, http.StatusOK); other == first {
+		t.Error("another owner has the entry")
+	}
+	// What is no mark is none, and stands in nobody's way. Two of them are not one computer.
+	for _, bad := range []string{"", "1234", strings.Repeat("C4", 32), mark + mark, "' OR 1=1 --"} {
+		a, _ := pair(owner, bad, http.StatusOK)
+		if b, _ := pair(owner, bad, http.StatusOK); a == b || a == first {
+			t.Errorf("%q counts as a mark", bad)
+		}
+	}
+	shown := answer + second + log.String()
+	list, err := h.ListProviders(ctx, connect.NewRequest(&providersv1.ListProvidersRequest{OwnerUserId: &commonv1.UUID{Value: owner}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := protojson.Marshal(list.Msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown += string(all)
+	if !strings.Contains(shown, first) || strings.Contains(shown, mark[:16]) || strings.Contains(shown, "mark") {
+		t.Errorf("the mark is told: %s", shown)
 	}
 }

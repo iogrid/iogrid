@@ -20,8 +20,12 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// errSetUpAgain ends the stream of the program from before.
+var errSetUpAgain = connect.NewError(connect.CodeUnauthenticated, errors.New("this machine was set up again, and has another key since"))
 
 // SchedulingHandler implements the SchedulingService gRPC.
 type SchedulingHandler struct {
@@ -183,6 +187,9 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		slog.String("xff", hdr.Get("X-Forwarded-For")),
 	)
 	paused := false // by the owner on the website
+	// The key of the program at the other end. The credential was checked when the stream was opened, and a stream
+	// lives for hours: when the machine is set up again, the one of the program from before ends here.
+	var key []byte
 	for {
 		hb, err := stream.Receive()
 		if err != nil {
@@ -231,7 +238,20 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		// and pushing heartbeats over the wire. Failure here is
 		// non-fatal: the stream stays open and the next heartbeat (~5s)
 		// retries.
-		if is, err := h.Store.UpdateLastSeen(ctx, id, now, saysPaused(hb.GetState())); err != nil {
+		if key == nil {
+			p, err := h.Store.GetProvider(ctx, id)
+			if err == nil {
+				key = p.PublicKey
+				// Between the opening of the stream and its first beat the machine may have been set up again.
+				_, guarded := providerauth.Provider(ctx)
+				if guarded && providerauth.SignedBy(svcauth.Bearer(hdr), func(string) [][]byte { return [][]byte{key} }) != id {
+					return errSetUpAgain
+				}
+			}
+		}
+		if is, err := h.Store.UpdateLastSeen(ctx, id, key, now, saysPaused(hb.GetState())); errors.Is(err, store.ErrNotFound) && key != nil {
+			return errSetUpAgain
+		} else if err != nil {
 			h.Log.Warn("heartbeat: update last_seen_at failed",
 				slog.String("provider_id", id),
 				slog.String("error", err.Error()),
@@ -302,7 +322,7 @@ func (h *SchedulingHandler) applyHeartbeatGeo(ctx context.Context, providerID, i
 	if set(p); p.NetworkInfo == was {
 		return nil
 	}
-	if p, err = h.Store.UpdateProvider(ctx, providerID, set); err != nil {
+	if p, err = h.Store.UpdateProvider(ctx, providerID, p.PublicKey, set); err != nil {
 		return err
 	}
 	h.Log.Info("heartbeat: geo refreshed",

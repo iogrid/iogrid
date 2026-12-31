@@ -49,7 +49,7 @@ spec:
       containers:
         - name: build-gateway
           image: harbor.openova.io/iogrid/build-gateway@sha256:2e97e45d5b432ed05f7240345facce0f4250f32afe6d68a0249cd560791cd207
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

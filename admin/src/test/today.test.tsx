@@ -188,7 +188,8 @@ describe("a new Mac", () => {
   });
 
   it("gets a yes only after a question that says what it means", async () => {
-    macs = [mac(1, asked(hours(2)))];
+    const at = hours(2);
+    macs = [mac(1, asked(at))];
     render(<Today />);
     await screen.findByTestId("new-mac");
     fireEvent.click(button("Let it work : Mac 1"));
@@ -201,7 +202,7 @@ describe("a new Mac", () => {
     });
     fireEvent.click(sheet.getByRole("button", { name: "Let it work" }));
     await title("Nothing needs you.");
-    expect(put.mock.calls).toEqual([[`/api/v1/admin/providers/${id(1)}/build-trust`, { trusted: true, reason: "seen by video" }]]);
+    expect(put.mock.calls).toEqual([[`/api/v1/admin/providers/${id(1)}/build-trust`, { trusted: true, reason: "seen by video", looked_at: at }]]);
     expect(screen.getByRole("status")).toHaveTextContent("Mac 1 may work now.");
   });
 

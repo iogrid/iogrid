@@ -18,6 +18,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
 const (
@@ -42,6 +43,9 @@ const (
 	// signEvery is how often a line is written down, and takeWithin what the database has for a new one.
 	signEvery  = 10 * time.Second
 	takeWithin = 5 * time.Second
+	// askEvery is how often it is asked whether the credential that has opened a line still counts. After a computer
+	// was set up again the program from before must not go on behind its line.
+	askEvery = time.Minute
 	// writeWithin is what a computer has to take one message.
 	writeWithin = 15 * time.Second
 
@@ -144,7 +148,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(MaxBinary)
 	if l := s.open(r.Context(), id, ws); l != nil {
-		s.keep(l, stop.Done())
+		s.keep(l, svcauth.Bearer(r.Header), stop.Done())
 	}
 }
 
@@ -263,7 +267,7 @@ func (s *Server) drop(l *held) {
 }
 
 // keep gives signs of life and returns when the line is over.
-func (s *Server) keep(l *held, stop <-chan struct{}) {
+func (s *Server) keep(l *held, credential string, stop <-chan struct{}) {
 	go func() {
 		every := time.NewTicker(s.of(SignEvery))
 		defer every.Stop()
@@ -280,6 +284,8 @@ func (s *Server) keep(l *held, stop <-chan struct{}) {
 	}()
 	sign := time.NewTicker(s.of(signEvery))
 	defer sign.Stop()
+	askAgain := time.NewTicker(s.of(askEvery))
+	defer askAgain.Stop()
 	var over <-chan time.Time
 	for {
 		select {
@@ -308,6 +314,13 @@ func (s *Server) keep(l *held, stop <-chan struct{}) {
 			if !newest {
 				sign.Stop()
 				l.drain()
+			}
+		case <-askAgain.C:
+			ctx, cancel := context.WithTimeout(context.Background(), takeWithin)
+			_, err := providerauth.Verify(providerauth.Newest(ctx), credential, s.computers.Key)
+			cancel()
+			if errors.Is(err, providerauth.ErrInvalid) {
+				l.end("", "its key counts no more")
 			}
 		case <-over:
 			// Without a bye: this may still be the newest line of the computer, which then has to come again.

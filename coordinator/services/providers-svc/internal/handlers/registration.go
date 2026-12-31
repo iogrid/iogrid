@@ -135,13 +135,14 @@ func (h *RegistrationHandler) PairDaemon(
 	ctx context.Context,
 	req *connect.Request[providersv1.PairDaemonRequest],
 ) (*connect.Response[providersv1.PairDaemonResponse], error) {
-	return h.pairDaemon(ctx, req.Msg, server.ClientIP(req.Header(), req.Peer().Addr))
+	return h.pairDaemon(ctx, req.Msg, server.ClientIP(req.Header(), req.Peer().Addr), "")
 }
 
 func (h *RegistrationHandler) pairDaemon(
 	ctx context.Context,
 	in *providersv1.PairDaemonRequest,
 	clientIP string,
+	hardware store.HardwareMark,
 ) (*connect.Response[providersv1.PairDaemonResponse], error) {
 	if in.GetPairingToken() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("pairing_token required"))
@@ -190,6 +191,7 @@ func (h *RegistrationHandler) pairDaemon(
 		HostInfo:    hostInfoFromProto(in.GetHostInfo()),
 		NetworkInfo: netInfo,
 		PublicKey:   append([]byte(nil), in.GetDaemonPublicKey()...),
+		Hardware:    hardware,
 	}
 	if err := h.Store.Pair(ctx, in.GetPairingToken(), p); err != nil {
 		if errors.Is(err, store.ErrBlocked) {
@@ -234,10 +236,16 @@ var errMachineBlocked = connect.NewError(connect.CodeFailedPrecondition,
 // change. providerID is what the machine calls itself; it counts only with the
 // machine's own key. The answer names no account: a code does not entitle
 // anybody to learn who has the machine.
-func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, publicKey []byte, providerID string, change bool) error {
+func (h *RegistrationHandler) checkAccount(ctx context.Context, token string, publicKey []byte, providerID string, mark store.HardwareMark, change bool) error {
 	owner, err := h.Store.PairingOwner(ctx, token, publicKey)
 	if err != nil {
 		return mapPairingErr(err)
+	}
+	switch stopped, err := h.Store.StoppedComputer(ctx, owner, publicKey, mark); {
+	case err != nil:
+		return mapStoreErr(err)
+	case stopped:
+		return errMachineBlocked
 	}
 	if providerID == "" {
 		return nil
@@ -295,7 +303,7 @@ func (h *RegistrationHandler) UpdateHostInfo(
 			)
 		}
 	}
-	p, err := h.Store.UpdateProvider(ctx, id, func(p *store.Provider) {
+	p, err := h.change(ctx, id, func(p *store.Provider) {
 		if hi := req.Msg.GetHostInfo(); hi != nil {
 			p.HostInfo = hostInfoFromProto(hi)
 		}
@@ -328,10 +336,19 @@ func (h *RegistrationHandler) UpdateCapabilityInventory(
 	return connect.NewResponse(&providersv1.UpdateCapabilityInventoryResponse{Provider: providerToProto(p)}), nil
 }
 
+// change is UpdateProvider for the program that has the machine now.
+func (h *RegistrationHandler) change(ctx context.Context, id string, change func(*store.Provider)) (*store.Provider, error) {
+	p, err := h.Store.GetProvider(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return h.Store.UpdateProvider(ctx, id, p.PublicKey, change)
+}
+
 // report stores what a machine can do and changes with host what is known of the
 // machine itself.
 func (h *RegistrationHandler) report(ctx context.Context, id string, can store.Capability, host func(*store.HostInfo)) (*store.Provider, error) {
-	p, err := h.Store.UpdateProvider(ctx, id, func(p *store.Provider) {
+	p, err := h.change(ctx, id, func(p *store.Provider) {
 		p.Capabilities = can
 		host(&p.HostInfo)
 		p.LastSeenAt = time.Now().UTC()

@@ -50,7 +50,7 @@ spec:
       containers:
         - name: identity-svc
           image: harbor.openova.io/iogrid/identity-svc@sha256:f4a50ce82596621ac13a5a88abcfa712b54beac6e0c0be1a8307b9dd18cd092e
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

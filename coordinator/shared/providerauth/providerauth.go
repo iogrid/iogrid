@@ -12,10 +12,12 @@
 //
 // The token does not expire, like a customer's API key. It stops working when
 // the provider is suspended or deactivated, when its owner removes it, and when
-// the host is paired again with a new key.
+// the host is paired again with a new key: at once where the new key is used, and
+// elsewhere within keyTTL.
 package providerauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -28,6 +30,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,33 +76,72 @@ func Token(providerID string, key *ecdsa.PrivateKey) (string, error) {
 	return prefix + providerID + "." + hex.EncodeToString(sig), nil
 }
 
-// Verify checks a token and returns the id of the provider it belongs to.
-func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
+// parts reads the id and the signature of a token.
+func parts(token string) (id string, sig []byte, ok bool) {
 	rest, ok := strings.CutPrefix(token, prefix)
 	if !ok {
-		return "", ErrInvalid
+		return "", nil, false
 	}
 	id, sigHex, ok := strings.Cut(rest, ".")
 	if !ok || !idRe.MatchString(id) {
-		return "", ErrInvalid
+		return "", nil, false
 	}
 	sig, err := hex.DecodeString(sigHex)
-	if err != nil {
+	return id, sig, err == nil
+}
+
+// SignedBy returns the provider that a token names if one of the keys of that provider has made it, and else "". It
+// lets nobody in: providers-svc asks it for keys that count no more.
+func SignedBy(token string, keysOf func(providerID string) [][]byte) string {
+	id, sig, ok := parts(token)
+	if !ok || !slices.ContainsFunc(keysOf(id), func(key []byte) bool { return signed(key, id, sig) }) {
+		return ""
+	}
+	return id
+}
+
+// Verify checks a token and returns the id of the provider it belongs to.
+func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
+	id, sig, ok := parts(token)
+	if !ok {
 		return "", ErrInvalid
 	}
 	der, err := keys(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	pub, err := x509.ParsePKIXPublicKey(der)
-	if err != nil {
-		return "", ErrInvalid
+	if signed(der, id, sig) {
+		return id, nil
 	}
-	ec, ok := pub.(*ecdsa.PublicKey)
-	if !ok || !ecdsa.VerifyASN1(ec, digest(id), sig) {
+	// A machine that was set up again has a new key, and a cache may have the old one still.
+	newest, err := keys(Newest(ctx), id)
+	if err != nil {
+		return "", err
+	}
+	if bytes.Equal(newest, der) || !signed(newest, id, sig) {
 		return "", ErrInvalid
 	}
 	return id, nil
+}
+
+// newestKey asks a KeyFunc that has a cache for the key of this moment.
+type newestKey struct{}
+
+// Newest makes Verify count only the key of this moment. It is for a call that stays open, as a stream does: whoever
+// holds it asks about once a minute whether the credential that has opened it still counts, and ends it at an
+// ErrInvalid. Any other error is no answer.
+func Newest(ctx context.Context) context.Context { return context.WithValue(ctx, newestKey{}, true) }
+
+// WantsNewest is for a KeyFunc that has a cache: it must ask past it.
+func WantsNewest(ctx context.Context) bool { return ctx.Value(newestKey{}) != nil }
+
+func signed(der []byte, id string, sig []byte) bool {
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return false
+	}
+	ec, ok := pub.(*ecdsa.PublicKey)
+	return ok && ecdsa.VerifyASN1(ec, digest(id), sig)
 }
 
 // Authenticate returns the provider that sent the request. If the credential
@@ -143,6 +185,9 @@ const (
 	// keyRetry is how long RemoteKeys waits before it asks a providers-svc
 	// again that did not answer.
 	keyRetry = 10 * time.Second
+	// keyPause is how long RemoteKeys reuses a key for a signature that does not fit it. Anybody can send such
+	// signatures, and they must not become as many questions to providers-svc.
+	keyPause = 5 * time.Second
 	// lookupTimeout must stay below the shortest limit of a caller, the 5 s of
 	// the daemon's VPN health report: a caller that gives up first is not
 	// served the last known key.
@@ -175,6 +220,10 @@ type entry struct {
 	confirmed time.Time // when providers-svc last returned it
 	askAgain  time.Time
 	unheard   bool // the last question for it found no providers-svc
+	// When it was last asked for it, nil or closed once that is over, and whether nothing was decided then.
+	asked time.Time
+	over  chan struct{}
+	away  bool
 }
 
 // NewRemote asks the providers-svc at this address.
@@ -193,17 +242,43 @@ func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc
 
 // Key is the KeyFunc.
 func (r *Remote) Key(ctx context.Context, id string) ([]byte, error) {
+	newest := WantsNewest(ctx)
 	r.mu.Lock()
 	e, known := r.cache[id]
+	t := r.now()
+	cached := known && t.Before(e.askAgain)
+	if cached && newest && !t.Before(e.asked.Add(keyPause)) {
+		// Of many at once only this one asks, and it goes on when its caller hangs up: the others wait for it.
+		cached, ctx = false, context.WithoutCancel(ctx)
+		e.asked, e.over = t, make(chan struct{})
+		defer close(e.over)
+		r.cache[id] = e
+	}
 	r.mu.Unlock()
-	if known && r.now().Before(e.askAgain) {
+	if cached && newest && e.over != nil {
+		select {
+		case <-e.over:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		r.mu.Lock()
+		e, known = r.cache[id]
+		r.mu.Unlock()
+		if !known {
+			return nil, ErrInvalid
+		}
+	}
+	switch {
+	case cached && newest && e.away:
+		return nil, errOutage // not "invalid": the caller may have the new key
+	case cached:
 		return e.PublicKey.PublicKey, nil
 	}
 	found, err := r.ask(ctx, id)
 	return found.PublicKey, err
 }
 
-// ask is the answer of now, or in an outage the last one.
+// ask is the answer of now, or in an outage the last one, but for whoever wants the newest.
 func (r *Remote) ask(ctx context.Context, id string) (PublicKey, error) {
 	found, err := lookUp(ctx, r.client, r.url, id)
 	r.mu.Lock()
@@ -211,13 +286,18 @@ func (r *Remote) ask(ctx context.Context, id string) (PublicKey, error) {
 	e, known := r.cache[id] // another request may have got a 404 meanwhile
 	switch t := r.now(); {
 	case err == nil:
-		r.cache[id] = entry{PublicKey: found, confirmed: t, askAgain: t.Add(keyTTL)}
+		r.cache[id] = entry{PublicKey: found, confirmed: t, asked: t, askAgain: t.Add(keyTTL)}
 	case errors.Is(err, ErrInvalid):
 		delete(r.cache, id)
 	case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
-		e.askAgain, e.unheard = t.Add(keyRetry), true
+		e.asked, e.askAgain, e.away, e.unheard = t, t.Add(keyRetry), true, true
 		r.cache[id] = e
-		return e.PublicKey, nil
+		if !WantsNewest(ctx) {
+			return e.PublicKey, nil
+		}
+	case known:
+		e.away = true // an answer that is none, like a 429: those that wait for it must not hear "invalid"
+		r.cache[id] = e
 	}
 	return found, err
 }

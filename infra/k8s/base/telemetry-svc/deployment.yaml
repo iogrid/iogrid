@@ -52,7 +52,7 @@ spec:
         # ---------- telemetry-svc control surface ----------
         - name: telemetry-svc
           image: harbor.openova.io/iogrid/telemetry-svc@sha256:82642dc5e4e85cae2663c1c2c6b779127543c962720c6f5da96a1675ad31cd08
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080
@@ -144,7 +144,7 @@ spec:
         # moment telemetry-svc finishes rendering it on first boot.
         - name: otelcol
           image: otel/opentelemetry-collector-contrib:0.105.0
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           args:
             - --config=/etc/otelcol/config.yaml
           ports:

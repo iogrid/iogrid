@@ -380,11 +380,12 @@ gathered while the log comes in, so nothing reads 64 MB at the end of a build.
 ### 5. Trust
 
 Only an administrator marks a Mac as trusted:
-`PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`. The
+`PUT /api/v1/admin/providers/{id}/build-trust` with `trusted` and `reason`, and for a
+machine that was set up again with `looked_at`. The
 change is written to the provider's audit log with the administrator's id and the
 reason, which its owner sees; the owner cannot set the mark. It belongs to the key the Mac
 had at that moment: a Mac that is paired again with another key is not trusted until it is
-marked again. It belongs to the owner as well: when somebody else pairs the same Mac, the same
+marked again, also when it keeps its entry because its hardware is the same. It belongs to the owner as well: when somebody else pairs the same Mac, the same
 database transaction takes the mark from every entry that has its key.
 
 An owner can ask for the check, and with that he accepts the terms for owners; the version, the

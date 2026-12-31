@@ -22,6 +22,10 @@ var ErrNotTrustable = errors.New("store: a provider that cannot connect cannot b
 // entry would be one for somebody whom nobody has checked.
 var ErrPairedAway = errors.New("store: the machine was paired with another account since")
 
+// ErrLookAgain is returned for a yes when the machine was set up again and the yes does not name the program that is
+// there since then: whoever gives it may have looked at the one before.
+var ErrLookAgain = errors.New("store: the machine was set up again since somebody looked at it")
+
 // byPairing stands in an audit entry where else the administrator stands: the machine was paired
 // with another account.
 const byPairing = "pairing"
@@ -38,6 +42,13 @@ type BuildTrust struct {
 // to, and while that one may connect at all.
 func (p *Provider) Trusted() bool {
 	return !p.BuildTrust.At.IsZero() && p.canConnect() && bytes.Equal(p.BuildTrust.Key, p.PublicKey)
+}
+
+// lookedAt reports whether at names the program that is there now. Under the id of a machine that was set up again
+// there was another one, so a yes has to name this one: with SetUpAt, or with the time of a question that its owner has
+// asked since then. Both are times that we have said, so no clock of anybody else decides.
+func (p *Provider) lookedAt(at time.Time) bool {
+	return p.SetUpAt.IsZero() || at.Equal(p.SetUpAt) || at.Equal(p.Check.AskedAt) && at.After(p.SetUpAt)
 }
 
 func (p *Provider) canConnect() bool {
@@ -68,13 +79,17 @@ func earns(p *Provider, words []AuditEvent) bool {
 func (m *memStore) Earns(_ context.Context, p *Provider) (bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var words []AuditEvent
+	return earns(p, m.wordsOf(p.ID)), nil
+}
+
+// wordsOf are the audit entries of a mark. The caller holds the lock.
+func (m *memStore) wordsOf(id string) (words []AuditEvent) {
 	for _, e := range slices.Backward(m.audits) {
-		if e.ProviderID == p.ID && e.Metadata["transition"] == "build_trust" {
+		if e.ProviderID == id && e.Metadata["transition"] == "build_trust" {
 			words = append(words, e)
 		}
 	}
-	return earns(p, words), nil
+	return words
 }
 
 func (p *pgStore) Earns(ctx context.Context, q *Provider) (bool, error) {
@@ -82,8 +97,15 @@ func (p *pgStore) Earns(ctx context.Context, q *Provider) (bool, error) {
 	if err != nil {
 		return false, ErrNotFound
 	}
+	return earnsNow(ctx, p.pool, id, q)
+}
+
+// earnsNow is that, also within a transaction.
+func earnsNow(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, id uuid.UUID, q *Provider) (bool, error) {
 	// Nothing but the newest word of an administrator counts, and whether a pairing came after it.
-	rows, err := p.pool.Query(ctx, `
+	rows, err := db.Query(ctx, `
 		(SELECT occurred_at, metadata FROM audit_events
 		  WHERE provider_id = $1 AND metadata->>'transition' = 'build_trust' AND metadata->>'by' <> $2
 		  ORDER BY occurred_at DESC, id DESC LIMIT 1)
@@ -113,8 +135,14 @@ func markTrust(p *Provider, trusted bool, by, reason string) (AuditEvent, error)
 		return AuditEvent{}, ErrNotTrustable
 	}
 	p.BuildTrust = BuildTrust{}
-	if trusted {
+	switch {
+	case trusted:
 		p.BuildTrust = BuildTrust{At: now, By: by, Key: p.PublicKey}
+	case by != bySetUp && by != byPairing: // a no of ioGrid is one to all that came from this entry
+		p.before = withoutTrust(p.before)
+		for i := range p.before {
+			p.before[i].Earned = false
+		}
 	}
 	answerCheck(p, trusted, reason, now)
 	return AuditEvent{
@@ -127,7 +155,7 @@ func markTrust(p *Provider, trusted bool, by, reason string) (AuditEvent, error)
 	}, nil
 }
 
-func (m *memStore) SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string) (*Provider, error) {
+func (m *memStore) SetBuildTrust(ctx context.Context, id string, trusted bool, by, reason string, lookedAt time.Time) (*Provider, error) {
 	m.mu.Lock()
 	p, ok := m.providers[id]
 	if !ok {
@@ -138,6 +166,10 @@ func (m *memStore) SetBuildTrust(ctx context.Context, id string, trusted bool, b
 		m.mu.Unlock()
 		return nil, ErrPairedAway
 	}
+	if trusted && p.canConnect() && !p.lookedAt(lookedAt) {
+		m.mu.Unlock()
+		return nil, ErrLookAgain
+	}
 	event, err := markTrust(p, trusted, by, reason)
 	out := *p
 	m.mu.Unlock()
@@ -147,7 +179,7 @@ func (m *memStore) SetBuildTrust(ctx context.Context, id string, trusted bool, b
 	return &out, m.AppendAuditEvent(ctx, event)
 }
 
-func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool, by, reason string) (*Provider, error) {
+func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool, by, reason string, lookedAt time.Time) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return nil, ErrNotFound
@@ -166,6 +198,9 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 			} else if elsewhere {
 				return ErrPairedAway
 			}
+			if !out.lookedAt(lookedAt) {
+				return ErrLookAgain
+			}
 		}
 		before := out.Check
 		if event, err = markTrust(out, trusted, by, reason); err != nil {
@@ -182,10 +217,15 @@ func (p *pgStore) SetBuildTrust(ctx context.Context, idStr string, trusted bool,
 				return err
 			}
 		}
+		if !trusted {
+			if err := saveBefore(ctx, tx, out); err != nil {
+				return err
+			}
+		}
 		_, err = insertAuditEvent(ctx, tx, &event)
 		return err
 	})
-	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) || errors.Is(err, ErrPairedAway) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotTrustable) || errors.Is(err, ErrPairedAway) || errors.Is(err, ErrLookAgain) {
 		return nil, err
 	}
 	if err != nil {

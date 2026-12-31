@@ -69,13 +69,15 @@ type guarded struct {
 	credA, credB string
 	// cached: the key of a removed machine counts for a minute more, as in providerauth.RemoteKeys.
 	cached *atomic.Bool
+	// newKey: provA was set up again. The key from before is in the cache still.
+	newKey *atomic.Bool
 }
 
 // startGuarded runs the service with one build assigned to each of two paired
 // providers.
 func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler) http.Handler) guarded {
 	t.Helper()
-	g := guarded{store: store.NewInMemory(), fwd: &lockedForwarder{}, cached: &atomic.Bool{}}
+	g := guarded{store: store.NewInMemory(), fwd: &lockedForwarder{}, cached: &atomic.Bool{}, newKey: &atomic.Bool{}}
 	ctx, keys := context.Background(), map[string][]byte{}
 	for _, p := range []struct{ id, work, att, build string }{
 		{provA, workA, attA, "build-a"}, {provB, workB, attB, "build-b"},
@@ -118,6 +120,8 @@ func startGuarded(t *testing.T, serviceToken string, before ...func(http.Handler
 			switch {
 			case !ok:
 				return nil, providerauth.ErrInvalid
+			case g.newKey.Load() && id == provA && providerauth.WantsNewest(ctx):
+				return keys[provB], nil
 			case g.disp.Removed(ctx, id) && !g.cached.Load():
 				return nil, &providerauth.RemovedError{Key: k}
 			}
@@ -433,6 +437,22 @@ func TestGuard_DispatchStream(t *testing.T) {
 	}
 	if got := g.fwd.forwarded(); len(got) != 1 || got[0].buildID != "build-a" {
 		t.Errorf("forwarded %+v, want only build-a", got)
+	}
+
+	// The machine is set up again, and nothing but the key says so: a cache has let the stream in after that.
+	home := g.disp.ConnectionByProviderID(provA)
+	if home == nil || !g.disp.Check(ctx, home) {
+		t.Fatalf("its stream ends too early: %v", home)
+	}
+	g.newKey.Store(true)
+	if g.disp.Check(ctx, home) || g.disp.ConnectionByProviderID(provA) != nil {
+		t.Fatal("the stream of the program from before stays open")
+	}
+	for err = nil; err == nil; {
+		_, err = s.Receive()
+	}
+	if connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Errorf("what it hears: %v", err)
 	}
 	_ = s.CloseRequest()
 }

@@ -32,7 +32,7 @@ func TestAsOrigin(t *testing.T) {
 
 // Only a clear yes with its time makes a Mac a trusted one. What is no clear answer is an
 // error, and then nobody gets a link and none is used up.
-func TestTrustedSince(t *testing.T) {
+func TestTrustOf(t *testing.T) {
 	since := time.Date(2026, 1, 2, 3, 4, 5, 678901000, time.UTC)
 	for name, c := range map[string]struct {
 		status int
@@ -40,6 +40,7 @@ func TestTrustedSince(t *testing.T) {
 		want   time.Time
 		fails  bool
 	}{
+		"set up again":     {200, `{"trusted":false,"trusted_before":[{"from":"2026-01-02T03:04:05.678901Z","until":"2026-01-03T03:04:05Z"}]}`, time.Time{}, false},
 		"trusted":          {200, `{"trusted":true,"owner_user_id":"x","trusted_at":"2026-01-02T03:04:05.678901Z","trusted_by":"y"}`, since, false},
 		"not trusted":      {200, `{"trusted":false,"owner_user_id":"x"}`, time.Time{}, false},
 		"without its time": {200, `{"trusted":true}`, time.Time{}, true},
@@ -54,16 +55,19 @@ func TestTrustedSince(t *testing.T) {
 			w.WriteHeader(c.status)
 			_, _ = io.WriteString(w, c.body)
 		}))
-		got, err := trustedSince(ts.URL+"/", "token")(context.Background(), "a/b")
-		if !got.Equal(c.want) || (err != nil) != c.fails {
+		got, err := trustOf(ts.URL+"/", "token")(context.Background(), "a/b")
+		if !got.Since.Equal(c.want) || (err != nil) != c.fails {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
+		if again := name == "set up again"; again && (len(got.Before) != 1 || !got.Before[0].From.Equal(since) || got.Before[0].Until.Day() != 3) || !again && got.Before != nil {
+			t.Errorf("%s: before %v", name, got.Before)
+		}
 		ts.Close()
-		if _, err := trustedSince(ts.URL, "token")(context.Background(), "a/b"); err == nil {
+		if _, err := trustOf(ts.URL, "token")(context.Background(), "a/b"); err == nil {
 			t.Errorf("%s: no error when nobody answers", name)
 		}
 	}
-	if _, err := trustedSince("", "token")(context.Background(), "a"); err == nil {
+	if _, err := trustOf("", "token")(context.Background(), "a"); err == nil {
 		t.Error("no error without an address")
 	}
 }

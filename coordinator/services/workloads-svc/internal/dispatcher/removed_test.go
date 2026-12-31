@@ -3,10 +3,12 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 )
 
@@ -317,6 +319,93 @@ func TestCheck_AStreamWithNothingNew(t *testing.T) {
 	see("at once", false, false)
 }
 
+// The stream of the program from before ends when the machine was set up again, and the new program has only what it
+// has said itself.
+func TestCheck_TheMachineWasSetUpAgain(t *testing.T) {
+	for how, end := range map[string]func(e *buildEnv, d *D, old *Connection){
+		"its next check": func(e *buildEnv, d *D, old *Connection) {
+			if d.Check(bg, old) {
+				t.Error("it stays")
+			}
+		},
+		"the stream of the new one": func(_ *buildEnv, d *D, _ *Connection) {
+			if stays, _ := d.Allowed(bg, "mac-1"); !stays {
+				t.Error("the new program gets no stream")
+			}
+		},
+		"the first question of the new one": func(e *buildEnv, d *D, _ *Connection) { e.poll(d, newMac("mac-1")) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.replica()
+			old := &Connection{ProviderID: "mac-1", Snapshot: scheduler.ProviderSnapshot{IOSBuildEnabled: true, GPUEnabled: true, SupportedTypes: []string{"gpu", "ios_build"}}}
+			d.Register(old)
+			e.mu.Lock()
+			e.trusted["mac-1"] = Trust{SetUpAt: time.Now().UTC().Add(time.Millisecond)}
+			e.mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+			end(e, d, old)
+			select {
+			case <-old.Dropped():
+			default:
+				t.Error("the stream of the program from before is open")
+			}
+			next := &Connection{ProviderID: "mac-1"}
+			d.Register(next)
+			if next.Snapshot.IOSBuildEnabled || next.Snapshot.GPUEnabled || len(next.Snapshot.SupportedTypes) > 0 {
+				t.Errorf("the new program has what the old one could do: %+v", next.Snapshot)
+			}
+			if !d.Check(bg, next) {
+				t.Error("the new program loses its stream")
+			}
+		})
+	}
+	// One that a cache has let in with the old key after that: only its key tells it apart.
+	e := newBuildEnv(t)
+	d := e.replica()
+	counts := true
+	late := &Connection{ProviderID: "mac-1", Snapshot: scheduler.ProviderSnapshot{GPUEnabled: true}, Counts: func(context.Context) bool { return counts }}
+	d.Register(late)
+	if stays, _ := d.Allowed(bg, "mac-1"); !stays || !d.Check(bg, late) || d.ConnectionByProviderID("mac-1") != late {
+		t.Error("a stream whose key counts ends")
+	}
+	counts = false
+	if stays, _ := d.Allowed(bg, "mac-1"); !stays || d.ConnectionByProviderID("mac-1") != nil {
+		t.Error("the stream of the old key stays beside the new one")
+	}
+	if d.Check(bg, late) {
+		t.Error("it stays at its next check")
+	}
+}
+
+// A program asks for builds and for programs in two questions. After the machine was set up again the new one has asked
+// one of them, and nothing goes there for what only the one before has asked.
+func TestPoll_TheMachineWasSetUpAgain(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	programs := e.computer("mac-1", "ada")
+	e.poll(d, newMac("mac-1"))
+	takes := func(when string, builds bool) {
+		t.Helper()
+		e.poll(d, programs)
+		m, err := e.st.Mac(bg, "mac-1")
+		if err != nil || m.Takes(store.PlatformIOS) != builds || !m.Takes(store.PlatformProgram) {
+			t.Errorf("%s: it takes %q, %v; builds: want %v", when, m.Platforms, err, builds)
+		}
+	}
+	takes("both questions of one program", true)
+	time.Sleep(2 * time.Millisecond)
+	e.mu.Lock()
+	again := e.trusted["mac-1"]
+	again.SetUpAt = time.Now().UTC()
+	e.trusted["mac-1"] = again
+	e.mu.Unlock()
+	time.Sleep(2 * time.Millisecond)
+	takes("set up again, and it has not asked for builds", false)
+	e.poll(d, newMac("mac-1"))
+	takes("it has asked for builds too", true)
+}
+
 // A computer with a program is taken out: the program goes on elsewhere, and where the computer was is
 // forgotten. It is so whether gateway-bff says it or the computer asks once more, and not before.
 func TestRemoved_ItsPlaceIsForgotten(t *testing.T) {
@@ -356,6 +445,68 @@ func TestRemoved_ItsPlaceIsForgotten(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A Mac is set up again and polls under the same id (#1075). What the program from before had is nobody's: the build
+// waits for its next Mac, the phone ends. What the new program gets stays, also with the next polls.
+func TestPoll_AfterTheMacWasSetUpAgain(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.replica()
+	d.BuildsPerMac, d.DemosWait = 2, DemosWaitNever
+	two := newMac("mac-1")
+	two.MaxBuilds = 2
+	phone, build := e.submit(d, "demo=true"), e.submit(d)
+	before := e.poll(d, two)
+	if len(before) != 2 {
+		t.Fatalf("mac-1 gets %+v, want the phone and the build", before)
+	}
+	for _, h := range before {
+		e.report(d, h.Attempt, store.StatusRunning)
+	}
+	other := e.submit(d)
+	e.report(d, e.take(d, "mac-2", other), store.StatusRunning)
+
+	e.elapsed += time.Minute
+	e.mu.Lock()
+	e.trusted["mac-1"] = Trust{SetUpAt: d.now()}
+	e.mu.Unlock()
+	e.elapsed += time.Second
+	active, handovers, err := d.Poll(bg, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range before {
+		if slices.Contains(active, h.Attempt.ID) {
+			t.Error("the new program is told of what the one before had")
+		}
+		if err := d.Report(bg, h.Build.ID, h.Attempt.ID, store.StatusSucceeded, "", nil); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("a late report of the program from before: %v", err)
+		}
+	}
+	if w := e.want(phone, store.StatusFailed); !strings.Contains(w.Result.Note, "set up again") {
+		t.Errorf("the phone: %q", w.Result.Note)
+	}
+	if w, err := e.st.GetWorkload(bg, build.ID); err != nil || w.GivenBack != 1 || w.Status == store.StatusFailed {
+		t.Errorf("the build: %+v, %v", w, err)
+	}
+	e.want(other, store.StatusRunning)
+
+	// Whatever it gets from now on is its own.
+	if len(handovers) == 0 {
+		e.elapsed += WaitAgain
+		handovers = e.poll(d, two)
+	}
+	if len(handovers) != 1 || handovers[0].Build.ID != build.ID {
+		t.Fatalf("the new program gets %+v, want the build", handovers)
+	}
+	e.report(d, handovers[0].Attempt, store.StatusRunning)
+	for range 3 {
+		e.elapsed += 10 * time.Second
+		if active, _, err := d.Poll(bg, two); err != nil || !slices.Contains(active, handovers[0].Attempt.ID) {
+			t.Errorf("the new program loses what it got: %v, %v", active, err)
+		}
+	}
+	e.want(build, store.StatusRunning)
 }
 
 // A computer that an administrator has stopped gets nothing new. A build and a program that ends by itself go to

@@ -589,6 +589,10 @@ export interface MachineProgram {
   refused: boolean;
   /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
   paused_at?: string;
+  /** Another one of his, silent since this one was added: he is asked whether it is this one, set up again. */
+  same_as?: { id: string; name: string; seen_at: string };
+  /** The program that was there before it was set up again has spoken since, at this time: there are two computers. */
+  old_key_seen_at?: string;
   /** Since when ioGrid has stopped it, and the reason for its owner. What runs there goes to its end. */
   stopped_at?: string;
   stopped_why?: string;

@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { randomBytes, randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
 
 import { ACTIVE, Machine, PAUSED, PROVIDERS } from "../machine";
 import { signIn } from "../session";
@@ -22,6 +22,14 @@ const MAC = {
   cpu_logical_cores: 10,
 };
 
+/** The one-time code in the line that the website gives him. */
+async function pairCode(page: Page): Promise<string> {
+  await page.goto("/macs/new/get?system=mac");
+  await page.getByRole("button", { name: "Get the line" }).click();
+  const text = await page.getByTestId("install-command").innerText();
+  return /IOGRID_PAIR_CODE='?([^\s']+)/.exec(text)![1]!;
+}
+
 test("an owner asks for our look at his Mac, reads the answer, pauses it, and takes it out", async ({
   page,
   context,
@@ -29,12 +37,7 @@ test("an owner asks for our look at his Mac, reads the answer, pauses it, and ta
   test.skip(!PROVIDERS, "needs the services of with-backend.sh");
   test.slow();
   await signIn(context, { id: randomUUID(), email: "alice@example.com" });
-  const command = async () => {
-    await page.goto("/macs/new/get?system=mac");
-    await page.getByRole("button", { name: "Get the line" }).click();
-    const text = await page.getByTestId("install-command").innerText();
-    return /IOGRID_PAIR_CODE='?([^\s']+)/.exec(text)![1]!;
-  };
+  const command = () => pairCode(page);
   const answer = async (trusted: boolean, reason: string) => {
     const said = await page.request.put(`${PROVIDERS}/internal/v1/providers/${mac.id}/build-trust`, {
       headers: { authorization: `Bearer ${process.env.IOGRID_SERVICE_TOKEN}` },
@@ -116,4 +119,39 @@ test("an owner asks for our look at his Mac, reads the answer, pauses it, and ta
   await mac.reportIn(MAC);
   await page.goto("/macs");
   await expect(check.getByRole("button", { name: /^Ask us to look/ }), "nobody has looked at it since").toBeVisible();
+});
+
+test("a computer that is set up again stands once on its owner's page", async ({ page, context }, testInfo) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  test.slow();
+  await signIn(context, { id: randomUUID(), email: "bob@example.com" });
+  // Each time a new key, as after the program was removed. The hardware is the same.
+  const hardware = randomBytes(32).toString("hex");
+  const setUp = async (key: string) => {
+    const mac = new Machine(page.request, "Studio Mac", testInfo.outputPath(key), hardware);
+    expect(await mac.pair(await pairCode(page))).toBe(200);
+    return mac;
+  };
+  const once = async () => {
+    await page.goto("/macs");
+    await expect(page.getByRole("main")).toContainText("Studio Mac");
+    await expect(page.getByRole("main")).not.toContainText("(2)");
+    await expect(page.getByRole("switch", { name: /^Share Studio Mac/ })).toHaveCount(1);
+  };
+
+  const first = await setUp("first.key");
+  const second = await setUp("second.key");
+  expect(second.id).toBe(first.id);
+  expect(await first.reports(MAC), "the old key").toBe(401);
+  await second.reportIn(MAC);
+  await once();
+
+  await page.getByRole("button", { name: "Take it out Studio Mac" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Take it out" }).click();
+  await expect(page.getByText("What it earned stays yours.")).toBeVisible();
+  const third = await setUp("third.key");
+  expect(third.id, "it comes back with its history").toBe(first.id);
+  expect([401, 410]).toContain(await second.reports(MAC));
+  await third.reportIn(MAC);
+  await once();
 });

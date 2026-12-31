@@ -59,7 +59,7 @@ spec:
       containers:
         - name: proxy-gateway
           image: harbor.openova.io/iogrid/proxy-gateway@sha256:da76b71fb723403803ed95171a0dc4b9dd9df25784c2b20aa15f77364dd87e5d
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: tls
               containerPort: 8443

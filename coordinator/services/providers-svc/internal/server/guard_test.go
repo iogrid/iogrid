@@ -462,6 +462,6 @@ func TestGuard_HeartbeatStream(t *testing.T) {
 
 // put makes the entry of p like p.
 func put(ctx context.Context, s store.Store, p *store.Provider) error {
-	_, err := s.UpdateProvider(ctx, p.ID, func(q *store.Provider) { *q = *p })
+	_, err := s.UpdateProvider(ctx, p.ID, p.PublicKey, func(q *store.Provider) { *q = *p })
 	return err
 }

@@ -189,6 +189,7 @@ gateway-bff POST /api/v1/provide/machines/{id}/build-check fault {"terms":"2026-
 gateway-bff POST /api/v1/provide/machines/{id}/switch-off fault {"platforms":["ios"]}
 gateway-bff POST /api/v1/provide/machines/{id}/program fault {"version":"0.1.8"}
 gateway-bff POST /api/v1/provide/machines/{id}/pause fault {"on":true}
+gateway-bff POST /api/v1/provide/machines/{id}/other-computer fault
 gateway-bff DELETE /api/v1/provide/machines/{id} fault
 gateway-bff POST /api/v1/provide/pairing-tokens fault|429 {}
 gateway-bff GET /api/v1/provide/pairing-tokens/{id} fault

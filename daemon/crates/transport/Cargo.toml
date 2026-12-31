@@ -27,6 +27,8 @@ prost-types = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 rustls-pemfile = { workspace = true }
+# The mark of the computer at pairing, see same_computer.rs. rustls brings it in already.
+ring = "0.17"
 bytes = { workspace = true }
 rand = "0.8"
 uuid = { workspace = true }
