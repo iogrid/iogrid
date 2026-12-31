@@ -80,6 +80,9 @@ Pause: the apps of a phone and what they have saved stay. Open apps are closed, 
 has not saved itself is gone. The next opening begins at the Home screen. A phone that has got no
 command for 10 minutes pauses itself; --idle sets another time, from 1m to 2h.
 
+When a phone could not be saved the last time, "open" says so, and as of when it opens. When it has
+waited for that save it does not open the older version by itself, and ends with 4: "open" once more.
+
 A build that you bring while the phone is open is on it from its next opening on. Until then "start"
 opens the older one, and "start", "look" and "list" say so. They also say when the phone did not take
 an app, and why; "start" ends with 7 then, also when it has opened an older build that is still there.
@@ -598,9 +601,6 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 	if err != nil {
 		return err
 	}
-	if phone.State == "deleted" {
-		return isDeleted(phone)
-	}
 	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, most)
 	defer cancel()
@@ -609,20 +609,33 @@ func (p *phoneTool) open(ctx context.Context, who string, idle, most time.Durati
 		ID  string `json:"id"`
 		Key string `json:"viewer_key"`
 	}
-	for said := false; ; {
-		err := p.call(ctx, true, http.MethodPost, phonePath(phone.ID)+"/open", map[string]any{"idle_seconds": int(idle.Seconds())}, &opening)
-		var no *apiError
-		if err == nil {
-			break
+	for waited := false; ; waited = true {
+		if phone.State == "deleted" {
+			return isDeleted(phone)
 		}
-		if !errors.As(err, &no) || no.code != "saving" {
-			return p.tooLong(whole, ctx, most, err)
+		if phone.State != "saving" {
+			if lost := phone.lost(); lost != "" && phone.State != "running" {
+				if waited { // whoever waits for a save counts on it, so the older version does not open by itself
+					return refuse(exitNotOpen, "%s. \"iogrid phone open %s\" opens it all the same", lost, phone.ID)
+				}
+				p.say("%s", lost)
+			}
+			err := p.call(ctx, true, http.MethodPost, phonePath(phone.ID)+"/open", map[string]any{"idle_seconds": int(idle.Seconds())}, &opening)
+			var no *apiError
+			if err == nil {
+				break
+			}
+			if !errors.As(err, &no) || no.code != "saving" {
+				return p.tooLong(whole, ctx, most, err)
+			}
 		}
-		if !said {
-			said = true
+		if !waited {
 			p.say("the phone is paused, and its files are still being saved from the last time")
 		}
 		wait(ctx, 3*p.pause)
+		if phone, err = p.phone(ctx, phone.ID); err != nil {
+			return p.tooLong(whole, ctx, most, err)
+		}
 	}
 	is := &pass{Phone: phone.ID, Name: phone.Name, Platform: phone.Platform, Service: p.c.base, Demo: opening.ID, Key: opening.Key, Idle: int(idle.Seconds())}
 	if err := p.keeps(is); err != nil {

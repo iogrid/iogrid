@@ -94,6 +94,8 @@ is in the field, or `start` opened an older build because the phone did not take
 
 - **What a pause keeps:** the apps and their files, with their sign-ins and settings. Open apps are closed, what an app has not saved itself is gone,
   and the next opening begins at the Home screen. So let your agent save in the app before it pauses.
+- **A save can fail,** for example when the Mac under the phone loses its line. Then the phone opens as it was at the save before, and `open` says as of when. If it has waited
+  for that save, it does not open the older version by itself and ends with 4: call `open` once more if that is all right.
 - **An older build can run.** `bring` does not change an open phone. Until you pause it and open it again, `start`, `look`, `list` and `open` say which build
   runs and which one waits, with the name of the file and the time when you sent it.
 - **An app can be refused.** What its file shows is refused when you bring it: no code for `arm64-v8a`, made for a newer Android, no code at all, no icon that opens it.

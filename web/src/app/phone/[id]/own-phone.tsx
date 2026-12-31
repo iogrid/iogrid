@@ -209,7 +209,8 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       if (now) setPhone(now);
       // It goes on by itself only with all that he did, and only where nobody has opened it meanwhile.
       if (now && moves && (now.state === "running" || (stands && losesWork(now)))) return setStage({ at: "message", words: stopped("moving", now), after: now });
-      if (stands && saves) return void open();
+      // It has said that it opens when all is saved. When the last save did not work he hears that first, and opens it himself.
+      if (stands && saves) return losesWork(now) ? setStage({ at: "door" }) : void open();
       if (stands) return setStage((s) => (s.at === "message" ? { ...s, after: now } : s));
       timer = setTimeout(look, AGAIN);
     };

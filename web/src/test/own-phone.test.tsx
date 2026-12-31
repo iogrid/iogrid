@@ -1255,6 +1255,23 @@ describe("the page of a phone", () => {
     expect(Socket.all).toHaveLength(1);
   });
 
+  it("does not open an older version by itself when that save did not work", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    refused["POST /open"] = [409, "saving"];
+    state = "saving";
+    begins();
+    await show();
+    refused = {};
+    state = "paused";
+    more = { keeps_data: true, data: before, trouble: "cut_off" };
+    await later(3_000);
+    expect(document.body).toHaveTextContent(`It opens as it was ${when(before.saved_at)}. Anything you did after that is lost: the Mac stopped before it could save it.`);
+    await later(10_000);
+    expect(opened(), "he has not said yes").toBe(1);
+    await press("Open it");
+    expect(opened()).toBe(2);
+  });
+
   // What a day is called is asked when the test runs, as the page does. When the file is loaded it can be the day before.
   const asSaved = (): string => `Do not wait, open it as ${when(data.saved_at)}`;
   const fresh = (): string => "Do not wait, open it fresh";
