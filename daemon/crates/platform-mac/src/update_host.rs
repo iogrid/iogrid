@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use iogrid_update::tools::{self, files_in, heard, is_one_file, own_folder, remove, write_whole};
+use iogrid_update::tools::{
+    self, files_in, heard, is_one_file, own_folder, remove, wish_in, write_whole,
+};
 pub use iogrid_update::Program;
-use iogrid_update::{by_its_installer, room, No, Not, Patience, System, PATIENCE};
+use iogrid_update::{by_its_installer, room, No, Not, Patience, System, Wish, PATIENCE};
 use serde::Deserialize;
 
 use crate::service::Mac;
@@ -165,8 +167,8 @@ impl System for Host {
         self.mac.at(&self.programs).join("update").join(name)
     }
 
-    fn wish_file(&self) -> PathBuf {
-        self.mac.at(self.state.join(WISH))
+    fn wish(&self) -> Option<Wish> {
+        wish_in(&self.mac.at(self.state.join(WISH)))
     }
 
     fn said_file(&self) -> PathBuf {

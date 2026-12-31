@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::tools::{heard, plain, remove, write_whole};
+use crate::tools::{heard, remove, write_whole};
 use crate::{said, Said, Step, Version, Wish};
 
 /// Why something ended without the new version.
@@ -112,8 +112,9 @@ pub trait System {
     fn patience(&self) -> Patience;
     /// In the folder of root for this. Nobody else can look into it.
     fn file(&self, name: &str) -> PathBuf;
-    /// Where iogridd writes what it wants.
-    fn wish_file(&self) -> PathBuf;
+    /// What iogridd wants. Its words are those of somebody else: nothing in them is believed but
+    /// this.
+    fn wish(&self) -> Option<Wish>;
     /// Where everybody may read how far it is.
     fn said_file(&self) -> PathBuf;
     /// For a line for each try to go back that did not work. It is gone when the machine starts,
@@ -243,7 +244,7 @@ impl<S: System> Job<'_, S> {
             return;
         }
         let mut before = None;
-        while let Some(wish) = self.wish() {
+        while let Some(wish) = self.0.wish() {
             // The system starts this when the file changes, and forgets a change that comes while
             // this runs. So it looks again. What comes after the last look, iogridd says again.
             if before == Some(wish) {
@@ -263,11 +264,6 @@ impl<S: System> Job<'_, S> {
             }
             _ => {}
         }
-    }
-
-    /// iogridd owns the file, so root reads no more than a line.
-    fn wish(&self) -> Option<Wish> {
-        plain(&self.0.wish_file(), 64)?.parse().ok()
     }
 
     fn say(&self, version: Version, step: Step, why: &str) {

@@ -14,10 +14,11 @@ use std::time::Instant;
 pub use iogrid_update::ours::takes_updates;
 use iogrid_update::ours::Ours;
 use iogrid_update::tools::{
-    files_in, free, is_one_file, own_folder, remove, same, words_of, write_whole,
+    files_in, free, is_one_file, own_folder, remove, same, wish_in, words_of, write_whole,
 };
 use iogrid_update::{
-    by_its_installer, room, No, Not, Patience, Program, System, Version, PATIENCE, PROGRAM, WISH,
+    by_its_installer, room, No, Not, Patience, Program, System, Version, Wish, PATIENCE, PROGRAM,
+    WISH,
 };
 
 use crate::answer::{ask, SOCKET};
@@ -354,8 +355,8 @@ impl System for Host {
         self.at(FOLDER).join("job").join(name)
     }
 
-    fn wish_file(&self) -> PathBuf {
-        self.state.join(WISH)
+    fn wish(&self) -> Option<Wish> {
+        wish_in(&self.state.join(WISH))
     }
 
     fn said_file(&self) -> PathBuf {

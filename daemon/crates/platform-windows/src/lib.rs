@@ -7,13 +7,22 @@
 //! A service runs in session 0, where `GetLastInputInfo` does not see the
 //! keyboard and mouse of the signed-in person: there the daemon always looks
 //! idle.
+//!
+//! [`update_host`] is the job that gets new versions of iogridd.
 
-// `forbid(unsafe_code)` would block the Win32 FFI call needed for
-// GetLastInputInfo. We confine `unsafe` to the single FFI line and audit it.
+// `forbid(unsafe_code)` would block the calls of Windows. Each `unsafe` is one of them.
 #![cfg_attr(not(target_os = "windows"), forbid(unsafe_code))]
 #![deny(missing_docs)]
 
 use std::path::PathBuf;
+
+#[cfg(windows)]
+pub mod answer;
+#[cfg(windows)]
+mod this_computer;
+// Elsewhere only its tests use it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod update_host;
 
 /// Service name shown in `services.msc`.
 pub const SERVICE_NAME: &str = "iogridd";

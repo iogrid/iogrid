@@ -166,30 +166,21 @@ pub fn free(df: Command, patience: Duration) -> io::Result<Option<u64>> {
         .map(|free| free / 1000))
 }
 
-/// The words in a plain file of somebody else, `most` bytes at most. Root opens no link there and
-/// nothing that never ends.
-pub fn plain(file: &Path, most: u64) -> Option<String> {
+/// The [`Wish`](crate::Wish) in a file that iogridd owns, so root opens no link there and nothing that never ends,
+/// and reads no more than a line.
+#[cfg(unix)]
+pub fn wish_in(file: &Path) -> Option<crate::Wish> {
+    use std::os::unix::fs::OpenOptionsExt;
     let mut how = fs::OpenOptions::new();
-    how.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        // A folder above it may lead to a pipe of somebody: he does not hear who calls, so he can do nothing
-        // in our name.
-        const SECURITY_ANONYMOUS: u32 = 0;
-        how.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .security_qos_flags(SECURITY_ANONYMOUS);
-    }
+    how.read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     let file = how.open(file).ok()?;
     if !file.metadata().is_ok_and(|it| it.is_file()) {
         return None;
     }
     let mut text = String::new();
-    file.take(most).read_to_string(&mut text).ok()?;
-    Some(text)
+    file.take(64).read_to_string(&mut text).ok()?;
+    text.parse().ok()
 }
 
 /// The file is whole at every moment, also when the power goes.

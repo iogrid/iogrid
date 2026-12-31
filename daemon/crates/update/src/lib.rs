@@ -20,7 +20,8 @@
 //! back, and what the running program says of itself. A Mac asks Apple whose a file is, and the
 //! others look at our own signature ([`signed`] and [`ours`]).
 //!
-//! "Root" is here whoever may change the programs of a computer. On Windows that is the system.
+//! "Root" is here whoever may change the programs of a computer. On Windows that is the system, and
+//! its job asks iogridd for the wish instead of opening the file.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
