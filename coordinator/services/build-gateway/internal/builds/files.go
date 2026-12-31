@@ -879,6 +879,7 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 	_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 		now := s.now()
 		curr.PurgedAt = &now
+		curr.Errors = nil   // they are a part of the log
 		if curr.OwnerGone { // its credit is settled, so nobody asks any more who ordered it
 			curr.Artifacts, curr.ArtifactsOnFailure, curr.StoreFailed = nil, nil, nil
 			curr.SubmittedByUserID, curr.Nonce, curr.SourceSHA256 = "", "", ""

@@ -453,7 +453,7 @@ too. If it was our fault, tell us, and we give the charge back.
 | the files for your iPhones, together | 1000 MB; they do not count above. 100 MB you have for sure, more only while our store has room (`507 store_full`). Of each app only the largest version counts |
 | links for iPhones that you make in 24 hours | 100 |
 | your builds that wait or run | 20 |
-| your connections that follow a log | 20 |
+| your connections that follow a log or wait for a build | 20 |
 | builds in one list | 100 |
 
 Above a limit of size the API answers `413` with `too_large` or `too_much_stored`: return less,
@@ -480,8 +480,9 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/xcode-versions` | the Xcode versions, newest first, and the default |
 | `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, `room_left_bytes`, a `warning` if that may be too little, and `source_url` if it waits for your source. With `Idempotency-Key` it can be sent again, see below |
 | `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most three at a time for one workspace, otherwise `503` with `Retry-After` |
-| `GET /v1/builds/{id}` | status, place in the queue, results |
+| `GET /v1/builds/{id}` | status, place in the queue, results, and the [errors](#when-a-build-has-failed) of a build that failed. `?wait=60` answers when the status changes, at the latest after that many seconds (1 to 60) |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
+| `GET /v1/builds/{id}/logs?format=text&tail=300` | the last lines of the log as plain text, at once: 1 to 2000, 300 if you name no number. Fewer when they are more than 4 MB |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `GET /v1/builds/{id}/artifacts-on-failure/{name}` | the same for a file of a failed build |
 | `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone), or [on an Android phone](./build-an-android-app.md#3-get-the-link) |
@@ -545,6 +546,9 @@ the first 20 minutes of their day: `open` for all of them that are open now, tog
 beside them. Neither goes over 129600, which is 90 days. All amounts are texts with whole numbers of 0.000000001 GRID: `"500000000"` is
 0.5 GRID.
 
+**Wait for the end without a connection that stays open:** ask `GET /v1/builds/{id}?wait=60` again and again until `status` is
+one of the last five below. Such a question counts for `lease_secs` as long as it waits.
+
 The status goes `awaiting_credit` (for a moment), `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,
 `rejected`. `status_note` says why.
@@ -578,6 +582,20 @@ FILE` reads this whole answer too.
 | `cancelled` | you have cancelled it, or its lease was over | |
 
 Without a word nobody knows it: the program on that Mac is older than this field.
+
+**The errors.** `errors` are the lines of the log that name one, the first 50, each once, with `text` and, where the line
+says it, `file` and `line`:
+
+```json
+"errors": [
+  {"text": "error: cannot find 'total' in scope", "file": "/Users/admin/work/App/Cart.swift", "line": 12},
+  {"text": "** BUILD FAILED **"}
+]
+```
+
+A build has them from its end on, when `status` is `failed` or `timed_out`, and as long as its log is kept. They come from the
+output of compilers, Xcode, XCTest and Swift Testing. When your command fails with other words there are none, and the end of
+the log says it. `GET /v1/builds` leaves them out.
 
 **Files of a failed build.** What `artifact_paths_on_failure` names is listed in
 `artifacts_on_failure`, with the same fields as a result, and we keep it as long. It never

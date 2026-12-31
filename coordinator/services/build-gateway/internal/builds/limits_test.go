@@ -501,14 +501,14 @@ func TestLimits_ReadersOfALog(t *testing.T) {
 	e.limits.LogReaders = 30
 	pod := e.gateway()
 	for n := range 100 {
-		if _, err := pod.FollowLog("ws-" + string(rune('a'+n/30))); err != nil {
+		if _, err := pod.Follow("ws-" + string(rune('a'+n/30))); err != nil {
 			t.Fatal(n, err)
 		}
 	}
-	if _, err := pod.FollowLog("ws-a"); !errors.Is(err, builds.ErrTooManyReaders) || !strings.Contains(err.Error(), "at most 30") {
+	if _, err := pod.Follow("ws-a"); !errors.Is(err, builds.ErrTooManyReaders) || !strings.Contains(err.Error(), "at most 30") {
 		t.Errorf("one with 30: %v", err)
 	}
-	if _, err := pod.FollowLog("ws-z"); !errors.Is(err, builds.ErrBusy) || strings.Contains(err.Error(), "yours") {
+	if _, err := pod.Follow("ws-z"); !errors.Is(err, builds.ErrBusy) || strings.Contains(err.Error(), "yours") {
 		t.Errorf("one with none: %v", err)
 	}
 }

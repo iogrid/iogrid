@@ -273,7 +273,7 @@ the servers measure it late.
   goes through later, or another Mac makes the result, the build is charged as always.
 
 A customer has at most 20 builds that have not ended, and 20 connections that follow a log
-(settings; `429`).
+or wait for a build (settings; `429`).
 
 Results lie in an S3 bucket for 3 days (setting), as `builds/<id>/results/…`.
 `GET /v1/builds/{id}` lists them with size and SHA-256; its `expires_at` says when
@@ -370,6 +370,12 @@ line counts with its text and 200 bytes more. So it
 can be read after the end, and a restart loses no line. The stream of
 `GET /v1/builds/{id}/logs` ends with `event: end`. A stream that ends without it was
 interrupted: ask again with `Last-Event-ID`.
+
+For a program that cannot hold a stream open, such as an AI agent with a tool for web requests (#869):
+`?format=text&tail=300` answers at once with the last lines, and `GET /v1/builds/{id}?wait=60` when
+the status changes. The one who waits asks the database each second, as a stream of the log does, and
+has one of the same places, so it does not matter which replica hears of the change. `errors` are
+gathered while the log comes in, so nothing reads 64 MB at the end of a build.
 
 ### 5. Trust
 

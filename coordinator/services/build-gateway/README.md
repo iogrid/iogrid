@@ -26,11 +26,11 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 |--------|------|-------------|
 | `POST` | `/v1/builds` | Submit a new iOS build job. Returns `build_id`, `status_url`, `logs_url`. |
 | `GET` | `/v1/builds` | List recent builds for the calling workspace. Supports `?status=` and `?limit=`. |
-| `GET` | `/v1/builds/{id}` | Fetch the current state + artifact metadata. |
+| `GET` | `/v1/builds/{id}` | Fetch the current state + artifact metadata, and the `errors` of a build that failed. With `?wait=60` (1 to 60 seconds) the answer comes when the status changes, at the latest after that time. |
 | `DELETE` | `/v1/builds/{id}` | Request cancellation. Returns 202. The Mac stops at its next poll; the status becomes `cancelled` within half a minute (`BUILD_GATEWAY_REAP_INTERVAL`). |
 | `DELETE` | `/v1/builds/{id}/lease` | The build goes on although its customer does not ask for it any more (`lease_secs`, see the ADR, section 6). |
 | `PUT` | `/v1/builds/{id}/source` | Takes the source of a build with `"source": "upload"`, one `tar.gz`, with `X-Iogrid-Sha256`. |
-| `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. |
+| `GET` | `/v1/builds/{id}/logs` | Server-Sent Events stream of `stdout`/`stderr`, also after the end. Supports `Last-Event-ID` for resume; ends with `event: end`. `?format=text&tail=300` answers at once with the last lines (1 to 2000) as `text/plain`. |
 | `GET` | `/v1/builds/{id}/artifacts/{name}` | The result itself. Supports `Range`. |
 | `PUT` | `/v1/builds/{id}/signed/{result}` | Takes back an app for Android that its maker has signed, with `X-Iogrid-Sha256`. `{result}` is the name of the result without a signature. Anything else than that result with a signature is `422`. |
 | `GET` | `/v1/builds/{id}/artifacts-on-failure/{name}` | A file of a failed build, in the same way as a result. |
@@ -224,7 +224,7 @@ The random part keeps a repeated upload from changing a file that is being read.
 | `BUILD_GATEWAY_MAX_SOURCE_MB`, `BUILD_GATEWAY_MAX_RESULT_MB` | `300`, `500` | Largest source and largest result. |
 | `BUILD_GATEWAY_MAX_BUILD_MB`, `BUILD_GATEWAY_MAX_BUILD_FILES` | `1000`, `50` | The results of one build together. |
 | `BUILD_GATEWAY_MAX_CUSTOMER_MB`, `BUILD_GATEWAY_MAX_STORED_MB` | `2500`, `5000` | What is kept for one customer, and for all together. The second is below the quota of the bucket. |
-| `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log, builds in one list. |
+| `BUILD_GATEWAY_MAX_OPEN_BUILDS`, `BUILD_GATEWAY_MAX_LOG_READERS`, `BUILD_GATEWAY_MAX_LIST` | `20`, `20`, `100` | Builds of a customer that have not ended, their connections that follow a log or wait for a build, builds in one list. |
 | `BUILD_GATEWAY_MAX_CUSTOMER_APPS_MB`, `BUILD_GATEWAY_MAX_STORED_APPS_MB` | two fifths: `1000`, `2000` | The part of these two that apps from people's own devices may take. |
 | `BUILD_GATEWAY_MAX_INSTALL_MB` | `1000` | The files for the phones of one customer together. A fiftieth of `BUILD_GATEWAY_MAX_STORED_MB` each customer has for sure. |
 | `BUILD_GATEWAY_INSTALL_BASE_URL` | `https://iogrid.org` | The host in the links for phones, `https://<host>` and nothing more. Its page is the only one that may read the answers to `/v1/install-links/lookup` and `/download`. |

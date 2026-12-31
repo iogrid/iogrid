@@ -8,9 +8,9 @@
 //
 //	POST   /v1/builds                        submit a new build
 //	GET    /v1/builds                        list recent builds for caller's workspace
-//	GET    /v1/builds/{id}                   status, place in the queue, results
+//	GET    /v1/builds/{id}[?wait=60]         status, place in the queue, results, errors; with wait when the status changes
 //	PUT    /v1/builds/{id}/source            send the source of a build with "source": "upload"
-//	GET    /v1/builds/{id}/logs              SSE stream of stdout/stderr
+//	GET    /v1/builds/{id}/logs              SSE stream of stdout/stderr; ?format=text&tail=300: the last lines, as text
 //	DELETE /v1/builds/{id}                   cancel a build
 //	DELETE /v1/builds/{id}/lease             the build goes on without its customer
 //	GET    /v1/builds/{id}/artifacts/{name}  download a result
@@ -155,12 +155,12 @@ func (h *handlers) mount(r chi.Router) {
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(onlyIDs, h.noPhones)
-			r.With(limit).Get("/{id}", h.getBuild)
+			r.With(middleware.Timeout(maxWait+15*time.Second)).Get("/{id}", h.getBuild)
 			r.With(limit).Delete("/{id}", h.cancelBuild)
 			r.With(limit).Delete("/{id}/lease", h.endLease)
 			r.With(idle).Put("/{id}/source", h.putSource)
 			r.With(h.needInstalls, idle).Put("/{id}/signed/{result}", h.putSigned)
-			r.With(idle).Get("/{id}/logs", h.streamLogs)
+			r.With(idle).Get("/{id}/logs", h.getLogs)
 			r.With(idle).Get("/{id}/artifacts/{name}", h.getArtifact(h.deps.Service.OpenResult))
 			r.With(idle).Get("/{id}/artifacts-on-failure/{name}", h.getArtifact(h.deps.Service.OpenOnFailure))
 		})
@@ -448,15 +448,75 @@ func (h *handlers) listBuilds(w http.ResponseWriter, r *http.Request) {
 
 // --- GET /v1/builds/{id} ----------------------------------------------------
 
+const (
+	maxWait = time.Minute
+	// waitPoll is how often a request that waits looks at the build.
+	waitPoll = time.Second
+)
+
+// getBuild answers at once, or with ?wait=<seconds> when the status changes, at the latest after that
+// time. A build that has ended is never waited for.
 func (h *handlers) getBuild(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.IdentityFrom(r.Context())
-	buildID := chi.URLParam(r, "id")
-	b, err := h.deps.Service.Ask(r.Context(), id.WorkspaceID, buildID)
+	wait, err := wholeNumber(r, "wait", 1, int(maxWait/time.Second), 0)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	b, err := h.deps.Service.Ask(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"))
+	if err == nil && wait > 0 && !b.Status.Terminal() {
+		b, err = h.changed(r.Context(), b, time.Duration(wait)*time.Second)
+	}
 	if err != nil {
 		h.serviceError(w, r, err)
 		return
 	}
 	h.writeBuild(w, r, http.StatusOK, b)
+}
+
+// changed returns b as soon as the customer reads another status than now, or when wait is over or
+// this service stops. It asks the store, so that it does not matter which replica hears of the change.
+func (h *handlers) changed(ctx context.Context, b *builds.Build, wait time.Duration) (*builds.Build, error) {
+	done, err := h.deps.Service.Follow(b.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	ctx, stop := sharedserver.UntilStop(ctx)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	// Whether it still waits in the queue only workloads-svc knows.
+	status := func() builds.Status { return h.deps.Service.Views(ctx, b)[0].Status }
+	tick := time.NewTicker(waitPoll)
+	defer tick.Stop()
+	for before := status(); ; {
+		select {
+		case <-ctx.Done():
+			return b, nil
+		case <-tick.C:
+		}
+		// Unlike an open log this is a sign of the customer: it ends within the minute.
+		if next, err := h.deps.Service.Ask(ctx, b.WorkspaceID, b.ID); err == nil {
+			b = next
+		}
+		if status() != before {
+			return b, nil
+		}
+	}
+}
+
+// wholeNumber reads a number of the query. It returns otherwise if that is not there.
+func wholeNumber(r *http.Request, name string, least, most, otherwise int) (int, error) {
+	q := r.URL.Query()
+	if !q.Has(name) {
+		return otherwise, nil
+	}
+	n, err := strconv.Atoi(q.Get(name))
+	if err != nil || n < least || n > most {
+		return 0, &builds.ErrValidation{Field: name, Message: fmt.Sprintf("must be a whole number from %d to %d", least, most)}
+	}
+	return n, nil
 }
 
 // --- DELETE /v1/builds/{id} -------------------------------------------------

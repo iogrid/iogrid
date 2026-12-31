@@ -109,6 +109,8 @@ type Store interface {
 	// Logs returns the lines that come after the line with number after: up to LogPage of
 	// them, and of LogPageBytes if that is more than one line.
 	Logs(ctx context.Context, id string, after uint64) ([]LogLine, error)
+	// LogTail returns the last n lines, in their order. It begins later if LogTailBytes come after a line.
+	LogTail(ctx context.Context, id string, n int) ([]LogLine, error)
 	DeleteLogs(ctx context.Context, id string) error
 	// Reserve counts a file of the object store, or changes its size. may gets the sums
 	// with it and without earlier tries of it, and an error of may refuses it. Nobody else
@@ -649,6 +651,9 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		c := *b
 		v := &View{Build: &c}
 		out[i] = v
+		if !b.Status.Terminal() {
+			c.Errors = nil // the command may still end well
+		}
 		switch {
 		case b.Status == StatusAwaitingCredit:
 			v.WaitingReason = "nobody knows yet whether your credit is enough; send the same order again"
@@ -1180,6 +1185,7 @@ func (s *Service) takeBack(ctx context.Context, b *Build, givenBack int) (*Build
 		}
 		begun, old = curr.StartedAt != nil, slices.Concat(curr.Artifacts, curr.ArtifactsOnFailure)
 		curr.GivenBack, curr.Artifacts, curr.ArtifactsOnFailure, curr.Statement, curr.StoreFailed = givenBack, nil, nil, nil, nil
+		curr.Errors = nil
 		if !begun {
 			return nil // the customer has not seen anything of that Mac
 		}
