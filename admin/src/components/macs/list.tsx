@@ -100,7 +100,7 @@ function Everything() {
             const [system, hardware] = hostInfoLines(mac.hostInfo);
             return (
               <li key={id} className="stk" data-testid="mac">
-                <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} />
+                <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} model={mac.hostInfo?.model} />
                 <div className="w">
                   <b>
                     <Link href={pageOfMac(id) as Route}>{nameOf(mac)}</Link>

@@ -6,7 +6,7 @@ const AGAIN =
 const CLOSED = `This page is closed. If a new one has opened, go on there. To open one: ${AGAIN}`;
 /** Between two looks, in ms. */
 const LOOK = 2000;
-/** The program starts again when the first switch changes, and nobody answers for a while: it is gone after so
+/** The program starts again when the switch of the AI changes, and nobody answers for a while: it is gone after so
  * many looks. When it is back it knows this page no more, and `iogridd services` opens a new one. */
 const PATIENCE = 36;
 
@@ -152,10 +152,11 @@ function show(now) {
   say(
     words,
     now.wrong ??
-      "The first switch is on by itself on a Mac that builds apps. Each of the other three is off until you switch it on.",
+      "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other three is off until you switch it on.",
   );
   words.classList.toggle("wrong", now.wrong !== null);
   awake(now.awake);
+  by("direct-on").checked = now.demo_direct;
   models(now.models);
   help(now);
   const first = by("parts").hidden;
@@ -193,6 +194,7 @@ function wants(what) {
 }
 
 by("awake-on").addEventListener("change", (e) => wants({ do: "awake", on: e.target.checked }));
+by("direct-on").addEventListener("change", (e) => wants({ do: "demo-direct", on: e.target.checked }));
 by("models-on").addEventListener("change", (e) => wants({ do: "models", on: e.target.checked }));
 by("help-on").addEventListener("change", (e) => wants({ do: "help", on: e.target.checked }));
 by("others-on").addEventListener("change", (e) => wants({ do: "help-others", on: e.target.checked }));

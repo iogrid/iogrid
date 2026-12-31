@@ -131,6 +131,8 @@ impl Code {
 #[derive(Serialize)]
 struct Now<'a> {
     awake: AwakeNow,
+    /// See [`DaemonConfig::demo_direct`].
+    demo_direct: bool,
     models: Models,
     #[serde(flatten)]
     help: HelpNow<'a>,
@@ -272,6 +274,7 @@ impl Services {
         match what {
             What::Look => {}
             What::Awake { on } => self.connector.switch_awake(on).await?,
+            What::DemoDirect { on } => self.connector.switch_demo_direct(on).await?,
             What::Models { on } => {
                 if let Some(why) = why_no_models(looks).filter(|_| on) {
                     return Err(why);
@@ -344,6 +347,7 @@ impl iogrid_ui_bridge::services::Services for Services {
                 builds: config.builds(),
                 slept: self.connector.awake().last_day(),
             },
+            demo_direct: config.demo_direct,
             models: Models {
                 on: config.programs,
                 cannot: why_no_models(&looks),
@@ -558,6 +562,25 @@ mod tests {
         assert_eq!(is(&look().await.unwrap()), (false, false));
         assert_eq!(stored().stays_awake(), Some(false));
         assert!(look().await.unwrap()["awake"]["slept"].is_null());
+    }
+
+    #[tokio::test]
+    async fn the_owner_hides_the_address_of_his_home_from_visitors() {
+        let service = Service::new(true);
+        pair(&service);
+        let person = Person::opens(&service).await;
+        let now = person.clicks(&service, What::Look).await.unwrap();
+        assert_eq!(now["demo_direct"], true);
+        for on in [false, true, false] {
+            let what = What::DemoDirect { on };
+            let now = person.clicks(&service, what).await.unwrap();
+            assert_eq!(now["demo_direct"], on);
+            assert!(now["wrong"].is_null());
+            // What the next phone reads.
+            assert_eq!(DaemonConfig::demo_direct_now(service.dir.path()), on);
+        }
+        sleep(Duration::from_millis(50)).await;
+        assert!(!service.services.renewal.is_due());
     }
 
     #[tokio::test]

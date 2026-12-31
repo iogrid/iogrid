@@ -103,6 +103,8 @@ export type Computer = {
   id: string;
   name: string;
   platform?: string;
+  /** What it says of its model, for its drawing. */
+  model?: string;
   place: string;
   /** Undefined: no service has said whether it is there. */
   there?: boolean;
@@ -132,6 +134,7 @@ export function computers(network: Network | null, offers: Offer[] | undefined, 
         id,
         name: m ? nameOf(m) : p?.name || `Computer ${id.slice(0, 8)}`,
         platform: m?.hostInfo?.platform ?? p?.platform,
+        model: m?.hostInfo?.model,
         place: placeName(v?.region ?? "") || countryName(o?.country ?? ""),
         there: v?.online || (p ? !p.silent : v && false),
         seen: latest(v?.last_seen, p?.seen_at, m?.lastSeenAt),

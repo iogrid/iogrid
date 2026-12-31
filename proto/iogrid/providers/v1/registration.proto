@@ -50,6 +50,10 @@ message HostInfo {
   bool tart_available = 10;
   // The graphics cards on which a customer's program can run. gpu_models has their names too.
   repeated Card cards = 11;
+  // Which model it is, so that it is drawn as its own box whatever its name is. A Mac: what
+  // Apple calls it ("Mac16,10"). Any other computer: "laptop", "desktop" or "server".
+  // Empty: not known. Never a number that belongs to one computer alone.
+  string model = 12;
 }
 
 // Card is one graphics card, as its own driver names it.

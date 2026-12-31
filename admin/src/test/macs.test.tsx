@@ -120,6 +120,20 @@ describe("all machines", () => {
     await waitFor(() => expect(second).toHaveTextContent("could not be loaded"));
   });
 
+  it("draws each as the box that it is, whatever its name is", async () => {
+    const host = (platform: string, model: string) => ({ displayName: "Studio Mac", hostInfo: { platform, model } });
+    macs = [
+      mac(1, { ...host("PLATFORM_MACOS", "Mac16,10"), ...asked("2026-12-25T08:00:00Z") }),
+      mac(2, host("PLATFORM_LINUX", "laptop")),
+      mac(3, host("PLATFORM_WINDOWS", "desktop")),
+      mac(4, host("PLATFORM_MACOS", "Mac99,1")),
+    ];
+    render(<Macs />);
+    const all = await screen.findAllByTestId("mac");
+    expect(all.map((row) => row.querySelector(".os")!.className)).toEqual(["os dev mini", "os dev laptop", "os dev tower", "os dev studio"]);
+    expect(screen.getByRole("region", { name: "Wait for a yes" }).querySelector(".os")).toHaveClass("mini");
+  });
+
   it("finds one by a part of its name or number, and says when not every machine is in the list", async () => {
     macs = [1, 2, 3, 4, 5, 6].map((n) => mac(n, {}));
     more = true;

@@ -23,7 +23,10 @@
 # Options, given like IOGRID_PAIR_CODE. The program keeps the ones marked with *
 # in its settings, so an update does not need them again.
 #   IOGRID_VERSION=0.1.4        this version instead of the newest one
-#   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power
+#   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power. A Mac that
+#                               takes builds does so without this line; 0 lets it
+#                               sleep, and it hears of no order then. The switch is
+#                               on the page of `iogridd services` too
 #   IOGRID_IOS_RUNNER=tart    * Mac: build iOS apps for others, each build in a
 #                               virtual machine of its own (tart), or straight
 #                               on this Mac, without isolation (native), or not
@@ -1052,10 +1055,11 @@ find_network() {
 # Every iogridd of this person, of root and of the system service, also under the
 # file name of the download. Linux cuts the name of a process after 15 characters.
 # pgrep also lists the ones that have ended and that their parent never collected.
+# A new pgrep warns about a pattern that is longer than 15 characters itself.
 processes() {
     ids=$(id -u "$PERSON"),0
     if id "$SERVICE_USER" >/dev/null 2>&1; then ids="$ids,$(id -u "$SERVICE_USER")"; fi
-    pgrep -x -U "$ids" 'iogridd(-(darwin|linux)-.*)?' \
+    pgrep -x -U "$ids" 'iogridd(-[dl].*)?' \
         | while read -r pid; do is_gone "$pid" || echo "$pid"; done
 }
 

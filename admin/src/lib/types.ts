@@ -316,6 +316,8 @@ export interface HostInfo {
   totalMemoryMib?: string | number;
   cpuModel?: string;
   cpuLogicalCores?: number;
+  /** "Mac16,10" of a Mac, else "laptop", "desktop" or "server". Older programs do not say it. */
+  model?: string;
 }
 
 /**

@@ -185,7 +185,7 @@ function Computers({ all, now }: { all: Computer[] | null; now: number }) {
             <tr key={c.id} data-testid="computer">
               <th scope="row">
                 <span className="withos">
-                  <Machine platform={c.platform} name={c.name} />
+                  <Machine platform={c.platform} name={c.name} model={c.model} />
                   <Link href={pageOfComputer(c.id) as Route}>{c.name}</Link>
                 </span>
               </th>
