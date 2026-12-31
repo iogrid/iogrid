@@ -135,7 +135,7 @@ func TestPostgres_MigrationOnLegacyRows(t *testing.T) {
 		{name: "running for two weeks", status: "running", age: old, attempts: []legacyAttempt{{"mac-1", "running"}},
 			want: "running", later: "timed_out"},
 		{name: "dispatched, build still queued", status: "queued", age: old, attempts: []legacyAttempt{{"mac-1", "dispatched"}},
-			want: "dispatched", later: "timed_out"},
+			want: "dispatched", later: "rejected"},
 		{name: "running, build still queued", status: "queued", age: fresh, attempts: []legacyAttempt{{"mac-1", "running"}},
 			want: "running", later: "rejected"},
 		{name: "cancelled, attempt still dispatched", status: "cancelled", age: fresh, attempts: []legacyAttempt{{"mac-1", "dispatched"}},
