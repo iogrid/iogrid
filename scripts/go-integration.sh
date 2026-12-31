@@ -16,11 +16,13 @@
 # found and run, so a new one gates by default. Each gets its own empty
 # database, because the suites drop each other's tables.
 #
+# PART=1 to 5 runs only that part of the packages (part_of below), for the five jobs in CI.
+#
 # The tests in go-integration-not-gated.txt are not run; they are printed with
 # their reason.
 #
 # A package may take LIMIT. That is far more than the slowest one needs (tests/startup,
-# under 3 minutes), and far less than the 30 minutes of the job, so that Go still says
+# under 5 minutes), and far less than the 25 minutes of the job, so that Go still says
 # which tests hang.
 #
 # COORDINATOR_DIR, NOT_GATED and LIMIT are overridden by test-go-integration.sh.
@@ -35,6 +37,17 @@ export PGUSER="${PGUSER:-postgres}" PGPASSWORD="${PGPASSWORD:-postgres}"
 export REDIS_URL="${REDIS_URL:-redis://localhost:6379/0}"
 # Each module with its own go.mod, as in the services' Dockerfiles.
 export GOWORK=off
+
+# part_of <package> - each part takes about as long as the others. What is named nowhere is in the last one.
+part_of() {
+  case "$1" in
+    services/billing-svc/*) echo 1 ;;
+    tests/* | services/payout-svc/*) echo 2 ;;
+    services/build-gateway/cmd/* | services/build-gateway/internal/server) echo 3 ;;
+    services/build-gateway/*) echo 4 ;;
+    *) echo 5 ;;
+  esac
+}
 
 OUT="$(mktemp)"
 trap 'rm -f "$OUT"' EXIT
@@ -70,8 +83,13 @@ done <"$NOT_GATED"
 mapfile -t PACKAGES < <(cd "$COORDINATOR" \
   && grep -rlE '^//go:build .*\bintegration\b' --include='*_test.go' . \
   | sed -e 's|^\./||' -e 's|/[^/]*$||' | sort -u)
+if [ -n "${PART:-}" ]; then
+  for i in "${!PACKAGES[@]}"; do
+    [ "$(part_of "${PACKAGES[i]}")" = "$PART" ] || unset "PACKAGES[i]"
+  done
+fi
 if [ "${#PACKAGES[@]}" -eq 0 ]; then
-  complain "no integration-tagged test found under $COORDINATOR"
+  complain "no integration-tagged test found under $COORDINATOR${PART:+ for part $PART}"
 fi
 
 n=0

@@ -42,10 +42,13 @@ concurrency:
 
 jobs:
   integration:
-    name: Go integration tests (Postgres, Valkey)
+    name: Go integration tests (Postgres, Valkey), ${{ matrix.part }} of 5
     runs-on: ubuntu-24.04
-    # The suite legitimately runs ~24-29m; a 30m cap cancels healthy runs on normal runner variance.
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5] # part_of in scripts/go-integration.sh; together they are 26 minutes
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
@@ -97,4 +100,6 @@ jobs:
 
       # jq, psql and Docker are part of the runner image.
       - name: Integration tests
+        env:
+          PART: ${{ matrix.part }}
         run: bash scripts/with-s3.sh bash scripts/go-integration.sh
