@@ -36,5 +36,6 @@ jobs:
         with:
           go-version: "1.26"
           cache-dependency-path: mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/go.sum
-      - run: go vet ./...
+      # unsafeptr: the bridge gets its logger from Swift as a number, as upstream does.
+      - run: go vet -unsafeptr=false ./...
       - run: go test -race ./entry
