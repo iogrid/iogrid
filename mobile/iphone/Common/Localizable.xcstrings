@@ -4657,37 +4657,37 @@
     }
    }
   },
-  "Safe from future quantum computers too": {
+  "Safe from future quantum computers too, as far as %@": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "محمي أيضًا من حواسيب الكم في المستقبل"
+      "value": "محمي أيضًا من حواسيب الكم في المستقبل، حتى %@"
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Auch vor künftigen Quantencomputern sicher"
+      "value": "Bis %@ auch vor künftigen Quantencomputern sicher"
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "A salvo también de los futuros ordenadores cuánticos"
+      "value": "A salvo también de los futuros ordenadores cuánticos, hasta %@"
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "À l’abri aussi des futurs ordinateurs quantiques"
+      "value": "À l’abri aussi des futurs ordinateurs quantiques, jusqu’à %@"
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Geleceğin kuantum bilgisayarlarına karşı da güvenli"
+      "value": "%@ konumuna kadar geleceğin kuantum bilgisayarlarına karşı da güvenli"
      }
     }
    }

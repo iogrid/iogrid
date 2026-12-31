@@ -135,7 +135,7 @@ struct ProofView: View {
             Section {
                 check(vpn.isOn, "Everything goes through the VPN")
                 check(vpn.seen != nil && vpn.seen?.country == vpn.place?.country, "Websites see \(vpn.place?.countryName ?? "") and not you")
-                if vpn.hasSecondKey { check(true, "Safe from future quantum computers too") }
+                if vpn.isOn, vpn.hasSecondKey, let place = vpn.place { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
                 if let delay = vpn.seen?.delay { LabeledContent("To the internet and back", value: "\(delay) ms") }
             } footer: { Text("Asked just now at 1.1.1.1, through the VPN.") }
             Section("Since \(vpn.since?.formatted(date: .omitted, time: .shortened) ?? "")") {

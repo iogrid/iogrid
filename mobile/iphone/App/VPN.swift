@@ -293,6 +293,7 @@ final class VPN {
     private func ended() {
         (hasStarted, hasBegun, hasAsked) = (false, false, false)
         (speed, history, last, since) = (Speed(), [], nil, nil)
+        hasSecondKey = false
         phase = .off
         forgetProof()
         tellWidgets()
