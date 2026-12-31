@@ -753,7 +753,9 @@ check_service() {
         /home/* | /root/* | /run/*) die 1 "A system service cannot use the state folder $STATE. Leave IOGRID_STATE_DIR out." ;;
     esac
     check_own
-    is_safe_place \
+    # Some systems let a group write in the usual folder of the program. The service runs from there all the
+    # same, but root puts no new version there by itself (fetch).
+    [ "$(dirname "$PROGRAM")" = /usr/local/bin ] || is_safe_place \
         || die 1 "Others than root can change $foreign, so the program of a system service is not safe in $IOGRID_BIN_DIR. Nothing was changed. Leave IOGRID_BIN_DIR out."
     if [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit && ! grep -q IOGRID_STATE_DIR "$SYSTEM_UNIT" \
         && [ -z "$WANT_VPN" ]; then
@@ -770,13 +772,9 @@ check_service() {
     if [ "$WANT_PROGRAMS" = 1 ] || { [ -z "$WANT_PROGRAMS" ] && [ -f "$PLACE_UNIT" ]; }; then check_place; fi
 }
 
-# Linux: may root start the program where it lies? The usual folder is the same one when somebody
-# names it.
+# Linux: is the program root's alone where it lies? Otherwise $foreign says what others can change.
 is_safe_place() {
-    foreign=
-    if [ -n "${IOGRID_BIN_DIR:-}" ] && [ "${IOGRID_BIN_DIR%/}" != /usr/local/bin ]; then
-        find_foreign "$IOGRID_BIN_DIR"
-    fi
+    find_foreign "$(dirname "$PROGRAM")"
     [ -z "$foreign" ]
 }
 
@@ -1681,9 +1679,9 @@ fetch() {
     fi
     if [ "$OS" = linux ]; then
         # A build without our key says no, and so does an older version.
-        if [ "$INIT$PROGRAM_OF" = systemdroot ] && [ ! -f "$PACKAGE_UNIT" ] && is_safe_place \
+        if [ "$INIT$PROGRAM_OF" = systemdroot ] && [ ! -f "$PACKAGE_UNIT" ] \
             && as_user "$PERSON" "$NEW" update-host --can >/dev/null 2>&1; then
-            KNOWS_UPDATES=1
+            if is_safe_place; then KNOWS_UPDATES=1; else UNSAFE=$foreign; fi
         fi
         return 0
     fi
@@ -3064,6 +3062,11 @@ keep_current() {
             || warn "What got new versions of the program is still there. To remove it: sudo rm $UPDATE_UNIT.*"
         as_root systemctl daemon-reload || true
     fi
+    if [ -n "$UNSAFE" ]; then
+        repair="Leave IOGRID_BIN_DIR out"
+        [ "$(dirname "$PROGRAM")" != /usr/local/bin ] || repair="Repair it: sudo chown root '$UNSAFE'; sudo chmod go-w '$UNSAFE'"
+        warn "New versions of the program do not come by themselves, because others than root can change $UNSAFE. $repair. Then run this command again."
+    fi
     on_signals
 }
 
@@ -3228,6 +3231,7 @@ main() {
     RAN=0        # a program ran before
     KNOWS_TOOLS=0 # the new program has the service that gets the tools
     KNOWS_UPDATES=0 # and the one that gets new versions
+    UNSAFE=         # Linux: why root must not get them, a folder that others can change
     KNOWS_PHONES=0 # it runs Android phones on a Mac that is too small for all else
     HAD_UPDATER=0 # the old one has it
     UPDATES_STOPPED=0 # Linux: what starts it does not run

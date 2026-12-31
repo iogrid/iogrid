@@ -52,7 +52,7 @@ sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
     -e "s|/run/systemd/system|$L/run/systemd/system|" \
     -e "s#^        /home/\* | /root/\* | /run/\*)#        $L/home/* | $L/root/* | $L/run/*)#" \
     -e "s|:-/usr/local/bin}|:-$L/usr/local/bin}|" \
-    -e "s|!= /usr/local/bin |!= $L/usr/local/bin |" \
+    -e "s|= /usr/local/bin |= $L/usr/local/bin |" \
     -e "s|/dev/net/tun|$L/tun|" \
     -e "s|find /lib/modules/|find $L/lib/modules/|" \
     -e "s|for tool in ip iptables|for tool in stand-in-ip stand-in-iptables|" \
@@ -779,6 +779,7 @@ for folder in "$bin" "$bin/"; do
     go me "IOGRID_BIN_DIR=$folder"
     same "$rc" 0 "the usual folder of the program by its name"
 done
+chmod 755 "$bin"
 # A link of root may lead to another disk, and an update goes on there.
 mkdir -p "$L/opt/disk"
 ln -s "$L/opt/disk" "$L/opt/link"
@@ -1148,6 +1149,24 @@ for folder in "$L/opt/shared" "$home/bin"; do
     go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$folder"
     no_job "the program in $folder"
     [ ! -e "$folder/iogrid-update" ] || fail "root would start what lies in $folder"
+    [ "$folder" = "$home/bin" ] \
+        || grep -q "do not come by themselves, because others than root can change $folder. Leave IOGRID_BIN_DIR out" "$work/out" \
+        || fail "$folder: it does not say why"
+done
+# The usual folder is no exception, but the service itself runs from there.
+for kind in person system; do
+    new_machine
+    [ "$kind" = person ] || an_identity "$L/var/lib/iogrid"
+    go me IOGRID_PAIR_CODE=good
+    job_waits "$kind: the usual folder"
+    chmod 775 "$bin"
+    go me
+    no_job "$kind: a group can write in the usual folder"
+    grep -q "others than root can change $bin. Repair it: sudo chown root '$bin'; sudo chmod go-w '$bin'. Then run this" "$work/out" \
+        || fail "$kind: it does not say what to do"
+    chmod 755 "$bin"
+    go me
+    job_waits "$kind: the usual folder after the repair"
 done
 echo "passed: only a program that is root's alone is changed by root"
 

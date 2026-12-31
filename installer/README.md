@@ -318,7 +318,7 @@ already it opens nothing and asks nothing.
 
    The programs know the key by the variable `UPDATE_KEY` of the repository, its public half: 32 bytes in base64. A
    second one, for the day when the key changes, is `UPDATE_KEY_NEXT`. A program that is built without them does not
-   update itself.
+   update itself. The run of a tag then goes on, and says so in a warning and in its summary.
 
 The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
