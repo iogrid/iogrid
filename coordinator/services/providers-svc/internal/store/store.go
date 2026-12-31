@@ -70,6 +70,9 @@ type HostInfo struct {
 	// Cards are the graphics cards on which a customer's program can run, with their sentence
 	// for the owner where one cannot.
 	Cards []Card
+	// Model is what Apple calls a Mac ("Mac16,10"), or "laptop", "desktop" or "server". Empty:
+	// not known.
+	Model string
 }
 
 // Card is one graphics card, as its own driver names it (providers/v1.Card).

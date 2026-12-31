@@ -162,6 +162,7 @@ func hostInfoFromProto(h *providersv1.HostInfo) store.HostInfo {
 		DockerAvailable: h.GetDockerAvailable(),
 		TartAvailable:   h.GetTartAvailable(),
 		Cards:           cardsFromProto(h.GetCards()),
+		Model:           modelOf(h.GetModel()),
 	}
 }
 
@@ -198,6 +199,7 @@ func hostInfoToProto(h store.HostInfo) *providersv1.HostInfo {
 		DockerAvailable: h.DockerAvailable,
 		TartAvailable:   h.TartAvailable,
 		Cards:           cardsToProto(h.Cards),
+		Model:           h.Model,
 	}
 }
 

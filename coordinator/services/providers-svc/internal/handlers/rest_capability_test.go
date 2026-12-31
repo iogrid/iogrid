@@ -105,6 +105,7 @@ func facts() map[string]any {
 		"total_memory_mib":   16384,
 		"cpu_model":          "Apple M1",
 		"cpu_logical_cores":  8,
+		"model":              "Mac16,10",
 	}
 }
 
@@ -133,7 +134,7 @@ func TestCapabilityReportREST_TellsWhatTheMachineIs(t *testing.T) {
 	}
 	want := store.HostInfo{
 		Platform: store.PlatformMacOS, Architecture: "arm64", OSVersion: "macOS 26.5.1 Tahoe",
-		DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8,
+		DaemonVersion: "0.1.4", TotalMemoryMiB: 16384, CPUModel: "Apple M1", CPULogicalCores: 8, Model: "Mac16,10",
 		// The report does not speak of these.
 		GPUModels: []string{"a GPU"}, TartAvailable: true,
 	}
@@ -169,6 +170,47 @@ func TestCapabilityReportREST_TellsWhatTheMachineIs(t *testing.T) {
 	report(map[string]any{"platform": "plan9", "architecture": "riscv64"})
 	if got := host(); got.Platform != "" || got.Architecture != "" || got.CPUModel != "Apple M1" {
 		t.Errorf("a system that nobody knows here: %+v", got)
+	}
+}
+
+// The model comes from a computer of somebody. What is none of ours is not kept, and costs nothing else.
+func TestCapabilityReportREST_Model(t *testing.T) {
+	h := newTestHandler(t)
+	id := machine(t, h).ID
+	for said, want := range map[any]string{
+		"Mac16,10":                "Mac16,10",
+		"MacBookPro16,1":          "MacBookPro16,1",
+		"laptop":                  "laptop",
+		strings.Repeat("M", 32):   strings.Repeat("M", 32),
+		nil:                       "", // an older program
+		"":                        "",
+		strings.Repeat("M", 33):   "",
+		"Mac16,10\n":              "",
+		"<img src=x>":             "",
+		"Mаc16,10":                "", // the second letter is a Russian one
+		"SERIAL-1 of my computer": "",
+	} {
+		body := facts()
+		if body["model"] = said; said == nil {
+			delete(body, "model")
+		}
+		if rr := postCapabilities(t, h, id, body); rr.Code != http.StatusOK {
+			t.Fatalf("%q: status %d, %s", said, rr.Code, rr.Body)
+		}
+		p, err := h.Store.GetProvider(context.Background(), id)
+		if err != nil || p.HostInfo.Model != want || p.HostInfo.CPUModel != "Apple M1" {
+			t.Errorf("%q: stored %+v, %v", said, p.HostInfo, err)
+		}
+		// So the lists of its owner and of the administrator have it, and the other way in is as strict.
+		shown := providerToProto(p).GetHostInfo()
+		if shown.GetModel() != want {
+			t.Errorf("%q: shown %q", said, shown.GetModel())
+		}
+		if text, ok := said.(string); ok {
+			if shown.Model = text; hostInfoFromProto(shown).Model != want {
+				t.Errorf("%q came in the other way", said)
+			}
+		}
 	}
 }
 
