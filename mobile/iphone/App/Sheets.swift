@@ -8,7 +8,7 @@ struct Panel<Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            Form { content.listRowBackground(Color.white.opacity(0.06)) }
+            Form { content.listRowBackground(Color.veil.opacity(0.06)) }
                 .contentMargins(.top, 8, for: .scrollContent)
                 .listSectionSpacing(.compact)
                 .scrollContentBackground(.hidden)
@@ -41,8 +41,8 @@ struct ProtectionView: View {
     @State private var number = (try? Identity.mine())?.shown ?? ""
 
     /// What the tunnel has to hear of.
-    private struct Told: Equatable { let shield: Shield, always: Choices.Always, trusted: [String] }
-    private var state: Told { Told(shield: choices.shield, always: choices.always, trusted: choices.trusted) }
+    private struct Told: Equatable { let shield: Shield, isDouble: Bool, always: Choices.Always, trusted: [String] }
+    private var state: Told { Told(shield: choices.shield, isDouble: choices.isDouble, always: choices.always, trusted: choices.trusted) }
 
     var body: some View {
         Panel(title: "Protection") {
@@ -60,6 +60,12 @@ struct ProtectionView: View {
                 case .ads, .family: Text("In every app. The names of websites are looked up by AdGuard, through the VPN, so it does not learn who you are.")
                 case .threats: Text("In every app. The names of websites are looked up by Quad9, through the VPN, so it does not learn who you are.")
                 }
+            }
+            Section {
+                Toggle(isOn: $choices.isDouble) { Label("Through two countries", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill") }
+                    .tint(.sun)
+            } footer: {
+                Text("In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.")
             }
             Section {
                 Picker(selection: $choices.always) {
@@ -86,11 +92,16 @@ struct ProtectionView: View {
                 Label("“Hey Siri, connect ioGrid”", systemImage: "waveform")
                 Link(destination: URL(string: "shortcuts://")!) { Label("Open Shortcuts", systemImage: "square.2.layers.3d.fill") }
             } footer: { Text("Say it, put it on the Action button, or let it happen by itself when you arrive somewhere.") }
-            Section("Who sees what") {
+            Section {
+                NavigationLink { LooksView() } label: {
+                    LabeledContent { Text(Look.now.name) } label: { Label("Appearance", systemImage: "paintpalette.fill") }
+                }
+            }
+            Section("Your privacy") {
                 fact("lock.shield.fill", "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one. Nothing leaves beside it.")
-                fact("eye.slash.fill", "Your internet provider sees that you use a VPN, and not what you open.")
-                fact("desktopcomputer", "The computer you go out through sees which servers you reach, as your provider does without a VPN. What you read and write on websites with a lock stays closed to it.")
-                fact("person.fill.questionmark", "ioGrid knows a number and no name. It counts how much goes through, not what.")
+                fact("eye.slash.fill", "What you open stays closed to your internet provider. It knows only that you use a VPN.")
+                fact("desktopcomputer", "What you read and write on websites with a lock stays closed to the computer you go out through. It knows only which servers you reach, as your provider does without a VPN.")
+                fact("person.fill.questionmark", "ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.")
             }
             Section {
                 Button {
@@ -101,7 +112,7 @@ struct ProtectionView: View {
                 }
                 .foregroundStyle(Color.ink)
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-            } footer: { Text("Support asks for this number. It is all that the VPN knows about you.") }
+            } footer: { Text("Support asks for this number. The VPN does not know your name.") }
         }
         .onChange(of: state) { Task { await vpn.adopt() } }
     }
@@ -118,7 +129,7 @@ struct ProofView: View {
     @State private var vpn = VPN.shared
 
     var body: some View {
-        Panel(title: "What websites see") {
+        Panel(title: "Your connection") {
             Section {
                 if let seen = vpn.seen {
                     let country = Place(id: seen.country.lowercased() + "-")
@@ -134,8 +145,11 @@ struct ProofView: View {
             }
             Section {
                 check(vpn.isOn, "Everything goes through the VPN")
-                check(vpn.seen != nil && vpn.seen?.country == vpn.place?.country, "Websites see \(vpn.place?.countryName ?? "") and not you")
-                if vpn.isOn, vpn.hasSecondKey, let place = vpn.place { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
+                check(vpn.seen != nil && vpn.seen?.country == vpn.place?.country, "Websites see \(vpn.place?.countryName ?? "")")
+                if vpn.isOn, let place = vpn.place {
+                    if let entry = vpn.entry { check(true, "In at \(entry.name): the computer in \(place.name) does not see your address") }
+                    if vpn.hasSecondKey { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
+                }
                 if let delay = vpn.seen?.delay { LabeledContent("To the internet and back", value: "\(delay) ms") }
             } footer: { Text("Asked just now at 1.1.1.1, through the VPN.") }
             Section("Since \(vpn.since?.formatted(date: .omitted, time: .shortened) ?? "")") {
@@ -163,7 +177,7 @@ struct Welcome: View {
         VStack(alignment: .leading, spacing: 18) {
             Spacer()
             Text("Be anywhere.").font(.display(44)).accessibilityAddTraits(.isHeader)
-            Text("Every light is a computer of the ioGrid network. Tap one, and the internet sees you there.")
+            Text("Every light is a computer of the ioGrid network. Tap one and browse from there.")
                 .font(.title3).foregroundStyle(Color.soft)
             VStack(alignment: .leading, spacing: 14) {
                 Label("No sign-up, no name, no e-mail", systemImage: "person.fill.questionmark")
@@ -177,5 +191,33 @@ struct Welcome: View {
         }
         .padding(24)
         .background(LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .night.opacity(0.92), location: 0.52), .init(color: .night, location: 0.62)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+    }
+}
+
+/// The sets of colours. A tap shows the whole app in them.
+struct LooksView: View {
+    var body: some View {
+        List {
+            ForEach(Look.all.indices, id: \.self) { i in
+                Button { Look.choose(i) } label: {
+                    HStack(spacing: 14) {
+                        HStack(spacing: -8) {
+                            ForEach(Array([Look.all[i].night, Look.all[i].ice, Look.all[i].sun].enumerated()), id: \.offset) {
+                                Circle().fill($0.element).strokeBorder(Color.veil.opacity(0.3)).frame(width: 28, height: 28)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                        Text(Look.all[i].name).foregroundStyle(Color.ink)
+                        Spacer()
+                        if i == Look.index { Image(systemName: "checkmark").foregroundStyle(Color.sun) }
+                    }
+                }
+                .accessibilityAddTraits(i == Look.index ? .isSelected : [])
+                .listRowBackground(Color.veil.opacity(0.06))
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.night.opacity(0.6))
+        .navigationTitle("Appearance")
     }
 }

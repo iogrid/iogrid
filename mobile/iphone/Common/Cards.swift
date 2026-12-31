@@ -9,7 +9,7 @@ struct WorldCard: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(moment.isOn ? "Protected" : "Visible", systemImage: moment.isOn ? "lock.fill" : "lock.open")
+                Label(moment.isOn ? "Protected" : "Off", systemImage: moment.isOn ? "lock.fill" : "lock.open")
                     .font(.caption.weight(.semibold)).foregroundStyle(moment.isOn ? Color.sun : Color.soft)
                 Spacer(minLength: 0)
                 if let place = moment.place {
@@ -21,8 +21,8 @@ struct WorldCard: View {
                 Toggle(isOn: moment.isOn, intent: SwitchIntent()) {
                     Text(moment.isOn ? "Disconnect" : "Connect").font(.footnote.weight(.bold)).frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .foregroundStyle(moment.isOn ? Color.ink : Color.night)
-                        .background(moment.isOn ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(Color.sun), in: .capsule)
+                        .foregroundStyle(moment.isOn ? Color.ink : Color.onSun)
+                        .background(moment.isOn ? AnyShapeStyle(Color.veil.opacity(0.14)) : AnyShapeStyle(Color.sun), in: .capsule)
                 }
                 .toggleStyle(Bare()).padding(.top, 4)
             }
@@ -37,7 +37,7 @@ struct WorldCard: View {
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(Color.ink).padding(.horizontal, 12).frame(maxHeight: .infinity)
-                            .background(.white.opacity(0.1), in: .rect(cornerRadius: 14))
+                            .background(Color.veil.opacity(0.1), in: .rect(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
                     }
@@ -74,7 +74,7 @@ struct TripView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(isStale ? "ioGrid" : state.trouble ?? (state.isThere ? String(localized: "You are in \(place.name)") : String(localized: "Going to \(place.name)")))
                     .font(.headline).foregroundStyle(Color.ink)
-                Text(isStale ? "Open the app to see where you are" : state.isThere ? "Protected" : state.trouble == nil ? "One moment" : "You are visible")
+                Text(isStale ? "Open the app to see where you are" : state.isThere ? "Protected" : state.trouble == nil ? "One moment" : "The VPN is off")
                     .font(.subheadline).foregroundStyle(Color.soft)
             }
             Spacer(minLength: 0)

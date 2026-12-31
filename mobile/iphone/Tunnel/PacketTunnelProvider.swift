@@ -54,7 +54,13 @@ actor Engine {
     /// The old way is gone, and nobody has answered on a new one.
     private var isLost = false
     /// The way that WireGuard has and that has not answered yet. It may still do so.
-    private var untried: (order: Order, session: Coordinator.Session)?
+    private var untried: Way?
+    /// The last way through one computer alone. While our server gives none, it is the way back from two computers.
+    private var single: (way: Way, settings: TunnelConfiguration)?
+    /// WireGuard has that way now.
+    private var isStraight = false
+    /// The first of two computers may be the one that has gone, so another try takes the next one.
+    private var turn = 0
 
     /// Of our server, for the time when nobody at the other end leads to a name server.
     private var addresses: [String] = []
@@ -72,16 +78,33 @@ actor Engine {
         let mine = latest
         isBusy = true
         defer { isBusy = false }
-        let (session, settings) = try await way(for: order)
+        var (way, settings) = try await search(for: order)
+        // As long as the tunnel is not up the name is still found.
+        await lookUp()
         try stillWanted(mine)
         try await call { self.adapter.start(tunnelConfiguration: settings, completionHandler: $0) }
         do {
-            try await handshake(settings, within: 20, for: mine)
+            // Our server may still name a first computer that has gone a moment ago.
+            var others = min(order.entry?.places.count ?? 1, 3) - 1
+            while true {
+                do {
+                    try await handshake(settings, within: order.entry == nil ? 20 : 10, for: mine)
+                    break
+                } catch Problem.noAnswer where others > 0 {
+                    others -= 1
+                    turn += 1
+                    isLost = true
+                    (way, settings) = try await search(for: order)
+                    try stillWanted(mine)
+                    try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+                }
+            }
         } catch {
             await halt()
             throw error
         }
-        arrived(order, session)
+        remember(way, settings)
+        arrived(way)
         report.since = .now
         watch = Task { await self.keepWatch() }
     }
@@ -123,35 +146,83 @@ actor Engine {
             isBusy = false
             show(moving: isLost)
         }
-        let (session, settings) = try await way(for: order)
+        if order.entry != nil, isStraight, let single {
+            // Whoever asks for two computers does not want one any more, also when no way through two is found. So this
+            // is the order from now on, and nobody is at the other end until there are two.
+            (self.order, isLost, untried) = (order, true, nil)
+            try await take(nobody(insteadOf: single.settings))
+            isStraight = false
+            try stillWanted(mine)
+        }
+        if order.entry == nil, let old = self.order, old.entry != nil, old.place == order.place {
+            // Nor does anybody want two after this. They go on until there is a way through one, and do not come back.
+            self.order = order
+        }
+        let (way, settings) = try await search(for: order)
         try stillWanted(mine)
+        try await take(settings)
+        remember(way, settings)
+        isLost = true
+        untried = way
+        try await handshake(settings, within: 20, for: mine)
+        arrived(way)
+    }
+
+    /// A way, and what WireGuard has to know for it.
+    private func search(for order: Order) async throws -> (Way, TunnelConfiguration) {
+        do {
+            let way = try await way(for: order)
+            return (way, try tunnel(of: way))
+        } catch {
+            // Back from two computers to the one of before: our server need not agree to that once more.
+            guard isLost, let single, single.way.order == order, single.way.ends > .now else { throw error }
+            return single
+        }
+    }
+
+    private func remember(_ way: Way, _ settings: TunnelConfiguration) {
+        isStraight = way.first == nil
+        if isStraight { single = (way, settings) }
+    }
+
+    /// Gives WireGuard another way. It counts from 0 then.
+    private func take(_ settings: TunnelConfiguration) async throws {
         await count()
         let old = before
         before = (report.received, report.sent)
         do {
             try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+        } catch WireGuardAdapterError.refusedConfiguration(let why) {
+            // The way before has gone all the same.
+            (isLost, untried) = (true, nil)
+            throw WireGuardAdapterError.refusedConfiguration(why)
         } catch {
             before = old
             throw error
         }
-        isLost = true
-        untried = (order: order, session: session)
-        try await handshake(settings, within: 20, for: mine)
-        arrived(order, session)
+    }
+
+    /// The same tunnel to a computer that does not exist, so that everything still goes into it and nothing comes out.
+    /// The one before is forgotten: it cannot begin anew by itself either.
+    private func nobody(insteadOf way: TunnelConfiguration) -> TunnelConfiguration {
+        var none = PeerConfiguration(publicKey: PrivateKey().publicKey)
+        none.allowedIPs = way.peers.flatMap(\.allowedIPs)
+        return TunnelConfiguration(name: way.name, interface: way.interface, peers: [none])
     }
 
     private func stillWanted(_ mine: Int) throws {
         if isStopped || mine != latest { throw Problem.broken }
     }
 
-    private func arrived(_ order: Order, _ session: Coordinator.Session) {
-        self.order = order
+    private func arrived(_ way: Way) {
+        order = way.order
         isLost = false
         untried = nil
-        report.place = session.place
-        report.hasSecondKey = !(session.secondKey ?? "").isEmpty
-        ends = Date(timeIntervalSinceNow: Self.lasts)
-        log.info("through \(session.place, privacy: .public)")
+        report.place = way.last.session.place
+        report.entry = way.first?.session.place
+        report.hasSecondKey = way.last.secondKey != nil
+        ends = way.ends
+        log.info("through \(self.report.entry ?? "", privacy: .public) \(self.report.place, privacy: .public)")
     }
 
     /// Tells the app and iOS. Not before the first arrival: iOS would take it for one.
@@ -160,9 +231,59 @@ actor Engine {
         provider.say(moving: moving)
     }
 
-    private func way(for order: Order) async throws -> (Coordinator.Session, TunnelConfiguration) {
+    /// One computer on the way, as our server has named it.
+    private struct Hop: Sendable {
+        let order: Order
+        let session: Coordinator.Session
+        let secondKey: Data?
+    }
+
+    /// Everything for one order: the computer to go out at, and the one to go in at when there are two.
+    private struct Way: Sendable {
+        let order: Order
+        let first: Hop?
+        let last: Hop
+        let ends = Date(timeIntervalSinceNow: Engine.lasts)
+    }
+
+    private func way(for order: Order) async throws -> Way {
+        guard let entry = order.entry else { return Way(order: order, first: nil, last: try await hop(for: order)) }
+        async let last = hop(for: order)
+        let start = turn
+        for i in entry.places.indices {
+            do {
+                let first = try await hop(for: order.into(entry.places[(start + i) % entry.places.count], by: entry))
+                // The next try goes on behind this one, also when others before it were not there.
+                turn = start + i
+                return Way(order: order, first: first, last: try await last)
+            } catch let problem as Problem where problem == .nobodyThere {
+                _ = try await last // when nobody is at the place itself, that is what there is to say
+            }
+        }
+        _ = try await last
+        // Not straight on: then the last computer would see the phone.
+        throw Problem.noEntry
+    }
+
+    private func hop(for order: Order) async throws -> Hop {
         let second = SecondKey()
         let session = try await session(for: order, asking: second?.question ?? "")
+        guard let answer = session.secondKey, !answer.isEmpty else { return Hop(order: order, session: session, secondKey: nil) }
+        // The other end has mixed it in already and lets nobody in without it.
+        guard let theirs = Data(base64Encoded: session.peerKey), let mine = Data(base64Encoded: order.publicKey),
+              let key = second?.key(from: answer, theirs: theirs, mine: mine)
+        else { throw Problem.broken }
+        return Hop(order: order, session: session, secondKey: key)
+    }
+
+    private func tunnel(of way: Way) throws -> TunnelConfiguration {
+        let tunnel = try tunnel(to: way.last)
+        tunnel.entry = try way.first.map { try self.tunnel(to: $0) }
+        return tunnel
+    }
+
+    private func tunnel(to hop: Hop) throws -> TunnelConfiguration {
+        let (order, session) = (hop.order, hop.session)
         guard let mine = PrivateKey(base64Key: order.privateKey), let address = IPAddressRange(from: session.address),
               let key = PublicKey(base64Key: session.peerKey), let endpoint = Endpoint(from: session.peerEndpoint)
         else { throw Problem.broken }
@@ -178,12 +299,8 @@ actor Engine {
         // pass beside it.
         other.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
         other.persistentKeepAlive = 25
-        if let answer = session.secondKey, !answer.isEmpty {
-            // The other end has mixed it in already and lets nobody in without it.
-            guard let shared = second?.key(from: answer, theirs: key.rawValue, mine: mine.publicKey.rawValue) else { throw Problem.broken }
-            other.preSharedKey = PreSharedKey(rawValue: shared)
-        }
-        return (session, TunnelConfiguration(name: session.id, interface: phone, peers: [other]))
+        other.preSharedKey = hop.secondKey.flatMap(PreSharedKey.init(rawValue:))
+        return TunnelConfiguration(name: session.id, interface: phone, peers: [other])
     }
 
     private func session(for order: Order, asking question: String) async throws -> Coordinator.Session {
@@ -220,21 +337,22 @@ actor Engine {
     private func keepWatch() async {
         var pulse = Pulse()
         var pause: TimeInterval = 5
-        let host = Coordinator.base.host() ?? ""
-        addresses = await Task.detached { Direct.addresses(of: host) }.value
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
+            if addresses.isEmpty { await lookUp() }
             // No counters: WireGuard rests because the phone itself has no internet.
             guard !Task.isCancelled, !isBusy, let now = await counters(), !isBusy, waiting == 0, let order else { continue }
             if isLost, now.handshake != nil, let untried {
-                arrived(untried.order, untried.session)
+                arrived(untried)
                 pulse = Pulse()
             } else if pulse.isLost(now, at: .now) {
                 isLost = true
             }
             show(moving: isLost)
-            guard isLost || Date.now > ends else { continue }
-            log.info("no answer any more, looking for another way")
+            // Two computers that nobody wants any more: our server had no answer when somebody switched them off.
+            guard isLost || Date.now > ends || (order.entry == nil && report.entry != nil) else { continue }
+            log.info("looking for another way")
+            if isLost { turn += 1 }
             do {
                 try await move(to: order)
                 pulse = Pulse()
@@ -245,6 +363,11 @@ actor Engine {
                 pause = min(pause * 2, 20)
             }
         }
+    }
+
+    private func lookUp() async {
+        let host = Coordinator.base.host() ?? ""
+        addresses = await Task.detached { Direct.addresses(of: host) }.value
     }
 
     // MARK: WireGuard

@@ -130,6 +130,22 @@ let trace = "fl=1\nh=1.1.1.1\nip=203.0.113.7\nts=1\nvisit_scheme=https\nloc=CH\n
 check("the address and the country are read", Seen(trace, delay: 46) == Seen(address: "203.0.113.7", country: "CH", delay: 46))
 check("another answer is none", Seen("<html>", delay: nil) == nil)
 
+// ── Through two countries ──
+
+let near = ["it-milan", "de-frankfurt", "jp-tokyo", "ch-zurich", "sg-singapore", "zz-nowhere"].map(Place.init(id:))
+let muscat = Point(latitude: 23.6, longitude: 58.6)
+check("in at large crossings near the phone, the nearest first", Array(Place.entries(among: near, to: Place(id: "us-ohio"), from: muscat).map(\.id).prefix(4)) == ["it-milan", "de-frankfurt", "sg-singapore", "jp-tokyo"])
+check("then those that nobody has seen lately", Place.entries(among: near, to: Place(id: "us-ohio"), from: muscat).map(\.id).suffix(2) == ["se-stockholm", "fr-paris"])
+check("also before the first list has come", Place.entries(among: [], to: Place(id: "us-ohio"), from: muscat).count == 6)
+check("never in the country where one goes out", !Place.entries(among: near, to: Place(id: "it-milan"), from: muscat).contains { $0.country == "IT" })
+check("without a clock that says where: near the place itself", Place.entries(among: near, to: Place(id: "kr-seoul"), from: nil).first?.id == "jp-tokyo")
+var both = Order(place: "jp-tokyo", shield: .ads, account: "1", customer: "c", privateKey: "a", publicKey: "b")
+check("an order of before has no entry", Order(text: both.text)?.entry == nil && !both.text.contains("entry"))
+both.entry = .init(places: ["it-milan"], privateKey: "x", publicKey: "y")
+check("an order with two computers comes through", Order(text: both.text) == both)
+let first = both.into("it-milan", by: both.entry!)
+check("the first computer gets a key of its own and no word of the second", first.place == "it-milan" && first.publicKey == "y" && first.privateKey == "x" && first.entry == nil)
+
 // ── The second key ──
 
 let old = #"{"session_id":"s","peer_public_key":"k","peer_endpoint":"1.2.3.4:5","customer_inner_cidr":"10.66.0.2/32","region":"ch-zurich"}"#
