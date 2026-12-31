@@ -45,8 +45,8 @@ closed at once, and with a version that comes by itself after a day ([below](#a-
 A program that a customer lets run without an end goes on for that day in each case. With
 `now` an open phone is saved and closed, however far the new version is on that Mac, also where it does
 not come or has failed, because the server takes all away ten minutes after it: its customer opens it on
-another Mac, and a build goes to another Mac; the change begins at the latest three minutes after it
-has heard that word. Customers of the VPN are not counted: their connection stops for the seconds of the
+another Mac, and a build goes to another Mac; the change begins at the latest a little over four minutes
+after it has heard that word. Customers of the VPN are not counted: their connection stops for the seconds of the
 restart and goes on. An image for builds that is being prepared is not waited for: that begins again.
 
 #### A phone that has to go
@@ -57,8 +57,8 @@ for work (`renews`, at most ten seconds later), and the rest is ours. `build-gat
 phone ends, 70 seconds on, and `demo-gateway` tells the page (`warning` with `moving`), which counts the
 seconds down. If the Mac takes it back in that time, the phone stays. At the end the opening is closed with
 the reason `moving`, and nothing is charged from then on. A phone that stays is then saved, for up to ten
-minutes, and only after that its machine ends and the change begins; with `now` it has what is left of the
-three minutes. Its page opens it again by itself, on a Mac that is free or in the line for one, which costs
+minutes, and only after that its machine ends and the change begins; with `now` it has three minutes for
+that. Its page opens it again by itself, on a Mac that is free or in the line for one, which costs
 nothing. If nobody is at the page the phone is paused, with its data, and one press opens it. A phone
 without data is gone, the page says so, and offers a new one.
 

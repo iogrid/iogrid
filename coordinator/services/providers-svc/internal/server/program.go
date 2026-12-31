@@ -24,7 +24,7 @@ import (
 // version; the machine gets it itself, and takes only what Apple has signed for us.
 
 // cutAfter: a program that hears that a version comes at once saves its phones and ends within
-// three minutes. One that has not after this time does not obey, and loses its orders.
+// five minutes. One that has not after this time does not obey, and loses its orders.
 const cutAfter = 10 * time.Minute
 
 // tried: when a version has run so long, it has shown that it works. The Mac itself takes ten

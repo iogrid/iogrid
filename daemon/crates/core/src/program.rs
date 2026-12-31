@@ -40,8 +40,9 @@ const ANSWER: Duration = Duration::from_secs(30);
 const ASK: Duration = Duration::from_secs(60);
 /// The poller may have asked for a build just before this machine began to stay free.
 const SETTLED: Duration = Duration::from_secs(30);
-/// A version that comes now gives phones so long to move and to be saved.
-const GRACE: Duration = Duration::from_secs(180);
+/// A version that comes now gives phones so long: 80 seconds in which their users read that they move (`toMove` in
+/// build-gateway, and one poll), and then three minutes to be saved.
+const GRACE: Duration = Duration::from_secs(80 + 180);
 /// Root has one try after the other. Longer than a download may take there.
 const STUCK: Duration = Duration::from_secs(5 * 3600);
 /// After a download that broke.
@@ -745,8 +746,9 @@ mod tests {
             (true, false, Some(Step::Ready), 86_400, 86_400, false, State::Waiting, day, None),
             (true, false, Some(Step::Ready), 86_500, 86_500, true, State::Installing, day, install),
             (true, true, Some(Step::Ready), 86_400, 100, false, State::Waiting, all, None),
-            (true, true, Some(Step::Ready), 9, 100, false, State::Waiting, all, None),
-            (true, true, Some(Step::Ready), 9, 200, false, State::Installing, all, install),
+            // Its phones have their 80 seconds, and then three minutes to be saved.
+            (true, true, Some(Step::Ready), 9, 250, false, State::Waiting, all, None),
+            (true, true, Some(Step::Ready), 9, 260, false, State::Installing, all, install),
             (true, false, Some(Step::Installing), 9, 40, true, State::Installing, new, None),
             // Its last word was lost.
             (true, false, Some(Step::Installing), 3700, 40, true, State::Fetching, no, fetch),
@@ -1103,6 +1105,10 @@ mod tests {
             assert!(mac.program.renewal.moves());
             assert_eq!(mac.wish(), "");
         }
+        let still_saves = GRACE - Duration::from_secs(10);
+        mac.program.now.lock().held_since = Instant::now().checked_sub(still_saves);
+        mac.hears(200, answer.clone()).await;
+        assert_eq!(mac.wish(), "");
         mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE);
         mac.hears(200, answer).await;
         assert_eq!(mac.wish(), "install 9.0.1\n");

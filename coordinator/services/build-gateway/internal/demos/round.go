@@ -160,8 +160,8 @@ func (s *Service) left(ctx context.Context, id string, seen time.Time) error {
 }
 
 // toMove is how long a phone goes on when its Mac is needed. Whoever is at it has a minute to read that, after the
-// up to 10 seconds that demo-gateway takes to hear it. A Mac that cannot wait gives 180 seconds in all (GRACE in
-// daemon/crates/core/src/program.rs): what is left of them is for the last save.
+// up to 10 seconds that demo-gateway takes to hear it. A Mac that cannot wait counts this time in: whoever changes
+// it changes GRACE in daemon/crates/core/src/program.rs too, or the last save has less than its three minutes.
 const toMove = 70 * time.Second
 
 // follow looks at the orders: how far they are, whether one has ended without its demo,
