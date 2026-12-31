@@ -37,7 +37,7 @@ func testHold(t *testing.T, s Store) {
 		check(err)
 		it, err := s.Program(ctx, id)
 		check(err)
-		heard, err := s.UpdateLastSeen(ctx, id, time.Now().UTC())
+		heard, err := s.UpdateLastSeen(ctx, id, time.Now().UTC(), false)
 		check(err)
 		if p.Held() != held || heard != held || it.HeldAt.IsZero() == held || it.HeldWhy != why || !it.HeldAt.Equal(p.HeldAt) {
 			t.Errorf("%s: %v, the heartbeat hears %v, its owner reads %v %q; want %v %q", when, p.Held(), heard, it.HeldAt, it.HeldWhy, held, why)
@@ -76,7 +76,7 @@ func testHold(t *testing.T, s Store) {
 
 	// Nothing that its owner or its program does ends it.
 	p.DisplayName, p.HeldAt = "renamed", time.Time{}
-	check(s.UpdateProvider(ctx, p))
+	check(put(ctx, s, p))
 	want("after a report", mac.ID, true, "It answers with errors.")
 	check(s.SetPaused(ctx, mac.ID, owner, true))
 	check(s.SetPaused(ctx, mac.ID, owner, false))

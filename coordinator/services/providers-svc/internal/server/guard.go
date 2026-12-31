@@ -97,7 +97,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				if p.Removed() {
 					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
 				}
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Held()})
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests()})
 			})
 		})
 	}

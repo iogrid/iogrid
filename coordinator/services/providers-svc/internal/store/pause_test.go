@@ -29,9 +29,9 @@ func testPause(t *testing.T, s Store) {
 		check(err)
 		it, err := s.Program(ctx, mac.ID)
 		check(err)
-		heard, err := s.UpdateLastSeen(ctx, mac.ID, time.Now().UTC())
+		heard, err := s.UpdateLastSeen(ctx, mac.ID, time.Now().UTC(), false)
 		check(err)
-		if p.Paused() != paused || heard != paused || !it.PausedAt.Equal(p.PausedAt) || paused && time.Since(p.PausedAt).Abs() > time.Minute {
+		if p.Paused() != paused || p.Rests() != paused || heard != paused || !it.PausedAt.Equal(p.PausedAt) || paused && time.Since(p.PausedAt).Abs() > time.Minute {
 			t.Errorf("%s: %v since %v, the heartbeat hears %v, the owner reads %v; want %v", when, p.Paused(), p.PausedAt, heard, it.PausedAt, paused)
 		}
 		return p.PausedAt
@@ -56,7 +56,7 @@ func testPause(t *testing.T, s Store) {
 	p, err := s.GetProvider(ctx, mac.ID)
 	check(err)
 	p.DisplayName, p.PausedAt = "renamed", time.Time{}
-	check(s.UpdateProvider(ctx, p))
+	check(put(ctx, s, p))
 	want("after a report", true)
 
 	if err := s.SetPaused(ctx, mac.ID, uuid.NewString(), false); !errors.Is(err, ErrNotFound) {
@@ -65,6 +65,22 @@ func testPause(t *testing.T, s Store) {
 	want("it stands", true)
 	check(s.SetPaused(ctx, mac.ID, owner, false))
 	want("he takes it back", false)
+
+	// He pauses it at the machine itself. Only its program says that, and what it reports of the
+	// machine changes nothing about it.
+	for _, says := range []bool{true, false} {
+		heard, err := s.UpdateLastSeen(ctx, mac.ID, time.Now().UTC(), says)
+		check(err)
+		p, err := s.GetProvider(ctx, mac.ID)
+		check(err)
+		p.SaysPaused = !says
+		check(put(ctx, s, p))
+		p, err = s.GetProvider(ctx, mac.ID)
+		check(err)
+		if heard || p.Paused() || p.Rests() != says {
+			t.Errorf("its program says paused: %v; it rests: %v, the heartbeat hears %v, paused on the website %v", says, p.Rests(), heard, p.Paused())
+		}
+	}
 
 	// ioGrid stops it. That is above his pause: taking the pause back starts nothing.
 	check(s.SetPaused(ctx, mac.ID, owner, true))

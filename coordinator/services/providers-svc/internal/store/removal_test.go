@@ -35,7 +35,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 			t.Fatal(err)
 		}
 		p.Capabilities.IOSBuildEnabled = true
-		if err := s.UpdateProvider(ctx, p); err != nil {
+		if err := put(ctx, s, p); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -164,7 +164,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 			t.Errorf("without builds: %v, want ErrNoBuilds", err)
 		}
 		p.Status = StatusSuspended
-		if err := s.UpdateProvider(ctx, p); err != nil {
+		if err := put(ctx, s, p); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.AskForCheck(ctx, p.ID, p.OwnerUserID, terms); !errors.Is(err, ErrNotTrustable) {
@@ -214,7 +214,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 		}
 		// Its program reports once more what it can do: that brings nothing back.
 		p.DisplayName = "late"
-		if err := s.UpdateProvider(ctx, p); err != nil {
+		if err := put(ctx, s, p); err != nil {
 			t.Fatal(err)
 		}
 		if !get(t, p.ID).Removed() {
@@ -258,7 +258,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 			decide(t, q, true, "agreed")
 			q = get(t, q.ID)
 			q.Status = status
-			if err := s.UpdateProvider(ctx, q); err != nil {
+			if err := put(ctx, s, q); err != nil {
 				t.Fatal(err)
 			}
 			earns(t, string(status), q.ID, false)
@@ -296,7 +296,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 			t.Fatal(err)
 		}
 		p.Capabilities.IOSBuildEnabled = true
-		if err := s.UpdateProvider(ctx, p); err != nil {
+		if err := put(ctx, s, p); err != nil {
 			t.Fatal(err)
 		}
 		ask(t, p)
@@ -348,7 +348,7 @@ func testCheckAndRemoval(t *testing.T, s Store) {
 			owner, key := uuid.NewString(), uuid.NewString()
 			p := mac(t, owner, key)
 			p.Status = status
-			if err := s.UpdateProvider(ctx, p); err != nil {
+			if err := put(ctx, s, p); err != nil {
 				t.Fatal(err)
 			}
 			remove(t, p)

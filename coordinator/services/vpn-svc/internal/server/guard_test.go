@@ -50,7 +50,7 @@ type guardedVPN struct {
 	session      uuid.UUID
 	router       chi.Routes
 	traffic      *told
-	held         map[string]bool // the computers that an administrator has stopped
+	held         map[string]bool // the computers that get nothing new
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
@@ -82,6 +82,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 		return nil, providerauth.ErrInvalid
 	}}
 	access.Held = func(id string) bool { return g.held[id] }
+	access.HeldNow = func(_ context.Context, id string) bool { return g.held[id] }
 	access.Traffic = g.traffic
 	access.Months = paidMonths{}
 	if validator != nil {

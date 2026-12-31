@@ -199,15 +199,15 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time) (paused bool, err error) {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time, saysPaused bool) (paused bool, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return false, ErrNotFound
 	}
 	err = p.pool.QueryRow(ctx, `
-		UPDATE providers SET last_seen_at = $2 WHERE id = $1
+		UPDATE providers SET last_seen_at = $2, says_paused = $3 WHERE id = $1
 		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key)`,
-		id, at).Scan(&paused)
+		id, at, saysPaused).Scan(&paused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound
 	}
@@ -229,21 +229,32 @@ func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.
 	return owners, nil
 }
 
-func (p *pgStore) UpdateProvider(ctx context.Context, pr *Provider) error {
-	return updateProvider(ctx, p.pool, pr, time.Now().UTC())
+func (p *pgStore) UpdateProvider(ctx context.Context, idStr string, change func(*Provider)) (out *Provider, err error) {
+	id, err := parseUUID("id", idStr)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if out, err = lockProvider(ctx, tx, id); err != nil {
+			return err
+		}
+		change(out)
+		out.LastSeenAt = time.Now().UTC().Truncate(time.Microsecond)
+		return updateProvider(ctx, tx, out, out.LastSeenAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// execer is the pool or a transaction.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Time) error {
+// updateProvider writes all of pr, so tx has to hold the lock of its row since before pr was read.
+func updateProvider(ctx context.Context, tx pgx.Tx, pr *Provider, seenAt time.Time) error {
 	id, err := parseUUID("id", pr.ID)
 	if err != nil {
 		return err
 	}
-	tag, err := db.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE providers SET
 			display_name = $2,
 			status = $3,
@@ -321,6 +332,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trust                BuildTrust
 		removedAt            *time.Time
 		pausedAt, heldAt     *time.Time
+		saysPaused           bool
 		check                []byte
 	)
 	if err := row.Scan(
@@ -334,7 +346,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards, &model,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &heldAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &saysPaused, &heldAt, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -359,6 +371,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		IsPrimary:    isPrimary,
 		BuildTrust:   trust,
 		Check:        asked,
+		SaysPaused:   saysPaused,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -417,7 +430,7 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards, model,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at,
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, says_paused,
 	(SELECT h.held_at FROM held_computers h WHERE h.public_key = providers.public_key), ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
@@ -685,6 +698,11 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE providers SET is_primary = FALSE WHERE owner_user_id = $1 AND is_primary AND removed_at IS NOT NULL`, owner); err != nil {
 		return fmt.Errorf("clear a removed primary: %w", err)
+	}
+	// Nobody stops the machine between the look at its entry and the change of it.
+	if _, err := tx.Exec(ctx, `
+		SELECT FROM providers WHERE owner_user_id = $1 AND public_key = $2 FOR UPDATE`, owner, pr.PublicKey); err != nil {
+		return fmt.Errorf("lock the entry of the machine: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
 	if err != nil {

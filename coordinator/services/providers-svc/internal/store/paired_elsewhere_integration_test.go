@@ -33,7 +33,7 @@ func (a contract) mac(owner, key string) *Provider {
 		a.Fatal(err)
 	}
 	p.Capabilities.IOSBuildEnabled = true
-	if err := a.s.UpdateProvider(context.Background(), p); err != nil {
+	if err := put(context.Background(), a.s, p); err != nil {
 		a.Fatal(err)
 	}
 	return p

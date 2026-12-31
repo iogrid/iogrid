@@ -28,7 +28,7 @@ func leaver(t *testing.T, s Store) (owner, code string, machines []*Provider) {
 		if err := s.Pair(ctx, token(), p); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.UpdateProvider(ctx, p); err != nil {
+		if err := put(ctx, s, p); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.UpdateSchedulingConfig(ctx, &SchedulingConfig{ProviderID: p.ID, DestinationBlocklist: []string{"zoe.example"}, UpdatedByUserID: owner}); err != nil {

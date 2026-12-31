@@ -352,6 +352,14 @@ describe("a pause", () => {
     expect(headline()).not.toBe("Mac mini is paused.");
   });
 
+  it("says what becomes of the connections that others have open there", async () => {
+    providers = [mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } })];
+    await open();
+    await share(false);
+    expect(said()).toContain("Mac mini is paused. Internet connections that others still have open there go to their end.");
+    expect(page()).toHaveTextContent(/You paused it at \S+( [AP]M)?\. It takes no work until you say so\. Internet connections that others still have open there go to their end\./);
+  });
+
   // On only at the Mac, off from any device.
   it.each<[string, Record<string, object>, Record<string, object>]>([
     ["by the words of the program", { [MAC]: { cannot_build: "you have paused this machine", hears: true } }, {}],

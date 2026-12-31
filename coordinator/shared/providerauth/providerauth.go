@@ -134,8 +134,7 @@ func Provider(ctx context.Context) (string, bool) {
 
 const (
 	// keyTTL is how long RemoteKeys reuses a key without asking again, and so
-	// how long a suspended provider can go on, and one that was stopped by hand
-	// gets new connections.
+	// how long a suspended provider can go on.
 	keyTTL = time.Minute
 	// keyMaxAge is how long a key counts after providers-svc last confirmed it,
 	// while providers-svc cannot be reached. A build that ends during a restart
@@ -160,8 +159,8 @@ func RemoteKeys(providersURL, serviceToken string) KeyFunc {
 	return NewRemote(providersURL, serviceToken).Key
 }
 
-// Remote is RemoteKeys for a service that also has to know which providers an administrator has
-// stopped by hand: those still connect, and get nothing new.
+// Remote is RemoteKeys for a service that also has to know which providers get nothing new, though
+// they still connect: see PublicKey.Held.
 type Remote struct {
 	url    string
 	client *http.Client
@@ -175,6 +174,7 @@ type entry struct {
 	PublicKey
 	confirmed time.Time // when providers-svc last returned it
 	askAgain  time.Time
+	unheard   bool // the last question for it found no providers-svc
 }
 
 // NewRemote asks the providers-svc at this address.
@@ -199,29 +199,52 @@ func (r *Remote) Key(ctx context.Context, id string) ([]byte, error) {
 	if known && r.now().Before(e.askAgain) {
 		return e.PublicKey.PublicKey, nil
 	}
+	found, err := r.ask(ctx, id)
+	return found.PublicKey, err
+}
+
+// ask is the answer of now, or in an outage the last one.
+func (r *Remote) ask(ctx context.Context, id string) (PublicKey, error) {
 	found, err := lookUp(ctx, r.client, r.url, id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e, known = r.cache[id] // another request may have got a 404 meanwhile
+	e, known := r.cache[id] // another request may have got a 404 meanwhile
 	switch t := r.now(); {
 	case err == nil:
 		r.cache[id] = entry{PublicKey: found, confirmed: t, askAgain: t.Add(keyTTL)}
 	case errors.Is(err, ErrInvalid):
 		delete(r.cache, id)
 	case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
-		e.askAgain = t.Add(keyRetry)
+		e.askAgain, e.unheard = t.Add(keyRetry), true
 		r.cache[id] = e
-		return e.PublicKey.PublicKey, nil
+		return e.PublicKey, nil
 	}
-	return found.PublicKey, err
+	return found, err
 }
 
-// Held reports whether the last answer for this provider said that an administrator has stopped it
-// by hand. It asks nobody: whoever has just checked a credential with Key has that answer.
+// Held reports whether the last answer for this provider said that it gets nothing new. It asks
+// nobody: whoever has just checked a credential with Key has that answer.
 func (r *Remote) Held(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.cache[id].Held
+}
+
+// HeldNow is Held with an answer of now: whoever gives a provider something new must not go by one
+// that is a minute old. A provider that may not connect any more gets nothing either. In an outage
+// the last answer counts, and without one it is not held: no answer must not stop all of them.
+func (r *Remote) HeldNow(ctx context.Context, id string) bool {
+	r.mu.Lock()
+	e := r.cache[id]
+	r.mu.Unlock()
+	if e.unheard && r.now().Before(e.askAgain) {
+		return e.Held
+	}
+	found, err := r.ask(ctx, id)
+	if err != nil {
+		return errors.Is(err, ErrInvalid) || r.Held(id)
+	}
+	return found.Held
 }
 
 // lookUp asks providers-svc for the key of one provider.
@@ -273,6 +296,7 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 // that its owner has removed. The key of such a one lets nobody in.
 type PublicKey struct {
 	PublicKey []byte `json:"public_key"`
-	// Held: an administrator has stopped it by hand. It connects, and gets nothing new.
+	// Held: its owner has paused it, or an administrator has stopped it by hand. It connects, and
+	// gets nothing new.
 	Held bool `json:"held,omitempty"`
 }
