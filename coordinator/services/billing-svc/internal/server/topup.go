@@ -114,8 +114,9 @@ func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 		UnitMinutes int64       `json:"unit_minutes"`
 		MinUnits    int         `json:"min_units"`
 		MaxUnits    int         `json:"max_units"`
-		Label       string      `json:"label"` // what Ping's page calls this balance
-		Test        bool        `json:"test"`  // test payments: nobody is charged
+		Label       string      `json:"label"`                      // what Ping's page calls this balance
+		Test        bool        `json:"test"`                       // test payments: nobody is charged
+		VPNMonth    int64       `json:"vpn_month,omitempty,string"` // what a month of the VPN costs, when it is sold
 		TopUps      []topUpJSON `json:"topups"`
 	}{Unit: ledger.UnitAmount, MinUnits: ledger.MinUnits, Label: ping.Label(workspace), Test: d.Ping.Test(), TopUps: []topUpJSON{}}
 	list, err := d.Ledger.TopUps(r.Context(), workspace)
@@ -129,6 +130,9 @@ func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		out.Sells, out.Broken, err = d.Ping.Offer(r.Context(), workspace)
+	}
+	if err == nil && d.VPNMonths {
+		out.VPNMonth, err = d.Ledger.VPNMonth(r.Context())
 	}
 	for _, t := range list {
 		out.TopUps = append(out.TopUps, d.topUpToJSON(t))

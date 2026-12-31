@@ -1,0 +1,57 @@
+package server
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+)
+
+type overseer struct{ asked store.WhichOrders }
+
+func (*overseer) Offers(context.Context, time.Time) ([]store.Does, error) { return nil, nil }
+
+func (o *overseer) Orders(_ context.Context, w store.WhichOrders) ([]store.Order, error) {
+	o.asked = w
+	return make([]store.Order, w.Limit), nil
+}
+
+func (*overseer) OrderDays(_ context.Context, days int) ([]store.OrderDay, error) {
+	return make([]store.OrderDay, days), nil
+}
+
+func TestOverview(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	o := &overseer{}
+	r := chi.NewRouter()
+	mountOverview(r, o)
+	ask := func(path string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/internal/v1/operator/"+path, nil))
+		if w.Code != want {
+			t.Errorf("%s: %d %s, want %d", path, w.Code, w.Body, want)
+		}
+		return w.Body.String()
+	}
+	if got := ask("offers", 200); !strings.Contains(got, `"offers":[]`) {
+		t.Error(got)
+	}
+	if got := ask("orders?open=yes&customer="+id+"&before=2026-12-30T10:00:00Z", 200); !strings.Contains(got, `"more":true`) || strings.Count(got, `"ordered"`) != ordersShown {
+		t.Error(got)
+	}
+	if o.asked.Customer != id || !o.asked.OnlyOpen || o.asked.Before == nil || o.asked.Machine != "" {
+		t.Errorf("asked for %+v", o.asked)
+	}
+	if got := ask("days?days=7", 200); strings.Count(got, `"day"`) != 7 {
+		t.Error(got)
+	}
+	for _, path := range []string{"orders?customer=x", "orders?machine=x", "orders?before=x", "days?days=0", "days?days=93", "days?days=x"} {
+		ask(path, 400)
+	}
+}

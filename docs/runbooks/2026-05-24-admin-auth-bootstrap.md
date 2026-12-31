@@ -64,7 +64,7 @@ that terminates TLS (Traefik does).
 
 | Source | Key | Env var in the pod | If missing |
 |---|---|---|---|
-| ConfigMap `admin-config` | same as the env var | `AUTH_URL`, `AUTH_TRUST_HOST`, `IOGRID_ADMIN_HOST`, `IOGRID_ADMIN_EMAILS`, `IOGRID_PROVIDERS_RPC_URL` | in git |
+| ConfigMap `admin-config` | same as the env var | `AUTH_URL`, `AUTH_TRUST_HOST`, `IOGRID_ADMIN_HOST`, `IOGRID_ADMIN_EMAILS` | in git |
 | Secret `identity-svc-secrets` (`infra/k8s/sealed-secrets`) | `IOGRID_SERVICE_TOKEN` | `IOGRID_SERVICE_TOKEN` | pod does not start |
 | Secret `iogrid-smtp` (`gitops/flux/iogrid-secrets-skeleton.yaml` §2) | `host`, `port`, `username`, `password`, `from_address` | `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT`, `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD`, `EMAIL_FROM` | pod does not start |
 | Secret `admin-auth-secrets` (this script) | `AUTH_SECRET` | `AUTH_SECRET` | `MissingSecret` |

@@ -55,7 +55,7 @@ use tokio::net::UdpSocket;
 use crate::inner_sink::{
     InnerFamily, InnerPacket, InnerPacketSink, OutboundEncapsulator, OutboundError,
 };
-use crate::{Meter, RoutingError, Tunnel, WireGuardPeer};
+use crate::{Meter, PeerCount, RoutingError, Tunnel, WireGuardPeer};
 
 /// Max UDP datagram we'll accept from the WG socket. WG MTU is
 /// usually 1420 (host MTU 1500 minus WG header overhead); 2 KiB
@@ -437,6 +437,21 @@ impl Tunnel for BoringTun {
             }
         }
         Ok(())
+    }
+
+    fn counts(&self) -> Vec<PeerCount> {
+        // The peers are read out first: a packet must not wait for this.
+        let peers: Vec<Arc<PeerEntry>> = self.peers.read().values().cloned().collect();
+        let count = |peer: Arc<PeerEntry>| {
+            let (handshake_age, sent, received, _, _) = peer.tunn.lock().stats();
+            PeerCount {
+                public_key: peer.public_key_b64.clone(),
+                bytes_in: received as u64,
+                bytes_out: sent as u64,
+                handshake_age,
+            }
+        };
+        peers.into_iter().map(count).collect()
     }
 
     fn retain_peers(&self, keep: &HashSet<String>) {
@@ -1431,6 +1446,15 @@ mod tests {
             server_meter.bytes_out.load(Ordering::Relaxed) > 0,
             "server bytes_out should be > 0"
         );
+        // And per customer: only what they sent, without the handshake.
+        let [count] = &server.counts()[..] else {
+            panic!("one customer is there");
+        };
+        assert_eq!(count.public_key, client_public_b64);
+        assert_eq!(count.bytes_in, 24, "one inner packet of 24 bytes");
+        assert!(count
+            .handshake_age
+            .is_some_and(|age| age < Duration::from_secs(60)));
         // Cross-confirm against `server_public_b64` — silences
         // the unused-variable warning + asserts our key derivation.
         assert_eq!(
@@ -1764,9 +1788,14 @@ mod tests {
 
         // PASS 1 — the daemon-restart / startup recovery pass: the map is
         // empty, so the bound peer must be (re-)derived into it.
-        let n1 = crate::peer_binder::reconcile_bound_peers(&http, &bound_url, &bt)
-            .await
-            .expect("first reconcile ok");
+        let (n1, _) = crate::peer_binder::reconcile_bound_peers(
+            &http,
+            &bound_url,
+            &bt,
+            &mut Default::default(),
+        )
+        .await
+        .expect("first reconcile ok");
         assert_eq!(n1, 1, "startup reconcile must re-derive the one bound peer");
         assert_eq!(
             bt.peers.read().len(),
@@ -1778,9 +1807,14 @@ mod tests {
         // PASS 2 — the periodic 60s tick: the peer is already present. The
         // reconcile still reports it re-derived the live peer (count == 1),
         // but the underlying PeerEntry/Tunn MUST be preserved (no re-key).
-        let n2 = crate::peer_binder::reconcile_bound_peers(&http, &bound_url, &bt)
-            .await
-            .expect("second reconcile ok");
+        let (n2, _) = crate::peer_binder::reconcile_bound_peers(
+            &http,
+            &bound_url,
+            &bt,
+            &mut Default::default(),
+        )
+        .await
+        .expect("second reconcile ok");
         assert_eq!(n2, 1, "periodic reconcile still accounts for the live peer");
         assert_eq!(
             bt.peers.read().len(),

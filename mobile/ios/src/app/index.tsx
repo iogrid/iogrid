@@ -18,7 +18,7 @@
  * Refs #580, #591.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
@@ -47,38 +47,58 @@ import {
 import { canSwitchOff } from '@/lib/connection-gate';
 import {
   connectionNotice,
+  COULD_NOT_SWITCH_OFF,
+  couldNotConnect,
   homesOnline,
   noHomeFree,
-  problemNotice,
   SPOKEN,
   type Notice,
 } from '@/lib/connection-notice';
+import { HAS_ACCOUNTS } from '@/lib/build-options';
 import { formatBytes } from '@/lib/format-bytes';
+import { placeName } from '@/lib/region-grouping';
 import { FIRST_VIEW, TunnelMonitor } from '@/lib/tunnel-monitor';
 import * as Clipboard from 'expo-clipboard';
 import { TunnelControl } from 'iogrid-tunnel-control';
 
 const SELECTED_REGION_KEY = 'iogrid.region.selected';
+/** Where the VPN goes out, as our server said at the last connect. It outlives the app. */
+const CONNECTED_REGION_KEY = 'iogrid.region.connected';
 /** How often the screen looks whether a home is online, while the VPN is off. */
 const LOOK_FOR_HOMES_MS = 30_000;
 /** A failed attempt shows its failed step at least this long before the alert covers it. */
 const FAILURE_VISIBLE_MS = 1_500;
+/** How long the alert waits for the reason. */
+const REASON_WAIT_MS = 1_000;
 
 /** Runs only forward, also when a person sets the clock of the phone. */
 const now = () => performance.now();
+
+/** What iOS says about the end of the tunnel. It must not keep the person waiting. */
+const whyItEnded = () =>
+  Promise.race([
+    TunnelControl.whyItEnded().catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), REASON_WAIT_MS)),
+  ]);
 
 const showAlert = ({ title, text }: Notice) => Alert.alert(title, text);
 
 export default function MainScreen() {
   const theme = useTheme();
   const [view, setView] = useState(FIRST_VIEW);
+  /** The person chose another place while the VPN is on: connect again as soon as it is off. */
+  const moveOn = useRef(false);
   const [monitor] = useState(
     () =>
       new TunnelMonitor({
         control: TunnelControl,
         now,
         onView: setView,
-        onProblem: (problem) => showAlert(problemNotice(problem)),
+        onProblem: (problem) => {
+          moveOn.current = false;
+          if (problem === 'could-not-switch-off') return showAlert(COULD_NOT_SWITCH_OFF);
+          void whyItEnded().then((why) => showAlert(couldNotConnect(why)));
+        },
       }),
   );
   useEffect(() => monitor.start(), [monitor]);
@@ -86,26 +106,41 @@ export default function MainScreen() {
 
   /** The region the person chose; null for "Best (auto)". */
   const [chosenRegion, setChosenRegion] = useState<string | null>(null);
-  const region = chosenRegion ?? 'Best (auto)';
+  const region = chosenRegion ? placeName(chosenRegion) : 'Best (auto)';
+  const [connectedRegion, setConnectedRegion] = useState<string | null>(null);
   // Nothing fills these yet; the lines that show them stay hidden.
   const [stats] = useState<{
     egressIP: string | null;
-    city: string | null;
-    flag: string | null;
     latencyMs: number | null;
   }>({
     egressIP: null,
-    city: null,
-    flag: null,
     latencyMs: null,
   });
 
+  useEffect(() => {
+    AsyncStorage.getItem(CONNECTED_REGION_KEY).then(setConnectedRegion, () => undefined);
+  }, []);
+
+  // Back from the list of places. With the VPN on, another place means: go there.
+  const choice = useRef<string | null>(null);
+  const isOn = useRef(false);
+  useEffect(() => {
+    isOn.current = canSwitchOff(state);
+  }, [state]);
   useFocusEffect(
     useCallback(() => {
       AsyncStorage.getItem(SELECTED_REGION_KEY)
-        .then((v) => setChosenRegion(v && v !== AUTO_REGION_SENTINEL ? v : null))
+        .then((stored) => {
+          const before = choice.current;
+          const now = stored ?? AUTO_REGION_SENTINEL;
+          choice.current = now;
+          setChosenRegion(now === AUTO_REGION_SENTINEL ? null : now);
+          if (before === null || before === now || !isOn.current) return;
+          moveOn.current = true;
+          void monitor.switchOff();
+        })
         .catch(() => undefined);
-    }, []),
+    }, [monitor]),
   );
 
   // ── Is a home online? Said before the person connects ───────────
@@ -164,7 +199,9 @@ export default function MainScreen() {
       if (mobile.status === 429) {
         await fail({
           title: 'Could not connect',
-          text: 'Your free-tier quota is exhausted. Tap Top up to upgrade.',
+          text: HAS_ACCOUNTS
+            ? 'Your free-tier quota is exhausted. Tap Top up to upgrade.'
+            : 'The free 2 GB of this month are used up. They begin anew on the first.',
         });
         return;
       }
@@ -176,7 +213,7 @@ export default function MainScreen() {
       await TunnelControl.startTunnel({
         peerPublicKey: mobile.peerPublicKey,
         peerEndpoint: mobile.peerEndpoint,
-        customerInnerCIDR: mobile.innerIP || '10.66.0.2/32',
+        customerInnerCIDR: mobile.innerCIDR,
         // #701 client browsing fix: full-tunnel must capture BOTH families.
         // IPv4-only (`0.0.0.0/0`) leaves the device's IPv6 traffic on the
         // raw cellular/Wi-Fi interface — on dual-stack or IPv6-only carriers
@@ -192,6 +229,8 @@ export default function MainScreen() {
         sessionId: mobile.sessionId,
       });
       monitor.connectOrdered();
+      setConnectedRegion(mobile.region);
+      AsyncStorage.setItem(CONNECTED_REGION_KEY, mobile.region).catch(() => undefined);
     } catch (e) {
       // #690 D2: a THROWN failure (401 unregistered identity, DNS,
       // timeout, 5xx) must never be silent — the user tapped Connect
@@ -217,7 +256,16 @@ export default function MainScreen() {
     }
   }, [monitor, chosenRegion]);
 
-  const switchOff = useCallback(() => void monitor.switchOff(), [monitor]);
+  const switchOff = useCallback(() => {
+    moveOn.current = false;
+    void monitor.switchOff();
+  }, [monitor]);
+
+  useEffect(() => {
+    if (state !== 'OFF' || !moveOn.current) return;
+    moveOn.current = false;
+    void connect();
+  }, [state, connect]);
 
   // Connecting step-list state (#684 pass 5): on failure the ACTIVE step
   // flips to 'failed' (red ✕) for a moment, so the user sees WHERE the
@@ -251,7 +299,7 @@ export default function MainScreen() {
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         {/* ── Top bar ─────────────────────────────────────────── */}
         <View style={styles.topBar}>
-          <ThemedText style={styles.brand}>iogrid</ThemedText>
+          <ThemedText style={styles.brand}>ioGrid</ThemedText>
           <Pressable
             testID="settings-button"
             onPress={() => router.push('/settings')}
@@ -293,12 +341,12 @@ export default function MainScreen() {
           {/* ── Connected state extras: city, egress IP, stats ── */}
           {isConnected ? (
             <View style={styles.connectedMeta}>
-              {stats.city ? (
+              {connectedRegion ? (
                 <ThemedText
                   testID="connected-city"
                   style={[styles.locationLine, { color: theme.text }]}
                 >
-                  {stats.flag ?? ''} {stats.city}
+                  {placeName(connectedRegion)}
                 </ThemedText>
               ) : null}
               {stats.egressIP ? (
@@ -365,45 +413,49 @@ export default function MainScreen() {
             </ThemedText>
           </Pressable>
 
-          {/* ── Wallet card (stub; #594 owns full implementation) ─ */}
-          <View
-            testID="wallet-card"
-            style={[
-              styles.card,
-              styles.walletCard,
-              {
-                backgroundColor: theme.backgroundCard,
-                borderColor: theme.border,
-              },
-            ]}
-          >
-            <View style={styles.walletTopRow}>
-              <ThemedText style={[styles.cardLabel, { color: theme.textSecondary }]}>
-                WALLET
-              </ThemedText>
-            </View>
-            <ThemedText style={[styles.walletBalance, { color: theme.text }]}>
-              0 $GRID
-            </ThemedText>
-            <ThemedText style={[styles.walletSubtle, { color: theme.textSecondary }]}>
-              Connect a wallet to start
-            </ThemedText>
-            <Pressable
-              testID="wallet-card-topup"
-              onPress={() => router.push('/topup' as any)}
-              style={({ pressed }) => [
-                styles.topupButton,
-                { backgroundColor: theme.backgroundElement },
-                pressed ? styles.cardPressed : null,
-              ]}
-              accessibilityLabel="Top up wallet"
-              accessibilityRole="button"
-            >
-              <ThemedText style={[styles.topupLabel, { color: theme.text }]}>
-                Top up ›
-              </ThemedText>
-            </Pressable>
-          </View>
+          {HAS_ACCOUNTS ? (
+            <>
+              {/* ── Wallet card (stub; #594 owns full implementation) ─ */}
+              <View
+                testID="wallet-card"
+                style={[
+                  styles.card,
+                  styles.walletCard,
+                  {
+                    backgroundColor: theme.backgroundCard,
+                    borderColor: theme.border,
+                  },
+                ]}
+              >
+                <View style={styles.walletTopRow}>
+                  <ThemedText style={[styles.cardLabel, { color: theme.textSecondary }]}>
+                    WALLET
+                  </ThemedText>
+                </View>
+                <ThemedText style={[styles.walletBalance, { color: theme.text }]}>
+                  0 $GRID
+                </ThemedText>
+                <ThemedText style={[styles.walletSubtle, { color: theme.textSecondary }]}>
+                  Connect a wallet to start
+                </ThemedText>
+                <Pressable
+                  testID="wallet-card-topup"
+                  onPress={() => router.push('/topup' as any)}
+                  style={({ pressed }) => [
+                    styles.topupButton,
+                    { backgroundColor: theme.backgroundElement },
+                    pressed ? styles.cardPressed : null,
+                  ]}
+                  accessibilityLabel="Top up wallet"
+                  accessibilityRole="button"
+                >
+                  <ThemedText style={[styles.topupLabel, { color: theme.text }]}>
+                    Top up ›
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </>
+          ) : null}
 
           {/* ── Disconnect; without a connection the notice has it ── */}
           {canSwitchOff(state) && state !== 'NO_CONNECTION' ? (

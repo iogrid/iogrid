@@ -136,6 +136,13 @@ func (s *Store) UseCode(ctx context.Context, address, browser, codeHash string, 
 	return answer
 }
 
+// WrongCodes are the wrong tries at the codes of the last day, and for how many mailboxes.
+func (s *Store) WrongCodes(ctx context.Context) (wrong, mailboxes int, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT coalesce(sum(tries), 0), count(DISTINCT mailbox) FILTER (WHERE tries > 0)
+		FROM sign_in_codes WHERE asked_at > now() - interval '1 day'`).Scan(&wrong, &mailboxes)
+	return wrong, mailboxes, err
+}
+
 // PurgeSignInCodes deletes the questions that no limit counts any more: the wrong
 // tries count for a day.
 func (s *Store) PurgeSignInCodes(ctx context.Context) (int64, error) {

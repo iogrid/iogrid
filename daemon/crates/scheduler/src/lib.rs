@@ -76,7 +76,8 @@ pub struct SchedulerConfig {
     pub bandwidth_cap_gb: u64,
     /// CPU percent cap (0–100).
     pub cpu_cap_pct: u8,
-    /// Memory percent cap (0–100).
+    /// Percent of the memory that iogridd itself may have (0–100). What the owner's own
+    /// programs use does not count: a PC in use has far more than 25 percent taken.
     pub memory_cap_pct: u8,
     /// Only run when idle for at least this long.
     pub idle_threshold_secs: u64,
@@ -165,8 +166,11 @@ pub struct SensorSnapshot {
     pub bandwidth_used_bytes: u64,
     /// CPU usage percent (instantaneous).
     pub cpu_used_pct: u8,
-    /// Memory usage percent (instantaneous).
+    /// Memory usage percent of the whole machine (instantaneous).
     pub memory_used_pct: u8,
+    /// The part of the memory that iogridd itself has, in percent (instantaneous).
+    #[serde(default)]
+    pub memory_own_pct: u8,
     /// Seconds since the user was last active (mouse / kbd / etc.).
     pub idle_secs: u64,
 }
@@ -178,10 +182,15 @@ impl Default for SensorSnapshot {
             bandwidth_used_bytes: 0,
             cpu_used_pct: 0,
             memory_used_pct: 0,
+            memory_own_pct: 0,
             idle_secs: u64::MAX,
         }
     }
 }
+
+/// So much of the memory in use means that the machine has none left, whoever uses it: then
+/// customers wait, whatever the caps say.
+pub const MEMORY_SCARCE_PCT: u8 = 95;
 
 /// Decide the current scheduler state given config + sensors + wall-clock.
 pub fn decide(cfg: &SchedulerConfig, sensors: SensorSnapshot, now: DateTime<Utc>) -> State {
@@ -191,7 +200,8 @@ pub fn decide(cfg: &SchedulerConfig, sensors: SensorSnapshot, now: DateTime<Utc>
     if sensors.cpu_used_pct >= cfg.cpu_cap_pct {
         return State::Paused(PauseReason::CpuCapReached);
     }
-    if sensors.memory_used_pct >= cfg.memory_cap_pct {
+    if sensors.memory_own_pct >= cfg.memory_cap_pct || sensors.memory_used_pct >= MEMORY_SCARCE_PCT
+    {
         return State::Paused(PauseReason::MemoryCapReached);
     }
     if !cfg.calendar.is_empty() && !cfg.calendar.iter().any(|w| w.contains(&now)) {
@@ -372,15 +382,30 @@ pub fn spawn_poller<I: IdleSource + 'static>(
     let idle = Arc::new(idle);
     tokio::spawn(async move {
         let mut sys = sysinfo::System::new();
+        let own = sysinfo::get_current_pid().ok();
         let mut ticker = tokio::time::interval(interval);
         loop {
             ticker.tick().await;
             sys.refresh_cpu_usage();
             sys.refresh_memory();
+            if let Some(own) = own {
+                sys.refresh_processes_specifics(
+                    sysinfo::ProcessesToUpdate::Some(&[own]),
+                    false,
+                    sysinfo::ProcessRefreshKind::new().with_memory(),
+                );
+            }
             let cpu = sys.global_cpu_usage().round().clamp(0.0, 100.0) as u8;
             let total = sys.total_memory().max(1);
-            let used = sys.used_memory();
-            let mem = ((used as f64 * 100.0 / total as f64).round() as i64).clamp(0, 100) as u8;
+            let part = |bytes: u64| {
+                (bytes as f64 * 100.0 / total as f64)
+                    .round()
+                    .clamp(0.0, 100.0) as u8
+            };
+            let mem = part(sys.used_memory());
+            let mem_own = own
+                .and_then(|own| sys.process(own))
+                .map_or(0, |process| part(process.memory()));
             let idle_secs = idle.idle_seconds();
             let prev = handle.sensors();
             handle.set_sensors(SensorSnapshot {
@@ -388,6 +413,7 @@ pub fn spawn_poller<I: IdleSource + 'static>(
                 bandwidth_used_bytes: prev.bandwidth_used_bytes,
                 cpu_used_pct: cpu,
                 memory_used_pct: mem,
+                memory_own_pct: mem_own,
                 idle_secs,
             });
             let _ = handle.refresh();
@@ -406,7 +432,32 @@ mod tests {
             bandwidth_used_bytes: b * 1_000_000_000,
             cpu_used_pct: c,
             memory_used_pct: m,
+            memory_own_pct: 0,
             idle_secs: i,
+        }
+    }
+
+    /// A PC whose owner has a browser open: 60 percent in use, and next to nothing of it is ours.
+    #[test]
+    fn the_memory_of_the_owners_programs_stops_nobody() {
+        let cfg = SchedulerConfig::default();
+        let now = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+        let with = |used, own| SensorSnapshot {
+            memory_own_pct: own,
+            ..sensors(0, 0, used, 99999)
+        };
+        let waits = State::Paused(PauseReason::MemoryCapReached);
+        for (used, own, want) in [
+            (60, 1, State::Active),
+            (94, 24, State::Active),
+            (60, 25, waits.clone()),
+            (95, 1, waits),
+        ] {
+            assert_eq!(
+                decide(&cfg, with(used, own), now),
+                want,
+                "{used} in use, {own} ours"
+            );
         }
     }
 

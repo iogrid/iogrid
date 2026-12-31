@@ -739,6 +739,12 @@ func TestSentences(t *testing.T) {
 		"The value is 3.5 here, or more. Is it?\nYes":   {"The value is 3.5 here, or more.", "Is it?", "Yes"},
 		"Dr. Who is a man of time and space.  Next one": {"Dr. Who is a man of time and space.", "Next one"},
 		" \n ... ": nil,
+		// No breath where the sentence goes on.
+		"I have asked our good friend Dr. Smith for it. He is in.": {"I have asked our good friend Dr. Smith for it.", "He is in."},
+		"There are other ways to do it, e.g. The Hague way. So?":   {"There are other ways to do it, e.g. The Hague way.", "So?"},
+		"It was written by the good J. R. Miller from The Hague.":  {"It was written by the good J. R. Miller from The Hague."},
+		"We have pears, apples, nuts etc. on the table. And tea.":  {"We have pears, apples, nuts etc. on the table.", "And tea."},
+		"Agent 7 built version 0.1.16 at 15:13. It costs $3.75.":   {"Agent 7 built version 0.1.16 at 15:13.", "It costs $3.75."},
 	} {
 		if got := sentences(text); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)

@@ -46,6 +46,35 @@ describe('regionToCity', () => {
     expect(city.city).toBe('Foo 1');
   });
 
+  it.each([
+    ['ie-dublin', 'Ireland', 'Dublin', 'EUROPE'],
+    ['ch-zurich', 'Switzerland', 'Zurich', 'EUROPE'],
+    ['br-sao-paulo', 'Brazil', 'Sao Paulo', 'AMERICAS'],
+    ['ae', 'United Arab Emirates', 'United Arab Emirates', 'MIDDLE EAST'],
+    ['in-mumbai', 'India', 'Mumbai', 'ASIA-PACIFIC'],
+    ['nz-auckland', 'New Zealand', 'Auckland', 'OCEANIA'],
+  ])('shows %s as %s, %s', (slug, name, label, continent) => {
+    const { country, city } = regionToCity(row(slug));
+    expect(country.name).toBe(name);
+    expect(country.code).not.toBe('__');
+    expect(country.continent).toBe(continent);
+    expect(city.city).toBe(label);
+    expect(CONTINENT_ORDER).toContain(country.continent);
+  });
+
+  it('has a country for every place that has an exit', () => {
+    const places = [
+      'us-virginia', 'us-ohio', 'us-california', 'us-oregon', 'ca-montreal', 'ca-calgary',
+      'mx-queretaro', 'br-sao-paulo', 'cl-santiago', 'de-frankfurt', 'ch-zurich', 'ie-dublin',
+      'gb-london', 'fr-paris', 'se-stockholm', 'it-milan', 'es-zaragoza', 'il-tel-aviv', 'ae',
+      'bh-manama', 'za-cape-town', 'in-mumbai', 'in-hyderabad', 'sg-singapore', 'id-jakarta',
+      'my-kuala-lumpur', 'th-bangkok', 'hk-hong-kong', 'tw-taipei', 'jp-tokyo', 'jp-osaka',
+      'kr-seoul', 'au-sydney', 'au-melbourne', 'nz-auckland',
+    ];
+    const without = places.filter((slug) => regionToCity(row(slug)).country.code === '__');
+    expect(without).toEqual([]);
+  });
+
   it('uses the country name as the city label when the slug has no city part', () => {
     const { city } = regionToCity(row('de'));
     expect(city.city).toBe('Germany');

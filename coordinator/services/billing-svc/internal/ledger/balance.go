@@ -22,7 +22,7 @@ type Balance struct {
 type Line struct {
 	ID      int64
 	At      time.Time
-	Kind    string     // grant, topup, takeback, refund, close: what a build used, storage, earned, or send and send_back
+	Kind    string     // grant, topup, takeback, refund, close: what a build used, storage, earned, vpn, or send and send_back
 	Amount  int64      // less than nothing for what went out
 	Minutes int        // of a build, a phone or a program
 	GB      int        // of storage: so much was kept for a phone on that day

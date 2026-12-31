@@ -22,6 +22,7 @@ import type { RegionRow } from '@/lib/coordinator';
 export type Continent =
   | 'EUROPE'
   | 'AMERICAS'
+  | 'MIDDLE EAST'
   | 'ASIA-PACIFIC'
   | 'AFRICA'
   | 'OCEANIA'
@@ -64,6 +65,8 @@ export const PREFIX_TO_COUNTRY: Record<string, CountryMeta> = {
   us: { code: 'US', name: 'United States', flag: '🇺🇸', continent: 'AMERICAS' },
   ca: { code: 'CA', name: 'Canada', flag: '🇨🇦', continent: 'AMERICAS' },
   br: { code: 'BR', name: 'Brazil', flag: '🇧🇷', continent: 'AMERICAS' },
+  mx: { code: 'MX', name: 'Mexico', flag: '🇲🇽', continent: 'AMERICAS' },
+  cl: { code: 'CL', name: 'Chile', flag: '🇨🇱', continent: 'AMERICAS' },
   eu: { code: 'EU', name: 'Europe', flag: '🇪🇺', continent: 'EUROPE' },
   de: { code: 'DE', name: 'Germany', flag: '🇩🇪', continent: 'EUROPE' },
   fr: { code: 'FR', name: 'France', flag: '🇫🇷', continent: 'EUROPE' },
@@ -72,10 +75,22 @@ export const PREFIX_TO_COUNTRY: Record<string, CountryMeta> = {
   nl: { code: 'NL', name: 'Netherlands', flag: '🇳🇱', continent: 'EUROPE' },
   es: { code: 'ES', name: 'Spain', flag: '🇪🇸', continent: 'EUROPE' },
   it: { code: 'IT', name: 'Italy', flag: '🇮🇹', continent: 'EUROPE' },
+  ie: { code: 'IE', name: 'Ireland', flag: '🇮🇪', continent: 'EUROPE' },
+  se: { code: 'SE', name: 'Sweden', flag: '🇸🇪', continent: 'EUROPE' },
+  ch: { code: 'CH', name: 'Switzerland', flag: '🇨🇭', continent: 'EUROPE' },
+  ae: { code: 'AE', name: 'United Arab Emirates', flag: '🇦🇪', continent: 'MIDDLE EAST' },
+  bh: { code: 'BH', name: 'Bahrain', flag: '🇧🇭', continent: 'MIDDLE EAST' },
+  il: { code: 'IL', name: 'Israel', flag: '🇮🇱', continent: 'MIDDLE EAST' },
   jp: { code: 'JP', name: 'Japan', flag: '🇯🇵', continent: 'ASIA-PACIFIC' },
   sg: { code: 'SG', name: 'Singapore', flag: '🇸🇬', continent: 'ASIA-PACIFIC' },
   kr: { code: 'KR', name: 'South Korea', flag: '🇰🇷', continent: 'ASIA-PACIFIC' },
   hk: { code: 'HK', name: 'Hong Kong', flag: '🇭🇰', continent: 'ASIA-PACIFIC' },
+  in: { code: 'IN', name: 'India', flag: '🇮🇳', continent: 'ASIA-PACIFIC' },
+  tw: { code: 'TW', name: 'Taiwan', flag: '🇹🇼', continent: 'ASIA-PACIFIC' },
+  th: { code: 'TH', name: 'Thailand', flag: '🇹🇭', continent: 'ASIA-PACIFIC' },
+  my: { code: 'MY', name: 'Malaysia', flag: '🇲🇾', continent: 'ASIA-PACIFIC' },
+  id: { code: 'ID', name: 'Indonesia', flag: '🇮🇩', continent: 'ASIA-PACIFIC' },
+  nz: { code: 'NZ', name: 'New Zealand', flag: '🇳🇿', continent: 'OCEANIA' },
   au: { code: 'AU', name: 'Australia', flag: '🇦🇺', continent: 'OCEANIA' },
   ap: { code: '__', name: 'Asia Pacific', flag: '🌏', continent: 'ASIA-PACIFIC' },
   za: { code: 'ZA', name: 'South Africa', flag: '🇿🇦', continent: 'AFRICA' },
@@ -84,6 +99,7 @@ export const PREFIX_TO_COUNTRY: Record<string, CountryMeta> = {
 export const CONTINENT_ORDER: Continent[] = [
   'EUROPE',
   'AMERICAS',
+  'MIDDLE EAST',
   'ASIA-PACIFIC',
   'AFRICA',
   'OCEANIA',
@@ -123,6 +139,12 @@ export function regionToCity(row: RegionRow): { country: CountryMeta; city: City
       total: row.totalProviders,
     },
   };
+}
+
+/** For example 'fr-paris': '🇫🇷 Paris, France'. */
+export function placeName(region: string): string {
+  const { country, city } = regionToCity({ region, healthyProviders: 0, totalProviders: 0 });
+  return `${country.flag} ${city.city === country.name ? '' : `${city.city}, `}${country.name}`;
 }
 
 /**

@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/config"
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/guess"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/oauth/google"
@@ -265,6 +267,14 @@ func main() {
 	defer cancelCleanup()
 	go runSessionCleaner(cleanupCtx, st, logger)
 
+	// --- background: does somebody guess sign-in codes? --------------
+	serviceToken := svcauth.FromEnv(logger)
+	if url := strings.TrimRight(os.Getenv("BILLING_SVC_URL"), "/"); url != "" {
+		go guess.Watch{Count: st.WrongCodes, Raise: guess.Billing(url, serviceToken), Log: logger}.Run(cleanupCtx)
+	} else {
+		logger.Error("BILLING_SVC_URL is not set: nobody hears when sign-in codes are guessed")
+	}
+
 	// --- background: the outbox of mails ----------------------------
 	// It stops at the same signal as the server, so that the mail in hand has all of the time that a
 	// pod gets to end.
@@ -292,7 +302,7 @@ func main() {
 			Identity:     idHandler,
 			Auth:         authHandler,
 			Signer:       signer,
-			ServiceToken: svcauth.FromEnv(logger),
+			ServiceToken: serviceToken,
 			Callers:      workload.NewReceiver(workload.IdentitySvc, logger),
 		}),
 	})

@@ -40,24 +40,21 @@ check(
   !StatsParser.handshakeConfirmed(runtime: "last_handshake_time_sec=0\ntx_bytes=148"))
 check("no answer of WireGuard does not", !StatsParser.handshakeConfirmed(runtime: nil))
 
-// ── Which VPN configuration may stay (#789) ───────────────────────────
+// ── Which values a start counts with (#701, #789) ─────────────────────
 
-func decide(
-  _ hasManager: Bool = true, key: String = "key", bakedKey: String? = "key",
-  bakedPeer: String? = "peer", bakedEndpoint: String? = "endpoint"
-) -> TunnelManagerDecision {
-  TunnelManagerDecision.decide(
-    hasManager: hasManager, currentClientPriv: key, bakedClientPriv: bakedKey,
-    bakedPeerPub: bakedPeer, bakedPeerEndpoint: bakedEndpoint,
-    desiredPeerPub: "peer", desiredPeerEndpoint: "endpoint")
+let saved: [String: Any] = ["peerPublicKey": "old home", "clientPrivateKey": "old key"]
+let given: [String: NSObject] = [
+  "peerPublicKey": "new home" as NSString, "clientPrivateKey": "new key" as NSString,
+]
+func start(_ options: [String: NSObject]?, _ saved: [String: Any]?) -> [String?] {
+  let values = StartValues.choose(options: options, saved: saved)
+  return [values?["peerPublicKey"] as? String, values?["clientPrivateKey"] as? String]
 }
-check("the same configuration stays", decide() == .reuse)
-check("there is none", decide(false) == .recreate)
-check("another key of the phone", decide(bakedKey: "old") == .recreate)
-check("no key in it", decide(bakedKey: nil) == .recreate)
-check("the phone has no key", decide(key: "", bakedKey: "") == .recreate)
-check("another home", decide(bakedPeer: "other") == .recreate)
-check("another address of the home", decide(bakedEndpoint: "other") == .recreate)
+check("another country: what the app hands over counts", start(given, saved) == ["new home", "new key"])
+check("the first start of all", start(given, nil) == ["new home", "new key"])
+check("switched on in the settings: the saved values", start(nil, saved) == ["old home", "old key"])
+check("options of iOS itself are no values", start(["on": 1 as NSNumber], saved) == ["old home", "old key"])
+check("nothing at all", start(nil, nil) == [nil, nil])
 
 // ── The app's own question ────────────────────────────────────────────
 

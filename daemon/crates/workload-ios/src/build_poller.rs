@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
+use tokio::process::Child;
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::{self, JoinHandle, JoinSet};
 use tokio::time::Instant;
@@ -23,7 +24,7 @@ use crate::logs::{Logs, Masker};
 use crate::measured::Measured;
 use crate::platform::{Platform, IPHONE_MIB};
 use crate::tart::{lock, NotReady, Offer};
-use crate::{Runner, RunnerKind, Stop, StopReason, SwitchOff};
+use crate::{mac, Runner, RunnerKind, Stop, StopReason, SwitchOff};
 
 /// How long a final status is reported to a service that does not take it (#843).
 /// Before that the service gives up the build itself, after eight hours, and says so.
@@ -116,6 +117,8 @@ struct Poller {
     problem: Option<NotReady>,
     offer: Offer,
     check_at: Instant,
+    /// Holds this Mac awake on mains power while it takes work, see [`mac::awake_on_mains`].
+    awake: Option<Child>,
 }
 
 /// The room for builds on this Mac: so many at a time, and so much memory for their machines.
@@ -281,6 +284,7 @@ impl Poller {
             problem: None,
             offer: Offer::default(),
             check_at: Instant::now(),
+            awake: None,
         }
     }
 
@@ -302,7 +306,9 @@ impl Poller {
                 () = ended(&mut shutdown) => break,
                 answer = async {
                     ticker.tick().await;
+                    self.runner.look_at_power().await;
                     self.check().await;
+                    self.stay_awake();
                     tokio::select! {
                         biased;
                         answer = self.poll() => Some(answer),
@@ -316,6 +322,8 @@ impl Poller {
                 ticker.reset_immediately();
                 continue;
             };
+            // It may have slept since it asked.
+            self.runner.look_at_power().await;
             match answer {
                 Ok(answer) => self.take(answer),
                 Err(e) => tracing::warn!(error = %e, "no answer to the poll, trying again"),
@@ -422,6 +430,17 @@ impl Poller {
             if let Some(job) = self.runner.tart.job().await {
                 self.begin_job(job);
             }
+        }
+    }
+
+    /// Between two builds nothing else holds a Mac, and one that sleeps hears of no order. Not
+    /// for an owner who has paused it, and not for a Mac that cannot build.
+    fn stay_awake(&mut self) {
+        let waits = self.paused.is_none() && !matches!(self.problem, Some(NotReady::Trouble(_)));
+        if !waits {
+            self.awake = None;
+        } else if self.awake.is_none() {
+            self.awake = mac::awake_on_mains(&self.runner.tart.images.tools);
         }
     }
 

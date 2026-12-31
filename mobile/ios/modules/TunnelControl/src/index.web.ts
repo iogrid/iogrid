@@ -61,6 +61,8 @@ export const TunnelControl = {
     emit('disconnected');
   },
 
+  whyItEnded: async (): Promise<null> => null,
+
   sendProviderMessage: async (_command: string): Promise<string | null> => null,
 
   ask: (): void => undefined,

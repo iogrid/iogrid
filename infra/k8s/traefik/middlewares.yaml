@@ -114,6 +114,33 @@ spec:
     replacement: https://github.com/iogrid/iogrid/releases/download/provider-latest/${1}
 
 ---
+# dnf looks for its lists in a folder of this name (installer/linux/repo.sh), and a release has no folders.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: releases-repodata
+  namespace: iogrid
+spec:
+  redirectRegex:
+    permanent: false
+    regex: ^https://releases\.iogrid\.org/latest/repodata/([A-Za-z0-9._-]+)$
+    replacement: https://github.com/iogrid/iogrid/releases/download/provider-latest/${1}
+
+---
+# The public key of our packages for dnf. From main and not from a release: who can only change a release
+# cannot change the key, too.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: releases-key
+  namespace: iogrid
+spec:
+  redirectRegex:
+    permanent: false
+    regex: ^https://releases\.iogrid\.org/iogrid\.asc$
+    replacement: https://raw.githubusercontent.com/iogrid/iogrid/main/installer/linux/iogrid.asc
+
+---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:

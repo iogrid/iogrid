@@ -91,10 +91,13 @@ for such words in the answers.
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
+| `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, and what he has used of the free share |
+| `POST /months` | iOS app | API key in the body, and the secret of a month that is paid. billing-svc says whether it is; it counts once and for one customer ([ADR 0004, section 10](../adr/0004-paying-for-builds.md)) |
 | WebSocket `GET /way` | daemon `home-vpn/src/server.rs`, the program on a person's own device `vpn/way` | provider credential, or the credential of the device. Then the line brings the two ends of one account together, never of two ([the contract](../contracts/vpn-way-v1.md)). 404 while `VPN_DIRECT` is off |
 | `POST /devices` | `vpn/way` | a code from the owner's page: 10 minutes, one device. The answer is its credential, once. The same 404 |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
+| `/v1/auth/code`, `/code/use` | the app on an iPhone | open; the limits and the equal answers of the codes of the website ([ADR 0010](../adr/0010-invited-only.md#signing-in-with-a-code)); a code of six digits, good once, for ten minutes and with the secret that asked for it. 404 where no codes are mailed. The end is a session, as after a link |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
 | **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
@@ -167,6 +170,9 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
+| `POST /customer/billing/vpn-months` | workspace id | owner or admin of the workspace. 404 while no month is sold |
+| | `paid`, a fingerprint made by the app | the same one is the same month; of another workspace 409 |
+| | `most` | what the buyer has seen as the price: when a month costs more, 409 and nothing is taken |
 | `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
 | `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
@@ -205,6 +211,7 @@ else. Handlers are in
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
+| `POST /admin/providers/list` | page | ADMIN role. All computers with their owners' ids. It changes nothing; the look is in the log of what administrators do |
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `GET /admin/credit/accounts/{id}/balance` | any workspace id | ADMIN role. What its members see of it, without the wallets. The log of gateway-bff says who has opened whose, and when |
 | `POST /admin/people/find` | an address, whole, in the body | ADMIN role. Who has an account with it, that person's own workspace, and whether it is invited; nothing for a part of one. No log has the address |
