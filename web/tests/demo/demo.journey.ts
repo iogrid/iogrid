@@ -12,6 +12,7 @@ import { chromium, devices, expect, test, type Browser, type BrowserContextOptio
 import { freePort } from "../../../scripts/free-port.mjs";
 import { above, dot, ends, openPhone, press, starts } from "./pages";
 import { startStage, type Stage } from "./stage";
+import { followsTheDevice } from "../look";
 
 /** No phone ends by itself. The maker of these links wants it after the shortest time without a touch. */
 const FORGOTTEN = { idle_seconds: 60 };
@@ -75,6 +76,7 @@ const keep = (page: Page, name: string) =>
 /** Everything that the page and the window with the phone must never do is looked at during the whole visit. */
 async function visitor(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
+  await followsTheDevice(context);
   const wrong: string[] = [];
   context.on("page", (page) => watch(page, wrong));
   await context.addInitScript(countsTheLocks);

@@ -12,6 +12,7 @@ import { devices, expect, test, type Browser, type BrowserContextOptions, type C
 import { BARS, OtherSide } from "./other-side";
 import { openPhone, press, starts } from "./pages";
 import { startWebsite } from "./stage";
+import { followsTheDevice } from "../look";
 
 const OUTSIDE = "https://build.example";
 const REFERENCE = "r".repeat(43);
@@ -49,6 +50,7 @@ async function accessible(page: Page, what: string) {
 /** Opens the page, and answers all that it asks outside. */
 async function open(browser: Browser, options: BrowserContextOptions = {}) {
   const context = await browser.newContext(options);
+  await followsTheDevice(context);
   const wrong: string[] = [];
   context.on("weberror", (e) => wrong.push(`error: ${e.error().message}`));
   context.on("console", (m) => {
