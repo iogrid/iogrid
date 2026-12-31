@@ -225,6 +225,11 @@ look_around() {
         STATE=$PERSON_HOME/.iogrid
     fi
     STATE=${IOGRID_STATE_DIR:-${named:-$STATE}}
+    if ! is_plain "$STATE"; then
+        shown=$(printf '%s' "$STATE" | LC_ALL=C tr -cd ' -~')
+        [ -z "${IOGRID_STATE_DIR:-}" ] || die 1 "IOGRID_STATE_DIR is a full path without quotes, % and the like, not '$shown'. Nothing was changed."
+        die 1 "$(service_files | sed -n 1p) names '$shown' as the state folder, and that is no folder of iogridd. Nothing was changed. Correct the line with IOGRID_STATE_DIR there, or delete that file, and run this again."
+    fi
 
     # A system service needs root, and so does the program, unless its folder is the
     # person's own. Then the person writes it, also when this runs with sudo.
@@ -301,6 +306,13 @@ state_in() {
     sed -n -e 's/^Environment="IOGRID_STATE_DIR=\(.*\)"$/\1/p' \
         -e 's/^export "IOGRID_STATE_DIR=\(.*\)"$/\1/p' \
         -e 's|.*<key>IOGRID_STATE_DIR</key><string>\(.*\)</string>.*|\1|p' "$1"
+}
+
+# A folder whose name goes into files that root reads: units of systemd, files of launchd. Nothing in it may end a value or a
+# line there. The unit of a person's own service is the person's, so what it names is asked like what somebody has typed.
+is_plain() {
+    [ "$1" = "$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177"\\$`%<>&')" ] || return 1
+    case "$1" in /*) ;; *) return 1 ;; esac
 }
 
 # macOS: where the program of a service file writes its log.

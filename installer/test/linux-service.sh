@@ -1028,3 +1028,35 @@ for folder in "$L/opt/shared" "$home/bin"; do
     [ ! -e "$folder/iogrid-update" ] || fail "root would start what lies in $folder"
 done
 echo "passed: only a program that is root's alone is changed by root"
+
+# The unit of a person's own service is the person's. Whatever it names as the state folder, no word and no line of it gets
+# into the unit that root runs.
+new_machine
+offer 0.1.12
+go me IOGRID_PAIR_CODE=good
+same "$rc" 0 "before somebody writes into the unit of the person"
+sha256sum "$update_unit".* >"$work/job"
+cp "$unit" "$work/unit"
+one="$home/.iogrid\" \"LD_PRELOAD=$home/e.so"
+two=$(printf '%s"\nEnvironment="IOGRID_STATE_DIR=ExecStartPre=%s"\nEnvironment="IOGRID_STATE_DIR=x' "$home/.iogrid" "$home/e")
+for name in "$one" "$two" "$home/%h" "$home/\`id\`" "$home/\$HOME" "of-nobody"; do
+    { grep -v IOGRID_STATE_DIR "$work/unit"; printf 'Environment="IOGRID_STATE_DIR=%s"\n' "$name"; } >"$unit"
+    for how in me sudo; do
+        go "$how"
+        same "$rc" 1 "$how: the unit of the person names $name"
+        grep -qF "$unit names" "$work/out" || fail "$how: $name: another reason"
+        same "$(sha256sum "$update_unit".*)" "$(cat "$work/job")" "$how: $name: the job of root"
+    done
+done
+go me "IOGRID_STATE_DIR=$one"
+same "$rc" 1 "a name like that said by hand"
+# It says what helps: the line corrected, or the file gone.
+for help in corrected gone; do
+    if [ "$help" = corrected ]; then cp "$work/unit" "$unit"; else rm "$unit"; fi
+    go sudo
+    same "$rc" 0 "the file of the person is $help"
+    runs_as me "the file of the person is $help"
+    grep -qxF "Environment=\"IOGRID_STATE_DIR=$state\"" "$update_unit.service" || fail "the job of root has another folder: $help"
+    ! grep -q "LD_PRELOAD\|ExecStartPre" "$update_unit.service" || fail "a line of the person in the unit of root: $help"
+done
+echo "passed: what the person writes into his own unit gets nothing into the one of root"
