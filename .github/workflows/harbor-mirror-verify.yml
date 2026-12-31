@@ -35,13 +35,9 @@ jobs:
           set +e
           # What the workflows build and push, so that no image is asked for
           # that nobody builds any more.
-          SERVICES=$(
-            sed -n 's|^ *- service: *||p' .github/workflows/coordinator-ci.yml
-            sed -n 's|^ *harbor.openova.io/iogrid/\([a-z-]*\)$|\1|p' \
-              .github/workflows/web-ci.yml .github/workflows/admin-ci.yml
-          )
+          SERVICES=$(sed -n 's|^ *- service: *||p' .github/images.yml)
           for svc in identity-svc web admin; do
-            grep -qx "$svc" <<<"$SERVICES" || { echo "::error::$svc not found in the workflows"; exit 1; }
+            grep -qx "$svc" <<<"$SERVICES" || { echo "::error::$svc not found in .github/images.yml"; exit 1; }
           done
           fail=0
           for svc in $SERVICES; do

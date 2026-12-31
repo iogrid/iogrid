@@ -11,6 +11,8 @@ on:
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "infra/k8s/base/admin/**"
+      - ".github/images.yml"
+      - "scripts/images-to-build.py"
       - ".github/workflows/admin-ci.yml"
   pull_request:
     paths:
@@ -21,6 +23,8 @@ on:
       - "scripts/built-app.mjs"
       - "scripts/free-port.mjs"
       - "infra/k8s/base/admin/**"
+      - ".github/images.yml"
+      - "scripts/images-to-build.py"
       - ".github/workflows/admin-ci.yml"
 
 concurrency:
@@ -31,6 +35,8 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      images: ${{ steps.images.outputs.images }}
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
@@ -49,6 +55,8 @@ jobs:
         working-directory: admin
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # for "Which images to build"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -90,9 +98,20 @@ jobs:
       - name: Sign in at an issuer of the installation's own
         run: node ../scripts/test-organization-sign-in.mjs admin
 
+      # Last, so that what earlier rounds wrote to main is seen.
+      - name: Which images to build
+        id: images
+        env:
+          ALL: ${{ github.event_name == 'pull_request' && '--all' || '' }}
+        run: |
+          git fetch --quiet origin main
+          images=$(python3 ../scripts/images-to-build.py admin-ci $ALL)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
   docker:
     runs-on: ubuntu-latest
     needs: quality
+    if: needs.quality.outputs.images != '[]'
     # Cold-cache Next.js standalone build on QEMU-emulated linux/arm64
     # exceeds the previous 30-min timeout on PR #446's first push. Bump
     # to 60 so the first build under a fresh GHA-cache scope finishes;
@@ -134,7 +153,6 @@ jobs:
             harbor.openova.io/iogrid/admin
           tags: |
             type=sha,format=long
-            type=sha
             type=ref,event=branch
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
@@ -146,6 +164,10 @@ jobs:
           # The cluster node is amd64 and nothing pulls an arm64 image. Under
           # emulation `next build` for arm64 ran into the job's time limit.
           platforms: linux/amd64
+          # Nothing of ours reads them, and each is one more entry in both
+          # registries for every image.
+          provenance: false
+          sbom: false
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -181,6 +203,7 @@ jobs:
           if git diff --quiet "$MANIFEST"; then echo "already pinned"; exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # The reroll and scripts/images-to-build.py read this line.
           git commit -m "infra(admin): deploy ${IMAGE} after CI ${GITHUB_SHA:0:12}" "$MANIFEST"
           # Another image of the same merge can push at the same moment.
           for attempt in 1 2 3 4 5; do
