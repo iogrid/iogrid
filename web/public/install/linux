@@ -61,6 +61,10 @@
 #   IOGRID_COORDINATOR_URL      other iogrid server to pair with
 #   IOGRID_CHANGE_ACCOUNT=1     the machine is paired, and the code comes from
 #                               another account: move the machine there
+#   IOGRID_WAIT=<minutes>       something runs here for a customer: wait so long for its
+#                               end, normally 60 minutes, and then change nothing. 0
+#                               does not wait and ends it. Without this the installer
+#                               asks where somebody can answer
 #   IOGRID_PROGRAM_FILE         install this file instead of downloading one
 #                               (the macOS package uses it)
 #
@@ -483,6 +487,10 @@ check_options() {
     case "${IOGRID_CHANGE_ACCOUNT:-0}" in
         0 | 1) ;;
         *) die 1 "IOGRID_CHANGE_ACCOUNT is 0 or 1, not '$IOGRID_CHANGE_ACCOUNT'." ;;
+    esac
+    case "${IOGRID_WAIT:-0}" in
+        0 | [1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9]) ;;
+        *) die 1 "IOGRID_WAIT is a number of minutes from 0 to 9999, not '$IOGRID_WAIT'." ;;
     esac
     for path in "${IOGRID_STATE_DIR:-/}" "${IOGRID_BIN_DIR:-/}" "${PROGRAM_FILE:-/}"; do
         case "$path" in
@@ -1657,6 +1665,98 @@ fetch() {
     if as_user "$PERSON" "$NEW" update-host --help >/dev/null 2>&1; then KNOWS_UPDATES=1; fi
     # Up to 0.1.8 it runs nothing on a Mac below 16 GB.
     case "$version" in "iogridd 0.1."[0-8]" "*) ;; *) KNOWS_PHONES=1 ;; esac
+}
+
+# ---------------------------------------------------------------------------
+# Customers who are here now
+# ---------------------------------------------------------------------------
+
+# ask_program <free or status>: the new program asks the one that runs, because root has just checked
+# the new one, and it always knows the question.
+ask_program() {
+    if [ -n "$ADOPT" ]; then
+        as_reader env "IOGRID_STATE_DIR=$ADOPT" "$NEW" "$1" 2>/dev/null
+    elif [ "$OS" = darwin ]; then
+        # Over a socket. An administrator and whoever has installed it may.
+        as_person "$NEW" "$1" 2>/dev/null
+    else
+        as_owner env "IOGRID_STATE_DIR=$STATE" "$NEW" "$1" 2>/dev/null
+    fi
+}
+
+# Whether something runs here for a customer. $here says what, or nothing when that is not sure yet.
+# Whoever asks a program this way gets the machine for five minutes: nothing new begins, and when
+# nobody asks again it works on by itself (Program::make_free in daemon/crates/core/src/program.rs).
+is_busy() {
+    rc=0
+    here=$(ask_program free) || rc=$?
+    TAKES_NEW=0
+    case "$rc" in
+        0) return 1 ;;
+        5) return 0 ;;
+    esac
+    # Up to 0.1.19 a program does not know the question. It only says how many there are.
+    TAKES_NEW=1
+    here=$(ask_program status | sed -n -e 's/^running for customers: //p' \
+        -e 's/.*building (\([0-9]*\) at the moment).*/builds or phones (\1)/p' \
+        -e 's/.*in use (\([0-9]*\) at the moment).*/phones (\1)/p' \
+        -e 's/^programs: \([0-9]*\) programs* runs*.*/programs (\1)/p' \
+        | paste -s -d , - | sed 's/,/, /g')
+    [ -n "$here" ]
+}
+
+# A new program ends what the old one does for customers. So this waits for their end, unless the
+# owner says that it must not.
+wait_for_customers() {
+    # The job of root has waited before it starts this script.
+    if [ "$BY_ITSELF$PAIRED" != 01 ] || [ -z "$(processes)" ]; then return 0; fi
+    machine=computer
+    [ "$OS" = linux ] || machine=Mac
+    waited=0
+    shown=
+    while is_busy; do
+        if [ "${IOGRID_WAIT:-}" = 0 ]; then
+            [ -z "$here" ] || warn "This ends what runs on this $machine for customers: $here."
+            return 0
+        fi
+        if [ "$here" != "$shown" ] && [ -n "$here" ]; then
+            if [ -n "$shown" ]; then
+                say "Still running for customers: $here."
+            elif ! may_wait; then
+                IOGRID_WAIT=0
+                continue
+            fi
+            shown=$here
+        fi
+        if [ "$waited" -ge "$((${IOGRID_WAIT:-60} * 60))" ]; then
+            die 1 "This has waited for ${IOGRID_WAIT:-60} min, and this $machine still works for customers: $here. Nothing was changed. Run this again later. With IOGRID_WAIT=<minutes> in front of 'sh' it waits longer, and with IOGRID_WAIT=0 it ends what runs."
+        fi
+        # Until its service has heard that this machine takes nothing new, it is only seconds.
+        pause=2
+        [ -z "$here" ] || pause=10
+        sleep "$pause"
+        waited=$((waited + pause))
+        # So that nobody has to type the password again after an hour.
+        [ -z "$SUDO" ] || sudo -n true 2>/dev/null || true
+    done
+    [ -z "$shown" ] || say "Nothing runs for a customer any more. The installation goes on."
+}
+
+# Says what runs, and asks where somebody can answer. No: the owner does not want to wait.
+may_wait() {
+    runs="This $machine works for customers right now: $here. A new program ends that, and what is not finished is lost for them."
+    new="Nothing new begins here meanwhile."
+    [ "$TAKES_NEW" = 0 ] || new="The program that runs can still take something new meanwhile."
+    if [ -z "${IOGRID_WAIT:-}" ] && can_answer; then
+        answer_to "
+$runs
+This can wait until it has ended, for up to 60 minutes. $new
+Wait? [Y/n] "
+        case "$reply" in [nN] | [nN][oO]) return 1 ;; esac
+        say "Waiting. Ctrl-C ends this and changes nothing."
+    else
+        say "$runs So this waits for the end, up to ${IOGRID_WAIT:-60} minutes. $new Not to wait: IOGRID_WAIT=0 in front of 'sh'."
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -3058,6 +3158,15 @@ main() {
         vm_tools "${2:-}"
         exit 0
     fi
+    if [ "${1:-}" = customers ]; then
+        # For the package: it asks the person in a window, before it runs all of this.
+        cd /
+        look_around
+        ADOPT=
+        NEW=$PROGRAM_FILE
+        [ -z "$(processes)" ] || ! is_busy || [ -z "$here" ] || printf '%s\n' "$here"
+        exit 0
+    fi
     if [ "${1:-}" = icon ]; then
         umask 022
         look_around
@@ -3106,6 +3215,7 @@ main() {
 
     check_machine
     fetch
+    wait_for_customers
     make_account
     take_identity
     check_code
@@ -3114,6 +3224,8 @@ main() {
     get_place
     # The password may be asked again now, but not while nothing runs.
     [ -z "$SUDO" ] || sudo true
+    # The tools may have taken a while.
+    [ "${IOGRID_WAIT:-}" = 0 ] || wait_for_customers
 
     note_old
     # The job of root ends all that it has started, so it could not start this one again.

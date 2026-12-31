@@ -30,13 +30,15 @@ the person has to be an administrator.
    stays one, and when another program holds the port. On a Mac that can build iOS apps
    it asks its owner once whether it may, if somebody can answer.
 2. It downloads the program and its `.sha256`. A wrong or missing checksum stops it.
-3. It asks the server whether it would take the token (`iogridd pair --check`). This
+3. When something runs here for a customer (a build, a phone, a program), it says what and
+   since when, and waits for its end: a new program would cut it. See "Good to know".
+4. It asks the server whether it would take the token (`iogridd pair --check`). This
    uses nothing up. If not, the person reads the reason of the server.
-4. It stops the old service, the services of older installers and programs that were
+5. It stops the old service, the services of older installers and programs that were
    started by hand; then it puts the new program in place and starts the service.
-5. It waits until `iogridd status` says that the program is up, and the service keeps
+6. It waits until `iogridd status` says that the program is up, and the service keeps
    the same process.
-6. Only now it uses the token (`iogridd pair`): the program makes its key, only a
+7. Only now it uses the token (`iogridd pair`): the program makes its key, only a
    certificate request leaves the machine, and the identity goes into the state folder.
    Then the service starts again with it.
 
@@ -61,7 +63,7 @@ that gives the files back. A folder that `IOGRID_STATE_DIR` names must
 be new, empty or iogridd's own, on a Mac the one of the service: the service gets it for
 itself, so one with other things in it is refused. For a service of the system only root
 may be able to change the folders above it, and the folder itself is root's, the service's
-or not there yet. The options (`IOGRID_KEEP_AWAKE`,
+or not there yet. The options (`IOGRID_KEEP_AWAKE`, `IOGRID_WAIT`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
@@ -75,6 +77,17 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 Good to know:
 
+- **Customers who are here now** (macOS and Linux). `iogridd status` says what runs for them and since
+  when, without a name. The installer asks the program that runs with `iogridd free`: 0 means that nobody
+  is here, 5 that somebody still is. Whoever asks that gets the machine for five minutes, and nothing
+  new begins; when the installer asks no more, the machine works on by itself. Where somebody can
+  answer it asks whether to wait, and otherwise it waits for at most 60 minutes and then changes
+  nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and ends what
+  runs. The macOS package asks in a window. A program up to 0.1.19 does not know the question: the
+  installer reads its status, and something new may begin there until it stops. A person at a phone
+  is told nothing yet, and a phone that stays for as long as its customer wants may outlast every wait
+  ([#951](https://github.com/iogrid/iogrid/issues/951)). Those who only use the connection of the
+  machine do not count: they lose it for seconds.
 - **Which account does what.** Root works only in folders of root and in the state folder of
   a service of the system. What belongs to the person, the person's own account does, also
   when the installer runs with `sudo`: on Linux that is the whole of the user service. What

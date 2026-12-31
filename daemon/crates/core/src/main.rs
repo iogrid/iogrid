@@ -341,6 +341,11 @@ enum Cmd {
     /// Take the new version that is there. Nobody is cut off: it takes over when no customer
     /// uses this machine any more.
     Update,
+    /// What the installer asks before it changes this program: take nothing new for some minutes, and
+    /// say what still runs for a customer. It ends with 0 when that is nothing and with 5 as long as somebody
+    /// is here.
+    #[command(hide = true)]
+    Free,
 }
 
 /// It is in the program, so that a new version puts itself in with its own.
@@ -593,6 +598,19 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+        Some(Cmd::Free) => match service_socket(&state_dir) {
+            Some(socket) => ask_service(&socket, Question::Free).await,
+            None => {
+                let free = status::free(&DaemonConfig::read(&state_dir)?).await;
+                let free =
+                    free.map_err(|why| anyhow::anyhow!("iogridd does not say that: {why}"))?;
+                let (words, code) = status::whether_free(&free);
+                if !words.is_empty() {
+                    println!("{words}");
+                }
+                std::process::exit(code)
+            }
+        },
     }
 }
 
@@ -600,7 +618,14 @@ async fn dispatch(cli: Cli) -> Result<()> {
 fn is_about_the_service(command: Option<&Cmd>) -> bool {
     matches!(
         command,
-        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume | Cmd::Update)
+        Some(
+            Cmd::Configure { .. }
+                | Cmd::Status
+                | Cmd::Pause
+                | Cmd::Resume
+                | Cmd::Update
+                | Cmd::Free
+        )
     )
 }
 
@@ -667,6 +692,7 @@ enum Question {
     Quit,
     Connect,
     Update,
+    Free,
     Images(ImageCmd),
 }
 
@@ -697,6 +723,7 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
             Question::Quit => Ask::Quit,
             Question::Connect => Ask::Connect,
             Question::Update => Ask::Update,
+            Question::Free => Ask::Free,
             // The service has another working folder.
             Question::Images(ImageCmd::Make {
                 xcode: Some(app),

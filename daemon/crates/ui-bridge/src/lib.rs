@@ -6,6 +6,8 @@
 //!  * `GET  /audit/filters`  — active anti-abuse filter ruleset (for provider audit).
 //!  * `POST /config`         — replace the daemon's runtime config (JSON body).
 //!  * `POST /update`         — the owner takes the new version that is there.
+//!  * `POST /free`           — the installer wants to change the program: nobody new comes for
+//!    some minutes, and the answer says what still runs.
 //!  * `GET  /earnings`       — today / this-week / this-month earnings summary.
 //!  * `POST /pair`           — one-time pairing token submission.
 //!  * `GET  /healthz`        — liveness probe (used by installers).
@@ -16,8 +18,8 @@
 //!
 //! Binds to `127.0.0.1:7777` by default (loopback only). The pairing
 //! endpoint enforces a one-shot token; every subsequent call to a
-//! protected route (`/state`, `/config`, `/update`, `/earnings`, `/audit/*`)
-//! requires `Authorization: Bearer <token>` where
+//! protected route (`/state`, `/config`, `/update`, `/free`, `/earnings`,
+//! `/audit/*`) requires `Authorization: Bearer <token>` where
 //! `<token>` is the pairing-derived bearer the supervisor generates +
 //! persists at pair time. Pre-pair the layer is pass-through (the
 //! daemon has no identity to bind requests to yet). `/healthz` and
@@ -105,6 +107,9 @@ pub struct DaemonStateView {
     /// Whether customers' programs run here now, and if not, why. Empty without the owner's yes.
     #[serde(default)]
     pub programs: String,
+    /// What runs here for customers now and since when, never whose. Empty: nothing.
+    #[serde(default)]
+    pub here: String,
     /// A line about a newer version, if one is meant for this machine.
     #[serde(default)]
     pub update: String,
@@ -188,6 +193,15 @@ pub struct PairResponse {
 /// Snapshot of the active filter ruleset for the audit endpoint.
 pub type FilterRulesetView = RulesetSnapshot;
 
+/// Whether nobody works here, and nobody new comes for some minutes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Free {
+    /// The program can be changed now, and no customer loses his work.
+    pub free: bool,
+    /// What still runs, as in [`DaemonStateView::here`]. Empty and not free: a moment longer.
+    pub here: String,
+}
+
 /// Shared bridge state.
 #[derive(Clone)]
 pub struct BridgeState {
@@ -211,6 +225,10 @@ pub struct BridgeState {
     /// The owner says yes to a new version, and reads the answer. When `None`, POST /update
     /// returns 503.
     pub update: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+    /// See [`DaemonStateView::here`]. When `None`, nothing works here for others.
+    pub here: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+    /// Nobody new comes for some minutes. When `None`, POST /free returns 503.
+    pub free: Option<Arc<dyn Fn() -> Free + Send + Sync>>,
     /// Pairing-derived bearer token (#438). When `Some(token)`, every
     /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
     /// requires `Authorization: Bearer <token>` and
@@ -243,6 +261,8 @@ impl Default for BridgeState {
             door: None,
             services: None,
             update: None,
+            here: None,
+            free: None,
             bearer_token: Arc::new(Mutex::new(None)),
         }
     }
@@ -390,6 +410,7 @@ pub fn router(state: BridgeState) -> Router {
         .route("/audit/filters", get(get_audit_filters))
         .route("/config", post(post_config))
         .route("/update", post(post_update))
+        .route("/free", post(post_free))
         .route("/earnings", get(get_earnings))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -446,6 +467,9 @@ async fn get_state(State(state): State<BridgeState>) -> Json<DaemonStateView> {
             iogrid_scheduler::State::Paused(r) => Some(r.slug().to_string()),
             _ => None,
         };
+    }
+    if let Some(here) = &state.here {
+        v.here = here();
     }
     Json(v)
 }
@@ -519,6 +543,11 @@ async fn post_config(
 async fn post_update(State(state): State<BridgeState>) -> Result<String, StatusCode> {
     let take = state.update.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     Ok(take())
+}
+
+async fn post_free(State(state): State<BridgeState>) -> Result<Json<Free>, StatusCode> {
+    let free = state.free.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(free()))
 }
 
 async fn get_earnings(State(state): State<BridgeState>) -> Json<EarningsView> {
@@ -785,26 +814,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_the_owner_takes_a_new_version() {
-        let mut state = BridgeState::default().with_bearer_token(Some("tok-xyz".into()));
-        let ask = |state: &BridgeState, bearer| {
-            let mut ask = fresh_request("/update", bearer);
-            *ask.method_mut() = axum::http::Method::POST;
-            router(state.clone()).oneshot(ask)
-        };
-        let status = ask(&state, Some("tok-xyz")).await.unwrap().status();
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        let pressed = Arc::new(Mutex::new(0));
-        let button = pressed.clone();
-        state.update = Some(Arc::new(move || {
-            *button.lock() += 1;
-            "it comes".into()
-        }));
-        let status = ask(&state, None).await.unwrap().status();
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(*pressed.lock(), 0);
-        let status = ask(&state, Some("tok-xyz")).await.unwrap().status();
-        assert_eq!((status, *pressed.lock()), (StatusCode::OK, 1));
+    async fn only_the_owner_takes_a_new_version_or_keeps_customers_away() {
+        for path in ["/update", "/free"] {
+            let mut state = BridgeState::default().with_bearer_token(Some("tok-xyz".into()));
+            let ask = |state: &BridgeState, bearer| {
+                let mut ask = fresh_request(path, bearer);
+                *ask.method_mut() = axum::http::Method::POST;
+                router(state.clone()).oneshot(ask)
+            };
+            let status = ask(&state, Some("tok-xyz")).await.unwrap().status();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+            let pressed = Arc::new(Mutex::new(0));
+            let button = pressed.clone();
+            state.update = Some(Arc::new(move || {
+                *button.lock() += 1;
+                "it comes".into()
+            }));
+            let button = pressed.clone();
+            state.free = Some(Arc::new(move || {
+                *button.lock() += 1;
+                Free {
+                    free: true,
+                    here: String::new(),
+                }
+            }));
+            let status = ask(&state, None).await.unwrap().status();
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+            assert_eq!(*pressed.lock(), 0);
+            let status = ask(&state, Some("tok-xyz")).await.unwrap().status();
+            assert_eq!((status, *pressed.lock()), (StatusCode::OK, 1), "{path}");
+        }
     }
 
     #[tokio::test]
