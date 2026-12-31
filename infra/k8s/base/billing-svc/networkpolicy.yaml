@@ -21,6 +21,7 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: proxy-gateway}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: program-gateway}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: identity-svc}}
       ports: [{protocol: TCP, port: 8080}]
   egress:
     - to:

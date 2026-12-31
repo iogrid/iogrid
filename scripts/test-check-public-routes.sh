@@ -45,15 +45,17 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifest>...
 }
 
 its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
+without_identity="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
+its_callers+=$'\n'"$(deployment identity-svc identity-svc)"
 billing="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 pods='{matchLabels: {app.kubernetes.io/name: billing-svc}}'
-callers="$(peers gateway-bff build-gateway program-gateway proxy-gateway vpn-svc)"
+callers="$(peers gateway-bff build-gateway identity-svc program-gateway proxy-gateway vpn-svc)"
 api='ports: [{protocol: TCP, port: 8080}]'
 metrics='{from: [{namespaceSelector: {}}], ports: [{port: 9090}]}'
 good="$(policy "$pods" "{from: [$callers], $api}, $metrics")"
-must='must let in build-gateway, gateway-bff, program-gateway, proxy-gateway, vpn-svc'
+must='must let in build-gateway, gateway-bff, identity-svc, program-gateway, proxy-gateway, vpn-svc'
 
-expect pass "the five callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
+expect pass "the six callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
 expect pass "the same in the chart, for all ports" ", 0 wrong" \
   "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$callers]}")"
 expect pass "a policy that says nothing about who comes in" ", 0 wrong" \
@@ -63,9 +65,9 @@ expect pass "a policy for other pods" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(
 closed() { # <service> <value of the switch>
   deployment "$1" "$1" | sed "s/containers: \[{/&env: [{name: IOGRID_PRIVATE_BETA, value: '$2'}], /"
 }
-expect pass "web and identity-svc both closed" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc true)"
-expect fail "web closed, identity-svc open" "IOGRID_PRIVATE_BETA is not the same" "$billing"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc false)"
-expect fail "web closed, identity-svc without a word" "IOGRID_PRIVATE_BETA is not the same" "$billing"$'\n'"$good"$'\n'"$(closed web true; deployment identity-svc identity-svc)"
+expect pass "web and identity-svc both closed" ", 0 wrong" "$without_identity"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc true)"
+expect fail "web closed, identity-svc open" "IOGRID_PRIVATE_BETA is not the same" "$without_identity"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc false)"
+expect fail "web closed, identity-svc without a word" "IOGRID_PRIVATE_BETA is not the same" "$without_identity"$'\n'"$good"$'\n'"$(closed web true; deployment identity-svc identity-svc)"
 
 expect fail "no billing-svc" "has workloads and no billing-svc" "$(deployment web web)"
 

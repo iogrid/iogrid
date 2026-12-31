@@ -34,6 +34,9 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports: [{protocol: TCP, port: 6379}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
+      ports: [{protocol: TCP, port: 8080}]
     - ports: [{protocol: TCP, port: 587}]
     - to:
         - ipBlock:
