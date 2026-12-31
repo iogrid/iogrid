@@ -19,7 +19,7 @@
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
 //!  * `iogridd services`          — open the page on which the owner of a Mac lets it run ioGrid's
-//!    AI models and help his iPhone with signing in.
+//!    AI models and help his iPhone with signing in, and hides his address from visitors.
 //!  * `iogridd update`            — take the new version that is there.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
@@ -203,6 +203,11 @@ enum Cmd {
         /// this computer, so that no website can switch it on. Both count at once.
         #[arg(long, value_parser = BoolishValueParser::new())]
         own_devices: Option<bool>,
+        /// Whether the visitors of a demo that runs on this Mac may connect straight to it (true or
+        /// false). Normally yes: it is faster, and they can then see the address of your home on
+        /// the internet. Only here and in the browser on this Mac. Counts from the next phone on.
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        demo_direct: Option<bool>,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -242,8 +247,9 @@ enum Cmd {
         print: bool,
     },
     /// Open the page "What this Mac does" in your browser: ioGrid's AI models, and help with
-    /// signing in to Apple. Both are off until you switch them on there. The page counts for as
-    /// long as this runs. Only on a Mac.
+    /// signing in to Apple. Both are off until you switch them on there. There you also hide the
+    /// address of your home from the visitors of a demo. The page counts for as long as this
+    /// runs. Only on a Mac.
     Services {
         /// Open it at the switch for help with signing in.
         #[arg(long)]
@@ -494,11 +500,12 @@ async fn dispatch(cli: Cli) -> Result<()> {
             share_connection,
             programs,
             own_devices,
+            demo_direct,
         }) => {
             if let Some(yes) = own_devices {
                 println!("{}", let_own_devices(&state_dir, yes)?);
             }
-            run_configure(&state_dir, &cli, share_connection, programs)
+            run_configure(&state_dir, &cli, share_connection, programs, demo_direct)
         }
         #[cfg(target_os = "linux")]
         Some(Cmd::PlaceHost {
@@ -869,11 +876,13 @@ fn run_configure(
     cli: &Cli,
     share_connection: Option<bool>,
     programs: Option<bool>,
+    demo_direct: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
     config.share_connection = share_connection.unwrap_or(config.share_connection);
     config.programs = programs.unwrap_or(config.programs);
+    config.demo_direct = demo_direct.unwrap_or(config.demo_direct);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
     if let Some(why) = config.ios_settings().only_phones(config.ios_runner) {
@@ -1723,7 +1732,7 @@ mod cli_tests {
         // What is stored beside it says nothing about it.
         let_own_devices(&state, true).unwrap();
         let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
-        run_configure(&state, &cli, None, None).unwrap();
+        run_configure(&state, &cli, None, None, None).unwrap();
         assert!(own_devices::chosen(&state));
     }
 
@@ -1743,27 +1752,30 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None, None).unwrap();
-        assert!(!DaemonConfig::read(dir.path()).unwrap().share_connection);
-        // This one belongs to `configure`, so nothing that starts the program can bring it.
-        let share = ["--share-connection", "yes"];
+        run_configure(dir.path(), &cli, None, None, None).unwrap();
+        let cfg = DaemonConfig::read(dir.path()).unwrap();
+        assert!(!cfg.share_connection && cfg.demo_direct);
+        // These belong to `configure`, so nothing that starts the program can bring them.
+        let share = ["--share-connection", "yes", "--demo-direct", "no"];
+        assert!(Cli::try_parse_from(["iogridd", "run", "--demo-direct", "yes"]).is_err());
         let args = |all: &[&str]| Cli::try_parse_from(all.iter().chain(&share));
         assert!(args(&["iogridd", "run"]).is_err() && args(&["iogridd"]).is_err());
         let Some(Cmd::Configure {
             share_connection,
             programs,
+            demo_direct,
             ..
         }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
         assert_eq!(programs, None);
-        run_configure(dir.path(), &cli, share_connection, Some(true)).unwrap();
+        run_configure(dir.path(), &cli, share_connection, Some(true), demo_direct).unwrap();
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
-        assert!(cfg.share_connection && cfg.programs);
+        assert!(cfg.share_connection && cfg.programs && !cfg.demo_direct);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);

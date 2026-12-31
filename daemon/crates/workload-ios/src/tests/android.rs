@@ -762,6 +762,57 @@ async fn a_demo_needs_no_kit() {
     program.end().await;
 }
 
+/// Its owner has the last word on it, for a phone and for nothing else.
+#[tokio::test]
+async fn visitors_come_straight_to_this_mac_only_while_its_owner_lets_them() {
+    let (mac, settings) = a_mac_for_both().await;
+    let hidden = mac.path("hidden");
+    let runner = Runner::new(RunnerKind::Tart, &settings).direct_when(move || !hidden.exists());
+    let service = Service::new(Vec::new()).await;
+    service.seen().source = archive(&[]);
+    let program = mac.start_runner(runner, &service);
+    let command = r#"echo "$IOGRID_PLATFORM: ${DEMO_DIRECT-nothing}""#;
+    let mut number = 0;
+    let mut says = async |platform: Platform, env: Value, secrets: Value| {
+        number += 1;
+        let id = format!("{number:08}-1111-4111-8111-111111111111");
+        let mut a = match platform {
+            Ios => upload(&id, command),
+            Android => demo(&id, command),
+        };
+        (a["env"], a["secrets"]) = (env, secrets);
+        service.seen().log.clear();
+        service.give(vec![a]);
+        let end = service.end_of(&id).await;
+        let log = service.seen().log.clone();
+        assert_eq!(end["status"], "succeeded", "{end}, {log}");
+        let begin = format!("stdout: {}: ", platform.word());
+        let mut lines = log.lines().filter_map(|l| l.strip_prefix(&begin));
+        lines.next().expect(&log).to_string()
+    };
+    let phone = json!({ "DEMO_ID": "d-1" });
+    let asks = json!({ "DEMO_ID": "d-1", "DEMO_DIRECT": "on" });
+    let both = [Ios, Android];
+    for platform in both {
+        assert_eq!(says(platform, phone.clone(), json!({})).await, "nothing");
+    }
+    // It counts from the next phone on, whatever the order says.
+    mac.write("hidden", "");
+    for platform in both {
+        assert_eq!(says(platform, phone.clone(), json!({})).await, "off");
+        assert_eq!(says(platform, asks.clone(), json!({})).await, "off");
+        let secret = json!({ "DEMO_DIRECT": "a-secret-on" });
+        assert_eq!(says(platform, phone.clone(), secret).await, "off");
+    }
+    // An ordinary build is as it was ordered.
+    assert_eq!(says(Ios, json!({}), json!({})).await, "nothing");
+    let its_own = json!({ "DEMO_DIRECT": "its-own" });
+    assert_eq!(says(Ios, its_own, json!({})).await, "its-own");
+    std::fs::remove_file(mac.path("hidden")).unwrap();
+    assert_eq!(says(Ios, phone, json!({})).await, "nothing");
+    program.end().await;
+}
+
 // ---- when something is not as it should be ----
 
 #[tokio::test]

@@ -170,7 +170,9 @@ the middle, the picture goes on through our service within two seconds. The limi
 
 **What the two learn of each other:** the machine, and with it your app, can see your visitor's internet address (IP address),
 and he can see the one of the line at which the Mac stands. The page tells him so before he starts. Whoever does not want it
-ticks **Send everything through iogrid instead**. The owner of a Mac can switch the direct way off for his machine.
+ticks **Send everything through iogrid instead**. The owner of a Mac can switch the direct way off for his machine:
+he clicks the ioGrid icon at the top of the screen, opens the page "What this Mac does" and switches off **Let visitors connect
+straight to this Mac**. It counts from the next phone on. Your app then still reaches the internet from his line, see [below](#what-is-kept-and-what-your-app-can-see).
 
 On a phone the page keeps the screen on. Whoever leaves the page while he waits finds his place in the line again for 5 minutes.
 

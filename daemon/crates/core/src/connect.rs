@@ -200,6 +200,20 @@ impl Connector {
         Ok(())
     }
 
+    /// Whether visitors of a demo may connect straight to this Mac. The next phone reads it in the settings.
+    #[cfg(unix)]
+    pub(crate) async fn switch_demo_direct(&self, on: bool) -> Result<(), String> {
+        let _one = self.one.lock().await;
+        let change = || {
+            let mut config = DaemonConfig::read(&self.state_dir)?;
+            config.demo_direct = on;
+            config.save()
+        };
+        change().map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        tracing::info!(on, "the owner has chosen whether visitors connect straight");
+        Ok(())
+    }
+
     pub(crate) fn awake(&self) -> &Arc<Awake> {
         &self.awake
     }
