@@ -311,6 +311,29 @@ fn it_stays_until_the_new_one_takes_over() {
     assert_eq!(test.runs(), "0.1.8");
 }
 
+/// A .msi changes only iogridd, so the job stays the one of 0.1.7.
+#[test]
+fn nothing_older_than_the_program_that_is_there_comes() {
+    let test = Test::new();
+    let says = "{\"version\":\"0.1.9\",\"reached\":true,\"up\":900}";
+    for version in ["0.1.8", "0.1.9", "0.1.10"] {
+        test.release_well(version);
+    }
+    let program = test.read(&format!("releases/v0.1.9/{FILE}"));
+    test.put_program("programs/iogridd", &program);
+    test.put("runs", says);
+    for version in ["0.1.8", "0.1.9"] {
+        for what in ["fetch", "install"] {
+            assert_eq!(test.wish(&format!("{what} {version}")), None);
+        }
+    }
+    assert!(!test.has_begun_a_change());
+    assert_eq!(test.runs(), "0.1.9");
+    assert_eq!(test.step("fetch 0.1.10").0, Step::Ready);
+    assert_eq!(test.step("install 0.1.10").0, Step::Done);
+    assert_eq!(test.runs(), "0.1.10");
+}
+
 #[test]
 fn what_is_not_ours_is_refused() {
     let test = Test::new();
