@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 func TestGetSchedulingConfig_Defaults(t *testing.T) {
@@ -85,6 +88,30 @@ func TestUpdateSchedulingConfig_RejectsBadCalendar(t *testing.T) {
 	}))
 	if err == nil {
 		t.Fatalf("expected validation failure")
+	}
+}
+
+// "America" is a folder in the list of time zones, so Go speaks of a file.
+func TestWhatIsNoTimeZoneIsTheCallers(t *testing.T) {
+	path, handler := providersv1connect.NewSchedulingServiceHandler(
+		NewSchedulingHandler(store.NewInMemory(), nil, nil), connect.WithInterceptors(fault.Interceptor()))
+	mux := http.NewServeMux()
+	mux.Handle(path, handler)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	client := providersv1connect.NewSchedulingServiceClient(srv.Client(), srv.URL)
+	for _, zone := range []string{"America", "Nowhere/X", "../x"} {
+		_, err := client.UpdateSchedulingConfig(t.Context(), connect.NewRequest(&providersv1.UpdateSchedulingConfigRequest{
+			Config: &providersv1.SchedulingConfig{
+				ProviderId: &commonv1.UUID{Value: "p1"},
+				Calendar: &providersv1.CalendarSchedule{Windows: []*providersv1.CalendarWindow{{
+					StartLocalTime: "22:00", EndLocalTime: "07:00", Timezone: zone, DaysOfWeek: []uint32{1},
+				}}},
+			},
+		}))
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), fmt.Sprintf("windows[0].timezone: %q is not a time zone", zone)) {
+			t.Errorf("%s: %v", zone, err)
+		}
 	}
 }
 

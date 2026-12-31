@@ -447,7 +447,8 @@ func validateConfig(c *store.SchedulingConfig) error {
 			return fmt.Errorf("windows[%d].timezone required", i)
 		}
 		if _, err := time.LoadLocation(w.Timezone); err != nil {
-			return fmt.Errorf("windows[%d].timezone %q: %w", i, w.Timezone, err)
+			// Without err: for "America" it is about a folder of this machine, and that would be a fault of ours.
+			return fmt.Errorf("windows[%d].timezone: %q is not a time zone", i, w.Timezone)
 		}
 	}
 	return nil
