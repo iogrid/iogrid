@@ -67,7 +67,10 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	if said := program("/v1/device/token", comes, 400); said["error"] != "authorization_pending" {
 		t.Fatalf("before the yes: %v", said)
 	}
-	var ask struct{ Name, Scope, Code string }
+	var ask struct {
+		Name, Scope, Code string
+		Most              string `json:"grid_a_day"`
+	}
 	into(t, p.as(t, other, "POST", customer+"/look", `{"code":"`+strings.ToLower(code)+`"}`, 200), &ask)
 	if ask.Name != "mark-of-a-program" || ask.Scope != "ai" || ask.Code != code {
 		t.Fatalf("the person sees %+v", ask)
@@ -88,7 +91,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	// The key for programs opens both doors for programs, that of build-gateway and that of program-gateway.
 	code, comes = asks("programs")
 	into(t, p.as(t, other, "POST", customer+"/look", `{"code":"`+code+`"}`, 200), &ask)
-	if ask.Scope != "programs" {
+	if ask.Scope != "programs" || ask.Most != "500" {
 		t.Fatalf("the person sees %+v", ask)
 	}
 	p.as(t, other, "POST", customer, yes(code), 204)

@@ -3,7 +3,6 @@ package device
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestACodeIsReadAsPeopleTypeIt(t *testing.T) {
@@ -37,18 +36,5 @@ func TestANameIsAName(t *testing.T) {
 		if nameForm.MatchString(name) {
 			t.Errorf("%q is taken", name)
 		}
-	}
-}
-
-func TestOneCallerDoesNotTakeThePlaceOfAnother(t *testing.T) {
-	var l limiter
-	now := time.Now()
-	for n := range 4 {
-		if got := l.allow("one", 3, now); got != (n < 3) {
-			t.Fatalf("question %d: %v", n+1, got)
-		}
-	}
-	if !l.allow("two", 3, now) || !l.allow("one", 3, now.Add(10*time.Minute)) {
-		t.Fatal("another caller, or the same one ten minutes later, is refused")
 	}
 }

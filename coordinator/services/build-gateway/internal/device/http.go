@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/limit"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
@@ -39,17 +39,11 @@ type HTTP struct {
 	ServiceToken string
 	Callers      *workload.Receiver // counts who calls
 
-	limit   limiter
+	begun   limit.Callers // each pod counts for itself; Service has the limit for all of them together
 	unknown server.UnknownCallers
 }
 
 const grantType = "urn:ietf:params:oauth:grant-type:device_code"
-
-// How many questions one caller, and all whose address we do not know together, may begin in ten minutes.
-const (
-	mostOfOne     = 20
-	mostOfUnknown = 400
-)
 
 // Mount attaches them.
 func (h *HTTP) Mount(r chi.Router) {
@@ -80,12 +74,11 @@ func noStore(next http.Handler) http.Handler {
 }
 
 func (h *HTTP) code(w http.ResponseWriter, r *http.Request) {
-	who, most := server.Caller(server.ClientIP(r.Header, r.RemoteAddr)), mostOfOne
+	who := server.Caller(server.ClientIP(r.Header, r.RemoteAddr))
 	if who == "" {
-		most = mostOfUnknown
 		h.unknown.Seen(h.Service.logger, r.RemoteAddr)
 	}
-	if !h.limit.allow(who, most, time.Now()) {
+	if !h.begun.Allow(who) {
 		w.Header().Set("Retry-After", "600")
 		no(w, http.StatusTooManyRequests, "temporarily_unavailable", "Too many programs have asked from there. Try it again in ten minutes.")
 		return
@@ -154,7 +147,11 @@ func params(r *http.Request) (func(name string) string, error) {
 // fail answers a program.
 func (h *HTTP) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if said, ok := errors.AsType[refusal](err); ok {
-		no(w, http.StatusBadRequest, string(said), sentences[said])
+		text := sentences[said]
+		if said == ErrScope {
+			text = "scope must be one of these: " + strings.Join(h.Service.scopes(), ", ") + ". A key is for one thing."
+		}
+		no(w, http.StatusBadRequest, string(said), text)
 		return
 	}
 	if errors.Is(err, ErrFull) {
@@ -176,7 +173,6 @@ var sentences = map[refusal]string{
 	ErrNo:      "The person has said no.",
 	ErrLate:    "The time for an answer is over. Begin again.",
 	ErrGrant:   "There is no such code, or its key was handed out.",
-	ErrScope:   "scope must be one of these: " + strings.Join(Scopes, ", ") + ". A key is for one thing.",
 	ErrRequest: "client_id (small letters, digits, -), client_name (1 to 40 letters), scope, and for a key grant_type and device_code must be there.",
 }
 
@@ -231,27 +227,10 @@ func (h *HTTP) toldPerson(w http.ResponseWriter, r *http.Request, err error) {
 		svcauth.Error(w, http.StatusNotFound, "code_unknown", "nobody waits with this code")
 		return
 	}
+	if errors.Is(err, ErrOff) {
+		svcauth.Error(w, http.StatusConflict, "programs_off", "no programs are taken from this workspace")
+		return
+	}
 	a := fault.New(r, err, fault.TryAgain)
 	svcauth.Error(w, a.Status, a.Code, a.Message)
-}
-
-// limiter counts the questions of each caller in ten minutes. Each pod counts for itself; Service has the limit
-// for all of them together.
-type limiter struct {
-	mu    sync.Mutex
-	until time.Time
-	count map[string]int
-}
-
-func (l *limiter) allow(who string, most int, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !now.Before(l.until) {
-		l.until, l.count = now.Add(10*time.Minute), map[string]int{}
-	}
-	if l.count[who] >= most {
-		return false
-	}
-	l.count[who]++
-	return true
 }

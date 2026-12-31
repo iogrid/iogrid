@@ -47,6 +47,8 @@ type Program struct {
 	Name  string `json:"name,omitempty"`
 	Order Order  `json:"order"` // without the values of its settings
 	State State  `json:"state"`
+	// Key is the name of the key that has ordered it, never the key. "" for an order from the website.
+	Key string `json:"key,omitempty"`
 	// Reason is one sentence for people: why it waits, or why it is over.
 	Reason string `json:"reason,omitempty"`
 	Copies []Copy `json:"copies"`

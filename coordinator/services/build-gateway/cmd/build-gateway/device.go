@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,7 +23,9 @@ import (
 //
 //	BUILD_GATEWAY_DEVICE  on or off (default). On needs DATABASE_URL, BILLING_SVC_URL and IDENTITY_SVC_URL. Off
 //	                      leaves the routes out, and a program sees by the 404 that this way is not there.
-func buildDevice(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, callers *workload.Receiver) func(chi.Router) {
+//
+// programs is from buildPrograms: nil while they are off, and then nobody gets a key for them.
+func buildDevice(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, svc *builds.Service, callers *workload.Receiver, programs *device.Programs) func(chi.Router) {
 	on := onOff(logger, "BUILD_GATEWAY_DEVICE")
 	if pool == nil {
 		if on {
@@ -37,6 +40,7 @@ func buildDevice(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 	}
 	svc.EndsWith(tables.EndWorkspace)
 	svc.EndsWithPerson(tables.EndPerson)
+	go repeat(ctx, logger, time.Hour, "old questions of programs", func(ctx context.Context) error { return tables.Sweep(ctx, time.Now()) })
 	if !on {
 		return func(chi.Router) {}
 	}
@@ -46,7 +50,7 @@ func buildDevice(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 		refuse(logger, "BUILD_GATEWAY_DEVICE: "+err.Error())
 	}
 	h := &device.HTTP{
-		Service: device.New(tables, deviceKeys{maker}, logger), Page: installBase(logger) + "/connect/app",
+		Service: device.New(tables, deviceKeys{maker}, programs, logger), Page: installBase(logger) + "/connect/app",
 		ServiceToken: token, Callers: callers,
 	}
 	return h.Mount
