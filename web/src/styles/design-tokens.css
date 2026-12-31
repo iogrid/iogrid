@@ -13,28 +13,28 @@
 
 @layer base {
   :root {
-    --paper: #f4f7f7;       /* ground */
+    --paper: #f3f6fc;       /* ground */
     --card: #ffffff;        /* cards, inputs */
     --plate: #ffffff;       /* the balance: its plate, and the middle of the bar */
-    --ink: #0e1a1e;         /* text, full buttons */
-    --soft: #4c5d62;        /* second text */
-    --line: #d7e0e1;        /* lines, 1 px */
-    --edge: #74868b;        /* borders of controls, 1.5 px */
+    --ink: #0a1330;         /* text, full buttons */
+    --soft: #47557a;        /* second text */
+    --line: #d5ddee;        /* lines, 1 px */
+    --edge: #6b7ca6;        /* borders of controls, 1.5 px */
 
-    --sun: #ffb133;         /* a Mac earns now */
+    --sun: #f7ae3b;         /* a Mac earns now */
     --sun-pale: #fcedd0;    /* the same place, nothing runs */
-    --night: #0b3b47;       /* something of mine is open now */
-    --night-pale: #dbe9ec;  /* the same place, nothing runs */
+    --night: #14357f;       /* something of mine is open now */
+    --night-pale: #dce6fa;  /* the same place, nothing runs */
     --bad-pale: #fadfd9;    /* trouble: the field */
     --bad: #a3261a;         /* trouble: a word */
 
     --i: #c96a00;           /* the mark "came in" */
-    --o: #0b7c8f;           /* the mark "went out", and the focus */
+    --o: #0e6bc4;           /* the mark "went out", and the focus */
     --in: #8f4b00;          /* an amount that came in */
-    --out: #0a6b7c;         /* an amount that went out */
+    --out: #0b5ca8;         /* an amount that went out */
 
-    --edge-thin: rgba(14, 26, 30, 0.16);  /* around the bar */
-    --edge-phone: rgba(14, 26, 30, 0.28); /* around a phone */
+    --edge-thin: rgba(10, 19, 48, 0.16);  /* around the bar */
+    --edge-phone: rgba(10, 19, 48, 0.28); /* around a phone */
     --edge-plate: transparent;            /* around the plate: on dark ground only */
 
     /* The files come from src/app/layout.tsx. The second file of each holds the letters with marks. */
@@ -47,25 +47,25 @@
 
   .dark,
   :root.dark {
-    --paper: #091316;
-    --card: #122226;
-    --plate: #16282d;
-    --ink: #edf5f6;
-    --soft: #a3b7bc;
-    --line: #22363b;
-    --edge: #6e858b;
+    --paper: #050a1c;
+    --card: #0d1738;
+    --plate: #111d46;
+    --ink: #eef3ff;
+    --soft: #a8b6d4;
+    --line: #1e2c58;
+    --edge: #6c80b4;
 
     --sun: #f3a52a;
-    --sun-pale: #231b0d;
-    --night: #115062;
-    --night-pale: #0e2127;
+    --sun-pale: #241b1c;
+    --night: #17408f;
+    --night-pale: #0b1840;
     --bad-pale: #3b1814;
     --bad: #ffa396;
 
-    --i: #ffb133;
-    --o: #6fd0e0;
-    --in: #ffc062;
-    --out: #7fd6e5;
+    --i: #f3a52a;
+    --o: #38b6ff;
+    --in: #ffcf7b;
+    --out: #8fd3ff;
 
     --edge-thin: rgba(255, 255, 255, 0.18);
     --edge-phone: rgba(255, 255, 255, 0.34);
@@ -91,7 +91,7 @@
     --card-foreground: var(--ink);
     --popover: var(--card);
     --popover-foreground: var(--ink);
-    --muted: #e9efef;
+    --muted: #e7ecf7;
     --muted-foreground: var(--soft);
     --border: var(--line);
     --input: var(--edge);
@@ -108,35 +108,35 @@
     --success: #0b7a50;
     --success-foreground: #ffffff;
     --warning: #e6a23c;
-    --warning-foreground: #0e1a1e;
+    --warning-foreground: #0a1330;
 
     /* The two scales. What was indigo is petrol, the warm greys are the greys of the ground. */
-    --primary-50: #e6f1f4;
-    --primary-100: #cfe5ea;
-    --primary-200: #a9d6df;
-    --primary-300: #6fd0e0;
-    --primary-400: #3fa9bc;
-    --primary-500: #0b7c8f;
-    --primary-600: #0a6b7c;
-    --primary-700: #0b4f5f;
-    --primary-800: #0b3b47;
-    --primary-900: #0e2a33;
+    --primary-50: #e8f0fe;
+    --primary-100: #d3e2fd;
+    --primary-200: #a9c8fb;
+    --primary-300: #7cc4ff;
+    --primary-400: #38b6ff;
+    --primary-500: #0e6bc4;
+    --primary-600: #0b5ca8;
+    --primary-700: #14478f;
+    --primary-800: #14357f;
+    --primary-900: #0a1d4d;
 
     --accent-300: #7be0b7;
     --accent-500: #2ec78b;
     --accent-700: #0f7351;
 
     --neutral-0: #ffffff;
-    --neutral-50: #f4f7f7;
-    --neutral-100: #e9efef;
-    --neutral-200: #d7e0e1;
-    --neutral-300: #a9babe;
-    --neutral-400: #82959a;
-    --neutral-500: #5d7177;
-    --neutral-600: #4c5d62;
-    --neutral-700: #22363b;
-    --neutral-800: #122226;
-    --neutral-900: #091316;
+    --neutral-50: #f3f6fc;
+    --neutral-100: #e7ecf7;
+    --neutral-200: #d5ddee;
+    --neutral-300: #a8b6d4;
+    --neutral-400: #7f8fb5;
+    --neutral-500: #5b6b93;
+    --neutral-600: #47557a;
+    --neutral-700: #1e2c58;
+    --neutral-800: #0d1738;
+    --neutral-900: #050a1c;
 
     --warning-500: #e6a23c;
 
@@ -152,9 +152,9 @@
 
   .dark,
   :root.dark {
-    --muted: #1b2f35;
+    --muted: #14204a;
     --destructive-foreground: #3b1814;
     --success: #5fd3a0;
-    --success-foreground: #0e1a1e;
+    --success-foreground: #0a1330;
   }
 }

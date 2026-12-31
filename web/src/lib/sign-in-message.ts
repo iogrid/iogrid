@@ -12,7 +12,7 @@ export function signInMessage(error: string | undefined): string | undefined {
     case "Verification":
       return "This sign-in link was already used or is too old. Ask for a new one.";
     case "MailNotSent":
-      return "We could not send you a sign-in link. Please check the address and try again in a few minutes.";
+      return "We could not send you a sign-in link. That can be our fault: if the address is right, try again in a few minutes.";
     case "TooManyLinks":
       return "Too many sign-in links were asked for, so we have not sent another one. Please try again in an hour. If you have a link in a mail, it still works.";
     case "AddressNotProven":

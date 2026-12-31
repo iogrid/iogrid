@@ -1,0 +1,185 @@
+/*
+ * The other pages of whoever is signed in, at night, as Home and the app have it: a sky at the top of the page, plates of
+ * glass for its lists, and light where a colour filled everything. What runs now has a warm light, what is open a blue
+ * one. By day the pages keep the rules of design.css.
+ */
+
+:where(.dark .io, .io.dark) {
+  /* Nothing runs: the night, on the side of the computers too. */
+  .field.sun {
+    --fg: #eef3ff;
+    --soft: #a8b6d4;
+    --line: #243566;
+    --edge: #6c80b4;
+  }
+  /* Light instead of a full colour: the words stay the words of the night. */
+  .field.sun.on {
+    --bg: #14245a;
+    --fg: #eef3ff;
+    --soft: #c9d3ee;
+    --line: rgba(255, 207, 123, 0.26);
+    --edge: rgba(255, 207, 123, 0.62);
+    --mark: #ffcf7b;
+  }
+  .field.night.on {
+    --bg: #12306e;
+    --soft: #c3cfec;
+    --line: rgba(169, 226, 255, 0.24);
+    --edge: rgba(169, 226, 255, 0.62);
+    --mark: #a9e2ff;
+  }
+  .field.sun.on .os.linux > img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  }
+
+  /* the sky at the top of each page */
+  .head {
+    --glow: rgba(56, 130, 255, 0.3);
+    background: radial-gradient(46rem 26rem at 84% -4rem, var(--glow), transparent 72%), linear-gradient(180deg, #0c1c4e 0, #081233 62%, var(--paper) 100%);
+  }
+  .head.sun.on {
+    background: radial-gradient(34rem 17rem at 88% -3rem, rgba(255, 190, 84, 0.62), rgba(243, 150, 42, 0.2) 46%, transparent 76%), linear-gradient(180deg, #0c1c4e 0, #081233 62%, var(--paper) 100%);
+  }
+  .head.night.on {
+    --glow: rgba(56, 182, 255, 0.42);
+  }
+  .head.bad {
+    --glow: rgba(255, 120, 98, 0.34);
+  }
+  .head h1 {
+    letter-spacing: -0.036em;
+  }
+
+  /* the bar: one plate of glass, and a small light for what runs */
+  .bar {
+    padding: 5px;
+    background: rgba(9, 18, 48, 0.74);
+    backdrop-filter: blur(20px) saturate(1.3);
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.2), 0 18px 44px -18px rgba(0, 0, 0, 0.8);
+  }
+  .bar > .seg {
+    --bg: transparent;
+    --fg: #eef3ff;
+    --soft: #a8b6d4;
+    border-radius: 1.75rem;
+    background: transparent;
+    color: #eef3ff;
+  }
+  .bar > .seg[aria-current] {
+    background: rgba(169, 226, 255, 0.14);
+  }
+  .bar > .seg[aria-current]::after {
+    content: none;
+  }
+  .bar > .seg.on small::before,
+  .bar > .seg.bad small::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin: 0 7px 1px 3px;
+    border-radius: 50%;
+    background: var(--now);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--now) 28%, transparent);
+  }
+  .bar > .seg.sun.on {
+    --now: #ffb948;
+  }
+  .bar > .seg.night.on {
+    --now: #38b6ff;
+  }
+  .bar > .seg.bad {
+    --now: #ff8d78;
+  }
+
+  /* lists and cards: plates of glass */
+  .card,
+  .line1,
+  .sec .list,
+  .sec details {
+    border-radius: 26px;
+    background: linear-gradient(180deg, rgba(24, 42, 100, 0.62), rgba(10, 21, 54, 0.72));
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.14);
+  }
+  .sec .list {
+    padding: 6px 24px;
+  }
+  .sec .list + .list {
+    margin-top: 14px;
+  }
+  .sec .list > li:first-child {
+    border-top: 0;
+  }
+  .sec .list > li:last-child {
+    border-bottom: 0;
+  }
+  .sec details {
+    margin-top: 14px;
+    padding: 0 24px;
+    border: 0;
+  }
+  .sec details summary {
+    min-height: 68px;
+  }
+  .card .list,
+  .sec details .list {
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  /* a switch that is on has the light of the app */
+  .sw[aria-checked="true"]::before {
+    background: linear-gradient(180deg, #a9e2ff, #38b6ff);
+  }
+  .sw[aria-checked="true"]::after,
+  .field .sw[aria-checked="true"]::after,
+  .share1 .sw[aria-checked="true"]::after {
+    background: #04102b;
+  }
+
+  /* a few words side by side: the one that holds is a plate of its own */
+  .seg3 {
+    padding: 4px;
+    background: rgba(9, 18, 48, 0.74);
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.2);
+  }
+  .seg3 > button {
+    border-radius: 999px;
+  }
+  .seg3 > button[aria-pressed="true"] {
+    background: linear-gradient(180deg, #a9e2ff, #38b6ff);
+    color: #04102b;
+  }
+
+  /* the first button of a page has the light of the app */
+  .head .btn:not(.line, :disabled) {
+    background: linear-gradient(180deg, #a9e2ff, #38b6ff);
+    color: #04102b;
+    box-shadow: 0 10px 40px -12px rgba(56, 182, 255, 0.65);
+  }
+}
+
+/* The line at the top stands on the sky, also where a Mac earns. */
+.dark .io:has(+ main > .head.field.sun.on:first-child) .top {
+  --tl: inherit;
+  --tr: inherit;
+  --lit: #2fd98a;
+}
+
+@media (max-width: 860px) {
+  :where(.dark .io, .io.dark) .sec .list {
+    padding: 4px 18px;
+  }
+  :where(.dark .io, .io.dark) .sec details {
+    padding: 0 18px;
+  }
+}
+
+/* Where the computer paints the colours itself, the place where one is keeps a mark. */
+@media (forced-colors: active) {
+  :where(.dark .io, .io.dark) .bar > .seg[aria-current] {
+    outline: 3px solid Highlight;
+    outline-offset: -5px;
+  }
+}

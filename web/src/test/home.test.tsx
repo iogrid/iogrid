@@ -24,11 +24,13 @@ beforeEach(() => {
   now.cookies = [];
   now.auth.mockReset().mockResolvedValue(null);
   vi.stubEnv("IOGRID_PRIVATE_BETA", "true");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 503 }))); // the places that are there now
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -38,49 +40,39 @@ const side = (name: string) => within(screen.getByRole("region", { name }));
 describe("the public page", () => {
   it("while ioGrid is closed asks a stranger for no more than an invitation, and leads nobody to a shut door", async () => {
     await show();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("One network of people’s own computers.");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Everyone’s computers, one network.");
+    const asks = screen.getAllByRole("link", { name: /^Ask for an invitation/ }).map((a) => a.getAttribute("href"));
+    expect(asks[0]).toBe("/ask");
     expect(side("Share your computer").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=mac");
-    expect(side("Use what others share").getByRole("link", { name: /^Ask for an invitation/ })).toHaveAttribute("href", "/ask?for=phone");
-    expect(screen.queryByRole("link", { name: /Open a phone|Share a computer/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open a phone" })).toBeNull();
+    for (const link of screen.getAllByRole("link", { name: "Share a computer" })) expect(link).toHaveAttribute("href", "/providers");
     for (const link of screen.getAllByRole("link", { name: "Sign in" })) expect(link).toHaveAttribute("href", "/in");
     expect(now.auth, "a stranger costs no question").not.toHaveBeenCalled();
   });
 
-  it("shows all computers and the five services first, and says of each whether it runs", async () => {
-    await show();
-    const text = (e: Element) => e.textContent!.replace(/\s+/g, " ").trim();
-    expect(side("Share your computer").getAllByRole("listitem").map(text)).toEqual(["Windows work is coming", "Linux work is coming", "Mac earns today"]);
-    const five = within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem");
-    expect(five.map((li) => text(li.querySelector(".mid")!))).toEqual([
-      "Computers Coming A website, a bot, your AI assistant", "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
-      "Phones An iPhone or Android in your browser", "App builds Your code becomes a finished app",
-    ]);
-    expect(side("Use what others share").getAllByRole("listitem").map(text)).toEqual([
-      "Computers Coming", "AI models Coming", "VPN Coming", "Phones Today", "App builds Today",
-    ]);
-    expect(side("Use what others share").getByText("Phones and app builds run today.")).toBeVisible();
-    expect(five.map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/soon/box", "/soon/gpu", "/soon/vpn", "/phone#open", "/prices"]);
-    for (const li of five.slice(0, 3)) expect(li).not.toHaveTextContent(/GRID|\d|\$/);
-  });
-
-  it("shows each of the five in the same shape, with both sides and a picture, and says once whether it runs", async () => {
+  it("shows the five services, what runs first, and says of each whether it runs", async () => {
     const { container } = await show();
-    const parts = [...container.querySelectorAll<HTMLElement>(".ser")];
-    expect(parts.map((p) => p.querySelector("h2")!.textContent)).toEqual(["Computers", "AI models", "VPN", "Phones", "App builds"]);
-    for (const part of parts) {
-      const service = SERVICES.find((s) => s.key === part.id)!;
-      const inside = within(part);
-      expect(inside.getAllByRole("img"), service.name).toHaveLength(1);
-      expect(inside.getByText("You share")).toBeVisible();
-      expect(inside.getByText("You use")).toBeVisible();
-      expect(inside.getByText(service.runs ? "Runs today, by invitation" : COMING)).toBeVisible();
-      expect(part.querySelectorAll(".oss > .os"), "Windows, Linux and Mac").toHaveLength(3);
-      expect(part.querySelectorAll(".oss > .not")).toHaveLength(3 - service.on.length);
+    const five = [...within(screen.getByRole("list", { name: "The five services" })).getAllByRole("listitem")].filter((li) => li.classList.contains("one1"));
+    expect(five.map((li) => li.id)).toEqual(["vpn", "phones", "builds", "models", "computers"]);
+    for (const li of five) {
+      const service = SERVICES.find((s) => s.key === li.id)!;
+      const inside = within(li);
+      expect(li.querySelector(".st"), service.name).toHaveTextContent(`${service.name} ${service.runs ? "Runs today, by invitation" : COMING}`);
+      expect(inside.getAllByRole("img"), "one picture, with words for whoever does not see it").toHaveLength(1);
       expect(inside.getAllByRole("link")).toHaveLength(1);
       // What does not run has neither a price nor a number.
-      if (!service.runs) expect(part).not.toHaveTextContent(/GRID|\d|\$/);
-      else expect(part).toHaveTextContent(/85\s%.*0\.5 GRID, 4 cents/);
+      if (!service.runs) expect(li).not.toHaveTextContent(/GRID|\d|\$/);
     }
+    expect(five.map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/vpn", "/phone#open", "/prices", "/soon/gpu", "/soon/box"]);
+    expect(container.querySelector("#phones")).toHaveTextContent("0.5 GRID, 4 cents");
+  });
+
+  it("says which computers earn today, and what one brings", async () => {
+    await show();
+    const text = (e: Element) => e.textContent!.replace(/\s+/g, " ").trim();
+    const share = side("Share your computer");
+    expect(within(share.getByRole("list", { name: "Computers you can share" })).getAllByRole("listitem").map(text)).toEqual(["Windows work is coming", "Linux work is coming", "Mac earns today"]);
+    expect(screen.getByRole("region", { name: "Share your computer" })).toHaveTextContent(/85\s% of what they spend.*8\.84GRID a day/);
   });
 
   it("changes by itself when a service opens: the price list alone says so", async () => {
@@ -94,12 +86,12 @@ describe("the public page", () => {
       const { container } = render(await Page());
       const part = container.querySelector<HTMLElement>("#models")!;
       expect(part).toHaveClass("runs");
-      expect(part).toHaveTextContent(/^AI modelsRuns today.*85\s%.*0\.2 GRID an answer/);
+      expect(part).toHaveTextContent(/^AI models Runs today.*0\.2 GRID an answer/);
       expect(part).not.toHaveTextContent(COMING);
       expect(within(part).getByRole("link")).toHaveAttribute("href", "/prices");
       const windows = within(screen.getByRole("list", { name: "Computers you can share" })).getAllByRole("listitem")[0];
       expect(windows).toHaveTextContent("earns today");
-      expect(said.description).toContain("Coming: Computers, VPN.");
+      expect(said.description).toContain("Coming: Computers.");
     } finally {
       vi.doUnmock("@/content/products");
       vi.resetModules();
@@ -107,14 +99,14 @@ describe("the public page", () => {
   });
 
   it("names all five to a search engine too, each with its state", () => {
-    expect(metadata.description).toContain("Today, by invitation: Phones, App builds. Coming: Computers, AI models, VPN.");
+    expect(metadata.description).toContain("Today, by invitation: VPN, Phones, App builds. Coming: AI models, Computers.");
   });
 
   it("open leads to the phones by way of the door, and to the Macs", async () => {
     vi.stubEnv("IOGRID_PRIVATE_BETA", "");
     await show();
     expect(screen.getAllByRole("link", { name: "Open a phone" })[0]).toHaveAttribute("href", "/in?to=%2Fphones");
-    expect(screen.getAllByRole("link", { name: "Share a computer" })[0]).toHaveAttribute("href", "/macs/new");
+    expect(side("Share your computer").getByRole("link", { name: "Share a computer" })).toHaveAttribute("href", "/macs/new");
     expect(screen.queryByRole("link", { name: /invitation/ })).toBeNull();
   });
 

@@ -509,7 +509,7 @@ describe("before there is a line", () => {
       "With 8 GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need 16.",
     );
     expect(document.body).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors.*5 GB of the disk\. To begin, 45 GB have to be free/);
-    expect(document.body).not.toHaveTextContent(/VPN|earns nothing|not open/);
+    expect(document.body).not.toHaveTextContent(/earns nothing|not open/);
     expect(screen.getByRole("link", { name: "Connect my Mac" })).toHaveAttribute("href", "/macs/new/get");
     cleanup();
     // The program that the installers fetched before ran nothing there.

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Frame } from "@/components/layout/frame";
 import { BackToPhone } from "@/components/phones/back-to-phone";
 import { Skip, TopLine } from "@/design";
+import { adminFor } from "@/lib/administrators";
 import { auth } from "@/lib/auth";
 
 export const metadata: Metadata = { title: { template: "%s, ioGrid", default: "ioGrid" }, robots: { index: false } };
@@ -26,7 +27,7 @@ export default async function MineLayout({ children }: { children: React.ReactNo
     );
   }
   return (
-    <Frame me={user.name || user.email || "You"}>
+    <Frame me={user.name || user.email || "You"} admin={adminFor(user.email)}>
       <BackToPhone />
       {children}
     </Frame>

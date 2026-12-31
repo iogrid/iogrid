@@ -46,6 +46,7 @@ private final class Call: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.iogrid.direct")
     private var heard = Data()
     private var done: CheckedContinuation<Data, Error>?
+    private var isCancelled = false
 
     init(to address: String, as host: String, saying words: Data) {
         let secure = NWProtocolTLS.Options()
@@ -55,18 +56,26 @@ private final class Call: @unchecked Sendable {
     }
 
     func answer() async throws -> Data {
-        try await withCheckedThrowingContinuation { done in
-            queue.async {
-                self.done = done
-                self.connection.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready: self.speak()
-                    case .failed(let error): self.end(.failure(error))
-                    default: break
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { done in
+                queue.async {
+                    self.done = done
+                    if self.isCancelled { return self.end(.failure(CancellationError())) }
+                    self.connection.stateUpdateHandler = { state in
+                        switch state {
+                        case .ready: self.speak()
+                        case .failed(let error): self.end(.failure(error))
+                        default: break
+                        }
                     }
+                    self.connection.start(queue: self.queue)
+                    self.queue.asyncAfter(deadline: .now() + 8) { self.end(.failure(Problem.serviceDown)) }
                 }
-                self.connection.start(queue: self.queue)
-                self.queue.asyncAfter(deadline: .now() + 8) { self.end(.failure(Problem.serviceDown)) }
+            }
+        } onCancel: {
+            queue.async {
+                self.isCancelled = true
+                self.end(.failure(CancellationError()))
             }
         }
     }

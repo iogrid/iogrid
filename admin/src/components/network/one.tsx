@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Facts, Head, OsSign, Section, Trouble } from "@/design";
+import { ButtonLink, Facts, Head, Machine, Section, Trouble } from "@/design";
 import { useNow } from "@/lib/look";
 import { ago, count, when } from "@/lib/words";
 
@@ -27,7 +27,7 @@ export function OneComputer({ id }: { id: string }) {
         title={
           c ? (
             <span className="withos">
-              <OsSign platform={c.platform} />
+              <Machine platform={c.platform} name={c.name} />
               {c.name}
             </span>
           ) : all ? "A computer that is not in the list" : "A computer"

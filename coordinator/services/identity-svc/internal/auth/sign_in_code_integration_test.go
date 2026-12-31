@@ -58,7 +58,7 @@ func newCodes(t *testing.T) codes {
 func (c codes) ask(email, browser string) string {
 	c.Helper()
 	c.office.sent = nil
-	if err := c.svc.AskForCode(context.Background(), email, browser, "203.0.113.7"); err != nil {
+	if err := c.svc.AskForCode(context.Background(), email, browser, "203.0.113.7", false); err != nil {
 		c.Fatalf("%s asks for a code: %v", email, err)
 	}
 	c.svc.Wait()
@@ -81,7 +81,7 @@ func (c codes) use(what, email, browser, code string, want error) {
 
 func (c codes) refused(what, email string, want error) {
 	c.Helper()
-	if err := c.svc.AskForCode(context.Background(), email, laptop, "203.0.113.7"); !errors.Is(err, want) {
+	if err := c.svc.AskForCode(context.Background(), email, laptop, "203.0.113.7", false); !errors.Is(err, want) {
 		c.Errorf("%s: %v, want %v", what, err, want)
 	}
 }
@@ -203,7 +203,7 @@ func TestCode_FiveInAnHour(t *testing.T) {
 	c := newCodes(t)
 	const box = ann
 	for i, spelling := range []string{box, "ann+x@example.org", "ANN@Example.org", "ann+y+z@example.org", box} {
-		if c.svc.AskForCode(context.Background(), spelling, laptop, "203.0.113.7") != nil {
+		if c.svc.AskForCode(context.Background(), spelling, laptop, "203.0.113.7", false) != nil {
 			t.Errorf("code %d is refused", i+1)
 		}
 	}
@@ -226,6 +226,42 @@ func TestCode_FiveInAnHour(t *testing.T) {
 	c.purge("within the day", 0)
 	c.ago(2 * time.Minute)
 	c.purge("the first six, after it", 6)
+}
+
+// Somebody else asks and asks for the address of ann. She signs in where she did before, and he has not more
+// than before in all.
+func TestCode_NobodyUsesUpTheCodesOfAKnownBrowser(t *testing.T) {
+	c := newCodes(t)
+	ask := func(browser string, known bool) error {
+		return c.svc.AskForCode(context.Background(), ann, browser, "203.0.113.7", known)
+	}
+	for range 5 {
+		if err := ask(other, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ask(laptop, false); !errors.Is(err, store.ErrTooManyCodes) {
+		t.Errorf("the sixth in a new browser: %v", err)
+	}
+	c.svc.Wait()
+	c.office.sent = nil
+	if err := ask(laptop, true); err != nil {
+		t.Fatalf("in her own browser: %v", err)
+	}
+	c.svc.Wait()
+	if len(c.office.sent) != 1 {
+		t.Fatalf("mails: %q", c.office.sent)
+	}
+	c.use("in her own browser", ann, laptop, strings.Fields(c.office.sent[0])[1], nil)
+	for i := range 5 {
+		if err := ask(laptop, true); err != nil {
+			t.Errorf("known %d: %v", i+1, err)
+		}
+	}
+	if err := ask(laptop, true); !errors.Is(err, store.ErrTooManyCodes) {
+		t.Errorf("a known browser has a limit too: %v", err)
+	}
+	c.svc.Wait()
 }
 
 func (c codes) purge(what string, want int64) {
@@ -268,7 +304,7 @@ func TestCode_GuessesOfADay(t *testing.T) {
 			for i := 0; ; i++ {
 				email := []string{name + "@example.org", name + "+x@example.org"}[i%2]
 				browser := fmt.Sprintf("%s-%d-%d", other, hour, i)
-				if c.svc.AskForCode(context.Background(), email, browser, "203.0.113.7") != nil {
+				if c.svc.AskForCode(context.Background(), email, browser, "203.0.113.7", false) != nil {
 					break
 				}
 				c.svc.Wait()
@@ -334,7 +370,7 @@ func TestCode_FiveAtOnce(t *testing.T) {
 	c := newCodes(t)
 	var all sync.WaitGroup
 	for range 20 {
-		all.Go(func() { _ = c.svc.AskForCode(context.Background(), ann, laptop, "203.0.113.7") })
+		all.Go(func() { _ = c.svc.AskForCode(context.Background(), ann, laptop, "203.0.113.7", false) })
 	}
 	all.Wait()
 	c.svc.Wait()
@@ -390,7 +426,7 @@ func TestCode_OneCallerAsksForMany(t *testing.T) {
 	if !strings.Contains(c.log.String(), "asked too often") || strings.Contains(c.log.String(), "203.0.113.7") {
 		t.Errorf("the operator does not read it, or reads where the caller is: %s", c.log)
 	}
-	if err := c.svc.AskForCode(context.Background(), "p4@example.org", laptop, "203.0.113.8"); err != nil {
+	if err := c.svc.AskForCode(context.Background(), "p4@example.org", laptop, "203.0.113.8", false); err != nil {
 		t.Errorf("somebody else: %v", err)
 	}
 	c.svc.InvitedOnly = true // then a caller hears of the limit of the links
@@ -420,8 +456,8 @@ func TestCode_Closed(t *testing.T) {
 		}
 	}
 	for i := range 6 {
-		hers := c.svc.AskForCode(context.Background(), ann, laptop, "203.0.113.7")
-		his := c.svc.AskForCode(context.Background(), eve, laptop, "203.0.113.7")
+		hers := c.svc.AskForCode(context.Background(), ann, laptop, "203.0.113.7", false)
+		his := c.svc.AskForCode(context.Background(), eve, laptop, "203.0.113.7", false)
 		if fmt.Sprint(hers) != fmt.Sprint(his) || (i >= 4) != errors.Is(hers, store.ErrTooManyCodes) {
 			t.Errorf("question %d: she hears %v, he %v", i+2, hers, his)
 		}
@@ -496,7 +532,7 @@ func TestCode_NoPlainAddress(t *testing.T) {
 	for _, typed := range []string{"", "ann", "Ann <ann@example.org>", "ann@example.org,bob@example.org", "ann@example.org\nBcc: b@example.org"} {
 		c.refused(typed, typed, mail.ErrNotOneAddress)
 	}
-	if err := c.svc.AskForCode(context.Background(), ann, "short", "203.0.113.7"); !errors.Is(err, ErrNoBrowser) {
+	if err := c.svc.AskForCode(context.Background(), ann, "short", "203.0.113.7", false); !errors.Is(err, ErrNoBrowser) {
 		t.Errorf("a cookie that anybody guesses: %v", err)
 	}
 	c.svc.Wait()

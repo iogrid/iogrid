@@ -5,9 +5,9 @@ import * as React from "react";
 const KEY = "iogrid-home-room";
 
 /**
- * On a phone the balance and its two buttons stand below what comes in. That has its room before the answer is there
- * (five.css), but a Mac in trouble needs more words than fit. So it takes the room that it had the last time, and
- * the answer moves nothing. Only this browser remembers it, for one width of the window.
+ * On a phone my phones stand below what comes in. That has its room before the answer is there (home.css), but a Mac
+ * in trouble needs more words than fit. So it takes the room that it had the last time, and the answer moves nothing.
+ * Only this browser remembers it, for one width of the window.
  *
  * @param known the answer is there
  */

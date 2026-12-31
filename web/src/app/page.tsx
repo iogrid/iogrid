@@ -2,18 +2,20 @@ import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { SIGNS } from "@/components/home/signs";
-import { TEST_MONEY } from "@/content/products";
-import { Details, Field, OsSign, Row, Rows, Section } from "@/design";
+import { KINDS } from "@/components/home/kinds";
+import { GRID_DOLLARS, OWNER_PERCENT, ownerDay, TEST_MONEY } from "@/content/products";
+import { ButtonLink, Details, Device, Row, Rows, Section } from "@/design";
 import { isClosed } from "@/lib/closed";
-import { ask } from "@/lib/door";
+import { ask, door, MY } from "@/lib/door";
 import { whoIsHere } from "@/lib/has-session";
+import { apiUrl } from "@/lib/hosts";
 import { START } from "@/lib/landing";
+import { Cards } from "@/outside/cards";
 import { ComeIn } from "@/outside/come-in";
-import { FirstLook } from "@/outside/first-look";
 import { FIVE } from "@/outside/five";
 import { Outside } from "@/outside/frame";
-import { FiveServices } from "@/outside/services";
+import { PHONE_PAGE, SHOWN } from "@/outside/shown";
+import { Globe, HowMany, LivePlaces } from "@/outside/world/world";
 
 const names = (runs: boolean) => FIVE.filter((s) => s.runs === runs).map((s) => s.name).join(", ");
 
@@ -29,61 +31,90 @@ export const metadata: Metadata = {
     .join(" "),
 };
 
-const COMPUTERS = (["win", "linux", "mac"] as const).map((os) => <OsSign key={os} os={os} />);
-
-/**
- * The public page: what somebody can share and what he can use, as Home shows it, then each of the five services at the
- * same size, and what holds for all of them. What is said of one service alone stands on its own page.
- */
+/** The public page: the network as it is at this moment, what one can use, and what one's own computer earns. */
 export default async function PublicPage() {
   if (await whoIsHere()) redirect(START as Route);
   const closed = isClosed();
   return (
-    <Outside left="var(--public-left)" right="#fff">
-      <FirstLook closed={closed} />
-      <FiveServices />
-
-      <section className="sec">
-        <div className="two mid">
-          <div>
-            <h2 className="h1">Do both. It is one balance.</h2>
-            <p className="lead" style={{ marginTop: 16 }}>
-              What your computers earn pays for what you use. You see it on one page, and you never change sides.
+    <Outside>
+      <LivePlaces api={apiUrl()}>
+        <section className="hero">
+          <Globe />
+          <div className="words1">
+            <h1>Everyone’s computers, one network.</h1>
+            <p className="lead">
+              Open an iPhone in your browser, turn your code into a finished app, or go online from another country. Share your own
+              computer, and what it earns pays for what you use.
             </p>
-          </div>
-          <div className="trio" role="img" aria-label="What your computers earn and what you use meet in one balance">
-            <Field as="div" tone="sun" on>
-              <span className="sg">{COMPUTERS}</span>
-              <b>You share</b>
-            </Field>
-            <div className="c">
-              <b className="num word">GRID</b>
-              <span>one balance</span>
+            <div className="row">
+              <ButtonLink className="go" href={closed ? ask() : door(MY.phones)}>
+                {closed ? "Ask for an invitation" : "Open a phone"}
+              </ButtonLink>
+              <ButtonLink look="line" href={`${PHONE_PAGE}#${SHOWN}`}>
+                Watch a phone open
+              </ButtonLink>
             </div>
-            <Field as="div" tone="night" on>
-              <span className="sg">
-                {FIVE.map(({ key }) => {
-                  const Sign = SIGNS[key];
-                  return <Sign key={key} />;
-                })}
-              </span>
-              <b>You use</b>
-            </Field>
+            <p className="soft small">
+              {closed ? (
+                <>
+                  By invitation today, with test money. <Link href={door() as Route}>Invited? Sign in</Link>
+                </>
+              ) : (
+                "With test money today."
+              )}
+            </p>
+            <HowMany />
+          </div>
+        </section>
+
+        <section className="sec" id="use">
+          <h2 className="h1">What you can use.</h2>
+          <Cards />
+        </section>
+      </LivePlaces>
+
+      <section className="earn" id="share" aria-label="Share your computer">
+        <div className="in1 two mid">
+          <div>
+            <h2 className="h1">Your computer can earn.</h2>
+            <p className="lead">
+              While you do something else, it opens phones and builds apps for others. {OWNER_PERCENT}&nbsp;% of what they spend on it
+              is yours, and it pays for what you use here.
+            </p>
+            <ul className="comps1" aria-label="Computers you can share">
+              {KINDS.map(({ system, name, says }) => (
+                <li key={name}>
+                  <Device os={system} />
+                  <span>
+                    <b>{name}</b> <small>{says}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="row">
+              <ButtonLink href={closed ? ask("mac") : MY.newMac} about={closed ? "with my computer" : undefined}>
+                {closed ? "Ask for an invitation" : "Share a computer"}
+              </ButtonLink>
+              <ButtonLink look="line" href="/providers">
+                How it works
+              </ButtonLink>
+            </div>
+          </div>
+          <div className="brings">
+            <p>A phone that somebody has open for one hour a day brings you</p>
+            <p className="num">{ownerDay(60)}</p>
+            <p>
+              <b>GRID a day.</b> 1 GRID stands for {GRID_DOLLARS} dollars. {TEST_MONEY}
+            </p>
           </div>
         </div>
       </section>
 
       <section className="sec">
         <div className="two">
-          <div>
-            <h2 className="h1">Your computer stays yours.</h2>
-            <div className="yours">{COMPUTERS}</div>
-          </div>
+          <h2 className="h1">Your computer stays yours.</h2>
           <Rows>
-            <Row
-              title="You choose what runs on it"
-              more="We look at each piece of work before it runs, and what you do not switch on never runs."
-            />
+            <Row title="You choose what runs on it" more="We look at each piece of work before it runs, and what you do not switch on never runs." />
             <Row title="You can pause it" more="From any device, whenever you like. It takes no work when its disk is nearly full." />
             <Row title="You see all of it" more="What kind of work, how long, how much data, what it earned." />
           </Rows>
@@ -99,7 +130,7 @@ export default async function PublicPage() {
             </Details>
           ) : null}
           <Details title="What is GRID?">
-            The money inside ioGrid. 1 GRID stands for 0.08 dollars. {TEST_MONEY}
+            The money inside ioGrid. 1 GRID stands for {GRID_DOLLARS} dollars. {TEST_MONEY}
           </Details>
           <Details title="Which computers can earn today?">
             Macs with an Apple chip and 16 GB of memory. One with 8 GB runs Android phones, one at a time, and neither iPhones nor app

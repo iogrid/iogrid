@@ -26,7 +26,8 @@ func (a *API) InternalSignInCodes(serviceToken string, callers *workload.Receive
 // comes before it is decided whether one leaves, and says nothing about that.
 //
 //	POST /internal/v1/sign-in-codes, with the X-Forwarded-For of the person's request
-//	{"email":"…", "browser":"the secret in the cookie of this browser"}
+//	{"email":"…", "browser":"the secret in the cookie of this browser", "known":true}
+//	known: this address has signed in there before
 //	202 for whomever; 400 this is not one address, 404 no codes here,
 //	429 too many were asked for, 503 no mail can leave now
 func (a *API) InternalAskForCode(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
@@ -35,7 +36,7 @@ func (a *API) InternalAskForCode(serviceToken string, callers *workload.Receiver
 		if err != nil {
 			return err
 		}
-		return a.Auth.AskForCode(r.Context(), q.Email, q.Browser, server.ClientIP(r.Header, r.RemoteAddr))
+		return a.Auth.AskForCode(r.Context(), q.Email, q.Browser, server.ClientIP(r.Header, r.RemoteAddr), q.Known)
 	})
 }
 
@@ -65,7 +66,8 @@ func (a *API) InternalUseCode(serviceToken string, callers *workload.Receiver) h
 //	200 with the session, as after a link; the refusals of InternalUseCode; 401 who may not come in
 func (a *API) askForCode(w http.ResponseWriter, r *http.Request) {
 	a.answerCode(w, r, fault.TryAgain, func(q codeQuestion) error {
-		if err := a.Auth.AskForCode(r.Context(), q.Email, q.Browser, server.ClientIP(r.Header, r.RemoteAddr)); err != nil {
+		// Everybody reaches this one, so its word that a browser is known counts nothing.
+		if err := a.Auth.AskForCode(r.Context(), q.Email, q.Browser, server.ClientIP(r.Header, r.RemoteAddr), false); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -103,6 +105,7 @@ type codeQuestion struct {
 	Email   string `json:"email"`
 	Browser string `json:"browser"`
 	Code    string `json:"code"`
+	Known   bool   `json:"known"`
 }
 
 var errNoQuestion = errors.New("invalid JSON body")
@@ -120,7 +123,7 @@ func (a *API) aboutCodes(serviceToken string, callers *workload.Receiver, status
 			svcauth.Refuse(w, serviceToken)
 			return
 		}
-		callers.Count(r, workload.Web)
+		callers.Count(r, workload.Web, workload.Admin)
 		if !a.Auth.SendsCodes() {
 			writeNoCodes(w)
 			return
