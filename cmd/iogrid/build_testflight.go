@@ -318,10 +318,10 @@ func runAppleKey(ctx context.Context, args []string, say func(string, ...any), o
 			return 0, err
 		}
 		if key == nil {
-			fmt.Fprintln(out, "no Apple key")
+			_, _ = fmt.Fprintln(out, "no Apple key")
 			return 0, nil
 		}
-		fmt.Fprintf(out, "%s  %s key, given on %s\n", key.ID, key.Kind, key.SetAt.Local().Format(time.DateOnly))
+		_, _ = fmt.Fprintf(out, "%s  %s key, given on %s\n", key.ID, key.Kind, key.SetAt.Local().Format(time.DateOnly))
 		return 0, nil
 	}
 	var got struct {

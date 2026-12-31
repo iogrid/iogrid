@@ -59,10 +59,14 @@ at-least-once steps that Apple's own state makes effectively-once; consistency b
    missing. What Apple has whole is not sent again, and neither is a version and build number that Apple is checking or has.
 4. **Then we ask Apple** every 15 seconds, later every minute and every five. *Not Apple's webhook: it needs a public address, a
    second secret of each customer and a role that may set it up, and polling is needed beside it anyway.*
-5. **"Ready" is said only when Apple says it,** in `buildBetaDetail`. If Apple says no, its own words stand beside ours.
+5. **"Ready" is said only when Apple says it,** in `buildBetaDetail`. If Apple says no, its own words stand beside ours. If Apple
+   does not let the key see `buildBetaDetail`, only `COMPLETE` is left, of which
+   [Apple's help](https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses) says "now ready for testing". Then
+   the person reads that the app is through Apple's check, and that we cannot see whether testers have it.
 
 Limits: 3 uploads of a workspace at once, 4 in one pod, 12 tries over about half an hour while Apple does not answer, 26 hours for
-Apple's check. After that the person reads that it takes too long, and sends again with one press.
+Apple's check, and one hour in which Apple may still wait for a file that we have called whole. After that the person reads what is
+the matter, and sends again with one press.
 
 ### The film of the tests
 

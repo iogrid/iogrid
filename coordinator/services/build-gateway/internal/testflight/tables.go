@@ -26,7 +26,7 @@ type Upload struct {
 	State   State  `json:"state"`
 	// Message says in one or two sentences how it stands and what somebody can do.
 	Message string `json:"message"`
-	// Reason is for programs: why it has failed, or what Apple asks. The rest are the words above.
+	// Reason is for programs: why it has failed, what Apple asks, or what we do not see. The rest are the words above.
 	Reason Reason `json:"reason,omitempty"`
 	// AppleSays are Apple's own words, if there are any.
 	AppleSays   string     `json:"apple_says,omitempty"`

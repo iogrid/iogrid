@@ -426,6 +426,37 @@ func TestWhatAppleRefuses(t *testing.T) {
 	}
 }
 
+// Our first word that the file is whole never arrives, and Apple refuses the second: that looks like a lost answer, and is none.
+func TestAppleNeverTookOurWord(t *testing.T) {
+	w := newWorld(t)
+	w.giveKey()
+	w.send(aBuild)
+	w.apple.first = func(r *http.Request) (int, string) {
+		if r.Method != http.MethodPatch {
+			return 0, ""
+		}
+		if w.apple.count[committing] == 1 {
+			return cut, ""
+		}
+		return http.StatusConflict, refusalOf("STATE_ERROR", "Not now.")
+	}
+	w.turn(w.s)
+	w.later(time.Minute)
+	w.turn(w.s)
+	w.later(unheard - time.Minute)
+	w.turn(w.s)
+	w.stands(Checking, "", "")
+	w.later(longestWait)
+	w.turn(w.s)
+	w.stands(Failed, notTaken, "Send the app again")
+
+	w.apple.first = nil
+	w.send(aBuild)
+	w.turn(w.s)
+	w.stands(Checking, "", "")
+	w.counted(map[string]int{reserving: 2})
+}
+
 func TestAfterARefusalItBeginsAgain(t *testing.T) {
 	w := newWorld(t)
 	w.giveKey()
@@ -528,7 +559,7 @@ func TestThroughWithoutAWordAboutTesters(t *testing.T) {
 	w.stands(Checking, "", "")
 	w.later(silent)
 	w.turn(w.s)
-	w.stands(Ready, "", "")
+	w.stands(Ready, testersUnseen, "look in App Store Connect")
 }
 
 func TestTheKeyIsTakenAwayInTheMiddle(t *testing.T) {

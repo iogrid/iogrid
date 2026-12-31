@@ -18,7 +18,7 @@ const (
 	Failed    State = "failed"
 )
 
-// Reason says why an upload has failed, or what Apple asks.
+// Reason says why an upload has failed, what Apple asks, or what we do not see.
 type Reason string
 
 const (
@@ -31,6 +31,7 @@ const (
 	appleRefused     Reason = "apple_refused" // whatever else Apple says; its own words are there
 	appleAway        Reason = "apple_away"
 	appleSlow        Reason = "apple_slow"
+	notTaken         Reason = "not_taken"
 	withdrawn        Reason = "withdrawn"
 	fileGone         Reason = "file_gone"
 	ourSide          Reason = "internal"
@@ -38,6 +39,9 @@ const (
 
 	encryptionAsked   Reason = "encryption_question"
 	encryptionChecked Reason = "encryption_review"
+
+	// testersUnseen: Apple calls the build ready for testing, and does not let the key see whether testers have it.
+	testersUnseen Reason = "testers_unseen"
 )
 
 // reasonOf puts a no of Apple's API into one of ours. Apple documents that its codes are hierarchical and may get longer, and
@@ -105,6 +109,9 @@ func (j *job) words() string {
 		}
 		return which + " is with Apple, and Apple asks one question first: whether your app uses encryption. Answer it in App Store Connect, at this build under TestFlight. Then your testers get it."
 	case Ready:
+		if j.Reason == testersUnseen {
+			return which + " is through Apple's check. We cannot see whether your testers can have it, so look in App Store Connect, under TestFlight: Apple may ask there whether your app uses encryption."
+		}
 		return which + " is ready in TestFlight. In App Store Connect you choose who may test it."
 	}
 	return withApple(j.why(which), j.AppleSays)
@@ -129,6 +136,8 @@ func (j *job) why(which string) string {
 		return j.unfinished() + " because Apple did not answer for a long time. Send the app again: what Apple has already is not sent twice."
 	case appleSlow:
 		return "Apple has had " + which + " for more than a day and has not finished checking it. Look in App Store Connect, under TestFlight, and ask Apple if it does not move."
+	case notTaken:
+		return "We have sent " + which + " to Apple, and Apple still says that it has no file. Send the app again."
 	case withdrawn:
 		return which + " is not open for testing: it has run out, or somebody has ended it in App Store Connect."
 	case fileGone:

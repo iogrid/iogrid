@@ -37,6 +37,8 @@ const (
 	// silent is how long an upload that is through may say nothing about testers. Apple's help says of the state COMPLETE itself
 	// that the build is ready for testing.
 	silent = 5 * time.Minute
+	// unheard is how long Apple may still wait for a file that we have called whole. After that it never took our word for it.
+	unheard = time.Hour
 )
 
 // ended is why an upload is over without success.
@@ -438,6 +440,11 @@ func (s *Service) look(ctx context.Context, j *job, k *Key) error {
 	switch u.state() {
 	case broken:
 		return s.broken(j, u)
+	case awaiting:
+		if s.now().Sub(*j.handedAt) >= unheard {
+			j.forget()
+			return &ended{why: notTaken}
+		}
 	case complete:
 		if u.Relationships.Build.Data == nil {
 			break
@@ -470,7 +477,7 @@ func (s *Service) look(ctx context.Context, j *job, k *Key) error {
 			return &ended{why: withdrawn}
 		case "":
 			if now.Sub(*j.throughAt) >= silent {
-				j.end(Ready, "", "", now)
+				j.end(Ready, testersUnseen, "", now)
 				return nil
 			}
 		}
