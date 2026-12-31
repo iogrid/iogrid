@@ -194,7 +194,7 @@ func Middleware(v Validator, writeErr func(http.ResponseWriter, int, string, str
 				refuse(http.StatusUnauthorized, "missing_api_key", "Authorization header or X-Iogrid-Api-Key required")
 				return
 			}
-			id, err := v.Validate(r.Context(), key)
+			id, err := v.Validate(From(r), key)
 			if err != nil {
 				var unsure cannotTell
 				if errors.As(err, &unsure) {

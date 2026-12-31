@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -17,6 +19,7 @@ import (
 	billingv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1/billingv1connect"
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/limit"
 )
 
 type ledgerOfKeys struct {
@@ -179,4 +182,122 @@ func TestMadeUpKeysWaitForTheirTurn(t *testing.T) {
 	if most := b.most.Load(); most > atOnce || most < 2 {
 		t.Errorf("%d questions at once", most)
 	}
+}
+
+// slow knows one good key and answers it at once. For any other it takes its time.
+type slow struct {
+	billingv1connect.UnimplementedApiKeyServiceHandler
+	good  string
+	takes time.Duration
+	asked atomic.Int64
+}
+
+func (s *slow) ValidateApiKey(ctx context.Context, r *connect.Request[billingv1.ValidateApiKeyRequest]) (*connect.Response[billingv1.ValidateApiKeyResponse], error) {
+	s.asked.Add(1)
+	if r.Msg.GetApiKey() == s.good {
+		return forOne{}.ValidateApiKey(ctx, r)
+	}
+	select {
+	case <-time.After(s.takes):
+		return connect.NewResponse(&billingv1.ValidateApiKeyResponse{}), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// inside reaches a server without a network, so that the clock of synctest goes for both ends.
+type inside struct{ http.Handler }
+
+func (i inside) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	i.ServeHTTP(w, r)
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	return w.Result(), nil
+}
+
+// Whoever sends made-up keys, from however many addresses, keeps no good one out.
+func TestMadeUpKeysKeepNoGoodOneOut(t *testing.T) {
+	good := "iog_" + strings.Repeat("a", 64)
+	door := func(takes time.Duration) (*slow, Validator) {
+		s := &slow{good: good, takes: takes}
+		mux := http.NewServeMux()
+		mux.Handle(billingv1connect.NewApiKeyServiceHandler(s))
+		return s, Billing("http://billing-svc", "", inside{mux})
+	}
+	from := func(t *testing.T, address string) context.Context {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		r.Header.Set("X-Forwarded-For", address)
+		return From(r)
+	}
+	// comes sends many made-up keys at once from each of the addresses, and returns when all of them wait.
+	comes := func(t *testing.T, v Validator, addresses, each int) {
+		for i := range addresses * each {
+			go func() {
+				if id, err := v.Validate(from(t, fmt.Sprintf("203.0.113.%d", i%addresses)), fmt.Sprintf("iog_%064x", i)); err == nil {
+					t.Errorf("a made-up key is good: %+v", id)
+				}
+			}()
+		}
+		synctest.Wait()
+	}
+
+	t.Run("one that was good before waits for nobody", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, v := door(time.Hour)
+			me := from(t, "198.51.100.1")
+			if _, err := v.Validate(me, good); err != nil {
+				t.Fatal(err)
+			}
+			comes(t, v, 200, 20)
+			began := time.Now()
+			if _, err := v.Validate(me, good); err != nil || time.Since(began) != 0 {
+				t.Errorf("after %v: %v", time.Since(began), err)
+			}
+		})
+	})
+	t.Run("a new one gets its turn", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, v := door(20 * time.Millisecond) // 3,000 of them would take 7 seconds
+			comes(t, v, 20, 150)
+			began := time.Now()
+			if _, err := v.Validate(from(t, "198.51.100.1"), good); err != nil {
+				t.Errorf("after %v: %v", time.Since(began), err)
+			}
+			if most := int64(20 * (limit.OfOne + atOnce) * 2); s.asked.Load() > most {
+				t.Errorf("billing-svc was asked %d times, want at most %d", s.asked.Load(), most)
+			}
+		})
+	})
+	t.Run("a new one from the same address too", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, v := door(20 * time.Millisecond)
+			me := from(t, "203.0.113.0")
+			for i := range 2 * limit.OfOne {
+				if _, err := v.Validate(me, fmt.Sprintf("iog_%064x", i)); !errors.Is(err, ErrInvalidKey) {
+					t.Fatalf("wrong key %d hears %v", i+1, err)
+				}
+			}
+			if _, err := v.Validate(me, good); err != nil {
+				t.Error(err)
+			}
+		})
+	})
+	t.Run("one that has ended is no good one any more", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, v := door(20 * time.Millisecond)
+			me := from(t, "198.51.100.1")
+			if _, err := v.Validate(me, good); err != nil {
+				t.Fatal(err)
+			}
+			s.good = "" // it is ended
+			if _, err := v.Validate(me, good); !errors.Is(err, ErrInvalidKey) {
+				t.Fatal(err)
+			}
+			if _, known := v.(*billing).good.Load(sha256.Sum256([]byte(good))); known {
+				t.Error("it still waits for nobody")
+			}
+		})
+	})
 }

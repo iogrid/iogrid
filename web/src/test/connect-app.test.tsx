@@ -193,12 +193,24 @@ describe("the code", () => {
     await heading("Connect “Agenity”?");
     expect(screen.queryByText("What stays")).toBeNull();
     cleanup();
-    answers["/api/v1/customer/connect/look"] = () => Response.json({ name: "Agenity", scope: "programs", code: CODE, until: "2030-01-02T03:04:05Z" });
+    answers["/api/v1/customer/connect/look"] = () => Response.json({ name: "Agenity", scope: "programs", code: CODE, until: "2030-01-02T03:04:05Z", grid_a_day: "70" });
     open();
     await heading("Connect “Agenity”?");
     expect(screen.getByText(/wants to run programs on ioGrid, and you pay for it/)).toBeInTheDocument();
     expect(screen.getByText(/goes on and costs until it is stopped, also when the key has ended/)).toBeInTheDocument();
-    expect(screen.getByText(/^At most 500 GRID a day/)).toBeInTheDocument();
+    expect(screen.getByText(/^At most 70 GRID a day/)).toBeInTheDocument();
+    // No programs are taken for this balance: no key, and the person can still say no.
+    answers["/api/v1/customer/connect"] = no(409, "programs_off");
+    await yes();
+    expect(await screen.findByRole("alert")).toHaveTextContent("does not take programs for this balance yet");
+    expect(button("No")).toBeEnabled();
+  });
+
+  it("names no limit that nobody has told it", async () => {
+    answers["/api/v1/customer/connect/look"] = () => Response.json({ name: "Agenity", scope: "programs", code: CODE, until: "2030-01-02T03:04:05Z" });
+    open();
+    await heading("Connect “Agenity”?");
+    expect(screen.getByText("Never more than the balance.")).toBeInTheDocument();
   });
 
   it("of something that this page has no words for gets no yes", async () => {

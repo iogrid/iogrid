@@ -399,6 +399,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | Call | Only from |
 |---|---|
 | reserve, renew, close, "is the hold good" and a day of kept data at `billing-svc`, until piece 5 the end of a build there; an iOS build at `workloads-svc` | `build-gateway` |
+| what a workspace has, at `billing-svc` | `build-gateway`, and `program-gateway` before it reads a call for the AI |
 | grant, takeback, money from our wallet, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
 | the first workspace that a person owns, at `identity-svc` | `billing-svc` |
