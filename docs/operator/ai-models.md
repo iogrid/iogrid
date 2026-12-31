@@ -100,6 +100,25 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 **When a computer has no calls**, although it is switched on: `providers-svc ai` says that the yes of its owner to the terms is missing, or that a model breaks there again and again and rests, up to a day. That the Mac runs on its battery, or needs its memory for itself, stands only in `iogridd status` there.
 
+## When the AI misses its goal
+
+`program-gateway` counts how each call ended and how long it took, in sums for each hour and kind of call (table `ai_hours`, kept for 31 days): no customer, no computer, no model, and no word of a question or an answer. The page `How the service does` of the console, below `Network`, shows them against the goals. These stand in one place, `Goals` in `coordinator/services/build-gateway/internal/ai/tally.go`:
+
+| Of 100 calls | Get their answer | Nine of ten begin within | Nine of ten are whole within |
+|---|---|---|---|
+| Answers to questions | 95 | 5 s | 60 s |
+| Speech to text | 95 | | 20 s |
+| Text to speech | 95 | 3 s | 30 s |
+
+They are what we want to reach. Nobody has measured yet what a Mac does with real customers. Not counted is a call that is wrong in itself, or whose customer has no credit, no good key or no computer of his own named for him. Whoever goes away before the end counts for no goal.
+
+The alarm looks every five minutes at this hour and the one before. It needs 20 calls of a kind, or 5 when none of them got an answer, and comes once a day for each kind. What its text says, and what to do:
+
+- **No computer was there:** nobody has a copy of such a model ready. `providers-svc ai` says for each Mac what is missing (above).
+- **All computers were at work:** more people ask than there are copies. A [second program for each model](#two-customers-at-the-same-time), or one more Mac.
+- **A computer or ioGrid failed:** the log of `program-gateway` has the reason of each one, and `providers-svc ai` says whether a model breaks again and again on one Mac.
+- **It took too long, or the answers came late:** compare the numbers of `providers-svc ai` for the Macs. One that is much slower than before is busy with something else.
+
 ## The first Mac, step by step
 
 `<machine>` is its id in the owner's list, `<ours>` the workspace of ioGrid's own programs, `<customer>` the one that asks. A key stands in a file of mode 600 with the one line `Authorization: Bearer ...`, never in a command: `curl -H @<file>`. The times are expected and not measured; step 4 measures.

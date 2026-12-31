@@ -365,6 +365,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/work/orders", api.Work("orders"))
 				r.Get("/work/days", api.Work("days"))
 				r.Get("/work/health", api.Work("health"))
+				r.Get("/ai/health", api.AIHealth)
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the

@@ -192,14 +192,14 @@ type heard struct {
 func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 	who, no := d.caller(r)
 	if no != nil {
-		no.refuse(w, r)
+		d.refuse(w, r, Transcript, no)
 		return
 	}
 	// The sound is here twice: as it came, and in the form for the model.
 	defer d.keep(r, who, 2)()
 	q, no := readRecording(r)
 	if no != nil {
-		no.refuse(w, r)
+		d.refuse(w, r, Transcript, no)
 		return
 	}
 	m, no := d.model(q.model, Transcript)
@@ -219,18 +219,18 @@ func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(a.Body, maxQuestion+1))
 	var t transcript
 	if err != nil || len(raw) > maxQuestion || json.Unmarshal(raw, &t) != nil || !(t.Duration > 0 && t.Duration < 1e6) {
-		a.end(0)
+		how, no := itBroke, broken
 		if isLate(err) {
-			late.write(w)
-			return
+			how, no = tooLate, late
 		}
-		broken.write(w)
+		a.end(how, 0)
+		no.write(w)
 		return
 	}
 	out := pieces(w)
 	howLong(out.Header(), a.Header)
 	q.write(out, t)
-	a.end(TranscriptUnits(time.Duration(t.Duration * float64(time.Second))))
+	a.end(answered, TranscriptUnits(time.Duration(t.Duration*float64(time.Second))))
 }
 
 func (q *recording) write(w writer, t transcript) {
@@ -267,13 +267,13 @@ var soundTypes = map[string]string{"mp3": "audio/mpeg", "wav": "audio/wav", "opu
 func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
 	who, no := d.caller(r)
 	if no != nil {
-		no.refuse(w, r)
+		d.refuse(w, r, Speech, no)
 		return
 	}
 	defer d.keep(r, who, 1)()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		unread(err).refuse(w, r)
+		d.refuse(w, r, Speech, unread(err))
 		return
 	}
 	var q struct {
@@ -323,19 +323,21 @@ func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
 	piece := make([]byte, 32<<10)
 	n, err := io.ReadAtLeast(a.Body, piece, 1)
 	if n == 0 {
-		a.end(0)
+		how, no := itBroke, broken
 		if isLate(err) {
-			late.write(w)
-			return
+			how, no = tooLate, late
 		}
-		broken.write(w)
+		a.end(how, 0)
+		no.write(w)
 		return
 	}
-	out := pieces(w)
+	a.begun()
+	how, out := answered, pieces(w)
 	out.Header().Set("Content-Type", soundTypes[q.Format])
 	howLong(out.Header(), a.Header)
 	for {
 		if _, gone := out.Write(piece[:n]); gone != nil {
+			how = hungUp
 			break
 		}
 		if err == nil {
@@ -345,9 +347,16 @@ func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if err != nil && !errors.Is(err, io.EOF) && r.Context().Err() == nil {
-		a.end(0)
-		panic(http.ErrAbortHandler) // so that he does not take half a sound for a whole one
+	if err != nil && !errors.Is(err, io.EOF) {
+		if r.Context().Err() == nil {
+			how = itBroke
+			if isLate(err) {
+				how = tooLate
+			}
+			a.end(how, 0)
+			panic(http.ErrAbortHandler) // so that he does not take half a sound for a whole one
+		}
+		how = hungUp
 	}
-	a.end(units)
+	a.end(how, units)
 }

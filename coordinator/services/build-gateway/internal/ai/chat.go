@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -133,13 +134,13 @@ type usage struct {
 func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
 	who, no := d.caller(r)
 	if no != nil {
-		no.refuse(w, r)
+		d.refuse(w, r, Chat, no)
 		return
 	}
 	defer d.keep(r, who, 1)()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		unread(err).refuse(w, r)
+		d.refuse(w, r, Chat, unread(err))
 		return
 	}
 	q, no := readQuestion(body)
@@ -178,56 +179,56 @@ func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
 // token, and the pieces that he got.
 func (q *question) left(pieces int) int { return ChatUnits(q.letters/4, pieces) }
 
-// whole passes on an answer in one piece, and returns what it costs.
-func (q *question) whole(r *http.Request, w writer, a *answer) int {
+// whole passes on an answer in one piece, and returns how it ended and what it costs.
+func (q *question) whole(r *http.Request, w writer, a *answer) (string, int) {
 	body, err := io.ReadAll(io.LimitReader(a.Body, maxQuestion+1))
 	var said struct {
 		Usage *usage `json:"usage"`
 	}
 	switch {
 	case r.Context().Err() != nil:
-		return q.left(0)
+		return hungUp, q.left(0)
 	case err != nil && isLate(err):
 		late.write(w)
-		return 0
+		return tooLate, 0
 	case err != nil || len(body) > maxQuestion || json.Unmarshal(body, &said) != nil || said.Usage == nil:
 		broken.write(w)
-		return 0
+		return itBroke, 0
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write(body)
-	return ChatUnits(said.Usage.In, said.Usage.Out)
+	return answered, ChatUnits(said.Usage.In, said.Usage.Out)
 }
 
-// pass passes on a stream, event by event, and returns what it costs. The last event of a whole stream is
+// pass passes on a stream, event by event, and returns how it ended and what it costs. The last event of a whole stream is
 // [DONE]. One that breaks off gets an error as its last event, which the libraries know, and is free.
-func (q *question) pass(r *http.Request, w writer, a *answer) int {
+func (q *question) pass(r *http.Request, w writer, a *answer) (string, int) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	lines, got := bufio.NewReaderSize(a.Body, 16<<10), 0
+	lines, got, begun := bufio.NewReaderSize(a.Body, 16<<10), 0, false
 	var used *usage
 	for {
 		event, err := readEvent(lines)
 		if err != nil {
 			if r.Context().Err() != nil {
-				return q.left(got)
+				return hungUp, q.left(got)
 			}
-			no := broken
+			how, no := itBroke, broken
 			if isLate(err) {
-				no = late
+				how, no = tooLate, late
 			}
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", no.body())
-			return 0
+			return how, 0
 		}
 		data := dataOf(event)
 		if string(data) == "[DONE]" {
 			_, _ = w.Write(event)
 			if used == nil {
-				return q.left(got)
+				return answered, q.left(got)
 			}
-			return ChatUnits(used.In, used.Out)
+			return answered, ChatUnits(used.In, used.Out)
 		}
 		var piece struct {
 			Choices []json.RawMessage `json:"choices"`
@@ -237,7 +238,7 @@ func (q *question) pass(r *http.Request, w writer, a *answer) int {
 		if len(data) > 0 {
 			if json.Unmarshal(data, &piece) != nil || len(piece.Error) > 0 {
 				_, _ = fmt.Fprintf(w, "data: %s\n\n", broken.body())
-				return 0
+				return itBroke, 0
 			}
 			if piece.Usage != nil {
 				used = piece.Usage
@@ -248,11 +249,30 @@ func (q *question) pass(r *http.Request, w writer, a *answer) int {
 			if len(piece.Choices) > 0 {
 				got++
 			}
+			if !begun && hasWords(piece.Choices) {
+				begun = true
+				a.begun()
+			}
 		}
 		if _, err := w.Write(event); err != nil {
-			return q.left(got)
+			return hungUp, q.left(got)
 		}
 	}
+}
+
+// hasWords says whether a piece has something of the answer in it, or of what the model thinks before it. Many begin with
+// one that only says who speaks.
+func hasWords(choices []json.RawMessage) bool {
+	return slices.ContainsFunc(choices, func(raw json.RawMessage) bool {
+		var c struct {
+			Delta struct {
+				Content  string            `json:"content"`
+				Thoughts string            `json:"reasoning_content"`
+				Tools    []json.RawMessage `json:"tool_calls"`
+			} `json:"delta"`
+		}
+		return json.Unmarshal(raw, &c) == nil && (c.Delta.Content != "" || c.Delta.Thoughts != "" || len(c.Delta.Tools) > 0)
+	})
 }
 
 // longestEvent is far more than one piece of an answer has.

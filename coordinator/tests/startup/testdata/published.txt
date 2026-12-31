@@ -247,6 +247,7 @@ gateway-bff GET /api/v1/admin/work/offers fault
 gateway-bff GET /api/v1/admin/work/orders fault
 gateway-bff GET /api/v1/admin/work/days fault
 gateway-bff GET /api/v1/admin/work/health fault
+gateway-bff GET /api/v1/admin/ai/health 503
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
 gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}

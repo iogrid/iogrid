@@ -67,6 +67,7 @@ func TestActs(t *testing.T) {
 	r := chi.NewRouter()
 	Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: noJWT{}, Clients: &clients.Set{
 		ProvidersRaw: service("providers"), IdentityRaw: service("identity"), BillingRaw: service("billing"), WorkloadsRaw: service("workloads"),
+		ProgramsRaw: service("programs"),
 	}})(r)
 	call := func(role, method, path, body string, want int, lines ...string) {
 		t.Helper()
@@ -157,6 +158,8 @@ func TestActs(t *testing.T) {
 	call("ADMIN", "GET", "/work/days?days=7", "", 200, "workloads GET /internal/v1/operator/days?days=7")
 	call("ADMIN", "GET", "/network/health", "", 200, "vpn GET /v1/vpn/operator/health")
 	call("ADMIN", "GET", "/work/health", "", 200, "workloads GET /internal/v1/operator/health")
+	call("ADMIN", "GET", "/ai/health", "", 200, "programs GET /internal/v1/ai/health")
+	call("CUSTOMER", "GET", "/ai/health", "", 403)
 	call("ADMIN", "GET", "/work/orders?machine="+other, "", 200, act("GET /work/orders machine="+other, none), "workloads GET /internal/v1/operator/orders?machine="+other, end(200))
 	call("CUSTOMER", "GET", "/work/orders", "", 403)
 	call("CUSTOMER", "GET", "/network", "", 403)

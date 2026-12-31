@@ -43,13 +43,17 @@ func readPasses(logger *slog.Logger) (passes signinhelp.Passes) {
 
 // keepSeats runs also where the help or the passes are switched off: what stands there from before goes all the same.
 func keepSeats(ctx context.Context, p parts, newInADay int) {
+	signinhelp.NewStore(p.pool).Keep(ctx, p.logger, newInADay, alarms())
+}
+
+// alarms puts an alarm before the administrators: billing-svc has them all.
+func alarms() func(ctx context.Context, kind, reference, text string) error {
 	billing := os.Getenv("BILLING_SVC_URL")
 	ledger, err := credit.New(billing, toBilling(billing))
-	raise := func(context.Context, string, string, string) error { return err }
-	if err == nil {
-		raise = ledger.Alarm
+	if err != nil {
+		return func(context.Context, string, string, string) error { return err }
 	}
-	signinhelp.NewStore(p.pool).Keep(ctx, p.logger, newInADay, raise)
+	return ledger.Alarm
 }
 
 // buildHelp returns the routes for an iPhone that asks the Mac of its own person for help with signing in, or looks for

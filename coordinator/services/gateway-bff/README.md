@@ -59,6 +59,7 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                | Notes                                                |
 | ------ | ----------------------------------- | ---------------------------------------------------- |
 | GET    | `/admin/abuse-queue`                | Active anti-abuse rule set + ruleset hash.           |
+| GET    | `/admin/ai/health`                  | How many calls for AI were answered, and how fast, against the goals; from program-gateway. |
 | GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |

@@ -64,7 +64,7 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	}
 	return ai.New(ai.Options{
 		Logger: p.logger, Customers: customers, Directory: p.tables, Lines: lines, Ledger: ledger,
-		Computer: askForComputers(os.Getenv("PROVIDERS_SVC_URL"), token), Workspace: workspace, Programs: models, OnlyOn: only,
+		Computer: askForComputers(os.Getenv("PROVIDERS_SVC_URL"), token), Workspace: workspace, Programs: models, OnlyOn: only, Tally: p.tally,
 	}).Mount, nil
 }
 

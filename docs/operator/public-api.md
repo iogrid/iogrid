@@ -272,7 +272,7 @@ else. Handlers are in
 | | `DELETE /v1/installs/current` | the same key. It forgets that installation. Every key in the right form hears `204`, also one that never was |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
-| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
+| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*`, `/internal/v1/ai/health` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `home.iogrid.org:443` | HTTP CONNECT inside TLS, which ends in program-gateway | the pass of one device. It gets into the internet through its owner's own computer only, and the owner has said yes there ([the contract](../contracts/vpn-v1.md)). Closed while `PROGRAM_GATEWAY_VPN` is off. **No access log at the edge or in the pod may keep where a device goes** |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
