@@ -50,12 +50,19 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4, 5] # part_of in scripts/go-integration.sh; together they are 26 minutes
+    env:
+      # The same as without it. It stands here because our own machine starts the parts one after another only where the
+      # file names a port of localhost, and two of them cannot have the database on one port.
+      REDIS_URL: redis://localhost:6379/0
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
+          # The tests of tests/startup start many services at the same time, each with connections
+          # of its own: the 100 of the image are not enough.
+          POSTGRES_INITDB_ARGS: -c max_connections=400
         ports:
           - 5432:5432
         options: >-
@@ -64,7 +71,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       valkey:
-        image: valkey/valkey:8.1
+        image: mirror.gcr.io/valkey/valkey:8.1
         ports:
           - 6379:6379
         options: >-
@@ -85,21 +92,14 @@ jobs:
             coordinator/services/*/go.sum
             coordinator/tests/*/go.sum
 
+      - name: Install Rust where it is missing
+        uses: ./.github/actions/install-rust
+
       # The gate itself is tested first: a skipped test must fail the run.
       - name: Self-test the runner script
         run: bash scripts/test-go-integration.sh
 
-      # The tests of tests/startup start many services at the same time, each with connections
-      # of its own: the 100 of the image are not enough. The setting needs a restart.
-      - name: More connections for PostgreSQL
-        env:
-          POSTGRES: ${{ job.services.postgres.id }}
-        run: |
-          docker exec "$POSTGRES" psql -U postgres -c 'ALTER SYSTEM SET max_connections = 400'
-          docker restart "$POSTGRES"
-          timeout 60 bash -c 'until docker exec "$POSTGRES" pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
-
-      # jq, psql and Docker are part of the runner image.
+      # jq and psql are part of the runner image.
       - name: Integration tests
         env:
           PART: ${{ matrix.part }}
@@ -113,7 +113,7 @@ jobs:
     timeout-minutes: 25
     services:
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -124,7 +124,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       valkey:
-        image: valkey/valkey:8.1
+        image: mirror.gcr.io/valkey/valkey:8.1
         ports:
           - 6379:6379
         options: >-
@@ -145,6 +145,9 @@ jobs:
             coordinator/shared/go.sum
             coordinator/services/*/go.sum
             coordinator/tests/*/go.sum
+
+      - name: Install Rust where it is missing
+        uses: ./.github/actions/install-rust
 
       - name: Self-test
         run: bash scripts/test-old-code-on-new-tables.sh

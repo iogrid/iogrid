@@ -90,7 +90,7 @@ jobs:
     services:
       postgres:
         # Same major version as infra/k8s/base/data/postgres.yaml.
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -101,7 +101,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       valkey:
-        image: valkey/valkey:8.1
+        image: mirror.gcr.io/valkey/valkey:8.1
         ports:
           - 6379:6379
         options: >-

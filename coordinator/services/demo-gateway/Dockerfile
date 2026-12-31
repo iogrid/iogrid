@@ -1,9 +1,9 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 
 # ---- builder ----------------------------------------------------------------
 # A static Go binary, for amd64 and arm64. The layout of the repository is kept
 # under /src, because go.mod replaces coordinator/shared with ../../shared.
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

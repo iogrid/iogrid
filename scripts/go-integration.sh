@@ -6,7 +6,7 @@
 # `go test -tags=integration` is green even when nothing was tested.
 #
 # Usage: scripts/go-integration.sh
-#   needs go, jq, psql, Docker (some suites start their own Postgres container)
+#   needs go, jq, psql, cargo (one package builds the computer's end of a line)
 #   and a THROWAWAY Postgres server; PGHOST, PGPORT, PGUSER and PGPASSWORD
 #   default to localhost, 5432, postgres and postgres. And a throwaway Valkey
 #   (or Redis) without a password; REDIS_URL defaults to localhost:6379. One

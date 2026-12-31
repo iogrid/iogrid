@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # Answers: llama.cpp's server with one model in it. One target for each model of docs/operator/ai-models.md.
 # It needs no internet and writes nothing. How to build it: images/README.md.
 
