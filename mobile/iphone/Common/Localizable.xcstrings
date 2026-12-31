@@ -1040,6 +1040,41 @@
     }
    }
   },
+  "Buy GRID with Ping, by card": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "اشترِ GRID عبر Ping بالبطاقة"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "GRID mit Ping kaufen, per Karte"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Compra GRID con Ping, con tarjeta"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Achetez du GRID avec Ping, par carte"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ping ile kartla GRID satın al"
+     }
+    }
+   }
+  },
   "Buy with Ping": {
    "extractionState": "manual",
    "localizations": {
@@ -4902,6 +4937,41 @@
     }
    }
   },
+  "See what you have and what you paid": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "اطّلع على رصيدك وما دفعته"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sehen, was du hast und was du bezahlt hast"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Mira lo que tienes y lo que has pagado"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Voyez votre solde et vos paiements"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bakiyeni ve ödediklerini gör"
+     }
+    }
+   }
+  },
   "Send me a code": {
    "extractionState": "manual",
    "localizations": {
@@ -7173,6 +7243,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "VPN açıkken bir bilgisayar giderse, ioGrid başkasını bulana kadar internetin bekler. Dışından hiçbir şey geçmez."
+     }
+    }
+   }
+  },
+  "When you are signed in": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "بعد تسجيل الدخول"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Wenn du angemeldet bist"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cuando hayas iniciado sesión"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Une fois votre session ouverte"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Giriş yaptıktan sonra"
      }
     }
    }

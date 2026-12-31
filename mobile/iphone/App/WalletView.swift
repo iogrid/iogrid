@@ -50,6 +50,12 @@ struct WalletView: View {
         } else {
             AddressEntry()
         }
+        if wallet.asked == nil {
+            Section("When you are signed in") {
+                Label("Buy GRID with Ping, by card", systemImage: "creditcard").labelStyle(Tinted())
+                Label("See what you have and what you paid", systemImage: "list.bullet").labelStyle(Tinted())
+            }
+        }
         vpn
     }
 
