@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"mime/multipart"
 	"net"
 	"net/mail"
 	"net/textproto"
@@ -207,7 +208,32 @@ func (e *env) person(address string) (user, workspace uuid.UUID) {
 	e.sql(`INSERT INTO users (id, primary_email) VALUES ($1, $2)`, user, address)
 	e.sql(`INSERT INTO identifiers (user_id, kind, email, verified) VALUES ($1, 'magic_link', $2, true)`, user, address)
 	e.sql(`INSERT INTO workspaces (id, name, owner_user_id) VALUES ($1, 'hers', $2)`, workspace, user)
+	e.sql(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'OWNER')`, workspace, user)
 	return user, workspace
+}
+
+// newest is the plain text of the mail that came last, and to whom.
+func (o *postOffice) newest() (to, text string) {
+	o.t.Helper()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.inbox) == 0 {
+		o.t.Fatal("no mail came")
+	}
+	m := o.inbox[len(o.inbox)-1]
+	_, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	part, err := multipart.NewReader(m.Body, params["boundary"]).NextPart()
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	body, err := io.ReadAll(part)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	return m.Header.Get("To"), strings.ReplaceAll(string(body), "\r\n", "\n")
 }
 
 func (e *env) tell(b *Box, ev news.Event, want string) {
@@ -338,6 +364,56 @@ func TestTheMailGoesToWhoeverIsNamed(t *testing.T) {
 	paid.Workspace = team
 	if state, err := b.Tell(bg, paid); !errors.Is(err, ErrBad) {
 		t.Errorf("a person and a workspace: %q, %v", state, err)
+	}
+}
+
+// Whoever has several balances reads in the mail which one has the GRID, and its button opens that one.
+func TestTheMailOfAPaymentOpensItsBalance(t *testing.T) {
+	e := newEnv(t)
+	b := e.box()
+	ann, hers := e.person("ann@example.org")
+	_, team := e.person("owner@example.org")
+	second := uuid.New() // of the owner of the team
+	e.sql(`INSERT INTO workspaces (id, name, owner_user_id, created_at) SELECT $1, 'Moon', owner_user_id, now() + interval '1 minute' FROM workspaces WHERE id = $2`, second, team)
+	e.sql(`INSERT INTO workspace_members (workspace_id, user_id, role) SELECT id, owner_user_id, 'OWNER' FROM workspaces WHERE id = $1`, second)
+	for _, in := range []uuid.UUID{team, second} {
+		e.sql(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'ADMIN')`, in, ann)
+	}
+	e.sql(`UPDATE workspaces SET name = 'Rocket & Co' WHERE id = $1`, team)
+	const (
+		own    = "They are in your own balance, and so is the receipt."
+		nobody = "The receipt is in your balance."
+	)
+	n := 0
+	pays := func(what string, workspace uuid.UUID, to, says, opens string) {
+		t.Helper()
+		n++
+		e.tell(b, news.Event{Kind: news.Paid, Name: fmt.Sprint("payment ", n), About: workspace.String(), User: ann, At: time.Now()}, news.Taken)
+		e.all(b)
+		got, text := e.office.newest()
+		if got != to || !strings.Contains(text, "\n"+says+"\n") || !strings.Contains(text, "\n"+site+opens+"\n") {
+			t.Errorf("%s: to %s, want %s with %q and %s\n%s", what, got, to, says, opens, text)
+		}
+	}
+	at := func(workspace uuid.UUID) string { return "/balance?workspace=" + workspace.String() }
+	pays("for herself", hers, "ann@example.org", own, at(hers))
+	pays("for the team", team, "ann@example.org", `They are in the balance of "Rocket & Co", and so is the receipt.`, at(team))
+
+	// She has left that team: the page would refuse her, and how it is called now is not hers to know.
+	e.sql(`DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, team, ann)
+	pays("for a team that she has left", team, "ann@example.org", nobody, "/balance")
+
+	// Her account is deleted: the GRID are in the team all the same.
+	e.sql(`UPDATE users SET deleted_at = now() WHERE id = $1`, ann)
+	pays("from an account that is deleted", team, "owner@example.org", own, at(team))
+	pays("into the second one of its owner", second, "owner@example.org", `They are in the balance of "Moon", and so is the receipt.`, at(second))
+	e.tell(b, news.Event{Kind: news.Paid, Name: "nobody is left", About: uuid.NewString(), User: ann, At: time.Now()}, news.Nobody)
+	// Of anything else the owner of a workspace hears nothing in place of somebody.
+	e.tell(b, news.Event{Kind: news.Silent, Name: "a computer", About: team.String(), User: ann, At: time.Now()}, news.Nobody)
+
+	var kept int
+	if err := e.pool.QueryRow(bg, `SELECT count(*) FROM mails WHERE facts::text LIKE '%Rocket%' OR facts::text LIKE '%Moon%'`).Scan(&kept); err != nil || kept != 0 {
+		t.Errorf("%d rows have a name that somebody has typed (%v)", kept, err)
 	}
 }
 

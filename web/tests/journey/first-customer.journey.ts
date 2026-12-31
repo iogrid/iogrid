@@ -832,8 +832,8 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await expect.poll(() => arrivals(FIRST).length, { timeout: 30_000 }).toBe(1);
   const { text } = arrivals(FIRST)[0]!;
   expect(text).toContain("It was a test payment: nobody was charged.");
-  expect(text).toContain("The receipt is in your balance.");
-  expect(text).toContain(`${grid.webUrl}/balance\n`);
+  expect(text).toContain("They are in your own balance, and so is the receipt.");
+  expect(text).toContain(`${grid.webUrl}/balance?workspace=${first.workspace}\n`);
   expect(text).not.toMatch(/\b200\b|16\.00/);
 });
 

@@ -97,14 +97,20 @@ func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('mails'), hashtext($1))`, e.Kind+" "+e.About); err != nil {
 			return err
 		}
+		// Whoever has bought GRID for a team may have deleted the account since. The GRID are in the
+		// team all the same, so its owner hears of them.
+		workspace := e.Workspace
+		if e.Kind == news.Paid && workspace == uuid.Nil {
+			workspace, _ = uuid.Parse(e.About)
+		}
 		var user *uuid.UUID
 		var known, enough bool
-		err := tx.QueryRow(ctx, `SELECT
-				(SELECT u.id FROM users u WHERE u.deleted_at IS NULL
-					AND u.id = COALESCE((SELECT w.owner_user_id FROM workspaces w WHERE w.id = $4), $3)),
+		err := tx.QueryRow(ctx, `SELECT COALESCE(
+				(SELECT u.id FROM users u WHERE u.id = $3 AND u.deleted_at IS NULL),
+				(SELECT u.id FROM workspaces w JOIN users u ON u.id = w.owner_user_id WHERE w.id = $4 AND u.deleted_at IS NULL)),
 				EXISTS (SELECT FROM mails WHERE kind = $1 AND event = $2),
 				EXISTS (SELECT FROM mails WHERE kind = $1 AND about = $5 AND made_at > now() - make_interval(secs => $6))`,
-			e.Kind, e.Name, nullable(e.User), nullable(e.Workspace), e.About, k.rest.Seconds()).Scan(&user, &known, &enough)
+			e.Kind, e.Name, nullable(e.User), nullable(workspace), e.About, k.rest.Seconds()).Scan(&user, &known, &enough)
 		switch {
 		case err != nil:
 			return err
@@ -187,6 +193,8 @@ func (b *Box) Run(ctx context.Context) {
 type one struct {
 	id      uuid.UUID
 	kind    string
+	about   string
+	user    *uuid.UUID // nil: only the address is known
 	try     int
 	facts   []byte
 	address string // of the row, or the proven one of the person
@@ -219,6 +227,12 @@ func (b *Box) One(ctx context.Context) (bool, error) {
 	}
 	var f facts
 	w, err := written{}, json.Unmarshal(m.facts, &f)
+	if err == nil && m.kind == news.Paid {
+		var bad error
+		if f.In, bad = b.whereIs(ctx, m); bad != nil {
+			return true, bad // nothing has left, so it is tried again
+		}
+	}
 	if err == nil {
 		w, err = write(m.kind, f, b.site)
 	}
@@ -268,16 +282,36 @@ func (b *Box) take(ctx context.Context) (m one, err error) {
 			 WHERE id = (SELECT id FROM mails WHERE state = 'waiting' AND next_at <= now()
 			              ORDER BY next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 			RETURNING *)
-		SELECT d.id, d.kind, d.tries, d.facts, d.ends_at <= now(), d.handed_at IS NOT NULL,
+		SELECT d.id, d.kind, d.about, u.id, d.tries, d.facts, d.ends_at <= now(), d.handed_at IS NOT NULL,
 		       d.user_id IS NOT NULL AND u.id IS NULL, u.notification_prefs,
 		       COALESCE(NULLIF(d.address, ''), (
 		           -- what he has proven, and not what stands in his profile
 		           SELECT i.email::text FROM identifiers i WHERE i.user_id = u.id AND i.verified AND i.email IS NOT NULL
 		            ORDER BY (i.email = u.primary_email) DESC NULLS LAST, i.last_used_at DESC, i.id LIMIT 1), '')
 		  FROM due d LEFT JOIN users u ON u.id = d.user_id AND u.deleted_at IS NULL`).
-		Scan(&m.id, &m.kind, &m.try, &m.facts, &m.late, &m.handed, &gone, &prefs, &m.address)
+		Scan(&m.id, &m.kind, &m.about, &m.user, &m.try, &m.facts, &m.late, &m.handed, &gone, &prefs, &m.address)
 	m.stopped = gone || stopped(prefs, kinds[m.kind].key)
 	return m, err
+}
+
+// whereIs says which balance a payment went into, as whoever gets the mail finds it on the page. It is
+// read when the mail leaves: its row keeps no name that somebody has typed.
+func (b *Box) whereIs(ctx context.Context, m one) (in balance, err error) {
+	workspace, bad := uuid.Parse(m.about)
+	if bad != nil || m.user == nil {
+		return balance{}, nil
+	}
+	// The page calls the same one "My own" (FirstOwnWorkspace).
+	err = b.pool.QueryRow(ctx, `
+		SELECT w.id, w.name, w.id IS NOT DISTINCT FROM (
+			SELECT o.id FROM workspaces o JOIN workspace_members p ON p.workspace_id = o.id AND p.user_id = o.owner_user_id
+			 WHERE o.owner_user_id = $2 AND o.deleted_at IS NULL ORDER BY o.created_at, o.id LIMIT 1)
+		  FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id AND m.user_id = $2
+		 WHERE w.id = $1 AND w.deleted_at IS NULL`, workspace, m.user).Scan(&in.Workspace, &in.Name, &in.Own)
+	if errors.Is(err, pgx.ErrNoRows) { // not in that team any more
+		return balance{}, nil
+	}
+	return in, err
 }
 
 // stopped reports whether a person has switched a key off. The prefs are as the website writes them:

@@ -40,7 +40,8 @@ func first(pool *pgxpool.Pool) news.Look {
 // paid are the payments of the last day that are in a balance. Each is credit once, by its id at Ping,
 // so that is the name of its one mail too. The mail goes to the person who placed the order, not to the
 // others of the workspace. Where nobody knows that person, as of money that one of us booked for another
-// workspace, it goes to the owner of the workspace that has the GRID.
+// workspace, it goes to the owner of the workspace that has the GRID. So it does where the person has
+// deleted the account, which only identity-svc knows: About tells it the workspace, also for the mail's button.
 func paid(pool *pgxpool.Pool) news.Look {
 	return func(ctx context.Context) ([]news.Event, error) {
 		return look(ctx, pool, func(row pgx.CollectableRow) (news.Event, error) {

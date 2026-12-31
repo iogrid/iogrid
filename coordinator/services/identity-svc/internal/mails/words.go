@@ -9,6 +9,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
@@ -35,8 +38,28 @@ type kind struct {
 // facts are those that another service tells, and those of the mails that begin here.
 type facts struct {
 	news.Facts
-	What string `json:"what,omitempty"` // that opened
-	Page string `json:"page,omitempty"` // of the website, where it is
+	What string  `json:"what,omitempty"` // that opened
+	Page string  `json:"page,omitempty"` // of the website, where it is
+	In   balance `json:"-"`              // that a payment went into
+}
+
+// balance is one that whoever gets the mail can open, or none.
+type balance struct {
+	Workspace uuid.UUID
+	Name      string // somebody has typed it
+	Own       bool   // the first one of the person: the page calls it so, and shows no name
+}
+
+// where says it in a sentence.
+func (b balance) where() string {
+	switch {
+	case b.Workspace == uuid.Nil:
+		return "The receipt is in your balance."
+	case b.Own:
+		return "They are in your own balance, and so is the receipt."
+	}
+	name := strings.Join(strings.FieldsFunc(b.Name, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) }), " ")
+	return "They are in the balance of \"" + name + "\", and so is the receipt."
 }
 
 // letter is one mail: one thing to know, and at most one button.
@@ -46,6 +69,7 @@ type letter struct {
 	Text    []string
 	Button  string
 	Page    string
+	In      uuid.UUID // the workspace that the page shows, where somebody can have several
 	Note    string
 }
 
@@ -94,7 +118,10 @@ var kinds = map[string]kind{
 		}
 	}},
 	news.Paid: {news: 24 * time.Hour, words: func(f facts) letter {
-		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: "Open my balance", Page: "/balance"}
+		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: "Open my balance", Page: "/balance", In: f.In.Workspace}
+		if l.In != uuid.Nil && !f.In.Own {
+			l.Button = "Open this balance"
+		}
 		if f.Minutes >= long {
 			took := count(f.Minutes, "minute")
 			if f.Minutes >= 120 {
@@ -109,7 +136,7 @@ var kinds = map[string]kind{
 		if f.Test {
 			l.Text = append(l.Text, "It was a test payment: nobody was charged.")
 		}
-		l.Text = append(l.Text, "The receipt is in your balance.")
+		l.Text = append(l.Text, f.In.where())
 		return l
 	}},
 	Invited: {news: 7 * 24 * time.Hour, words: func(facts) letter {
@@ -187,6 +214,9 @@ func write(name string, f facts, site string) (written, error) {
 	link, err := url.JoinPath(site, l.Page)
 	if err != nil {
 		return written{}, err
+	}
+	if l.In != uuid.Nil {
+		link += "?workspace=" + l.In.String()
 	}
 	in := struct {
 		letter
