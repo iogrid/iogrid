@@ -308,7 +308,8 @@
   }
 }
 
-.dark .io .field .card {
+.dark .io .field .card,
+.io.dark .field .card {
   --soft: #A8B6D4;
   --edge: #6C80B4;
   --line: #1E2C58;

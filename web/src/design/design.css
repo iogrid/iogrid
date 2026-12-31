@@ -2560,7 +2560,7 @@
 }
 
 /* In the dark: only what the values do not already say. */
-:where(.dark .io) {
+:where(.dark .io, .io.dark) {
   .os.android {
     color: #3DDC84;
   }
