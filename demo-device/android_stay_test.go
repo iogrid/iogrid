@@ -85,9 +85,7 @@ func opensAt(t *testing.T, service *depot.Service, address, phoneKey string, app
 	must(t, err)
 	o.demo, o.stop = newDemo(s), stop
 	must(t, o.demo.forAndroid())
-	ctx, cancel := context.WithTimeout(stopped, time.Minute)
-	t.Cleanup(cancel)
-	go func() { o.ended <- o.demo.run(ctx) }()
+	o.runs(stopped)
 	return o
 }
 
