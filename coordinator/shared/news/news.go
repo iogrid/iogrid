@@ -33,6 +33,10 @@ const (
 	Kept   = "kept"   // the GRID are used up, and what a phone has is kept. Day
 	Paid   = "paid"   // GRID that somebody bought are here. Minutes, Late, Test
 	Opens  = "opens"  // a phone begins for which no computer was connected, and its person has asked to hear it
+
+	Wallet    = "wallet"     // somebody has a new wallet for what the computer earns. Day
+	WalletOff = "wallet-off" // a wallet was taken off an account
+	Alarm     = "alarm"      // new alarms stand in the admin console. Alarms
 )
 
 // Path is where identity-svc takes them.
@@ -47,6 +51,7 @@ type Facts struct {
 	Day     string `json:"day,omitempty"`     // 2006-01-02
 	Late    bool   `json:"late,omitempty"`    // the payment came after its time
 	Test    bool   `json:"test,omitempty"`    // it was a test payment: nobody was charged
+	Alarms  int    `json:"alarms,omitempty"`  // how many
 }
 
 // Event is one thing that happened to one person.
@@ -57,7 +62,8 @@ type Event struct {
 	// About is the computer or the workspace. Of some kinds there is one mail about it in some days.
 	About string `json:"about"`
 	// Whose it is: a person, or the workspace that this person owns. Of a payment by a person whose
-	// account is deleted, the owner of the workspace in About gets the mail.
+	// account is deleted, the owner of the workspace in About gets the mail. An alarm is nobody's: it
+	// goes to the operators.
 	User      uuid.UUID `json:"user,omitzero"`
 	Workspace uuid.UUID `json:"workspace,omitzero"`
 	At        time.Time `json:"at"`
@@ -154,7 +160,7 @@ func (t *Teller) tell(ctx context.Context, events []Event) error {
 		if _, done := t.told[name]; done {
 			continue
 		}
-		answer, err := t.say(ctx, e)
+		answer, err := t.Say(ctx, e)
 		switch {
 		case errors.Is(err, errBad): // it stays bad, and is no reason to keep the next one back
 			bad = errors.Join(bad, fmt.Errorf("%s: %w", e.Kind, err))
@@ -168,7 +174,8 @@ func (t *Teller) tell(ctx context.Context, events []Event) error {
 	return bad
 }
 
-func (t *Teller) say(ctx context.Context, e Event) (string, error) {
+// Say tells one event, whatever was told before, and returns what identity-svc answers.
+func (t *Teller) Say(ctx context.Context, e Event) (string, error) {
 	body, err := json.Marshal(e)
 	if err != nil {
 		return "", err

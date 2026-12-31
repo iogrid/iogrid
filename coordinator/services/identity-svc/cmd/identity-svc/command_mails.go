@@ -56,7 +56,7 @@ func mailsCommand(args []string, out, errs io.Writer) int {
 		return fail(err)
 	}
 	defer pool.Close()
-	box, err := mails.New(pool, nil, cfg.SiteURL, cfg.Mails, slog.New(slog.NewTextHandler(errs, nil)))
+	box, err := mails.New(pool, mails.Setting{Site: cfg.SiteURL, Writes: cfg.Mails}, slog.New(slog.NewTextHandler(errs, nil)))
 	if err != nil {
 		return fail(err)
 	}
@@ -72,7 +72,7 @@ func mailsCommand(args []string, out, errs io.Writer) int {
 			return fail(err)
 		}
 		for _, c := range counts {
-			_, _ = fmt.Fprintf(out, "%-8s %-8s %d\n", c.Kind, c.State, c.Mails)
+			_, _ = fmt.Fprintf(out, "%-10s %-8s %d\n", c.Kind, c.State, c.Mails)
 		}
 		for _, t := range trouble {
 			whom := t.Address

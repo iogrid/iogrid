@@ -1,0 +1,14 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "page": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "You are invited",
+      "text": "You are invited.\n\nSign in to ioGrid with this address. We send you a code, there is no password.\n\nCome in:\n{{page}}\n\nYou did not ask? Then do nothing.\n\nReplies to this mail are not read."
+    }
+  }
+}
