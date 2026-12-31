@@ -474,13 +474,13 @@ describe("the five services", () => {
   it("are the same lines for everybody, and what does not run says so without a price or a day", async () => {
     const same = [
       "Phones An iPhone or Android in my browser", "App builds My code becomes a finished app", "Computers Coming A website, a bot, my AI assistant",
-      "AI models Coming Answers, pictures, speech", "VPN Coming Internet through another home",
+      "AI models Coming Answers, pictures, speech", "VPN Online from another country",
     ];
     for (const one of [answers, EMPTY, {}]) {
       answers = one as typeof answers;
       await open();
       expect(services()).toEqual(same);
-      for (const li of five().slice(2)) {
+      for (const li of five().slice(2, 4)) {
         expect(li).not.toHaveTextContent(/GRID|\d|\$|soon|week|month|buy/i);
         expect(within(li).getByRole("button", { name: /^Tell me when/ })).toBeEnabled();
       }
@@ -492,18 +492,19 @@ describe("the five services", () => {
     answers = EMPTY as typeof answers;
     await open();
     expect(five().slice(0, 2).map((li) => within(li).getAllByRole("link").map((l) => l.getAttribute("href")))).toEqual([["/phones", "/phones/new"], ["/builds", "/builds"]]);
-    expect(five().slice(2).map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/soon/box", "/soon/gpu", "/soon/vpn"]);
+    expect(five().slice(2, 4).map((li) => within(li).getByRole("link").getAttribute("href"))).toEqual(["/soon/box", "/soon/gpu"]);
+    expect(within(five()[4]!).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/vpn", "/vpn"]);
     cleanup();
     answers = { ...EMPTY, [PHONES]: phones(phone()) } as typeof answers;
     await open();
     expect(within(five()[0]!).getByRole("link", { name: "My phones" })).toHaveAttribute("href", "/phones");
   });
 
-  it("lead to my own home once the VPN is open, and until then to a mail", async () => {
+  it("lead to my own home once that way of the VPN is open, and until then to the app", async () => {
     answers = { ...EMPTY, [VPN]: { on: false } } as typeof answers;
     await open();
-    expect(five()[4]).toHaveTextContent("Coming");
-    expect(within(five()[4]!).getByRole("link")).toHaveAttribute("href", "/soon/vpn");
+    expect(five()[4]).toHaveTextContent("Shares its internet is coming");
+    expect(within(five()[4]!).getByRole("link", { name: "See the app" })).toHaveAttribute("href", "/vpn");
     cleanup();
     answers[VPN] = { on: true };
     await open();
@@ -553,10 +554,10 @@ describe("the five services", () => {
     for (const told of [async () => ({ problem: "Try it again in a minute.", at: 1 }), async () => Promise.reject(new Error("offline"))]) {
       tellMe.mockImplementationOnce(told);
       await open();
-      fireEvent.click(within(five()[4]!).getByRole("button"));
+      fireEvent.click(within(five()[3]!).getByRole("button"));
       await passes(0);
       expect(screen.getAllByRole("status").map((s) => s.textContent).join(" ")).toContain("Try it again in a minute.");
-      expect(within(five()[4]!).getByRole("button", { name: "Tell me when the VPN opens" })).toBeEnabled();
+      expect(within(five()[3]!).getByRole("button", { name: "Tell me when AI models open" })).toBeEnabled();
       cleanup();
     }
   });

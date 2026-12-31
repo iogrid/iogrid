@@ -80,6 +80,8 @@ class PacketTunnelSettingsGenerator {
                 peer.allowedIPs.forEach { wgSettings.append("allowed_ip=\($0.stringRepresentation)\n") }
             }
         }
+        let computer = tunnelConfiguration.isDisguised ? tunnelConfiguration.peers.first?.publicKey.hexKey : nil
+        wgSettings.append("disguise=\(computer ?? "")\n")
         return (wgSettings, resolutionResults)
     }
 

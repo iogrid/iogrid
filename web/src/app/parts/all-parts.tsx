@@ -27,7 +27,7 @@ function Shown() {
   return (
     <div className="io">
       <Skip />
-      <TopLine me="Sam" left="#0E1A1E" right="#fff" />
+      <TopLine me="Sam" left="#0a1330" right="#fff" />
       <Bar macs={{ name: "Mac mini", says: "earns", on: true }} phones={{ name: "My iPhone", says: "is open", on: true }} balance={g(178)} here="balance" />
       <main id="page" className="has-bar">
         <h1 className="vh">The parts</h1>

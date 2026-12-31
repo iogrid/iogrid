@@ -8,6 +8,10 @@ export const PLACES = {
   you: "/you",
   help: "/help",
   prices: "/prices",
+  /** What it is, for whoever does not know it yet. */
+  vpn: "/vpn",
+  phone: "/phone",
+  share: "/providers",
   today: "/today",
   signIn: "/in",
 } as const;

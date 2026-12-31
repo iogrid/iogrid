@@ -13,6 +13,8 @@ struct Order: Codable, Equatable, Sendable {
     var publicKey: String
     /// "Through two countries": in at one of these, the nearest first, and out at the place.
     var entry: Entry?
+    /// In disguise from the start (docs/adr/0028). Without it the tunnel does that only where nobody answers otherwise.
+    var isDisguised: Bool?
 
     struct Entry: Codable, Equatable, Sendable {
         var places: [String]
@@ -67,6 +69,8 @@ struct Report: Codable, Equatable, Sendable {
     var moving: Bool
     /// Both ends have mixed in a second key that a quantum computer does not open.
     var hasSecondKey: Bool
+    /// The network of the phone cannot tell that this is a VPN.
+    var isDisguised = false
     /// Why the last order was not carried out.
     var problem: Problem?
 }

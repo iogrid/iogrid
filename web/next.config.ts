@@ -41,8 +41,7 @@ const nextConfig: NextConfig = {
         "/:old(docs|blog|token|transparency|about)": "/today",
         "/account/verify-request": "/in?type=email",
         // What is not open yet gets its page back when it opens.
-        "/vpn": "/soon/vpn",
-        "/vpn/upgrade": "/soon/vpn",
+        "/vpn/upgrade": "/vpn",
         "/proxy": "/soon/home",
         "/compute": "/soon/box",
         "/gpu": "/soon/gpu",

@@ -2,7 +2,7 @@ import type { SystemId } from "@/lib/pairing";
 import { SERVICES } from "@/lib/services";
 
 /** Whether there is a service today whose work such a computer can do. */
-const earns = (system: SystemId) => SERVICES.some((s) => s.runs && s.on.includes(system));
+const earns = (system: SystemId) => SERVICES.some((s) => s.shares && s.on.includes(system));
 const kind = (system: SystemId, name: string, href: string) => ({
   system,
   name,

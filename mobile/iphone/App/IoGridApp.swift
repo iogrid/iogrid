@@ -61,6 +61,7 @@ enum Pictures {
         Choices.shared.welcomed = name != "welcome"
         let place = Place(id: UserDefaults.standard.string(forKey: "at") ?? "ch-zurich")
         Choices.shared.isDouble = name.hasPrefix("two")
+        Choices.shared.isDisguised = name == "disguise"
         switch name {
         case "connecting": vpn.play(.connecting, at: place)
         case "on": vpn.play(.on, at: place)
@@ -82,7 +83,7 @@ enum Pictures {
         case "two", "two-proof", "two-on":
             vpn.play(.on, at: place)
             if name == "two" { open(.protection) } else if name == "two-proof" { open(.proof) }
-        case "proof":
+        case "proof", "disguise":
             vpn.play(.on, at: place)
             open(.proof)
         default: break
