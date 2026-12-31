@@ -27,6 +27,25 @@ export interface Ordered {
   expires_at?: string;
 }
 
+/** A film or a picture that a build has brought back, mostly of its tests. */
+export interface Shown {
+  name: string;
+  type: "video/mp4" | "image/png";
+  size_bytes: number;
+}
+
+/** One of them, as its own page shows it. */
+export interface OneOrdered extends Ordered {
+  shown: Shown[];
+  shown_until?: string;
+}
+
+/** Nothing happens to it any more. */
+export const isOver = (b: Ordered) => ["succeeded", "failed", "cancelled", "timed_out", "rejected"].includes(b.status);
+
+const of = (workspace: string) => `?${new URLSearchParams({ workspace_id: workspace })}`;
+export const buildAt = (workspace: string, id: string) => `/api/v1/customer/builds/${id}${of(workspace)}`;
+export const shownAt = (workspace: string, id: string, name: string) => `/api/v1/customer/builds/${id}/shown/${encodeURIComponent(name)}${of(workspace)}`;
 export const buildsAt = (workspace: string) => `/api/v1/customer/builds?${new URLSearchParams({ workspace_id: workspace })}`;
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long" });
