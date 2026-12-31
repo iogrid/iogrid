@@ -77,13 +77,14 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 Good to know:
 
-- **Customers who are here now** (macOS and Linux). `iogridd status` says what runs for them and since
+- **Customers who are here now.** `iogridd status` says what runs for them and since
   when, without a name. The installer asks the program that runs with `iogridd free`: 0 means that nobody
   is here, 5 that somebody still is. Whoever asks that gets the machine for five minutes, and nothing
   new begins; when the installer asks no more, the machine works on by itself. Where somebody can
   answer it asks whether to wait, and otherwise it waits for at most 60 minutes and then changes
   nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and cuts what
-  runs. The macOS package asks in a window, with the same words. While the installer waits, a build
+  runs; on Windows that is `$env:IOGRID_WAIT='0';` in front of the command. The macOS package asks in
+  a window, with the same words. The package for Windows does not ask, and cuts what runs. While the installer waits, a build
   goes on to its end, and a phone closes: its user reads that a good minute before, with the seconds,
   and pays for nothing from its end on. What a phone that stays has is saved first, and it opens again
   on another machine ([ADR 0008](../docs/adr/0008-phones-that-stay.md)). A cut (`IOGRID_WAIT=0`) saves

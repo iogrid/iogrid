@@ -137,6 +137,8 @@ function Test-TheJob([string]$when) {
         Same (Get-Others $path) '' "who else can change $path $when"
     }
 }
+# The window breaks the lines of an error where it likes.
+function Test-Said([string]$words) { if (-not ($out -replace '\s').Contains(($words -replace '\s'))) { throw "FAIL: it does not say '$words'" } }
 # Runs the installer as a person does, in Windows PowerShell. $script:rc is not 0
 # if it stopped with an error.
 function Install-With([hashtable]$options = @{}) {
@@ -281,12 +283,23 @@ try {
     Test-Nothing
 
     Step 'The first installation fails: nothing stays, and the code is still good'
-    # The server takes its code, but it does not come up.
+    # The server takes its code, but it does not come up. It also says who is here, once with each line
+    # of a file.
     $broken = Join-Path $work 'broken.exe'
+    $here = Join-Path $work 'here.txt'
     New-Program $broken @"
+using System;
 using System.Diagnostics;
+using System.IO;
 class P {
     static int Main(string[] a) {
+        if (a.Length == 3 && a[2] == "free" && File.Exists(@"$here")) {
+            var here = File.ReadAllLines(@"$here");
+            if (here.Length == 0) return 0;
+            File.WriteAllText(@"$here", string.Join("\n", here, 1, here.Length - 1));
+            Console.WriteLine(here[0]);
+            return 5;
+        }
         if (a.Length == 0 || (a[0] != "version" && a[0] != "pair")) return 1;
         var p = Process.Start(new ProcessStartInfo(@"$Iogridd", string.Join(" ", a)) { UseShellExecute = false });
         p.WaitForExit();
@@ -437,8 +450,7 @@ for ($i = 1; ; $i++) {
     Offer $Iogridd
     Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
     if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
-    # The window breaks the lines of an error where it likes.
-    if (($out -replace '\s') -notmatch 'thecodewasnotused') { throw 'FAIL: it does not say that the code was not used' }
+    Test-Said 'the code was not used'
     if ($out -match '\[iogrid\] Done') { throw 'FAIL: it says that all is done' }
     Wait-Up 'after a bad code'
     Same (Get-FileHash $program).Hash (Get-FileHash $Iogridd).Hash 'installed program'
@@ -489,6 +501,35 @@ for ($i = 1; ; $i++) {
     Same (Get-Item (Join-Path $state 'key.pem')).LastWriteTimeUtc.Ticks $written 'time of the key'
 
     Test-NothingBeside 'after going back'
+
+    Step 'Somebody works on this computer: nothing changes before his end, or before the owner says so'
+    $files = Get-Files
+    $process = (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId
+    foreach ($case in @('soon', "from 0 to 9999, not 'soon'."), @('1', 'This has waited for 1 min, and this computer still works')) {
+        [IO.File]::WriteAllLines($here, [string[]](@('one app build') * 100))
+        Install-With @{ IOGRID_WAIT = $case[0] }
+        if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+        Test-Said $case[1]
+        Same (Get-CimInstance Win32_Service -Filter "Name='iogridd'").ProcessId $process 'process of the service'
+        Same (Get-Files) $files 'identity and settings'
+        Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
+        Test-NothingBeside 'after a wait for nothing'
+    }
+    # In both cases it goes on then, with the program that does not come up.
+    Install-With @{ IOGRID_WAIT = '0' }
+    Test-Said 'This cuts what runs on this computer for customers: one app build.'
+    Test-Said 'Going back'
+    Wait-Up 'after no wait'
+    [IO.File]::WriteAllLines($here, [string[]]('one app build, one phone', 'one app build, one phone', 'one phone'))
+    Install-With @{ IOGRID_WAIT = '5' }
+    Test-Said 'This computer works for customers right now: one app build, one phone. This waits until nothing of it runs, for up to 5 minutes.'
+    Test-Said 'Still running for customers: one phone.'
+    Test-Said 'Nothing runs for a customer any more. The installation goes on.'
+    Test-Said 'Going back'
+    Wait-Up 'after the wait'
+    Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
+    Same (Get-ProviderId) $id 'provider id'
+    Remove-Item $here
 
     Step 'Somebody holds the old program open, and the new one does not come up: the old one is back'
     $reader = Join-Path $victims 'reader.ps1'
