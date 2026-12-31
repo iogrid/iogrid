@@ -70,7 +70,7 @@ that lock in the programs of customers. So the way back needs no room.
 |---|---|---|
 | installed from the .deb or the .rpm | the package manager would put its own back | "It comes with the updates of this system, from its package manager." |
 | Alpine | the job is made of units of systemd | the install command |
-| the program lies in a folder that others than root can change | whoever can change the folder could change the program of root | the install command |
+| the program lies in a folder that others than root can change, also when that is `/usr/local/bin` | whoever can change the folder could change the program of root | the install command, which also says how to repair the folder |
 | a build without our key, and every version before this one | it knows no key | the install command, once |
 
 A computer has one such job. When two people have each their own service there, the last install

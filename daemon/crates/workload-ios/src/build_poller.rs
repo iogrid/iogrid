@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use tokio::process::Child;
@@ -55,6 +55,8 @@ pub struct Now {
     pub state: String,
     /// So many builds and phones run here.
     pub customers: usize,
+    /// What they are and since when, for the owner. The oldest one first.
+    pub here: Vec<(&'static str, SystemTime)>,
     /// The last build has ended, and the service knows that this Mac takes none: its owner
     /// has paused it, or the program ends for something new.
     pub at_rest: bool,
@@ -97,6 +99,8 @@ struct Poller {
     /// What the machines of the builds here have or will have, in MiB: also of one that
     /// waits for its place.
     memory: HashMap<Uuid, u64>,
+    /// What the builds here are, and since when.
+    here: HashMap<Uuid, (&'static str, SystemTime)>,
     /// A trial start of a virtual machine that runs now.
     trial: Option<Stop>,
     /// An image that is being made or fetched now.
@@ -273,6 +277,7 @@ impl Poller {
             running: HashMap::new(),
             reports: HashMap::new(),
             memory: HashMap::new(),
+            here: HashMap::new(),
             trial: None,
             job: None,
             gives_way: None,
@@ -328,9 +333,12 @@ impl Poller {
                 Ok(answer) => self.take(answer),
                 Err(e) => tracing::warn!(error = %e, "no answer to the poll, trying again"),
             }
+            let mut here: Vec<_> = self.here.values().copied().collect();
+            here.sort_by_key(|(_, since)| *since);
             let now = Now {
                 state: self.state(),
                 customers: self.running.len(),
+                here,
                 // The poll above has said the same to the service.
                 at_rest: self.paused.is_some() && self.running.is_empty(),
             };
@@ -364,6 +372,7 @@ impl Poller {
                 Some(Work::Build(build)) => {
                     self.running.remove(&build);
                     self.memory.remove(&build);
+                    self.here.remove(&build);
                     self.reports.extend(report.map(|r| (build, r)));
                 }
                 Some(Work::Trial) => self.trial = None,
@@ -596,6 +605,7 @@ impl Poller {
                     }
                     tracing::info!(attempt_id = %build, platform, "took a build");
                     self.memory.insert(build, a.memory());
+                    self.here.insert(build, (a.kind(), SystemTime::now()));
                     // It may need the place, and a trial can wait.
                     if let Some(trial) = &self.trial {
                         trial.now(StopReason::Over);
@@ -827,6 +837,16 @@ mod tests {
     use super::*;
     use crate::tests::contract;
     use crate::{Host, Settings};
+
+    #[test]
+    fn the_owner_hears_what_it_is() {
+        let mut a = Assignment::default();
+        assert_eq!(a.kind(), "an iOS build");
+        a.platform = Platform::Android;
+        assert_eq!(a.kind(), "an Android build");
+        a.env.insert("DEMO_ID".into(), "one".into());
+        assert_eq!(a.kind(), "a phone");
+    }
 
     #[test]
     fn a_poll_says_what_the_contract_wants() {

@@ -29,7 +29,7 @@ func TestPG_WhoHadAnAddress(t *testing.T) {
 		return p
 	}
 	moves := func(p *Provider, address string) {
-		if _, err := st.UpdateProvider(ctx, p.ID, func(p *Provider) { p.NetworkInfo.PublicIP = address }); err != nil {
+		if _, err := st.UpdateProvider(ctx, p.ID, p.PublicKey, func(p *Provider) { p.NetworkInfo.PublicIP = address }); err != nil {
 			t.Fatal(err)
 		}
 	}

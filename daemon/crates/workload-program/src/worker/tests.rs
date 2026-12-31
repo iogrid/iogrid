@@ -249,9 +249,18 @@ async fn a_program_that_stays_until_its_customer_stops_it() {
     let log = it.office.lock().log.clone();
     assert!(log.starts_with("started\nGET /health\n"), "{log}");
     assert_eq!(log.matches("started").count(), 1);
+    let here = |it: &Trial| {
+        let states = it.states.lock();
+        let here = states.last().unwrap().here.iter();
+        here.map(|(what, _)| *what).collect::<Vec<_>>()
+    };
+    assert_eq!(here(&it), ["a program"], "what the owner reads");
 
     it.office.lock().active = Some(vec![]);
     let reports = it.reports("a").await;
+    let polls = it.office.lock().polls.len();
+    it.until(|o| o.polls.len() > polls + 1).await;
+    assert_eq!(here(&it), [""; 0]);
     assert_eq!(stages(&reports), ["fetching", "starting", "ready"]);
     assert_eq!(reports[3], json!({"status": "cancelled", "exit_code": -1}));
     it.is_empty().await;

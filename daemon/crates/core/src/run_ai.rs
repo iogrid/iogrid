@@ -828,6 +828,7 @@ pub(crate) fn spawn(
         let work = worker.run(
             |now| {
                 words.state(now.state, others());
+                renewal.set_here(Work::Programs, now.here);
                 renewal.set_work(Work::Programs, now.running, now.at_rest);
             },
             worker_ends,

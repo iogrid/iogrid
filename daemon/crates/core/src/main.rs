@@ -14,7 +14,7 @@
 //!    iOS builds on this Mac.
 //!  * `iogridd signing-key`       — print the public key for the results of iOS
 //!    builds.
-//!  * `iogridd pause`, `resume`   — take no work until told to go on.
+//!  * `iogridd pause`, `resume`   — take no new work until told to go on.
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
@@ -241,8 +241,8 @@ enum Cmd {
     /// Print the public key with which customers check what this Mac has built, and its
     /// fingerprint. Give them this on a way that is not the server.
     SigningKey,
-    /// Take no builds and no traffic any more, until `resume`. A build that runs now goes
-    /// on to its end.
+    /// Take nothing new, until `resume`. A build, a phone or a connection that is open now goes
+    /// on to its end; programs of customers end.
     Pause,
     /// Work again after `pause`.
     Resume,
@@ -354,6 +354,11 @@ enum Cmd {
     /// Take the new version that is there. Nobody is cut off: it takes over when no customer
     /// uses this machine any more.
     Update,
+    /// What the installer asks before it changes this program: take nothing new for some minutes, and
+    /// say what still runs for a customer. It ends with 0 when that is nothing and with 5 as long as somebody
+    /// is here.
+    #[command(hide = true)]
+    Free,
 }
 
 /// It is in the program, so that a new version puts itself in with its own.
@@ -634,6 +639,19 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+        Some(Cmd::Free) => match service_socket(&state_dir) {
+            Some(socket) => ask_service(&socket, Question::Free).await,
+            None => {
+                let free = status::free(&DaemonConfig::read(&state_dir)?).await;
+                let free =
+                    free.map_err(|why| anyhow::anyhow!("iogridd does not say that: {why}"))?;
+                let (words, code) = status::whether_free(&free);
+                if !words.is_empty() {
+                    println!("{words}");
+                }
+                std::process::exit(code)
+            }
+        },
     }
 }
 
@@ -641,7 +659,14 @@ async fn dispatch(cli: Cli) -> Result<()> {
 fn is_about_the_service(command: Option<&Cmd>) -> bool {
     matches!(
         command,
-        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume | Cmd::Update)
+        Some(
+            Cmd::Configure { .. }
+                | Cmd::Status
+                | Cmd::Pause
+                | Cmd::Resume
+                | Cmd::Update
+                | Cmd::Free
+        )
     )
 }
 
@@ -708,6 +733,7 @@ enum Question {
     Quit,
     Connect,
     Update,
+    Free,
     Images(ImageCmd),
 }
 
@@ -738,6 +764,7 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
             Question::Quit => Ask::Quit,
             Question::Connect => Ask::Connect,
             Question::Update => Ask::Update,
+            Question::Free => Ask::Free,
             // The service has another working folder.
             Question::Images(ImageCmd::Make {
                 xcode: Some(app),

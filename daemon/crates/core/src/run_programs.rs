@@ -218,6 +218,7 @@ fn spawn_in(
         let work = worker.run(
             move |now| {
                 tell(words(&now.state, &cards));
+                renewal.set_here(Work::Programs, now.here);
                 renewal.set_work(Work::Programs, now.running, now.at_rest);
             },
             ends,

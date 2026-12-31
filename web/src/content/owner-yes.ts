@@ -25,6 +25,10 @@ export const OWNER_YES_PHONES = [
   "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the phones away from your home network, gets administrator rights.",
 ] as const;
 
+/** The switch has the name that it has on the Mac itself (`iogridd services`). */
+export const STAY_AWAKE = "Stay awake on the charger";
+export const STAYS_AWAKE = "While it is plugged in it stays awake by itself, and its screen goes dark as before.";
+
 export const NO_VALUE_TODAY = "GRID is on a test network and has no value today.";
 
 /** What the iPhone takes of the disk. A Mac without an Xcode fetches a larger image. */

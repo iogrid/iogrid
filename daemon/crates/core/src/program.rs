@@ -11,6 +11,10 @@
 //! - Then this machine takes nothing new, and when the last customer has ended, root puts the
 //!   new version in the place of this one. After a day a customer's program that never ends goes
 //!   on on another computer.
+//!
+//! Whoever runs the command of the installer by hand changes the program himself. The installer
+//! asks for a machine that is free first ([`Program::make_free`]): the same rest, for as long as
+//! it goes on asking.
 
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
@@ -19,6 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, Utc};
+use iogrid_ui_bridge::Free;
 use iogrid_update::{said, want, Said, Step, Version, Wish, WISH};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -42,6 +47,9 @@ const STUCK: Duration = Duration::from_secs(5 * 3600);
 const AGAIN: Duration = Duration::from_secs(10 * 60);
 /// After a file that was not ours. We have to put another one there first.
 const REFUSED: Duration = Duration::from_secs(3600);
+/// So long nobody comes after the installer has asked for that. It asks again and again while it waits, and when somebody has
+/// ended it this machine works again by itself.
+const FREE: Duration = Duration::from_secs(300);
 /// No pause is longer than this, and nothing that never ends holds a new version up for longer.
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// Root is never at the change for so long: then its last word was lost, on a full disk for
@@ -256,6 +264,8 @@ struct Now {
     away: bool,
     /// Customers on the connection of this machine.
     traffic: usize,
+    /// Nobody new comes until then: the installer is here.
+    free_until: Option<Instant>,
 }
 
 /// See the module.
@@ -538,6 +548,9 @@ impl Program {
             // The service takes all away in a few minutes, however far the new version is.
             next.hold = Hold::All;
         }
+        if next.hold == Hold::No && now.free_until.is_some_and(|it| Instant::now() < it) {
+            next.hold = Hold::New;
+        }
         self.renewal.hold(next.hold);
         now.held_since =
             (next.hold != Hold::No).then(|| now.held_since.unwrap_or_else(Instant::now));
@@ -548,6 +561,21 @@ impl Program {
             tracing::info!(state = ?next.state, why = next.why, ?version, "a new version");
         }
         (now.state, now.why) = (next.state, next.why);
+    }
+
+    /// Take nothing new for some minutes, and say whether somebody still works here. Those who only use the connection of this
+    /// machine do not count: they come again by themselves.
+    pub fn make_free(&self) -> Free {
+        self.now.lock().free_until = Some(Instant::now() + FREE);
+        self.go_on();
+        let held = self.now.lock().held_since;
+        // Without its answer the service may just have given us somebody, but not for long.
+        let settled = held.is_some_and(|it| it.elapsed() >= SETTLED);
+        let here = self.renewal.here();
+        Free {
+            free: here.is_empty() && (self.renewal.at_rest() || settled),
+            here,
+        }
     }
 
     /// The owner says yes at this machine. Returns what he reads.
@@ -1091,6 +1119,58 @@ mod tests {
                 assert!(!mac.is_closed(), "{status} {step:?}");
             }
         }
+    }
+
+    /// Somebody runs the command of the installer on a machine in use.
+    #[tokio::test]
+    async fn the_installer_waits_for_customers_and_nobody_new_comes() {
+        let mac = Machine::new(true).await;
+        // Nothing works for others here.
+        assert_eq!(
+            mac.program.make_free(),
+            Free {
+                free: true,
+                here: String::new()
+            }
+        );
+
+        let renewal = &mac.program.renewal;
+        renewal.set_here(Work::Builds, vec![("a phone", SystemTime::now())]);
+        renewal.set_work(Work::Builds, 1, false);
+        let busy = mac.program.make_free();
+        assert!(
+            !busy.free && busy.here.starts_with("a phone since "),
+            "{busy:?}"
+        );
+        assert!(
+            mac.is_closed() && !renewal.moves(),
+            "nobody new, and he stays"
+        );
+        // However often this program looks what else there is to do.
+        mac.hears(200, serde_json::json!({})).await;
+        assert!(mac.is_closed());
+
+        // He has ended. The service may have sent the next one just before it heard that nobody can come.
+        renewal.set_here(Work::Builds, Vec::new());
+        renewal.set_work(Work::Builds, 0, false);
+        assert_eq!(
+            mac.program.make_free(),
+            Free {
+                free: false,
+                here: String::new()
+            }
+        );
+        renewal.set_work(Work::Builds, 0, true);
+        assert!(mac.program.make_free().free);
+        // Nor does it wait for a service that does not answer.
+        renewal.set_work(Work::Builds, 0, false);
+        mac.program.now.lock().held_since = Instant::now().checked_sub(SETTLED);
+        assert!(mac.program.make_free().free);
+
+        // Somebody has ended the installer.
+        mac.program.now.lock().free_until = Instant::now().checked_sub(Duration::from_secs(1));
+        mac.program.go_on();
+        assert!(!mac.is_closed());
     }
 
     /// Root lets the time stand still then. What we refuse says nothing of that kind.

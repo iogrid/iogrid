@@ -11,7 +11,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
+use std::time::SystemTime;
 
+use chrono::{DateTime, Local};
 use parking_lot::Mutex;
 use tokio::sync::{watch, Notify};
 
@@ -51,6 +53,9 @@ struct Now {
     at_rest: bool,
 }
 
+/// What works here for a customer, and since when.
+pub type Here = (&'static str, SystemTime);
+
 /// See the module.
 #[derive(Debug)]
 pub struct Renewal {
@@ -58,6 +63,7 @@ pub struct Renewal {
     hold: watch::Sender<Hold>,
     /// How it is with each of the two that take work.
     work: Mutex<[Now; 2]>,
+    here: Mutex<[Vec<Here>; 2]>,
     due: AtomicBool,
     shutdown: Arc<Notify>,
 }
@@ -75,6 +81,7 @@ impl Renewal {
                     at_rest: true,
                 }; 2],
             ),
+            here: Mutex::default(),
             due: AtomicBool::new(false),
             shutdown,
         }
@@ -121,6 +128,24 @@ impl Renewal {
     /// So many builds, phones and programs run here.
     pub fn customers(&self) -> usize {
         self.work.lock().iter().map(|w| w.customers).sum()
+    }
+
+    /// What this one has for customers.
+    pub fn set_here(&self, who: Work, here: Vec<Here>) {
+        self.here.lock()[who as usize] = here;
+    }
+
+    /// The builds, phones and programs that customers have here, for the owner: what they are and
+    /// since when, never whose. Empty: none.
+    pub fn here(&self) -> String {
+        let here = self.here.lock().concat();
+        let each = here.iter().map(|(what, since)| {
+            let since = DateTime::<Local>::from(*since);
+            let today = since.date_naive() == Local::now().date_naive();
+            let form = if today { "%H:%M" } else { "%H:%M on %-d %B" };
+            format!("{what} since {}", since.format(form))
+        });
+        each.collect::<Vec<_>>().join(", ")
     }
 
     /// Whether the phones that are here go on on other Macs.
@@ -190,6 +215,27 @@ mod tests {
         assert!(renewal.customers() == 2 && !renewal.at_rest() && !renewal.is_due());
         renewal.set_work(Work::Programs, 0, true);
         assert!(renewal.customers() == 0 && renewal.is_due());
+    }
+
+    #[test]
+    fn the_owner_reads_what_runs_here_and_since_when() {
+        let renewal = Renewal::new(Arc::default());
+        assert_eq!(renewal.here(), "");
+        let now = SystemTime::now();
+        renewal.set_here(Work::Programs, vec![("a program", now)]);
+        let long_ago = now - std::time::Duration::from_secs(3 * 24 * 3600);
+        renewal.set_here(
+            Work::Builds,
+            vec![("a phone", long_ago), ("an iOS build", now)],
+        );
+        let words = renewal.here();
+        let clock = DateTime::<Local>::from(now).format("%H:%M").to_string();
+        let day = DateTime::<Local>::from(long_ago).format("%H:%M on %-d %B");
+        let all =
+            format!("a phone since {day}, an iOS build since {clock}, a program since {clock}");
+        assert_eq!(words, all);
+        renewal.set_here(Work::Builds, Vec::new());
+        assert_eq!(renewal.here(), format!("a program since {clock}"));
     }
 
     #[test]

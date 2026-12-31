@@ -22,6 +22,8 @@ export interface ThisMac {
   android: "on" | "off";
   /** Whether the owner's own iPhone may go out through it. Not there: a program of before, which knows nothing of it. */
   own?: "on" | "off";
+  /** Whether it stays awake on its charger when it takes builds. Not there: a program up to 0.1.19, which cannot be told here. */
+  awake?: "on" | "off";
   /** Its program runs Android phones on a Mac that is too small for all else. One until 0.1.8 does not say it. */
   onlyPhones: boolean;
   /** Its id, if it is in an account already. */
@@ -57,6 +59,7 @@ export function readThisMac(hash: string): ThisMac | null {
     iphone,
     android,
     own: one("own", "on", "off"),
+    awake: one("awake", "on", "off"),
     onlyPhones: text("only") === "phones",
     machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
   };
@@ -88,6 +91,8 @@ export interface Choice {
   android: boolean;
   /** Whether his own iPhone may go out through it. Not there: he has said nothing, and it stays as it is. */
   own?: boolean;
+  /** Whether it stays awake on its charger. Not there: the same. */
+  awake?: boolean;
 }
 
 /** Only this program listens there, and only on the Mac itself. */
@@ -103,6 +108,8 @@ export function doorOf(mac: ThisMac, choice: Choice, token: string): string {
   part.set("android", choice.android ? "on" : "off");
   // A program of before refuses an order with a word that it does not know.
   if (mac.own && choice.own !== undefined) part.set("own", choice.own ? "on" : "off");
+  // "Never said" stays that for somebody who has switched it to and fro.
+  if (mac.awake && choice.awake !== undefined && choice.awake !== (mac.awake === "on")) part.set("awake", choice.awake ? "on" : "off");
   return `${DOOR}#${part}`;
 }
 

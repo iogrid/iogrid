@@ -57,6 +57,10 @@ func aLogin(t *testing.T) (answer *atomic.Int32) {
 	answer = new(atomic.Int32)
 	answer.Store(http.StatusOK)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/vpn/customers/c1/sessions/terminate-all" {
+			_, _ = io.WriteString(w, `{"terminated":1}`)
+			return
+		}
 		if r.URL.Path != "/v1/vpn/sessions/s1" || r.Header.Get("Authorization") != "Bearer key" {
 			t.Errorf("asked for %s", r.URL.Path)
 		}
@@ -120,6 +124,25 @@ func TestOtherCommandsFindTheTunnel(t *testing.T) {
 		if got := says(t, command); !strings.Contains(got, none) {
 			t.Errorf("%s after it: %s", name, got)
 		}
+	}
+}
+
+func TestLogoutEndsTheTunnel(t *testing.T) {
+	aLogin(t)
+	tunnel := &aTunnel{}
+	ended := hold(t, t.Context(), tunnel)
+	got := says(t, cmdLogout)
+	if !tunnel.closed.Load() || !strings.Contains(got, "✓ VPN tunnel closed.") {
+		t.Errorf("logout: closed %t, and it says: %s", tunnel.closed.Load(), got)
+	}
+	<-ended
+	if _, err := readCredentials(); err == nil {
+		t.Error("the login is still there")
+	}
+	// Without a tunnel it speaks of none.
+	aLogin(t)
+	if got := says(t, cmdLogout); strings.Contains(got, "VPN") || !strings.Contains(got, "Logged out") {
+		t.Errorf("logout without a tunnel: %s", got)
 	}
 }
 

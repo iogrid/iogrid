@@ -1,6 +1,6 @@
 //! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
 //! `resume`, `stop`, `connect`, `services`, `update` and `ios-image`, and the menu bar app. The job of root
-//! that puts new versions in asks `status` too (`iogrid_platform_mac::update_host`).
+//! that puts new versions in asks `status` too (`iogrid_platform_mac::update_host`), and the installer `free`.
 //!
 //! On macOS iogridd is a service with an account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
@@ -52,7 +52,7 @@ pub enum Ask {
     Status,
     /// With which key do customers check what this Mac has built? It is public.
     SigningKey,
-    /// Take no builds and no traffic, until `Resume`.
+    /// Take nothing new, until `Resume`.
     Pause,
     /// Go on.
     Resume,
@@ -81,6 +81,8 @@ pub enum Ask {
     },
     /// Take the new version that is there.
     Update,
+    /// Take nothing new for some minutes: is somebody still here? See [`Program::make_free`].
+    Free,
     /// See [`ImageCmd`].
     IosImage {
         /// What to do.
@@ -319,6 +321,14 @@ impl Control {
             }
             Ask::Quit => self.shutdown.notify_one(),
             Ask::Update => say(&mut to, &self.program.press()).await?,
+            Ask::Free => {
+                let free = self.program.make_free();
+                let (words, exit) = status::whether_free(&free);
+                if !words.is_empty() {
+                    say(&mut to, words).await?;
+                }
+                code = exit;
+            }
             // It gets into no log: `ask` is all that is written above.
             Ask::Connect => match self.connector.address().await {
                 Ok(address) => say(&mut to, &address).await?,
@@ -478,6 +488,7 @@ pub(crate) mod tests {
         scheduler: SchedulerHandle,
         shutdown: Arc<Notify>,
         pub(crate) services: Arc<Services>,
+        renewal: Arc<crate::renewal::Renewal>,
     }
 
     impl Service {
@@ -528,6 +539,7 @@ pub(crate) mod tests {
                 shutdown,
                 dir,
                 services,
+                renewal: renewal.clone(),
             };
             let control = Control {
                 state_dir: service.dir.path().into(),
@@ -584,6 +596,22 @@ pub(crate) mod tests {
             .unwrap();
     }
 
+    /// The installer goes on with 0 and waits with the other one.
+    #[tokio::test]
+    async fn the_installer_hears_whether_somebody_is_here() {
+        use crate::renewal::Work;
+        let service = Service::new(true);
+        assert_eq!(service.ask(Ask::Free).await, (Answer::Done(0), Vec::new()));
+        let phone = ("a phone", std::time::SystemTime::now());
+        service.renewal.set_here(Work::Builds, vec![phone]);
+        let (answer, said) = service.ask(Ask::Free).await;
+        assert_eq!(answer, Answer::Done(status::BUSY));
+        assert!(
+            said.len() == 1 && said[0].starts_with("a phone since "),
+            "{said:?}"
+        );
+    }
+
     // The icon at the top of the screen opens it, as often as somebody clicks.
     #[tokio::test]
     async fn the_person_who_installed_it_gets_the_page_that_connects_it() {
@@ -617,6 +645,7 @@ pub(crate) mod tests {
             Ask::Question { yes: None },
             Ask::Question { yes: Some(true) },
             Ask::Update,
+            Ask::Free,
             Ask::IosImage { what: image },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {

@@ -67,7 +67,9 @@ tools=$work/usr/local/libexec/iogrid
 # less: so many bytes less than whole GB, as a virtual Mac may report.
 xcode='' group=450 free=500 knows=1 phones=1 android='' less=0
 # run <os-arch> <macOS> <GB of memory> <ios_runner in the settings, or nothing> <answer, or -:
-# nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened.
+# nobody is there> <IOGRID_IOS_RUNNER, or nothing>. $said and $calls become what happened. "y n" answers
+# two questions. $sleep is a line of the settings, $keeps is IOGRID_KEEP_AWAKE, and $awake what becomes of it.
+sleep='' keeps=''
 run() {
     rm -rf "$work/state" "$work/tmp"
     mkdir "$work/state" "$work/tmp"
@@ -75,10 +77,11 @@ run() {
     : >"$work/said"
     [ -z "$4" ] || echo "ios_runner = \"$4\"" >"$work/state/config.toml"
     [ -z "$android" ] || echo "android_builds = $android" >>"$work/state/config.toml"
+    [ -z "$sleep" ] || echo "$sleep" >>"$work/state/config.toml"
     cat >"$work/run.sh" <<EOF
 set -eu
 OS=${1%-*} ARCH=${1#*-} STATE=$work/state ADOPT= WORK=$work/tmp TOOLS=$tools
-ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows KNOWS_PHONES=$phones WANT_PROGRAMS=
+ME=me PERSON=me SERVICE_USER=_iogrid IOGRID_IOS_RUNNER=$6 KNOWS_TOOLS=$knows KNOWS_PHONES=$phones WANT_PROGRAMS= IOGRID_KEEP_AWAKE=$keeps
 say() { echo "\$*" >>"$work/said"; }
 warn() { echo "warning: \$*" >>"$work/said"; }
 die() { exit 1; }
@@ -99,12 +102,14 @@ download() {
 }
 . "$work/part.sh"
 can_answer() { [ "$5" != - ]; }
-answer_to() { printf '%s' "\$1" >"$work/question"; reply='$5'; }
+answers='$5'
+answer_to() { printf '%s' "\$1" >>"$work/question"; reply=\${answers%% *} answers=\${answers#* }; }
 TART_SUM=$(sum "$work/www/tart.tar.gz")
 choose=\$(choose_softnet; echo "\$SOFTNET \$SOFTNET_SUM")
 echo "\$choose" >"$work/softnet-is"
 choose_softnet() { SOFTNET=\${choose% *} SOFTNET_SUM=\${SUM_IS_WRONG:-$(sum "$work/www/softnet.tar.gz")}; }
 ask_about_ios
+echo "\$IOGRID_KEEP_AWAKE" >"$work/awake"
 # What "configure" does with the answer.
 kept=\$(grep '^android' "\$STATE/config.toml" 2>/dev/null) || true
 [ -z "\$IOGRID_IOS_RUNNER" ] || printf 'ios_runner = "%s"\n%s\n' "\$IOGRID_IOS_RUNNER" "\$kept" >"\$STATE/config.toml"
@@ -116,6 +121,7 @@ EOF
     rm -f "$work/question"
     # As "curl | sh" runs it: the shell of the system, not bash.
     env "TEST=$work" "PATH=$work/stand-in:$PATH" sh "$work/run.sh" || fail "it ends the installation"
+    awake=$(cat "$work/awake")
     calls=$(cat "$work/calls")
     said=$(cat "$work/said")
     choice=$(sed -n 's/^ios_runner = "\(.*\)"$/\1/p' "$work/state/config.toml" 2>/dev/null || true)
@@ -192,6 +198,36 @@ run darwin-arm64 26 16 "" - ""
 [ "$choice" = off ] || fail "nobody was there to say yes"
 nothing_new "nobody was there"
 echo "passed: only an explicit yes switches them on"
+
+# ---- it stays awake for them, and its owner can say no ----
+
+for memory in 16 8; do
+    # asked <what> <1: there is the question about the sleep, 0: not> <what is given to the program>
+    asked() {
+        [ "$(grep -c "May this Mac stay awake while it is plugged in?" "$work/question")" = "$2" ] || fail "$1: the question"
+        [ "$awake" = "$3" ] || fail "$1: the program gets '$awake'"
+    }
+    run darwin-arm64 26 $memory "" "y n" ""
+    asked "a no to staying awake" 1 0
+    run darwin-arm64 26 $memory "" "y y" ""
+    asked "a yes is no more than what is so without a word" 1 ""
+    run darwin-arm64 26 $memory "" "n n" ""
+    asked "whoever wants no builds" 0 ""
+    grep -q "While it is plugged in it stays awake" "$work/question" || fail "it does not say that it stays awake"
+    keeps=1
+    run darwin-arm64 26 $memory "" "y n" ""
+    asked "he has said it with the command" 0 1
+    keeps='' sleep="keep_awake = true"
+    run darwin-arm64 26 $memory "" "y n" ""
+    asked "he has said yes before" 0 ""
+    sleep="may_sleep = true"
+    run darwin-arm64 26 $memory "" "y y" ""
+    asked "he has said no before" 0 ""
+    case "$said" in *"This Mac may sleep, as you have said, and hears of no order then."*) ;; *) fail "his no: $said" ;; esac
+    sleep=''
+done
+rm -rf "${work:?}/usr"
+echo "passed: whoever says yes to builds is asked whether it stays awake for them"
 
 # ---- a Mac that runs Android phones and nothing else ----
 

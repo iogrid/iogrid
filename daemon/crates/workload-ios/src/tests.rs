@@ -345,7 +345,8 @@ impl Mac {
 
     fn start_runner(&self, runner: impl Into<Arc<Runner>>, service: &Service) -> Program {
         let state = Arc::new(Mutex::new(String::new()));
-        let seen = Arc::clone(&state);
+        let here = Arc::<Mutex<Vec<&'static str>>>::default();
+        let (seen, what) = (Arc::clone(&state), Arc::clone(&here));
         let (shutdown, end) = watch::channel(false);
         let task = spawn_build_poller(
             BuildPollerConfig {
@@ -354,11 +355,15 @@ impl Mac {
             },
             reqwest::Client::new(),
             runner,
-            move |now| *seen.lock().unwrap() = now.state,
+            move |now| {
+                *what.lock().unwrap() = now.here.iter().map(|(what, _)| *what).collect();
+                *seen.lock().unwrap() = now.state;
+            },
             end,
         );
         Program {
             state,
+            here,
             shutdown,
             task,
         }
@@ -367,6 +372,8 @@ impl Mac {
 
 struct Program {
     state: Arc<Mutex<String>>,
+    /// What the owner reads of the builds that run.
+    here: Arc<Mutex<Vec<&'static str>>>,
     shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
@@ -3220,6 +3227,7 @@ async fn a_ready_made_image_gets_its_first_start_beside_a_build() {
     service.more_polls(5).await;
     assert!(is_starting(&mac) && service.running_only());
     program.says("building (1 at the moment)").await;
+    assert_eq!(*program.here.lock().unwrap(), ["an iOS build"]);
     std::fs::remove_file(mac.path("faults/hang-iphone")).unwrap();
     std::fs::remove_file(mac.path(MAKING_HOME).join("hang-iphone")).unwrap();
     // The one that hangs. The next try is a new copy.
@@ -3229,7 +3237,7 @@ async fn a_ready_made_image_gets_its_first_start_beside_a_build() {
     assert_eq!(images.pausing(Platform::Ios), [""; 0]);
 
     let service = Service::new(vec![until_go(&mac, TWO)]).await;
-    let _program = mac.start_with(RunnerKind::Tart, &settings, &service);
+    let program = mac.start_with(RunnerKind::Tart, &settings, &service);
     service.hears(TWO, &format!("{TWO} runs")).await;
     wait_for("the warm image", || is_warm(&images)).await;
     assert!(service.running_only());
@@ -3243,6 +3251,10 @@ async fn a_ready_made_image_gets_its_first_start_beside_a_build() {
     assert!(calls.contains("dyld_shared_cache update"), "{calls}");
     service.give(vec![build(THREE, "echo the iPhone is $(cat ~/iphone)")]);
     service.hears(THREE, "the iPhone is whole").await;
+    wait_for("the last build to be over", || {
+        program.here.lock().unwrap().is_empty()
+    })
+    .await;
     let list = image::list(&settings).await.concat();
     assert!(!list.contains("simulator"), "{list}");
     assert_eq!(mac.count("pull"), 0);

@@ -863,10 +863,14 @@ impl Supervisor {
             }
         }
 
+        let renewal = self.renewal.clone();
+        self.bridge.here = Some(Arc::new(move || renewal.here()));
         #[cfg(not(target_os = "macos"))]
         {
             let program = self.program.clone();
             self.bridge.update = Some(Arc::new(move || program.press()));
+            let program = self.program.clone();
+            self.bridge.free = Some(Arc::new(move || program.make_free()));
         }
         #[cfg(any(target_os = "linux", windows))]
         match answer::Door::open(&self.config.state_dir) {
@@ -1230,6 +1234,7 @@ impl Supervisor {
                         runner,
                         move |now| {
                             view.lock().ios_builds = now.state;
+                            renewal.set_here(Work::Builds, now.here);
                             renewal.set_work(Work::Builds, now.customers, now.at_rest);
                         },
                         rx,

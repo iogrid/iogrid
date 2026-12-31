@@ -459,6 +459,51 @@ describe("/connect", () => {
     });
   });
 
+  describe("stays awake on its charger when it takes builds", () => {
+    const awake = () => screen.queryByRole("switch", { name: "Stay awake on the charger" });
+    const phones = () => fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
+
+    it("and its owner reads it where he switches them on, and says no there", async () => {
+      await open(facts({ awake: "on" }));
+      expect(awake(), "it takes none").toBeNull();
+      phones();
+      expect(awake()).toBeChecked();
+      expect(awake()!.closest("li")).toHaveTextContent("A Mac that sleeps hears of no order. While it is plugged in it stays awake by itself");
+      fireEvent.click(awake()!);
+      expect(awake()!.closest("li")).toHaveTextContent("This Mac may sleep, and hears of no order then.");
+      await press(CONNECT);
+      expect(wentTo().part).toMatchObject({ android: "on", awake: "off" });
+      await open("#connected");
+      expect(document.body).toHaveTextContent("It may sleep now, as you have said, and hears of no order then.");
+    });
+
+    it("and what he has not said is not said by the page", async () => {
+      await open(facts({ awake: "on" }));
+      phones();
+      fireEvent.click(awake()!);
+      fireEvent.click(awake()!);
+      await press(CONNECT);
+      expect(wentTo().part).not.toHaveProperty("awake");
+    });
+
+    it("again, when he takes his no back", async () => {
+      await open(facts({ awake: "off", android: "on", machine: MACHINE }));
+      expect(awake()).not.toBeChecked();
+      fireEvent.click(awake()!);
+      await press("Save");
+      expect(wentTo().part).toMatchObject({ awake: "on" });
+    });
+
+    it("and a program that cannot be told here has another way", async () => {
+      await open(facts());
+      phones();
+      expect(awake()).toBeNull();
+      expect(document.body).toHaveTextContent("To let it sleep, run this in its Terminal: iogridd services");
+      await press(CONNECT);
+      expect(wentTo().part).not.toHaveProperty("awake");
+    });
+  });
+
   it("says when the last customer has ended", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     runs = 1;

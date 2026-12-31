@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -61,6 +61,8 @@ pub struct Now {
     pub state: String,
     /// So many run here.
     pub running: usize,
+    /// What they are and since when, for the owner. The oldest one first.
+    pub here: Vec<(&'static str, SystemTime)>,
     /// None runs, and the service knows that none can begin.
     pub at_rest: bool,
 }
@@ -110,6 +112,8 @@ pub struct Worker<P> {
     /// What each task does. One that breaks off cannot say it.
     tasks: JoinSet<Over>,
     attempts: HashMap<Id, String>,
+    /// What the runs here are, and since when. Not one of which only its end is reported.
+    here: HashMap<String, (&'static str, SystemTime)>,
     /// How runs have ended here.
     ends: HashMap<String, Over>,
     answered: bool,
@@ -165,6 +169,7 @@ impl<P: Place> Worker<P> {
             runs: HashMap::new(),
             tasks: JoinSet::new(),
             attempts: HashMap::new(),
+            here: HashMap::new(),
             ends: HashMap::new(),
             answered: false,
             began: Instant::now(),
@@ -204,6 +209,7 @@ impl<P: Place> Worker<P> {
                     "not now: ioGrid cannot clean up after earlier programs yet, and tries it again"
                         .into(),
                 running: 0,
+                here: Vec::new(),
                 at_rest: true,
             });
             tokio::select! {
@@ -246,6 +252,8 @@ impl<P: Place> Worker<P> {
                 Err(e) => tracing::warn!(error = %e, "no answer about programs, trying again"),
             }
             let running = self.runs.len();
+            let mut here: Vec<_> = self.here.values().copied().collect();
+            here.sort_by_key(|(_, since)| *since);
             tell(Now {
                 at_rest: running == 0 && heard && offer.is_err(),
                 state: match (running, offer) {
@@ -255,6 +263,7 @@ impl<P: Place> Worker<P> {
                     (n, _) => format!("{n} programs run"),
                 },
                 running,
+                here,
             });
         }
         for stop in self.runs.values() {
@@ -322,6 +331,7 @@ impl<P: Place> Worker<P> {
             };
             if let Some(attempt) = self.attempts.remove(&id) {
                 self.runs.remove(&attempt);
+                self.here.remove(&attempt);
                 self.going.lock().remove(&attempt);
                 self.ends.extend(end.map(|e| (attempt, e)));
             }
@@ -379,6 +389,8 @@ impl<P: Place> Worker<P> {
                 continue;
             }
             tracing::info!(%attempt, run = %order.run_id, "took a program");
+            let kind = order.own_ai().map_or("a program", |_| "an AI model");
+            self.here.insert(attempt.clone(), (kind, SystemTime::now()));
             let (why, stopped) = watch::channel(None);
             let ours = order.own_ai().is_some();
             let stays = !ours && order.ends_after().is_none();

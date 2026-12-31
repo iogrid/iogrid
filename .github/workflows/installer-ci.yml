@@ -67,6 +67,16 @@ jobs:
             exit 1
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
+      # A release without it is allowed, but somebody has to know. What the programs take for a key: daemon/crates/update/src/signed.rs.
+      - name: Say it when the programs get no key for their updates
+        if: github.ref_type == 'tag'
+        env:
+          UPDATE_KEY: ${{ vars.UPDATE_KEY }}
+        run: |
+          [ "$(printf %s "$UPDATE_KEY" | base64 -d 2>/dev/null | wc -c)" -ne 32 ] || exit 0
+          words="The variable UPDATE_KEY of this repository is empty or is no key (32 bytes in base64). Computers that install this release do not take a later version by themselves, except Macs: on each one its owner has to run the install command again. To change that, set the variable and release a new version."
+          echo "::warning title=This release does not update itself::$words"
+          printf '## This release does not update itself\n\n%s\n' "$words" >>"$GITHUB_STEP_SUMMARY"
 
   lint:
     name: lint installers
@@ -222,7 +232,6 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test -n "$PHONE_SHA256"
             test -n "$IOGRID_APPLE_TEAM"
-            test -n "$IOGRID_UPDATE_KEY" # without it, it would be the last version that comes by itself
             export IOGRID_PHONE_SHA256="$PHONE_SHA256"
             export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
           fi
