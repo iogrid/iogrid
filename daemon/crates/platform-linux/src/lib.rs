@@ -30,6 +30,19 @@ pub const SYSTEMD_UNIT: &str = "iogridd.service";
 /// Where the system unit of a VPN exit machine lies.
 pub const SYSTEM_UNIT_PATH: &str = "/etc/systemd/system/iogridd.service";
 
+/// The same where OpenRC starts the services, as on Alpine.
+pub const OPENRC_PATH: &str = "/etc/init.d/iogridd";
+
+/// The file of the service that belongs to the system. Where there is none, the one of systemd.
+pub fn system_service() -> PathBuf {
+    let openrc = PathBuf::from(OPENRC_PATH);
+    if openrc.exists() {
+        openrc
+    } else {
+        SYSTEM_UNIT_PATH.into()
+    }
+}
+
 /// Idle seconds — see crate docs.
 ///
 /// Always returns *some* value: on platforms / desktops where we cannot
