@@ -8,6 +8,9 @@
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE pairing_tokens ADD COLUMN IF NOT EXISTS only_kinds TEXT[];
 ALTER TABLE providers ADD COLUMN IF NOT EXISTS only_kinds TEXT[];
+-- Who reads a computer asks for the limit of its key.
+-- not-only-adding: the index holds no row while it is made, the column is new, and the table is one row for each computer
+CREATE INDEX IF NOT EXISTS providers_limited_key ON providers (public_key) WHERE only_kinds IS NOT NULL;
 -- +goose StatementEnd
 
 -- +goose Down

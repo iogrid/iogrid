@@ -128,7 +128,7 @@ func TestRemoteKeys(t *testing.T) {
 			return
 		}
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
@@ -179,7 +179,7 @@ func TestRemoteKeys_Outage(t *testing.T) {
 			status = http.StatusNotFound
 		}
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
@@ -259,7 +259,7 @@ func TestRemoteKeys_HangingProvidersSvc(t *testing.T) {
 			<-r.Context().Done()
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -284,7 +284,7 @@ func TestRemoteKeys_Removed(t *testing.T) {
 		if removed.Load() {
 			w.WriteHeader(http.StatusGone)
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -323,7 +323,7 @@ func TestRemote_Held(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: []byte("key"), Held: held})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -355,7 +355,7 @@ func TestRemote_HeldNow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		asked++
 		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: []byte("key"), Held: held})
 	}))
 	defer srv.Close()
 	clock := time.Now()

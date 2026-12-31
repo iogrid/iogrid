@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,8 +219,13 @@ func TestGuard_DaemonREST(t *testing.T) {
 		`{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+limitedKey+`"}`); json.Unmarshal([]byte(body), &limited) != nil || limited.ProviderID == "" {
 		t.Fatalf("pairing with a limit: %s", body)
 	}
-	if _, body := call(t, http.MethodGet, base+"/internal/v1/providers/"+limited.ProviderID+"/public-key", svcToken, ""); !strings.Contains(body, `"only_kinds":["ios_build"]`) {
-		t.Errorf("a machine with a limit: %s", body)
+	if code, body := call(t, http.MethodGet, base+"/internal/v1/providers/"+limited.ProviderID+"/public-key", svcToken, ""); code != http.StatusNotFound {
+		t.Errorf("a service that does not know of limits gets the key of a machine with one: %d %s", code, body)
+	}
+	for id, want := range map[string]providerauth.Limit{idA: nil, limited.ProviderID: {providerauth.KindIOSBuild}} {
+		if got, err := providerauth.NewRemote(base, svcToken, providerauth.EveryKind).Limit(t.Context(), id); err != nil || !slices.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("a service that knows of them: %q, %v; want %q", got, err, want)
+		}
 	}
 
 	// Whether a Mac is trusted is up to an administrator, not to the Mac.

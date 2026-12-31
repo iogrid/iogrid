@@ -2183,6 +2183,13 @@ sql "SELECT id, owner_user_id, only_kinds FROM providers WHERE only_kinds IS NOT
 sql "SELECT occurred_at, metadata FROM audit_events WHERE metadata->>'transition' = 'code_made' ORDER BY occurred_at DESC LIMIT 20"
 ```
 
-An entry names the kinds, the end and the `pairing_id` of the code, never the code. The account is not in it: it stands in `pairing_tokens`, whose `token` is this id, while the account exists.
+An entry names the kinds, the end and the `pairing_id` of the code, never the code. The account is not in it: it stands in `pairing_tokens`, whose `token` is this id, while the account exists. The id of a code with a limit begins with `only:`.
 
-**Order of an update.** `providers-svc` first, then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. An older one of them does not know that there are limits. An older `providers-svc` does not know it either: before you put it back, remove the limited Macs on the page of their owner, or stop them.
+**Order of an update.** `providers-svc` first, until no older one is left. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. When the versions are mixed all the same, a limited Mac gets less, never more:
+
+| Older than the limits | What happens |
+|---|---|
+| `workloads-svc`, `vpn-svc` or `program-gateway` | It does not know a limited Mac, and refuses it. All others work |
+| `providers-svc`, while one of the other three is new | It refuses a code with a limit. The new ones take it for one that does not answer: they go by its last answer for 15 minutes, and then **no computer at all gets in**, limited or not, until a new `providers-svc` is back |
+
+**The way back** is the other way round: first remove the limited Macs on the page of their owner, or stop them, because four older services let them do everything. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and `providers-svc` last.

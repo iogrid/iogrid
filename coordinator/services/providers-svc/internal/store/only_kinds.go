@@ -33,6 +33,13 @@ func (p *Provider) sameMachine(q *Provider) bool {
 	return p.ID == q.ID || len(p.PublicKey) > 0 && bytes.Equal(p.PublicKey, q.PublicKey)
 }
 
+// selectOnlyKinds is the limit of a row of providers. All entries of one machine have the same. A
+// providers-svc from before there were limits makes one without it when the machine pairs there for
+// another account, so then it is that of the others.
+const selectOnlyKinds = `
+	COALESCE(only_kinds, (
+		SELECT q.only_kinds FROM providers q WHERE q.public_key = providers.public_key AND q.only_kinds IS NOT NULL LIMIT 1))`
+
 // limitPaired gives p, which pairs now with a code of this limit, the limit that it has from now
 // on: the one of the code, and each that it had before. The caller holds the lock.
 func (m *memStore) limitPaired(p *Provider, code providerauth.Limit) {

@@ -35,7 +35,7 @@ func TestHomes_OnlyThoseThatMay(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			providers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: public, OnlyKinds: c.limit})
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{Limits: true, PublicKey: public, OnlyKinds: c.limit})
 			}))
 			defer providers.Close()
 			const id = "11111111-1111-4111-8111-111111111111"

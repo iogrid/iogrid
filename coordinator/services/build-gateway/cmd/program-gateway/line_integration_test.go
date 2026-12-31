@@ -365,7 +365,7 @@ func build(t *testing.T) *house {
 			http.NotFound(w, r)
 			return
 		}
-		p := providerauth.PublicKey{PublicKey: public}
+		p := providerauth.PublicKey{Limits: true, PublicKey: public}
 		if strings.Contains(r.URL.Path, forBuilds) {
 			p.OnlyKinds = providerauth.Limit{providerauth.KindIOSBuild}
 		}

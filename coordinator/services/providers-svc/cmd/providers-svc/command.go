@@ -125,7 +125,7 @@ func pairCode(ctx context.Context, st store.Store, args []string, out, errs io.W
 			Kind:       "EVENT_KIND_SCHEDULER_TRANSITION",
 			Metadata: map[string]string{
 				"transition": "code_made", "only_kinds": strings.Join(only, ","),
-				"pairing_id": store.PairingID(code), "until": until.UTC().Format(time.RFC3339),
+				"pairing_id": store.LimitedPairingID(code), "until": until.UTC().Format(time.RFC3339),
 			},
 		})
 	}

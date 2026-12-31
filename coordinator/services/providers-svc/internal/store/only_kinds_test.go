@@ -268,6 +268,30 @@ func testOnlyKinds(t *testing.T, s Store) {
 		}
 	})
 
+	// It looks for a code under PairingID alone, and would leave the limit out.
+	t.Run("a server from before there were limits does not find the code", func(t *testing.T) {
+		owner := uuid.NewString()
+		tok, free := code(t, owner, phones), code(t, owner, none)
+		if _, err := s.GetPairing(ctx, owner, PairingID(tok)); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a code with a limit: %v", err)
+		}
+		if _, err := s.GetPairing(ctx, owner, PairingID(free)); err != nil {
+			t.Errorf("a code without one: %v", err)
+		}
+		if got, err := s.GetPairing(ctx, owner, LimitedPairingID(tok)); err != nil || !slices.Equal(got.OnlyKinds, providerauth.Limit{phones}) {
+			t.Errorf("under its own id: %q, %v", got.OnlyKinds, err)
+		}
+		key := []byte(uuid.NewString())
+		if got, err := s.PairingOwner(ctx, tok, key); err != nil || got != owner {
+			t.Errorf("whose it is: %q, %v", got, err)
+		}
+		for name, id := range map[string]string{"with a limit": LimitedPairingID(tok), "without": PairingID(free)} {
+			if err := s.Pair(ctx, id, &Provider{PublicKey: key}); !errors.Is(err, ErrTokenInvalid) {
+				t.Errorf("the stored id of a code %s: %v", name, err)
+			}
+		}
+	})
+
 	t.Run("a code is for one machine and for its time", func(t *testing.T) {
 		owner, key := uuid.NewString(), uuid.NewString()
 		tok := code(t, owner, phones)

@@ -47,7 +47,7 @@ func TestRemote_Limit(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der, OnlyKinds: limit.Load().(Limit)})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der, OnlyKinds: limit.Load().(Limit)})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
@@ -93,6 +93,55 @@ func TestRemote_Limit(t *testing.T) {
 	}
 }
 
+// A providers-svc from before there were limits says nothing of them. That is no answer, and not the
+// answer that there is no limit.
+func TestRemote_AServerThatKnowsNoLimits(t *testing.T) {
+	key, der := newKey(t)
+	var before atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case before.Load():
+			_ = json.NewEncoder(w).Encode(map[string]any{"public_key": der})
+		case r.Header.Get(KnowsLimits) == "":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der, OnlyKinds: Limit{KindIOSBuild}})
+		}
+	}))
+	defer srv.Close()
+	tok, err := Token(provA, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before.Store(true)
+	for _, kind := range []string{KindBandwidth, KindProgram, EveryKind} {
+		w, r := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		if _, ok := Authenticate(w, r, RemoteKeys(srv.URL, "s3cret", kind)); ok || w.Code != http.StatusServiceUnavailable {
+			t.Errorf("a service for %q: let in %v, %d; want 503", kind, ok, w.Code)
+		}
+	}
+
+	// It is put back while the others run: the last answer counts, and only for its time.
+	before.Store(false)
+	clock := time.Now()
+	r := NewRemote(srv.URL, "s3cret", EveryKind)
+	r.now = func() time.Time { return clock }
+	for _, c := range []struct {
+		when  string
+		later time.Duration
+		known bool
+	}{{"a new one", 0, true}, {"one from before", keyTTL, true}, {"after a quarter of an hour", keyMaxAge, false}} {
+		clock = clock.Add(c.later)
+		limit, err := r.Limit(t.Context(), provA)
+		if c.known && (err != nil || !slices.Equal(limit, Limit{KindIOSBuild})) || !c.known && (err == nil || errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s: %q, %v", c.when, limit, err)
+		}
+		before.Store(true)
+	}
+}
+
 // A limit and a stop by hand are two things, and a provider can have both. A service for one kind of work gives
 // nothing new for either of them, and a limit that leaves its kind out closes its door as well. A service for several
 // kinds sees each of the two by itself.
@@ -123,7 +172,7 @@ func TestRemote_HeldAndLimited(t *testing.T) {
 		"held, and limited to builds":   {true, Limit{KindIOSBuild}, false, true},
 		"limited to nothing":            {false, Limit{}, false, true},
 	} {
-		says, down = PublicKey{PublicKey: der, Held: c.held, OnlyKinds: c.limit}, false
+		says, down = PublicKey{Limits: true, PublicKey: der, Held: c.held, OnlyKinds: c.limit}, false
 		clock := time.Now()
 		programs, several := NewRemote(srv.URL, "s3cret", KindProgram), NewRemote(srv.URL, "s3cret", EveryKind)
 		programs.now = func() time.Time { return clock }
@@ -153,7 +202,7 @@ func TestRemote_HeldAndLimited(t *testing.T) {
 	}
 
 	// It was let in, and gets its limit a moment later: whoever asks now gives it nothing more.
-	says, down = PublicKey{PublicKey: der}, false
+	says, down = PublicKey{Limits: true, PublicKey: der}, false
 	r := NewRemote(srv.URL, "s3cret", KindProgram)
 	if _, err := r.Key(ctx, provA); err != nil || r.HeldNow(ctx, provA) {
 		t.Fatalf("before the limit: %v", err)

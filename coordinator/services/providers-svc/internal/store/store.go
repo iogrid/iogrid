@@ -660,9 +660,27 @@ func newPairingToken(label string) string {
 // PairingID is the SHA-256 of a pairing token. The store keeps the token under
 // it, and GetPairing answers to it. The token is random, so it needs no salt
 // and the id does not give it away. Migration 0005 computes the same in SQL.
+//
+// A token with a limit has LimitedPairingID.
 func PairingID(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
+}
+
+// LimitedPairingID is the PairingID of a token with a limit. It is another one because a
+// providers-svc from before there were limits would take the token, and leave the limit out for
+// good. It does not find the token under this id, and refuses it.
+func LimitedPairingID(token string) string { return "only:" + PairingID(token) }
+
+// pairingIDs are those under which a token can be kept.
+func pairingIDs(token string) []string { return []string{PairingID(token), LimitedPairingID(token)} }
+
+// newPairingID is the one for a new token, whose limit is only.
+func newPairingID(token string, only []string) string {
+	if only != nil {
+		return LimitedPairingID(token)
+	}
+	return PairingID(token)
 }
 
 // takes says if the machine with this key may use the token now. owned are the
@@ -718,7 +736,7 @@ func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label strin
 	tok := newPairingToken(label)
 	now := time.Now().UTC()
 	m.mu.Lock()
-	m.tokens[PairingID(tok)] = &PairingToken{
+	m.tokens[newPairingID(tok, only)] = &PairingToken{
 		OwnerUserID: ownerUserID,
 		IssuedAt:    now,
 		ExpiresAt:   now.Add(ttl),
@@ -774,8 +792,13 @@ func (m *memStore) PairingOwner(_ context.Context, token string, publicKey []byt
 // openPairing returns a token that the machine with this key may use, and the
 // machines of its owner. The caller holds the lock.
 func (m *memStore) openPairing(token string, publicKey []byte, now time.Time) (*PairingToken, []*Provider, error) {
-	pt, ok := m.tokens[PairingID(token)]
-	if !ok {
+	var pt *PairingToken
+	for _, id := range pairingIDs(token) {
+		if found, ok := m.tokens[id]; ok {
+			pt = found
+		}
+	}
+	if pt == nil {
 		return nil, nil, ErrTokenInvalid
 	}
 	var owned []*Provider

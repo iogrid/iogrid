@@ -35,6 +35,7 @@ import (
 	"github.com/ory/dockertest/v3/docker"
 
 	pdb "github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // pgFixture brings up an empty database, applies migrations, and hands back
@@ -135,6 +136,50 @@ func TestPgStore_OnlyKinds(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()
 	testOnlyKinds(t, NewPostgres(pool))
+}
+
+// A server from before there were limits writes an entry without one when a limited machine pairs there
+// for another account. The limit is that of the machine all the same.
+func TestPgStore_OnlyKinds_LeftOutByAServerFromBefore(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	ctx, st, key := t.Context(), NewPostgres(pool), []byte(uuid.NewString())
+	pair := func(owner string, key []byte, only ...string) *Provider {
+		t.Helper()
+		tok, err := st.IssuePairingToken(ctx, owner, "", time.Minute, only...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &Provider{PublicKey: key}
+		p.Capabilities, p.HostInfo.Cards = everything()
+		if err := st.Pair(ctx, tok, p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	pair(uuid.NewString(), key, providerauth.KindIOSBuild)
+	owner := uuid.NewString()
+	there := pair(owner, key)
+	free := pair(owner, []byte(uuid.NewString()))
+	can, _ := everything()
+	if _, err := pool.Exec(ctx, `
+		UPDATE providers SET only_kinds = NULL, supported_types = $2, program_enabled = TRUE, internet_enabled = TRUE WHERE id = $1`,
+		there.ID, can.SupportedTypes); err != nil {
+		t.Fatal(err)
+	}
+	all, _, err := st.ListProviders(ctx, ListOptions{OwnerUserID: owner})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("%d computers, %v", len(all), err)
+	}
+	for _, p := range all {
+		limited := slices.Equal(does(p), []string{providerauth.KindIOSBuild, "iphone flag"}) && slices.Equal(p.OnlyKinds, providerauth.Limit{providerauth.KindIOSBuild})
+		if p.ID == there.ID && !limited || p.ID == free.ID && (p.OnlyKinds != nil || !p.Capabilities.ProgramEnabled) {
+			t.Errorf("the limited one: %v; the limit %q, it does %q", p.ID == there.ID, p.OnlyKinds, does(p))
+		}
+	}
+	if again := pair(owner, key); !slices.Equal(again.OnlyKinds, providerauth.Limit{providerauth.KindIOSBuild}) {
+		t.Errorf("paired once more: %q", again.OnlyKinds)
+	}
 }
 
 func TestPgStore_CheckAndRemoval(t *testing.T) {

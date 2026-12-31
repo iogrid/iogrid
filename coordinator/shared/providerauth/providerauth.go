@@ -278,6 +278,7 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 	if err != nil {
 		return body, err
 	}
+	req.Header.Set(KnowsLimits, "1")
 	outage := func(err error) (PublicKey, error) {
 		if ctx.Err() != nil {
 			// Our caller hung up, which says nothing about providers-svc. A
@@ -309,8 +310,15 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 	if resp.StatusCode == http.StatusGone {
 		return PublicKey{}, &RemovedError{Key: body.PublicKey}
 	}
+	if !body.Limits {
+		return outage(errors.New("it is a version that knows no limits"))
+	}
 	return body, nil
 }
+
+// KnowsLimits is the header of a caller who heeds PublicKey.OnlyKinds. Nobody else gets the key of a
+// provider with a limit: to him it is unknown.
+const KnowsLimits = "Iogrid-Knows-Limits"
 
 // PublicKey is what providers-svc answers on
 // GET /internal/v1/providers/{id}/public-key: with 200, and with 410 for a provider
@@ -320,6 +328,9 @@ type PublicKey struct {
 	// Held: its owner has paused it, or an administrator has stopped it by hand. It connects, and
 	// gets nothing new.
 	Held bool `json:"held,omitempty"`
+	// Limits is always true. A providers-svc from before there were limits does not say it, and what
+	// it leaves out does not mean that there is none.
+	Limits bool `json:"limits"`
 	// OnlyKinds is what the provider may do. Without it there is no limit.
 	OnlyKinds Limit `json:"only_kinds,omitzero"`
 }

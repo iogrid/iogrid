@@ -114,13 +114,13 @@ func TestPairCode(t *testing.T) {
 		if tok == "" || strings.ContainsAny(tok, " \n") || strings.Contains(errs.String(), tok) || !strings.Contains(errs.String(), "only for: ios_build") {
 			t.Errorf("%q: %q, %q", c.args, out.String(), errs.String())
 		}
-		made, err := st.GetPairing(t.Context(), owner, store.PairingID(tok))
+		made, err := st.GetPairing(t.Context(), owner, store.LimitedPairingID(tok))
 		if left := time.Until(made.ExpiresAt); err != nil || left > c.minutes*time.Minute || left < (c.minutes-1)*time.Minute {
 			t.Errorf("%q: good for %v, %v", c.args, left, err)
 		}
 		entries, _, err := st.ListAuditEvents(t.Context(), nobody, store.AuditQuery{})
 		if err != nil || !slices.ContainsFunc(entries, func(e store.AuditEvent) bool {
-			return e.Metadata["transition"] == "code_made" && e.Metadata["only_kinds"] == "ios_build" && e.Metadata["pairing_id"] == store.PairingID(tok)
+			return e.Metadata["transition"] == "code_made" && e.Metadata["only_kinds"] == "ios_build" && e.Metadata["pairing_id"] == store.LimitedPairingID(tok)
 		}) || strings.Contains(fmt.Sprint(entries), tok) {
 			t.Errorf("%q: the entries %+v, %v", c.args, entries, err)
 		}
