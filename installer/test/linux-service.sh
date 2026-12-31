@@ -394,6 +394,23 @@ an_identity() { # <folder>
     for name in key.pem cert.pem bearer.txt notes; do echo "its $name" >"$1/$name"; done
 }
 
+# A machine that is paired gets a code that is not taken. It gets the new program all the same, and the end is an error.
+a_bad_code() { # <how>
+    local had
+    had=$(cat "$state/key.pem")
+    offer 0.1.5a
+    go "$1" IOGRID_PAIR_CODE=over
+    same "$rc" 4 "$1: a code that is not taken"
+    grep -q "runs as the machine that it was, but the code was not used, .* this code is wrong" "$work/out" || fail "$1: it does not say that the code was not used"
+    if grep -q "Done\." "$work/out"; then fail "$1: it says that all is done"; fi
+    same "$("$bin/iogridd" version)" "iogridd 0.1.5a (test)" "$1: the program after a code that is not taken"
+    same "$(cat "$state/key.pem")" "$had" "$1: the key after a code that is not taken"
+    runs_as me "$1: after a code that is not taken"
+    offer 0.1.5
+    go "$1"
+    same "$rc" 0 "$1: the same without the code"
+}
+
 # ------------------------------------------------------------------ the ways
 for how in me sudo; do
     new_machine
@@ -409,6 +426,7 @@ for how in me sudo; do
     go "$how"
     same "$rc" 0 "$how: an update"
     same "$("$bin/iogridd" version)" "iogridd 0.1.5 (test)" "$how: the program after the update"
+    a_bad_code "$how"
 
     # The new one does not come up. The service file is of an older version, so it has to come
     # back too.
