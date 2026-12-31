@@ -24,6 +24,9 @@ public enum WireGuardAdapterError: Error {
 
     /// Failure to start WireGuard backend.
     case startWireGuardBackend(Int32)
+
+    /// iogrid: WireGuard has not taken the settings. It may have forgotten the ones before.
+    case refusedConfiguration(Int64)
 }
 
 /// Enum representing internal state of the `WireGuardAdapter`
@@ -191,7 +194,7 @@ public class WireGuardAdapter {
                 let settingsGenerator = try self.makeSettingsGenerator(with: tunnelConfiguration)
                 try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.wholeUapiConfiguration()
+                let (wgConfig, resolutionResults) = try settingsGenerator.wholeUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
                 self.state = .started(
@@ -259,15 +262,17 @@ public class WireGuardAdapter {
 
                 switch self.state {
                 case .started(let handle, _):
-                    let (wgConfig, resolutionResults) = settingsGenerator.wholeUapiConfiguration()
+                    let (wgConfig, resolutionResults) = try settingsGenerator.wholeUapiConfiguration()
                     self.logEndpointResolutionResults(resolutionResults)
 
-                    wgSetConfig(handle, wgConfig)
+                    let answer = wgSetConfig(handle, wgConfig)
                     #if os(iOS)
                     wgDisableSomeRoamingForBrokenMobileSemantics(handle)
                     #endif
 
+                    // iogrid: also when it was refused. What came before is not to come back with the next network.
                     self.state = .started(handle, settingsGenerator)
+                    if answer != 0 { throw WireGuardAdapterError.refusedConfiguration(answer) }
 
                 case .temporaryShutdown:
                     self.state = .temporaryShutdown(settingsGenerator)
@@ -453,7 +458,7 @@ public class WireGuardAdapter {
             do {
                 try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.wholeUapiConfiguration()
+                let (wgConfig, resolutionResults) = try settingsGenerator.wholeUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
                 self.state = .started(
@@ -462,6 +467,11 @@ public class WireGuardAdapter {
                 )
             } catch {
                 self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
+                // iogrid: otherwise the phone has no internet until its network changes once more.
+                self.workQueue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    guard let self = self, case .temporaryShutdown = self.state, let path = self.networkMonitor?.currentPath else { return }
+                    self.didReceivePathUpdate(path: path)
+                }
             }
 
         case .stopped:

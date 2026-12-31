@@ -1072,8 +1072,10 @@ func writeSessionList(w http.ResponseWriter, providerID uuid.UUID, sessions []*s
 	out := make([]map[string]interface{}, 0, len(sessions))
 	for _, s := range sessions {
 		out = append(out, map[string]interface{}{
-			"session_id":             s.ID.String(),
-			"customer_id":            s.CustomerID.String(),
+			"session_id": s.ID.String(),
+			// Not who it is: two computers of one way (ADR 0026) could tell by it that they have the same phone. The program
+			// of a computer needs the field and does nothing with it but write it into its log.
+			"customer_id":            s.ID.String(),
 			"region":                 s.Region,
 			"current_provider_id":    s.CurrentProvider.String(),
 			"customer_wg_public_key": s.CustomerWgPublicKey,

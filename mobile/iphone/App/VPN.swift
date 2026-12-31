@@ -50,6 +50,9 @@ final class VPN {
     @ObservationIgnored private var isTurning = false
     /// The entry of the VPN is being saved.
     @ObservationIgnored private var isKeeping = false
+    /// Something was changed under "Protection", and the tunnel does not know it yet.
+    @ObservationIgnored private var isDue = false
+    @ObservationIgnored private var tookOver = ContinuousClock.now
 
     private init() {
         NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: nil, queue: .main) { [weak self] note in
@@ -139,7 +142,8 @@ final class VPN {
     private func wish(on: Bool) -> Int {
         wishes += 1
         wantsOn = on
-        (problem, hasAsked, isTurning) = (nil, false, false)
+        // Every order from here on has what is set now.
+        (problem, hasAsked, isTurning, isDue) = (nil, false, false, false)
         return wishes
     }
 
@@ -158,18 +162,30 @@ final class VPN {
             // It is still where it was, or looks for a way back there.
             let why = report?.problem ?? .broken
             self.place = report.map { Place(id: $0.place) } ?? earlier
+            entry = report?.entry.map(Place.init(id:))
             phase = report?.moving == true ? .moving : .on
             problem = why
             Journey.fail(at: place, why)
             prove()
         }
+        catchUp()
     }
 
-    /// Takes over what was changed under "Protection".
+    /// Takes over what was changed under "Protection": now, or as soon as the VPN is not on its way any more.
     func adopt() async {
-        guard let place, manager != nil, phase == .on || phase == .off, let order = try? order(for: place) else { return }
-        try? await keep(order, on: phase == .on)
-        guard phase == .on else { return }
+        isDue = true
+        await takeOver()
+    }
+
+    private func catchUp() { if isDue { Task { await takeOver() } } }
+
+    private func takeOver() async {
+        guard isDue, isOn && !hasAsked || phase == .off else { return }
+        isDue = false
+        tookOver = .now
+        guard let place, manager != nil, let order = try? order(for: place) else { return }
+        try? await keep(order, on: isOn)
+        guard isOn, !hasAsked else { return }
         await move(to: place, from: place, wish(on: true))
     }
 
@@ -226,7 +242,8 @@ final class VPN {
         let me = try Identity.mine()
         var order = Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
         if Choices.shared.isDouble {
-            order.entry = Order.Entry(places: World.shared.entries(to: place).map(\.id), privateKey: me.entryPrivateKey, publicKey: me.entryPublicKey)
+            (order.privateKey, order.publicKey) = (me.exit.privateKey, me.exit.publicKey)
+            order.entry = Order.Entry(places: World.shared.entries(to: place).map(\.id), privateKey: me.entry.privateKey, publicKey: me.entry.publicKey)
         }
         return order
     }
@@ -269,10 +286,12 @@ final class VPN {
             since = manager?.connection.connectedDate ?? .now
             let mine = wishes
             Task {
-                if let report = try? await tell(.report), mine == wishes { heard(report) }
+                let report = try? await tell(.report)
                 guard mine == wishes, isOn else { return }
+                if let report { heard(report) } else { entry = nil }
                 arrived()
                 await arm()
+                catchUp()
             }
         case .connecting:
             hasBegun = true
@@ -288,7 +307,10 @@ final class VPN {
             if phase == .connecting, !hasBegun { return }
             let failed = wantsOn && status == .disconnected && (phase == .connecting || hasAsked)
             ended()
-            guard failed else { return Journey.stop() }
+            guard failed else {
+                Journey.stop()
+                return catchUp()
+            }
             let mine = wishes
             manager?.connection.fetchLastDisconnectError { error in
                 let why = error.map(Problem.init) ?? .broken
@@ -350,6 +372,9 @@ final class VPN {
         if isElsewhere { place = Place(id: report.place) }
         // The tunnel has found another way by itself.
         if isElsewhere || (wasMoving && phase == .on) { prove() }
+        // The switch says two countries, and the tunnel has one: the app has ended before it could tell it.
+        if phase == .on, Choices.shared.isDouble, report.entry == nil, tookOver.duration(to: now) > .seconds(20) { isDue = true }
+        if phase == .on { catchUp() }
     }
 
     // MARK: the proof

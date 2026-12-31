@@ -13,6 +13,7 @@ package entry
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net"
@@ -36,18 +37,25 @@ type Device struct {
 	mu    sync.Mutex // one change of the way at a time
 	entry *device.Device
 	door  *door
+	gone  bool
 }
+
+// forget is the first step of every change of the way: no exit is named while the way changes.
+const forget = "replace_peers=true\n"
 
 func NewDevice(tun tun.Device, log *device.Logger) *Device {
 	n := &network{direct: conn.NewStdNetBind()}
 	return &Device{Device: device.NewDevice(tun, n, log), log: log, net: n}
 }
 
-// IpcSet takes the settings. Nothing of the phone ever goes to an exit past the entry that belongs to it: the entry is
-// there before the exit is named, and goes after the exit has gone.
+// IpcSet takes the settings. Nothing of the phone ever goes to an exit past the entry that belongs to it: the exit of
+// before is forgotten, then the way in changes, then the exit is named. When a step fails, nobody is named.
 func (d *Device) IpcSet(settings string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.gone {
+		return net.ErrClosed
+	}
 	own, word, address, entry := cut(settings)
 	switch {
 	case word == "entry" && address != "":
@@ -55,18 +63,23 @@ func (d *Device) IpcSet(settings string) error {
 		if err != nil || !at.Is4() {
 			return fmt.Errorf("the address at the entry: %q", address)
 		}
+		if err := d.Device.IpcSet(forget); err != nil {
+			return err
+		}
 		if err := d.open(at, entry); err != nil {
 			return err
 		}
 		return d.Device.IpcSet(own)
-	case word == "entry":
-		err := d.Device.IpcSet(own)
-		if err != nil && d.door != nil {
-			return err // the exit of before may still be named
+	case word == "entry" && d.door != nil:
+		if err := d.Device.IpcSet(forget); err != nil {
+			return err
 		}
 		d.shut()
-		return err
-	case word == "entry_endpoint" && d.entry != nil:
+		return d.Device.IpcSet(own)
+	case word == "entry_endpoint":
+		if d.entry == nil {
+			return errors.New("there is no entry")
+		}
 		if err := d.entry.IpcSet(entry); err != nil {
 			return err
 		}
@@ -151,6 +164,7 @@ func (d *Device) DisableSomeRoamingForBrokenMobileSemantics() {
 func (d *Device) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.gone = true
 	d.Device.Close()
 	if d.entry != nil {
 		d.entry.Close()
@@ -211,7 +225,19 @@ func (n *network) Send(b []byte, to conn.Endpoint) error {
 
 func (n *network) SetMark(mark uint32) error { return n.direct.SetMark(mark) }
 
-func (n *network) ParseEndpoint(s string) (conn.Endpoint, error) { return n.direct.ParseEndpoint(s) }
+// behind is an end that was named or heard while there was a door. The phone's own sockets refuse it, also for what is
+// still under way in the device when the door goes: an answer to a handshake, for example.
+type behind struct{ conn.StdNetEndpoint }
+
+func (n *network) ParseEndpoint(s string) (conn.Endpoint, error) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	end, err := n.direct.ParseEndpoint(s)
+	if std, is := end.(conn.StdNetEndpoint); is && err == nil && n.door != nil {
+		return behind{std}, nil
+	}
+	return end, err
+}
 
 const (
 	ipHeader  = 20
@@ -340,7 +366,7 @@ func (d *door) receive(b []byte, closed chan struct{}) (int, conn.Endpoint, erro
 	select {
 	case p := <-d.in:
 		defer d.done(p.data)
-		return copy(b, p.data), conn.StdNetEndpoint(p.from), nil
+		return copy(b, p.data), behind{conn.StdNetEndpoint(p.from)}, nil
 	case <-closed:
 	case <-d.closed:
 	}

@@ -55,6 +55,8 @@ actor Engine {
     private var isLost = false
     /// The way that WireGuard has and that has not answered yet. It may still do so.
     private var untried: Way?
+    /// What WireGuard has, when that leads to one computer alone.
+    private var straight: TunnelConfiguration?
     /// The first of two computers may be the one that has gone, so another try takes the next one.
     private var turn = 0
 
@@ -74,16 +76,31 @@ actor Engine {
         let mine = latest
         isBusy = true
         defer { isBusy = false }
-        let way = try await way(for: order)
-        let settings = try tunnel(of: way)
+        var way = try await way(for: order)
+        var settings = try tunnel(of: way)
         try stillWanted(mine)
         try await call { self.adapter.start(tunnelConfiguration: settings, completionHandler: $0) }
         do {
-            try await handshake(settings, within: 20, for: mine)
+            // Our server may still name a first computer that has gone a moment ago.
+            var others = (order.entry?.places.count ?? 1) - 1
+            while true {
+                do {
+                    try await handshake(settings, within: order.entry == nil ? 20 : 12, for: mine)
+                    break
+                } catch Problem.noAnswer where others > 0 {
+                    others -= 1
+                    turn += 1
+                    way = try await self.way(for: order)
+                    settings = try tunnel(of: way)
+                    try stillWanted(mine)
+                    try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+                }
+            }
         } catch {
             await halt()
             throw error
         }
+        straight = way.first == nil ? settings : nil
         arrived(way)
         report.since = .now
         watch = Task { await self.keepWatch() }
@@ -126,22 +143,48 @@ actor Engine {
             isBusy = false
             show(moving: isLost)
         }
+        if order.entry != nil, let one = straight {
+            // Whoever asks for two computers does not want one any more, also when no way through two is found. So this
+            // is the order from now on, and nobody is at the other end until there are two.
+            (self.order, isLost, untried) = (order, true, nil)
+            try await take(nobody(insteadOf: one))
+            straight = nil
+            try stillWanted(mine)
+        }
         let way = try await way(for: order)
         let settings = try tunnel(of: way)
         try stillWanted(mine)
+        try await take(settings)
+        straight = way.first == nil ? settings : nil
+        isLost = true
+        untried = way
+        try await handshake(settings, within: 20, for: mine)
+        arrived(way)
+    }
+
+    /// Gives WireGuard another way. It counts from 0 then.
+    private func take(_ settings: TunnelConfiguration) async throws {
         await count()
         let old = before
         before = (report.received, report.sent)
         do {
             try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
+        } catch WireGuardAdapterError.refusedConfiguration(let why) {
+            // The way before has gone all the same.
+            (isLost, untried) = (true, nil)
+            throw WireGuardAdapterError.refusedConfiguration(why)
         } catch {
             before = old
             throw error
         }
-        isLost = true
-        untried = way
-        try await handshake(settings, within: 20, for: mine)
-        arrived(way)
+    }
+
+    /// The same tunnel to a computer that does not exist, so that everything still goes into it and nothing comes out.
+    /// The one before is forgotten: it cannot begin anew by itself either.
+    private func nobody(insteadOf way: TunnelConfiguration) -> TunnelConfiguration {
+        var none = PeerConfiguration(publicKey: PrivateKey().publicKey)
+        none.allowedIPs = way.peers.flatMap(\.allowedIPs)
+        return TunnelConfiguration(name: way.name, interface: way.interface, peers: [none])
     }
 
     private func stillWanted(_ mine: Int) throws {

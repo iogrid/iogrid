@@ -84,10 +84,11 @@ class PacketTunnelSettingsGenerator {
     }
 
     /// iogrid: everything, with the way to the first computer or the word that there is none.
-    func wholeUapiConfiguration() -> (String, [EndpointResolutionResult?]) {
+    func wholeUapiConfiguration() throws -> (String, [EndpointResolutionResult?]) {
         let (own, ownResults) = uapiConfiguration()
-        guard let entry = entry, let address = entry.tunnelConfiguration.interface.addresses.first?.address else {
-            return (own + "entry=\n", ownResults)
+        guard let entry = entry else { return (own + "entry=\n", ownResults) }
+        guard let address = entry.tunnelConfiguration.interface.addresses.first?.address else {
+            throw WireGuardAdapterError.refusedConfiguration(-1) // and never straight on
         }
         let (settings, results) = entry.uapiConfiguration()
         return (own + "entry=\(address)\n" + settings, ownResults + results)

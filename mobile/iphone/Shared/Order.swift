@@ -16,7 +16,8 @@ struct Order: Codable, Equatable, Sendable {
 
     struct Entry: Codable, Equatable, Sendable {
         var places: [String]
-        /// Of its own, so that the two computers cannot tell that it is the same phone.
+        /// Of its own, so that the two computers cannot tell that it is the same phone. The keys of the order itself are
+        /// not those of a way through one computer either.
         var privateKey: String
         var publicKey: String
     }

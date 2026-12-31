@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -194,5 +195,43 @@ func TestTheSecondKeyGoesThroughOnce(t *testing.T) {
 		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=", "mlkem768_key": "bm90aGluZw==",
 	}, nil); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("a key that is none: %d %s", resp.StatusCode, body)
+	}
+}
+
+// Two computers of one way (ADR 0026) compare what they have heard: nothing in it says that they have the same phone.
+func TestAComputerDoesNotHearWhoItIs(t *testing.T) {
+	st := store.NewMemory()
+	srv := mountMobile(t, st, nil)
+	customer := uuid.NewString()
+	heard := map[string]string{}
+	for region, key := range map[string]string{"us-east-1": "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=", "eu-west-1": "b3RoZXIuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="} {
+		provider := seedReadyProvider(t, st, region)
+		resp, body := postMobile(t, srv.URL, map[string]interface{}{"customer_id": customer, "region": region, "client_public_key": key}, nil)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status %d: %s", resp.StatusCode, body)
+		}
+		for _, list := range []string{"assigned-sessions", "bound-sessions"} {
+			answer, err := http.Get(srv.URL + "/v1/vpn/providers/" + provider.String() + "/" + list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := io.ReadAll(answer.Body)
+			answer.Body.Close()
+			if err != nil || !strings.Contains(string(text), key) || strings.Contains(string(text), customer) {
+				t.Errorf("%s of %s (%v): %s", list, region, err, text)
+			}
+			var rows struct {
+				Sessions []struct {
+					Customer string `json:"customer_id"`
+				} `json:"sessions"`
+			}
+			if err := json.Unmarshal(text, &rows); err != nil || len(rows.Sessions) != 1 || rows.Sessions[0].Customer == "" {
+				t.Fatalf("%v: a computer needs the field, also an older one: %s", err, text)
+			}
+			heard[rows.Sessions[0].Customer] = region
+		}
+	}
+	if len(heard) != 2 {
+		t.Errorf("both computers have heard %v", heard)
 	}
 }

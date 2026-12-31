@@ -12,10 +12,10 @@ One computer between the phone and the internet sees two things: the address of 
 
 1. **A WireGuard connection inside another, made in the phone.** The outer one goes to the first computer, the inner one through it to the second. The first computer sees the phone and that it speaks WireGuard with the second one. The second one sees the first and where the traffic goes.
 2. **The computers of the network do nothing new.** For the first one it is ordinary UDP traffic of a customer to a public address; its rules for that hold ([egress](../../daemon/crates/routing/src/egress.rs)). So it works with every computer that shares its connection today.
-3. **A key of its own for each of the two.** With one key, two computers that compare their lists would find the same phone in both.
-4. **The exit never hears from the phone itself.** The code keeps an order for that: the way in stands before the exit is named, the exit is forgotten before the way in goes, and while there is a way in no socket of the phone is open for the inner connection. The tests look at it from the side of the exit, also while settings and network change all the time.
-5. **When there is no first computer, there is no VPN.** The app says so. It does not go straight on by itself, because the person has asked for something else.
-6. **The app chooses the first computer**: one of the large crossings near the phone, in another country than the exit. It names three. When the connection dies, the next one is taken, because the phone cannot tell which of the two has gone.
+3. **A key of its own for each of the two, and a third one for a way through one computer.** With one key, two computers that compare their lists would find the same phone in both, and an exit would know a phone again that it has had before without the first computer. For the same reason our server tells a computer the number of the connection and not that of the customer.
+4. **The exit never hears from the phone itself.** At every change the exit of before is forgotten first, then the way in changes, then the new exit is named; when a step fails, nobody is named. While there is a way in, no socket of the phone is open for the inner connection. An end that was heard or named behind the first computer keeps that mark, so what is still under way in WireGuard is not sent out of the phone itself after the way in has gone. The tests look at it from the side of the exit, also while settings and network change all the time.
+5. **When there is no first computer, there is no VPN.** The app says so. It does not go straight on by itself, because the person has asked for something else: from the moment of the wish the tunnel leads nowhere until there are two computers. A change of the switch while the VPN is on its way is made up for as soon as it has arrived.
+6. **The app chooses the first computer**: one of the large crossings near the phone, in another country than the exit. It names three. When the connection dies or does not begin, the next one is taken, because the phone cannot tell which of the two has gone.
 7. **What goes through counts at both computers**, because both carry it. So the free 2 GB are used twice as fast, and the switch says that it counts twice.
 
 The code is one package in Go beside WireGuard's own (`WireGuardKitGo/entry`): a network card in memory for the outer device, a network for the inner one that packs its datagrams into UDP over IPv4. The settings travel in one text with those of WireGuard, so every way in which iOS starts or changes a tunnel carries both.
@@ -33,7 +33,7 @@ The largest packet of the tunnel stays 1,280 bytes. With both layers it is 1,404
 ## What it does not do
 
 - **Our server knows both computers and the phone**, because it names them to each other. It keeps which computer a phone was connected to and how much went through, and not where to.
-- **Somebody who watches both computers at once** can tell from the time and the size of the packets that they belong together. No way through two computers prevents that.
+- **Somebody who watches both computers at once** can tell from the time and the size of the packets that they belong together. No way through two computers prevents that. The same goes for an owner of both: our server does not look at whose they are.
 - **It has IPv4 alone behind the first computer**, as the VPN has everywhere.
 
 ## Not taken
