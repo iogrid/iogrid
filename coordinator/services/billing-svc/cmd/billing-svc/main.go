@@ -117,6 +117,9 @@ func main() {
 	// credentials) — we log and skip rather than crashing the service.
 	offRampSvc := buildOffRampService(cfg, st, logger)
 
+	// After 31 days nothing says any more which customer had which connection of the VPN.
+	go st.ForgetConnectionsEveryHour(ctx, logger)
+
 	// Metering consumer — only runs when NATS_URL configured.
 	if cfg.NATSURL != "" {
 		cons, err := metering.NewConsumer(cfg.NATSURL, st, ledger.New(pool, cfg.CreditLimits), cfg.EventTooLong, logger)
