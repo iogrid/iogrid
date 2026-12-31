@@ -188,6 +188,23 @@ func TestSignInWithCode_AnAppHasItsOwnSession(t *testing.T) {
 	post("the old token", "refresh", fmt.Sprintf(`{"refresh_token":%q}`, session["refresh_token"]), 401)
 }
 
+// Everybody reaches this way, so whoever says there that the browser is a known one has the limit of a stranger.
+func TestAskForCode_NobodySaysHimselfThatHeIsKnown(t *testing.T) {
+	svc := newDoor(t)
+	svc.Notices = &office{codes: map[string]string{}}
+	r := chi.NewRouter()
+	r.Route("/v1", New(svc, svc.Store, nil).MountV1)
+	for i, want := range []int{202, 202, 202, 202, 202, 429} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", "/v1/auth/code", strings.NewReader(
+			`{"email":"ann@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up","known":true}`)))
+		if w.Code != want {
+			t.Errorf("question %d: %d %s, want %d", i+1, w.Code, w.Body, want)
+		}
+	}
+	svc.Wait()
+}
+
 // Between the code and the sign-in she was put off the list: the code is right, and she stays outside.
 func TestSignInWithCode_NoLongerInvited(t *testing.T) {
 	const phone = "a-secret-that-this-copy-of-the-app-has-made-up"
@@ -195,7 +212,7 @@ func TestSignInWithCode_NoLongerInvited(t *testing.T) {
 	svc := newDoor(t)
 	mails := &office{codes: map[string]string{}}
 	svc.Notices = mails
-	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7"); err != nil {
+	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7", false); err != nil {
 		t.Fatal(err)
 	}
 	svc.Wait()
@@ -221,7 +238,7 @@ func TestSignInWithCode_NoSessionCanBeMade(t *testing.T) {
 	svc := newDoor(t)
 	mails := &office{codes: map[string]string{}}
 	svc.Notices = mails
-	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7"); err != nil {
+	if err := svc.AskForCode(context.Background(), ann, phone, "203.0.113.7", false); err != nil {
 		t.Fatal(err)
 	}
 	svc.Wait()

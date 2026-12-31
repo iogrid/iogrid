@@ -64,7 +64,7 @@ func TestMigrationsGoInOrder(t *testing.T) {
 	for _, step := range []struct {
 		what string
 		some fs.FS
-	}{{"what was live before", without("0013", "0014", "0015")}, {"both", Migrations}, {"and back", without("0013", "0014", "0015")}, {"and forth", Migrations}} {
+	}{{"what was live before", without("0013", "0014", "0015", "0016")}, {"both", Migrations}, {"and back", without("0013", "0014", "0015", "0016")}, {"and forth", Migrations}} {
 		if err := up(step.some); err != nil {
 			t.Errorf("%s: %v", step.what, err)
 		}

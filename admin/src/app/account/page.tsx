@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Route } from "next";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 
 import { Button, Input, Trouble } from "@/design";
 import { isAdminEmail } from "@/lib/admin-emails";
@@ -10,7 +11,7 @@ import { codeMessage } from "@/lib/code-message";
 import { googleSignInEnabled } from "@/lib/google-oauth";
 import { organizationButton } from "@/lib/organization";
 import { ownPath } from "@/lib/own-path";
-import { asked, askForCode, CODE_MINUTES, CodeRefused, forgetCode, signsInByCode } from "@/lib/sign-in-code";
+import { asked, askForCode, CODE_MINUTES, CodeRefused, forgetCode, noteUninvited, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 
 import { Door } from "./door";
@@ -78,14 +79,19 @@ export default async function SignInPage({
   }
   async function sendCode(formData: FormData) {
     "use server";
-    redirect(thisPage(next, await askForCode(String(formData.get("email") ?? ""))));
+    const email = String(formData.get("email") ?? "");
+    const problem = await askForCode(email);
+    if (!problem) after(() => noteUninvited(email));
+    redirect(thisPage(next, problem));
   }
   async function signInWithCode(formData: FormData) {
     "use server";
     let problem: string | undefined;
     try {
-      await signIn("code", { code: String(formData.get("code") ?? ""), redirectTo: next, redirect: false });
-      await forgetCode();
+      const to = await signIn("code", { code: String(formData.get("code") ?? ""), redirectTo: next, redirect: false });
+      // For a fault of the settings NextAuth throws nothing: it leads back to this page.
+      if (/[?&]error\b/.test(String(to))) problem = "fault";
+      else await forgetCode();
     } catch (err) {
       problem = err instanceof CodeRefused ? err.code : "fault";
       if (problem === "stranger") await forgetCode(); // the code is used up

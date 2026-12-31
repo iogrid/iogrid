@@ -6,6 +6,7 @@ import { cookies, headers } from "next/headers";
 import { plainAddress } from "@/lib/address";
 import { authLogger } from "@/lib/auth-logger";
 import { siteUrl } from "@/lib/hosts";
+import { isKnownBrowser, rememberBrowser } from "@/lib/known-browser";
 import { identityUrl } from "@/lib/sign-in-mail";
 import { workloadHeader } from "@/lib/workload";
 
@@ -64,7 +65,7 @@ export async function askForCode(typed: string, listed?: boolean): Promise<CodeP
     return "address";
   }
   const browser = (await asked())?.browser ?? randomBytes(32).toString("base64url");
-  const status = await answer("POST", "", { email, browser });
+  const status = await answer("POST", "", { email, browser, known: await isKnownBrowser(knownName(), email) });
   if (status === 202) {
     const value = Buffer.from(JSON.stringify({ email, browser, at: Date.now(), ...(listed && { listed }) } satisfies Asked));
     (await cookies()).set(cookieName(), value.toString("base64url"), { ...cookie(), maxAge: CODE_MINUTES * 60 });
@@ -80,7 +81,10 @@ export async function redeemCode(typed: string): Promise<{ email: string } | { p
   const who = await asked();
   if (!who) return { problem: "old" };
   const status = await answer("POST", "/use", { email: who.email, browser: who.browser, code });
-  if (status === 204) return { email: who.email };
+  if (status === 204) {
+    await rememberBrowser(knownName(), who.email);
+    return { email: who.email };
+  }
   const problems: Record<number, CodeProblem> = { 403: "wrong", 410: "old", 429: "tries" };
   return { problem: problems[status] ?? "away" };
 }
@@ -115,6 +119,8 @@ export async function forgetCode(): Promise<void> {
  * takes such a cookie only over https.
  */
 const cookieName = () => (isHttps() ? "__Host-iogrid-code" : "iogrid-code");
+/** See `lib/known-browser.ts`. */
+const knownName = () => cookieName().replace(/code$/, "known");
 const cookie = () => ({ httpOnly: true, sameSite: "lax", secure: isHttps(), path: "/" }) as const;
 const isHttps = () => siteUrl().startsWith("https:");
 

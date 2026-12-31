@@ -4,7 +4,9 @@ import { CredentialsSignin } from "next-auth";
 import { cookies, headers } from "next/headers";
 
 import { plainAddress } from "@/lib/address";
+import { isAdminEmail } from "@/lib/admin-emails";
 import { authLogger } from "@/lib/auth-logger";
+import { isKnownBrowser, rememberBrowser } from "@/lib/known-browser";
 import { identityUrl } from "@/lib/sign-in-mail";
 import { workloadHeader } from "@/lib/workload";
 
@@ -38,7 +40,7 @@ export async function signsInByCode(): Promise<boolean> {
   if (!process.env.DATABASE_URL && !process.env.DATABASE_BINDING_DIR) return false; // as for a link
   if (Date.now() - last.at < 60_000) return last.yes;
   try {
-    const status = await ask("GET", "", undefined, 3_000);
+    const status = await ask("GET", "sign-in-codes", undefined, 3_000);
     if (status !== 204 && status !== 404) throw new Error(`the answer is ${status}`);
     last = { yes: status === 204, at: Date.now() };
   } catch (cause) {
@@ -62,13 +64,27 @@ export async function askForCode(typed: string): Promise<CodeProblem | undefined
     return "address";
   }
   const browser = (await asked())?.browser ?? randomBytes(32).toString("base64url");
-  const status = await answer("POST", "", { email, browser });
+  const status = await answer("POST", "", { email, browser, known: await isKnownBrowser(knownName(), email) });
   if (status === 202) {
     const value = Buffer.from(JSON.stringify({ email, browser, at: Date.now() } satisfies Asked));
     (await cookies()).set(cookieName(), value.toString("base64url"), { ...cookie(), maxAge: CODE_MINUTES * 60 });
     return undefined;
   }
   return status === 400 ? "address" : status === 429 ? "many" : "away";
+}
+
+/**
+ * A code goes to invited addresses only, and the page says the same to everybody. So the log says it when an
+ * administrator gets none, which is a mistake of ours: whoever is in IOGRID_ADMIN_EMAILS has to be invited too.
+ */
+export async function noteUninvited(typed: string): Promise<void> {
+  try {
+    const email = plainAddress(typed);
+    if (!isAdminEmail(email) || (await ask("POST", "invited", { email }, 9_000)) !== 403) return;
+  } catch {
+    return; // no address, or identity-svc is away: that is said elsewhere
+  }
+  authLogger.error(new Error("an administrator gets no sign-in code: the address is not invited (identity-svc invited add)"));
 }
 
 /** Uses the code up. The address is proven when it returns one. */
@@ -78,7 +94,10 @@ export async function redeemCode(typed: string): Promise<{ email: string } | { p
   const who = await asked();
   if (!who) return { problem: "old" };
   const status = await answer("POST", "/use", { email: who.email, browser: who.browser, code });
-  if (status === 204) return { email: who.email };
+  if (status === 204) {
+    await rememberBrowser(knownName(), who.email);
+    return { email: who.email };
+  }
   const problems: Record<number, CodeProblem> = { 403: "wrong", 410: "old", 429: "tries" };
   return { problem: problems[status] ?? "away" };
 }
@@ -113,13 +132,15 @@ export async function forgetCode(): Promise<void> {
  * takes such a cookie only over https. The website has one of its own.
  */
 const cookieName = () => (isHttps() ? "__Host-iogrid-admin-code" : "iogrid-admin-code");
+/** See `lib/known-browser.ts`. */
+const knownName = () => cookieName().replace(/code$/, "known");
 const cookie = () => ({ httpOnly: true, sameSite: "lax", secure: isHttps(), path: "/" }) as const;
 const isHttps = () => (process.env.AUTH_URL || process.env.NEXTAUTH_URL || "https:").startsWith("https:");
 
 /** The status, or 503 when there is none. */
 async function answer(method: string, what: "" | "/use", about: object): Promise<number> {
   try {
-    const status = await ask(method, what, about, 9_000);
+    const status = await ask(method, `sign-in-codes${what}`, about, 9_000);
     if (status >= 500) throw new Error(`the answer is ${status}`);
     return status;
   } catch (cause) {
@@ -128,10 +149,10 @@ async function answer(method: string, what: "" | "/use", about: object): Promise
   }
 }
 
-async function ask(method: string, what: "" | "/use", about: object | undefined, wait: number): Promise<number> {
+async function ask(method: string, what: string, about: object | undefined, wait: number): Promise<number> {
   // Where the person is, for the count of the questions from there.
   const forwardedFor = (await headers()).get("x-forwarded-for");
-  const { status } = await fetch(`${identityUrl()}/internal/v1/sign-in-codes${what}`, {
+  const { status } = await fetch(`${identityUrl()}/internal/v1/${what}`, {
     method,
     headers: {
       authorization: `Bearer ${process.env.IOGRID_SERVICE_TOKEN ?? ""}`,

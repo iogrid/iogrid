@@ -23,6 +23,8 @@ import (
 //	{"email":"…", "user":"…"}, the address as it was proven, and whose session it is
 //	204 it is on the list, 403 permission_denied it is not, 403 gone the account is deleted
 //
+// The console asks about the addresses of the operators, to say in its log which of them gets no code.
+//
 // The path must never be public: it would tell who is invited.
 func (a *API) InternalInvited(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +32,7 @@ func (a *API) InternalInvited(serviceToken string, callers *workload.Receiver) h
 			svcauth.Refuse(w, serviceToken)
 			return
 		}
-		callers.Count(r, workload.Web)
+		callers.Count(r, workload.Web, workload.Admin)
 		var about struct {
 			Email string    `json:"email"`
 			User  uuid.UUID `json:"user"`

@@ -122,6 +122,7 @@ A code is a one-time password that is bound to the browser that asked for it:
 | Good only together with a random secret in a cookie (`__Host-`, `HttpOnly`) of the browser that asked. Stored is a hash with that secret as its key, over the address and the code, and the secret nowhere: who reads the table cannot try the million codes | the same, `web/src/lib/sign-in-code.ts` |
 | Five wrong tries, then a new code is needed. After 25 wrong tries for one mailbox within a day each further code has one: a limit of codes for the day would keep out the person herself. The newest code of a browser counts. A question from another browser ends nobody's code | `internal/store/sign_in_codes.go` |
 | Five questions an hour for one mailbox, not counting the codes that signed somebody in (twenty with them), so that many devices are no problem; a hundred codes an hour in all, and the limit of the links for one caller | the same; the callers as for the links |
+| A browser that has signed in with this address before has these five and twenty for itself: whoever asks again and again for the address of somebody else keeps nobody out of a browser of his own. Only the website and the console can say so. They see it by a cookie of 180 days that holds a day and our seal over the day and the address. It opens nothing: the code in the mail is needed all the same | `src/lib/known-browser.ts` in `web` and `admin` |
 | No answer takes longer than ten seconds | `internal/notice` |
 
 - **The end is the same as with a link:** a provider of NextAuth in `web`, `SignInUser`, and

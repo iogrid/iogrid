@@ -37,6 +37,8 @@ export async function signInWithCode(callbackUrl: string, form: FormData): Promi
   try {
     // NextAuth lets it lead to no other website.
     const to: string = await signIn("code", { code: text(form, "code"), redirectTo: callbackUrl, redirect: false });
+    // For a fault of the settings NextAuth throws nothing: it leads back to the first page.
+    if (/[?&]error\b/.test(to)) return say(codeMessage("fault", isClosed()));
     await forgetCode();
     return { to, at: Date.now() };
   } catch (err) {
