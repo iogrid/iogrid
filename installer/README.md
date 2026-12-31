@@ -77,17 +77,22 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 Good to know:
 
-- **Customers who are here now** (macOS and Linux). `iogridd status` says what runs for them and since
+- **Customers who are here now.** `iogridd status` says what runs for them and since
   when, without a name. The installer asks the program that runs with `iogridd free`: 0 means that nobody
   is here, 5 that somebody still is. Whoever asks that gets the machine for five minutes, and nothing
   new begins; when the installer asks no more, the machine works on by itself. Where somebody can
   answer it asks whether to wait, and otherwise it waits for at most 60 minutes and then changes
-  nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and ends what
-  runs. The macOS package asks in a window. A program up to 0.1.19 does not know the question: the
-  installer reads its status, and something new may begin there until it stops. A person at a phone
-  is told nothing yet, and a phone that stays for as long as its customer wants may outlast every wait
-  ([#951](https://github.com/iogrid/iogrid/issues/951)). Those who only use the connection of the
-  machine do not count: they lose it for seconds.
+  nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and cuts what
+  runs; on Windows that is `$env:IOGRID_WAIT='0';` in front of the command. The macOS package asks in
+  a window, with the same words. The package for Windows does not ask, and cuts what runs. While the installer waits, a build
+  goes on to its end, and a phone closes: its user reads that a good minute before, with the seconds,
+  and pays for nothing from its end on. What a phone that stays has is saved first, and it opens again
+  on another machine ([ADR 0008](../docs/adr/0008-phones-that-stay.md)). A cut (`IOGRID_WAIT=0`) saves
+  nothing: such a phone loses what was done since its last save, which is at most some five minutes.
+  A program that a customer lets run without an end may outlast every wait. A program up to 0.1.19 does
+  not know the question: the installer reads its status, tells no phone, and something new may begin
+  there until it stops. Those who only use the connection of the machine do not count: they lose it
+  for seconds.
 - **Which account does what.** Root works only in folders of root and in the state folder of
   a service of the system. What belongs to the person, the person's own account does, also
   when the installer runs with `sudo`: on Linux that is the whole of the user service. What

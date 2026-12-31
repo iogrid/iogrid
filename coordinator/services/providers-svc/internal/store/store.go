@@ -273,9 +273,8 @@ type Store interface {
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
 	// surfaced as a warning by the caller). key is the one of the program that is heard: when the machine has
-	// another one since, it is ErrNotFound too. saysPaused is for Provider.SaysPaused. paused, for the
-	// answer: Provider.Paused or Provider.Held.
-	UpdateLastSeen(ctx context.Context, id string, key []byte, at time.Time, saysPaused bool) (paused bool, err error)
+	// another one since, it is ErrNotFound too. saysPaused is for Provider.SaysPaused.
+	UpdateLastSeen(ctx context.Context, id string, key []byte, at time.Time, saysPaused bool) (Hears, error)
 	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
@@ -512,15 +511,15 @@ func (m *memStore) UpdateProvider(_ context.Context, id string, key []byte, chan
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, key []byte, at time.Time, saysPaused bool) (bool, error) {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, key []byte, at time.Time, saysPaused bool) (Hears, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
 	if !ok || !bytes.Equal(p.PublicKey, key) {
-		return false, ErrNotFound
+		return Hears{}, ErrNotFound
 	}
 	p.LastSeenAt, p.SaysPaused = at, saysPaused
-	return p.Paused() || p.Held(), nil
+	return Hears{Paused: p.Paused() || p.Held(), ByOwner: p.Paused()}, nil
 }
 
 func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {

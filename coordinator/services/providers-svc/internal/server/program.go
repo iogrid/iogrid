@@ -24,7 +24,7 @@ import (
 // version; the machine gets it itself, and takes only what Apple has signed for us.
 
 // cutAfter: a program that hears that a version comes at once saves its phones and ends within
-// three minutes. One that has not after this time does not obey, and loses its orders.
+// five minutes. One that has not after this time does not obey, and loses its orders.
 const cutAfter = 10 * time.Minute
 
 // tried: when a version has run so long, it has shown that it works. The Mac itself takes ten
@@ -135,11 +135,13 @@ func refused(o *store.ProgramOrder, now time.Time) (must string, cut bool) {
 	return o.Version, o.Now && now.After(since.Add(cutAfter))
 }
 
-// programAnswer is for the program, which reads version, go, now, by and what.
+// programAnswer is for the program, which reads version, go, asked, now, by and what. Asked: its owner has pressed the button
+// for this version and waits for it, so the phones there move at once.
 type programAnswer struct {
 	Version string     `json:"version"`
 	Way     string     `json:"way,omitempty"`
 	Go      bool       `json:"go"`
+	Asked   bool       `json:"asked,omitempty"`
 	Now     bool       `json:"now"`
 	By      *time.Time `json:"by,omitempty"`
 	What    string     `json:"what,omitempty"`
@@ -152,7 +154,7 @@ func answerFor(orders []store.ProgramOrder, p store.Program, now time.Time) prog
 	}
 	return programAnswer{
 		Version: o.Version, Way: o.Way, What: o.What, By: o.Due,
-		Go:  comes(*o, p),
+		Go: comes(*o, p), Asked: p.Pressed == o.Version,
 		Now: o.Now && o.Due != nil && !now.Before(*o.Due),
 	}
 }

@@ -887,6 +887,15 @@ export class HeartbeatAck extends Message<HeartbeatAck> {
    */
   operationsPause = false;
 
+  /**
+   * Its owner has paused it on the website and wants it back, so open phones
+   * move to another one. A stop by an administrator does not set it, and
+   * leaves them open.
+   *
+   * @generated from field: bool paused_by_owner = 3;
+   */
+  pausedByOwner = false;
+
   constructor(data?: PartialMessage<HeartbeatAck>) {
     super();
     proto3.util.initPartial(data, this);
@@ -897,6 +906,7 @@ export class HeartbeatAck extends Message<HeartbeatAck> {
   static readonly fields: FieldList = proto3.util.newFieldList(() => [
     { no: 1, name: "config_changed", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 2, name: "operations_pause", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
+    { no: 3, name: "paused_by_owner", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): HeartbeatAck {

@@ -199,17 +199,16 @@ export function machineNow(
   return { state: could && (!lack || lack.soon) ? "off" : "small", lacks: lack };
 }
 
+const LAST_WORK = "A build there goes to its end, and an open phone closes within some minutes.";
+
 /** One that may do paid work: what it says of itself, and whether ioGrid has looked at it. */
 function atWork(p: ProviderRef, says?: MacSays | null): MachineNow {
   if (says === undefined) return { state: "starts", why: "What it does right now does not answer. We ask again." };
   if (says === null) return { state: "starts", why: "It has not asked for work in the last minutes. After a start that takes about a minute." };
-  if (says.renews || says.cannot_build === CHANGES) {
-    return { state: "changes", why: "The last work there goes to its end. Then it starts again with what you have chosen." };
-  }
+  // One that is paused or takes a new version also says that its phones are to move, so that comes last.
   if (ofTheWebsite(says.cannot_build)) return { state: "starts", why: GOES_ON };
-  if (says.cannot_build === UPDATES) {
-    return { state: "changes", why: "The last work there goes to its end. Then it takes its new version." };
-  }
+  if (says.cannot_build === UPDATES) return { state: "changes", why: `${LAST_WORK} Then it takes its new version.` };
+  if (says.renews || says.cannot_build === CHANGES) return { state: "changes", why: `${LAST_WORK} Then it starts again with what you have chosen.` };
   const full = tooLittle(says.cannot_build);
   if (full) return { state: "full", space: full };
   const version = /^preparing: it needs version (\S+) of/.exec(says.cannot_build)?.[1];

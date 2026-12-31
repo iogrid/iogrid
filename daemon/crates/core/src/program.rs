@@ -9,12 +9,13 @@
 //!   at the top of his screen, or `iogridd update`.
 //! - Then root fetches and checks it, while customers go on.
 //! - Then this machine takes nothing new, and when the last customer has ended, root puts the
-//!   new version in the place of this one. After a day a customer's program that never ends goes
-//!   on on another computer.
+//!   new version in the place of this one. A phone may stay open for weeks: when the owner has asked for
+//!   this version, it is saved and goes on on another Mac. A version that comes by itself does that after
+//!   a day, and then a customer's program that never ends goes on on another computer too.
 //!
 //! Whoever runs the command of the installer by hand changes the program himself. The installer
 //! asks for a machine that is free first ([`Program::make_free`]): the same rest, for as long as
-//! it goes on asking.
+//! it goes on asking, and the phones go on on another Mac.
 
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
@@ -39,8 +40,9 @@ const ANSWER: Duration = Duration::from_secs(30);
 const ASK: Duration = Duration::from_secs(60);
 /// The poller may have asked for a build just before this machine began to stay free.
 const SETTLED: Duration = Duration::from_secs(30);
-/// A version that comes now gives phones so long to move and to be saved.
-const GRACE: Duration = Duration::from_secs(180);
+/// A version that comes now gives phones so long: 80 seconds in which their users read that they move (`toMove` in
+/// build-gateway, and one poll), and then three minutes to be saved.
+const GRACE: Duration = Duration::from_secs(80 + 180);
 /// Root has one try after the other. Longer than a download may take there.
 const STUCK: Duration = Duration::from_secs(5 * 3600);
 /// After a download that broke.
@@ -182,6 +184,8 @@ struct Answer {
     version: String,
     /// It comes without the owner, or he has pressed the button on the website.
     go: bool,
+    /// Its owner waits for it: he has pressed that button.
+    asked: bool,
     /// It waits for nobody.
     now: bool,
     /// From then on this machine gets no work without it.
@@ -195,6 +199,7 @@ struct Answer {
 struct Offer {
     version: Version,
     go: bool,
+    asked: bool,
     now: bool,
     by: Option<DateTime<Utc>>,
     what: String,
@@ -301,10 +306,12 @@ impl Next {
     }
 }
 
-/// `held`: so long this machine has taken nothing new. `free`: nobody works here.
+/// `asked`: the owner has said yes to it, here or on the website. `held`: so long this machine has taken nothing new.
+/// `free`: nobody works here.
 fn next(
     offer: Option<&Offer>,
     go: bool,
+    asked: bool,
     said: Option<&(Said, Duration)>,
     held: Duration,
     free: bool,
@@ -337,9 +344,10 @@ fn next(
             ..Next::new(State::Failed, Hold::No, after(longer(REFUSED), since))
         },
         Some((Step::Ready, since)) => {
-            // Phones and builds end, and so do most programs.
+            // Builds end, and so do most programs.
             let hold = match hold {
                 Hold::New if *since >= DAY => Hold::NothingStays,
+                Hold::New if asked => Hold::PhonesMove,
                 hold => hold,
             };
             if free && held >= SETTLED || offer.now && held >= GRACE {
@@ -508,6 +516,7 @@ impl Program {
         now.offer = version.map(|version| Offer {
             version,
             go: answer.go,
+            asked: answer.asked,
             now: answer.now,
             by: answer.by,
             what: what.trim().to_string(),
@@ -531,11 +540,11 @@ impl Program {
         let version = now.offer.as_ref().map(|it| it.version);
         let word = files.as_ref().and_then(Files::word);
         let said = word.as_ref().filter(|(it, _)| Some(it.version) == version);
-        let go =
-            files.is_some() && (version == now.asked || now.offer.as_ref().is_some_and(|it| it.go));
+        let asked = version == now.asked || now.offer.as_ref().is_some_and(|it| it.asked);
+        let go = files.is_some() && (asked || now.offer.as_ref().is_some_and(|it| it.go));
         let held = now.held_since.map_or(Duration::ZERO, |it| it.elapsed());
         let free = self.renewal.at_rest() && now.traffic == 0;
-        let mut next = next(now.offer.as_ref(), go, said, held, free);
+        let mut next = next(now.offer.as_ref(), go, asked, said, held, free);
         let begun = now.begun.map(|it| it.elapsed());
         if next.hold == Hold::No && is_root_at_it(word.as_ref(), begun) {
             // Whatever we want by now. And this may be the new program: root can still take it
@@ -560,8 +569,8 @@ impl Program {
             // The service takes all away in a few minutes, however far the new version is.
             next.hold = Hold::All;
         }
-        if next.hold == Hold::No && now.free_until.is_some_and(|it| Instant::now() < it) {
-            next.hold = Hold::New;
+        if now.free_until.is_some_and(|it| Instant::now() < it) {
+            next.hold = next.hold.max(Hold::PhonesMove);
         }
         self.renewal.hold(next.hold);
         now.held_since =
@@ -606,8 +615,9 @@ impl Program {
             drop(now);
             self.pressed.notify_one();
             return format!(
-                "Version {version} comes now, and takes over when nobody uses this machine. \
-                 'iogridd status' says how far it is."
+                "Version {version} comes now, and takes over when nobody uses this machine. A \
+                 build goes to its end first, and a phone closes for it. 'iogridd status' says \
+                 how far it is."
             );
         }
         drop(now);
@@ -702,6 +712,7 @@ mod tests {
         Offer {
             version: version("9.0.1"),
             go,
+            asked: false,
             now,
             by: None,
             what: String::new(),
@@ -735,8 +746,9 @@ mod tests {
             (true, false, Some(Step::Ready), 86_400, 86_400, false, State::Waiting, day, None),
             (true, false, Some(Step::Ready), 86_500, 86_500, true, State::Installing, day, install),
             (true, true, Some(Step::Ready), 86_400, 100, false, State::Waiting, all, None),
-            (true, true, Some(Step::Ready), 9, 100, false, State::Waiting, all, None),
-            (true, true, Some(Step::Ready), 9, 200, false, State::Installing, all, install),
+            // Its phones have their 80 seconds, and then three minutes to be saved.
+            (true, true, Some(Step::Ready), 9, 250, false, State::Waiting, all, None),
+            (true, true, Some(Step::Ready), 9, 260, false, State::Installing, all, install),
             (true, false, Some(Step::Installing), 9, 40, true, State::Installing, new, None),
             // Its last word was lost.
             (true, false, Some(Step::Installing), 3700, 40, true, State::Fetching, no, fetch),
@@ -752,8 +764,18 @@ mod tests {
                 (said, sec(since))
             });
             let offer = offer(go, at_once);
-            let next = next(Some(&offer), go, said.as_ref(), sec(held), free);
+            let after = |asked| next(Some(&offer), go, asked, said.as_ref(), sec(held), free);
             let what = format!("{go} {at_once} {step:?} {since} {held} {free}");
+            // Its owner waits for it: only what he waits for is another.
+            let waits = go && step == Some(Step::Ready) && hold == new;
+            let phones = if waits { Hold::PhonesMove } else { hold };
+            let to_him = after(true);
+            assert_eq!(
+                (to_him.state, to_him.hold, to_him.wish),
+                (state, phones, wish),
+                "{what}"
+            );
+            let next = after(false);
             assert_eq!(
                 (next.state, next.hold, next.wish),
                 (state, hold, wish),
@@ -778,10 +800,11 @@ mod tests {
                 times,
             };
             let said = (said, sec(hours * 3600));
-            let next = next(Some(&offer(true, false)), true, Some(&said), sec(0), true);
+            let offer = offer(true, false);
+            let next = next(Some(&offer), true, false, Some(&said), sec(0), true);
             assert_eq!(next.wish == fetch, again, "{step:?} {times} {hours}");
         }
-        let nothing = next(None, true, None, sec(0), true);
+        let nothing = next(None, true, false, None, sec(0), true);
         assert_eq!(
             (nothing.state, nothing.hold, nothing.wish),
             (State::Current, no, None)
@@ -909,10 +932,13 @@ mod tests {
         assert_eq!(mac.told()["state"], "fetching");
         assert_eq!(mac.told()["wanted"], "9.0.1");
 
-        // Root has it. A customer is here, and stays.
+        // Until root has it, a phone that is here stays: a download may take hours.
+        assert!(!mac.is_closed() && !mac.program.renewal.moves());
+        // Root has it. A customer is here: a build goes to its end, and a phone on another Mac.
         mac.program.renewal.set_work(Work::Builds, 1, false);
         mac.root_says(Step::Ready, "");
-        assert!(mac.program.renewal.why_none().is_some() && !mac.program.renewal.moves());
+        assert!(mac.is_closed() && mac.program.renewal.moves());
+        assert!(!mac.program.renewal.moves_what_stays());
         assert!(
             mac.program.words().ends_with("now 1 do."),
             "{}",
@@ -1013,6 +1039,27 @@ mod tests {
         assert!(mac.program.itself().reached);
     }
 
+    /// The same button on the website. What comes by itself lets a phone stay for a day.
+    #[tokio::test]
+    async fn a_phone_moves_when_the_owner_waits_and_else_after_a_day() {
+        for asked in [true, false] {
+            let mac = Machine::new(true).await;
+            mac.program.renewal.set_work(Work::Builds, 1, false);
+            let answer = serde_json::json!({"version": "9.0.1", "go": true, "asked": asked});
+            mac.hears(200, answer).await;
+            assert!(!mac.program.renewal.moves());
+            mac.root_says(Step::Ready, "");
+            assert!(mac.is_closed());
+            assert_eq!(mac.program.renewal.moves(), asked);
+            let said = mac.dir.path().join("update.json");
+            let said = std::fs::File::options().write(true).open(said).unwrap();
+            said.set_modified(SystemTime::now() - DAY).unwrap();
+            mac.program.go_on();
+            assert!(mac.program.renewal.moves());
+            assert_eq!(mac.wish(), "", "nobody is cut");
+        }
+    }
+
     #[tokio::test]
     async fn what_must_come_says_until_when_and_now_moves_the_phones() {
         let mac = Machine::new(true).await;
@@ -1058,6 +1105,10 @@ mod tests {
             assert!(mac.program.renewal.moves());
             assert_eq!(mac.wish(), "");
         }
+        let still_saves = GRACE - Duration::from_secs(10);
+        mac.program.now.lock().held_since = Instant::now().checked_sub(still_saves);
+        mac.hears(200, answer.clone()).await;
+        assert_eq!(mac.wish(), "");
         mac.program.now.lock().held_since = Instant::now().checked_sub(GRACE);
         mac.hears(200, answer).await;
         assert_eq!(mac.wish(), "install 9.0.1\n");
@@ -1155,8 +1206,8 @@ mod tests {
             "{busy:?}"
         );
         assert!(
-            mac.is_closed() && !renewal.moves(),
-            "nobody new, and he stays"
+            mac.is_closed() && renewal.moves() && !renewal.moves_what_stays(),
+            "nobody new, and the phone goes on on another Mac"
         );
         // However often this program looks what else there is to do.
         mac.hears(200, serde_json::json!({})).await;

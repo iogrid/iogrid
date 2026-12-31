@@ -5,7 +5,7 @@ import * as React from "react";
 import { useSay } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import type { HomeMac } from "@/lib/home/answer";
-import { count, openLines } from "@/lib/home/macs";
+import { count, openLines, whatItHas } from "@/lib/home/macs";
 import { GOES_ON } from "@/lib/machine";
 import { signedOut } from "@/lib/signed-out";
 import { NOT_A_MEMBER } from "@/lib/team";
@@ -91,7 +91,7 @@ export function usePauses({ macs, again }: Pick<Wallet, "macs" | "again">): Paus
     if (failed.length) setPressed((was) => Object.fromEntries(Object.entries(was).filter(([id]) => !failed.some((f) => f.id === id))));
     setBusy((was) => was.filter((id) => !ids.includes(id)));
     const name = which.length === 1 ? which[0]!.name : `${count(which.length)} computers`;
-    const works = which.some((m) => m.now.length > 0) ? " What runs there goes to its end." : "";
+    const works = whatItHas({ ...which[0]!, now: which.flatMap((m) => m.now) });
     const lines = which.map(openLines).find(Boolean) ?? "";
     say(
       failed[0]

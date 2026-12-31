@@ -18,6 +18,10 @@
 #   IOGRID_COORDINATOR_URL  other iogrid server to pair with
 #   IOGRID_CHANGE_ACCOUNT=1 the machine is paired, and the code comes from another
 #                           account: move the machine there
+#   IOGRID_WAIT=<minutes>   something runs here for a customer: wait so long for its end, normally
+#                           60 minutes, and then change nothing. A phone tells its user and closes
+#                           within some minutes. 0 does not wait and cuts it. Without this the
+#                           installer asks where somebody can answer
 #
 # Plain ASCII and no "exit" for a person: the text runs inside his window.
 # installer/README.md says how it is tested.
@@ -56,6 +60,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $releases = if ($env:IOGRID_RELEASE_URL) { $env:IOGRID_RELEASE_URL } else { 'https://releases.iogrid.org' }
     $version = if ($env:IOGRID_VERSION) { $env:IOGRID_VERSION } else { 'latest' }
     $code = $env:IOGRID_PAIR_CODE
+    $wait = $env:IOGRID_WAIT
 
     function Say([string]$text) { Write-Host "[iogrid] $text" }
     # What another account has put there is no identity of this machine.
@@ -83,6 +88,59 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             Get-Running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Seconds 1
         }
+    }
+    # What runs here for customers, asked with the new program. Whoever asks this way gets the computer
+    # for five minutes: nothing new begins, phones close, and when nobody asks again it works on.
+    function Get-Customers([string]$folderOfIt) {
+        # Windows PowerShell makes an error of what a program writes to stderr.
+        $ErrorActionPreference = 'Continue'
+        $here = "$(& $new --state-dir $folderOfIt free 2>$null)".Trim()
+        if ($LASTEXITCODE -eq 0) { return @{ Busy = $false } }
+        if ($LASTEXITCODE -eq 5) { return @{ Busy = $true; Here = $here; TakesNew = $false } }
+        # Up to 0.1.19 a program does not know the question. It only says how many there are.
+        $here = @(& $new --state-dir $folderOfIt status 2>$null | ForEach-Object {
+            if ($_ -match '^running for customers: (.+)') { $Matches[1] }
+            elseif ($_ -match 'building \((\d+) at the moment\)') { "builds or phones ($($Matches[1]))" }
+            elseif ($_ -match 'in use \((\d+) at the moment\)') { "phones ($($Matches[1]))" }
+            elseif ($_ -match '^programs: (\d+) programs? runs?') { "programs ($($Matches[1]))" }
+        }) -join ', '
+        @{ Busy = [bool]$here; Here = $here; TakesNew = $true }
+    }
+    # A new program ends what the old one does for customers. So this waits for their end, unless the
+    # owner says that it must not. The words are those of install.sh.
+    function Wait-Customers([string]$folderOfIt) {
+        $minutes = if ($wait) { [int]$wait } else { 60 }
+        $shown = ''
+        for ($waited = 0; ($now = Get-Customers $folderOfIt).Busy; $waited += $pause) {
+            $here = $now.Here
+            if ($minutes -and $here -and $here -ne $shown) {
+                $runs = "This computer works for customers right now: $here."
+                $meanwhile = if ($now.TakesNew) { 'The program that runs can still take something new meanwhile.' } else { 'Nothing new begins here meanwhile. A phone tells its user and closes within some minutes, and everything else goes on to its end.' }
+                $cuts = 'cuts all of that, and what is not saved or finished is lost for them.'
+                if ($shown) {
+                    Say "Still running for customers: $here."
+                } elseif (-not $wait -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+                    Write-Host "`n$runs`nThis can wait until nothing of it runs, for up to 60 minutes. $meanwhile`nNot to wait $cuts"
+                    # A PowerShell with -NonInteractive refuses the question.
+                    $answer = try { Read-Host 'Wait? [Y/n]' } catch { }
+                    if ($answer -match '^\s*no?\s*$') { $minutes = 0 } else { Say 'Waiting. Ctrl-C ends this and changes nothing here.' }
+                } else {
+                    Say "$runs This waits until nothing of it runs, for up to $minutes minutes. $meanwhile Not to wait: `$env:IOGRID_WAIT='0'; in front of the command. That $cuts"
+                }
+                $shown = $here
+            }
+            if (-not $minutes) {
+                if ($here) { Say "This cuts what runs on this computer for customers: $here." }
+                return
+            }
+            if ($waited -ge $minutes * 60) {
+                throw "This has waited for $minutes min, and this computer still works for customers: $here. Nothing was changed. Run this again later. With `$env:IOGRID_WAIT='<minutes>'; in front of the command it waits longer, and with `$env:IOGRID_WAIT='0'; it cuts what runs."
+            }
+            # Until its service has heard that this computer takes nothing new, it is only seconds.
+            $pause = if ($here) { 10 } else { 2 }
+            Start-Sleep -Seconds $pause
+        }
+        if ($shown) { Say 'Nothing runs for a customer any more. The installation goes on.' }
     }
     # What a running program was told on its command line, or nothing.
     function Get-Option($process, [string]$flag) {
@@ -301,6 +359,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
 
     if ($code -and $code -notmatch '^[A-Za-z0-9._-]+$') { throw "IOGRID_PAIR_CODE is not a code. Copy the whole command from $onboard" }
     if ($version -notmatch '^(latest|v?[0-9][0-9A-Za-z.-]*)$') { throw "IOGRID_VERSION is a version like 0.1.4, not '$version'." }
+    if ($wait -and $wait -notmatch '^(0|[1-9][0-9]{0,3})$') { throw "IOGRID_WAIT is a number of minutes from 0 to 9999, not '$wait'." }
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'iogrid needs a 64-bit Windows.' }
 
     $user = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -437,6 +496,8 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         $answer = & $new version
         if ($LASTEXITCODE -ne 0) { throw 'The program does not run on this system. Nothing was changed.' }
         Say "Got $answer"
+        # The job has waited before it starts this.
+        if (-not $from -and $paired -and (Get-Running)) { Wait-Customers $(if ($adopt) { $adopt } else { $state }) }
 
         # --- identity
 

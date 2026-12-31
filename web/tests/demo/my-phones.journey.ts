@@ -924,21 +924,21 @@ test("what he did on a phone is there again; if not, he reads since when, and de
     await expect(glass(its)).toBeVisible();
     expect(his.chosen).toEqual([null, { now: true }]);
 
-    // It ends, and he reads that all is saved. On a computer the window closes with the pause, so it is another end.
+    // The owner of its Mac needs that himself: he reads it before, it is saved, and it opens by itself.
     Object.assign(phone, { saves_until: undefined });
+    his.device.tell({ t: "warning", reason: "moving", seconds: 70 });
+    await expect(its.getByRole("timer")).toHaveText(/^1:\d\d left\.$/);
+    await accessible(its, "a phone that has to go");
+    await keep(its, `${on}-15-has-to-go`);
     his.pause(phone, "moving");
     Object.assign(phone, { state: "saving" });
-    await expect(its.getByRole("heading", { name: "The Mac under it went away." })).toBeVisible();
-    await expect(its.getByText("What you did on it is being saved.")).toBeVisible();
-    Object.assign(phone, { state: "paused", data: { version: 8, saved_at: ago(0) }, before: last });
-    await expect(its.getByText(/^Saved at .*\. Its apps and their files stay, open apps are closed\.$/)).toBeVisible();
-    await accessible(its, "the end of a phone that is saved");
+    await expect(its.getByRole("heading", { name: "Corner shop moves to another Mac." })).toBeVisible();
+    await accessible(its, "a phone that moves");
     await keep(its, `${on}-15-moves`);
 
     // The next Mac cannot start it with that.
-    Object.assign(phone, { trouble: "unreadable" });
     his.refuse(409, "data_unreadable");
-    await its.getByRole("button", { name: "Try again" }).click();
+    Object.assign(phone, { state: "paused", data: { version: 8, saved_at: ago(0) }, before: last, trouble: "unreadable" });
     await expect(its.getByRole("heading", { name: "Corner shop does not start with what was saved last." })).toBeVisible();
     await accessible(its, "the question which one");
     await keep(its, `${on}-16-which`);

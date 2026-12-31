@@ -1575,10 +1575,10 @@ UPDATE build_gateway_phones SET version = 0, version_before = 0, data_key = NULL
 UPDATE build_gateway_phone_openings SET why = '' WHERE phone_id = '<id of the phone>';
 ```
 
-**Before a Mac is updated, restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes.
+**Before a Mac is restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes. An update needs nothing of this: the installer and the update by itself do it.
 
-1. On the Mac: `iogridd pause`. It gets nothing new, and what runs goes on.
-2. In the database of `build-gateway`, with the id of the Mac. The pages say that it was for an update, and each phone is saved:
+1. On the Mac: `iogridd pause`. It gets nothing new, and a build goes to its end. The phones on it read that their machine is needed, end after 70 seconds as `moving` and are saved. Go on with step 3.
+2. Only with a program up to 0.1.19, where phones go on during a pause: in the database of `build-gateway`, with the id of the Mac. The pages say why, without a warning before, and each phone is saved:
 
    ```sql
    UPDATE build_gateway_demos d SET status = 'ended', reason = 'moving', ended_at = now()
@@ -1593,9 +1593,11 @@ UPDATE build_gateway_phone_openings SET why = '' WHERE phone_id = '<id of the ph
     WHERE b.record->>'provider_id' = '<id of the Mac>' AND NOT d.order_done;
    ```
 
-4. Update it, then `iogridd resume`.
+4. Restart it, then `iogridd resume`.
 
-An owner who switches off his Mac without this costs his customers those minutes. They read from when on. Nothing of this is needed when he only changes what his Mac does for others, at the Mac or under "Your machines": the Mac says so in its poll (`renews`), the phones on it end as `moving`, and the program starts again when nothing runs there ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)).
+An owner who switches off his Mac without this costs his customers those minutes. They read from when on. Nothing of this is needed either when he only changes what his Mac does for others, at the Mac or under "Your machines" ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)).
+
+**The release in which a phone hears that its machine is needed** goes in this order: `build-gateway`, which adds the column `moves_at` by itself; the website; `providers-svc`; then the new version of the program for the computers. `demo-gateway` stays as it is. Each part goes on as before with an older one beside it. With an older `build-gateway` phones end without the 70 seconds. With an older website the countdown says only that the phone ends soon, and it does not open again by itself.
 
 **After an update of `demo-gateway`** the old pod is gone within seconds. Its log says `demo released, the pod stops` for each phone, the one of the new pod `demo taken` and `the device of a demo is back`. The visitor sees a still picture for a moment. The same holds for a drain of its node. A pod that crashes, or `kubectl delete pod --force`: the phones are back as soon as the old lease is over, 30 seconds at most.
 
@@ -2119,7 +2121,7 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 |---|---|
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
-| `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
+| `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. Phones that are open there are told, saved and closed, at once when its owner has pressed the update and after a day when it comes by itself. After 24 hours the log has the warning `provider.update_waits`. Name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
 | `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed, on Linux and Windows 600), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
 | `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
@@ -2137,7 +2139,7 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 
 ## 12. Macs that their owners have paused on the website
 
-An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it: `says_paused` is what its program said of that with its last heartbeat.
+An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it: `says_paused` is what its program said of that with its last heartbeat. With either pause a build goes to its end, and the phones that are open there end as `moving` (7.6).
 
 Either pause also ends new VPN connections: `vpn-svc` asks `providers-svc` before it gives a customer a computer, writes a paused one down as `stopped` in `vpn_providers`, and takes another. Connections that are open go to their end. The computer gets new ones again with its first report after the pause, within half a minute.
 

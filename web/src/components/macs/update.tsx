@@ -78,7 +78,7 @@ export function NewVersion({ mac, switches, again }: { mac: HomeMac; switches: b
           <div className="w" role="status">
             <b>{title}</b>
             <span>
-              {[wanted.what, text, mine ? `It takes over when nobody uses the ${kind(mac)}. Nothing is switched on by it.` : ""].filter(Boolean).join(" ")}
+              {[wanted.what, text, mine ? `It takes over when nobody uses the ${kind(mac)}: a build goes to its end, an open phone closes for it. Nothing is switched on by it.` : ""].filter(Boolean).join(" ")}
             </span>
           </div>
           {mine ? (
@@ -118,7 +118,7 @@ export function ByItself({ mac, again }: { mac: HomeMac; again: () => void }) {
       title="New versions by themselves"
       more={
         <>
-          {always ? "On: it takes them when nobody uses it." : "Off: you are told here, and press Update."}
+          {always ? "On: it takes them when nobody uses it. An open phone has a day for that, then it closes." : "Off: you are told here, and press Update."}
           {change.failed}
         </>
       }

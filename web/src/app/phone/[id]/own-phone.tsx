@@ -22,12 +22,16 @@ import {
   clock,
   DELETED,
   goneOf,
+  isGone,
   isLost,
+  isMoved,
   isPause,
   isPausedHere,
   isUsedUp,
+  ITS_MAC,
   lacksApp,
   losesWork,
+  newOf,
   nextMinutes,
   noLonger,
   onePhone,
@@ -57,8 +61,8 @@ type Stage =
   /** He has paid for it a moment ago. It opens as soon as that has arrived. `unpaid`: it does not look as if. */
   | { at: "pays"; paid: Paid; unpaid?: string | true }
   | { at: "opens" }
-  /** A Mac still saves what he did the last time. Then it opens by itself. */
-  | { at: "saves"; long: boolean }
+  /** A Mac still saves what he did the last time. Then it opens by itself. `moves`: that Mac has to go, and he had it open. */
+  | { at: "saves"; long: boolean; moves?: boolean }
   /** It does not start with what was saved last. */
   | { at: "choice"; phone: Phone }
   /** `after`: how the phone is now, once its opening is over. */
@@ -192,6 +196,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
 
   // While a Mac saves, and after an end: what becomes of the things that he did in the phone.
   const saves = stage.at === "saves";
+  const moves = stage.at === "saves" && !!stage.moves;
   const ended = stage.at === "message" && stage.ended && !stage.after;
   React.useEffect(() => {
     if (!saves && !ended) return;
@@ -202,7 +207,10 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       if (gone) return;
       const stands = now && now.state !== "saving" && now.state !== "running";
       if (now) setPhone(now);
-      if (stands && saves) return void open();
+      // It goes on by itself only with all that he did, and only where nobody has opened it meanwhile.
+      if (now && moves && (now.state === "running" || (stands && losesWork(now)))) return setStage({ at: "message", words: stopped("moving", now), after: now });
+      // It has said that it opens when all is saved. When the last save did not work he hears that first, and opens it himself.
+      if (stands && saves) return losesWork(now) ? setStage({ at: "door" }) : void open();
       if (stands) return setStage((s) => (s.at === "message" ? { ...s, after: now } : s));
       timer = setTimeout(look, AGAIN);
     };
@@ -213,11 +221,12 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
       clearTimeout(timer);
       clearTimeout(long);
     };
-  }, [saves, ended, workspace, id, open]);
+  }, [saves, moves, ended, workspace, id, open]);
 
   const over = (words: Over) => {
     remember({});
     setPaid(undefined);
+    if (stage.at === "open" && isMoved(words) && phone?.keeps_data) return setStage({ at: "saves", long: false, moves: true });
     // A temporary one is gone then, and nothing of it is saved.
     setStage({ at: "message", words, ended: phone?.stays !== false });
     if (!isPause(words)) return;
@@ -329,7 +338,7 @@ export function OwnPhone({ buildUrl, id, workspace }: { buildUrl: string; id: st
           </Whole>
         );
       case "saves":
-        return <Saves long={stage.long} onOpen={(choice) => void open(choice)} />;
+        return <Saves long={stage.long} moves={stage.moves} onOpen={(choice) => void open(choice)} />;
       case "choice":
         return <Which phone={stage.phone} onOpen={(choice) => void open(choice)} />;
       case "message":
@@ -428,7 +437,7 @@ function Door({ note, onOpen }: { note?: string; onOpen(): void }) {
 }
 
 /** A Mac still has what he did last. */
-function Saves({ long, onOpen }: { long: boolean; onOpen(choice: Choice): void }) {
+function Saves({ long, moves, onOpen }: { long: boolean; moves?: boolean; onOpen(choice: Choice): void }) {
   const { phone } = useMine();
   const name = phone?.name ?? "Your phone";
   const at = phone?.data && when(phone.data.saved_at);
@@ -436,10 +445,12 @@ function Saves({ long, onOpen }: { long: boolean; onOpen(choice: Choice): void }
   const until = phone?.saves_until && clock(phone.saves_until);
   const text = lost
     ? `Perhaps it comes back and saves what you did last.${until ? ` We wait for it until ${until}.` : ""} If it does not, ${name} opens ${at ? `as it was ${at}` : "fresh"}.`
-    : "What you did last is being saved. Then it opens by itself.";
+    : moves
+      ? `${ITS_MAC} What you did last is being saved. Then it opens again by itself, and until then it costs nothing.`
+      : "What you did last is being saved. Then it opens by itself.";
   return (
     <Told
-      title={lost ? "The Mac under it went away." : `${name} is being saved.`}
+      title={lost ? "The Mac under it went away." : moves ? `${name} moves to another Mac.` : `${name} is being saved.`}
       text={text}
       after={
         <>
@@ -497,10 +508,15 @@ function Message({ words, now, onOpen }: { words: Over; now?: Phone; onOpen(): v
           Bring the app again
         </a>
       ) : null}
+      {isGone(words) ? (
+        <a className="btn" href={newOf(mine.workspace, mine.phone)} target={own ? "_blank" : undefined} rel="noopener">
+          Make a new phone
+        </a>
+      ) : null}
       {/* He may have bought in another place. */}
       {words.again || none ? (
         <Button look={none ? "line" : "full"} onClick={onOpen}>
-          {isPause(words) || none ? "Open it again" : "Try again"}
+          {isPause(words) || isMoved(words) || none ? "Open it again" : "Try again"}
         </Button>
       ) : null}
       <AllPhones full={!words.again && !none && !words.why} />

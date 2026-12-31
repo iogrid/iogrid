@@ -13,8 +13,15 @@ import (
 func (p *Provider) Paused() bool { return !p.PausedAt.IsZero() }
 
 // Rests reports whether the machine gets no new connection, whoever has said so: its owner on the
-// website or at the machine itself, or an administrator. What is open there goes to its end.
+// website or at the machine itself, or an administrator. What is open there goes to its end, but a phone
+// moves to another machine when it was the owner.
 func (p *Provider) Rests() bool { return p.Paused() || p.SaysPaused || p.Held() }
+
+// Hears is what a machine is told with the answer to its heartbeat.
+type Hears struct {
+	Paused  bool // it takes nothing new: Provider.Paused or Provider.Held
+	ByOwner bool // Provider.Paused: he wants it back, so its phones move
+}
 
 func (m *memStore) SetPaused(_ context.Context, id, owner string, on bool) error {
 	m.mu.Lock()

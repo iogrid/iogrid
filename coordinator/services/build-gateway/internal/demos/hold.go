@@ -58,7 +58,8 @@ type HoldAnswer struct {
 	RunSeconds  int `json:"run_seconds"`
 	// EndsInSeconds is there when the phone will end soon, with EndsWhy as the reason: no_credit
 	// when the credit of its owner is running out, time_over when the maker of its link lets it
-	// run no longer. The visitor hears of it. Credit that comes in time takes it away again.
+	// run no longer, moving when its Mac is needed. The visitor hears of it. Credit that comes in time
+	// takes it away again, and so does an owner of a Mac who changes his mind.
 	EndsInSeconds *int   `json:"ends_in_seconds,omitempty"`
 	EndsWhy       Reason `json:"ends_why,omitempty"`
 	// LeaseSeconds is how long the pod may go on without another answer.
@@ -126,7 +127,8 @@ func (s *Service) Hold(ctx context.Context, id string, req HoldRequest) (*HoldAn
 		err := tx.QueryRow(ctx, `
 SELECT status, viewer_key_sha256, device_key_sha256, again_key_sha256, device_at IS NOT NULL, relay, epoch, lease_until > now(),
        (SELECT idle_seconds FROM build_gateway_demo_links l WHERE l.id = link_id),
-       CASE WHEN ends_at IS NOT NULL THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM ends_at - now())))::int END, ends_why
+       CASE WHEN LEAST(ends_at, moves_at) IS NOT NULL THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM LEAST(ends_at, moves_at) - now())))::int END,
+       CASE WHEN moves_at = LEAST(ends_at, moves_at) THEN 'moving' ELSE ends_why END
   FROM build_gateway_demos WHERE id = $1 FOR UPDATE`, id).Scan(&status, &viewer, &device, &again, &spent, &holder, &epoch, &held, &idle, &answer.EndsInSeconds, &answer.EndsWhy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoDemo

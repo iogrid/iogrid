@@ -60,7 +60,7 @@ pub(crate) fn allowed(
 ) -> Allowed {
     let off = (!yes).then(|| "you have switched programs off".to_string());
     Allowed {
-        nothing_at_all: off.is_some() || paused.is_some() || renewal.moves(),
+        nothing_at_all: off.is_some() || paused.is_some() || renewal.moves_all(),
         nothing_of_ours: renewal.why_none().is_some(),
         nothing_that_stays: builds || renewal.moves_what_stays(),
         nothing_new: off.or(paused).or_else(|| renewal.why_none()),
