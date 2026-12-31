@@ -41,6 +41,9 @@ coordinator-ci:
     manifest: infra/k8s/base/vpn-gateway/deployment.yaml
   - service: vpn-svc
     manifest: infra/k8s/base/vpn-svc/deployment.yaml
+  # The CronJob that brings all these images to the cluster, itself included.
+  - service: image-roller
+    manifest: infra/k8s/base/image-roller/cronjob.yaml
 
 web-ci:
   - service: web

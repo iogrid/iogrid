@@ -534,7 +534,8 @@ func connect(t *testing.T, addr, key string) string {
 func TestStartFromFiles(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	tested := map[string]bool{"transparency-report": true}
+	// image-roller reads nothing from a file. TestProgramsWithoutFiles in shared/settings holds it to that.
+	tested := map[string]bool{"transparency-report": true, "image-roller": true}
 	for _, s := range table(t) {
 		tested[s.name] = true
 		t.Run(s.name, func(t *testing.T) {

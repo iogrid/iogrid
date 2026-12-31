@@ -35,6 +35,7 @@ resources:
   - demo-gateway
   - program-gateway
   - payout-svc
+  - image-roller
   - web
   - admin
   # marketing/ was removed in EPIC #422 Phase 3 — the static-export

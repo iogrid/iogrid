@@ -28,7 +28,7 @@
 **Engineering deliverables:**
 - `coordinator/` — Go microservices (identity-svc, providers-svc, workloads-svc, antiabuse-svc, proxy-gateway, gateway-bff) over Connect-Go + a long-lived provider transport; SOCKS5 customer entry on `proxy.iogrid.org:443`
 - `daemon/` — **Rust** single static binary cross-compiled `darwin/arm64` and `linux/amd64`. Provides outbound TCP via WireGuard tunnel + sandboxed relay.
-- `infra/k8s/` — coordinator Deployments, Services, Gateway API routes, ConfigMaps, DB CR (CloudNativePG `iogrid-pg`). Note: manifests are **not Flux-wired yet** — live deploy via `scripts/reroll-iogrid-deployments.sh` (image-only).
+- `infra/k8s/` — coordinator Deployments, Services, Gateway API routes, ConfigMaps, DB CR (CloudNativePG `iogrid-pg`). Note: manifests are **not Flux-wired yet** — new images come by the CronJob [`image-roller`](./operator/image-roller.md).
 - Provider Mac install instructions (folded into the install runbooks under `docs/runbooks/`)
 
 **Success criteria:**

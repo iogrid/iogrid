@@ -9,6 +9,7 @@ use (
 	./services/demo-gateway
 	./services/gateway-bff
 	./services/identity-svc
+	./services/image-roller
 	./services/payout-svc
 	./services/providers-svc
 	./services/proxy-gateway

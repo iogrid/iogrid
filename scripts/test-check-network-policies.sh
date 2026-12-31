@@ -41,7 +41,7 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifests>...
 
 services="web admin identity-svc providers-svc workloads-svc antiabuse-svc billing-svc
   telemetry-svc vpn-svc gateway-bff vpn-gateway proxy-gateway build-gateway demo-gateway program-gateway payout-svc iogrid-minio redis nats
-  solana-validator solana-grid-bootstrap identity-svc-jwt-bootstrap antiabuse-svc-transparency-report"
+  solana-validator solana-grid-bootstrap identity-svc-jwt-bootstrap antiabuse-svc-transparency-report image-roller"
 good="$(
   for s in $services; do workload "$s"; done
   printf -- '---\n%s\n' '{kind: Cluster, metadata: {name: iogrid-pg, namespace: iogrid}, spec: {instances: 1}}' \

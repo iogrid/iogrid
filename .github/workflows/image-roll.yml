@@ -1,33 +1,31 @@
 name: image-roll
 
-# The job that brings new images to the services, and the line that says whether
-# it does. The job itself runs outside GitHub, which has no access to the cluster.
-# And before it: which images a round on main builds, and how they get into the
-# manifests.
+# What brings new images to the services: the CronJob image-roller, and the script that did
+# it before. Both run outside GitHub, which has no access to the cluster. Their lists have to
+# be those of .github/images.yml and of the files with an image, so a change of these counts too.
+# And before it: which images a round on main builds, and how they get into the manifests.
 on:
   push:
     branches: [main]
     paths:
       - 'scripts/*reroll*'
+      - 'coordinator/services/image-roller/**'
+      - 'infra/k8s/base/**'
       - 'scripts/deploy-cron-heartbeat.sh'
       - 'scripts/*images-to-build.py'
       - '.github/images.yml'
       - '**/Dockerfile*'
-      - '.github/workflows/coordinator-ci.yml'
-      - '.github/workflows/web-ci.yml'
-      - '.github/workflows/admin-ci.yml'
-      - '.github/workflows/image-roll.yml'
+      - '.github/workflows/**'
   pull_request:
     paths:
       - 'scripts/*reroll*'
+      - 'coordinator/services/image-roller/**'
+      - 'infra/k8s/base/**'
       - 'scripts/deploy-cron-heartbeat.sh'
       - 'scripts/*images-to-build.py'
       - '.github/images.yml'
       - '**/Dockerfile*'
-      - '.github/workflows/coordinator-ci.yml'
-      - '.github/workflows/web-ci.yml'
-      - '.github/workflows/admin-ci.yml'
-      - '.github/workflows/image-roll.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
@@ -45,3 +43,18 @@ jobs:
           go-version-file: coordinator/go.work
           cache: false # its modules are made up and need none
       - run: scripts/test-images-to-build.py
+
+  list:
+    name: No service is left out
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: coordinator/services/image-roller/go.mod
+          cache-dependency-path: coordinator/services/image-roller/go.sum
+      - working-directory: coordinator/services/image-roller
+        env:
+          GOWORK: "off"
+        run: go test ./...

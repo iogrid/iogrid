@@ -111,8 +111,8 @@ iogrid/
 │                   ios/ in React Native, with the WireGuard copy of both.
 ├── proto/          Buf-managed protobuf schemas for all services.
 ├── infra/k8s/      k8s manifests (NOT Flux-wired yet — reference Kustomizations
-│                   suspended). Live deploy = scripts/reroll-iogrid-deployments.sh
-│                   (image-only).
+│                   suspended). New images are rolled by the CronJob image-roller
+│                   (docs/operator/image-roller.md).
 └── docs/           Architecture, roadmap, tech specs, incentive model, legal.
 ```
 
@@ -132,6 +132,7 @@ iogrid/
 
 - [RUNBOOKS](./docs/RUNBOOKS.md) — operator how-tos (status-page incident handling, secrets as files)
 - [Public API](./docs/operator/public-api.md) — every method reachable from the internet, who may call it, and how to upgrade a provider daemon
+- [New images](./docs/operator/image-roller.md) — how they get to the cluster, how to hold or roll them by hand
 
 ### 🟢 Live state ([ledger/](./docs/ledger/))
 

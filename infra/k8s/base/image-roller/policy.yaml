@@ -1,0 +1,101 @@
+# The right to patch a Deployment is the right to change all of it: its command, its volumes
+# with their Secrets, its service account. This policy leaves of it, for the service account
+# image-roller alone, the digest of an image of ours and the annotations with which that
+# program remembers what it did.
+#
+# It stands on the level of the cluster because Kubernetes has it nowhere else, and it
+# concerns nobody else: matchConditions let every other caller through before anything is
+# looked at, and that line cannot fail. The binding is for the namespace iogrid only.
+#
+# What it cannot say is which digest main names: the program does.
+# Tests: coordinator/services/image-roller/internal/roller/kubernetes_test.go.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: iogrid-image-roller
+  labels:
+    app.kubernetes.io/name: image-roller
+    app.kubernetes.io/part-of: iogrid
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [apps], apiVersions: [v1], resources: [deployments], operations: [UPDATE]}
+      - {apiGroups: [batch], apiVersions: [v1], resources: [cronjobs], operations: [UPDATE]}
+  matchConditions:
+    - name: image-roller
+      expression: |-
+        has(request.userInfo.username) && request.userInfo.username == 'system:serviceaccount:iogrid:image-roller'
+  variables:
+    - name: new
+      expression: dyn(object)
+    - name: old
+      expression: dyn(oldObject)
+    - name: cron
+      expression: request.kind.kind == 'CronJob'
+    - name: own
+      expression: variables.cron && request.name == 'image-roller'
+    - name: newPod
+      expression: "variables.cron ? variables.new.spec.jobTemplate.spec.template : variables.new.spec.template"
+    - name: oldPod
+      expression: "variables.cron ? variables.old.spec.jobTemplate.spec.template : variables.old.spec.template"
+    # Pairs of objects that have to be equal, each with the keys that may differ. The layers
+    # around the containers, from the outside to the inside.
+    - name: layers
+      expression: |-
+        [
+          [variables.new, variables.old, dyn(['metadata', 'spec'])],
+          [variables.new.metadata, variables.old.metadata,
+            dyn(['annotations', 'generation', 'managedFields', 'resourceVersion'])],
+          [variables.new.metadata.?annotations.orValue({}), variables.old.metadata.?annotations.orValue({}),
+            dyn(['iogrid.org/rolled-from', 'iogrid.org/roll-previous', 'iogrid.org/roll-broken'])],
+          [variables.new.spec, variables.old.spec, dyn(variables.cron ? ['jobTemplate'] : ['template'])],
+          [variables.newPod, variables.oldPod, dyn(['metadata', 'spec'])],
+          [variables.newPod.?metadata.orValue({}), variables.oldPod.?metadata.orValue({}), dyn(['annotations'])],
+          [variables.newPod.?metadata.?annotations.orValue({}), variables.oldPod.?metadata.?annotations.orValue({}),
+            dyn(variables.own ? ['iogrid.org/image'] : [])],
+          [variables.newPod.spec, variables.oldPod.spec, dyn(['containers'])]
+        ] + (variables.cron ? [
+          [variables.new.spec.jobTemplate, variables.old.spec.jobTemplate, dyn(['spec'])],
+          [variables.new.spec.jobTemplate.spec, variables.old.spec.jobTemplate.spec, dyn(['template'])]
+        ] : [])
+  validations:
+    - message: image-roller may change images and its own annotations only
+      expression: |-
+        variables.layers.all(l,
+          l[0].all(key, key in l[2] || (key in l[1] && l[0][key] == l[1][key])) &&
+          l[1].all(key, key in l[2] || key in l[0]))
+    - message: image-roller may not add, remove or rename a container
+      expression: |-
+        variables.newPod.spec.containers.map(c, c.name) == variables.oldPod.spec.containers.map(c, c.name)
+    - message: image-roller may change of a container the image only
+      expression: |-
+        variables.newPod.spec.containers.all(c, variables.oldPod.spec.containers.exists(o, o.name == c.name &&
+          c.all(key, key == 'image' || (key in o && c[key] == o[key])) &&
+          o.all(key, key == 'image' || key in c)))
+    - message: image-roller may only set another digest of the same image of harbor.openova.io/iogrid
+      expression: |-
+        variables.newPod.spec.containers.all(c, variables.oldPod.spec.containers.exists(o, o.name == c.name &&
+          (c.image == o.image || (
+            c.image.matches('^harbor\\.openova\\.io/iogrid/[a-z0-9-]+@sha256:[0-9a-f]{64}$') &&
+            o.image.matches('^harbor\\.openova\\.io/iogrid/[a-z0-9-]+@sha256:[0-9a-f]{64}$') &&
+            c.image.split('@')[0] == o.image.split('@')[0]))))
+    - message: image-roller must tell its own pods the image that they run
+      expression: |-
+        !variables.own || variables.newPod.spec.containers.exists(c, c.name == 'image-roller' &&
+          c.image == variables.newPod.?metadata.?annotations[?'iogrid.org/image'].orValue(''))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: iogrid-image-roller
+  labels:
+    app.kubernetes.io/name: image-roller
+    app.kubernetes.io/part-of: iogrid
+spec:
+  policyName: iogrid-image-roller
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: iogrid

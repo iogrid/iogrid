@@ -156,6 +156,9 @@ connections:
   - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go"}
   - {from: antiabuse-svc-transparency-report, to: gateway-bff, port: 8080, token: shown, at: "coordinator/services/antiabuse-svc/internal/transparency/publisher.go"}
 
+  # What the main branch names. Nobody connects to it.
+  - {from: image-roller, to: internet, port: 443, at: "coordinator/services/image-roller/internal/roller/github.go"}
+
   # The collector in the same pod has no store to send to, so it reaches nothing.
   - {from: telemetry-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/telemetry-svc/cmd/telemetry-svc/main.go"}
 
@@ -172,6 +175,7 @@ connections:
   - {from: identity-svc-jwt-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/identity-svc-jwt-bootstrap/bootstrap-job.yaml"}
   - {from: solana-grid-bootstrap, to: anywhere, port: 6443, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml"}
   - {from: solana-grid-bootstrap, to: solana-validator, port: 8899, at: "infra/k8s/base/solana-validator/bootstrap-job.yaml"}
+  - {from: image-roller, to: anywhere, port: 6443, at: "coordinator/services/image-roller/internal/roller/cluster.go"}
   # Its public keys, with which a service checks the tokens of its callers.
   - {from: identity-svc, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go"}
   - {from: gateway-bff, to: anywhere, port: 6443, at: "coordinator/shared/workload/cluster.go"}
