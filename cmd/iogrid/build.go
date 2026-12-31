@@ -391,6 +391,15 @@ func hostOf(platform string) string {
 	return "Mac"
 }
 
+// noneCan says that nothing connected can do it, and what kind could, if the service knows one.
+func noneCan(host, do, could string) string {
+	said := "no connected " + host + " can " + do + " right now"
+	if could != "" {
+		said += ", " + printable(could) + " can"
+	}
+	return said
+}
+
 // readNonce reads what --attach was given as --nonce. A part of a value, or one that is
 // forgotten, has no checksum of an order, and the results of any order would do.
 func (o *buildOptions) readNonce() error {
@@ -744,7 +753,12 @@ func showWaiting(ctx context.Context, c *buildClient, id, host string, maxWait t
 			now = fmt.Sprintf("asking for the build: %v; trying again", err)
 		case b.Status == "queued" || b.Status == "awaiting_source" || b.Status == "awaiting_credit":
 			now = "waiting: " + b.WaitingReason
-			if b.QueuePosition > 0 {
+			if b.NoneCan { // then there is no line, whatever its place is
+				now = "waiting: " + noneCan(host, "run it", b.CouldRun) + ". It begins by itself when one is there, and costs nothing until then"
+				if b.WaitingReason != "" {
+					now += " (" + b.WaitingReason + ")"
+				}
+			} else if b.QueuePosition > 0 {
 				now += fmt.Sprintf(" (place %d in the queue)", b.QueuePosition)
 			}
 			if maxWait > 0 && time.Since(since) >= maxWait {

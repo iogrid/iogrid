@@ -415,7 +415,10 @@ All words and the whole contract are in [ADR 0005](../adr/0005-install-links.md)
 A Mac runs one iPhone build at a time, or two if it is large enough and its owner wants
 that; the others wait in order of arrival. The tool
 says what a build waits for and its place in the queue. The API has the same in
-`waiting_reason` and `queue_position`. After 24 hours without a Mac a build ends as
+`waiting_reason` and `queue_position`. When no Mac that is connected can run it, there is no
+place: `none_can` is `true`, and `could_run` says what kind of computer could, as "a Mac with
+macOS 26 or newer", if one was here in the last 30 days. The order stays, costs nothing and
+begins by itself when such a Mac connects. After 24 hours without a Mac a build ends as
 `rejected`; `--max-wait` sets an earlier end, with `--attach` only for the tool. If ioGrid
 does not answer at that time whether a Mac has begun, the tool ends too, and the build is
 cancelled like any other whose tool is gone, unless you attach to it. If a Mac disappears with

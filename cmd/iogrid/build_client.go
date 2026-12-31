@@ -42,15 +42,18 @@ func newBuildClient(base, apiKey string, say func(string, ...any)) *buildClient 
 }
 
 type buildView struct {
-	ID            string     `json:"id"`
-	Platform      string     `json:"platform"`
-	Status        string     `json:"status"`
-	StatusNote    string     `json:"status_note"`
-	ExitCode      int        `json:"exit_code"`
-	QueuePosition int        `json:"queue_position"`
-	WaitingReason string     `json:"waiting_reason"`
-	ResultsNote   string     `json:"results_note"`
-	Artifacts     []artifact `json:"artifacts"`
+	ID            string `json:"id"`
+	Platform      string `json:"platform"`
+	Status        string `json:"status"`
+	StatusNote    string `json:"status_note"`
+	ExitCode      int    `json:"exit_code"`
+	QueuePosition int    `json:"queue_position"`
+	WaitingReason string `json:"waiting_reason"`
+	// NoneCan: it waits, and no connected machine can run it. CouldRun says what kind could.
+	NoneCan     bool       `json:"none_can"`
+	CouldRun    string     `json:"could_run"`
+	ResultsNote string     `json:"results_note"`
+	Artifacts   []artifact `json:"artifacts"`
 	// An older service, or an older Mac behind it, has none of these three. Failure is one
 	// word for who failed.
 	ArtifactsOnFailure []artifact `json:"artifacts_on_failure"`
