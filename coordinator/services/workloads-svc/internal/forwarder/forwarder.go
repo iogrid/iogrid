@@ -56,7 +56,8 @@ const PreambleTimeout = 5 * time.Second
 // Book is where it stands when each connection began and ended.
 type Book interface {
 	ConnectionsAreOpen(ctx context.Context, attempts []string) error
-	ConnectionEnded(ctx context.Context, attempt string) error
+	// ConnectionEnded says with used whether the way to the computer was open at all.
+	ConnectionEnded(ctx context.Context, attempt string, used bool) error
 	EndLostConnections(ctx context.Context, silent time.Duration) error
 }
 
@@ -238,8 +239,8 @@ func (f *Forwarder) handleConn(ctx context.Context, c net.Conn) {
 			slog.String("attempt_id", attemptID))
 		return
 	}
-	// Also when it does not even begin: then nobody has used the computer.
-	defer f.note(ctx, "an end", func(ctx context.Context) error { return f.opts.Book.ConnectionEnded(ctx, attemptID) })
+	used := false
+	defer f.note(ctx, "an end", func(ctx context.Context) error { return f.opts.Book.ConnectionEnded(ctx, attemptID, used) })
 	conn := f.opts.Dispatcher.ConnectionByProviderID(providerID)
 	if conn == nil || conn.SendTunnelOpen == nil || conn.SendTunnelData == nil || conn.SendTunnelClose == nil {
 		f.opts.Log.Warn("forwarder daemon connection not ready",
@@ -264,6 +265,7 @@ func (f *Forwarder) handleConn(ctx context.Context, c net.Conn) {
 		return
 	}
 
+	used = true
 	f.note(ctx, "a beginning", func(ctx context.Context) error { return f.opts.Book.ConnectionsAreOpen(ctx, []string{attemptID}) })
 
 	pipe.pumpInbound()

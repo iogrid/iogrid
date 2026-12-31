@@ -273,7 +273,8 @@ func TestOpenTunnelsOutliveTheStop(t *testing.T) {
 	for _, h := range []*home{short, long} {
 		h.isAt(t, oldPod, 10*time.Second)
 		ids[h] = uuid.NewString()
-		seedAssignment(t, s, ids[h], ids[h], h.id)
+		// Of a proxy connection nothing that a home says is written down, and here its last words have to arrive.
+		seedAssignmentOf(t, s, store.TypeDocker, ids[h], ids[h], h.id)
 		conns[h] = dialAndPreamble(t, oldPod.tunnels, ids[h], "example.org:443")
 		defer func() { _ = conns[h].Close() }()
 		if err := echo(conns[h]); err != nil {

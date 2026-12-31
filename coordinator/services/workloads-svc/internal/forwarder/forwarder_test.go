@@ -96,10 +96,15 @@ func setupForwarder(t *testing.T) (*Forwarder, *dispatcher.D, store.Store, func(
 // LookupAssignmentProvider returns the provider id we registered.
 func seedAssignment(t *testing.T, s store.Store, attemptID, workloadID, providerID string) {
 	t.Helper()
+	seedAssignmentOf(t, s, store.TypeBandwidth, attemptID, workloadID, providerID)
+}
+
+func seedAssignmentOf(t *testing.T, s store.Store, kind, attemptID, workloadID, providerID string) {
+	t.Helper()
 	ctx := context.Background()
 	if err := s.CreateWorkload(ctx, &store.Workload{
 		ID:     workloadID,
-		Type:   "bandwidth",
+		Type:   kind,
 		Status: store.StatusDispatched,
 	}); err != nil {
 		t.Fatalf("seed workload: %v", err)
@@ -239,8 +244,8 @@ func (b book) ConnectionsAreOpen(_ context.Context, attempts []string) error {
 	return b.err
 }
 
-func (b book) ConnectionEnded(_ context.Context, attempt string) error {
-	b.lines <- "ended " + attempt
+func (b book) ConnectionEnded(_ context.Context, attempt string, used bool) error {
+	b.lines <- fmt.Sprintf("ended %s, used %v", attempt, used)
 	return b.err
 }
 
@@ -291,7 +296,7 @@ func TestForwarder_WritesDownWhenAConnectionBeganAndEnded(t *testing.T) {
 			t.Errorf("the computer got %q", got)
 		}
 		_ = c.Close()
-		b.says(t, "ended att-book")
+		b.says(t, "ended att-book, used true")
 	}
 }
 
@@ -301,7 +306,7 @@ func TestForwarder_AConnectionThatNeverBeganHasEnded(t *testing.T) {
 	daemon.connRef.SendTunnelOpen = func(string, string) error { return errors.New("gone") }
 	c := dialAndPreamble(t, addr, "att-book", "example.com:443")
 	defer func() { _ = c.Close() }()
-	b.says(t, "ended att-book")
+	b.says(t, "ended att-book, used false")
 }
 
 func TestForwarder_SaysAgainAndAgainWhichConnectionsAreOpen(t *testing.T) {

@@ -75,29 +75,39 @@ func TestPostgres_WhenAConnectionBeganAndEnded(t *testing.T) {
 	// The pod had only lost this database.
 	must(s.ConnectionsAreOpen(ctx, []string{line}))
 	stands("not lost after all", proxy, line, StatusRunning, true, false)
-	must(s.ConnectionEnded(ctx, line))
+	must(s.ConnectionEnded(ctx, line, true))
 	ended := stands("ended", proxy, line, StatusSucceeded, true, true)
-	must(s.ConnectionEnded(ctx, line))
+	must(s.ConnectionEnded(ctx, line, true))
 	if again := stands("ended twice", proxy, line, StatusSucceeded, true, true); !again.FinishedAt.Equal(ended.FinishedAt) {
 		t.Errorf("it ended at %v, and then at %v", ended.FinishedAt, again.FinishedAt)
 	}
 
 	never, one := order(TypeBandwidth, StatusDispatched)
-	must(s.ConnectionEnded(ctx, one))
+	must(s.ConnectionEnded(ctx, one, false))
 	stands("never begun", never, one, StatusSucceeded, false, true)
+
+	// It was used, and this database was away when it began.
+	unsaid, two := order(TypeBandwidth, StatusDispatched)
+	must(s.ConnectionEnded(ctx, two, true))
+	if w := stands("begun, and nobody wrote it down", unsaid, two, StatusSucceeded, true, true); !w.StartedAt.Equal(w.SubmittedAt) {
+		t.Errorf("it began at %v, ordered at %v", w.StartedAt, w.SubmittedAt)
+	}
 
 	// One of the release before, which says nothing, and what is no connection, are left as they are.
 	old, oldLine := order(TypeBandwidth, StatusDispatched)
 	build, attempt := order("ios_build", StatusDispatched)
 	must(s.ConnectionsAreOpen(ctx, []string{attempt}))
-	must(s.ConnectionEnded(ctx, attempt))
+	must(s.ConnectionEnded(ctx, attempt, true))
 	must(s.EndLostConnections(ctx, 0))
 	stands("the release before", old, oldLine, StatusDispatched, false, false)
 	stands("a build", build, attempt, StatusDispatched, false, false)
 
-	// A customer has gone: his orders are cancelled, whatever still runs.
+	// A customer has gone: his orders are cancelled, whatever still runs. The connection ended when it was open last.
 	gone, last := order(TypeBandwidth, StatusCancelled)
+	set(gone, `finished_at = now() - interval '2 hours'`)
 	must(s.ConnectionsAreOpen(ctx, []string{last}))
-	must(s.ConnectionEnded(ctx, last))
-	stands("cancelled", gone, last, StatusCancelled, false, false)
+	must(s.ConnectionEnded(ctx, last, true))
+	if w := stands("cancelled", gone, last, StatusCancelled, true, true); time.Since(w.FinishedAt) > time.Minute {
+		t.Errorf("a cancelled one that is still open ended at %v", w.FinishedAt)
+	}
 }

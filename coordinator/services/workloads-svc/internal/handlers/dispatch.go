@@ -375,7 +375,10 @@ func (h *DispatchHandler) receive(
 				if !h.reportBuild(ctx, wid, uuidString(u.GetAttemptId()), providerID, s, u.GetNote(), result) {
 					continue
 				}
-			} else {
+			} else if w.Type != store.TypeBandwidth {
+				// Every program out there answers the order of a proxy connection with "rejected" and carries it all
+				// the same. When one began and ended says the pod that has its bytes (package forwarder), and nobody
+				// at whose home it goes out.
 				_ = h.Store.UpdateWorkloadStatus(ctx, wid, s, u.GetNote())
 				if isTerminal(s) {
 					_ = h.Store.SetWorkloadResult(ctx, wid, result)
@@ -490,6 +493,9 @@ func (h *DispatchHandler) AckAssignment(
 		if err := h.Dispatcher.Report(ctx, w.ID, id, st, req.Msg.GetRejectionReason(), nil); err != nil {
 			return nil, mapStoreErr(err)
 		}
+		return connect.NewResponse(&workloadsv1.AckAssignmentResponse{}), nil
+	}
+	if w.Type == store.TypeBandwidth { // as in receive
 		return connect.NewResponse(&workloadsv1.AckAssignmentResponse{}), nil
 	}
 	a.Accepted = req.Msg.GetAccepted()

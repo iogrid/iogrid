@@ -440,6 +440,26 @@ func TestGetWorkload_TellsADemoThatItsMacRenews(t *testing.T) {
 	}
 }
 
+// Only the pod that carries a proxy connection says how it stands: every program out there declines its order.
+func TestAckAssignment_ADeclinedProxyConnectionGoesOn(t *testing.T) {
+	s, ctx := store.NewInMemory(), t.Context()
+	w := &store.Workload{Type: store.TypeBandwidth, Status: store.StatusRunning}
+	if err := s.CreateWorkload(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	a := &store.Assignment{ID: "11111111-1111-1111-1111-111111111111", WorkloadID: w.ID, ProviderID: "22222222-2222-2222-2222-222222222222", LatestStatus: store.StatusRunning}
+	if err := s.CreateAssignment(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	h := NewDispatchHandler(s, dispatcher.New(s, nil), nil)
+	if _, err := h.AckAssignment(ctx, connect.NewRequest(&workloadsv1.AckAssignmentRequest{AttemptId: &commonv1.UUID{Value: a.ID}, RejectionReason: "no"})); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetAssignment(ctx, a.ID); err != nil || got.LatestStatus != store.StatusRunning {
+		t.Errorf("the attempt is %+v, %v", got, err)
+	}
+}
+
 // AckAssignment on a build goes through the same guards as every other report.
 // Before, declining a running build gave it to a second Mac.
 func TestAckAssignment_BuildFollowsTheRules(t *testing.T) {
