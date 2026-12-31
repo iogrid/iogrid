@@ -35,7 +35,7 @@ commit() {
 # check <what> <expected exit> <text expected in the output> [<text that must not be there>]
 check() {
   local rc=0 out
-  out="$(bash scripts/old-code-on-new-tables.sh main 2>&1)" || rc=$?
+  out="$(bash scripts/old-code-on-new-tables.sh "${BASE:-main}" 2>&1)" || rc=$?
   if [ "$rc" -eq "$2" ] && grep -qF -- "$3" <<<"$out" && ! { [ -n "${4:-}" ] && grep -qF -- "$4" <<<"$out"; }; then
     echo "ok    $1"
   else
@@ -66,6 +66,15 @@ package a-svc/internal/store ''
 echo 'ALTER TABLE x DROP COLUMN name;' >coordinator/services/a-svc/internal/db/migrations/0003_less.sql
 commit
 check takes-away 1 'no column name'
+
+# A test that wants to know every table hears which ones are new.
+git checkout -q -b new-tables main
+package a-svc/internal/store 'if got := strings.Fields(os.Getenv("IOGRID_NEW_TABLES")); strings.Join(got, ",") != "v,w" { t.Fatal("new tables", got) }'
+commit
+git branch -q -f with-names
+printf 'CREATE TABLE IF NOT EXISTS v (a TEXT);\n  create table w (b TEXT);\n-- CREATE TABLE no\n' >coordinator/services/a-svc/internal/db/migrations/0002_two.sql
+commit
+BASE=with-names check new-tables 0 'ok      services/a-svc/internal/store: 1 tests passed'
 
 git checkout -q -b new-service main
 mkdir -p coordinator/services/c-svc/internal/db/migrations
