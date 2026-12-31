@@ -1,130 +1,45 @@
 ---
-title: Transparency — the anti-Hola
-description: What every provider sees about every byte that flows through their IP.
+title: What the owner of a computer sees
+description: Each owner has a list of what his computer reports, and a page that shows what each job has brought him.
 sidebar:
-  label: Transparency
+  label: What the owner sees
   order: 4
 ---
 
-import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
+Whoever lends a computer should see what it is used for.
 
-The original sin of residential proxy networks was Hola: a free VPN that
-silently sold its users' bandwidth to Bright Data with no consent and no
-visibility. iogrid is the deliberate opposite — categorical opt-in consent at
-install time, and a live audit dashboard that shows providers exactly what
-their IP carries.
+## What the computer reports
 
-<Aside type="note" title="Why this page exists">
-  Every other section of these docs explains what iogrid **does**. This one
-  explains what we let providers **see** — the single biggest differentiator
-  versus every incumbent.
-</Aside>
+[My computers, What my computers report](https://iogrid.org/macs/reports) is a live list with the
+newest first:
 
-## The provider audit dashboard
+- what changes at his computers, for example that one was added, checked or removed
+- which requests of customers for internet traffic were refused because they looked like abuse
+- once internet traffic of customers is open: what kind of request it was, where it went and how
+  much it was
 
-Open the local control UI at [http://localhost:7777](http://localhost:7777)
-or the hosted view at `dashboard.iogrid.org/provide` after linking.
+You can show the last 30 minutes, the last day, the last 7 days or everything, and save the
+list as a file.
 
-The dashboard shows, for each provider, in real time and historically:
+## What each job has brought
 
-### Per-request stream
+Builds and phones are not in that list. They are, each with its share, under
+[Balance, Earned](https://iogrid.org/balance/earned).
 
-- Timestamp · destination domain · category label · bytes in · bytes out
-- Customer ID (aggregated — `cus_abc123` only, never email or company name)
-- Whether the request was passed, blocked, rate-limited, or rerouted
+## What he does not see
 
-### Category rollups
+- the code, the secrets and the results of a customer: a build or a phone runs in a virtual machine
+  of its own, which is deleted afterwards. What a determined owner could still do stands
+  in the [guide for builds](/workloads/ios-build/#secrets-and-code-signing)
+- what is inside of an encrypted connection
+- the computers of others
 
-Every byte is labeled with one of the well-defined categories:
+## What he can do
 
-| Category | What it means | Default opt-in |
-|---|---|---|
-| `ecommerce-monitor` | Price / availability / SKU scraping of public storefronts | ✅ |
-| `seo-serp` | Search-engine result-page scraping | ✅ |
-| `ad-verify` | Verifying ad placements / brand-safety crawls | ✅ |
-| `travel-aggregate` | Flight, hotel, car-rental price aggregation | ✅ |
-| `lead-gen` | Public business contact info scraping | ✅ |
-| `ai-training-data` | Public-web crawling for AI training corpora | ✅ |
-| `social-intel` | Social-media platform scraping | 🟡 opt-in |
-| `adult` | Adult-content destinations | 🟡 opt-in |
-| `banking` | Bank, fintech, money-services domains | 🟡 opt-in + KYC |
-| `government` | `.gov`, `.mil`, public-sector | ❌ blocked |
-| `csam-suspect` | Hash matches against NCMEC / INTERPOL | ❌ blocked |
-| `other` | Doesn't match any taxonomy bucket | ✅ |
+He can pause or stop the program at any time. Refusing one customer, one kind of request or
+one address is planned.
 
-The category is decided **pre-flight** by the coordinator (so blocking happens
-before the byte ever leaves the provider). Providers see the category label
-on every entry of their audit stream.
+## Read on
 
-### Controls
-
-A provider can stop the program on the machine at any time, and nothing passes
-through it any more. Blocking a single destination, category or customer is
-planned.
-
-### Historical export
-
-- 24-hour rolling view in the UI.
-- 90-day audit log retained server-side (legal / compliance requirement).
-- CSV / JSONL export available per provider, at any time, no questions asked.
-
-## Real-time anomaly alerts
-
-Several alerts fire automatically and surface in the dashboard + via email:
-
-- "Your IP just served LinkedIn for 8 minutes" — happens when a customer
-  session lingers on a hot destination.
-- "Unusual destination diversity" — when a new customer pattern is detected.
-- "Pre-flight blocks elevated" — when more than the usual share of requests
-  are being refused (could indicate a malicious customer trying to abuse you).
-- "Quality score dropped" — uptime / latency / success-rate regression.
-
-## What providers do **not** see
-
-For privacy reasons (and to honor customer contracts), some things are
-**deliberately** hidden from providers:
-
-- Customer's full identity (only their abstract `cus_*` ID)
-- The customer's HTTPS payload (the coordinator does not decrypt customer TLS;
-  the provider sees encrypted bytes only)
-- Other providers' traffic
-- The customer's billing or address info
-
-## How this compares to incumbents
-
-<CardGrid>
-  <Card title="Bright Data / Hola" icon="error">
-    Provider sees nothing. Opaque ToS. The 2015 Hola scandal — "your bandwidth
-    was sold to Bright Data customers" — became known via researchers, not
-    through any in-product disclosure.
-  </Card>
-  <Card title="Honeygain / Pawns" icon="seti:lock">
-    Provider sees aggregate bytes shared and total earnings. No category
-    breakdown, no destination visibility, no blocklist controls.
-  </Card>
-  <Card title="Mysterium" icon="approve-check-circle">
-    Some category labels available. Destination visibility partial. Closest
-    to what iogrid offers, but crypto-native UX limits adoption.
-  </Card>
-  <Card title="iogrid" icon="rocket">
-    Live audit dashboard with per-byte category labels, 90-day historical
-    export, anomaly alerts. Destination and category blocklists are planned.
-  </Card>
-</CardGrid>
-
-## Why this is also our legal defense
-
-Aggressive pre-flight filtering + per-provider categorical opt-in + live
-audit log + 90-day server-side retention is what lets us argue providers are
-**passive intermediaries with informed consent**. It's not just a marketing
-posture; it's the difference between a defensible position and the position
-that got William Weber convicted for running a Tor exit relay with no
-filtering and no commercial intermediary.
-
-See [security: anti-abuse](/security/anti-abuse/) for the full filter list.
-
-## Where next
-
-- [Security: anti-abuse](/security/anti-abuse/)
-- [Security: privacy](/security/privacy/)
-- [Provider quickstart](/getting-started/provider-quickstart/)
+- [The people who share](/concepts/providers/)
+- [Safety and rules](/security/anti-abuse/)

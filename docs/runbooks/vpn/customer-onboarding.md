@@ -1,17 +1,14 @@
 # Customer VPN onboarding — operator + end-user runbook
 
-> Pairs with
-> `e2e/smoke/vpn-customer-connect.sh` (control plane) and
-> `.github/workflows/vpn-e2e-smoke.yml` (data plane).
+> `.github/workflows/vpn-e2e-smoke.yml` does all of these steps against the live VPN.
 
 The README's quickstart promises:
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh
 iogrid login --api-key=iog_YOUR_KEY --customer-id=YOUR_ID
-iogrid vpn regions
-iogrid vpn connect --region us-east-1
-curl ifconfig.me      # exit IP changed
+iogrid vpn connect    # stays open until Ctrl-C
+curl ifconfig.me      # in another shell: exit IP changed
 ```
 
 This works on Linux only so far. On macOS and Windows `iogrid vpn connect` refuses: it sets no routes there yet.
@@ -47,8 +44,8 @@ without sudo), then prints the next-steps banner.
 RPC the API key is sent as bearer token to billing-svc.ValidateApiKey
 via vpn-svc.
 
-**Where to get the key:** https://iogrid.org/builds — sign in,
-click "Mint VPN key", copy `iog_…` plus the displayed customer UUID.
+**Where to get the key:** https://iogrid.org/builds — sign in, make a key
+and copy it (`iog_…`). The line for `iogrid login` below it has the customer ID.
 
 **Common failures**
 
@@ -63,21 +60,23 @@ click "Mint VPN key", copy `iog_…` plus the displayed customer UUID.
 
 **Endpoint:** unauthenticated `GET https://api.iogrid.org/v1/vpn/regions`.
 
-**Expected output:** one row per region with `healthy_providers` ≥ 1.
+**Expected output:** one row per region with `healthy_providers` ≥ 1. A customer needs this
+step only to choose: without `--region`, `iogrid vpn connect` takes the region with the most
+machines online, and of several with as many the first in this list.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `count: 0` for `us-east-1` | No paired daemon registered + healthy in region | Pair a daemon on a public IP — see [operator-paired-daemon.md](./operator-paired-daemon.md) |
+| A region is not in the list | No paired daemon registered + healthy in region | Pair a daemon on a public IP — see [operator-paired-daemon.md](./operator-paired-daemon.md) |
 | HTTP error connecting | api.iogrid.org down or Traefik IngressRoute lost | Check `kubectl -n iogrid get pods -l app.kubernetes.io/name=vpn-svc` + `kubectl -n traefik get ingressroute` |
 
 ---
 
 ## Step 4 — iogrid vpn connect
 
-This is the long step. On success the CLI prints:
+This is the long step. With `IOGRID_VERBOSE=1` the CLI prints on success:
 
 ```
-Connecting to iogrid VPN (region=us-east-1, coordinator=https://api.iogrid.org)...
+Connecting to iogrid VPN (region=de-frankfurt, coordinator=https://api.iogrid.org)...
 Requesting session from Coordinator...
 Session created: <uuid>
 Creating WireGuard interface...
@@ -89,6 +88,8 @@ Bringing up WireGuard interface...
 Confirming working candidate to Coordinator...
 ✓ VPN tunnel established successfully!
 ```
+
+It then holds the tunnel until Ctrl-C: the tunnel ends with the program.
 
 **Required local capabilities:**
 
@@ -103,7 +104,7 @@ sudo setcap cap_net_admin+eip "$(command -v iogrid)"
 | `WireGuard interface creation needs CAP_NET_ADMIN` | Capabilities missing on the binary | Run the `setcap` above |
 | `timeout waiting for provider binding (provider_wg_public_key="", candidates=N)` | Daemon's peer-binder loop isn't seeing the session or can't post back its WG pubkey | Check `journalctl -u iogridd -n 50` on the daemon host for `"upsert peer failed"` (#536). On the cluster side, check `vpn-svc` postgres SELECT includes `provider_wg_public_key` cols (#536 fix in ead6581) |
 | `confirm candidate: unexpected status 500` | SDK posted wrong field names OR daemon registered private-only candidates | (1) Bump SDK to v0.1.1-cli+ (e0cbb2b fixed JSON tag mismatch). (2) Run the installer on the provider again with `IOGRID_PUBLIC_IP=<reachable-ip>` (#557) |
-| `✓ established` but no traffic flows | Data plane gap — provider daemon isn't NAT-forwarding inner packets | Track #529 path c (Linux TUN + iptables MASQUERADE in daemon) |
+| `✓ established` but no traffic flows | Data plane gap — provider daemon isn't NAT-forwarding inner packets | See step 5 |
 
 ---
 
@@ -111,11 +112,13 @@ sudo setcap cap_net_admin+eip "$(command -v iogrid)"
 
 **Expected:** the IP returned must DIFFER from your machine's baseline
 exit IP. Identical IP means the tunnel handshake succeeded but the
-provider isn't forwarding bytes — track #529.
+provider isn't forwarding bytes: look at that provider's daemon.
 
 **CI verification:** `.github/workflows/vpn-e2e-smoke.yml` runs this
 every 3 hours, and by hand, against the live deployment + a long-lived test
-customer. While no machine is online in the region nothing can be tested: the
+customer. It connects to Frankfurt, or when no machine is online there to the first region
+that has one. When no region has one, the run is red. When the two secrets for the
+test customer are not set nothing can be tested: the
 run then says so and ends as cancelled, neither green nor red. While the runs of the
 timer are red, or could test nothing for 7 days, one open issue with the title
 `vpn-e2e-smoke, run by the timer, is not green` says so; a green run closes it,

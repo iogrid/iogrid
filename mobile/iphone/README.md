@@ -30,3 +30,5 @@ COMMIT=$(git rev-parse HEAD) bash scripts/build.sh phone   # for an iPhone, not 
 ```
 
 Both build `tests/main.swift` first and run it. The simulator has no VPN: whether it connects shows only a real iPhone.
+A pull request that changes the app runs the first on a Mac of GitHub and keeps the pictures
+([`iphone-app.yml`](../../.github/workflows/iphone-app.yml)).

@@ -9,7 +9,7 @@
 # /usr/local/bin (or ~/.local/bin if no sudo). After install:
 #
 #   iogrid login --api-key=KEY --customer-id=ID
-#   iogrid vpn connect --region us-east-1
+#   iogrid vpn connect
 #
 # Closes #527. Distinct from installer/install.sh which installs the
 # provider-side `iogridd` daemon — that's the residential machine
@@ -114,7 +114,7 @@ fi
 
 echo
 echo "Next steps:"
-echo "  1. Get an API key + customer ID at https://iogrid.org/customer/vpn"
+echo "  1. Get an API key + customer ID at https://iogrid.org/builds"
 echo "  2. iogrid login --api-key=YOUR_KEY --customer-id=YOUR_ID"
-echo "  3. iogrid vpn connect --region us-east-1"
-echo "  4. curl ifconfig.me      # verify your exit IP changed"
+echo "  3. iogrid vpn connect    # Ctrl-C ends it"
+echo "  4. curl ifconfig.me      # in a second terminal: another address than before"

@@ -137,15 +137,17 @@ test("on a phone: the code, read somewhere else, leads to the page that she want
   expect(cookies.map((c) => c.name)).not.toContain("iogrid-code");
 });
 
+/** The same two at the console. */
+const at = async (page: Page) => (await (await page.request.get(`${grid.adminUrl}/api/auth/session`)).json())?.user?.email;
+async function ask(page: Page, email: string) {
+  await page.goto(`${grid.adminUrl}/people`);
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the code" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Look in your mail");
+  return read(page, email);
+}
+
 test("an administrator comes in to the console with a code, on a phone too, and nobody else", async () => {
-  const at = async (page: Page) => (await (await page.request.get(`${grid.adminUrl}/api/auth/session`)).json())?.user?.email;
-  const ask = async (page: Page, email: string) => {
-    await page.goto(`${grid.adminUrl}/people`);
-    await page.getByLabel("Your mail address").fill(email);
-    await page.getByRole("button", { name: "Send me the code" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Look in your mail");
-    return read(page, email);
-  };
   for (const page of [await onPhone(), await (await browser.newContext({ ...devices["iPhone 15"], javaScriptEnabled: false })).newPage()]) {
     const n = mails.sent.length;
     await ask(page, BOSS);
@@ -302,6 +304,33 @@ test("the fifth code of an hour is the last one, for a stranger as for a guest",
     said.push(await read(page, email));
   }
   expect(said[0]).toBe(said[1]);
+  await inIdentity((sql) => sql`DELETE FROM sign_in_codes`);
+});
+
+test("a stranger uses up the codes of an administrator, who still comes in where he has been before", async () => {
+  await inIdentity((sql) => sql`DELETE FROM sign_in_codes`);
+  const his = await onPhone();
+  const comesIn = async () => {
+    const n = mails.sent.length;
+    await ask(his, BOSS);
+    await field(his).fill(await mails.code(BOSS, n));
+    await his.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(his).toHaveURL(`${grid.adminUrl}/people`);
+    expect(await at(his)).toBe(BOSS);
+  };
+  await comesIn();
+  await his.context().clearCookies({ name: /session-token/ });
+  expect(await at(his)).toBeUndefined();
+
+  await inIdentity((sql) => sql`INSERT INTO sign_in_codes (address, mailbox, browser) SELECT ${BOSS}, ${BOSS}, '' FROM generate_series(1, 5)`);
+  const n = mails.sent.length;
+  const stranger = await onLaptop();
+  await stranger.goto(`${grid.adminUrl}/people`);
+  await stranger.getByLabel("Your mail address").fill(BOSS);
+  await stranger.getByRole("button", { name: "Send me the code" }).click();
+  await expect(stranger.getByText("Too many codes were asked for")).toBeVisible();
+  expect(mails.sent.length).toBe(n);
+  await comesIn();
   await inIdentity((sql) => sql`DELETE FROM sign_in_codes`);
 });
 

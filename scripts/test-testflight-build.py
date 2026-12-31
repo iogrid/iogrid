@@ -176,7 +176,8 @@ class TheWorkflow(unittest.TestCase):
         self.assertEqual(re.findall(r"^  (\w+):", self.triggers, re.M), ["workflow_dispatch", "pull_request"])
         for path in ("scripts/testflight-build.py", "scripts/test-testflight-build.py",
                      "mobile/ios/scripts/ios_signing.py", "mobile/ios/scripts/test_ios_signing.py",
-                     "mobile/ios/scripts/requirements.txt", ".github/workflows/testflight-build.yml"):
+                     "mobile/ios/scripts/requirements.txt", ".github/workflows/mobile-ios-ci.yml",
+                     ".github/workflows/testflight-build.yml"):
             self.assertIn(f"\n      - {path}\n", self.triggers)
             self.assertTrue((SCRIPTS.parent / path).is_file(), path)
         self.assertIn("python3 scripts/test-testflight-build.py\n", self.tests)

@@ -8,9 +8,8 @@
 //	iogrid phone open "My Android phone"     # a phone in the cloud, see phone.go
 //	iogrid up IMAGE --port 8080              # an own program that stays, see programs.go
 //	iogrid login --api-key=KEY --customer-id=ID  # stores the key for the VPN
-//	iogrid vpn connect --region us-east-1   # bring tunnel up
+//	iogrid vpn connect                      # bring tunnel up, until Ctrl-C
 //	iogrid vpn status                       # show current session
-//	iogrid vpn disconnect                   # bring tunnel down
 //	iogrid logout
 //
 // All state lives in ~/.config/iogrid/. The binary talks to
@@ -20,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -75,11 +75,11 @@ func main() {
 		cmdLogout(os.Args[2:])
 	case "vpn":
 		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "usage: iogrid vpn <connect|disconnect|status>")
+			fmt.Fprintln(os.Stderr, "usage: iogrid vpn <connect|regions|doctor|status|disconnect>")
 			os.Exit(1)
 		}
 		switch os.Args[2] {
-		case "connect":
+		case "connect", "run": // "run" is what the README said when only that one held the tunnel
 			cmdVPNConnect(os.Args[3:])
 		case "disconnect":
 			cmdVPNDisconnect(os.Args[3:])
@@ -89,8 +89,6 @@ func main() {
 			cmdVPNDoctor(os.Args[3:])
 		case "regions":
 			cmdVPNRegions(os.Args[3:])
-		case "run":
-			cmdVPNRun(os.Args[3:])
 		default:
 			fmt.Fprintf(os.Stderr, "unknown vpn subcommand: %s\n", os.Args[2])
 			os.Exit(1)
@@ -117,9 +115,9 @@ Usage:
   iogrid run IMAGE -- ARGUMENTS   # the same, and it ends by itself
   iogrid ls | logs PROGRAM | stop PROGRAM
   iogrid login --api-key=KEY --customer-id=ID    # for the VPN; the others take IOGRID_API_KEY
-  iogrid vpn connect --region <r> [--coordinator=URL]
-  iogrid vpn run --region <r>     # connect + heartbeat-loop (recommended)
-  iogrid vpn regions              # list available regions
+  iogrid vpn connect              # VPN on, until you press Ctrl-C. It takes the region with the most machines online
+  iogrid vpn connect --region R   # the same through the region R
+  iogrid vpn regions              # the regions that have a machine online
   iogrid vpn disconnect
   iogrid vpn status
   iogrid vpn doctor       # connectivity self-check
@@ -127,7 +125,7 @@ Usage:
   iogrid version
   iogrid help
 
-For the VPN run "iogrid login" first, then "iogrid vpn connect --region us-east-1".`)
+For the VPN run "iogrid login" first, then "iogrid vpn connect".`)
 }
 
 // --- login / logout ---------------------------------------------------------
@@ -163,7 +161,7 @@ func cmdLogin(args []string) {
 		die("write credentials: %v", err)
 	}
 	fmt.Printf("✓ Logged in as %s (coordinator: %s)\n", *customerID, *coordinator)
-	fmt.Println("Now run: iogrid vpn connect --region us-east-1")
+	fmt.Println("Now run: iogrid vpn connect")
 }
 
 func cmdLogout(args []string) {
@@ -214,10 +212,13 @@ func terminateRemoteSessions(creds credentials) {
 
 // --- vpn connect / disconnect / status -------------------------------------
 
+// cmdVPNConnect opens the tunnel and holds it until SIGINT or SIGTERM. It must not return before: the tunnel's
+// interface ends with this process.
 func cmdVPNConnect(args []string) {
 	fs := flag.NewFlagSet("connect", flag.ExitOnError)
-	region := fs.String("region", "us-east-1", "Region to connect to (us-east-1, eu-west-1, ap-south-1, ...)")
+	asked := fs.String("region", "", "Region to connect to, see \"iogrid vpn regions\" (default: the one with the most machines online)")
 	coordinatorOverride := fs.String("coordinator", "", "Override coordinator URL (debug only)")
+	refreshInterval := fs.Duration("refresh-interval", 30*time.Second, "Heartbeat interval")
 	_ = fs.Parse(args)
 
 	creds, err := readCredentials()
@@ -236,7 +237,11 @@ func cmdVPNConnect(args []string) {
 		die("coordinator unreachable at %s: %v", coordinator, err)
 	}
 
-	fmt.Printf("Connecting to iogrid VPN (region=%s, coordinator=%s)...\n", *region, coordinator)
+	region, err := chooseRegion(coordinator, *asked)
+	if err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("Connecting to iogrid VPN (region=%s, coordinator=%s)...\n", region, coordinator)
 
 	client := vpn.NewBastionClient(coordinator, creds.CustomerID, creds.APIKey)
 	if os.Getenv("IOGRID_VERBOSE") != "" {
@@ -245,14 +250,14 @@ func cmdVPNConnect(args []string) {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	if err := client.Connect(ctx, *region); err != nil {
+	if err := client.Connect(ctx, region); err != nil {
 		// Map common failure modes to actionable hints.
 		msg := err.Error()
 		switch {
 		case strings.Contains(msg, "401"):
 			die("api key rejected. Mint a fresh one at https://iogrid.org/customer/vpn and `iogrid login` again.")
 		case strings.Contains(msg, "503"):
-			die("no providers in region %q. Try `iogrid vpn regions` to see what's online.", *region)
+			die("no providers in region %q. Try `iogrid vpn regions` to see what's online.", region)
 		case strings.Contains(msg, "no candidates to check"):
 			die("provider returned 0 ICE candidates. The provider may be unreachable behind NAT — try a different --region.")
 		case strings.Contains(msg, "create tun") && strings.Contains(msg, "operation not permitted"):
@@ -262,21 +267,32 @@ func cmdVPNConnect(args []string) {
 		}
 	}
 
-	// Persist session state so `iogrid vpn status` + `iogrid vpn disconnect` work
-	// (the SDK exposes sessionID/ifName as private fields — we store what we
-	// know from the Connect log output for now; future revision should expose
-	// them via getters on BastionClient).
-	state := sessionState{
-		Region:      *region,
-		ConnectedAt: time.Now(),
-	}
-	_ = writeSessionState(state)
+	// For `iogrid vpn status`. The session's ID is not in it: the SDK does not give it out.
+	_ = writeSessionState(sessionState{Region: region, ConnectedAt: time.Now()})
 
 	fmt.Println()
-	fmt.Println("✓ VPN tunnel established. Verify your exit IP:")
-	fmt.Println("    curl ifconfig.me")
-	fmt.Println()
-	fmt.Println("Run `iogrid vpn disconnect` when done.")
+	fmt.Println("✓ VPN tunnel established. It stays open until you press Ctrl-C here.")
+	fmt.Println("  To see your new address, in another terminal: curl ifconfig.me")
+
+	ticker := time.NewTicker(*refreshInterval)
+	defer ticker.Stop()
+	var bytesIn, bytesOut uint64
+	for {
+		select {
+		case <-ctx.Done():
+			fmt.Println("\nDisconnecting...")
+			if err := client.Disconnect(context.Background()); err != nil {
+				fmt.Fprintf(os.Stderr, "disconnect: %v\n", err)
+			}
+			_ = os.Remove(sessionStatePath())
+			fmt.Println("✓ Tunnel closed.")
+			return
+		case <-ticker.C:
+			if err := client.RefreshMetrics(ctx, bytesIn, bytesOut); err != nil {
+				fmt.Fprintf(os.Stderr, "refresh: %v (will retry next tick)\n", err)
+			}
+		}
+	}
 }
 
 func cmdVPNDisconnect(args []string) {
@@ -306,85 +322,67 @@ func cmdVPNDisconnect(args []string) {
 	fmt.Println("✓ VPN tunnel closed.")
 }
 
-// cmdVPNRun is connect + heartbeat-every-30s + clean Disconnect on SIGINT/SIGTERM.
-// The user-facing equivalent of running the daemon — keeps the session alive
-// past the coordinator's idle-cleanup window (default 5 min).
-func cmdVPNRun(args []string) {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	region := fs.String("region", "us-east-1", "Region to connect to")
-	refreshInterval := fs.Duration("refresh-interval", 30*time.Second, "Heartbeat interval")
-	_ = fs.Parse(args)
+// vpnRegion is a region with its machines, as GET /v1/vpn/regions lists them.
+type vpnRegion struct {
+	Region           string `json:"region"`
+	HealthyProviders int    `json:"healthy_providers"`
+	TotalProviders   int    `json:"total_providers"`
+}
 
-	creds, err := readCredentials()
+func vpnRegions(coordinator string) ([]vpnRegion, error) {
+	c := &http.Client{Timeout: 5 * time.Second}
+	resp, err := c.Get(coordinator + "/v1/vpn/regions")
 	if err != nil {
-		die("not logged in — run: iogrid login")
+		return nil, fmt.Errorf("coordinator unreachable: %w", err)
 	}
-
-	client := vpn.NewBastionClient(creds.Coordinator, creds.CustomerID, creds.APIKey)
-	if os.Getenv("IOGRID_VERBOSE") != "" {
-		client.Verbose = true
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d from coordinator", resp.StatusCode)
 	}
-	ctx, cancel := signalContext()
-	defer cancel()
-
-	fmt.Printf("Connecting to region=%s...\n", *region)
-	if err := client.Connect(ctx, *region); err != nil {
-		die("connect: %v", err)
+	var out struct {
+		Regions []vpnRegion `json:"regions"`
 	}
-	state := sessionState{Region: *region, ConnectedAt: time.Now()}
-	_ = writeSessionState(state)
-	fmt.Printf("✓ VPN tunnel established. Refreshing every %s. Ctrl-C to disconnect.\n", refreshInterval)
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode response: %w", err)
+	}
+	return out.Regions, nil
+}
 
-	ticker := time.NewTicker(*refreshInterval)
-	defer ticker.Stop()
-	var bytesIn, bytesOut uint64
-	for {
-		select {
-		case <-ctx.Done():
-			fmt.Println("\nDisconnecting...")
-			if err := client.Disconnect(context.Background()); err != nil {
-				fmt.Fprintf(os.Stderr, "disconnect: %v\n", err)
-			}
-			_ = os.Remove(sessionStatePath())
-			fmt.Println("✓ Tunnel closed.")
-			return
-		case <-ticker.C:
-			if err := client.RefreshMetrics(ctx, bytesIn, bytesOut); err != nil {
-				fmt.Fprintf(os.Stderr, "refresh: %v (will retry next tick)\n", err)
-			}
+// chooseRegion returns the region that was asked for, or else the one with the most machines online. Of several
+// with as many it is the first in the coordinator's list.
+func chooseRegion(coordinator, asked string) (string, error) {
+	if asked != "" {
+		return asked, nil
+	}
+	regions, err := vpnRegions(coordinator)
+	if err != nil {
+		return "", err
+	}
+	var best vpnRegion
+	for _, r := range regions {
+		if r.HealthyProviders > best.HealthyProviders {
+			best = r
 		}
 	}
+	if best.Region == "" {
+		return "", errors.New("no VPN machine is online in any region right now. Try again in a few minutes")
+	}
+	return best.Region, nil
 }
 
 // cmdVPNRegions lists every region with at least one healthy provider
 // + provider counts. Customers use it to pick --region for vpn connect.
 func cmdVPNRegions(args []string) {
-	coordinator := coordinatorFromEnvOrDefault()
-	c := &http.Client{Timeout: 5 * time.Second}
-	resp, err := c.Get(coordinator + "/v1/vpn/regions")
+	regions, err := vpnRegions(coordinatorFromEnvOrDefault())
 	if err != nil {
-		die("coordinator unreachable: %v", err)
+		die("%v", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		die("status %d from coordinator", resp.StatusCode)
-	}
-	var out struct {
-		Regions []struct {
-			Region           string `json:"region"`
-			HealthyProviders int    `json:"healthy_providers"`
-			TotalProviders   int    `json:"total_providers"`
-		} `json:"regions"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		die("decode response: %v", err)
-	}
-	if len(out.Regions) == 0 {
+	if len(regions) == 0 {
 		fmt.Println("no regions with healthy providers right now — try again in a few minutes")
 		return
 	}
 	fmt.Printf("%-20s %-10s %-10s\n", "REGION", "HEALTHY", "TOTAL")
-	for _, r := range out.Regions {
+	for _, r := range regions {
 		fmt.Printf("%-20s %-10d %-10d\n", r.Region, r.HealthyProviders, r.TotalProviders)
 	}
 }
@@ -420,22 +418,13 @@ func cmdVPNDoctor(args []string) {
 		herr == nil && hresp != nil && hresp.StatusCode == 200,
 		"check internet connectivity + DNS resolution for api.iogrid.org")
 
-	// 3. coordinator returns providers for default region
-	region := "us-east-1"
-	presp, perr := c.Get(coordinator + "/v1/vpn/regions/" + region + "/providers")
-	providerCount := -1
-	if perr == nil && presp != nil {
-		body, _ := io.ReadAll(presp.Body)
-		presp.Body.Close()
-		var p map[string]interface{}
-		_ = json.Unmarshal(body, &p)
-		if cnt, ok := p["count"].(float64); ok {
-			providerCount = int(cnt)
-		}
+	// 3. a region to connect to, chosen as "vpn connect" does it
+	region, rerr := chooseRegion(coordinator, "")
+	if rerr != nil {
+		check("a VPN machine is online", false, rerr.Error())
+	} else {
+		check(fmt.Sprintf("a VPN machine is online (region %s)", region), true, "")
 	}
-	check(fmt.Sprintf("providers available in %s (count=%d)", region, providerCount),
-		providerCount > 0,
-		"no providers online in this region — try a different --region or wait")
 
 	// 4. STUN reachable (UDP)
 	stun, sterr := firstSTUN(stunServers, 3*time.Second)

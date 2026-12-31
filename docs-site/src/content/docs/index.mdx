@@ -1,27 +1,25 @@
 ---
-title: iogrid — the open mesh for compute
+title: ioGrid documentation
 description: >-
-  iogrid is a transparent mesh network for bandwidth, Docker, GPU, and iOS-build
-  workloads. Providers share idle capacity and see every byte categorized in
-  real time. Customers buy at 30–60% below market.
+  Builds of iPhone and Android apps, phones in the browser, speech and a VPN
+  app, on computers that their owners share. All of it by invitation.
 template: splash
 hero:
   tagline: >-
-    Bandwidth, compute, GPU, and iOS-build CI — bought from a global mesh of
-    consenting home devices. Live audit dashboard for every provider. No Hola
-    redux.
+    Builds, phones in the browser, speech and a VPN app, on computers that
+    their owners share. All of it by invitation.
   image:
     file: ../../assets/logo.svg
   actions:
-    - text: Customer quickstart (5 min)
+    - text: Begin
       link: /getting-started/quickstart/
       icon: right-arrow
       variant: primary
-    - text: Become a provider
+    - text: Share a machine
       link: /getting-started/provider-quickstart/
-      icon: external
+      icon: right-arrow
       variant: secondary
-    - text: View on GitHub
+    - text: The code on GitHub
       link: https://github.com/iogrid/iogrid
       icon: github
       variant: minimal
@@ -29,74 +27,44 @@ hero:
 
 import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
 
-## Four workloads, one daemon
+## What you can use today
 
-iogrid is a single horizontally-integrated mesh. The same provider daemon, the
-same coordinator, the same auth and billing, the same transparency layer — what
-varies is the workload module.
-
-<CardGrid stagger>
-  <Card title="Bandwidth proxy" icon="seti:rss">
-    Residential proxy at **$0.30–0.60/GB**, 10–30× under enterprise pricing.
-    Geo-targeted, session-sticky, fully metered.
+<CardGrid>
+  <Card title="Builds" icon="seti:apple">
+    Your iPhone app is built on a Mac, your Android app on Linux, each in a
+    virtual machine of its own. [How to order one](/workloads/ios-build/).
   </Card>
-  <Card title="Docker compute" icon="seti:docker">
-    Containers on idle home Linux + Mac providers. **$0.02–0.10/CPU-hour**
-    with cgroup isolation and approved-registry-only image policy.
+  <Card title="Phones in the browser" icon="laptop">
+    An iPhone or an Android phone in your browser, with your app on it. Open one
+    at [iogrid.org/phones](https://iogrid.org/phones).
   </Card>
-  <Card title="GPU / AI inference" icon="seti:cuda">
-    NVIDIA on Linux, **MLX on Apple Silicon**. Per-VRAM scheduling.
-    **$0.20–2.00/GPU-hour** depending on GPU class.
+  <Card title="Speech" icon="comment">
+    A program of yours sends sound and gets text, or sends text and gets a voice.
+    [The calls](/api/overview/#speech).
   </Card>
-  <Card title="iOS build CI" icon="seti:apple">
-    By invitation. **0.5 GRID per started minute**, on a test network, without
-    value. Ephemeral Tart VMs on real Macs. No 24-hour lease minimum like EC2 Mac.
+  <Card title="VPN" icon="seti:lock">
+    An app for the iPhone. [More about it](https://iogrid.org/vpn).
   </Card>
 </CardGrid>
 
-## Why iogrid, not Bright Data / Honeygain / Salad
+You are invited first: [write to us](https://manassa.om/#contact). What each thing
+costs is on the page [Prices](/billing/plans/).
 
-| | iogrid | Residential-proxy incumbents | Compute marketplaces |
-|---|---|---|---|
-| Workload mix | Bandwidth · Docker · GPU · iOS-build | Bandwidth only | Compute only |
-| Provider sees what flows | **Live category labels, per-byte audit** | Opaque ToS | Limited dashboard |
-| Provider payout | For builds: $GRID on a test network, without value. Planned: cash · free VPN · charity | Cash only | Cash or crypto |
-| Customer pricing | $0.30/GB · 0.5 GRID per started minute of a build | $5–15/GB | n/a |
-| Brand legacy | Built post-Hola, transparency-first | Hola scandal in lineage | Gamer-GPU niche |
+## What is not open yet
 
-The full master comparison lives in
-[Competitive landscape](/concepts/overview/#competitive-landscape).
+These three cannot be ordered, and there is no price for them:
 
-## Status
+- [a connection through somebody's home](/workloads/proxy/)
+- [your own containers on somebody's computer](/workloads/compute/)
+- [AI models on somebody's graphics card](/workloads/gpu/)
 
-- **Phase 0:** infrastructure + scaffolding — _in progress_
-- **Phase 1:** closed beta with 100 providers — _Q3 2026 target_
-- **Phase 2:** open onboarding + $GRID launch — _Q1 2027 target_
+Each page has a link where you can leave your address. We write once, when it opens.
 
-The roadmap is public:
-[github.com/iogrid/iogrid/blob/main/docs/ROADMAP.md](https://github.com/iogrid/iogrid/blob/main/docs/ROADMAP.md).
-
-## Get started in 5 minutes
+## Read on
 
 <CardGrid>
-  <LinkCard
-    title="I'm a customer"
-    description="Spin up an API key, pull a proxy session, run your first iOS build."
-    href="/getting-started/quickstart/"
-  />
-  <LinkCard
-    title="I'm a provider"
-    description="One command. Watch every byte that flows through your IP."
-    href="/getting-started/provider-quickstart/"
-  />
-  <LinkCard
-    title="I'm an integrator"
-    description="REST + gRPC, four official SDKs, OpenAPI spec, sandbox keys."
-    href="/api/overview/"
-  />
-  <LinkCard
-    title="I'm doing diligence"
-    description="Architecture, security model, $GRID tokenomics, legal posture."
-    href="/concepts/overview/"
-  />
+  <LinkCard title="How ioGrid works" href="/concepts/overview/" />
+  <LinkCard title="Share a machine" href="/getting-started/provider-quickstart/" />
+  <LinkCard title="What the owner of a machine sees" href="/concepts/transparency/" />
+  <LinkCard title="Privacy and safety" href="/security/privacy/" />
 </CardGrid>

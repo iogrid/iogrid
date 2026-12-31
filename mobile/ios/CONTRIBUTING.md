@@ -253,7 +253,7 @@ to see the screen anyway:
 
 Swift that needs nothing of the phone goes into a file of its own, and its
 test into native/ios/tests/main.swift: scripts/test-swift.sh runs that on any
-Mac. The check of each pull request does, and scripts/build-for-simulator.sh.
+Mac, and scripts/build-for-simulator.sh does it first.
 
 ### 23. Maestro `- back` is unreliable on iOS for Expo Router stacks
 
