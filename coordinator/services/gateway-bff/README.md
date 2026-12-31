@@ -72,7 +72,6 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                  | Notes                                              |
 | ------ | ------------------------------------- | -------------------------------------------------- |
 | GET    | `/vpn/account?workspace_id=`          | Tier + bandwidth usage view.                       |
-| POST   | `/vpn/upgrade`                        | Returns a Stripe Checkout URL for upgrade.         |
 
 ### Smoke
 

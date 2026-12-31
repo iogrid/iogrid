@@ -127,11 +127,10 @@ type AntiabuseClient interface {
 	ListFilters(ctx context.Context, req *abusev1.ListFiltersRequest) (*abusev1.ListFiltersResponse, error)
 }
 
-// BillingClient backs /customer/usage and Stripe checkout.
+// BillingClient backs /customer/usage.
 type BillingClient interface {
 	GetSubscription(ctx context.Context, req *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error)
 	ListUsage(ctx context.Context, req *billingv1.ListUsageRequest) (*billingv1.ListUsageResponse, error)
-	CreateCheckoutSession(ctx context.Context, req *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error)
 }
 
 // BillingEarningsClient is the earnings of one machine for an administrator, and
@@ -707,14 +706,6 @@ func (a *billingAdapter) ListUsage(ctx context.Context, req *billingv1.ListUsage
 		}
 		return r.Msg, nil
 	})
-}
-
-func (a *billingAdapter) CreateCheckoutSession(ctx context.Context, req *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error) {
-	r, err := a.c.CreateCheckoutSession(ctx, connect.NewRequest(req))
-	if err != nil {
-		return nil, err
-	}
-	return r.Msg, nil
 }
 
 // --- billing earnings adapter ---------------------------------------------

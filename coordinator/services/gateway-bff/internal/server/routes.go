@@ -481,7 +481,6 @@ func Mount(deps Deps) func(chi.Router) {
 			r.Route("/vpn", func(r chi.Router) {
 				r.Use(auth.RequireAuth)
 				r.Get("/account", api.GetVPNAccount)
-				r.Post("/upgrade", api.UpgradeVPN)
 				// config-for-platform proxies to vpn-gateway and streams
 				// the per-platform artefact (.conf | .mobileconfig | QR
 				// payload) straight to the browser.

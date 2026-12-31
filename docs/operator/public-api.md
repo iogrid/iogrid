@@ -178,7 +178,7 @@ else. Handlers are in
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
 | | `amount` | at least 1 GRID, at most what is available, within the limits of the day |
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
-| `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
+| `GET /vpn/account` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /vpn/home` | nothing | the user from the login: his computers, as providers-svc knows them, and his devices at program-gateway. `{"on": false}` while it is switched off |
 | `POST /vpn/home/devices` | `computer`, a provider id | one of the user's own providers, else 404. program-gateway asks providers-svc again whose it is and in which country, and the computer itself whether its owner has said yes. The answer is the settings file with the pass, once |

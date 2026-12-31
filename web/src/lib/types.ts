@@ -667,11 +667,6 @@ export interface VPNAccount {
   upgrade_available: boolean;
 }
 
-export interface CheckoutSessionResponse {
-  checkoutUrl: string;
-  sessionId?: string;
-}
-
 // ---- the tokens of a workspace --------------------------------------------
 
 /** Something that changed what a workspace can use. */
