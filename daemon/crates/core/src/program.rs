@@ -53,7 +53,8 @@ const AWAKE: Duration = Duration::from_secs(15 * 60);
 /// From the beginning of one such try to the next.
 const AWAKE_AGAIN: Duration = Duration::from_secs(3600);
 
-/// The two files between this program and root.
+/// The two files between this program and root. On Windows the first one is only the memory of this
+/// program: the job there hears the wish with [`crate::answer`].
 #[derive(Debug, Clone)]
 pub struct Files {
     wish: PathBuf,
@@ -112,7 +113,13 @@ fn where_root_says(state_dir: &Path) -> Option<PathBuf> {
     listens(state_dir).then(said_file)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn where_root_says(_: &Path) -> Option<PathBuf> {
+    use iogrid_platform_windows::update_host::{listens, said_file};
+    listens().then(said_file)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn where_root_says(_: &Path) -> Option<PathBuf> {
     None
 }
@@ -124,7 +131,9 @@ fn by_hand() -> String {
     #[cfg(target_os = "linux")]
     if iogrid_platform_linux::is_from_a_package() {
         return "It comes with the updates of this system, from its package manager.".into();
-    } else if !iogrid_platform_linux::update_host::takes_updates() {
+    }
+    #[cfg(any(target_os = "linux", windows))]
+    if !iogrid_update::ours::takes_updates() {
         return format!("This build does not update itself. {command}");
     }
     command.into()
@@ -614,7 +623,13 @@ impl Program {
         words
     }
 
-    /// What it says of itself on the control socket.
+    /// What it wants of root now.
+    pub fn wish(&self) -> Option<Wish> {
+        let files = self.files.lock().clone()?;
+        std::fs::read_to_string(files.wish).ok()?.parse().ok()
+    }
+
+    /// What it says of itself to whoever may ask.
     pub fn itself(&self) -> Itself {
         let words = self.words();
         let can = self.can();
@@ -809,6 +824,7 @@ mod tests {
             self.program.now.lock().held_since = Instant::now().checked_sub(SETTLED);
             self.program.go_on();
             assert_eq!(self.wish(), "install 9.0.1\n");
+            assert_eq!(self.program.wish(), "install 9.0.1\n".parse().ok());
         }
 
         fn wish(&self) -> String {

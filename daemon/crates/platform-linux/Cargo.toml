@@ -13,9 +13,8 @@ name = "iogrid_platform_linux"
 path = "src/lib.rs"
 
 [features]
-# For installer/test/updates.sh: where the versions are, says the environment (src/update_host.rs).
-# It does not compile into a release.
-update-kit = []
+# For installer/test/updates.sh, see iogrid-update. It does not compile into a release.
+update-kit = ["iogrid-update/update-kit"]
 
 [dependencies]
 anyhow = { workspace = true }

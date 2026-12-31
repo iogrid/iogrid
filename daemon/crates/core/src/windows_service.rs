@@ -1,4 +1,4 @@
-//! `iogridd run` as a Windows service.
+//! `iogridd run` as a Windows service, and the job that gets new versions as another one.
 //!
 //! The Service Control Manager starts the same command as a person would. It
 //! then expects the process to connect back within 30 seconds, to report its
@@ -6,17 +6,20 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use iogrid_platform_windows::SERVICE_NAME;
+use iogrid_platform_windows::{update_host, SERVICE_NAME};
+use iogrid_update::PROGRAM;
 use tokio::sync::Notify;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
 };
-use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
+use windows_service::service_control_handler::{
+    self, ServiceControlHandlerResult, ServiceStatusHandle,
+};
 use windows_service::{define_windows_service, service_dispatcher};
 
 /// `StartServiceCtrlDispatcher` in a process the service manager did not start.
@@ -26,12 +29,22 @@ const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
 define_windows_service!(ffi_service_main, service_main);
+define_windows_service!(ffi_job_main, job_main);
 
 /// Run as a service if the service manager started this process, and return
 /// when it is stopped. `false` means a person started it: run in the
 /// foreground.
 pub fn run_as_service() -> Result<bool> {
-    match service_dispatcher::start(SERVICE_NAME, ffi_service_main) {
+    was_a_service(service_dispatcher::start(SERVICE_NAME, ffi_service_main))
+}
+
+/// The same for the service `iogrid-update`.
+pub fn run_the_job() -> Result<bool> {
+    was_a_service(service_dispatcher::start(PROGRAM, ffi_job_main))
+}
+
+fn was_a_service(ended: windows_service::Result<()>) -> Result<bool> {
+    match ended {
         Ok(()) => Ok(true),
         Err(windows_service::Error::Winapi(e))
             if e.raw_os_error() == Some(ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) =>
@@ -53,32 +66,7 @@ fn service_main(_args: Vec<OsString>) {
 fn serve() -> Result<()> {
     let stop = Arc::new(Notify::new());
     let on_stop = stop.clone();
-    let manager = service_control_handler::register(SERVICE_NAME, move |control| match control {
-        ServiceControl::Stop | ServiceControl::Shutdown => {
-            on_stop.notify_one();
-            ServiceControlHandlerResult::NoError
-        }
-        ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
-        _ => ServiceControlHandlerResult::NotImplemented,
-    })
-    .context("register with the Windows service manager")?;
-    let report = |current_state, controls_accepted, exit_code| {
-        manager.set_service_status(ServiceStatus {
-            service_type: ServiceType::OWN_PROCESS,
-            current_state,
-            controls_accepted,
-            exit_code: ServiceExitCode::Win32(exit_code),
-            checkpoint: 0,
-            wait_hint: Duration::ZERO,
-            process_id: None,
-        })
-    };
-
-    report(
-        ServiceState::Running,
-        ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
-        0,
-    )?;
+    let manager = Manager::hears(SERVICE_NAME, move || on_stop.notify_one())?;
     let cli = crate::Cli::parse();
     let state_dir = cli
         .state_dir
@@ -89,12 +77,73 @@ fn serve() -> Result<()> {
         .and_then(|rt| rt.block_on(crate::run_daemon(&state_dir, &cli, Some(stop))));
     // A failure must reach the service manager, or it would not start the
     // service again.
-    report(
-        ServiceState::Stopped,
-        ServiceControlAccept::empty(),
-        u32::from(result.is_err()),
-    )?;
+    manager.ended(u32::from(result.is_err()))?;
     result
+}
+
+/// The job ends itself when a new version should do it, and the service manager starts that one: it
+/// takes every end that nobody has asked for as a failure.
+fn job_main(_args: Vec<OsString>) {
+    let (say, ends) = mpsc::channel();
+    let stop = say.clone();
+    let stop = move || {
+        let _ = stop.send(0);
+    };
+    let Ok(manager) = Manager::hears(PROGRAM, stop) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        if let Err(e) = update_host::stay() {
+            println!("it cannot look for new versions: {e}");
+        }
+        let _ = say.send(1);
+    });
+    // What it has started ends with this process, wherever it is.
+    let _ = manager.ended(ends.recv().unwrap_or(1));
+}
+
+/// The service manager of Windows, for a service of this process.
+struct Manager(ServiceStatusHandle);
+
+impl Manager {
+    /// The service runs now, and `stop` is called when it should end.
+    fn hears(service: &str, stop: impl Fn() + Send + 'static) -> Result<Self> {
+        let hear = move |control| match control {
+            ServiceControl::Stop | ServiceControl::Shutdown => {
+                stop();
+                ServiceControlHandlerResult::NoError
+            }
+            ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+            _ => ServiceControlHandlerResult::NotImplemented,
+        };
+        let manager = service_control_handler::register(service, hear)
+            .context("register with the Windows service manager")?;
+        let takes = ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN;
+        let manager = Self(manager);
+        manager.report(ServiceState::Running, takes, 0)?;
+        Ok(manager)
+    }
+
+    fn ended(&self, code: u32) -> windows_service::Result<()> {
+        self.report(ServiceState::Stopped, ServiceControlAccept::empty(), code)
+    }
+
+    fn report(
+        &self,
+        current_state: ServiceState,
+        controls_accepted: ServiceControlAccept,
+        code: u32,
+    ) -> windows_service::Result<()> {
+        self.0.set_service_status(ServiceStatus {
+            service_type: ServiceType::OWN_PROCESS,
+            current_state,
+            controls_accepted,
+            exit_code: ServiceExitCode::Win32(code),
+            checkpoint: 0,
+            wait_hint: Duration::ZERO,
+            process_id: None,
+        })
+    }
 }
 
 /// A service has no console: write the log next to the state.

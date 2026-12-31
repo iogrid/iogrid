@@ -12,6 +12,11 @@ description = "iogridd update — how a machine gets a new version of iogridd wi
 name = "iogrid_update"
 path = "src/lib.rs"
 
+[features]
+# For installer/test/updates.sh and updates.ps1: where the versions are, says the environment (src/ours.rs).
+# It does not compile into a release.
+update-kit = []
+
 [dependencies]
 base64 = "0.22"
 ring = "0.17"

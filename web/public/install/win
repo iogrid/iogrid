@@ -2,7 +2,8 @@
 #
 #   first time   the command with your code, from https://iogrid.org/onboard:
 #                  $env:IOGRID_PAIR_CODE='<code>'; iwr -useb https://iogrid.org/install/win | iex
-#   update       iwr -useb https://iogrid.org/install/win | iex
+#   update       a new version comes by itself (docs/adr/0030). By hand:
+#                  iwr -useb https://iogrid.org/install/win | iex
 #
 # It downloads the program, checks it, asks the server if the code is good, and starts
 # the Windows service "iogridd". If the new program does not come up, program, service,
@@ -16,10 +17,14 @@
 #   IOGRID_CHANGE_ACCOUNT=1 the machine is paired, and the code comes from another
 #                           account: move the machine there
 #
-# Plain ASCII and no "exit": the text runs inside the window of the person.
+# Plain ASCII and no "exit" for a person: the text runs inside his window.
 # installer/README.md says how it is tested.
 
-function Install-Iogrid {
+# Only the job that gets new versions gives this: the folder where it has put one.
+param([string]$Update)
+
+# $from: that folder. $how gets a mark when the old program may be stopped.
+function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'    # Windows PowerShell downloads very slowly with it
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -31,6 +36,13 @@ function Install-Iogrid {
     $program = Join-Path $folder 'iogridd.exe'
     $new = Join-Path $folder 'iogridd.new.exe'
     $old = Join-Path $folder 'iogridd.old.exe'
+    # The service of the system that gets new versions, see update_host.rs in
+    # daemon/crates/platform-windows. The journal is there while it changes the program.
+    $job = 'iogrid-update'
+    $updater = Join-Path $folder 'iogrid-update.exe'
+    $updates = Join-Path $folder 'update'
+    $journal = Join-Path $updates 'job\journal'
+    $busy = 'This computer is updating itself right now. Nothing was changed. Run this again in ten minutes.'
     $state = Join-Path $env:ProgramData 'iogrid'
     # The program used the profile of the person before it ran as a service.
     $profileState = if ($env:IOGRID_PROFILE_STATE) { $env:IOGRID_PROFILE_STATE } else { Join-Path $env:USERPROFILE '.iogrid' }
@@ -42,9 +54,9 @@ function Install-Iogrid {
     function Test-Identity([string]$path) {
         (Test-Path (Join-Path $path 'key.pem')) -and (Test-Path (Join-Path $path 'cert.pem'))
     }
-    function Get-ServiceEntry { Get-CimInstance Win32_Service -Filter "Name='$service'" }
-    function Set-ServiceEntry([string]$path, [string]$startName) {
-        $result = Get-ServiceEntry | Invoke-CimMethod -MethodName Change -Arguments @{
+    function Get-ServiceEntry([string]$name = $service) { Get-CimInstance Win32_Service -Filter "Name='$name'" }
+    function Set-ServiceEntry([string]$path, [string]$startName, [string]$name = $service) {
+        $result = Get-ServiceEntry $name | Invoke-CimMethod -MethodName Change -Arguments @{
             PathName = $path; StartMode = 'Automatic'; StartName = $startName; StartPassword = ''
         }
         if ($result.ReturnValue -ne 0) { throw "Windows refused the service settings (code $($result.ReturnValue))." }
@@ -69,23 +81,92 @@ function Install-Iogrid {
     function Get-KeyHash([string]$path) { (Get-FileHash -Algorithm SHA256 (Join-Path $path 'key.pem')).Hash }
     # Wait until the program is up, and see that the service keeps the same process for a
     # moment: one that starts again and again is not up. Returns what the program says.
+    # The job asks the new program itself how it is. In here it opens nothing in the state
+    # folder, because the account of the service could lead it somewhere else.
     function Wait-Up {
         $good = 0
         $last = 0
         for ($i = 0; $i -lt 40 -and $good -lt 3; $i++) {
             Start-Sleep -Seconds 1
-            $said = & $program status
-            # 4 = it runs but is not paired.
-            $up = $LASTEXITCODE -eq 0 -or ($LASTEXITCODE -eq 4 -and -not $paired)
+            $up = $true
+            if (-not $from) {
+                $said = & $program status
+                # 4 = it runs but is not paired.
+                $up = $LASTEXITCODE -eq 0 -or ($LASTEXITCODE -eq 4 -and -not $paired)
+            }
             $entry = Get-ServiceEntry
             if ($up -and $entry.State -eq 'Running' -and $entry.ProcessId -eq $last) { $good++ } else { $good = 0 }
             $last = $entry.ProcessId
         }
         if ($good -lt 3) {
-            Get-Content (Join-Path $state 'iogridd.log') -Tail 20 -ErrorAction SilentlyContinue | Write-Host
+            if (-not $from) { Get-Content (Join-Path $state 'iogridd.log') -Tail 20 -ErrorAction SilentlyContinue | Write-Host }
             throw "The program does not come up. $said"
         }
         $said
+    }
+    # A file that has just been in use may still be held for a moment.
+    function Remove-Soon([string]$path) {
+        for ($i = 0; Test-Path $path; $i++) {
+            try { Remove-Item $path -Recurse -Force } catch { if ($i -ge 20) { throw } }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    # The job runs what lies there with all rights, so nobody but the system and
+    # administrators may change anything there.
+    function Protect-Folder {
+        & icacls.exe $folder /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+        & icacls.exe $folder /reset /T /C /Q | Out-Null
+        # The third one is the installer of Windows itself.
+        $may = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+        $sid = [Security.Principal.SecurityIdentifier]
+        foreach ($path in $folder, (Split-Path $folder)) {
+            $acl = Get-Acl $path
+            # Write, delete, change the rights or the owner, and the short words for them.
+            $others = $acl.GetAccessRules($true, $true, $sid) | Where-Object {
+                $_.AccessControlType -eq 'Allow' -and $may -notcontains $_.IdentityReference.Value -and
+                -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                ([int]$_.FileSystemRights -band 0x500D0156)
+            }
+            if ($others -or $may -notcontains $acl.GetOwner($sid).Value) {
+                throw "others than administrators can change $path."
+            }
+        }
+    }
+    function Test-Updates {
+        # Its reason is no error of this script.
+        $ErrorActionPreference = 'Continue'
+        & $program update-host --can 2>&1 | Out-Null
+        $LASTEXITCODE -eq 0
+    }
+    # Set up the job with the program that runs now, or take it away when that one does not
+    # know it or the folder is not safe. The program runs already, so a step that fails is no
+    # more than a line. Returns whether new versions come by themselves.
+    function Set-Updates {
+        $ErrorActionPreference = 'Stop'
+        try {
+            if (Get-ServiceEntry $job) { Stop-Service $job -Force }
+            # What it has noted and saved is of the versions before.
+            Remove-Soon $updates
+            Remove-Soon $updater
+            if (Test-Updates) {
+                Protect-Folder
+                Copy-Item $program $updater
+                $command = "`"$updater`" update-host"
+                if (-not (Get-ServiceEntry $job)) {
+                    New-Service -Name $job -BinaryPathName $command -DisplayName 'iogrid updates' -Description 'Gets new versions of iogrid when nobody uses this computer.' -StartupType Automatic | Out-Null
+                }
+                Set-ServiceEntry $command 'LocalSystem' $job
+                # It ends when a new version should do its work, and Windows starts that one.
+                & sc.exe failure $job reset= 86400 actions= restart/10000/restart/10000/restart/60000 | Out-Null
+                & sc.exe failureflag $job 1 | Out-Null
+                Start-Service $job
+                return $true
+            }
+        } catch {
+            Say "New versions of the program will not come by themselves: $_ Run this command again, or do it from time to time."
+        }
+        if (Get-ServiceEntry $job) { & sc.exe delete $job | Out-Null }
+        $false
     }
     # "iogridd pair". It reads the code from IOGRID_PAIR_CODE, because other programs can
     # read a command line. It prints what it says; its exit code is in $LASTEXITCODE.
@@ -140,7 +221,10 @@ function Install-Iogrid {
         return
     }
 
-    $paired = Test-Identity $state
+    if (-not $from -and (Test-Path $journal) -and (Get-ServiceEntry $job).State -eq 'Running') { throw $busy }
+
+    # A new version by itself is for the machine that it is: no question about that then.
+    $paired = $from -or (Test-Identity $state)
     $adopt = $null
     if (-not $paired -and (Test-Identity $profileState)) {
         $adopt = $profileState
@@ -153,6 +237,8 @@ function Install-Iogrid {
     $byHand = @(Get-Running | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId })
     foreach ($process in $byHand) {
         $number = $process.ProcessId
+        # The job ends all that it has started, so it could not start this one again.
+        if ($from) { throw "Somebody has started another iogridd by hand (process $number). Nothing was changed." }
         if (Get-Option $process '--vpn-svc') { throw "Process $number runs as a VPN exit, which needs Linux. Stop it, then run this again." }
         $theirs = Get-Option $process '--state-dir'
         if (-not $theirs) { $theirs = if (Test-Identity $profileState) { $profileState } else { $state } }
@@ -168,12 +254,14 @@ function Install-Iogrid {
     }
 
     # A program that this installer does not know would make the new one fail.
-    $port = 7777
-    $ours = Join-Path $(if ($adopt) { $adopt } else { $state }) 'config.toml'
-    if ((Test-Path $ours) -and (Get-Content -Raw $ours) -match '(?m)^ui_listen = ".*:(\d+)"') { $port = [int]$Matches[1] }
-    $holder = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($holder -and @(Get-Running | ForEach-Object ProcessId) -notcontains $holder.OwningProcess) {
-        throw "Process $($holder.OwningProcess) uses port $port, which iogridd needs. If it is an iogridd, stop it. Then run this again."
+    if (-not $from) {
+        $port = 7777
+        $ours = Join-Path $(if ($adopt) { $adopt } else { $state }) 'config.toml'
+        if ((Test-Path $ours) -and (Get-Content -Raw $ours) -match '(?m)^ui_listen = ".*:(\d+)"') { $port = [int]$Matches[1] }
+        $holder = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($holder -and @(Get-Running | ForEach-Object ProcessId) -notcontains $holder.OwningProcess) {
+            throw "Process $($holder.OwningProcess) uses port $port, which iogridd needs. If it is an iogridd, stop it. Then run this again."
+        }
     }
 
     if (-not $paired -and -not $code) {
@@ -190,14 +278,15 @@ function Install-Iogrid {
     $changed = $false
     $swapped = $false
     $done = $false
-    $hadState = Test-Path $state
+    $paused = $false    # the job is stopped
+    $hadState = $from -or (Test-Path $state)
     $stateFiles = 'config.toml', 'cert.pem', 'key.pem'
     $saved = $null    # what was in them; in memory, because key.pem is a secret
     try {
-        Say "Downloading $url"
+        if ($from) { Copy-Item (Join-Path $from 'iogridd.exe') $new -Force } else { Say "Downloading $url" }
         # Three times: "latest" may be replaced while this runs, and for a moment
         # the program and its checksum are not from the same version.
-        for ($try = 1; ; $try++) {
+        for ($try = 1; -not $from; $try++) {
             try {
                 Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new
                 Invoke-WebRequest -UseBasicParsing -Uri "$url.sha256" -OutFile $sum
@@ -217,15 +306,17 @@ function Install-Iogrid {
 
         # --- identity
 
-        # Only the service, the system and administrators may read the key.
-        New-Item -ItemType Directory -Force $state | Out-Null
-        & icacls.exe $state /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
-        & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "The rights of $state could not be set. Nothing was changed." }
-        $saved = @{}
-        foreach ($name in $stateFiles) {
-            $path = Join-Path $state $name
-            if (Test-Path $path) { $saved[$name] = [IO.File]::ReadAllBytes($path) }
+        if (-not $from) {
+            # Only the service, the system and administrators may read the key.
+            New-Item -ItemType Directory -Force $state | Out-Null
+            & icacls.exe $state /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+            & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "The rights of $state could not be set. Nothing was changed." }
+            $saved = @{}
+            foreach ($name in $stateFiles) {
+                $path = Join-Path $state $name
+                if (Test-Path $path) { $saved[$name] = [IO.File]::ReadAllBytes($path) }
+            }
         }
         if ($adopt) {
             Say "Using the identity in $adopt. That folder stays until 'iogridd uninstall', and is not used any more."
@@ -247,7 +338,15 @@ function Install-Iogrid {
 
         # --- replace and start
 
+        # The job may have begun while this one asked and downloaded. It puts back what it
+        # has begun when it starts again.
+        if (-not $from -and (Get-ServiceEntry $job).State -eq 'Running') {
+            $paused = $true
+            Stop-Service $job -Force
+            if (Test-Path $journal) { throw $busy }
+        }
         $changed = $true
+        $how.Changed = $true
         foreach ($process in $byHand) { Say "Stopping a program that somebody started by hand: $($process.CommandLine)" }
         Stop-Iogridd
         if (Get-Running) { throw 'Another iogridd comes back whenever it is stopped. Stop what starts it, then run this again.' }
@@ -262,7 +361,7 @@ function Install-Iogrid {
         Set-ServiceEntry $command $account
         & sc.exe failure $service reset= 86400 actions= restart/10000/restart/10000/restart/60000 | Out-Null
         & sc.exe failureflag $service 1 | Out-Null
-        Start-Service $service
+        try { Start-Service $service } catch { throw "The program does not come up. $_" }
 
         $answer = Wait-Up
         $changed = $false
@@ -313,8 +412,12 @@ function Install-Iogrid {
             }
         }
         Remove-Item $new, $sum -Force -ErrorAction SilentlyContinue
+        if ($paused -and -not $done) { Start-Service $job }
         if (-not (Get-ChildItem $folder -Force)) { Remove-Item $folder }
     }
+    # The job puts the new program in its own place when it has seen that it works.
+    if ($from) { return }
+    $byItself = Set-Updates
 
     # The last step, when the new program runs. So a program that does not come up leaves
     # no entry on the server, neither in this account nor in another one.
@@ -330,8 +433,19 @@ function Install-Iogrid {
     }
 
     Say $answer
-    Say 'Done. It starts by itself from now on. To update it, run the same command without the code.'
+    Say $(if ($byItself) { 'Done. It starts by itself from now on, and new versions come by themselves.' } else { 'Done. It starts by itself from now on. To update it, run the same command without the code.' })
     Say "State, in an administrator window: & '$program' status    Log: $(Join-Path $state 'iogridd.log')"
 }
 
+if ($Update) {
+    # The version before this one makes this call. So its shape, the place of the program in
+    # that folder, the numbers and "[iogrid] " stay as they are. 1: the old program goes on as
+    # it was. 3: it was stopped.
+    $how = @{}
+    try { Install-Iogrid $Update $how } catch {
+        Write-Host "[iogrid] $_"
+        exit $(if ($how.Changed) { 3 } else { 1 })
+    }
+    exit 0
+}
 Install-Iogrid

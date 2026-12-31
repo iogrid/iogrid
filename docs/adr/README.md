@@ -41,3 +41,4 @@
 - [0027 — A customer's program on a Mac: one small Linux machine for each run](./0027-a-customers-program-on-a-mac.md)
 - [0028 — The VPN in disguise: where a network stops WireGuard](./0028-a-vpn-in-disguise.md)
 - [0029 — A Linux computer gets new versions as a Mac does, and our own key says whose they are](./0029-a-linux-computer-updates-itself.md)
+- [0030 — A Windows computer gets new versions by itself, through a service of the system](./0030-a-windows-computer-updates-itself.md)

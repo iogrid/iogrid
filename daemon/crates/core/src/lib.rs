@@ -18,7 +18,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod answer;
 mod awake;
 pub mod capability_report;
@@ -868,18 +868,18 @@ impl Supervisor {
             let program = self.program.clone();
             self.bridge.update = Some(Arc::new(move || program.press()));
         }
-        #[cfg(target_os = "linux")]
-        match answer::listen(&self.config.state_dir) {
-            Ok(listener) => {
+        #[cfg(any(target_os = "linux", windows))]
+        match answer::Door::open(&self.config.state_dir) {
+            Ok(door) => {
                 let program = self.program.clone();
                 let state = self.config.state_dir.clone();
                 program.use_files(program::Files::of_the_service(&state));
-                let answers = answer::serve(listener, program.clone());
+                let answers = answer::serve(door, program.clone());
                 tasks.spawn(async {
                     answers.await;
                     Ok(())
                 });
-                // The installer sets up the job of root when this program has proved itself.
+                // The installer sets up the job for new versions when this program has proved itself.
                 tasks.spawn(async move {
                     loop {
                         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -889,7 +889,7 @@ impl Supervisor {
             }
             Err(e) => tracing::warn!(
                 error = %e,
-                "root cannot ask this program how it is, so no new version comes by itself"
+                "nobody can ask this program how it is, so no new version comes by itself"
             ),
         }
 
