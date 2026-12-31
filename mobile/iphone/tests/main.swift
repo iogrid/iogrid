@@ -30,6 +30,10 @@ check("an order survives the way to the tunnel", Order(text: order.text) == orde
 check("the values of this start come before the saved ones", Order.choose(options: [Order.key: order.text], saved: [Order.key: older.text]) == order)
 check("without them the saved ones count", Order.choose(options: ["is-on-demand": 1], saved: [Order.key: older.text]) == older)
 check("what the first version of the app saved is no order", Order.choose(options: nil, saved: ["peerPublicKey": "x"]) == nil)
+var hidden = order
+hidden.isDisguised = true
+check("the disguise is a new order, and the tunnel hears of it", hidden != order && Order(text: hidden.text) == hidden)
+check("an order of version 2.1 is one without a word about it", Order(text: #"{"place":"ch-zurich","shield":"ads","account":"1","customer":"2","privateKey":"3","publicKey":"4"}"#) == order)
 let told = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(Message.go(order)))
 if case .go(let heard) = told { check("the tunnel hears the order", heard == order) } else { check("the tunnel hears the order", false) }
 
