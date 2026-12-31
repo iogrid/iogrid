@@ -64,6 +64,7 @@ if [ "$what" = pictures ]; then
   part "tests on iOS"
   xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
   xcrun simctl install "$phone" "$app"
+  ditto -c -k --keepParent "$app" build/iogrid.app.zip # for a phone in the browser, on which somebody tries it
   part "simulator"
   xcrun simctl spawn "$phone" log stream --level error --predicate 'process == "iogrid"' >build/app.log 2>&1 &
   for scene in "${@:-off}"; do
