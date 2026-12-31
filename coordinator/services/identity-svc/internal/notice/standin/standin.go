@@ -230,7 +230,7 @@ func ulid(s string) bool {
 // signInCode is the one notice that an older service has for everybody.
 var signInCode = []byte(`{"credential":true,"defaultLanguage":"en",
 	"values":{"code":{"type":"string","pattern":"[0-9]{6}"},"validMinutes":{"type":"integer","minimum":1,"maximum":15}},
-	"texts":{"en":{"subject":"Your sign-in code","text":"Your sign-in code: {{code}}, for {{validMinutes}} minutes."}}}`)
+	"texts":{"en":{"subject":"Your sign-in code","text":"Your sign-in code: {{code}}\\n\\nThe code expires in {{validMinutes}} minutes."}}}`)
 
 // The order of the checks is the service's: a repeat comes first, so that it neither costs anything nor
 // fails on the clock.

@@ -3,6 +3,7 @@ package notice_test
 import (
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,46 @@ func TestRegister(t *testing.T) {
 	}
 	if err := c.Call(t.Context(), "ioGrid"); !errors.Is(err, notice.ErrNoTypes) {
 		t.Errorf("Call = %v, want ErrNoTypes", err)
+	}
+}
+
+// The service has a notice for a sign-in code of its own, until it is a newer one. Whoever asks for a code in that moment
+// gets it, and so does everybody after them, also when the older one comes back.
+func TestTheServiceEndsItsOwnCode(t *testing.T) {
+	office := standin.New(t)
+	c, err := notice.New(office.URL, office.TokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	step := func(what string, how standin.How, kind string, want ...string) {
+		t.Helper()
+		office.Set(how)
+		if err := c.SendCode(t.Context(), "ann@example.org", "012345", 10*time.Minute); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		all := office.Mails()
+		if m := all[len(all)-1]; m.Type != kind || !strings.Contains(m.Text, "Your sign-in code: 012345") || !strings.Contains(m.Text, "10 minutes") {
+			t.Errorf("%s: %+v, want a mail of the type %s", what, m, kind)
+		}
+		if got := office.Calls()[calls:]; !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+		calls = len(office.Calls())
+	}
+	old, now := standin.How{Old: true}, standin.How{}
+	step("an older service", old, "sign-in-code", "POST notices")
+	step("a newer one", now, "code", "POST notices", "PUT caller", "PUT notice-types/code", "POST notices")
+	step("it is known now", now, "code", "POST notices")
+	office.ForgetTypes()
+	step("it has lost our type", now, "code", "POST notices", "PUT caller", "PUT notice-types/code", "POST notices")
+	step("the older one is back", old, "sign-in-code", "POST notices", "PUT caller", "POST notices")
+	step("and known", old, "sign-in-code", "POST notices")
+	if n := len(office.Mails()); n != 6 {
+		t.Errorf("%d mails, want 6", n)
+	}
+	if m := office.Mails()[1]; m.Caller != "ioGrid" || m.Subject != "Your sign-in code for ioGrid" {
+		t.Errorf("the mail is %+v", m)
 	}
 }
 

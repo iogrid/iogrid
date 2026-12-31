@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -19,10 +20,24 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
+
+// Caller is our name in the mails of the service.
+const Caller = "ioGrid"
+
+// The notice that carries a sign-in code. An older service has one of its own for everybody. A newer one gives
+// a caller of our kind only what this caller has registered, and refuses the name of its own.
+const (
+	theirCode = "sign-in-code"
+	ourCode   = "code"
+)
+
+//go:embed code.json
+var codeType []byte
 
 const (
 	// again is how long a call without an answer waits for its second try: the
@@ -47,6 +62,7 @@ type Client struct {
 	token   string // the path of the file
 	http    *http.Client
 	again   time.Duration
+	ours    atomic.Bool // the last code went with our own type
 }
 
 // New makes a client for the service at this address. tokenPath is where
@@ -84,20 +100,23 @@ func (c *Client) Ready(ctx context.Context) error {
 // SendCode has the code mailed. The mail says for how long it is good. No error has
 // the code or the address in it.
 func (c *Client) SendCode(ctx context.Context, to, code string, goodFor time.Duration) error {
-	now := time.Now()
 	_, to = mail.Forms(to) // the service takes no letters outside ASCII, and a domain has a form without
-	body, err := json.Marshal(map[string]any{
-		"notice":    "sign-in-code",
-		"to":        map[string]string{"mail": to},
-		"language":  "en",
-		"values":    map[string]any{"code": code, "validMinutes": int(goodFor.Minutes())},
-		"expiresAt": now.Add(goodFor).UTC().Format(time.RFC3339),
-	})
-	if err != nil {
-		return err
+	name := theirCode
+	if c.ours.Load() {
+		name = ourCode
 	}
-	// One name for both tries, so the service sends one mail.
-	got, err := c.twice(ctx, http.MethodPost, "notices", newID(now), body)
+	got, err := c.sendCode(ctx, name, to, code, goodFor)
+	if err == nil && got.status == http.StatusUnprocessableEntity && got.Error == "unknown-notice" {
+		// It is newer than it was, older again, or it has lost our type.
+		name = ourCode
+		if err := c.registerCode(ctx); errors.Is(err, ErrNoTypes) {
+			name = theirCode
+		} else if err != nil {
+			return err
+		}
+		c.ours.Store(name == ourCode)
+		got, err = c.sendCode(ctx, name, to, code, goodFor)
+	}
 	switch {
 	case err != nil:
 		return err
@@ -109,6 +128,29 @@ func (c *Client) SendCode(ctx context.Context, to, code string, goodFor time.Dur
 		return fmt.Errorf("notice: the mail %s still waits at the notification service", word(got.ID))
 	}
 	return nil
+}
+
+func (c *Client) registerCode(ctx context.Context) error {
+	if err := c.Call(ctx, Caller); err != nil {
+		return err
+	}
+	return c.register(ctx, "notice-types/"+ourCode, json.RawMessage(codeType))
+}
+
+func (c *Client) sendCode(ctx context.Context, name, to, code string, goodFor time.Duration) (answer, error) {
+	now := time.Now()
+	body, err := json.Marshal(map[string]any{
+		"notice":    name,
+		"to":        map[string]string{"mail": to},
+		"language":  "en",
+		"values":    map[string]any{"code": code, "validMinutes": int(goodFor.Minutes())},
+		"expiresAt": now.Add(goodFor).UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return answer{}, err
+	}
+	// One name for both tries, so the service sends one mail.
+	return c.twice(ctx, http.MethodPost, "notices", newID(now), body)
 }
 
 // answer is what the service says; no field has something of the request in it.

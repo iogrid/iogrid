@@ -51,8 +51,6 @@ const (
 	longestEnd = 6 * day
 	// learns is how often a notification service that cannot take our types is asked whether it can now.
 	learns = 10 * time.Minute
-	// caller is our name in the mails.
-	caller = "ioGrid"
 )
 
 // next is when a mail whose try has just begun may be tried again: after 2, 4, 8, 16, 32 minutes, and
@@ -416,7 +414,7 @@ func (b *Box) again(ctx context.Context) bool {
 func (b *Box) register(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := b.Post.Call(ctx, caller); err != nil {
+	if err := b.Post.Call(ctx, notice.Caller); err != nil {
 		return err
 	}
 	for name, t := range b.types {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice/standin"
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
@@ -81,7 +82,7 @@ func mail(kind string, f facts, where string) (subject, text string, err error) 
 	if err := json.Unmarshal(raw, &given); err != nil {
 		return "", "", err
 	}
-	return t.Render(caller, given)
+	return t.Render(notice.Caller, given)
 }
 
 // advertising are words that a filter of spam counts. The sign-in codes leave from the same sender:
