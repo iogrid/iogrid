@@ -44,7 +44,8 @@ Why the sockets are not in `build-gateway`:
 
 - **Trust.** That process holds the key of the customers' secrets, the login of the database and of the object store. The
   parser of binary messages from strangers does not belong beside them. `demo-gateway` has one token for one call.
-- **Roll-out.** Each push to `main` rolls every service (READ `coordinator-ci.yml`). A stream ends 5 s after the signal to
+- **Roll-out.** Each push to `main` rolls every service (READ `coordinator-ci.yml`; since 28 December 2026 only those it
+  changes). A stream ends 5 s after the signal to
   stop (READ `shared/server`), and a demo lasts as long as its owner wants. `demo-gateway` gives its demos to the next pod (section 13), `build-gateway` need not.
 - **Load.** 10 demos at 3 Mbit/s are 30 Mbit/s in and 30 out. That takes nothing from the uploads of builds here, and the
   memory is bounded: at most about 5 MiB per demo (a line of 2 MiB, and one message of 1 MiB in each hand), 50 MiB for 10.
