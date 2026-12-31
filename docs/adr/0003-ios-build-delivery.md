@@ -114,7 +114,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `protocol` | what the program understands: 2 is this ADR. With less, or without it, a Mac gets no builds |
 | `runner` | `tart` (default) or `native`: it builds without a VM |
 | `max_builds` | how many builds it takes at a time (default 1); our own limit counts as well |
-| `cannot_build` | why it can take none now, in its own words. It then gets none. `preparing: ` comes first if the Mac is getting ready by itself, for example while it makes its image: the customer then reads that, and not that it has a problem |
+| `cannot_build` | why it can take none now, in its own words. It then gets none. `preparing: ` comes first if the Mac is getting ready by itself, for example while it makes its image: the customer then reads that, and not that it has a problem. `too little space: ` comes first if its disk is too full, also when one of our builds takes the space: then the service knows from its own list that one runs there, or ended less than a minute ago, and the customer reads that he waits for a free Mac |
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them. An image that the Mac made itself has the name that `tart_image` has for its version of Xcode |
 | `off_done` | the number of the last order of the owner to switch something off that this Mac has done, 0 for none ([ADR 0011](0011-a-mac-joins-without-the-terminal.md)). A program that leaves it out does not know such orders and gets none |

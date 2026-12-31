@@ -58,6 +58,8 @@ in events and in the daemon, and `android_build` in the table of `workloads-svc`
 | `off_done` | the number of the last order of the owner to switch something off that this provider has done, and 0 for none ([ADR 0011](../../adr/0011-a-mac-joins-without-the-terminal.md)). Missing: an older program, which gets no such order |
 
 `max_builds`, `cannot_build`, `cannot_start`, `cannot_fetch`, `protocol` stay, and count for both platforms together.
+A `cannot_build` that begins with `too little space: ` is no fault of the provider while an order runs there: those that wait for it then count as
+waiting for a free machine.
 
 The answer may take up to 10 seconds when there is nothing new for this provider, and comes at once when there is (ADR 0003, section 3). A provider gives
 an answer 15 seconds.
