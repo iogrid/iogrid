@@ -83,3 +83,5 @@ enum Coordinator {
         var isNobodyThere: Bool { code == "no_provider" || error == "no_peer_available" }
     }
 }
+
+let brokenOnPurpose: Int = "this line must turn the check red"
