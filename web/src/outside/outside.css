@@ -6,7 +6,7 @@
 /* the public page: a Mac that earns, a phone in the browser, and the price between them */
 .io {
   --public-lit: #08703F; /* the bar of the logo */
-  --public-left: #0e1a1e; /* the logo lies on the full sun, in the dark too */
+  --public-left: #0a1330; /* the logo lies on the full sun, in the dark too */
 }
 
 .io:has(.stage.front) > .top {
@@ -178,7 +178,7 @@ ul.say {
   padding: 12px 18px;
   border-radius: 22px;
   background: #fff;
-  color: #0e1a1e;
+  color: #0a1330;
   font: 600 1.0625rem/1 var(--fd);
   white-space: nowrap;
 }
@@ -232,7 +232,7 @@ ul.say {
   background: #fff;
   display: flex;
   flex-direction: column;
-  color: #0e1a1e;
+  color: #0a1330;
 }
 .ap .h {
   padding: 1.2em 2.4em 1em;
@@ -482,7 +482,7 @@ ul.say {
   aspect-ratio: 1;
   translate: 0 -50%;
   border-radius: 50%;
-  border: min(124px, 9.4vw) solid light-dark(#0b7c8f, #6fd0e0);
+  border: min(124px, 9.4vw) solid light-dark(#1f6fe0, #6fd0e0);
 }
 .door > .plate {
   grid-area: 1 / 1 / 2 / -1;

@@ -6,7 +6,7 @@ import type { Route } from "next";
 
 import type { TellMe } from "@/components/home/home";
 import { SIGNS } from "@/components/home/signs";
-import { SOON } from "@/content/products";
+import { SOON, VPN } from "@/content/products";
 import { cn } from "@/lib/utils";
 import { Button, ButtonLink, tone, useSay, Wire, type StageSide } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
@@ -43,9 +43,9 @@ export function Services({ macs, phones, left, right, link, tellMe }: ServicesPr
             <div className={cn(tone(left.tone, left.on), "side gv")}>
               <Sign />
               <span className="tx">
-                <b>{does}</b> <small>{now ?? which}</small>
+                <b>{does}</b> <small>{now ?? (s.runs && !s.shares ? "is coming" : which)}</small>
               </span>
-              <Wire on={!!now} soon={!s.runs} />
+              <Wire on={!!now} soon={!s.shares} />
             </div>
             <Link className="mid" href={(s.runs ? link(s.page) : s.page) as Route}>
               <Sign />
@@ -76,8 +76,8 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
   }
   if (service.runs) {
     return (
-      <ButtonLink look="word" href={link(service.page)}>
-        {service.key === "computers" ? "My programs" : service.key === "vpn" ? "Add a device" : "Build an app"}
+      <ButtonLink look="word" href={service.page === VPN.page ? service.page : link(service.page)}>
+        {service.key === "computers" ? "My programs" : service.key !== "vpn" ? "Build an app" : service.shares ? "Add a device" : "See the app"}
       </ButtonLink>
     );
   }

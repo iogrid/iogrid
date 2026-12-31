@@ -91,6 +91,16 @@ export const PRODUCTS = {
   },
 } as const satisfies Record<string, Product>;
 
+/**
+ * The VPN is a thing of its own: an app for the iPhone, for invited people. It has no price yet, and nobody earns with it:
+ * the places are computers of ours. When people share their own line, it becomes one of the products above.
+ */
+export const VPN = {
+  page: "/vpn",
+  /** What everybody has in a month without paying (vpn-svc has it). */
+  freeGB: 2,
+} as const;
+
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 
 /** What 1 GRID costs (billing-svc has it). */
@@ -132,12 +142,12 @@ export const MY_PHONES = "/phones";
  */
 export const SOON = {
   vpn: {
-    name: "VPN",
-    what: "Websites see a home somewhere else, not you.",
-    closed: "The VPN is not open yet.",
-    opens: "the VPN opens",
+    name: "VPN for Android and computers",
+    what: "Go online from another country on Android, Windows, Linux and Mac too.",
+    closed: "The VPN for Android and computers is not open yet.",
+    opens: "the VPN opens for Android and computers",
     more: [
-      ["Through a home, not a data centre", "Your phone or computer leaves the internet somewhere else."],
+      ["The iPhone has it already", "By invitation, with places all over the world."],
       ["From the same balance", "One balance pays for all of ioGrid."],
       ["No price and no date yet", "We say both when we know them."],
     ],
