@@ -15,8 +15,8 @@ const KnownFor = 31 * 24 * time.Hour
 
 // Forget takes out of the connections that ended long ago whose they were: the number of the customer, the keys and the
 // address in the tunnel. Which computer it was, when and how much stays, so that its owner can show that the network was
-// at work there. All connections that a customer had on one day get the same new number, which
-// belongs to nobody, so the count of customers of a day stays right.
+// at work there. All connections that a customer had on one day get the same new number, which belongs to nobody, so the
+// count of customers of a day stays right.
 func Forget(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	done, err := pool.Exec(ctx, `
 		WITH old AS (
@@ -28,7 +28,7 @@ func Forget(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 		)
 		UPDATE vpn_sessions s
 		   SET customer_id = nobody.number, customer_wg_public_key = NULL, client_public_key = NULL, inner_ip = NULL,
-		       payment_authorization = NULL, forgotten_at = now()
+		       payment_authorization = NULL, mlkem768_key = NULL, mlkem768_answer = NULL, forgotten_at = now()
 		  FROM old JOIN nobody USING (customer_id, day)
 		 WHERE s.id = old.id`, KnownFor, "day", "UTC")
 	if err != nil {
