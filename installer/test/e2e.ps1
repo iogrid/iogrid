@@ -140,14 +140,17 @@ function Test-TheJob([string]$when) {
 # The window breaks the lines of an error where it likes.
 function Test-Said([string]$words) { if (-not ($out -replace '\s').Contains(($words -replace '\s'))) { throw "FAIL: it does not say '$words'" } }
 # Runs the installer as a person does, in Windows PowerShell. $script:rc is not 0
-# if it stopped with an error.
+# if it stopped with an error. The options are in its environment and not in the text of the
+# command: that text has once arrived without the first of them, and the installer went on.
 function Install-With([hashtable]$options = @{}) {
-    $lines = @("`$env:IOGRID_RELEASE_URL='$downloads'", "`$env:IOGRID_COORDINATOR_URL='$coordinator'")
-    foreach ($name in $options.Keys) { $lines += "`$env:$name='$($options[$name])'" }
-    $lines += "iwr -useb $downloads/install | iex"
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ($lines -join '; ') 2>&1 | Out-String | Tee-Object -Variable text | Write-Host
-    $script:rc = $LASTEXITCODE
-    $script:out = $text
+    $given = @{ IOGRID_RELEASE_URL = $downloads; IOGRID_COORDINATOR_URL = $coordinator } + $options
+    foreach ($name in $given.Keys) { if (-not $given[$name]) { throw "FAIL: $name is empty" } }
+    try {
+        foreach ($name in $given.Keys) { Set-Item "Env:$name" $given[$name] }
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb $downloads/install | iex" 2>&1 | Out-String | Tee-Object -Variable text | Write-Host
+        $script:rc = $LASTEXITCODE
+        $script:out = $text
+    } finally { foreach ($name in $given.Keys) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } }
 }
 function Get-ProviderId { (Select-String -Path (Join-Path $state 'config.toml') -Pattern '^provider_id = "(.*)"').Matches[0].Groups[1].Value }
 function Wait-Up([string]$when, [string]$folder = $state) {
@@ -175,7 +178,11 @@ function Test-OnlyTheService([string]$when) {
 
 if ((Test-Path $program) -or (Test-Path $state)) { throw 'This machine has iogrid already; the test would remove it.' }
 New-Item -ItemType Directory -Force $latest | Out-Null
-Copy-Item (Join-Path $PSScriptRoot '..\install.ps1') (Join-Path $work 'www\install')
+# The installer of this test does not know where the real programs are: nothing answers at port 9.
+$real = "'https://releases.iogrid.org'"
+$text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\install.ps1'))
+if (-not $text.Contains($real)) { throw "FAIL: install.ps1 does not name $real any more; change this test" }
+[IO.File]::WriteAllText((Join-Path $work 'www\install'), $text.Replace($real, "'http://127.0.0.1:9'"))
 Offer $Iogridd
 $env:LISTEN_ADDR = '127.0.0.1:18080'
 $env:IOGRID_SERVICE_TOKEN = $serviceToken
@@ -200,7 +207,7 @@ try {
     # The real script, which takes itself for one without the rights, and in place of
     # the window that Windows opens a function that looks at what it is told.
     $question = '-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)'
-    $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\install.ps1'))
+    $text = [IO.File]::ReadAllText((Join-Path $work 'www\install'))
     if (-not $text.Contains($question)) { throw 'FAIL: install.ps1 asks for its rights in another way; change this step' }
     function Start-Process([string]$file, [string]$Verb, [switch]$Wait, [switch]$PassThru, [string[]]$ArgumentList) {
         $script:asked = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1]))

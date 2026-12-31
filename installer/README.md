@@ -235,7 +235,7 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -362,3 +362,7 @@ run them only on a machine that can be thrown away.
 another processor for about an hour. Run it by hand after a change of what gets new versions on Linux
 (`daemon/crates/update`, `update_host.rs` of `platform-linux`, the parts of `install.sh` for it).
 For Windows it does all of that by itself: the job `windows-updates` builds two versions and walks `test/updates.ps1`.
+
+The same Windows steps also run without GitHub: `test/windows_steps.py` takes them out of `installer-ci.yml`, the programs and
+the test programs are compiled on Linux, and `test/own-windows.ps1` runs them on a new Windows Server 2025 that turns itself off.
+A new step of these jobs comes along by itself, or `windows_steps.py` says that it does not know it.
