@@ -199,7 +199,7 @@ impl System for Host {
                 fs::remove_file(file)?;
             }
         }
-        let curl = self.mac.call("/usr/bin/curl", &[]);
+        let curl = || self.mac.call("/usr/bin/curl", &[]);
         let address = format!("{RELEASES}/v{version}/iogrid.pkg");
         tools::load(curl, PROTOCOL, &address, LARGEST, &part)?;
         Ok(fs::rename(part, package)?)

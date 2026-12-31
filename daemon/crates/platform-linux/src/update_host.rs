@@ -192,8 +192,11 @@ impl Host {
     /// Get a file of this version. One that is larger does not fill the disk: the system ends
     /// curl then. An older curl looks only at what the server says of the size.
     fn get(&self, version: Version, name: &str, most: u64, part: &Path) -> Result<(), No> {
-        let mut curl = self.tool("prlimit");
-        curl.arg(format!("--fsize={}", most + 1)).arg("curl");
+        let curl = || {
+            let mut curl = self.tool("prlimit");
+            curl.arg(format!("--fsize={}", most + 1)).arg("curl");
+            curl
+        };
         let address = format!("{}/v{version}/{name}", self.releases);
         let got = tools::load(curl, PROTOCOL, &address, most, part);
         if part.metadata().is_ok_and(|it| it.len() > most) {

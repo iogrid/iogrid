@@ -49,34 +49,59 @@ pub fn heard(mut command: Command, patience: Duration) -> io::Result<(Option<i32
     Ok((code, words.unwrap_or_default()))
 }
 
+/// So often it goes on at once after a line that broke, if each time brought something.
+const TRIES: u32 = 5;
+
 /// Get `address` into `part`, over https alone unless `protocols` says more. A line that breaks
-/// costs only what is missing: the next call goes on where this one ended.
+/// costs only what is missing: it goes on where it ended, at once, because a laptop may be awake
+/// for a few minutes only. The next call goes on there too.
 pub fn load(
-    mut curl: Command,
+    curl: impl Fn() -> Command,
     protocols: &str,
     address: &str,
     most: u64,
     part: &Path,
 ) -> Result<(), No> {
-    curl.args(["-fsSL", "-C", "-"]);
+    let (mut had, mut tries) = (0, 0);
+    loop {
+        tries += 1;
+        let (code, words) = load_once(curl(), protocols, address, most, part)?;
+        if code == Some(0) {
+            return Ok(());
+        }
+        // The server refused, also to send the rest: then the next try begins anew.
+        let refused = matches!(code, Some(22 | 33 | 36 | 63));
+        if refused {
+            let _ = fs::remove_file(part);
+        }
+        if code == Some(63) {
+            return Err(No::Refused("the file has no end".into()));
+        }
+        let has = part.metadata().map_or(0, |it| it.len());
+        if refused || code.is_none() || has <= had || has > most || tries == TRIES {
+            let last = words.lines().last().unwrap_or("it broke off").trim();
+            return Err(No::Later(format!("the download did not work: {last}")));
+        }
+        had = has;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn load_once(
+    mut curl: Command,
+    protocols: &str,
+    address: &str,
+    most: u64,
+    part: &Path,
+) -> io::Result<(Option<i32>, String)> {
+    // HTTP/2 brings nothing for one file, and it is what broke off on two MacBooks (curl: (92)).
+    curl.args(["-fsSL", "-C", "-", "--http1.1"]);
     curl.args(["--proto", protocols, "--connect-timeout", "20"]);
     // Slower than this for two minutes is as good as gone.
     curl.args(["--speed-limit", "1000", "--speed-time", "120"]);
     curl.args(["--max-filesize", &most.to_string()]).arg("-o");
     curl.arg(part).arg(address);
-    let (code, words) = heard(curl, Duration::from_secs(4 * 3600))?;
-    if code == Some(0) {
-        return Ok(());
-    }
-    // The server refused, also to send the rest: then the next try begins anew.
-    if matches!(code, Some(22 | 33 | 36 | 63)) {
-        let _ = fs::remove_file(part);
-    }
-    if code == Some(63) {
-        return Err(No::Refused("the file has no end".into()));
-    }
-    let last = words.lines().last().unwrap_or("it broke off").trim();
-    Err(No::Later(format!("the download did not work: {last}")))
+    heard(curl, Duration::from_secs(4 * 3600))
 }
 
 /// Whether our service answers a question like that of iogridd. As long as it is there it says
