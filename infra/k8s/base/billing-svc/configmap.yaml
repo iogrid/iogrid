@@ -79,9 +79,6 @@ data:
   # Whether payouts are approved (ADR 0009, section 6): off, or devnet. Switch it on after
   # payout-svc runs and its wallet is filled.
   IOGRID_PAYOUTS: "off"
-  # FILL IN per installation, in its overlay or in billing-svc-secrets: the
-  # address that gets a mail about each new alarm. Empty: nobody does.
-  IOGRID_ALARM_MAIL_TO: ""
 
   # ---- Buying tokens through Ping, the payment service (the same record, section 7) ----
   # FILL IN per installation, in its overlay: the address of Ping, and the public address of

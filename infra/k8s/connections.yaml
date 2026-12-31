@@ -83,9 +83,10 @@ connections:
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   # An alarm when somebody guesses sign-in codes.
   - {from: identity-svc, to: billing-svc, port: 8080, at: "coordinator/services/identity-svc/internal/guess/guess.go"}
+  # The links of its own API: sign in, a second proof, and the word that two accounts became one.
   - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
-  # The notification service that mails sign-in codes is the installation's own (docs/RUNBOOKS.md,
-  # "Sign-in codes"), and so is the rule for it.
+  # The notification service that mails sign-in codes and everything else that people need to know is the
+  # installation's own (docs/RUNBOOKS.md, "Sign-in codes"), and so is the rule for it.
   # Sign-in with Google and Apple.
   - {from: identity-svc, to: internet, port: 443, at: "coordinator/services/identity-svc/internal/oauth/google/google.go"}
 
@@ -102,11 +103,10 @@ connections:
 
   - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go"}
   - {from: billing-svc, to: nats, port: 4222, at: "coordinator/services/billing-svc/internal/metering/metering.go"}
-  # Before what a Mac earned goes into its owner's balance: his workspace, and whether the Mac is good.
+  # Before what a Mac earned goes into its owner's balance: his workspace, and whether the Mac is good. And what
+  # somebody gets a mail about, an alarm for the operators too.
   - {from: billing-svc, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/billing-svc/internal/outside/outside.go"}
   - {from: billing-svc, to: providers-svc, port: 8080, at: "coordinator/services/billing-svc/internal/outside/outside.go"}
-  # The alarms, to the operators of the installation.
-  - {from: billing-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
   - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/stripeapi/stripe.go"} # and Ping, internal/ping/client.go
   # A node of the Solana chain: what has a transaction brought to our wallet?
   - {from: billing-svc, to: internet, port: 443, at: "coordinator/services/billing-svc/internal/chain/chain.go"}

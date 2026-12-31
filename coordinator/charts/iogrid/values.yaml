@@ -118,7 +118,7 @@ services:
       repository: billing-svc
       tag: latest
     allowFrom: [gateway-bff, identity-svc, build-gateway, program-gateway, proxy-gateway, vpn-svc]
-    allowTo: [postgres, nats, identity-svc, providers-svc, smtp, internet, kubernetes-api]
+    allowTo: [postgres, nats, identity-svc, providers-svc, internet, kubernetes-api]
     showsItselfTo: [identity-svc]
   telemetry-svc:
     image:

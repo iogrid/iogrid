@@ -38,7 +38,6 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: identity-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
       ports: [{protocol: TCP, port: 8080}]
-    - ports: [{protocol: TCP, port: 587}]
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

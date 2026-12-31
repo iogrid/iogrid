@@ -584,7 +584,8 @@ const asked = `SELECT w.address, u.id AS user_id, u.id IS NOT NULL OR i.address 
 
 // Open writes one mail to each who waits for it, and that they were told: in one transaction, so
 // that a second call finds nobody. page is where the thing is on the website. The addresses that
-// nobody has vouched for are left out, unless everybody is asked for; they keep their place.
+// nobody has vouched for are left out, unless everybody is asked for; they keep their place. While no mail
+// can leave nobody is told, because each is told only once.
 func (b *Box) Open(ctx context.Context, what, where string, everybody bool) (n int, err error) {
 	f := facts{What: what, Page: where}
 	switch {
@@ -592,6 +593,8 @@ func (b *Box) Open(ctx context.Context, what, where string, everybody bool) (n i
 		return 0, ErrBad
 	case !b.On():
 		return 0, errors.New("mails: this installation writes no such mails, they are switched off")
+	case !b.ready(ctx):
+		return 0, errors.New("mails: no mail can leave now, so nobody was told and all keep their place")
 	}
 	err = pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
 		// The rows are locked first: of two calls at once the second one sees who was told.

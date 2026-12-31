@@ -9,6 +9,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 )
 
@@ -56,7 +57,13 @@ func mailsCommand(args []string, out, errs io.Writer) int {
 		return fail(err)
 	}
 	defer pool.Close()
-	box, err := mails.New(pool, mails.Setting{Site: cfg.SiteURL, Writes: cfg.Mails}, slog.New(slog.NewTextHandler(errs, nil)))
+	var post mails.Post
+	if cfg.NoticeURL != "" {
+		if post, err = notice.New(cfg.NoticeURL, cfg.NoticeTokenPath); err != nil {
+			return fail(err)
+		}
+	}
+	box, err := mails.New(pool, mails.Setting{Site: cfg.SiteURL, Writes: cfg.Mails, Post: post}, slog.New(slog.NewTextHandler(errs, nil)))
 	if err != nil {
 		return fail(err)
 	}

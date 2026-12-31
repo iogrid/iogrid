@@ -694,6 +694,11 @@ func TestOpen(t *testing.T) {
 			t.Errorf("%q opens for %d, %v", bad, n, err)
 		}
 	}
+	e.office.Set(standin.How{Old: true})
+	if n, err := b.Open(bg, "vpn", "/vpn", false); n != 0 || err == nil {
+		t.Errorf("%d were told of a mail that cannot leave: %v", n, err)
+	}
+	e.office.Set(standin.How{})
 	e.states("nobody was told so far")
 
 	// Two operators at once.
