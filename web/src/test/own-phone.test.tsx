@@ -42,6 +42,8 @@ let picture_at: string | undefined;
 let credit: PhoneCredit;
 const GRID = 1_000_000_000;
 let refused: Record<string, [number, string]>;
+/** This installation writes mails. */
+let mails = false;
 /** What is sold to him, with his purchases. Undefined: he may not buy. */
 let shop: object | undefined;
 const TOPUP = "77777777-7777-4777-8777-777777777777";
@@ -51,6 +53,7 @@ const size = (width: number, height: number) => Object.assign(window, { innerWid
 const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
   const { pathname, searchParams } = new URL(url, "http://localhost");
   if (init.method === "POST" && pathname.endsWith("/billing/topups")) return Response.json({ id: TOPUP, pay_at: "https://pay.example/1", state: "waiting" }, { status: 201 });
+  if (pathname === "/api/v1/account/notifications") return Response.json({ prefs: null, mails });
   expect(searchParams.get("workspace_id")).toBe(WORKSPACE);
   const call = `${init.method ?? "GET"} ${pathname.replace(PLACE, "") || "/"}`;
   const no = refused[call];
@@ -286,14 +289,16 @@ describe("the page of a phone", () => {
     });
 
     it.each([
-      ["android", "No connected computer can open it right now."],
-      ["ios", "No connected Mac can open it right now."],
-    ])("says at once that nothing connected can open it (%s), and goes on when one is back", async (platform, title) => {
+      ["android", undefined, "No connected computer can open it right now.", /^For Ada opens by itself if one comes within 24 hours\. You can close this page\. It costs nothing until it is open\.$/],
+      ["ios", "a trusted Mac with macOS 26 or newer", "No connected Mac can open it right now.", /^A trusted Mac with macOS 26 or newer can, and none is here now\. For Ada opens by itself if one comes/],
+    ])("says at once that nothing connected can open it (%s), and goes on when one is back", async (platform, could_run, title, text) => {
       begins();
       await show();
-      await say({ t: "demo", ...demo, platform, state: "waiting", place: 1, machine: true, builds_before: 0, none_can: true, waited_seconds: 2 });
+      await say({ t: "demo", ...demo, platform, state: "waiting", place: 1, machine: true, builds_before: 0, none_can: true, could_run, waited_seconds: 2 });
       expect(screen.getByRole("heading", { level: 1, name: title })).toBeVisible();
-      expect(screen.getByText(/^The one that can is off or asleep\. Come back later, or keep this page open: For Ada opens by itself when it is back\./)).toBeVisible();
+      expect(screen.getByText(text)).toBeVisible();
+      expect(document.body, "there is no line, so nothing is counted").not.toHaveTextContent(/You have been waiting|before you|place in the line/);
+      expect(screen.getByText("If it opens while you are away, it pauses after 15 minutes, and only these cost GRID.")).toBeVisible();
       await say({ t: "demo", ...demo, platform, state: "starting", waited_seconds: 5 });
       expect(screen.queryByText(title)).toBeNull();
     });
@@ -676,8 +681,43 @@ describe("the page of a phone", () => {
       await new Promise((r) => setTimeout(r, 50));
     });
 
+    it("offers one mail when nothing connected can open it, and only where mails leave", async () => {
+      const none = { t: "demo", ...demo, state: "waiting", place: 1, machine: true, none_can: true };
+      const offer = () => screen.queryByRole("button", { name: "Write me a mail when it opens" });
+      const asked = () => fetched.mock.calls.filter(([url, init]) => init?.method === "POST" && url.includes(`${PLACE}/tell?`)).length;
+      begins();
+      await show();
+      await say(none);
+      expect(offer(), "nobody would write it").toBeNull();
+      cleanup();
+      mails = true;
+      try {
+        begins();
+        await show();
+        await say({ ...none, none_can: undefined, waited_seconds: 20 });
+        expect(offer(), "he is in the line").toBeNull();
+        await say(none);
+        refused = { [`POST /tell`]: [503, "away"] };
+        await press("Write me a mail when it opens");
+        expect(screen.getByText("That did not work. Try it again.")).toBeVisible();
+        refused = {};
+        await press("Write me a mail when it opens");
+        expect(screen.getByText("We write you one mail when it opens.")).toBeVisible();
+        expect(offer(), "one mail, once").toBeNull();
+        expect(asked()).toBe(2);
+        cleanup();
+        begins();
+        await show();
+        await say({ ...none, tells: true });
+        expect(screen.getByText("Whoever asked for it gets one mail when it opens."), "in another window, or a colleague").toBeVisible();
+      } finally {
+        mails = false;
+      }
+    });
+
     it.each<[string, object, boolean, string, string, string]>([
       ["his place in the line", { state: "waiting", place: 3 }, true, "Stop waiting?", "You lose your place in the line.", "Stop waiting"],
+      ["an order that nothing connected can run", { state: "waiting", place: 1, none_can: true }, true, "Stop waiting?", "Then it does not open by itself.", "Stop waiting"],
       ["one for one time", { state: "waiting", place: 3 }, false, "Stop waiting?", "You lose your place in the line. It was made for one time, so it goes for good. Its app is still here.", "Stop waiting"],
       ["one that starts", { state: "starting" }, true, "Stop it?", "Then it does not open now.", "Stop"],
     ])("one step back asks before it ends %s", async (_, now, kept, title, text, yes) => {

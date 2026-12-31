@@ -151,6 +151,11 @@ describe("builds", () => {
     [{ status: "queued", queue_position: 1 }, "It waits for a Mac."],
     [{ status: "queued", queue_position: 2 }, "It waits for a Mac, one build is before it."],
     [{ status: "queued", queue_position: 4 }, "It waits for a Mac, 3 builds are before it."],
+    [
+      { status: "queued", queue_position: 4, none_can: true, could_run: "a Mac with macOS 26 or newer", platform: "ios" as const },
+      "No connected Mac can build it right now. A Mac with macOS 26 or newer can. It begins by itself when one is there, and costs nothing until then.",
+    ],
+    [{ status: "queued", none_can: true, platform: "android" as const }, "No connected computer can build it right now. It begins by itself when one is there, and costs nothing until then."],
     [{ status: "running" }, /^It is being built, since .*\.$/],
     [{ status: "awaiting_source" }, "It waits for its code."],
     [{ status: "cancelled", failure: "cancelled" }, "It was stopped."],

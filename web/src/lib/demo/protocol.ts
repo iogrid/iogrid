@@ -27,6 +27,10 @@ export interface DemoState {
   builds_before?: number;
   /** No computer that is connected can run it, so it is no line. */
   none_can?: boolean;
+  /** What kind of computer could: "a Mac with macOS 26 or newer". Not there: none of that kind was here lately. */
+  could_run?: string;
+  /** Its owner gets a mail when it begins. */
+  tells?: boolean;
   waited_seconds: number;
   /** So long a start can take, once a Mac works for him. Until the first picture. */
   start_up_to_seconds?: number;
