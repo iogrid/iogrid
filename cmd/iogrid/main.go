@@ -122,7 +122,7 @@ Usage:
   iogrid vpn disconnect
   iogrid vpn status
   iogrid vpn doctor       # connectivity self-check
-  iogrid logout
+  iogrid logout           # forgets the login, and ends the VPN if it is on
   iogrid version
   iogrid help
 
@@ -166,6 +166,11 @@ func cmdLogin(args []string) {
 }
 
 func cmdLogout(args []string) {
+	// The tunnel belongs to another process, and would go on without a login.
+	open := endSession(40 * time.Second)
+	if open == nil {
+		fmt.Println("✓ VPN tunnel closed.")
+	}
 	// Best-effort: tell coordinator to yank any active VPN sessions BEFORE
 	// we drop local creds. If the user's key was compromised this is the
 	// only window where we can authenticate the terminate call. A non-OK
@@ -179,6 +184,9 @@ func cmdLogout(args []string) {
 		die("logout: %v", err)
 	}
 	fmt.Println("✓ Logged out — credentials removed from", path)
+	if open != nil && !errors.Is(open, errNoSession) {
+		die("the VPN may still be on: %v", open)
+	}
 }
 
 func terminateRemoteSessions(creds credentials) {
