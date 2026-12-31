@@ -115,6 +115,10 @@ check("answers keep it alive", (1..<60).allSatisfy { !pulse.isLost(counters($0 *
 let lostAt = (1..<20).first { pulse.isLost(counters(59_000, 59_000 + $0 * 148, at(295)), at: at(295 + $0 * 5)) }
 check("20 seconds of questions without an answer are enough", lostAt == 5)
 pulse = Pulse()
+_ = pulse.isLost(counters(59_000, 59_000, at(295)), at: at(295))
+let deafAt = (1..<20).first { pulse.isLost(counters(59_000 + $0 * 148, 59_000 + $0 * 500, at(295)), at: at(295 + $0 * 5)) }
+check("a computer that only begins anew does not answer", deafAt == 5)
+pulse = Pulse()
 _ = pulse.isLost(counters(1000, 1000, start), at: start)
 _ = pulse.isLost(counters(1000, 2000, start), at: at(5))
 check("a phone that has slept begins to count anew", !pulse.isLost(counters(1000, 3000, start), at: at(4000)) && !pulse.isLost(counters(1000, 4000, start), at: at(4005)))
@@ -125,6 +129,22 @@ check("another computer begins to count anew", !pulse.isLost(counters(92, 148, a
 let trace = "fl=1\nh=1.1.1.1\nip=203.0.113.7\nts=1\nvisit_scheme=https\nloc=CH\ntls=TLSv1.3\n"
 check("the address and the country are read", Seen(trace, delay: 46) == Seen(address: "203.0.113.7", country: "CH", delay: 46))
 check("another answer is none", Seen("<html>", delay: nil) == nil)
+
+// ── The second key ──
+
+let old = #"{"session_id":"s","peer_public_key":"k","peer_endpoint":"1.2.3.4:5","customer_inner_cidr":"10.66.0.2/32","region":"ch-zurich"}"#
+check("a server without second keys is understood", try Coordinator.read(Data(old.utf8), status: 201).secondKey == nil)
+if #available(iOS 26, macOS 26, *) {
+    // The same numbers as in second_key.rs, closed there with another library.
+    let phone = try SecondKey(seed: Data((0..<64).map { UInt8($0) }))
+    let sealed = "C70WQJms+vvdOsiO0fyIPoKQP1KYJEsdWQH2H6TAqi5EB8PajtDdamAS78YAVkyiKsIov9PKXCW56XQ7UHUdTUfmloR10lB6+7EXZJrsr+iJLA+97gjJ7I71DeO/RKMfVnd+R2YQPPtSCdJBdTqIyZxmebimEeqi19Xh1HznNTZyNo5QfOhNnEPmxkQrlF7U52V3Gxr3aIb5xUJtNhVzTIK2MW8IlzoLKbKv4LCJYpLsqoozaotBMwNp1Z2iT9jzqvUAKJBELs3DSx+zjrp7pHWGFdq3r4CHchxhrS75I/iWkn/sP1uzzJdL7me9EQcMDFFYsWuKIvZM1ezum+r/Pu9cn9oPlvoK+1jXgmYzc+2TXo30sfemQh6rTYrd6cDR6aECzwKqvSot4z99T2mguomL4t6B/+fmZGPAS7r82j2b5hUAtsivLDkbRZHxCMbyMFzNLyahbA8UpyAVP158Y1T9bQcv23tI4366I+R4/iapeN3YQD2rSdcKgc4TIbLJ5j9H0u20ZP+Re7n261P7fY5McORE6h5hh7hUbOYApbsQeNzxIdwmFUFVrxnM5axdbROc9YA0R/8rSxNTHCzIUYPhSTCZBgNYAUZCDEUV8KQTPdzyFyRQW1eFiEvYr8SkpRYlkwgchH54avkwRYNy0Jbus+YkSWAClsAZY8O/SFlgVe2gpQUUWpODlh77CtBf4GPmzMWdl/fKh2ZPGwcmpOeEk2p+O+Y+g5zjNc0Bj7Y93vTo62TwSz1Rzr42fBJEqSxTw6T1T/vV+APZAYRPNhhZchaf6i/3LHbg24xq0wrzp3wtKRcfQgMWmGHq6ZpWjKXAf44nfkGVMLTraEOL4urz5g4Wc+/eZL2oQWN4w3Ha+NJEXz+C+Ob8KD7T7RIIAWd6psyPYMOyfV+jmLSVQKYyzXXA6/7gZoGt4kME1MchAVV3/+f6JlnloS1bAnUyiZlgAWNHPj4ncfJ8K3AQ9OdJ3G56rMEgbl0ovnF5a1oikFXZKrFyWFuemgOBlCB6SBLe3WO4Zvjs/0d5STpL4+79UEGlGfzEFWaXJN5goKj7xIiJb+a0JYEc3s6d2nnhqP9HM+d35O8WN5y2hlyK99lZqKrwI2EiA0nEjxs0H0ycCp7QikBELyDgXQZ+nZLcO8nr4uU2bznVl48cHM7ByQZ0VICFi2Z9E68BaDrcv8re45d3QNw/uAJCu1YpVul8rMba1Qmz91XN06IHgRPyduts1MSta0A1WR3PCv9y7VQfBtPCDrUTihZTvOSsdh8rFKxAEJYa6UnrXvtdHwyYao1g3FHuhkOJf0BkxzTX8b5fp1kmDfNTL6gL2MGW+ezuMVHx7OoTG6EhwLDQCHk0XaoW21BnPBNR/XdQD6M7nOob5mqMLj12+YLulcUH5hmUnsjMkqq+lBFoPQJaGWkeMixqiGcWBF+iPq6BC1z6uLE="
+    let (theirs, mine) = (Data(repeating: 1, count: 32), Data(repeating: 2, count: 32))
+    check("the phone opens what a computer has closed", phone.key(from: sealed, theirs: theirs, mine: mine)?.base64EncodedString() == "o6mF3MRxaptFd25agSrkuRc+asX9wlaFMbKjAGPcSL4=")
+    check("other ends have another key", phone.key(from: sealed, theirs: mine, mine: theirs)?.base64EncodedString() != "o6mF3MRxaptFd25agSrkuRc+asX9wlaFMbKjAGPcSL4=")
+    check("what is no answer opens nothing", phone.key(from: "bm90aGluZw==", theirs: theirs, mine: mine) == nil)
+    check("the public half has 1184 bytes and is new each time", Data(base64Encoded: SecondKey()?.question ?? "")?.count == 1184 && SecondKey()?.question != SecondKey()?.question)
+    print("the second key was tried with Apple's library")
+} else { print("NOT TRIED here: ML-KEM needs iOS 26 or macOS 26") }
 
 // ── Who one is ──
 

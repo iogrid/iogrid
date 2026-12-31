@@ -48,6 +48,8 @@ struct Report: Codable, Equatable, Sendable {
     var sent: UInt64
     /// The tunnel looks for another computer at this moment. Nothing gets out beside it.
     var moving: Bool
+    /// Both ends have mixed in a second key that a quantum computer does not open.
+    var hasSecondKey: Bool
     /// Why the last order was not carried out.
     var problem: Problem?
 }
