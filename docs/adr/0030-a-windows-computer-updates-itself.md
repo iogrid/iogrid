@@ -30,11 +30,16 @@ account `LocalSystem`, started with Windows. It stays there and does nothing mos
 - **It opens nothing in the state folder.** There `LocalService` writes, and could lay a link that leads the
   system somewhere else. The job asks `iogridd` itself for its wish.
 
-**The wish and the proof come over one named pipe,** `\\.\pipe\iogridd-<number of the process>`. `iogridd`
-says there its version, whether it has reached our service, since when, and what it wants. The job asks the
+**The wish and the proof come over one named pipe,**
+`\\.\pipe\ProtectedPrefix\LocalService\iogridd-<number of the process>`. Under that beginning Windows lets only the
+account `LocalService` make a pipe, so nobody else takes the name first. Microsoft describes this rule nowhere that we
+found, so `installer/test/updates.ps1` looks whether it holds.
+
+`iogridd` says there its version, whether it has reached our service, since when, and what it wants. The job asks the
 service manager for the process of the service `iogridd`, and Windows for the process behind the pipe.
-Only when both are the same it believes the answer. Of the wish it takes one line with a version. Whoever
-found a way to answer there all the same could do what `LocalService` can, below, and no more.
+Only when both are the same it believes the answer. Of the wish it takes one line with a version, and that has to
+be newer than the job and than the program that is installed: a .msi changes only that one. Whoever found a way to
+answer there all the same could do what `LocalService` can, below, and no more.
 
 **What it says** stands in `%ProgramFiles%\iogrid\update`: `update.json` for the page of the owner, and
 `update.log`. Everybody on the computer can read both, and there is no secret in them. The folder `job` beside
@@ -58,6 +63,18 @@ does not see the keyboard and the mouse of the person in front of it.
 What lies in that folder runs with all rights. So the installer gives the folder back to the system and
 to administrators, and looks then whether anybody else can change it or the one above it. If so, there is no
 job, and the owner reads that new versions do not come by themselves.
+
+A new program is checked and run in a new folder beside it. When others could change the folder of the program before, or
+it was a link, the installer moves it away and makes a new one: whoever has something open in the old one keeps his
+rights on it.
+
+The state folder is different, because every account may make a folder in `%ProgramData%`, and `LocalService` writes in this
+one. The installer sets its rights only in the moment it makes it, and never on one that is there. A link is
+refused, one of another account is moved away and not used, and one with other rights becomes a new one with
+the same identity.
+
+For a version that comes by itself only the installed program counts as `iogridd`. Everybody can give that name to a
+program of his own, and could hold back each new version with it.
 
 | Nothing comes by itself where | What the owner reads |
 |---|---|
@@ -99,6 +116,23 @@ that needs other settings has to work with the ones of today until the install c
 - When the power goes off in the moment between two names, when the job takes its own new place, there is no job after it. `iogridd`
   goes on, and the owner reads the install command, which repairs it.
 - A customer's VPN connection stops for the seconds of the restart, as everywhere.
+
+## Known, and for later
+
+The first can give somebody rights that he should not have. The others can hold a version back, or undo one.
+
+- **Files that others may change, in a folder that they may not.** Where an administrator has given others such a right
+  for all of `%ProgramFiles%`, it reaches the files of the program too. The installer looks only at rights on the folder
+  itself, does not see it, and sets the job up.
+- A newer .msi that is run in the middle of a change is undone: the job puts back the version from before the change.
+- The job calls the new program for its installer with its own whole environment. All its other calls get a short one.
+- An `iogridd` that takes a question and says nothing leaves a waiting thread in the job for each one.
+- Somebody in the network who lets a new version through and then cuts `iogridd` off for ten minutes ends that one
+  version on this computer. A later one is still taken. This is so on a Mac and on Linux too.
+- The new job takes its place without a proof that it works as a job.
+- In the seconds in which Windows starts the job again, the installer does not see that it is at work.
+- Another account can take port 7777 in the moment `iogridd` starts again, or hold its program open so that it cannot be
+  replaced. Then the old version goes on, and the new one counts as failed.
 
 ## Not chosen
 
