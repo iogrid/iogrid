@@ -158,7 +158,7 @@ Good to know:
 - **No `sudo` for your own folder.** `sudo` keeps `HOME` on a Mac, so root refuses `run`,
   `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
 - **VPN exit:** where `ip` or `iptables` is missing (the Red Hat family, small images), the installer
-  gets it from the system's own packages (`apt-get`, `dnf`, `zypper`) and says so. The internet must reach UDP port 51820
+  gets it from the system's own packages (`apt-get`, `dnf`, `zypper`, `apk`) and says so. The internet must reach UDP port 51820
   ([runbook](../docs/runbooks/vpn/operator-paired-daemon.md)).
 - **Programs of customers** (`IOGRID_PROGRAMS=1`, Linux only, [ADR 0014](../docs/adr/)): a second
   system service, `iogrid-programs`, is root and locks each program in with gVisor. Its tools (gVisor
@@ -169,7 +169,12 @@ Good to know:
   bring the tools: this option of the command does, also on a computer that has one of them.
   `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it.
 - **Linux needs systemd and glibc 2.34 or newer** (Ubuntu 22.04, Debian 12, Fedora 35, Red Hat 9
-  and its family, Amazon Linux 2023). There is no build for Alpine.
+  and its family, Amazon Linux 2023), **or it is Alpine** (from 0.1.19). A new Alpine has no `curl`: put `wget -qO-` in the
+  place of `curl -fsSL` in the command, as root. The installer then gets `curl` and `procps-ng` with `apk`. There the
+  service is always one of the system (`/etc/init.d/iogridd`, in the runlevel `default`, account `iogrid`, folder
+  `/var/lib/iogrid`), and OpenRC starts it again when it ends. Its log is in `/var/log/messages`. OpenRC cannot
+  close the disk to the program as systemd does, so there only the rights of its account hold it. Alpine gets
+  a program of its own (`iogridd-linux-musl-*`), and no programs of customers.
 - **With apt and dnf.** `releases.iogrid.org/latest` is also a repository for both, so that new
   versions come with the updates of the system. Once, for Debian and Ubuntu:
 
@@ -206,7 +211,7 @@ and so does the one that the installer took the identity from.
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 

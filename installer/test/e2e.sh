@@ -513,6 +513,15 @@ if [ "$os" = darwin ]; then
     as_state grep -q '^ios_runner = "native"' "$state/config.toml" || fail "it lost the answer"
     install_with
     same "$rc" 0 "exit code of the next update"
+
+    step "Its owner lets it sleep, although it takes builds, and an update keeps that"
+    pgrep -f "caffeinate -s -w $(service_pid)" >/dev/null || fail "it is not held awake before that"
+    install_with IOGRID_KEEP_AWAKE=0
+    same "$rc" 0 "exit code"
+    if pgrep -f "caffeinate -s"; then fail "it is still held awake"; fi
+    install_with
+    same "$rc" 0 "exit code of the next update"
+    if pgrep -f "caffeinate -s"; then fail "an update holds it awake again"; fi
 fi
 
 step "Wrong checksum: refused, the old program stays"

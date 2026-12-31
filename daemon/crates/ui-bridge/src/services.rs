@@ -34,6 +34,11 @@ pub struct Click {
 pub enum What {
     /// Nothing: the page looks how it is.
     Look,
+    /// That this Mac stays awake on its charger.
+    Awake {
+        /// Or sleeps as it likes.
+        on: bool,
+    },
     /// ioGrid's AI models on this Mac.
     Models {
         /// Or off.
@@ -192,6 +197,7 @@ mod tests {
         let own = [HOST, ORIGIN, KIND];
         for what in [
             r#"{"do":"look"}"#,
+            r#"{"do":"awake","on":false}"#,
             r#"{"do":"models","on":false}"#,
             r#"{"do":"help","on":true}"#,
             r#"{"do":"help-others","on":true}"#,
@@ -205,6 +211,7 @@ mod tests {
         let heard: Vec<What> = services.0.lock().iter().map(|c| c.what.clone()).collect();
         let want = [
             What::Look,
+            What::Awake { on: false },
             What::Models { on: false },
             What::Help { on: true },
             What::HelpOthers { on: true },
@@ -217,8 +224,14 @@ mod tests {
     /// The owner reads this before he switches it on.
     #[test]
     fn the_page_counts_its_switches() {
-        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 3);
-        assert!(SCRIPT.contains("Each of the three is off until you switch it on."));
+        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 4);
+        let text = "The first switch is on by itself on a Mac that builds apps. Each of the other three is off until you switch it on.";
+        assert!(SCRIPT.contains(text));
+        let words: Vec<&str> = PAGE.split_whitespace().collect();
+        assert!(words.join(" ").contains(
+            "On its battery it sleeps as you are used to. While it builds an app for somebody it stays awake until that \
+             is done, whatever you choose here."
+        ));
     }
 
     #[test]

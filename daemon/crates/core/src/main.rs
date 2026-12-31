@@ -151,7 +151,8 @@ struct Cli {
     ios_min_free_gb: Option<u64>,
 
     /// Keep this Mac awake while the daemon runs and the Mac is on mains
-    /// power (true or false).
+    /// power (true or false). Without it, one that takes builds stays awake.
+    /// With false that one sleeps too, and hears of no order then.
     #[arg(long, env = "IOGRID_KEEP_AWAKE", value_parser = BoolishValueParser::new())]
     keep_awake: Option<bool>,
 
@@ -444,7 +445,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
     let configures = matches!(cli.command, Some(Cmd::Configure { .. }));
     let state_dir = match &cli.state_dir {
         Some(folder) => folder.clone(),
-        None if configures => folder_of_the_service().unwrap_or_else(default_state_dir),
+        None if is_about_the_service(cli.command.as_ref()) => {
+            folder_of_the_service().unwrap_or_else(default_state_dir)
+        }
         None => default_state_dir(),
     };
     if configures
@@ -566,6 +569,14 @@ async fn dispatch(cli: Cli) -> Result<()> {
     }
 }
 
+/// What somebody asks or sets at the program that runs here already.
+fn is_about_the_service(command: Option<&Cmd>) -> bool {
+    matches!(
+        command,
+        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume)
+    )
+}
+
 fn default_state_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -584,12 +595,12 @@ fn default_state_dir() -> PathBuf {
     }
 }
 
-/// The folder of the program that runs here as a service. Whoever configures something means that
-/// one: on Linux it is not always below `HOME`. What a person has written there, root does not follow.
+/// The folder of the program that runs here as a service. Whoever asks or configures something means
+/// that one: on Linux it is not always below `HOME`. What a person has written there, root does not follow.
 #[cfg(target_os = "linux")]
 fn folder_of_the_service() -> Option<PathBuf> {
-    use iogrid_platform_linux::{is_mine_alone, systemd_unit_path, SYSTEM_UNIT_PATH};
-    let system = PathBuf::from(SYSTEM_UNIT_PATH);
+    use iogrid_platform_linux::{is_mine_alone, system_service, systemd_unit_path};
+    let system = system_service();
     let unit = if system.exists() {
         system
     } else {
@@ -807,7 +818,7 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
         config.ios_min_free_gb = free;
     }
     if let Some(on) = cli.keep_awake {
-        config.keep_awake = on;
+        config.stay_awake(on);
     }
 }
 
@@ -1426,8 +1437,8 @@ async fn asked_to_end() {
 async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     #[cfg(target_os = "linux")]
     let services = {
-        use iogrid_platform_linux::{systemd_unit_path, SYSTEM_UNIT_PATH};
-        let system = PathBuf::from(SYSTEM_UNIT_PATH);
+        use iogrid_platform_linux::{system_service, systemd_unit_path};
+        let system = system_service();
         // Before anything is gone: half of it would leave the identity here.
         if system.exists()
             && std::fs::OpenOptions::new()
@@ -1466,9 +1477,13 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
 
     #[cfg(target_os = "linux")]
     {
-        use iogrid_platform_linux::{SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
+        use iogrid_platform_linux::{OPENRC_PATH, SYSTEMD_UNIT, SYSTEM_UNIT_PATH};
         if services.iter().any(|s| s == Path::new(SYSTEM_UNIT_PATH)) {
             run_quietly("systemctl", &["disable", "--now", SYSTEMD_UNIT]);
+        }
+        if services.iter().any(|s| s == Path::new(OPENRC_PATH)) {
+            run_quietly("rc-service", &["iogridd", "stop"]);
+            run_quietly("rc-update", &["del", "iogridd", "default"]);
         }
         run_quietly("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
     }
@@ -1632,7 +1647,8 @@ fn folders_to_remove(asked: Option<PathBuf>, services: &[PathBuf]) -> Vec<PathBu
     folders
 }
 
-/// The state folder in a service file that `installer/install.sh` wrote.
+/// The state folder in a service file that `installer/install.sh` wrote. For systemd and for OpenRC it is
+/// in the same words, `"IOGRID_STATE_DIR=<folder>"`.
 fn state_dir_in(service: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(service).ok()?;
     let (_, rest) = text
@@ -1754,7 +1770,7 @@ mod cli_tests {
         assert!(cfg.ios_without_home_address && cfg.android_builds);
         assert!(Cli::try_parse_from(["iogridd", "--ios-max-builds", "3", "run"]).is_err());
         assert_eq!(cfg.vpn.wan_iface, "ens3");
-        assert!(cfg.keep_awake);
+        assert_eq!(cfg.stays_awake(), Some(true));
         // Only pairing may set the identity.
         assert!(cfg.provider_id.is_empty());
     }
@@ -1815,6 +1831,10 @@ mod cli_tests {
             "org.iogrid.daemon.plist",
             "  <dict>\n    <key>IOGRID_STATE_DIR</key><string>/Users/me/.iogrid</string>\n",
         );
+        let openrc = put(
+            "iogridd",
+            "#!/sbin/openrc-run\nexport \"IOGRID_STATE_DIR=/var/lib/iogrid\"\nsupervisor=supervise-daemon\n",
+        );
         let without = put("old.service", "[Service]\nExecStart=/x run\n");
         let found = |asked: Option<&str>, services: &[&PathBuf]| {
             let services: Vec<PathBuf> = services.iter().map(|s| (*s).clone()).collect();
@@ -1822,6 +1842,7 @@ mod cli_tests {
         };
         assert_eq!(found(None, &[&unit]), [PathBuf::from("/var/lib/io grid")]);
         assert_eq!(found(None, &[&plist]), [PathBuf::from("/Users/me/.iogrid")]);
+        assert_eq!(found(None, &[&openrc]), [PathBuf::from("/var/lib/iogrid")]);
         assert_eq!(found(None, &[&without]), [default_state_dir()]);
         assert_eq!(found(None, &[]), [default_state_dir()]);
         assert_eq!(found(Some("/mine"), &[&unit]), [PathBuf::from("/mine")]);
