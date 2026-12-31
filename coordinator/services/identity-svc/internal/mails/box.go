@@ -98,8 +98,13 @@ func New(pool *pgxpool.Pool, s Setting, log *slog.Logger) (*Box, error) {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("mails: the address of the website is not good")
 	}
-	if to, err := netmail.ParseAddress(s.Operators); s.Operators != "" && (err != nil || to.Address != s.Operators) {
-		return nil, errors.New("mails: the address of the operators is none")
+	if s.Operators != "" { // they may have written a name with it
+		to, err := netmail.ParseAddress(s.Operators)
+		if err != nil {
+			log.Error("nobody gets a mail about an alarm: the address of the operators (IOGRID_ALARM_MAIL_TO) is none")
+			to = &netmail.Address{}
+		}
+		s.Operators = to.Address
 	}
 	t, err := types(u)
 	if err != nil {

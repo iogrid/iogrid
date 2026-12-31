@@ -58,13 +58,13 @@ func (d *CreditDeps) pingState(w http.ResponseWriter, r *http.Request) {
 // pingYes makes the wallet that has answered his.
 func (d *CreditDeps) pingYes(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		MailTo string `json:"mail_to"`
+		MailTo string `json:"mail_to"` // see walletSet
 	}
 	owner, id, ok := connectID(w, r)
-	if !ok || !read(w, r, &in) || !address(w, in.MailTo) {
+	if !ok || !read(w, r, &in) {
 		return
 	}
-	d.answerWallet(w, r, owner, d.Ledger.ConnectPing(r.Context(), owner, id, in.MailTo))
+	d.answerWallet(w, r, owner, d.Ledger.ConnectPing(r.Context(), owner, id))
 }
 
 // pingNo forgets the wallet that has answered.
@@ -78,13 +78,13 @@ func (d *CreditDeps) pingNo(w http.ResponseWriter, r *http.Request) {
 func (d *CreditDeps) walletEnd(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID     int64  `json:"id"`
-		MailTo string `json:"mail_to"`
+		MailTo string `json:"mail_to"` // see walletSet
 	}
 	owner, ok := ownerID(w, r)
-	if !ok || !read(w, r, &in) || !address(w, in.MailTo) {
+	if !ok || !read(w, r, &in) {
 		return
 	}
-	d.answerWallet(w, r, owner, d.Ledger.EndWallet(r.Context(), owner, in.ID, in.MailTo))
+	d.answerWallet(w, r, owner, d.Ledger.EndWallet(r.Context(), owner, in.ID))
 }
 
 // walletProof takes what a Ping wallet has signed. The caller hears whether it was good and

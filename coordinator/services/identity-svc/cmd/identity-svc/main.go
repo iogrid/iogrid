@@ -226,7 +226,7 @@ func main() {
 		Site: cfg.SiteURL, Writes: cfg.Mails, Post: post, Operators: cfg.AlarmMailTo, Raise: alarm,
 	}, logger)
 	if err != nil {
-		logger.Error("IOGRID_SITE_URL or IOGRID_ALARM_MAIL_TO is not good", slog.String("error", err.Error()))
+		logger.Error("IOGRID_SITE_URL is not good", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 

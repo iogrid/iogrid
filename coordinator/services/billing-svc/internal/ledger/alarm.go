@@ -1,17 +1,16 @@
 package ledger
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
 // Alarm is something that an operator has to look at. It stands on the first page
@@ -52,7 +51,7 @@ func raiseAgain(ctx context.Context, db execer, kind, reference, text string, at
 		INSERT INTO alarm (kind, reference, text) VALUES ($1, $2, $3)
 		    ON CONFLICT (kind, reference) DO UPDATE
 		   SET text = excluded.text, created_at = excluded.created_at, closed_at = NULL, closed_by = '',
-		       mailed_at = NULL, mail_tries = 0, mail_next_at = now()
+		       mailed_at = NULL
 		 WHERE alarm.closed_at < $4`, kind, reference, text, at)
 	return err
 }
@@ -83,14 +82,14 @@ func (l *Ledger) CloseAlarm(ctx context.Context, id int64, who string) error {
 	return err
 }
 
-// Mail sends one text to the operators.
-type Mail func(ctx context.Context, subject, text string) error
+// Tell tells identity-svc of an event and returns its answer. It has the words and the address of the operators.
+type Tell func(ctx context.Context, e news.Event) (string, error)
 
-// Watch looks at the holds and top-ups and mails the new alarms, now and once a minute, and
+// Watch looks at the holds and top-ups and tells of the new alarms, now and once a minute, and
 // checks the books and mixes the customers of the VPN, now and once a day. Every replica does it: what one has done, the others
-// find done. It also puts what the owners of the Macs earned into their balances, approves the
-// payouts and mails them. A nil mail sends none.
-func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.Logger) {
+// find done. It also puts what the owners of the Macs earned into their balances, and approves the
+// payouts. A nil tell tells nobody.
+func (l *Ledger) Watch(ctx context.Context, tell Tell, log *slog.Logger) {
 	var checked time.Time
 	for tick := time.NewTicker(time.Minute); ; {
 		if time.Since(checked) >= 24*time.Hour {
@@ -109,17 +108,14 @@ func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.
 		if err := l.creditEarnings(ctx); err != nil {
 			log.Error("not all that the owners of the Macs earned could go into their balances", slog.String("error", err.Error()))
 		}
-		if mail != nil {
-			if err := l.mailAlarms(ctx, mail); err != nil {
-				log.Error("the alarms could not be mailed, they stand on the first page of the admin console",
+		if tell != nil {
+			if err := l.tellAlarms(ctx, tell); err != nil {
+				log.Error("nobody could be told of the new alarms, they stand on the first page of the admin console",
 					slog.String("error", err.Error()))
 			}
 		}
-		if err := l.mailOwners(ctx, owners); err != nil {
-			log.Error("the owners of the Macs could not be mailed", slog.String("error", err.Error()))
-		}
 		if err := l.forgetAsks(ctx); err != nil {
-			log.Error("the old asks for a Ping wallet could not be deleted", slog.String("error", err.Error()))
+			log.Error("the old asks for a Ping wallet and the old mails could not be deleted", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():
@@ -146,55 +142,25 @@ func (l *Ledger) lookAtHolds(ctx context.Context) error {
 	return err
 }
 
-// mailAlarms sends what is due: the new alarms together in one mail, and each that failed
-// before alone, so that a text which the mail server refuses holds back no other. An
-// alarm is mailed again when the server's yes did not arrive.
-func (l *Ledger) mailAlarms(ctx context.Context, mail Mail) error {
-	return errors.Join(l.mailDue(ctx, mail, false), l.mailDue(ctx, mail, true))
-}
-
-// mailDue goes on until nothing is due or a mail fails.
-func (l *Ledger) mailDue(ctx context.Context, mail Mail, again bool) error {
-	for {
-		alarms, err := l.claim(ctx, again)
-		if err != nil || len(alarms) == 0 {
-			return err
-		}
-		var ids []int64
-		var text strings.Builder
-		for _, a := range alarms {
-			ids = append(ids, a.ID)
-			fmt.Fprintf(&text, "%s  %s\r\n\r\n", a.CreatedAt.UTC().Format("2006-01-02 15:04 UTC"), a.Text)
-		}
-		text.WriteString("Each one stands on the first page of the admin console until somebody closes it.\r\n")
-		if err := mail(ctx, fmt.Sprintf("ioGrid: %d new alarm(s)", len(ids)), text.String()); err != nil {
-			return err
-		}
-		if _, err := l.pool.Exec(ctx, `UPDATE alarm SET mailed_at = now() WHERE id = ANY($1)`, ids); err != nil {
-			return err
-		}
+// tellAlarms tells of all alarms that stand there and that no mail has told of, in one event. While identity-svc
+// does not take it, because no such mail leaves yet or because one has just left, they stay as not mailed, and the
+// next round tells of them again. Every replica does this: the same alarms make the same name, and one mail.
+func (l *Ledger) tellAlarms(ctx context.Context, tell Tell) error {
+	var ids []int64
+	var newest *time.Time
+	if err := l.pool.QueryRow(ctx, `
+		SELECT coalesce(array_agg(id ORDER BY id), '{}'), max(created_at) FROM alarm WHERE mailed_at IS NULL AND closed_at IS NULL`).
+		Scan(&ids, &newest); err != nil || len(ids) == 0 {
+		return err
 	}
-}
-
-// claim takes the new alarms, or one that failed before, and sets when their mail is due
-// again should it fail: after 1, 2, 4 and at most 60 minutes, longer than a mail may take.
-// So no row is locked while a mail is on its way.
-func (l *Ledger) claim(ctx context.Context, again bool) ([]Alarm, error) {
-	rows, err := l.pool.Query(ctx, `
-		WITH due AS (
-			SELECT id FROM alarm
-			 WHERE mailed_at IS NULL AND closed_at IS NULL AND mail_next_at <= now() AND (mail_tries > 0) = $1
-			 ORDER BY mail_next_at, id LIMIT CASE WHEN $1 THEN 1 ELSE 50 END FOR UPDATE SKIP LOCKED)
-		UPDATE alarm
-		   SET mail_tries = mail_tries + 1, mail_next_at = now() + least(60, 1 << least(mail_tries, 6)) * interval '1 minute'
-		  FROM due WHERE alarm.id = due.id
-		RETURNING alarm.id, alarm.text, alarm.created_at`, again)
-	if err != nil {
-		return nil, err
-	}
-	alarms, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a Alarm, err error) {
-		return a, row.Scan(&a.ID, &a.Text, &a.CreatedAt)
+	state, err := tell(ctx, news.Event{
+		Kind: news.Alarm, Name: fmt.Sprintf("%d-%d-%d", len(ids), ids[len(ids)-1], newest.UnixMicro()), About: "operators",
+		At: time.Now(), Facts: news.Facts{Alarms: len(ids)},
 	})
-	slices.SortFunc(alarms, func(a, b Alarm) int { return cmp.Compare(a.ID, b.ID) })
-	return alarms, err
+	if err != nil || state != news.Taken && state != news.Known {
+		return err
+	}
+	// One that was closed and raised again meanwhile is a new one.
+	_, err = l.pool.Exec(ctx, `UPDATE alarm SET mailed_at = now() WHERE id = ANY($1) AND created_at <= $2`, ids, *newest)
+	return err
 }

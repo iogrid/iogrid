@@ -94,6 +94,22 @@ func TestLooks(t *testing.T) {
 	pays("gone back", hers, much, "booked", "50 seconds", "0", "taken_back = credit")
 	pays("almost nothing", hers, 1_000_000, "booked", "50 seconds", "0", "")
 
+	// Ann has undone one wallet, one was followed by another, and that one she has disconnected.
+	wallets := func(who uuid.UUID, network, set string) (id string) {
+		t.Helper()
+		name := uuid.NewString()
+		sql(`INSERT INTO payout_wallet_of (wallet, owner_user_id) VALUES ($1, $2)`, name, who)
+		if err := pool.QueryRow(t.Context(), `INSERT INTO payout_wallet (owner_user_id, wallet, network, number, signature, set_at, usable_at)
+			VALUES ($1, $2, $3, $2, 's', now() - $4::text::interval, '2100-01-05 23:59 UTC') RETURNING id::text`, who, name, network, set).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	undone, followed, ended, his := wallets(ann, "devnet", "5 minutes"), wallets(ann, "devnet", "4 minutes"), wallets(ann, "devnet", "3 minutes"), wallets(bob, "devnet", "2 days")
+	wallets(ann, "another", "1 minute")
+	sql(`INSERT INTO payout_wallet_undone (wallet_id, why, at) VALUES ($1::text::bigint, 'undone', now() - interval '3 minutes'), ($2::text::bigint, 'followed', now())`, undone, followed)
+	sql(`INSERT INTO payout_wallet_ended (wallet_id, at) VALUES ($1::text::bigint, now() - interval '2 minutes'), ($2::text::bigint, now() - interval '2 days')`, ended, his)
+
 	for want, look := range map[string]news.Look{
 		fmt.Sprintf("first %s of person %s: 0 minutes", ann, ann): first(pool),
 		strings.NewReplacer("ANN", "person "+ann.String(), "TEAM", "workspace "+team.String()).Replace(strings.Join([]string{
@@ -107,6 +123,9 @@ func TestLooks(t *testing.T) {
 			"paid ordered by zeros of TEAM: 0 minutes",
 			"paid booked for others of TEAM: 0 minutes",
 		}, "; ")): paid(pool),
+		fmt.Sprintf("wallet %s of person %s: 0 minutes, 2100-01-05; wallet %s of person %s: 0 minutes, 2100-01-05; wallet %s of person %s: 0 minutes, 2100-01-05",
+			undone, ann, followed, ann, ended, ann): wallet(pool),
+		fmt.Sprintf("wallet-off %s of person %s: 0 minutes; wallet-off %s of person %s: 0 minutes", undone, ann, ended, ann): walletOff(pool),
 	} {
 		events, err := look(t.Context())
 		if err != nil {
@@ -129,6 +148,9 @@ func TestLooks(t *testing.T) {
 			}
 			if e.Facts.Test {
 				says += ", a test"
+			}
+			if e.Facts.Day != "" {
+				says += ", " + e.Facts.Day
 			}
 			got = append(got, says)
 		}

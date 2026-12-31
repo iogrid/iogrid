@@ -85,7 +85,7 @@ func TestEverythingAtOnce(t *testing.T) {
 					w := p.wallets[r.IntN(2)]
 					ask, err := l.AskWallet(ctx, p.id, w.address)
 					see("ask", err)
-					see("set", l.SetWallet(ctx, p.id, w.address, ask.Number, w.sign(ask.Text), ""))
+					see("set", l.SetWallet(ctx, p.id, w.address, ask.Number, w.sign(ask.Text)))
 				case 6:
 					onePayer.Lock()
 					var o aPayout

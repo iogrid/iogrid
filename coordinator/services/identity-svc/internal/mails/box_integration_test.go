@@ -663,8 +663,15 @@ func TestSwitchedOff(t *testing.T) {
 			t.Errorf("%q is an address of a website", bad)
 		}
 	}
-	if _, err := New(e.pool, Setting{Site: site, Operators: "Ann <ann@example.org>"}, nil); err == nil {
-		t.Error("a name and an address are taken for an address")
+	// Nobody can sign in while identity-svc does not start, so a wrong address of the operators is only a line in the log.
+	e.log.Reset()
+	for given, want := range map[string]string{"Ann <ann@example.org>": "ann@example.org", "ann@example.org, x": "", "": ""} {
+		if b, err := New(e.pool, Setting{Site: site, Operators: given}, e.logger); err != nil || b.Operators != want {
+			t.Errorf("%q: %v", given, err)
+		}
+	}
+	if n := strings.Count(e.log.String(), "IOGRID_ALARM_MAIL_TO"); n != 1 {
+		t.Errorf("%d lines say that the address is none, want 1:\n%s", n, e.log)
 	}
 }
 

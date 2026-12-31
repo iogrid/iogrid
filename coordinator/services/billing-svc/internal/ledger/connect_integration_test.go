@@ -67,7 +67,7 @@ func (l *Ledger) connects(t *testing.T, owner uuid.UUID, w aWallet) Wallet {
 	t.Helper()
 	id, ask := l.asksPing(t, owner)
 	l.proves(t, w.proof(ask), "")
-	refused(t, l.ConnectPing(t.Context(), owner, id, mailTo), "", "")
+	refused(t, l.ConnectPing(t.Context(), owner, id), "", "")
 	return l.has1(t, owner, w.address)
 }
 
@@ -89,12 +89,12 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	}
 	l.state(t, owner, id, AskProven, eight(w.address))
 	l.has1(t, owner, "")
-	if n := l.count(t, `payout_wallet`) + l.count(t, `payout_wallet_of`) + l.count(t, `payout_wallet_mail`); n != 0 {
+	if n := l.count(t, `payout_wallet`) + l.count(t, `payout_wallet_of`); n != 0 {
 		t.Errorf("%d rows before the yes", n)
 	}
 
 	for range 2 { // the answer was lost
-		refused(t, l.ConnectPing(t.Context(), owner, id, mailTo), "", "")
+		refused(t, l.ConnectPing(t.Context(), owner, id), "", "")
 	}
 	l.state(t, owner, id, AskConnected, eight(w.address))
 	now := l.has1(t, owner, w.address)
@@ -105,14 +105,11 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	if to, has, err := l.GoesTo(t.Context(), owner); err != nil || to != ToBalance || !has {
 		t.Errorf("his earnings go to %q, wallet %v, %v", to, has, err)
 	}
-	if n := l.count(t, `payout_wallet_mail WHERE address = $1 AND text LIKE '%' || $2 || '%'`, mailTo, w.address); n != 1 {
-		t.Errorf("%d mails", n)
-	}
 	l.proves(t, w.proof(ask), "") // and Ping, once more
 	l.proves(t, newWallet().proof(ask), AskAnswered)
 
 	// It can be undone like any other one while it waits, and then a signed one takes its place.
-	refused(t, l.UndoWallet(t.Context(), owner, now.ID, ""), "", "")
+	refused(t, l.UndoWallet(t.Context(), owner, now.ID), "", "")
 	l.has1(t, owner, "")
 	if signed := l.set(t, owner, w); signed.Ping {
 		t.Errorf("%+v", signed)
@@ -172,7 +169,7 @@ func TestAProofIsRefused(t *testing.T) {
 	l.exec(t, `UPDATE wallet_connect SET made_at = now() - interval '10 minutes 1 second'`)
 	l.proves(t, w.proof(ask), AskExpired)
 	l.state(t, owner, id, AskTooOld, "")
-	refused(t, l.ConnectPing(t.Context(), owner, id, ""), AskExpired, "")
+	refused(t, l.ConnectPing(t.Context(), owner, id), AskExpired, "")
 
 	// The ask before the last one is dead, on the page as well.
 	first, old := l.asksPing(t, owner)
@@ -197,7 +194,7 @@ func TestTheYes(t *testing.T) {
 	id, ask := l.asksPing(t, owner)
 	yes := func(as, id uuid.UUID, code string) {
 		t.Helper()
-		refused(t, l.ConnectPing(t.Context(), as, id, ""), code, "")
+		refused(t, l.ConnectPing(t.Context(), as, id), code, "")
 	}
 	yes(owner, id, NotProven)
 	l.proves(t, w.proof(ask), "")
@@ -254,7 +251,7 @@ func TestTheSameWalletThroughPing(t *testing.T) {
 	if now.Usable || now.Before != w.address {
 		t.Errorf("%+v", now)
 	}
-	refused(t, l.UndoWallet(t.Context(), owner, now.ID, ""), "", "")
+	refused(t, l.UndoWallet(t.Context(), owner, now.ID), "", "")
 	if back := l.has1(t, owner, w.address); !back.Usable {
 		t.Errorf("%+v", back)
 	}
@@ -293,7 +290,7 @@ func TestOneWalletForOneAsk(t *testing.T) {
 				_, err := l.AskPing(context.Background(), owner)
 				return err
 			}
-			return l.ConnectPing(context.Background(), owner, id, mailTo)
+			return l.ConnectPing(context.Background(), owner, id)
 		}) {
 			if code := refusalOf(err); err != nil && (i == 2 || code != AskExpired) {
 				t.Error(err)
@@ -310,7 +307,7 @@ func TestAWalletIsDisconnected(t *testing.T) {
 	owner, before, w := uuid.New(), newWallet(), newWallet()
 	end := func(as uuid.UUID, id int64, code string) {
 		t.Helper()
-		refused(t, l.EndWallet(t.Context(), as, id, mailTo), code, "")
+		refused(t, l.EndWallet(t.Context(), as, id), code, "")
 	}
 	end(owner, 0, NothingToUndo)
 	old := l.setUsable(t, owner, before)
@@ -323,21 +320,17 @@ func TestAWalletIsDisconnected(t *testing.T) {
 	end(uuid.New(), now.ID, NothingToUndo)
 	end(owner, old.ID, NothingToUndo)
 	l.has1(t, owner, w.address)
-	mails := l.count(t, `payout_wallet_mail`)
 	for range 2 {
 		end(owner, now.ID, "")
 	}
 	l.has1(t, owner, "") // and not the one before
-	if n := l.count(t, `payout_wallet_mail`) - mails; n != 1 {
-		t.Errorf("%d mails", n)
-	}
 
 	// Again, it waits again. Undone it is gone, and what he disconnected stays so.
 	again := l.connects(t, owner, w)
 	if again.ID == now.ID || again.Usable || again.Before != "" {
 		t.Errorf("%+v", again)
 	}
-	refused(t, l.UndoWallet(t.Context(), owner, again.ID, ""), "", "")
+	refused(t, l.UndoWallet(t.Context(), owner, again.ID), "", "")
 	l.has1(t, owner, "")
 
 	// While it waits: then he has none either.
@@ -348,7 +341,7 @@ func TestAWalletIsDisconnected(t *testing.T) {
 	if next.Before != "" {
 		t.Errorf("%+v", next)
 	}
-	refused(t, l.UndoWallet(t.Context(), owner, next.ID, ""), "", "")
+	refused(t, l.UndoWallet(t.Context(), owner, next.ID), "", "")
 	l.has1(t, owner, "")
 }
 
@@ -370,7 +363,7 @@ func TestOldAsksAreForgotten(t *testing.T) {
 func TestTheDatabaseGuardsWhatWasConnected(t *testing.T) {
 	l := connecting(t)
 	now := l.connects(t, uuid.New(), newWallet())
-	refused(t, l.EndWallet(t.Context(), l.ownerOf(t, now.ID), now.ID, ""), "", "")
+	refused(t, l.EndWallet(t.Context(), l.ownerOf(t, now.ID), now.ID), "", "")
 	for _, sql := range []string{
 		`UPDATE payout_wallet_message SET message = 'x'`, `DELETE FROM payout_wallet_message`, `TRUNCATE payout_wallet_message`,
 		`UPDATE payout_wallet_ended SET at = now()`, `DELETE FROM payout_wallet_ended`, `TRUNCATE payout_wallet_ended`,

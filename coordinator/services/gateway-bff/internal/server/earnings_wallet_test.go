@@ -77,11 +77,11 @@ func TestAnOwnerSetsHisWallet(t *testing.T) {
 
 		"sets it": {
 			path: wallet, signed: never, body: `{"wallet":"w","number":"n","signature":"s"}`, want: 409,
-			to: "POST /v1/earnings/" + owner + `/wallet {"mail_to":"ada@example.org","number":"n","signature":"s","wallet":"w"}`,
+			to: "POST /v1/earnings/" + owner + `/wallet {"wallet":"w","number":"n","signature":"s"}`,
 		},
 		"sets it, mail to another": {path: wallet, signed: minute, body: `{"wallet":"w","number":"n","signature":"s","mail_to":"x@example.org"}`, want: 400},
 
-		"takes it back":                  {path: wallet + "/undo", signed: never, body: `{"id":7}`, want: 409, to: "POST /v1/earnings/" + owner + `/wallet/undo {"id":7,"mail_to":"ada@example.org"}`},
+		"takes it back":                  {path: wallet + "/undo", signed: never, body: `{"id":7}`, want: 409, to: "POST /v1/earnings/" + owner + `/wallet/undo {"id":7}`},
 		"takes it back, mail to another": {path: wallet + "/undo", signed: minute, body: `{"id":7,"mail_to":"x@example.org"}`, want: 400},
 
 		"nobody asks":          {bearer: "none", path: wallet + "/ask", signed: minute, body: `{"wallet":"w"}`, want: 401},

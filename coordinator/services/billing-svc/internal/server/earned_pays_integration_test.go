@@ -78,7 +78,7 @@ func TestWhatTheWalletReadsOfTheEarned(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		l.Watch(ctx, nil, nil, slog.New(slog.DiscardHandler))
+		l.Watch(ctx, nil, slog.New(slog.DiscardHandler))
 	}()
 	for until := time.Now().Add(20 * time.Second); call(200, "GET", mine, "")["in_balance"] == "0" && time.Now().Before(until); {
 		time.Sleep(20 * time.Millisecond)
