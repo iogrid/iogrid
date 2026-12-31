@@ -107,7 +107,7 @@ struct ProtectionView: View {
                 }
                 .foregroundStyle(Color.ink)
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-            } footer: { Text("Support asks for this number. It is all that the VPN knows about you.") }
+            } footer: { Text("Support asks for this number. The VPN does not know your name.") }
         }
         .onChange(of: state) { Task { await vpn.adopt() } }
     }

@@ -5357,37 +5357,37 @@
     }
    }
   },
-  "Support asks for this number. It is all that the VPN knows about you.": {
+  "Support asks for this number. The VPN does not know your name.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "يسأل الدعم عن هذا الرقم. وهو كل ما يعرفه الـ VPN عنك."
+      "value": "يسأل الدعم عن هذا الرقم. والـ VPN لا يعرف اسمك."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Der Support fragt nach dieser Nummer. Mehr weiß das VPN nicht über dich."
+      "value": "Der Support fragt nach dieser Nummer. Deinen Namen kennt das VPN nicht."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Soporte te pedirá este número. Es todo lo que la VPN sabe de ti."
+      "value": "Soporte te pedirá este número. La VPN no sabe tu nombre."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "L’assistance demande ce numéro. C’est tout ce que le VPN sait de vous."
+      "value": "L’assistance demande ce numéro. Le VPN ne connaît pas votre nom."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Destek bu numarayı sorar. VPN’in hakkında bildiği tek şey budur."
+      "value": "Destek bu numarayı sorar. VPN adını bilmez."
      }
     }
    }

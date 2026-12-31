@@ -37,27 +37,30 @@ struct Identity {
             number = Self.number(from: (0..<8).map { _ in UInt8.random(in: .min ... .max) })
             Keychain.keep(number, as: "iogrid.account.number")
         }
-        let alone = pair(at: "io.iogrid.device.wg.privateKey")
+        let alone = try pair(at: "io.iogrid.device.wg.privateKey")
         let me = Identity(
             number: number, customer: customer(of: number), privateKey: alone.privateKey, publicKey: alone.publicKey,
-            entry: pair(at: "io.iogrid.device.wg.entryPrivateKey"), exit: pair(at: "io.iogrid.device.wg.exitPrivateKey"))
+            entry: try pair(at: "io.iogrid.device.wg.entryPrivateKey"), exit: try pair(at: "io.iogrid.device.wg.exitPrivateKey"))
         known = me
         return me
     }
 
-    private static func pair(at place: String) -> Pair {
-        let key = key(at: place)
+    private static func pair(at place: String) throws -> Pair {
+        let key = try key(at: place)
         return Pair(privateKey: key.rawRepresentation.base64EncodedString(), publicKey: key.publicKey.rawRepresentation.base64EncodedString())
     }
 
-    /// The key that lies there, or a new one.
-    private static func key(at place: String) -> Curve25519.KeyAgreement.PrivateKey {
-        if let kept = UserDefaults.standard.string(forKey: place).flatMap({ Data(base64Encoded: $0) }),
-           let old = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: kept) {
-            return old
+    /// The key that lies there, or a new one. The first version of the app kept its key in the settings, and those go
+    /// into a backup of the iPhone: from there it moves into the keychain.
+    private static func key(at place: String) throws -> Curve25519.KeyAgreement.PrivateKey {
+        let settings = UserDefaults.standard, inSettings = settings.string(forKey: place)
+        let kept = try Keychain.read(place) ?? inSettings
+        let old = kept.flatMap { Data(base64Encoded: $0) }.flatMap { try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
+        let key = old ?? Curve25519.KeyAgreement.PrivateKey()
+        if old == nil || inSettings != nil {
+            Keychain.keep(key.rawRepresentation.base64EncodedString(), as: place)
+            settings.removeObject(forKey: place)
         }
-        let key = Curve25519.KeyAgreement.PrivateKey()
-        UserDefaults.standard.set(key.rawRepresentation.base64EncodedString(), forKey: place)
         return key
     }
 
