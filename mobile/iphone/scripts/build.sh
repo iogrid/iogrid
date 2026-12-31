@@ -68,10 +68,10 @@ if [ "$what" = pictures ]; then
   part "simulator"
   xcrun simctl spawn "$phone" log stream --level error --predicate 'process == "iogrid"' >build/app.log 2>&1 &
   for scene in "${@:-off}"; do
-    IFS=: read -r name at tongue <<<"$scene"
-    started=$(SIMCTL_CHILD_TZ=Asia/Dubai xcrun simctl launch --terminate-running-process "$phone" io.iogrid.app -AppleLanguages "(${tongue:-en})" -AppleLocale "${tongue:-en}_OM" -scene "$name" -at "${at:-ch-zurich}" -recent "(fr-paris,jp-tokyo)" -favourites "(ch-zurich,us-california)")
+    IFS=: read -r name at tongue look <<<"$scene"
+    started=$(SIMCTL_CHILD_TZ=Asia/Dubai xcrun simctl launch --terminate-running-process "$phone" io.iogrid.app -AppleLanguages "(${tongue:-en})" -AppleLocale "${tongue:-en}_OM" -scene "$name" ${look:+-look "$look"} -at "${at:-ch-zurich}" -recent "(fr-paris,jp-tokyo)" -favourites "(ch-zurich,us-california)")
     sleep "${WAIT:-6}"
-    xcrun simctl io "$phone" screenshot --type=jpeg "build/$name${at:+-$at}${tongue:+-$tongue}.jpg" 2>/dev/null
+    xcrun simctl io "$phone" screenshot --type=jpeg "build/$name${at:+-$at}${tongue:+-$tongue}${look:+-look$look}.jpg" 2>/dev/null
     kill -0 "${started##*: }" || { echo "the app ended after its start: $started"; exit 1; }
   done
   part "pictures"

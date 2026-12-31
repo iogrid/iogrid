@@ -20,9 +20,10 @@ struct HomeView: View {
 
     var body: some View {
         screen
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(.look)
             .tint(.sun)
-            .sheet(item: $sheet) { page($0).preferredColorScheme(.dark).tint(.sun) }
+            .preferredColorScheme(.look)
+            .sheet(item: $sheet) { page($0).preferredColorScheme(.look).tint(.sun) }
             .task(id: life) {
                 guard life == .active else { return vpn.watch(false) }
                 if !Pictures.isPlaying {

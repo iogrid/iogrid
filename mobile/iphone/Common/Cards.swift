@@ -21,8 +21,8 @@ struct WorldCard: View {
                 Toggle(isOn: moment.isOn, intent: SwitchIntent()) {
                     Text(moment.isOn ? "Disconnect" : "Connect").font(.footnote.weight(.bold)).frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
-                        .foregroundStyle(moment.isOn ? Color.ink : Color.night)
-                        .background(moment.isOn ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(Color.sun), in: .capsule)
+                        .foregroundStyle(moment.isOn ? Color.ink : Color.onSun)
+                        .background(moment.isOn ? AnyShapeStyle(Color.veil.opacity(0.14)) : AnyShapeStyle(Color.sun), in: .capsule)
                 }
                 .toggleStyle(Bare()).padding(.top, 4)
             }
@@ -37,7 +37,7 @@ struct WorldCard: View {
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(Color.ink).padding(.horizontal, 12).frame(maxHeight: .infinity)
-                            .background(.white.opacity(0.1), in: .rect(cornerRadius: 14))
+                            .background(Color.veil.opacity(0.1), in: .rect(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
                     }

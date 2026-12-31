@@ -231,7 +231,7 @@ final class GlobeScene {
             Gradient(stops: [.init(color: glow.opacity(0.26), location: 0.66), .init(color: glow.opacity(0.07), location: 0.8), .init(color: .clear, location: 1)]),
             center: center, startRadius: 0, endRadius: radius * 1.45))
         context.fill(disc, with: .radialGradient(
-            Gradient(colors: [Color(red: 0.05, green: 0.17, blue: 0.21), Color(red: 0.02, green: 0.06, blue: 0.08)]),
+            Gradient(colors: [Look.now.earthNear, Look.now.earthFar]),
             center: CGPoint(x: center.x - radius * 0.35, y: center.y - radius * 0.45), startRadius: 0, endRadius: radius * 1.7))
 
         land(in: context)
@@ -273,7 +273,7 @@ final class GlobeScene {
             let at = CGPoint(x: p.x, y: p.y)
             context.fill(circle(at, halo), with: .radialGradient(
                 Gradient(colors: [.sun.opacity((isChosen ? 0.6 : 0.42) * edge), .clear]), center: at, startRadius: 0, endRadius: halo))
-            context.fill(circle(at, size), with: .color((isChosen ? Color.white : .sunLight).opacity(edge)))
+            context.fill(circle(at, size), with: .color((isChosen ? Color.spark : Look.now.isLight ? .sun : .sunLight).opacity(edge)))
             if isChosen, !still, phase == .connecting || phase == .moving {
                 let wave = (now * 0.9).truncatingRemainder(dividingBy: 1)
                 context.stroke(circle(at, 6 + 34 * wave), with: .color(.sun.opacity((1 - wave) * edge)), lineWidth: 1.5)
@@ -286,8 +286,8 @@ final class GlobeScene {
         let p = project(Self.onEarth(here.latitude, here.longitude))
         guard p.z > 0 else { return }
         let at = CGPoint(x: p.x, y: p.y)
-        context.stroke(circle(at, 5), with: .color(.white.opacity(min(1, p.z * 3))), lineWidth: 1.5)
-        context.fill(circle(at, 2), with: .color(.white.opacity(min(1, p.z * 3))))
+        context.stroke(circle(at, 5), with: .color(Color.spark.opacity(min(1, p.z * 3))), lineWidth: 1.5)
+        context.fill(circle(at, 2), with: .color(Color.spark.opacity(min(1, p.z * 3))))
     }
 
     /// One arc above the ground.
@@ -332,7 +332,7 @@ final class GlobeScene {
         }
         let (from, to) = (on(0), on(1))
         let shade = GraphicsContext.Shading.linearGradient(
-            Gradient(colors: [.white.opacity(0.75), .sun]), startPoint: CGPoint(x: from.x, y: from.y), endPoint: CGPoint(x: to.x, y: to.y))
+            Gradient(colors: [Color.spark.opacity(0.75), .sun]), startPoint: CGPoint(x: from.x, y: from.y), endPoint: CGPoint(x: to.x, y: to.y))
         context.stroke(line, with: .color(.sun.opacity(0.22)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
         context.stroke(line, with: shade, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         guard phase == .on, way >= 1, !still else { return }
@@ -342,8 +342,8 @@ final class GlobeScene {
             let p = on(t)
             guard isSeen(p) else { continue }
             let at = CGPoint(x: p.x, y: p.y)
-            context.fill(circle(at, 7), with: .radialGradient(Gradient(colors: [.white.opacity(0.8), .clear]), center: at, startRadius: 0, endRadius: 7))
-            context.fill(circle(at, 1.8), with: .color(.white))
+            context.fill(circle(at, 7), with: .radialGradient(Gradient(colors: [Color.spark.opacity(0.8), .clear]), center: at, startRadius: 0, endRadius: 7))
+            context.fill(circle(at, 1.8), with: .color(.spark))
         }
     }
 

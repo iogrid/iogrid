@@ -2,12 +2,14 @@ import SwiftUI
 
 @main
 struct IoGridApp: App {
+    @AppStorage("look") private var look = 0
+
     init() { Remote.turn = { try await VPN.shared.turn(on: $0, to: $1) } }
 
     var body: some SwiftUI.Scene {
         WindowGroup {
             #if targetEnvironment(simulator)
-            if Pictures.scene == "widgets" { Pictures.Widgets() } else { HomeView() }
+            if Pictures.scene == "widgets" { Pictures.Widgets() } else { HomeView().id(look) }
             #else
             HomeView()
             #endif
@@ -33,7 +35,7 @@ enum Pictures {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LinearGradient(colors: [.indigo, .teal], startPoint: .top, endPoint: .bottom))
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(.look)
         }
 
         private func card(_ view: some View, _ width: CGFloat, _ height: CGFloat = 158) -> some View {

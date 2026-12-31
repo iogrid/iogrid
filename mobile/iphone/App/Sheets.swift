@@ -8,7 +8,7 @@ struct Panel<Content: View>: View {
 
     var body: some View {
         NavigationStack {
-            Form { content.listRowBackground(Color.white.opacity(0.06)) }
+            Form { content.listRowBackground(Color.veil.opacity(0.06)) }
                 .contentMargins(.top, 8, for: .scrollContent)
                 .listSectionSpacing(.compact)
                 .scrollContentBackground(.hidden)
@@ -46,6 +46,24 @@ struct ProtectionView: View {
 
     var body: some View {
         Panel(title: "Protection") {
+            #if targetEnvironment(simulator)
+            Section {
+                ForEach(Look.all.indices, id: \.self) { i in
+                    Button { Look.choose(i) } label: {
+                        HStack(spacing: 14) {
+                            HStack(spacing: -8) {
+                                ForEach(Array([Look.all[i].night, Look.all[i].ice, Look.all[i].sun].enumerated()), id: \.offset) {
+                                    Circle().fill($0.element).strokeBorder(Color.veil.opacity(0.3)).frame(width: 28, height: 28)
+                                }
+                            }
+                            Text(verbatim: "\(i). \(Look.all[i].name)").foregroundStyle(Color.ink)
+                            Spacer()
+                            if i == Look.index { Image(systemName: "checkmark").foregroundStyle(Color.sun) }
+                        }
+                    }
+                }
+            } header: { Text(verbatim: "Colours (to try)") }
+            #endif
             Section {
                 Picker(selection: $choices.shield) {
                     Text("Nothing").tag(Shield.off)
