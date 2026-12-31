@@ -69,55 +69,36 @@ func TestSizes_FromTheChoiceToTheOrder(t *testing.T) {
 	}
 }
 
-// Another size is for the next opening. The one that is open keeps its own, and says so.
+// Another size is for the next opening, and what is saved goes along. The one that is open keeps its own, and says so.
 func TestSizes_ChangedLater(t *testing.T) {
-	e := newEnv(t)
-	e.resizeKept = true // changing the size of a phone that stays is on once the Mac trial has passed
-	base := e.serve(e.pod())
-	p := e.sized(demos.Small)
-	m := e.opened(p, base, Choice{})
-	now, err := e.pod().Change(bg, ours, p.ID, "", demos.Tablet)
-	if err != nil || now.Size != demos.Tablet || now.Name != p.Name || now.Opening == nil || now.Opening.Size != demos.Small {
-		t.Fatalf("%v: %+v", err, now)
-	}
-	m.save(1, "what was done last").must(t, "save", 200, "")
-	e.pause(p)
-	m.done(1, "").must(t, "done", 204, "")
-	m.gone()
-	if word := e.ordered(e.opened(p, base, Choice{}).demo); word != "tablet" {
-		t.Errorf("the next opening: %q", word)
-	}
-	if now, err := e.pod().Change(bg, ours, p.ID, "Emma", ""); err != nil || now.Name != "Emma" || now.Size != demos.Tablet {
-		t.Errorf("another name alone: %v, %+v", err, now)
-	}
-	if now, err := e.pod().Change(bg, ours, p.ID, "Otto", demos.Large); err != nil || now.Name != "Otto" || now.Size != demos.Large {
-		t.Errorf("both: %v, %+v", err, now)
-	}
-}
-
-// The size of a phone that stays is withheld until the Mac trial: a kept phone keeps its size, while a name alone and the
-// same size still go through, and a temporary phone, which has no kept home screen to reshape, still changes.
-func TestSizes_KeptResizeWithheld(t *testing.T) {
-	e := newEnv(t) // e.resizeKept stays false: the trial has not passed
-	kept := e.sized(demos.Small)
-	if _, err := e.pod().Change(bg, ours, kept.ID, "", demos.Large); !errors.Is(err, ErrResizeKept) {
-		t.Errorf("a kept phone to another size: %v", err)
-	}
-	if now := e.get(kept); now.Size != demos.Small {
-		t.Errorf("after the refusal it is %q", now.Size)
-	}
-	if now, err := e.pod().Change(bg, ours, kept.ID, "", demos.Small); err != nil || now.Size != demos.Small {
-		t.Errorf("the same size is no change: %v, %+v", err, now)
-	}
-	if now, err := e.pod().Change(bg, ours, kept.ID, "Emma", ""); err != nil || now.Name != "Emma" || now.Size != demos.Small {
-		t.Errorf("a name alone: %v, %+v", err, now)
-	}
-	tmp, err := e.pod().Make(bg, ours, NewPhone{Platform: builds.PlatformAndroid, User: "somebody", Size: demos.Small, Temporary: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if now, err := e.pod().Change(bg, ours, tmp.ID, "", demos.Large); err != nil || now.Size != demos.Large {
-		t.Errorf("a temporary phone still changes: %v, %+v", err, now)
+	for platform := range demos.Sizes {
+		t.Run(platform, func(t *testing.T) {
+			e := newEnv(t)
+			base := e.serve(e.pod())
+			p := e.of(platform, demos.Small)
+			m := e.opened(p, base, Choice{})
+			now, err := e.pod().Change(bg, ours, p.ID, "", demos.Tablet)
+			if err != nil || now.Size != demos.Tablet || now.Name != p.Name || now.Opening == nil || now.Opening.Size != demos.Small {
+				t.Fatalf("%v: %+v", err, now)
+			}
+			m.save(1, "what was done last").must(t, "save", 200, "")
+			e.pause(p)
+			m.done(1, "").must(t, "done", 204, "")
+			m.gone()
+			next := e.opened(p, base, Choice{})
+			if word := e.ordered(next.demo); word != "tablet" {
+				t.Errorf("the next opening: %q", word)
+			}
+			if got := next.fetch(); got.status != 200 || got.body != "what was done last" {
+				t.Errorf("in the other size it has %d %q %v", got.status, got.body, got.err)
+			}
+			if now, err := e.pod().Change(bg, ours, p.ID, "Emma", ""); err != nil || now.Name != "Emma" || now.Size != demos.Tablet {
+				t.Errorf("another name alone: %v, %+v", err, now)
+			}
+			if now, err := e.pod().Change(bg, ours, p.ID, "Otto", demos.Large); err != nil || now.Name != "Otto" || now.Size != demos.Large {
+				t.Errorf("both: %v, %+v", err, now)
+			}
+		})
 	}
 }
 
@@ -148,7 +129,6 @@ func TestSizes_FromBefore(t *testing.T) {
 // one that a pod of that release opens or makes during the roll-out. Whoever chooses small after that gets the small one.
 func TestSizes_IPhonesFromBefore(t *testing.T) {
 	e := newEnv(t)
-	e.resizeKept = true // this test changes the size of a phone that stays, which is on once the Mac trial has passed
 	e.places = 5
 	base := e.serve(e.pod())
 	first, second := e.of(builds.PlatformIOS, demos.Tablet), e.of(builds.PlatformIOS, demos.Tablet)

@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -35,9 +34,6 @@ import (
 //	BUILD_GATEWAY_PHONES_KEY         random text of at least 32 characters, for the data of the phones: with it the key of each
 //	                                 phone is encrypted. It never changes: without it nobody can read that data again.
 //	                                 Not set: a phone stays, but its data is not kept.
-//	BUILD_GATEWAY_PHONES_RESIZE_KEPT true lets the size of a phone that stays change. Default off until the Mac trial
-//	                                 iphone-sizes-1 proves a kept phone's apps, files, settings and icons survive the
-//	                                 reshape (Refs #1062 rollout); until then Change refuses it. A new phone may be any size.
 //	BUILD_GATEWAY_PHONES_DATA        the platforms whose data is kept, default android,ios; off for none.
 //	BUILD_GATEWAY_PHONES_MAX_STORED_MB
 //	                                 what is kept of all phones together, default 1000. It lies beside the files of builds
@@ -65,13 +61,6 @@ func buildPhones(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, s
 		refuse(logger, "BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES: "+err.Error())
 	}
 	o := phones.Options{Pool: pool, Demos: demo, Builds: svc, Secret: secret, IPhones: iphones, Logger: logger}
-	if v := os.Getenv("BUILD_GATEWAY_PHONES_RESIZE_KEPT"); v != "" {
-		on, err := strconv.ParseBool(v)
-		if err != nil {
-			refuse(logger, "BUILD_GATEWAY_PHONES_RESIZE_KEPT must be true or false")
-		}
-		o.ResizeKept = on
-	}
 	if ledger != nil {
 		o.Ledger = ledger
 	}
