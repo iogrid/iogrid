@@ -34,14 +34,14 @@ pub struct Pack {
 
 /// The one that this version of iogridd starts.
 pub const PACK: Pack = Pack {
-    name: "ai-mac-3",
+    name: "ai-mac-4",
     models: "ai-mac-1",
     archive: File {
-        name: "ai-mac-3.tar.gz",
-        bytes: 27_730_609,
-        sha256: "5857067c920da59910e390f837e7fcb6d563edc813dc09735c484b56bc37605d",
+        name: "ai-mac-4.tar.gz",
+        bytes: 27_757_873,
+        sha256: "11aba76dfbeac697dcc8c016c4a1b573f4580203fc2631e9e3e1bc27671f94c4",
     },
-    files_sha256: "721fd8ad20cfd56c6d6e48e40a8532f8c5f07fd98bb2bf7d070cf12a071eacb6",
+    files_sha256: "084efe1bcca364186039b5f1b2583fe9d207faae70c8a97871bb05c00e86e15f",
 };
 
 /// What a model does. Each kind takes calls at one address.
