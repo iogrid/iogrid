@@ -23,7 +23,7 @@ What is still there:
 
 ### 1.1 Bringing the removal to a running system
 
-The image reroll changes images only, so these steps are done once by hand.
+The image reroll ([`image-roller`](./operator/image-roller.md)) changes images only, so these steps are done once by hand.
 
 **1. The worker, at once.** It waits for nothing: no other service calls it.
 
@@ -856,7 +856,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
 
 Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
-**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg`, `image-roller` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
 ```yaml
 # kustomization.yaml of the installation
@@ -871,9 +871,13 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/1/to/0/ipBlock/cidr, value: 0.0.0.0/0}
       - {op: add, path: /spec/egress/1/to/0/ipBlock/except/-, value: 203.0.113.7/32}
-  # FILL IN: the API server, as in the file above, in all four: one `ipBlock` for each address, and its port. They stand
+  # FILL IN: the API server, as in the file above, in all five: one `ipBlock` for each address, and its port. They stand
   # before the mail server, because its patch may take a rule out.
-  - target: {kind: NetworkPolicy, name: billing-svc-allow|identity-svc}
+  - target: {kind: NetworkPolicy, name: billing-svc-allow}
+    patch: |-
+      - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
+  - target: {kind: NetworkPolicy, name: identity-svc}
     patch: |-
       - {op: test, path: /spec/egress/5/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/5, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
@@ -881,7 +885,7 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/3, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
-  - target: {kind: NetworkPolicy, name: gateway-bff}
+  - target: {kind: NetworkPolicy, name: gateway-bff|image-roller}
     patch: |-
       - {op: test, path: /spec/egress/2/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/2, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
@@ -889,22 +893,23 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
-  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3}
+  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3},
+  # and /4 for billing-svc-allow
   - target: {kind: NetworkPolicy, name: identity-svc}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
   - target: {kind: NetworkPolicy, name: billing-svc-allow}
     patch: |-
-      - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
-      - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
+      - {op: test, path: /spec/egress/4/ports/0/port, value: 587}
+      - {op: add, path: /spec/egress/4/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
   - target: {kind: NetworkPolicy, name: admin|web}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
 ```
 
-For these eight, the `f` of the steps below is what the overlay makes, for example:
+For these, the `f` of the steps below is what the overlay makes, for example:
 
 ```bash
 kubectl kustomize ../installation | yq 'select(.kind == "NetworkPolicy" and .metadata.name == "build-gateway")' > /dev/shm/build-gateway.yaml
@@ -1086,7 +1091,7 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 1. `infra/k8s/base/identity-svc/networkpolicy.yaml`: `admin` may come in.
 2. `infra/k8s/base/admin/networkpolicy.yaml`: the way out to `identity-svc`.
 3. The volume `workload` of `admin` once more, by step 5 of [section 6.1](#61-which-service-calls): it has a second token, for `identity-svc`. Without it the mails leave all the same, and these calls count as `missing`.
-4. Hold `admin`: `kubectl -n iogrid rollout pause deploy/admin`. The image reroll brings `identity-svc` and `admin` in one run and waits for neither. An `admin` that is held keeps its pod, whatever image the reroll writes down; all others roll on, and the reroll ends with `NOT DONE: admin` meanwhile. Without the hold, administrators get no link by mail until the new `identity-svc` is ready.
+4. Hold `admin`: `kubectl -n iogrid rollout pause deploy/admin`. The image reroll brings `identity-svc` and `admin` in one run. It leaves an `admin` that is held alone; all others roll on, and the reroll ends with `NOT DONE: admin` meanwhile. Without the hold, administrators get no link by mail until the new `identity-svc` is ready.
 5. The image of `identity-svc`, by the reroll or by hand, until its new pod is ready (`kubectl -n iogrid rollout status deploy/identity-svc`). The new one answers 401 to a `POST /internal/v1/sign-in-mails` without a token, one that does not know the questions of `web` and `admin` answers 404: with that one nobody gets a link from the new two, administrators neither.
 6. `kubectl -n iogrid rollout resume deploy/admin`, and then the image of `web`, which the reroll does not bring. For the minutes until all pods of `web` are new, the page after an ask may come from an old one, which does not have it; the mail comes all the same.
 
@@ -1113,7 +1118,7 @@ kubectl -n iogrid create token web --audience=iogrid/gateway-bff | jq -rR 'split
 kubectl get --raw /openid/v1/jwks | jq -r '.keys[].kid'
 ```
 
-**2. The way to the API server**, for the five that check: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc`. Until now `gateway-bff` and `workloads-svc` reached nothing outside the cluster. As it stands in the repository, the new rule is for **every address on port 6443**. So first write `kubernetesApi` into the file of the installation, and its four patches into the overlay (step 1 above). Then each policy from the overlay, as in step 3 above, `iogrid-pg` last with its proof in step 4:
+**2. The way to the API server**, for the five that check: `billing-svc`, `identity-svc`, `gateway-bff`, `build-gateway`, `workloads-svc`. Until now `gateway-bff` and `workloads-svc` reached nothing outside the cluster. As it stands in the repository, the new rule is for **every address on port 6443**. So first write `kubernetesApi` into the file of the installation, and its five patches into the overlay (step 1 above). Then each policy from the overlay, as in step 3 above, `iogrid-pg` last with its proof in step 4:
 
 ```bash
 caller billing-svc kubernetes.default.svc 443    # open, and so for the other four
@@ -1175,7 +1180,7 @@ python3 scripts/workload-calls.py start ~/calls.json      # now
 python3 scripts/workload-calls.py check ~/calls.json      # a day later. Exit 0: everybody has. 1: it says who has not, or what else was counted
 ```
 
-The count lives in the pod. After a rollout of one of the five receivers it says so, and the day begins anew: remove the file. **Such a day has to be made**, because each merge that builds an image of one of the five rolls it. So before `start` decide on one of two: nothing is merged for a day, or the line of the reroll is taken out of its crontab for a day (its heartbeat is red then, as it should be) and put back after `check`. These calls happen on a quiet day only when somebody makes them:
+The count lives in the pod. After a rollout of one of the five receivers it says so, and the day begins anew: remove the file. **Such a day has to be made**, because each merge that builds an image of one of the five rolls it. So before `start` decide on one of two: nothing is merged for a day, or the reroll is suspended for a day ([how](./operator/image-roller.md#hold-it)) and goes on after `check`. These calls happen on a quiet day only when somebody makes them:
 
 | Caller and receiver | One call on purpose |
 |---|---|
@@ -1259,7 +1264,7 @@ A source of 300 MB and a result of 500 MB pass the ingress as one request. Traef
 
 The services can go first and the Macs days later. Until then nothing is built, and nothing else changes for a Mac: the program 0.1.3 does not say that it knows the new way, so it gets no build. One that is ordered stays `queued` and costs nothing; `waiting_reason` says that no Mac is connected, or that the program on the connected ones is too old. After 24 hours it ends as `rejected`.
 
-`scripts/reroll-iogrid-deployments.sh` changes images only, and in no order. Where it runs by itself after a merge, the new programs start with the settings from before, but builds do not work with those. So take from `main`, of one service after the other, `configmap.yaml` and `deployment.yaml` in `infra/k8s/base/<service>`: `kubectl diff -f`, then `kubectl apply -f`, never a whole overlay ([why](../infra/k8s/README.md#apply-paths)). A build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, so nobody orders one until step 5 is done.
+The image reroll changes images only, and not in the order that this release needs. Where it runs by itself after a merge, the new programs start with the settings from before, but builds do not work with those. So take from `main`, of one service after the other, `configmap.yaml` and `deployment.yaml` in `infra/k8s/base/<service>`: `kubectl diff -f`, then `kubectl apply -f`, never a whole overlay ([why](../infra/k8s/README.md#apply-paths)). A build that a new `build-gateway` hands to an old `workloads-svc` ends as `rejected`, so nobody orders one until step 5 is done.
 
 **The services**
 
@@ -1425,7 +1430,7 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 **The release in which phones lose their time limit** goes the other way round, and has no such field: `workloads-svc`, then `demo-gateway`, then `build-gateway`. An older `workloads-svc` refuses an order that says 63072000 seconds, which stands for "no limit", and an older `demo-gateway` ends a phone whose page is closed. For a few minutes in the roll-out of `build-gateway` its old pod still ends phones after 10 minutes. Links that were made before keep the day and the number of starts that their maker was told, and are over within a week.
 
-**The release in which phones outlive their lines** begins with `billing-svc`: `build-gateway` tells it at the end of a phone how long that had no line (`idle_seconds`), and an older one refuses a field that it does not know. Nothing is lost then, `build-gateway` says it again every minute; but the credit of that phone stays reserved until the new one is there. Then comes `build-gateway`: its image has the new program for the machines, and it adds a column and a table (`build_gateway_demo_gaps`). The website goes with it or before it: a page of before knows neither `reconnecting` nor `away`, and shows a still picture without a word. Wait until all its pods are new (`kubectl -n iogrid rollout status deployment/build-gateway`). Then `demo-gateway`. **Its `terminationGracePeriodSeconds` is 370 now, in `infra/k8s/base/demo-gateway/deployment.yaml` and in the values of the chart. Never give that number to an older image:** it cannot give its phones away, and would be killed with them after 370 s. It had 604870 (seven days), and 720 in the chart. The new one works with either number. In between everything is as before: a new program that the old relay does not answer goes on without its second key, and so ends when its line breaks. **The ordinary `scripts/reroll-iogrid-deployments.sh` does not wait: it gives both their new image at once.** That breaks nothing, whichever of the two is ready first: a new `demo-gateway` sends an older `build-gateway` no field that it does not know. But a phone that starts before both are new cannot come back, for as long as it runs. So for this release set the image of `build-gateway` by hand first. Pods of `demo-gateway` from before keep their seven days, because that number is in the pod itself: they stand in `Terminating` until their last phone has ended, once more. The way back is `demo-gateway` first, its old number of seconds (604870) with the old image, then `build-gateway`, then `billing-svc`; the columns and the table stay. A phone that runs at that time ends when its line breaks, as before, and time without a line is charged like any other, also that of before, because an older `build-gateway` does not know gaps.
+**The release in which phones outlive their lines** begins with `billing-svc`: `build-gateway` tells it at the end of a phone how long that had no line (`idle_seconds`), and an older one refuses a field that it does not know. Nothing is lost then, `build-gateway` says it again every minute; but the credit of that phone stays reserved until the new one is there. Then comes `build-gateway`: its image has the new program for the machines, and it adds a column and a table (`build_gateway_demo_gaps`). The website goes with it or before it: a page of before knows neither `reconnecting` nor `away`, and shows a still picture without a word. Wait until all its pods are new (`kubectl -n iogrid rollout status deployment/build-gateway`). Then `demo-gateway`. **Its `terminationGracePeriodSeconds` is 370 now, in `infra/k8s/base/demo-gateway/deployment.yaml` and in the values of the chart. Never give that number to an older image:** it cannot give its phones away, and would be killed with them after 370 s. It had 604870 (seven days), and 720 in the chart. The new one works with either number. In between everything is as before: a new program that the old relay does not answer goes on without its second key, and so ends when its line breaks. **The image reroll goes by its own order.** That breaks nothing, whichever of the two is ready first: a new `demo-gateway` sends an older `build-gateway` no field that it does not know. But a phone that starts before both are new cannot come back, for as long as it runs. So for this release [hold the reroll](./operator/image-roller.md#hold-it) and set the image of `build-gateway` by hand first. Pods of `demo-gateway` from before keep their seven days, because that number is in the pod itself: they stand in `Terminating` until their last phone has ended, once more. The way back is `demo-gateway` first, its old number of seconds (604870) with the old image, then `build-gateway`, then `billing-svc`; the columns and the table stay. A phone that runs at that time ends when its line breaks, as before, and time without a line is charged like any other, also that of before, because an older `build-gateway` does not know gaps.
 
 **The release in which the start of a phone is free** changes `build-gateway` and the words of the website, and neither the database nor another service: the ledger is told other moments in the same call. So `build-gateway` first, and the website after it, which promises it. While the old pod still runs beside the new one it takes slices that count from the begin of the machine: a phone that is open in this time may be charged its whole start, and one that ends on the old pod is charged as before. So keep the time short: an ordinary roll-out has both for less than a minute. Do not leave it half done (`kubectl -n iogrid rollout status deployment/build-gateway`), and go back when the new pod does not become ready. If both close the same phone, the ledger keeps the first number and raises `close_with_other_numbers`: nothing to repair. The way back is the older website first, then the older `build-gateway`: phones that are open then are charged from the begin of their machine again.
 
@@ -1435,7 +1440,7 @@ None of the limits counts the address of a visitor: behind our entries all have 
 
 *The file says the same:* `infra/k8s/base/build-gateway/configmap.yaml` names both platforms since both have passed on a real Mac. Who takes one back by hand changes the file too, for whoever applies the base names it again.
 
-**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again, so its owner pays more than the page now says: the step below ends that. `scripts/reroll-iogrid-deployments.sh` sets all images in one run and waits for none, so with it one more thing can happen: a phone that somebody opens before the new `billing-svc` answers also stays at 0.5 GRID, until it is paused. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
+**The release in which a phone gets cheaper after 20 minutes** ([ADR 0004](./adr/0004-paying-for-builds.md), section 5) goes in this order: `billing-svc`, `payout-svc`, `build-gateway`, the website. `billing-svc` brings migration 0022 (one table, more columns, two rows of `price`) and gives `payout-svc` the right to read the new columns at its start. Nothing changes for anybody yet: only a new `build-gateway` says which phone a reservation is for. **`payout-svc` has to be new before it does.** An older one does not find the owner's part right for a phone with two prices, pays that owner nothing and raises an alarm; nothing is lost, the new one pays it. A phone that is open during the roll-out keeps 0.5 GRID a minute until it is opened again, so its owner pays more than the page now says: the step below ends that. The image reroll goes by its own order, so with it one more thing can happen: a phone that somebody opens before the new `billing-svc` answers also stays at 0.5 GRID, until it is paused. Within some minutes the new `build-gateway` charges the first day of what is saved in the phones: `SELECT count(*), sum(amount) FROM credit_entry WHERE kind = 'storage';` in the database of `billing-svc` says for how many. A workspace without enough credit for it is not charged and nothing of it is deleted: `SELECT id, unpaid_since FROM build_gateway_phones WHERE unpaid_since IS NOT NULL;` in the database of `build-gateway`.
 
 *Then end what is still open at the old price.* Such a phone costs up to 720 GRID a day instead of about 24, and nothing ends it by itself. Do this in every roll-out of this release, also after the script, as soon as both services are new (`kubectl -n iogrid rollout status deployment/billing-svc`, then the same for `deployment/build-gateway`), in the database of `build-gateway`:
 
@@ -1643,7 +1648,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
-**Switching the charging on.** The release of `build-gateway` is the switch, there is no setting. From its first pod on a workspace without credit gets `402 insufficient_credit` for each order. Where a job rolls new images by itself (`scripts/reroll-iogrid-deployments.sh`), the merge is the switch: do steps 2 and 3 before it. No setting changes. So, in this order:
+**Switching the charging on.** The release of `build-gateway` is the switch, there is no setting. From its first pod on a workspace without credit gets `402 insufficient_credit` for each order. Where new images are rolled by themselves ([`image-roller`](./operator/image-roller.md)), the merge is the switch: do steps 2 and 3 before it. No setting changes. So, in this order:
 
 1. `billing-svc`, until all its pods are new. An older one does not know the calls of the new `build-gateway`.
 2. Who orders? `build-gateway` names the workspace of each key at its start, never the key: `kubectl -n iogrid logs deploy/build-gateway | grep 'static api key registered'`. Links to a phone are paid by the workspace of their maker: `SELECT DISTINCT workspace_id FROM build_gateway_demo_links WHERE ended_at IS NULL AND expires_at > now()`. Each must be a UUID, as in `BUILD_GATEWAY_STATIC_WORKSPACE` of `build-gateway-config` and the lines of `BUILD_GATEWAY_STATIC_API_KEYS`.

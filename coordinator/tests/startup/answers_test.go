@@ -672,7 +672,13 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 	switchDemos("on")
 
 	for _, name := range slices.Sorted(maps.Keys(a.doors["database"])) {
-		a.runs[name].query(t, "DROP SCHEMA public CASCADE")
+		// The services go on asking: whoever loses a deadlock with one of them tries again.
+		a.runs[name].query(t, `DO $$ BEGIN
+			FOR i IN 1..20 LOOP
+				BEGIN DROP SCHEMA public CASCADE; RETURN; EXCEPTION WHEN deadlock_detected THEN NULL; END;
+			END LOOP;
+			RAISE EXCEPTION $m$the schema cannot be dropped$m$;
+		END $$`)
 	}
 	look("every database is empty", slices.Clone(everything), decent)
 

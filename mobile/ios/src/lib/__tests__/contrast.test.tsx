@@ -12,7 +12,6 @@ import SignInWithApple from '@/app/(onboarding)/sign-in-with-apple';
 import Welcome from '@/app/(onboarding)/welcome';
 import Regions from '@/app/regions';
 import Settings from '@/app/settings';
-import TopUp from '@/app/topup';
 import { __reset, __seed } from '@/lib/mocks/async-storage';
 import { __setColorScheme } from '@/lib/mocks/react-native';
 import { isHost, paleWords, words } from './contrast';
@@ -81,14 +80,6 @@ const visits: Record<string, () => Promise<void>> = {
     await tap('region-country-de');
     look('Fra 1');
     look('✓');
-  },
-  'topup.tsx': async () => {
-    await open(TopUp);
-    look('Powered by Ping');
-    look('amount');
-    await act(async () => find('topup-custom-input').props.onChangeText('700'));
-    look('700');
-    look('≈ $7.00');
   },
   '(onboarding)/welcome.tsx': async () => {
     await open(Welcome);

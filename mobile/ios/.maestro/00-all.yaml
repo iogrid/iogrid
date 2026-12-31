@@ -65,8 +65,4 @@ appId: io.iogrid.app
 - retry:
     maxRetries: 2
     commands:
-      - runFlow: 09-topup.yaml
-- retry:
-    maxRetries: 2
-    commands:
       - runFlow: 10-mobile-session-live.yaml

@@ -3,12 +3,9 @@
 // @deprecated The `ping://wallet/connect` "external wallet connect" protocol
 // below was a SELF-INVENTED contract — Ping never published or agreed to it
 // (Ping's own app uses `cash://` internally). Ping's PUBLISHED integration
-// contract (ping-cash:docs/coordination/iogrid-ping-integration.md, ADR 0028/
-// 0029) is NOT a "connect a wallet" model at all: it is a per-payment
-// **Universal-Link handoff** — iogrid opens `https://ping.cash/approve?…`,
-// Ping's Privy-MPC wallet signs an SPL Approve (delegate), and bounces back to
-// `iogrid://vpn/activated?ok=1&signature=<sig>`. That canonical flow lives in
-// `./ping-pay.ts` (buildVpnApproveUrl + parseVpnReturn + verifyApprovalBestEffort).
+// contract is NOT a "connect a wallet" model at all: the person pays one amount
+// once at Ping's payment service. The native app (mobile/iphone) does that; this
+// app buys nothing (#884).
 //
 // There is therefore no "Ping wallet" to connect — Ping is the payment rail,
 // invoked per transaction via Universal Link, not a wallet bound to the iogrid

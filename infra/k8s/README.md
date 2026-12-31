@@ -11,9 +11,9 @@
 > and `infra/k8s/flux/README.md`). `kubectl diff` / `--dry-run=server` are
 > **NOT** sufficient validation — they pass while the apply still breaks.
 >
-> **The ONLY safe deploy today is `scripts/reroll-iogrid-deployments.sh`**,
-> which re-rolls the running Deployments to the image digests pinned in gitops
-> (image-only, namespace-scoped). The Kustomize overlays below remain the
+> **The ONLY safe deploy today is that of images alone**: the CronJob
+> [`image-roller`](../../docs/operator/image-roller.md) brings the digests that
+> `base/` on `main` names, and nothing else. The Kustomize overlays below remain the
 > source of truth for workload *shape* and are exercised off-prod by CI
 > (`k8s-validate.yml`), but are not applied to prod wholesale until the
 > unsuspend gates in `flux/README.md` clear.
@@ -43,7 +43,7 @@ infra/k8s/
 |---|---|---|
 | **kind / local dev** | `kubectl apply -k infra/k8s/overlays/dev` | kind (kindnet, no operators) |
 | **staging** | `kubectl apply -k infra/k8s/overlays/staging` | full operator stack (see below) |
-| **prod (live)** | `scripts/reroll-iogrid-deployments.sh` (image-only) | running prod cluster |
+| **prod (live)** | by itself, by [`image-roller`](../../docs/operator/image-roller.md) (image-only) | running prod cluster |
 | **prod (full kustomize apply)** | 🔴 **not safe — see banner above (crashloops prod)** | gated on #637 unsuspend criteria |
 
 ### Why `kubectl apply -k infra/k8s/base` is intentionally not supported
@@ -87,7 +87,7 @@ Use `overlays/dev/` to side-step every operator dependency.
 5. Adds static self-signed `*.iogrid.local` wildcard TLS Secrets in the
    `iogrid` namespace for each Certificate the base referenced
    (`overlays/dev/certs/wildcard-tls.yaml`) — covers app/api/build/proxy
-6. Adds dummy `identity-svc-secrets` and `iogrid-smtp` Secrets
+6. Adds dummy `identity-svc-secrets`, `admin-mail-secrets` and `iogrid-smtp` Secrets
    (`overlays/dev/data/admin-stand-ins.yaml`), without which the admin pod does not start
 7. Collapses every Deployment to `replicas: 1` and forces every HPA to
    `min=max=1` (kind clusters have no spare capacity)

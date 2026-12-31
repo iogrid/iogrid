@@ -17,6 +17,7 @@ on:
       - 'scripts/*workload-calls*'
       - 'scripts/*workload-patch*'
       - 'coordinator/shared/workload/**'
+      - 'coordinator/services/image-roller/**'
       - 'web/src/lib/workload.ts'
       - 'admin/src/lib/workload.ts'
       - '.github/workflows/k8s-validate.yml'
@@ -34,6 +35,7 @@ on:
       - 'scripts/*workload-calls*'
       - 'scripts/*workload-patch*'
       - 'coordinator/shared/workload/**'
+      - 'coordinator/services/image-roller/**'
       - 'web/src/lib/workload.ts'
       - 'admin/src/lib/workload.ts'
       - '.github/workflows/k8s-validate.yml'
@@ -280,3 +282,11 @@ jobs:
       - name: kubectl server-side dry-run prod (#637 gate)
         # The FULL prod overlay against a real apiserver + the live CNPG webhook.
         run: ./scripts/server-dry-run.sh /tmp/prod.yaml
+
+      # Last, because it is the only step that keeps something in the namespace iogrid of the
+      # cluster above: every workload of ours with an old image and without a pod.
+      - name: image-roller can bring new images, and its service account nothing else
+        working-directory: coordinator/services/image-roller
+        env:
+          GOWORK: "off"
+        run: go test -tags=kubernetes -run=TestRealAPIServer -count=1 -v ./internal/roller/

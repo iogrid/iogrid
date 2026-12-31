@@ -7,7 +7,7 @@
 > **suspended** and a wholesale apply of `infra/k8s/base` / `overlays/prod`
 > **crashloops the stack** (multi-service prod incident 2026-06-03 — see #636 /
 > #637 and `infra/k8s/flux/README.md`). The ONLY safe deploy is
-> `scripts/reroll-iogrid-deployments.sh` (image-only). Treat the bootstrap
+> that of images alone (`docs/operator/image-roller.md`). Treat the bootstrap
 > recipe below as historical context, not a runbook to execute against prod.
 
 This directory contains the **Phase 0 unblock** Flux manifests for getting
@@ -84,7 +84,7 @@ for the exact key set and inline `kubectl create secret` recipes:
 | # | Secret name              | Owner / how to obtain                                   |
 |---|--------------------------|---------------------------------------------------------|
 | 1 | `iogrid-google-oauth`    | Google Cloud Console > APIs & Services > Credentials   |
-| 2 | `iogrid-smtp`            | admin of the mail server — create a service principal  |
+| 2 | `iogrid-smtp`, `admin-mail-secrets` | admin of the mail server — create a service principal |
 | 3 | `iogrid-database`        | wrap CNPG's auto-generated `iogrid-pg-app` Secret      |
 | 4 | `iogrid-nats`            | in-cluster URL; no creds needed for Phase 0            |
 | 5 | `iogrid-redis`           | bitnami Redis chart's auto-generated password          |

@@ -85,13 +85,13 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install protoc
         uses: ./.github/actions/install-protoc
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: coordinator/go.work
           cache: true
@@ -105,14 +105,14 @@ jobs:
       # The program itself, for as long as nothing it is made of changes.
       - name: Cache iogridd
         id: iogridd
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: daemon/target/debug/iogridd
           key: ios-builds-${{ runner.os }}-iogridd-${{ hashFiles('daemon/**', 'proto/**', 'coordinator/tests/builds/world_test.go', '.github/actions/install-protoc/**', '.github/workflows/ios-builds-ci.yml') }}
 
       - name: Cache cargo registry + target
         if: steps.iogridd.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry

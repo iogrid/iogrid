@@ -102,30 +102,31 @@ spec:
                 secretKeyRef:
                   name: identity-svc-secrets
                   key: IOGRID_SERVICE_TOKEN
-            # SMTP for the magic-link sign-in. Keys as documented in
+            # SMTP for the magic-link sign-in, a Secret of its own: who can read the
+            # mail login of the other services has no part in this one. Keys as in
             # gitops/flux/iogrid-secrets-skeleton.yaml §2.
             - name: EMAIL_SERVER_HOST
               valueFrom:
                 secretKeyRef:
-                  name: iogrid-smtp
-                  key: host
+                  name: admin-mail-secrets
+                  key: EMAIL_SERVER_HOST
             - name: EMAIL_SERVER_PORT
               valueFrom:
                 secretKeyRef:
-                  name: iogrid-smtp
-                  key: port
+                  name: admin-mail-secrets
+                  key: EMAIL_SERVER_PORT
             - name: EMAIL_SERVER_USER
               valueFrom:
                 secretKeyRef:
-                  name: iogrid-smtp
-                  key: username
+                  name: admin-mail-secrets
+                  key: EMAIL_SERVER_USER
             - name: EMAIL_SERVER_PASSWORD_FILE
               value: /run/secrets/mail/password
             - name: EMAIL_FROM
               valueFrom:
                 secretKeyRef:
-                  name: iogrid-smtp
-                  key: from_address
+                  name: admin-mail-secrets
+                  key: EMAIL_FROM
           envFrom:
             - configMapRef:
                 name: admin-config
@@ -194,9 +195,9 @@ spec:
           emptyDir: {}
         - name: mail
           secret:
-            secretName: iogrid-smtp
+            secretName: admin-mail-secrets
             defaultMode: 0440
-            items: [{key: password, path: password}]
+            items: [{key: EMAIL_SERVER_PASSWORD, path: password}]
         # Signed by the cluster: shows the services that this one calls who it is, a token
         # for each (docs/adr/0004-paying-for-builds.md, section 8).
         - name: workload

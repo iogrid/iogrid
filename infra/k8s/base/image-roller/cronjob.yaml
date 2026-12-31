@@ -1,0 +1,73 @@
+# Brings the images that the main branch names to this cluster, every quarter of an hour.
+# How to look, hold it, roll by hand and go back: docs/operator/image-roller.md.
+#
+# .github/workflows/coordinator-ci.yml writes each new image of this program into all three
+# lines here. In the cluster the program changes them itself, and one after the other:
+# `image-roller` is the version of main, `image-roller-before` the last one that has shown
+# that it can replace itself. So do not apply this file again for a new image.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: image-roller
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/name: image-roller
+    app.kubernetes.io/part-of: iogrid
+    app.kubernetes.io/component: cronjob
+spec:
+  schedule: "10,25,40,55 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # the next run is never far away
+      activeDeadlineSeconds: 2400 # two minutes more than a run gives itself
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: image-roller
+            app.kubernetes.io/part-of: iogrid
+            app.kubernetes.io/component: cronjob
+          annotations:
+            # The image of the container image-roller: Kubernetes does not tell a pod what it runs.
+            iogrid.org/image: harbor.openova.io/iogrid/image-roller@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        spec:
+          restartPolicy: Never
+          serviceAccountName: image-roller
+          automountServiceAccountToken: true
+          # No tolerations, on purpose: a node that is full or closed takes this pod as little
+          # as those it would begin, so no round begins there.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            # The version before. It ends at once unless `image-roller` below is a new one.
+            - name: image-roller-before
+              image: harbor.openova.io/iogrid/image-roller@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              args: [watch]
+              env: &env
+                - name: POD_NAME
+                  valueFrom: {fieldRef: {fieldPath: metadata.name}}
+                - name: POD_IMAGE
+                  valueFrom: {fieldRef: {fieldPath: "metadata.annotations['iogrid.org/image']"}}
+              resources: &resources
+                requests: {cpu: 2m, memory: 16Mi}
+                limits: {cpu: 250m, memory: 64Mi}
+              securityContext: &locked
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              terminationMessagePolicy: FallbackToLogsOnError
+            - name: image-roller
+              image: harbor.openova.io/iogrid/image-roller@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              args: [roll]
+              env: *env
+              resources: *resources
+              securityContext: *locked
+              terminationMessagePolicy: FallbackToLogsOnError

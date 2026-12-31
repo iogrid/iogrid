@@ -14,11 +14,9 @@
   no Google on iOS) — wired end-to-end against identity-svc, not a stub.
 - **Universal Links** active: `applinks:iogrid.org` declared in
   `app.json` associatedDomains; AASA served from the web app.
-- **Top-up is being replaced** ([#884](https://github.com/iogrid/iogrid/issues/884)):
-  Ping's payment service, where the person signs one amount to iogrid, once.
-  The code for Ping's approve page, a standing right to spend, is still in
-  [`src/lib/wallets/ping-pay.ts`](src/lib/wallets/ping-pay.ts). It was never
-  used and goes away.
+- **Replaced by [`mobile/iphone`](../iphone)**, the native app: new things are built there.
+  This one buys nothing. In the native app the person pays one amount once through Ping's
+  payment service, and nobody keeps a right to spend (#884).
 
 ### Account model
 
@@ -33,8 +31,8 @@ Apple ID + Ping wallet IS the identity (the earlier Mullvad-style
   Apple's JWKS, exchanged for an iogrid session JWT + refresh token,
   persisted in iOS Keychain (App Group scoped so the NetworkExtension
   can read it).
-- **Wallet / payment**: $GRID balance held in a Ping wallet; a top-up will be
-  one payment through Ping's payment service (#884).
+- **Wallet / payment**: $GRID balance held in a Ping wallet; GRID is bought in the native app
+  or on iogrid.org.
 
 ### $GRID token
 
@@ -77,13 +75,12 @@ The complete bootstrap runbook is at
 │  │     sign-in-with-apple, connect-wallet                    │
 │  ├─ src/app/index.tsx — VPN toggle screen                    │
 │  ├─ src/app/regions.tsx — region picker                      │
-│  ├─ src/app/topup.tsx — $GRID top-up (to be replaced, #884)  │
 │  ├─ src/app/settings.tsx — account + session                │
 │  └─ src/lib/                                                 │
 │     ├─ auth.ts — Sign in with Apple + session persistence    │
 │     ├─ coordinator.ts — JSON-over-fetch RPC to vpn-svc        │
 │     ├─ grid_balance.ts — Solana RPC $GRID balance            │
-│     └─ wallets/ — Ping bind; ping-pay goes away (#884)       │
+│     └─ wallets/ — Ping bind                                  │
 └──────────┬──────────────────────────────────────────────────┘
            │ NETunnelProviderManager IPC
 ┌──────────▼──────────────────────────────────────────────────┐

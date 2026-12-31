@@ -60,6 +60,8 @@ jobs:
   # --------------------------------------------------------------------------
   # Lint, vet, test, build — runs once across the whole workspace.
   # --------------------------------------------------------------------------
+  # On main only the list of the images is made here: a merge holds the files that have been checked,
+  # and a second round of the same checks would only hold the images back.
   go-quality:
     name: Go quality (lint / vet / test / build)
     runs-on: ubuntu-latest
@@ -67,17 +69,19 @@ jobs:
     outputs:
       images: ${{ steps.images.outputs.images }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0 # for "Which images to build", and for the new migrations
 
       - name: A new migration only adds
+        if: github.event_name == 'pull_request'
         run: |
           python3 scripts/test-check-migrations.py
           python3 scripts/check-migrations.py
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: coordinator/go.work
           cache: true
@@ -87,13 +91,15 @@ jobs:
             coordinator/cmd/*/go.sum
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        if: github.event_name == 'pull_request'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.9.0
           working-directory: coordinator/shared
           args: --timeout=5m
 
       - name: Sync workspace checksums
+        if: github.event_name == 'pull_request'
         # `go work sync` ensures go.work.sum has entries for every
         # module the workspace references — necessary after adding
         # ./cmd/dev-stub-daemon (which pulls golang.org/x/net for
@@ -103,6 +109,7 @@ jobs:
         run: go work sync
 
       - name: Vet / test / build every module
+        if: github.event_name == 'pull_request'
         working-directory: coordinator
         run: |
           set -euo pipefail
@@ -128,6 +135,7 @@ jobs:
           done
 
       - name: Build dev-stub-daemon multi-arch binaries
+        if: github.event_name == 'pull_request'
         # Phase 0 unblock binary — see iogrid#215 (vCard smoke) and
         # iogrid#273 (Rust daemon TCP-RST). Produces a static-ish Go
         # binary an operator can copy + run against api.iogrid.org with
@@ -145,7 +153,8 @@ jobs:
           ls -la /tmp/dist/
 
       - name: Upload dev-stub-daemon binaries
-        uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dev-stub-daemon-binaries
           path: /tmp/dist/dev-stub-daemon-*
@@ -179,14 +188,14 @@ jobs:
         # image into `manifest`, and into `also` where a second program is in it.
         include: ${{ fromJSON(needs.go-quality.outputs.images) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to ghcr.io
         if: github.event_name == 'push'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -197,7 +206,7 @@ jobs:
       # See docs/runbooks/2026-05-24-harbor-mirror-bypass.md.
       - name: Log in to harbor.openova.io
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: harbor.openova.io
           username: ${{ secrets.HARBOR_USERNAME }}
@@ -205,7 +214,7 @@ jobs:
 
       - name: Compute image metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: |
             ghcr.io/iogrid/${{ matrix.service }}
@@ -217,7 +226,7 @@ jobs:
 
       - name: Build and push (${{ matrix.service }})
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -297,7 +306,7 @@ jobs:
 
       - name: Checkout main for manifest rewrite (${{ matrix.service }})
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           fetch-depth: 0
@@ -343,11 +352,12 @@ jobs:
             # Match either ghcr.io OR harbor.openova.io for the service image
             # so the deploy-bot keeps working after the harbor-mirror cutover
             # (Refs #473 — cluster pulls from harbor, ghcr push still lands
-            # as a backup).
-            img_pat = re.compile(r'(\s+image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
-            new_src, n_img = img_pat.subn(r'\g<1>' + img, src, count=1)
-            if n_img != 1:
-                print(f"::error::image line substitution count={n_img}, expected 1 for {svc}", file=sys.stderr)
+            # as a backup). Every such line: image-roller has two containers with
+            # its image, and an annotation that tells its pods which one it is.
+            img_pat = re.compile(r'(\s(?:iogrid\.org/)?image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
+            new_src, n_img = img_pat.subn(r'\g<1>' + img, src)
+            if n_img == 0:
+                print(f"::error::{p} has no image line for {svc}", file=sys.stderr)
                 sys.exit(1)
 
             # kubectl.kubernetes.io/restartedAt: "..."  ->  ... <ts>

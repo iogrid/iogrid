@@ -10,14 +10,17 @@
 >
 > iogrid-side conformance is tracked in issue **#629**.
 
+> ### The approve page is gone (1 January 2027)
+> iogrid takes money through Ping's payment service: one amount, signed once, no standing right to
+> spend (#884). What this page says about `https://ping.cash/approve`, its memo and its way back was
+> agreed in June 2026 and never used; it stays as the record of that contract.
+
 > ### ⚠️ Transport correction (2026-06-03)
 > An earlier draft of this matrix described the Ping handshake over a
 > self-invented `ping://` / `iogrid://` **custom-scheme** contract. That
 > contract is **SUPERSEDED**. Ping's published spec uses Apple
 > **Universal Links** (`https://ping.cash/approve`) plus an on-chain **SPL
-> Approve** signature — the same shape the shipped mobile code uses
-> (`mobile/ios/src/lib/wallets/ping-pay.ts`, `PING_APPROVE_URL =
-> 'https://ping.cash/approve'`). The sections below have been reconciled to
+> Approve** signature. The sections below have been reconciled to
 > the Universal-Link transport. The `return_url` on the inbound→tenant leg
 > may still be a custom scheme (the tenant app is already foregrounded by
 > the OS), but the **launch into Ping is a Universal Link, not a custom

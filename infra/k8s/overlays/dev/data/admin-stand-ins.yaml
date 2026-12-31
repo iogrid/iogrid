@@ -1,7 +1,7 @@
 # Dummy stand-ins for the Secrets that admin needs, and web for its database (#794). In prod
 # identity-svc-secrets comes from a SealedSecret only the prod controller can
-# open, and iogrid-smtp is created by hand. With these the pod starts; sending
-# a sign-in mail fails until you point iogrid-smtp at a real SMTP server.
+# open, and admin-mail-secrets is created by hand. With these the pod starts; sending
+# a sign-in mail fails until you point admin-mail-secrets at a real SMTP server.
 #
 # Checked in to git: never use these values outside a kind / local-dev cluster.
 ---
@@ -25,12 +25,7 @@ metadata:
     app.kubernetes.io/part-of: iogrid
 type: Opaque
 stringData:
-  host: smtp.invalid
-  port: "1025"
-  username: dev
-  password: dev
-  from_address: noreply@iogrid.local
-  # The same for billing-svc and web, by the names of their settings.
+  # For billing-svc and web, by the names of their settings.
   SMTP_HOST: smtp.invalid
   SMTP_PORT: "1025"
   SMTP_USERNAME: dev
@@ -38,6 +33,21 @@ stringData:
   SMTP_FROM: noreply@iogrid.local
   EMAIL_SERVER_USER: dev
   EMAIL_SERVER_PASSWORD: dev
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: admin-mail-secrets
+  namespace: iogrid
+  labels:
+    app.kubernetes.io/part-of: iogrid
+type: Opaque
+stringData:
+  EMAIL_SERVER_HOST: smtp.invalid
+  EMAIL_SERVER_PORT: "1025"
+  EMAIL_SERVER_USER: dev
+  EMAIL_SERVER_PASSWORD: dev
+  EMAIL_FROM: noreply@iogrid.local
 ---
 # Without a database web and admin never get ready.
 apiVersion: v1

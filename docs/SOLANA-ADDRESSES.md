@@ -68,5 +68,4 @@ mainnet deploy is a **separate followup with founder sign-off**.
 
 - Deploy script: [`solana/grid/deploy.ts`](../solana/grid/deploy.ts)
 - Treasury seed wrapper: [`solana/grid/seed-treasury.sh`](../solana/grid/seed-treasury.sh)
-- Devnet approve-verification harness: [`solana/grid/verify-devnet.sh`](../solana/grid/verify-devnet.sh) + guarded jest [`mobile/ios/src/lib/wallets/__tests__/ping-pay-devnet.test.ts`](../mobile/ios/src/lib/wallets/__tests__/ping-pay-devnet.test.ts) (exercises `verifyApprovalBestEffort()` against a real devnet $GRID tx)
 - Token metadata JSON (served by web/): _follow-up issue — host `https://iogrid.org/grid-token.json` from web/ public assets_
