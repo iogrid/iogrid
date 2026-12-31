@@ -1768,7 +1768,7 @@ name = "iogrid-platform-mac"
 version = "0.1.19"
 dependencies = [
  "anyhow",
- "libc",
+ "iogrid-update",
  "serde",
  "serde_json",
  "tempfile",
@@ -1908,6 +1908,18 @@ dependencies = [
  "tower-http",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "iogrid-update"
+version = "0.1.19"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
