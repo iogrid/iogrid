@@ -1656,6 +1656,8 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 | In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
 | The AI misses its goal for … | From `program-gateway`, once a day at most for each kind of call. The text says why the others got no answer, or that the answers came too late: [when the AI misses its goal](operator/ai-models.md#when-the-ai-misses-its-goal) |
+| The VPN misses its goal | From `vpn-svc`, once a day at most: [the VPN misses its goal](#83-the-vpn-misses-its-goal) |
+| The builds for … miss their goal | From `workloads-svc`, once a day at most for iPhones and for Android: [the builds miss their goal](#84-the-builds-miss-their-goal) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
@@ -1852,6 +1854,23 @@ An old shop is gone for good: compare its open payments with the balances by han
 **The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. An image that does not know Ping's public keys can come back only while the file `events` is there and Ping still signs with it (see "Without the secret `events`"). Never run the migration backwards on a system with credit.
 
 ---
+
+### 8.3 The VPN misses its goal
+
+The goal stands in `coordinator/services/vpn-svc/internal/store/goal.go`: of 100 phones that ask for a connection 95 get one, nine of ten of them within 5 seconds. It is what we want, and was never measured. `Network`, `How the service does` shows the last 24 hours and 7 days against it.
+
+The alarm looks every five minutes at this hour and the one before, and at the day (UTC) so far. It needs 20 phones, or 5 when none of them was connected, and comes once a day. A phone whose free share is used up, whose VPN we stopped, or that went away within two minutes is not counted. What its text says, and what to do:
+
+- **No computer was there:** `Network` shows which computers serve the VPN now and when the others were last heard of.
+- **Their computer did not answer them, or ioGrid failed:** `/admin/reports` shows the last connections with their computer. When it is always the same computer, switch its VPN off on its page and look at it afterwards. When it is all of them, look at the log of `vpn-svc` and at `vpn-gateway`, which carries what cannot go directly.
+- **It took longer than half a minute, or nine of ten took too long:** a phone that reaches its computer directly is connected in a second or two. Look at whether the others all go over `vpn-gateway`.
+
+### 8.4 The builds miss their goal
+
+The goal stands in `coordinator/services/workloads-svc/internal/store/goal.go`: of 100 builds 95 go well, and nine of ten begin within 10 minutes. A build that failed at the customer's own command, source or time limit is not counted, and neither is a phone in the browser. The alarm looks as in [8.3](#83-the-vpn-misses-its-goal), for iPhones and for Android by itself.
+
+- **A computer or ioGrid failed:** the log of `workloads-svc` names the build and its Mac. When it is always the same Mac, pause it on its page.
+- **They wait longer for a computer than the goal, or nine of ten began too late:** `Network` shows whether a Mac for such builds is there, and what waits. One Mac takes one build at a time.
 
 ## 9. Dead letters
 

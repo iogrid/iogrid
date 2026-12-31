@@ -6,13 +6,9 @@
 package guess
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"time"
 )
 
@@ -67,31 +63,4 @@ func (w Watch) look(ctx context.Context, now time.Time) error {
 		"In the last 24 hours %d wrong sign-in codes were typed, for %d mailboxes. A usual day has a handful, so somebody may be guessing. "+
 			"The chance that one of the tries hit a code is about 1 in %d. The limits go on holding: 25 tries a day for a mailbox, 100 codes an hour in all.",
 		wrong, mailboxes, 1_000_000/wrong))
-}
-
-// Billing gives the alarms to billing-svc, which shows them to the operators and mails them.
-func Billing(url, serviceToken string) func(ctx context.Context, kind, reference, text string) error {
-	client := &http.Client{Timeout: 10 * time.Second}
-	return func(ctx context.Context, kind, reference, text string) error {
-		body, err := json.Marshal(map[string]string{"kind": kind, "reference": reference, "text": text})
-		if err != nil {
-			return err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/v1/alarms", bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+serviceToken)
-		resp, err := client.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		if resp.StatusCode/100 != 2 {
-			return fmt.Errorf("billing-svc answers %d to an alarm", resp.StatusCode)
-		}
-		return nil
-	}
 }

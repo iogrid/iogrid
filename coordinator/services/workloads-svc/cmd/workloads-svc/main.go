@@ -25,6 +25,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	shareddb "github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
@@ -206,6 +207,10 @@ func main() {
 	// #843: carries every unfinished iOS build over a restart of any service.
 	go disp.RunSweeper(ctx)
 	go st.Listen(untilStop, logger)
+	// Without BILLING_SVC_URL nobody hears that the builds miss their goal: billing-svc has the alarms of the operators.
+	if all, ok := st.(store.Overseer); ok && os.Getenv("BILLING_SVC_URL") != "" {
+		go all.Goal().Watch(untilStop, logger, goal.Billing(os.Getenv("BILLING_SVC_URL"), serviceToken))
+	}
 
 	if err := sharedserver.Run(untilStop, sharedserver.Options{
 		ServiceName: serviceName,

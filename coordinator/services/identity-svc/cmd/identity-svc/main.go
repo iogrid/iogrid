@@ -41,6 +41,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	logpkg "github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
@@ -270,7 +271,7 @@ func main() {
 	// --- background: does somebody guess sign-in codes? --------------
 	serviceToken := svcauth.FromEnv(logger)
 	if url := strings.TrimRight(os.Getenv("BILLING_SVC_URL"), "/"); url != "" {
-		go guess.Watch{Count: st.WrongCodes, Raise: guess.Billing(url, serviceToken), Log: logger}.Run(cleanupCtx)
+		go guess.Watch{Count: st.WrongCodes, Raise: goal.Billing(url, serviceToken), Log: logger}.Run(cleanupCtx)
 	} else {
 		logger.Error("BILLING_SVC_URL is not set: nobody hears when sign-in codes are guessed")
 	}

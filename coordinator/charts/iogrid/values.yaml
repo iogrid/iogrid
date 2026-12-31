@@ -99,8 +99,11 @@ services:
       repository: workloads-svc
       tag: latest
     allowFrom: [ingress, gateway-bff, build-gateway, proxy-gateway, "proxy-gateway:9091"]
-    allowTo: [postgres, providers-svc, build-gateway, kubernetes-api]
+    allowTo: [postgres, providers-svc, billing-svc, build-gateway, kubernetes-api]
     showsItselfTo: [build-gateway]
+    env:
+      - name: BILLING_SVC_URL
+        value: http://iogrid-billing-svc:8080
   antiabuse-svc:
     image:
       repository: antiabuse-svc
@@ -117,7 +120,7 @@ services:
     image:
       repository: billing-svc
       tag: latest
-    allowFrom: [gateway-bff, identity-svc, build-gateway, program-gateway, proxy-gateway, vpn-svc]
+    allowFrom: [gateway-bff, identity-svc, build-gateway, program-gateway, proxy-gateway, vpn-svc, workloads-svc]
     allowTo: [postgres, nats, identity-svc, providers-svc, smtp, internet, kubernetes-api]
     showsItselfTo: [identity-svc]
   telemetry-svc:

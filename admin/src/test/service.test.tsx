@@ -7,21 +7,24 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Service } from "@/components/network/service";
 
 let answers: Record<string, unknown>;
-const ai = (kind: string, more: object) => ({ kind, asked: 0, answered: 0, none: 0, busy: 0, broken: 0, late: 0, left: 0, misses: [], ...more });
+const did = (kind: string, more: object) => ({ kind, asked: 0, answered: 0, none: 0, busy: 0, broken: 0, late: 0, left: 0, misses: [], ...more });
 
 beforeEach(() => {
   answers = {
     "/network/health": {
+      goals: [{ kind: "connection", answered_percent: 95, whole_ms: 5_000 }],
       spans: [
-        { hours: 24, connected: 199, failed: 1, unknown: 0, timed: 3, half_ms: 1_400, nine_ms: 64_000, turned_away: { no_peer: 2 }, turned_since: "2026-12-30" },
-        { hours: 168, connected: 1_500, failed: 300, unknown: 200, timed: 0, turned_away: { no_peer: 9, share_used: 4 }, turned_since: "2026-12-24" },
+        { did: [did("connection", { asked: 203, answered: 199, none: 2, broken: 1, left: 1, whole_half_ms: 1_400, whole_nine_ms: 64_000, misses: ["whole"] })], hours: 24, connected: 199, failed: 1, unknown: 0, timed: 3, half_ms: 1_400, nine_ms: 64_000, turned_away: { no_peer: 2 }, turned_since: "2026-12-30" },
+        { did: [did("connection", { asked: 2_009, answered: 1_400, none: 9, broken: 500, late: 100, misses: ["answered"] })], hours: 168, connected: 1_500, failed: 300, unknown: 200, timed: 0, turned_away: { no_peer: 9, share_used: 4 }, turned_since: "2026-12-24" },
       ],
     },
     "/work/health": {
+      goals: [{ kind: "ios_build", answered_percent: 95, first_ms: 600_000 }, { kind: "android_build", answered_percent: 95, first_ms: 600_000 }],
       spans: [
-        { hours: 24, kinds: [] },
+        { hours: 24, kinds: [], did: [] },
         {
           hours: 168,
+          did: [did("ios_build", { asked: 9, answered: 6, broken: 2, left: 1, first_half_ms: 12_400, first_nine_ms: 90_000, misses: ["answered"] })],
           kinds: [{ kind: "ios_build", ordered: 10, succeeded: 6, failed_theirs: 1, failed_ours: 1, failed_unknown: 1, cancelled: 1, open: 0, wait_half_s: 12.4, wait_nine_s: 90, run_half_s: 340, run_nine_s: 4_000 }],
         },
       ],
@@ -33,13 +36,13 @@ beforeEach(() => {
         { kind: "speech", answered_percent: 95, first_ms: 3_000, whole_ms: 30_000 },
       ],
       spans: [
-        { begin: "2026-12-30T10:00:00Z", hours: 24, kinds: [ai("chat", { asked: 11, answered: 8, none: 1, broken: 1, left: 1, first_half_ms: 500, first_nine_ms: 10_000, whole_half_ms: 5_000, whole_nine_ms: 60_000, misses: ["answered", "first"] })] },
-        { begin: "2026-12-24T10:00:00Z", hours: 168, kinds: [ai("chat", { asked: 1_000, answered: 949, broken: 51, whole_half_ms: 5_000, whole_nine_ms: 10_000, misses: ["answered"] }), ai("transcription", { asked: 4, answered: 4, whole_half_ms: 2_000, whole_nine_ms: 3_000 })] },
+        { begin: "2026-12-30T10:00:00Z", hours: 24, kinds: [did("chat", { asked: 11, answered: 8, none: 1, broken: 1, left: 1, first_half_ms: 500, first_nine_ms: 10_000, whole_half_ms: 5_000, whole_nine_ms: 60_000, misses: ["answered", "first"] })] },
+        { begin: "2026-12-24T10:00:00Z", hours: 168, kinds: [did("chat", { asked: 1_000, answered: 949, broken: 51, whole_half_ms: 5_000, whole_nine_ms: 10_000, misses: ["answered"] }), did("transcription", { asked: 4, answered: 4, whole_half_ms: 2_000, whole_nine_ms: 3_000 })] },
       ],
-      hours: [{ begin: "2026-12-31T08:00:00Z", hours: 1, kinds: [ai("chat", { asked: 1, left: 1 })] }],
+      hours: [{ begin: "2026-12-31T08:00:00Z", hours: 1, kinds: [did("chat", { asked: 1, left: 1 })] }],
       days: [
-        { begin: "2026-12-30T00:00:00Z", hours: 24, kinds: [ai("chat", { asked: 9, answered: 9, first_nine_ms: 500, whole_nine_ms: 60_000 })] },
-        { begin: "2026-12-31T00:00:00Z", hours: 24, kinds: [ai("chat", { asked: 2, answered: 1, busy: 1, whole_nine_ms: 3_000 }), ai("transcription", { asked: 4, answered: 4, whole_nine_ms: 3_000 })] },
+        { begin: "2026-12-30T00:00:00Z", hours: 24, kinds: [did("chat", { asked: 9, answered: 9, first_nine_ms: 500, whole_nine_ms: 60_000 })] },
+        { begin: "2026-12-31T00:00:00Z", hours: 24, kinds: [did("chat", { asked: 2, answered: 1, busy: 1, whole_nine_ms: 3_000 }), did("transcription", { asked: 4, answered: 4, whole_nine_ms: 3_000 })] },
       ],
     },
   };
@@ -73,6 +76,40 @@ it("says how many connections came to stand, and how long that took", async () =
     "Turned away: a fault of ours": ["0", "0"],
   });
   expect(screen.getByText(/from the begin of 30 Dec and of 24 Dec on/)).toBeInTheDocument();
+});
+
+it("sets the connections and the builds against their goal", async () => {
+  render(<Service />);
+  expect(await lines("The VPN against its goal")).toEqual({
+    "The VPN against its goal": ["24 hours", "7 days", "Goal"],
+    "Phones that asked for a connection": ["203", "2,009", ""],
+    "Were connected": ["199 (98 %)", "1,400 (69 %) too few", "95 %"],
+    "Turned away, no computer was there": ["2 (1 %)", "9 (0 %)", ""],
+    "Their computer did not answer them, or a fault of ours": ["1 (0 %)", "500 (25 %)", ""],
+    "Were connected only after half a minute": ["0 (0 %)", "100 (5 %)", ""],
+    "Went away at once": ["1", "0", ""],
+    "Half were connected within": ["1 s", "not known", ""],
+    "Nine of ten were connected within": ["1 min too slow", "not known", "5 s"],
+  });
+  expect(await lines("iPhone builds against their goal")).toEqual({
+    "iPhone builds against their goal": ["24 hours", "7 days", "Goal"],
+    "Ordered, and ended or late": ["0", "9", ""],
+    "Went well": ["0", "6 (75 %) too few", "95 %"],
+    "Failed at a computer or at ioGrid, or nobody said why": ["0", "2 (25 %)", ""],
+    "Wait longer for a computer than the goal": ["0", "0 (0 %)", ""],
+    "Cancelled by the customer": ["0", "1", ""],
+    "Half began within": ["not known", "12 s", ""],
+    "Nine of ten began within": ["not known", "1 min", "10 min"],
+  });
+  // Nobody ordered one.
+  expect(screen.queryByRole("region", { name: /^Android builds/ })).toBeNull();
+});
+
+it("shows what an older service says, without a goal", async () => {
+  answers["/network/health"] = { spans: [{ hours: 24, connected: 1, failed: 0, unknown: 0, timed: 0, turned_away: {}, turned_since: "2026-12-30" }] };
+  render(<Service />);
+  expect((await lines("VPN"))["Connected"]).toEqual(["1 (100 %)"]);
+  expect(screen.queryByRole("region", { name: "The VPN against its goal" })).toBeNull();
 });
 
 it("says whose fault it was when a build failed, and how long customers waited", async () => {

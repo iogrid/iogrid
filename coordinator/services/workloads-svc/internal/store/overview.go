@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 )
 
 // Overseer is what the store in Postgres tells the people who look after ioGrid.
@@ -13,6 +15,8 @@ type Overseer interface {
 	Orders(ctx context.Context, w WhichOrders) ([]Order, error)
 	OrderDays(ctx context.Context, days int) ([]OrderDay, error)
 	BuildHealth(ctx context.Context, span time.Duration) ([]BuildHealth, error)
+	BuildsDid(ctx context.Context, since time.Time) ([]goal.Did, error)
+	Goal() goal.Service
 }
 
 // Does is what one computer does for others besides the VPN: builds and phones, programs, AI.

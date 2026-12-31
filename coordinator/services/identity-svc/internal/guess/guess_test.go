@@ -2,11 +2,7 @@ package guess
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,33 +46,5 @@ func TestLook_SaysWhatFails(t *testing.T) {
 	}
 	if err := fails.look(t.Context(), time.Now()); !errors.Is(err, no) {
 		t.Error(err)
-	}
-}
-
-// What billing-svc reads (internal/server/credit.go, raise), and nothing that says who.
-func TestBilling(t *testing.T) {
-	status := http.StatusOK
-	var names []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || r.Method != http.MethodPost || r.URL.Path != "/v1/alarms" ||
-			r.Header.Get("Authorization") != "Bearer token" {
-			t.Errorf("%s %s %v", r.Method, r.URL, err)
-		}
-		names = names[:0]
-		for name := range in {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		w.WriteHeader(status)
-	}))
-	defer srv.Close()
-	raise := Billing(srv.URL, "token")
-	if err := raise(t.Context(), "k", "r", "t"); err != nil || !slices.Equal(names, []string{"kind", "reference", "text"}) {
-		t.Errorf("%v %v", names, err)
-	}
-	status = http.StatusServiceUnavailable
-	if raise(t.Context(), "k", "r", "t") == nil {
-		t.Error("an alarm that was not taken counts as taken")
 	}
 }

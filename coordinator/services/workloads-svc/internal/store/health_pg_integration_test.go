@@ -3,11 +3,16 @@
 package store
 
 import (
+	"context"
 	"math"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 )
 
 func TestPostgres_HowTheBuildsDid(t *testing.T) {
@@ -72,8 +77,32 @@ func TestPostgres_HowTheBuildsDid(t *testing.T) {
 		t.Errorf("Android: %+v", a)
 	}
 
+	// What nothing of the customer stopped, against the goal. The one that waits for a minute is not late yet.
+	order("ios_build", "queued", ``, "11 minutes", -1, -1)
+	order("ios_build", "running", ``, "11 minutes", 1, -1)
+	did, err := s.BuildsDid(ctx, time.Now().Add(-24*time.Hour))
+	if err != nil || len(did) != 2 {
+		t.Fatalf("against the goal: %+v, %v", did, err)
+	}
+	if want := (goal.Did{Kind: "ios_build", Asked: 7, Answered: 2, Broken: 3, Late: 1, Left: 1, FirstHalf: 20_000, FirstNine: 30_000, Misses: []string{"answered"}}); !reflect.DeepEqual(did[0], want) {
+		t.Errorf("against the goal: %+v\nwant              %+v", did[0], want)
+	}
+	if d := did[1]; d.Kind != "android_build" || d.Asked != 1 || len(d.Misses) > 0 {
+		t.Errorf("Android against the goal: %+v", d)
+	}
+	alarms := 0
+	if err := s.Goal().Look(ctx, time.Now(), func(_ context.Context, kind, _, text string) error {
+		alarms++
+		if kind != "builds_miss_their_goal" || !strings.Contains(text, "The builds for iPhones miss their goal.") {
+			t.Errorf("the alarm: %s %s", kind, text)
+		}
+		return nil
+	}); err != nil || alarms > 1 {
+		t.Errorf("%d alarms, %v", alarms, err)
+	}
+
 	week, err := s.BuildHealth(ctx, 7*24*time.Hour)
-	if err != nil || len(week) != 2 || week[0].Ordered != 10 || week[0].Succeeded != 3 {
+	if err != nil || len(week) != 2 || week[0].Ordered != 12 || week[0].Succeeded != 3 {
 		t.Fatalf("the week: %+v, %v", week, err)
 	}
 	is("half ran in the week", week[0].RunHalf, 500)

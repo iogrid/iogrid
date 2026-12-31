@@ -47,7 +47,7 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_way_devices.account_id vpn_way_devices.id vpn_way_devices.name vpn_way_devices.public_key vpn_way_devices.secret_hash
 		`,
 		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
-			vpn_refusals.region vpn_refusals.why
+			vpn_refusals.region vpn_refusals.why vpn_refusal_hours.why
 		`,
 		"stays: a computer that carries others, under its number": `
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
@@ -66,6 +66,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 		"vpn_provider_inner_ip_alloc": "the same",
 		"vpn_traffic_hours":           "how much a computer carried in an hour",
 		"vpn_refusals":                "how often a place could not be given to somebody; nothing says to whom",
+		"vpn_refusal_hours":           "the same by the hour",
 	}, "")
 
 	zoe := kept.Person{ID: uuid.New(), Workspaces: []uuid.UUID{uuid.New()}}
