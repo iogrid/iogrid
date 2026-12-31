@@ -32,6 +32,7 @@ const (
 	Low    = "low"    // the GRID last for a few minutes more. Minutes
 	Kept   = "kept"   // the GRID are used up, and what a phone has is kept. Day
 	Paid   = "paid"   // GRID that somebody bought are here. Minutes, Late, Test
+	Opens  = "opens"  // a phone begins for which no computer was connected, and its person has asked to hear it
 )
 
 // Path is where identity-svc takes them.

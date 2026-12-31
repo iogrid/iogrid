@@ -30,6 +30,7 @@ var examples = []struct {
 	{"paid-hours", news.Paid, facts{Facts: news.Facts{Minutes: 200}}, "Your GRID are here"},
 	{"paid-late", news.Paid, facts{Facts: news.Facts{Late: true}}, "Your GRID are here"},
 	{"paid-test", news.Paid, facts{Facts: news.Facts{Test: true}}, "Your GRID are here"},
+	{"opens", news.Opens, facts{}, "Your phone is opening"},
 	{"invited", Invited, facts{}, "You are invited"},
 	{"opened", Opened, facts{What: "vpn", Page: "/vpn"}, "The VPN is open"},
 }

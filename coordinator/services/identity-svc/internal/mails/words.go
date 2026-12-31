@@ -27,7 +27,7 @@ type kind struct {
 	// rest is how long nothing more of this kind is written about the same computer or workspace.
 	rest time.Duration
 	// key is the name in users.notification_prefs that stops it. Without one it cannot be stopped,
-	// because it is about money or about access.
+	// because it is about money or about access, or somebody has asked for this very one.
 	key   string
 	words func(facts) letter
 }
@@ -111,6 +111,17 @@ var kinds = map[string]kind{
 		}
 		l.Text = append(l.Text, "The receipt is in your balance.")
 		return l
+	}},
+	// It pauses after 15 minutes when nobody comes (build-gateway, demos.comesWithin). After that nothing opens any more.
+	news.Opens: {news: 15 * time.Minute, words: func(facts) letter {
+		return letter{
+			Subject: "Your phone is opening", Head: "Your phone is opening.",
+			Text: []string{
+				"A computer that can run it is here. If you do not come within 15 minutes it closes, and only these minutes cost GRID.",
+				"You asked us to tell you. This was the one mail about it.",
+			},
+			Button: "Open my phones", Page: "/phones",
+		}
 	}},
 	Invited: {news: 7 * 24 * time.Hour, words: func(facts) letter {
 		return letter{

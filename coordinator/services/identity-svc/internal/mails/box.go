@@ -74,7 +74,7 @@ func (b *Box) On() bool { return b != nil && b.on }
 var ErrBad = errors.New("mails: no such event, or something is missing in it")
 
 // told are the kinds that another service may tell.
-var told = map[string]bool{news.Ready: true, news.First: true, news.Silent: true, news.Low: true, news.Kept: true, news.Paid: true}
+var told = map[string]bool{news.Ready: true, news.First: true, news.Silent: true, news.Low: true, news.Kept: true, news.Paid: true, news.Opens: true}
 
 // Tell takes an event from another service and says what becomes of it, in the words of package news.
 func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {

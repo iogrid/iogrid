@@ -105,8 +105,10 @@ type State struct {
 	// BuildsBeforeNext how many go before the one of a demo that is ordered after it. nil:
 	// nobody knows.
 	BuildsBefore, BuildsBeforeNext *int
-	// NoneCan is for the machine of a demo that waits: no connected Mac can run it.
-	NoneCan bool
+	// NoneCan: it waits, and no connected Mac can run it. CouldRun says what kind of computer could, in words; "": none of
+	// that kind was here lately.
+	NoneCan  bool
+	CouldRun string
 	// MacRenews is for the machine of a demo that runs: the owner of its Mac has changed something
 	// there, and his Mac waits until nothing runs on it.
 	MacRenews bool
@@ -482,6 +484,7 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 		WaitingReason: w.GetLabels()["waiting_reason"],
 		MacRenews:     w.GetLabels()["mac_renews"] == "true",
 		NoneCan:       w.GetLabels()["none_can"] == "true",
+		CouldRun:      w.GetLabels()["could_run"],
 		Failure:       w.GetLabels()["result_failure"],
 		Measured:      w.GetLabels()["result_measured"],
 		XcodeVersion:  w.GetLabels()["xcode_version"],
