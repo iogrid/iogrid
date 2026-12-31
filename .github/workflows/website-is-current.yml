@@ -23,20 +23,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        timeout-minutes: 3
         with:
           fetch-depth: 0 # which changes came after the live one
           persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        timeout-minutes: 2
         with:
           node-version: 22
 
       - name: Is it red when it must be?
+        timeout-minutes: 1
         run: node scripts/test-website-is-current.mjs
 
       # A pull request cannot change what is live.
       - name: Ask the live website
         if: github.event_name != 'pull_request'
+        timeout-minutes: 2
         run: node scripts/website-is-current.mjs
 
   report:
