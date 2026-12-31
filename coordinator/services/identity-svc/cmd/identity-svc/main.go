@@ -197,11 +197,14 @@ func main() {
 
 	// --- sign-in codes -----------------------------------------------
 	var notices auth.Notices
+	var post mails.Post
 	if cfg.NoticeURL != "" {
-		if notices, err = notice.New(cfg.NoticeURL, cfg.NoticeTokenPath); err != nil {
+		service, err := notice.New(cfg.NoticeURL, cfg.NoticeTokenPath)
+		if err != nil {
 			logger.Error("IOGRID_NOTICE_URL is not good", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
+		notices, post = service, service
 		logger.Info("people can sign in at the website with a code by mail")
 	}
 
@@ -209,8 +212,19 @@ func main() {
 		logger.Info("this installation is closed: only the invited sign in")
 	}
 
+	// --- alarms: they stand in the admin console, which asks billing-svc -
+	serviceToken := svcauth.FromEnv(logger)
+	var alarm func(ctx context.Context, kind, reference, text string) error
+	if url := strings.TrimRight(os.Getenv("BILLING_SVC_URL"), "/"); url != "" {
+		alarm = guess.Billing(url, serviceToken)
+	} else {
+		logger.Error("BILLING_SVC_URL is not set: nobody hears when sign-in codes are guessed")
+	}
+
 	// --- mails that people need -------------------------------------
-	box, err := mails.New(pool, sender, cfg.SiteURL, cfg.Mails, logger)
+	box, err := mails.New(pool, mails.Setting{
+		Site: cfg.SiteURL, Writes: cfg.Mails, Post: post, Operators: cfg.AlarmMailTo, Raise: alarm,
+	}, logger)
 	if err != nil {
 		logger.Error("IOGRID_SITE_URL is not good", slog.String("error", err.Error()))
 		os.Exit(1)
@@ -268,11 +282,8 @@ func main() {
 	go runSessionCleaner(cleanupCtx, st, logger)
 
 	// --- background: does somebody guess sign-in codes? --------------
-	serviceToken := svcauth.FromEnv(logger)
-	if url := strings.TrimRight(os.Getenv("BILLING_SVC_URL"), "/"); url != "" {
-		go guess.Watch{Count: st.WrongCodes, Raise: guess.Billing(url, serviceToken), Log: logger}.Run(cleanupCtx)
-	} else {
-		logger.Error("BILLING_SVC_URL is not set: nobody hears when sign-in codes are guessed")
+	if alarm != nil {
+		go guess.Watch{Count: st.WrongCodes, Raise: alarm, Log: logger}.Run(cleanupCtx)
 	}
 
 	// --- background: the outbox of mails ----------------------------
@@ -287,6 +298,9 @@ func main() {
 	}()
 	if box.On() {
 		logger.Info("people get mails about what they need to know")
+		if cfg.AlarmMailTo == "" {
+			logger.Warn("IOGRID_ALARM_MAIL_TO is not set: an alarm stands on the first page of the admin console, and nobody gets a mail about it")
+		}
 	}
 
 	hr.MarkReady()

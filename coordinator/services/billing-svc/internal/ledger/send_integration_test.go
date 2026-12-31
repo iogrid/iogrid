@@ -235,7 +235,7 @@ func TestWhatIsNotSent(t *testing.T) {
 	l.limits.WalletWait = time.Hour
 	fresh := l.set(t, stranger, newWallet())
 	try("a wallet that waits", WalletWaits, stranger, Grid, fresh.ID)
-	refused(t, l.EndWallet(t.Context(), stranger, fresh.ID, ""), "", "")
+	refused(t, l.EndWallet(t.Context(), stranger, fresh.ID), "", "")
 	try("a wallet that was disconnected", WalletChanged, stranger, Grid, fresh.ID)
 
 	// What a build holds is not there.

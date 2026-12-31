@@ -47,7 +47,7 @@ func TestACustomerSendsToHisWallet(t *testing.T) {
 	address := payoutwallet.Base58(pub)
 	ask, err := l.AskWallet(t.Context(), by, address)
 	if err == nil {
-		err = l.SetWallet(t.Context(), by, address, ask.Number, payoutwallet.Base58(ed25519.Sign(key, []byte(ask.Text))), "")
+		err = l.SetWallet(t.Context(), by, address, ask.Number, payoutwallet.Base58(ed25519.Sign(key, []byte(ask.Text))))
 	}
 	if err != nil {
 		t.Fatal(err)

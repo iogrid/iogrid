@@ -4,7 +4,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import AxeBuilder from "@axe-core/playwright";
@@ -20,6 +21,7 @@ import {
 import postgres from "postgres";
 
 import { encodeSignature as base58 } from "../../src/lib/solana/siws";
+import { startNotices } from "./notices";
 import { type Installation, LINKS_AN_HOUR, openLink, startInstallation } from "./services";
 import { followsTheDevice } from "../look";
 
@@ -40,7 +42,12 @@ const FORMER_ADMINISTRATOR = `former.administrator.${run}@example.org`;
 
 const WEB_LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
 
+const POD = "the.token-of.this_pod";
+
+const tmp = mkdtempSync(path.join(tmpdir(), "customer-"));
 let grid: Installation;
+/** The notification service. It is there from the first purchase on, and with it codes take the place of the links. */
+let notices: Awaited<ReturnType<typeof startNotices>> | undefined;
 let browser: Browser;
 let first: Person;
 let second: Person;
@@ -61,7 +68,11 @@ test.beforeAll(async ({ browser: b }) => {
 test.afterEach(async ({}, info) => {
   if (info.status !== info.expectedStatus) console.log(grid?.log());
 });
-test.afterAll(() => grid?.stop());
+test.afterAll(async () => {
+  await grid?.stop();
+  notices?.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 /** The website and the admin app have a door each. */
 const atAdmin = (page: Page) => page.url().startsWith(grid.adminUrl);
@@ -79,6 +90,18 @@ async function askForLink(page: Page, url: string, email: string) {
   await fillIn(page, email);
   await page.waitForURL(atAdmin(page) ? /verify-request/ : /\/in\?.*type=email/);
   return grid.link(email, WEB_LINK, before);
+}
+
+/** Asks for a code on the sign-in page and types it in. */
+async function comeWithCode(page: Page, url: string, email: string) {
+  const before = notices!.sent.length;
+  await page.goto(url);
+  await page.getByLabel("Your mail address").fill(email);
+  await page.getByRole("button", { name: "Send me the code" }).click();
+  const field = page.getByLabel("Six digits from the mail");
+  await field.fill(await notices!.code(email, before)); // on the website the last figure sends it
+  if (atAdmin(page)) await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(field).toHaveCount(0);
 }
 
 /** The request of a page, with the cookies of the browser. */
@@ -149,7 +172,8 @@ async function createKey(page: Page, label: string) {
 /** From the page that needs a sign-in to the dashboard, with a mail between. */
 async function signIn(context: BrowserContext, email: string) {
   const page = await context.newPage();
-  await openLink(page, await askForLink(page, `${grid.webUrl}/home`, email));
+  if (notices) await comeWithCode(page, `${grid.webUrl}/home`, email);
+  else await openLink(page, await askForLink(page, `${grid.webUrl}/home`, email));
   await expect(page).toHaveURL(`${grid.webUrl}/home`);
   await expect(page.getByTestId("balance")).toBeVisible();
   await expect(page.getByText("Couldn't load")).toHaveCount(0);
@@ -646,8 +670,9 @@ async function runs(id: string, workspace: string, milliseconds: number) {
   });
 }
 
-/** The mails to somebody that GRID which he has bought are here. */
-const arrivals = (email: string) => grid.mail.mails.filter((m) => m.to === email && m.text.includes("Your GRID are here."));
+/** The mails to somebody with this sentence. */
+const mailsThatSay = (what: string, email: string) => notices!.mails.filter((m) => m.to === email && m.text.includes(what));
+const arrivals = (email: string) => mailsThatSay("Your GRID are here.", email);
 /** Starts billing-svc again: then it tells at once what is new, and else within a minute. */
 async function tellsNow() {
   await grid.billing.stop();
@@ -704,8 +729,19 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   test.setTimeout(150_000);
   const { page, workspace: ws } = first;
   // From here on people get mails about what happens. The steps before this one count each mail that comes.
+  notices = await startNotices(POD);
+  const token = path.join(tmp, "token");
+  writeFileSync(token, `${POD}\n`);
   await grid.identity.stop();
-  await grid.identity.start({ IOGRID_MAILS: "true", IOGRID_SITE_URL: grid.webUrl });
+  await grid.identity.start({
+    IOGRID_MAILS: "true",
+    IOGRID_SITE_URL: grid.webUrl,
+    IOGRID_NOTICE_URL: notices.url,
+    IOGRID_NOTICE_TOKEN_PATH: token,
+  });
+  // A website that has just asked whether there are codes believes the answer for a minute.
+  await grid.web.stop();
+  await grid.web.start();
   await page.goto(billingPage());
   const balance = page.getByTestId("available");
   const returned = page.getByTestId("returned");
@@ -1079,10 +1115,11 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
   await card.getByRole("button", { name: "Yes" }).click();
   await expect(card).toContainText(`Your wallet that ends in ${his.last} is connected.`);
   expect((await wallets()).map((w) => w.wallet)).toEqual([his.address]);
-  // billing-svc has no mail server here, so what it would send him stays where it wrote it.
-  const mails = await inside("billing", (sql) => sql`SELECT text FROM payout_wallet_mail WHERE address = ${WITH_PING}`);
-  expect(mails).toHaveLength(1);
-  expect(mails[0].text).toContain(his.address);
+  // A mail tells him, in case that it was somebody else. It does not say which wallet: it lies open on its way.
+  await tellsNow();
+  const connected = () => mailsThatSay("A wallet was connected to your account.", WITH_PING);
+  await expect.poll(() => connected().length, { timeout: 30_000 }).toBe(1);
+  expect(connected()[0]!.text).not.toContain(his.last);
   await forCustomers(page, ["[data-testid=wallet]"]);
 
   await card.getByRole("button", { name: /^Disconnect/ }).click();
@@ -1414,7 +1451,7 @@ test("an operator settles what is no credit by itself", async () => {
   await page.getByRole("button", { name: "Pay", exact: true }).click();
 
   const admin = await (await newContext()).newPage();
-  await admin.goto(await askForLink(admin, grid.adminUrl, ADMINISTRATOR));
+  await comeWithCode(admin, grid.adminUrl, ADMINISTRATOR);
   const waiting = admin.getByTestId("receipt").filter({ hasText: payment });
   await expect(async () => {
     await admin.reload();

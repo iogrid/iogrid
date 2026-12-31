@@ -24,7 +24,7 @@ func TestAMailHasNoContent(t *testing.T) {
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Facts]()) {
 		has = append(has, f.Name+" "+f.Type.String())
 	}
-	if want := []string{"Minutes int", "Day string", "Late bool", "Test bool"}; !slices.Equal(has, want) {
+	if want := []string{"Minutes int", "Day string", "Late bool", "Test bool", "Alarms int"}; !slices.Equal(has, want) {
 		t.Errorf("an event has %q, want %q: what is new here stands in a mail", has, want)
 	}
 }

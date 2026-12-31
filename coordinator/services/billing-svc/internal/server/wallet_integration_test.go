@@ -79,15 +79,11 @@ func TestAnOwnerSetsHisWallet(t *testing.T) {
 		path   string
 		in     map[string]any
 	}{
-		"ask, no wallet":       {400, "bad_wallet", mine + "/ask", map[string]any{"wallet": "nobody"}},
-		"set, no wallet":       {400, "bad_wallet", mine, with("wallet", "nobody")},
-		"no signature":         {400, "bad_signature", mine, with("signature", "")},
-		"a name with the mail": {400, "bad_request", mine, with("mail_to", "Owner <owner@example.org>")},
-		"two mails":            {400, "bad_request", mine, with("mail_to", "a@example.org, b@example.org")},
-		"another line":         {400, "bad_request", mine, with("mail_to", "a@example.org\r\nBcc: b@example.org")},
-		"undo, a wrong mail":   {400, "bad_request", mine + "/undo", map[string]any{"id": 1, "mail_to": "x"}},
-		"nothing to undo":      {409, "nothing_to_undo", mine + "/undo", map[string]any{"id": 1}},
-		"no such owner":        {400, "bad_request", "/v1/earnings/x/wallet", set},
+		"ask, no wallet":  {400, "bad_wallet", mine + "/ask", map[string]any{"wallet": "nobody"}},
+		"set, no wallet":  {400, "bad_wallet", mine, with("wallet", "nobody")},
+		"no signature":    {400, "bad_signature", mine, with("signature", "")},
+		"nothing to undo": {409, "nothing_to_undo", mine + "/undo", map[string]any{"id": 1}},
+		"no such owner":   {400, "bad_request", "/v1/earnings/x/wallet", set},
 	} {
 		if got := call(c.status, "POST", c.path, c.in); got.Code != c.code {
 			t.Errorf("%s: %q, want %q", name, got.Code, c.code)
@@ -100,10 +96,6 @@ func TestAnOwnerSetsHisWallet(t *testing.T) {
 	}
 	if again := call(200, "GET", mine, nil).Wallet; again == nil || *again != *now {
 		t.Errorf("%+v, want %+v", again, now)
-	}
-	var mailTo string
-	if err := pool.QueryRow(t.Context(), `SELECT address FROM payout_wallet_mail WHERE text LIKE '%' || $1 || '%'`, wallet).Scan(&mailTo); err != nil || mailTo != "owner@example.org" {
-		t.Errorf("%q, %v", mailTo, err)
 	}
 	for range 2 {
 		if left := call(200, "POST", mine+"/undo", map[string]any{"id": now.ID}); left.Wallet != nil {

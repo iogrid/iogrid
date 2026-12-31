@@ -1,0 +1,18 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "at": {
+      "type": "string",
+      "pattern": "[0-9]{1,2} [A-Z][a-z]+ [0-9]{4} at [0-9]{2}:[0-9]{2} UTC"
+    },
+    "page": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your account will be deleted",
+      "text": "Your account will be deleted.\n\nWe were asked to erase what we have about you, and will do it on {{at}}. Nothing changes before.\n\nIf you did not ask for it, or want to stay, sign in before that moment and keep your account. After it nobody can bring it back.\n\nKeep my account:\n{{page}}\n\nWhen that page names no day any more, your account stays.\n\nReplies to this mail are not read."
+    }
+  }
+}

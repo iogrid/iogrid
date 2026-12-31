@@ -1,0 +1,15 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "count": {
+      "type": "string",
+      "pattern": "1 new alarm stands|[0-9]+ new alarms stand"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "An alarm stands in the admin console",
+      "text": "{{count}} on the first page of the admin console.\n\nEach one stands there until somebody closes it.\n\nReplies to this mail are not read."
+    }
+  }
+}

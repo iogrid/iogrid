@@ -104,14 +104,6 @@ spec:
             - name: IOGRID_ADMIN_EMAILS
               valueFrom:
                 configMapKeyRef: {name: admin-config, key: IOGRID_ADMIN_EMAILS, optional: true}
-            # The login at the mail server, for the sign-in links. Host, port and sender
-            # are settings of web-config. Without it no link goes out by mail.
-            - name: EMAIL_SERVER_USER
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: EMAIL_SERVER_USER, optional: true}
-            - name: EMAIL_SERVER_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: EMAIL_SERVER_PASSWORD, optional: true}
           envFrom:
             - configMapRef:
                 name: web-config

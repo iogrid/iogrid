@@ -15,9 +15,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	netmail "net/mail"
 	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,8 +37,8 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
-	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
+	"github.com/iogrid/iogrid/coordinator/shared/news"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
@@ -173,9 +171,13 @@ func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, lo
 	credit := ledger.New(pool, cfg.CreditLimits)
 	serviceToken := svcauth.FromEnv(logger)
 	credit.Credits(outside.New(cfg.IdentityURL, cfg.ProvidersURL, serviceToken))
-	operators, owners := mails(cfg, logger)
-	go credit.Watch(ctx, operators, owners, logger)
-	// Those whom it concerns get a mail about it when IOGRID_MAILS is on at identity-svc.
+	var tell ledger.Tell
+	if cfg.IdentityURL != "" {
+		tell = news.New(cfg.IdentityURL, serviceToken, logger).Say
+	}
+	go credit.Watch(ctx, tell, logger)
+	// Those whom it concerns get a mail about it when IOGRID_MAILS is on at identity-svc, as the operators do
+	// about an alarm.
 	go mailnews.Run(ctx, pool, cfg.IdentityURL, serviceToken, logger)
 	go credit.WatchAI(ctx, logger)
 	switch {
@@ -187,32 +189,6 @@ func startCredit(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, lo
 	shop := ping.NewShop(cfg.Ping, credit, logger.With(slog.String("subsystem", "ping")))
 	go shop.Run(ctx)
 	return &server.CreditDeps{Ledger: credit, Chain: cfg.Chain, Ping: shop, ServiceToken: serviceToken, Logger: logger, VPNMonths: cfg.VPNMonths}
-}
-
-// mails returns what writes to the operators and what writes to an owner of Macs. Both are
-// nil when the settings name no mail server, and the first one when they name nobody to
-// write to: the alarms then stand on the first page of the admin console alone.
-func mails(cfg *config.Config, logger *slog.Logger) (ledger.Mail, ledger.MailTo) {
-	sender, err := mail.NewSMTP(cfg.SMTP)
-	if err = errors.Join(cfg.SMTPError, err); err != nil {
-		logger.Error("nobody gets a mail about an alarm or about his wallet", slog.String("error", err.Error()))
-		return nil, nil
-	}
-	owners := func(ctx context.Context, to, subject, text string) error {
-		return sender.Send(ctx, mail.Message{To: to, Subject: subject, TextBody: text})
-	}
-	if cfg.AlarmMailTo == "" {
-		logger.Error("IOGRID_ALARM_MAIL_TO is not set: nobody gets a mail about an alarm")
-		return nil, owners
-	}
-	to, err := netmail.ParseAddress(cfg.AlarmMailTo) // the operators may have written a name with it
-	if err != nil {
-		logger.Error("nobody gets a mail about an alarm: IOGRID_ALARM_MAIL_TO is not one e-mail address")
-		return nil, owners
-	}
-	return func(ctx context.Context, subject, text string) error {
-		return owners(ctx, to.Address, subject, text)
-	}, owners
 }
 
 // buildOffRampService constructs the off-ramp adapter registry from

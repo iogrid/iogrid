@@ -72,10 +72,12 @@ type Config struct {
 	NoticeTokenPath string `env:"IOGRID_NOTICE_TOKEN_PATH" envDefault:"/var/run/secrets/notice/token"`
 
 	// --- Mails that people need (package mails) -------------------------
-	// They leave over the SMTP sender above. While this is not true none is written
-	// and none is sent. SiteURL is where their button goes.
-	Mails   bool   `env:"IOGRID_MAILS"    envDefault:"false"`
-	SiteURL string `env:"IOGRID_SITE_URL" envDefault:"https://iogrid.org"`
+	// They leave over the notification service above. While this is not true none is
+	// written and none is sent. SiteURL is where their button goes, AlarmMailTo hears
+	// that a new alarm stands in the admin console.
+	Mails       bool   `env:"IOGRID_MAILS"         envDefault:"false"`
+	SiteURL     string `env:"IOGRID_SITE_URL"      envDefault:"https://iogrid.org"`
+	AlarmMailTo string `env:"IOGRID_ALARM_MAIL_TO"`
 
 	// --- Magic-link / rate limits --------------------------------------
 	MagicLinkTTL             time.Duration `env:"MAGIC_LINK_TTL"               envDefault:"10m"`

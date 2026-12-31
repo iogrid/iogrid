@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -124,7 +123,7 @@ func (l *Ledger) TakeProof(ctx context.Context, p Proof) error {
 
 // ConnectPing is his yes: the wallet that has answered the ask becomes his, under the rules of
 // SetWallet. The same call again changes nothing.
-func (l *Ledger) ConnectPing(ctx context.Context, owner, id uuid.UUID, mailTo string) error {
+func (l *Ledger) ConnectPing(ctx context.Context, owner, id uuid.UUID) error {
 	return l.wallet(ctx, owner, func(tx pgx.Tx, now Wallet) (*Refusal, error) {
 		var p Proof
 		var proven, done, good bool
@@ -141,7 +140,7 @@ func (l *Ledger) ConnectPing(ctx context.Context, owner, id uuid.UUID, mailTo st
 		case !proven:
 			return &Refusal{Code: NotProven, Message: "no wallet has answered yet"}, nil
 		}
-		if no, err := l.put(ctx, tx, now, owner, p.Address, p.Ask, p.Signature, p.Message, mailTo); no != nil || err != nil {
+		if no, err := l.put(ctx, tx, now, owner, p.Address, p.Ask, p.Signature, p.Message); no != nil || err != nil {
 			return no, err
 		}
 		_, err = tx.Exec(ctx, `UPDATE wallet_connect SET connected_at = now() WHERE owner_user_id = $1`, owner)
@@ -158,7 +157,7 @@ func (l *Ledger) DropPing(ctx context.Context, owner, id uuid.UUID) error {
 
 // EndWallet disconnects the wallet of a person, also while it waits. He has none then: the one
 // before it does not come back.
-func (l *Ledger) EndWallet(ctx context.Context, owner uuid.UUID, id int64, mailTo string) error {
+func (l *Ledger) EndWallet(ctx context.Context, owner uuid.UUID, id int64) error {
 	return l.wallet(ctx, owner, func(tx pgx.Tx, now Wallet) (*Refusal, error) {
 		if now.ID == 0 || now.ID != id {
 			var done bool
@@ -170,19 +169,18 @@ func (l *Ledger) EndWallet(ctx context.Context, owner uuid.UUID, id int64, mailT
 			}
 			return &Refusal{Code: NothingToUndo, Message: "this is not your wallet any more"}, nil
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO payout_wallet_ended (wallet_id) VALUES ($1)`, id); err != nil {
-			return nil, err
-		}
-		return nil, writeTo(ctx, tx, mailTo, "ioGrid: your wallet was disconnected", fmt.Sprintf(
-			"This wallet was disconnected from your account at ioGrid:\r\n\r\n%s\r\n\r\n"+
-				"Nothing more is sent to it, and your account has no wallet now. What was on its way already still arrives.\r\n\r\n"+
-				"If this was not you, sign in to ioGrid and change how you sign in: somebody else has used your account.\r\n",
-			now.Address))
+		_, err := tx.Exec(ctx, `INSERT INTO payout_wallet_ended (wallet_id) VALUES ($1)`, id)
+		return nil, err
 	})
 }
 
-// forgetAsks deletes what nobody needs any more.
+// forgetAsks deletes what nobody needs any more. The mails are those that an earlier version kept here with their
+// address and could not send.
 func (l *Ledger) forgetAsks(ctx context.Context) error {
 	_, err := l.pool.Exec(ctx, `DELETE FROM wallet_connect WHERE made_at < now() - interval '1 hour'`)
+	if err != nil {
+		return err
+	}
+	_, err = l.pool.Exec(ctx, `DELETE FROM payout_wallet_mail WHERE made_at < now() - interval '7 days'`)
 	return err
 }

@@ -1,26 +1,43 @@
-// Package notice hands a sign-in code to the notification service of the platform
-// that this installation runs on, which mails it. This service holds no login for a
-// mail server then: it shows the token that Kubernetes signs for its own pod.
+// Package notice hands mails to the notification service of the platform that this
+// installation runs on: a sign-in code, and what a person needs to know (package
+// mails). This service holds no login for a mail server then: it shows the token that
+// Kubernetes signs for its own pod.
 package notice
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
+
+// Caller is our name in the mails of the service.
+const Caller = "ioGrid"
+
+// The notice that carries a sign-in code. An older service has one of its own for everybody. A newer one gives
+// a caller of our kind only what this caller has registered, and refuses the name of its own.
+const (
+	theirCode = "sign-in-code"
+	ourCode   = "code"
+)
+
+//go:embed code.json
+var codeType []byte
 
 const (
 	// again is how long a call without an answer waits for its second try: the
@@ -41,10 +58,11 @@ var (
 
 // Client is one notification service.
 type Client struct {
-	address string // of its notices, ending with /
+	address string // of its routes, ending with /
 	token   string // the path of the file
 	http    *http.Client
 	again   time.Duration
+	ours    atomic.Bool // the last code went with our own type
 }
 
 // New makes a client for the service at this address. tokenPath is where
@@ -57,7 +75,7 @@ func New(address, tokenPath string) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxResponseHeaderBytes = 64 << 10
 	return &Client{
-		address: strings.TrimRight(u.String(), "/") + "/v1/notices/", token: tokenPath, again: again,
+		address: strings.TrimRight(u.String(), "/") + "/v1/", token: tokenPath, again: again,
 		http: &http.Client{Transport: transport, Timeout: oneCall,
 			// The token goes to this address and to no other.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -69,7 +87,7 @@ func New(address, tokenPath string) (*Client, error) {
 func (c *Client) Ready(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, readyIn)
 	defer cancel()
-	got, err := c.twice(ctx, http.MethodGet, strings.Repeat("0", 26), "", nil)
+	got, err := c.twice(ctx, http.MethodGet, "notices/"+strings.Repeat("0", 26), "", nil)
 	if err != nil {
 		return err
 	}
@@ -82,20 +100,23 @@ func (c *Client) Ready(ctx context.Context) error {
 // SendCode has the code mailed. The mail says for how long it is good. No error has
 // the code or the address in it.
 func (c *Client) SendCode(ctx context.Context, to, code string, goodFor time.Duration) error {
-	now := time.Now()
 	_, to = mail.Forms(to) // the service takes no letters outside ASCII, and a domain has a form without
-	body, err := json.Marshal(map[string]any{
-		"notice":    "sign-in-code",
-		"to":        map[string]string{"mail": to},
-		"language":  "en",
-		"values":    map[string]any{"code": code, "validMinutes": int(goodFor.Minutes())},
-		"expiresAt": now.Add(goodFor).UTC().Format(time.RFC3339),
-	})
-	if err != nil {
-		return err
+	name := theirCode
+	if c.ours.Load() {
+		name = ourCode
 	}
-	// One name for both tries, so the service sends one mail.
-	got, err := c.twice(ctx, http.MethodPost, "", newID(now), body)
+	got, err := c.sendCode(ctx, name, to, code, goodFor)
+	if err == nil && got.status == http.StatusUnprocessableEntity && got.Error == "unknown-notice" {
+		// It is newer than it was, older again, or it has lost our type.
+		name = ourCode
+		if err := c.registerCode(ctx); errors.Is(err, ErrNoTypes) {
+			name = theirCode
+		} else if err != nil {
+			return err
+		}
+		c.ours.Store(name == ourCode)
+		got, err = c.sendCode(ctx, name, to, code, goodFor)
+	}
 	switch {
 	case err != nil:
 		return err
@@ -109,13 +130,37 @@ func (c *Client) SendCode(ctx context.Context, to, code string, goodFor time.Dur
 	return nil
 }
 
+func (c *Client) registerCode(ctx context.Context) error {
+	if err := c.Call(ctx, Caller); err != nil {
+		return err
+	}
+	return c.register(ctx, "notice-types/"+ourCode, json.RawMessage(codeType))
+}
+
+func (c *Client) sendCode(ctx context.Context, name, to, code string, goodFor time.Duration) (answer, error) {
+	now := time.Now()
+	body, err := json.Marshal(map[string]any{
+		"notice":    name,
+		"to":        map[string]string{"mail": to},
+		"language":  "en",
+		"values":    map[string]any{"code": code, "validMinutes": int(goodFor.Minutes())},
+		"expiresAt": now.Add(goodFor).UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return answer{}, err
+	}
+	// One name for both tries, so the service sends one mail.
+	return c.twice(ctx, http.MethodPost, "notices", newID(now), body)
+}
+
 // answer is what the service says; no field has something of the request in it.
 type answer struct {
-	status int
-	Error  string `json:"error"`
-	ID     string `json:"id"`
-	State  string `json:"state"`
-	Reason string `json:"reason"`
+	status  int
+	Error   string `json:"error"`
+	Message string `json:"message"`
+	ID      string `json:"id"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
 }
 
 func (a answer) unexpected() error {
@@ -123,8 +168,8 @@ func (a answer) unexpected() error {
 }
 
 // twice makes a call, and once more when there was no answer.
-func (c *Client) twice(ctx context.Context, method, notice, key string, body []byte) (answer, error) {
-	got, err := c.once(ctx, method, notice, key, body)
+func (c *Client) twice(ctx context.Context, method, path, key string, body []byte) (answer, error) {
+	got, err := c.once(ctx, method, path, key, body)
 	if err == nil && got.status < 500 {
 		return got, nil
 	}
@@ -133,31 +178,34 @@ func (c *Client) twice(ctx context.Context, method, notice, key string, body []b
 		return got, err
 	case <-time.After(c.again):
 	}
-	return c.once(ctx, method, notice, key, body)
+	return c.once(ctx, method, path, key, body)
 }
 
-func (c *Client) once(ctx context.Context, method, notice, key string, body []byte) (got answer, err error) {
+func (c *Client) once(ctx context.Context, method, path, key string, body []byte) (got answer, err error) {
 	token, err := c.readToken()
 	if err != nil {
-		return got, err
+		return got, fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}
-	target := c.address + notice
-	if notice == "" {
-		target = strings.TrimSuffix(target, "/")
-	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, c.address+path, bytes.NewReader(body))
 	if err != nil {
-		return got, err
+		return got, fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	if method == http.MethodPost {
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method == http.MethodPost {
 		req.Header.Set("Idempotency-Key", key)
 		req.Header.Set("Prefer", fmt.Sprintf("wait=%d", wait))
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return got, fmt.Errorf("notice: no answer: %w", err)
+		err = fmt.Errorf("notice: no answer: %w", err)
+		var broke *net.OpError
+		if errors.As(err, &broke) && broke.Op == "dial" { // there was no connection yet
+			err = fmt.Errorf("%w: %w", ErrNotAsked, err)
+		}
+		return got, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	got.status = res.StatusCode
@@ -192,7 +240,6 @@ func word(s string) string {
 
 // newID makes a ULID: ten characters for the time in milliseconds, 16 at random.
 func newID(at time.Time) string {
-	const letters = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	id := make([]byte, 10, 26)
 	for i, ms := len(id)-1, at.UnixMilli(); i >= 0; i, ms = i-1, ms>>5 {
 		id[i] = letters[ms&31]

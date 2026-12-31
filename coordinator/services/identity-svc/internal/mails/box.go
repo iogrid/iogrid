@@ -3,12 +3,13 @@
 //
 // An event is a row of the table mails, written in one transaction with what it is about where that
 // lies in this database, and otherwise told by another service with a name that is the same each
-// time (package news). A loop takes the rows that are due to the mail server.
+// time (package news). A loop hands the rows that are due to the notification service of the platform,
+// each as a notice of one of our own types (types/*.json), which it registers there itself.
 //
-// SMTP has one gap that nobody can close: after the last dot a server that falls silent may have
-// the mail or not. So the row says that the dot leaves before it leaves. When no answer comes, or
-// this process ends just then, the mail counts as unsure and is never sent a second time. Before
-// the dot every try can be made again.
+// Every notice has a key that is made of its row, and the service makes one mail of one key, however
+// often it hears it. It remembers a key for 24 hours. So a try that nobody has answered is made again
+// for less than that, and the service then says what became of the first one. After that nobody knows it
+// any more: the mail counts as unsure and is never sent a second time.
 package mails
 
 import (
@@ -17,8 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/textproto"
+	netmail "net/mail"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,7 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/iogrid/iogrid/coordinator/shared/mail"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
@@ -40,7 +43,14 @@ const (
 	// pod gets to end (terminationGracePeriodSeconds).
 	within = 25 * time.Second
 	// kept is how long a row stays when its mail is over.
-	kept = 90 * 24 * time.Hour
+	kept = 90 * day
+	// asks is how long the notification service is asked again about a mail that it may have. It has to be
+	// less than the 24 hours for which it knows the key.
+	asks = 23 * time.Hour
+	// longestEnd is how long after its first try a mail may still leave there. The service takes 7 days at most.
+	longestEnd = 6 * day
+	// learns is how often a notification service that cannot take our types is asked whether it can now.
+	learns = 10 * time.Minute
 )
 
 // next is when a mail whose try has just begun may be tried again: after 2, 4, 8, 16, 32 minutes, and
@@ -49,41 +59,90 @@ const next = `now() + make_interval(mins => LEAST(60, 2 ^ LEAST(tries + 1, 6))::
 
 // Box is the outbox.
 type Box struct {
-	pool   *pgxpool.Pool
-	sender mail.Sender
-	site   string // the address of the website
-	log    *slog.Logger
-	on     bool
+	Setting
+	pool  *pgxpool.Pool
+	log   *slog.Logger
+	site  *url.URL
+	types map[string]notice.Type
 
 	between, looks time.Duration
+
+	asking     sync.Mutex  // one asks at a time whether it takes our types
+	registered atomic.Bool // it has them
+	cannot     atomic.Bool // it cannot take any, and the log has said so
 }
 
-// New returns the outbox of an installation. While it is not on it takes nothing and sends nothing.
-func New(pool *pgxpool.Pool, sender mail.Sender, site string, on bool, log *slog.Logger) (*Box, error) {
-	u, err := url.Parse(site)
+// Post is the notification service (package notice).
+type Post interface {
+	Call(ctx context.Context, name string) error
+	Register(ctx context.Context, name string, t notice.Type) error
+	Send(ctx context.Context, n notice.Notice) (notice.Became, error)
+}
+
+// Setting is what an installation decides.
+type Setting struct {
+	Site string // the address of the website
+	// Writes: while it is not set, the outbox takes nothing and sends nothing.
+	Writes bool
+	// Post takes the mails. Nil: this installation has none, and the mails wait until they are no news any more.
+	Post Post
+	// Operators is the address that hears of a new alarm. Empty: nobody does.
+	Operators string
+	// Raise makes an alarm for the operators (guess.Billing), of a mail that must not get lost. It may be nil.
+	Raise func(ctx context.Context, kind, reference, text string) error
+}
+
+// New returns the outbox of an installation.
+func New(pool *pgxpool.Pool, s Setting, log *slog.Logger) (*Box, error) {
+	u, err := url.Parse(s.Site)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("mails: the address of the website is not good")
 	}
-	return &Box{pool: pool, sender: sender, site: site, log: log, on: on, between: between, looks: looks}, nil
+	if s.Operators != "" { // they may have written a name with it
+		to, err := netmail.ParseAddress(s.Operators)
+		if err != nil {
+			log.Error("nobody gets a mail about an alarm: the address of the operators (IOGRID_ALARM_MAIL_TO) is none")
+			to = &netmail.Address{}
+		}
+		s.Operators = to.Address
+	}
+	t, err := types(u)
+	if err != nil {
+		return nil, err
+	}
+	return &Box{Setting: s, pool: pool, log: log, site: u, types: t, between: between, looks: looks}, nil
 }
 
 // On reports whether this installation writes these mails.
-func (b *Box) On() bool { return b != nil && b.on }
+func (b *Box) On() bool { return b != nil && b.Writes }
+
+// CanLeave reports whether a mail that is written now can leave soon. It cannot while the notification service of the
+// platform is too old for ours. Then it waits, and leaves by itself if the service learns it in time.
+func (b *Box) CanLeave() bool { return b.On() && !b.cannot.Load() }
 
 // ErrBad refuses an event that is none.
 var ErrBad = errors.New("mails: no such event, or something is missing in it")
 
 // told are the kinds that another service may tell.
-var told = map[string]bool{news.Ready: true, news.First: true, news.Silent: true, news.Low: true, news.Kept: true, news.Paid: true, news.Opens: true}
+var told = map[string]bool{news.Ready: true, news.First: true, news.Silent: true, news.Low: true, news.Kept: true, news.Paid: true,
+	news.Opens: true, news.Wallet: true, news.WalletOff: true, news.Alarm: true}
 
 // Tell takes an event from another service and says what becomes of it, in the words of package news.
 func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {
 	f := facts{Facts: e.Facts}
-	if !told[e.Kind] || e.Name == "" || len(e.Name) > 200 || e.About == "" || len(e.About) > 200 || (e.User == uuid.Nil) == (e.Workspace == uuid.Nil) ||
+	whose := (e.User != uuid.Nil) != (e.Workspace != uuid.Nil)
+	address := ""
+	if e.Kind == news.Alarm {
+		whose = e.User == uuid.Nil && e.Workspace == uuid.Nil
+		address = b.Operators
+	}
+	if !told[e.Kind] || e.Name == "" || len(e.Name) > 200 || e.About == "" || len(e.About) > 200 || !whose ||
 		!f.complete(e.Kind) || e.At.IsZero() || time.Until(e.At) > time.Hour {
 		return "", ErrBad
 	}
-	if !b.On() {
+	// The alarms are not taken while they cannot leave: billing-svc keeps them as not mailed, and tells them
+	// together in one mail when they can.
+	if !b.On() || (e.Kind == news.Alarm && !b.ready(ctx)) {
 		return news.Off, nil
 	}
 	k := kinds[e.Kind]
@@ -118,10 +177,10 @@ func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {
 			state = news.Known
 		case enough:
 			state = news.Enough
-		case user == nil:
+		case user == nil && address == "":
 			state = news.Nobody
 		default:
-			return put(ctx, tx, row{kind: e.Kind, event: e.Name, about: e.About, user: user, facts: f, ends: ends})
+			return put(ctx, tx, row{kind: e.Kind, event: e.Name, about: e.About, user: user, address: address, facts: f, ends: ends})
 		}
 		return nil
 	})
@@ -178,7 +237,7 @@ func (b *Box) Leaves(ctx context.Context, tx pgx.Tx, user uuid.UUID, addresses [
 			return false, err
 		}
 	}
-	return len(addresses) > 0, nil
+	return len(addresses) > 0 && b.CanLeave(), nil
 }
 
 // Run sends what is due until ctx ends. It does not leave a mail in the middle: it returns when the
@@ -187,7 +246,13 @@ func (b *Box) Run(ctx context.Context) {
 	if !b.On() {
 		return
 	}
+	var asked time.Time
 	for ctx.Err() == nil {
+		// Also when no mail is due, so that the log says how it stands.
+		if !b.registered.Load() && time.Since(asked) >= learns {
+			b.ready(ctx)
+			asked = time.Now()
+		}
 		some, err := b.One(ctx)
 		if err != nil {
 			b.log.WarnContext(ctx, "the outbox of mails cannot be used now, it is tried again", slog.String("error", err.Error()))
@@ -214,7 +279,9 @@ type one struct {
 	address string // of the row, or the proven one of the person
 	stopped bool   // nobody is there any more, or does not want it
 	late    bool
-	handed  bool // an earlier try ended after the dot, and nobody knows how
+	handed  bool // the notification service may have it from an earlier try
+	old     bool // and that was so long ago that it does not know it any more
+	ends    time.Time
 }
 
 // One takes one mail that is due through one try. It reports whether there was one.
@@ -229,61 +296,138 @@ func (b *Box) One(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	log := b.log.With(slog.String("mail", m.id.String()), slog.String("kind", m.kind), slog.Int("try", m.try))
+	nobody := m.stopped || m.address == ""
 	switch {
-	case m.handed:
-		log.WarnContext(ctx, "nobody knows whether a mail has arrived: the service ended in the middle of it. It is not sent again")
+	case m.handed && (m.old || nobody):
+		log.WarnContext(ctx, "nobody knows whether a mail has arrived. It is not sent again")
 		return true, b.over(ctx, m, "unsure")
-	case m.late:
-		log.WarnContext(ctx, "a mail could not leave while it was news, it is not sent any more")
+	case m.late && !m.handed:
+		if b.CanLeave() { // else one line has said it for all
+			log.WarnContext(ctx, "a mail could not leave while it was news, it is not sent any more")
+		}
 		return true, b.over(ctx, m, "late")
-	case m.stopped || m.address == "":
+	case nobody:
 		return true, b.over(ctx, m, "stopped")
 	}
 	var f facts
-	w, err := written{}, json.Unmarshal(m.facts, &f)
+	err = json.Unmarshal(m.facts, &f)
 	if err == nil && ofABalance[m.kind] {
 		var bad error
 		if f.In, bad = b.whereIs(ctx, m); bad != nil {
 			return true, bad // nothing has left, so it is tried again
 		}
 	}
+	var values map[string]any
 	if err == nil {
-		w, err = write(m.kind, f, b.site)
+		values, err = write(m.kind, f, b.site)
 	}
 	if err != nil {
 		log.ErrorContext(ctx, "a mail cannot be written", slog.String("error", err.Error()))
 		return true, b.over(ctx, m, "refused")
 	}
-	handed := false
-	err = b.sender.Send(ctx, mail.Message{
-		To: m.address, Subject: w.Subject, TextBody: w.Text, HTMLBody: w.HTML, ID: m.id.String(),
-		Handover: func(ctx context.Context) error {
-			err := b.handOver(ctx, m)
-			handed = err == nil
-			return err
-		},
-	})
-	// What follows is about a mail that may have left, so it gets its own time.
-	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer done()
-	switch {
-	case err == nil:
-		log.InfoContext(ctx, "a mail was sent")
-		return true, b.over(ctx, m, "sent")
-	case errors.Is(err, mail.ErrNoAnswer):
-		log.WarnContext(ctx, "nobody knows whether a mail has arrived: the server did not answer. It is not sent again")
-		return true, b.over(ctx, m, "unsure")
-	case errors.Is(err, mail.ErrRefused), errors.Is(err, mail.ErrNotOneAddress):
-		log.WarnContext(ctx, "the mail server refuses a mail for good", slog.Int("code", codeOf(err)))
-		return true, b.over(ctx, m, "refused")
+	if !b.ready(ctx) {
+		return true, nil // it waits, and it is late when it is no news any more
 	}
-	// The error may quote the address.
-	log.WarnContext(ctx, "a mail could not leave, it is tried again", slog.Int("code", codeOf(err)), slog.Bool("handed", handed))
-	if handed { // and the server has said that it does not have it
+	first, err := b.handOver(ctx, m)
+	if err != nil {
+		return true, err
+	}
+	n := notice.Notice{Type: m.kind, To: m.address, Values: values, Key: notice.KeyOf(m.id), Ends: m.ends}
+	if last := first.Add(longestEnd); last.Before(n.Ends) {
+		n.Ends = last
+	}
+	became, err := b.Post.Send(ctx, n)
+	if errors.Is(err, notice.ErrUnknownType) && b.again(ctx) {
+		became, err = b.Post.Send(ctx, n)
+	}
+	// What follows is about a mail that may have left, so it gets its own time.
+	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer done()
+	if err == nil {
+		log = log.With(slog.String("notice", became.ID), slog.String("reason", became.Reason))
+		switch became.State {
+		case notice.Sent:
+			log.InfoContext(ctx, "a mail was sent")
+			return true, b.over(ctx, m, "sent")
+		case notice.Refused:
+			log.WarnContext(ctx, "the notification service cannot deliver a mail")
+			return true, b.over(ctx, m, "refused")
+		case notice.Late:
+			log.WarnContext(ctx, "a mail could not leave while it was news, it is not sent any more")
+			return true, b.over(ctx, m, "late")
+		}
+		log.InfoContext(ctx, "the notification service has a mail and has not sent it yet")
+		return true, nil
+	}
+	nothing := errors.Is(err, notice.ErrNotThere)
+	switch {
+	case errors.Is(err, notice.ErrNoMailbox):
+		log.WarnContext(ctx, "the notification service does not write to this address")
+		return true, b.over(ctx, m, "refused")
+	case errors.Is(err, notice.ErrOther):
+		log.WarnContext(ctx, "nobody knows whether a mail has arrived. It is not sent again", slog.String("error", err.Error()))
+		return true, b.over(ctx, m, "unsure")
+	case nothing && m.late:
+		log.WarnContext(ctx, "a mail could not leave while it was news, it is not sent any more")
+		return true, b.over(ctx, m, "late")
+	}
+	log.WarnContext(ctx, "a mail could not leave, it is tried again", slog.String("error", err.Error()))
+	if nothing || (errors.Is(err, notice.ErrNotAsked) && !m.handed) {
 		_, err := b.pool.Exec(ctx, `UPDATE mails SET handed_at = NULL WHERE id = $1 AND tries = $2 AND state = 'waiting'`, m.id, m.try)
 		return true, err
 	}
 	return true, nil
+}
+
+// ready reports whether the notification service has our types, and gives them to it when it does not.
+// That it cannot take any is no error of ours: the log says so once, and the mails wait.
+func (b *Box) ready(ctx context.Context) bool {
+	b.asking.Lock()
+	defer b.asking.Unlock()
+	if b.registered.Load() {
+		return true
+	}
+	err := notice.ErrNoTypes
+	if b.Post != nil {
+		err = b.register(ctx)
+	}
+	switch {
+	case err == nil:
+		b.registered.Store(true)
+		b.cannot.Store(false)
+		b.log.InfoContext(ctx, "the notification service has the types of our mails")
+		return true
+	case !errors.Is(err, notice.ErrNoTypes):
+		b.log.WarnContext(ctx, "the notification service has not taken the types of our mails, it is asked again", slog.String("error", err.Error()))
+	case !b.cannot.Swap(true):
+		why := "the notification service of this platform takes no types of its callers yet"
+		if b.Post == nil {
+			why = "this installation has no notification service"
+		}
+		b.log.WarnContext(ctx, "no mail that people need can leave yet: they wait, begin by themselves when it can, and are dropped when they are no news any more",
+			slog.String("why", why))
+	}
+	return false
+}
+
+// again is ready for a service that does not know a type any more.
+func (b *Box) again(ctx context.Context) bool {
+	b.registered.Store(false)
+	return b.ready(ctx)
+}
+
+func (b *Box) register(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := b.Post.Call(ctx, notice.Caller); err != nil {
+		return err
+	}
+	for name, t := range b.types {
+		if err := b.Post.Register(ctx, name, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // take makes the mail that has waited longest this process's own until its next time.
@@ -296,14 +440,15 @@ func (b *Box) take(ctx context.Context) (m one, err error) {
 			 WHERE id = (SELECT id FROM mails WHERE state = 'waiting' AND next_at <= now()
 			              ORDER BY next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 			RETURNING *)
-		SELECT d.id, d.kind, d.about, u.id, d.tries, d.facts, d.ends_at <= now(), d.handed_at IS NOT NULL,
+		SELECT d.id, d.kind, d.about, u.id, d.tries, d.facts, d.ends_at, d.ends_at <= now(), d.handed_at IS NOT NULL,
+		       COALESCE(d.handed_at < now() - make_interval(secs => $1), false),
 		       d.user_id IS NOT NULL AND u.id IS NULL, u.notification_prefs,
 		       COALESCE(NULLIF(d.address, ''), (
 		           -- what he has proven, and not what stands in his profile
 		           SELECT i.email::text FROM identifiers i WHERE i.user_id = u.id AND i.verified AND i.email IS NOT NULL
 		            ORDER BY (i.email = u.primary_email) DESC NULLS LAST, i.last_used_at DESC, i.id LIMIT 1), '')
-		  FROM due d LEFT JOIN users u ON u.id = d.user_id AND u.deleted_at IS NULL`).
-		Scan(&m.id, &m.kind, &m.about, &m.user, &m.try, &m.facts, &m.late, &m.handed, &gone, &prefs, &m.address)
+		  FROM due d LEFT JOIN users u ON u.id = d.user_id AND u.deleted_at IS NULL`, asks.Seconds()).
+		Scan(&m.id, &m.kind, &m.about, &m.user, &m.try, &m.facts, &m.ends, &m.late, &m.handed, &m.old, &gone, &prefs, &m.address)
 	m.stopped = gone || stopped(prefs, kinds[m.kind].key)
 	return m, err
 }
@@ -346,18 +491,26 @@ func stopped(prefs []byte, key string) bool {
 
 var errTaken = errors.New("mails: this try is too late, somebody else has the mail")
 
-// handOver writes down that the dot leaves now. Only the newest try may do it, and only once.
-func (b *Box) handOver(ctx context.Context, m one) error {
-	tag, err := b.pool.Exec(ctx, `UPDATE mails SET handed_at = now()
-		WHERE id = $1 AND tries = $2 AND handed_at IS NULL AND state = 'waiting'`, m.id, m.try)
-	if err == nil && tag.RowsAffected() != 1 {
-		return errTaken
+// handOver writes down that the notification service may have the mail from now on, and says since when it
+// may. Only the newest try may do it.
+func (b *Box) handOver(ctx context.Context, m one) (since time.Time, err error) {
+	err = b.pool.QueryRow(ctx, `UPDATE mails SET handed_at = COALESCE(handed_at, now())
+		WHERE id = $1 AND tries = $2 AND state = 'waiting' RETURNING handed_at`, m.id, m.try).Scan(&since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return since, errTaken
 	}
-	return err
+	return since, err
 }
 
 // over ends a mail. The address stays only where a person may have to write by hand.
 func (b *Box) over(ctx context.Context, m one, state string) error {
+	if kinds[m.kind].alarm && b.Raise != nil && (state == "unsure" || state == "refused" || state == "late") {
+		// When it fails the mail stays, and its next try comes here again.
+		if err := b.Raise(ctx, "owner_not_mailed", m.id.String(), "The mail \""+m.kind+"\" to the owner of a computer about the wallet "+
+			"has not arrived, or perhaps not ("+state+"). The command mails of identity-svc shows it."); err != nil {
+			return err
+		}
+	}
 	_, err := b.pool.Exec(ctx, `UPDATE mails SET state = $3, over_at = now(), facts = '{}',
 			address = CASE WHEN $3 IN ('sent', 'stopped') THEN '' ELSE address END
 		WHERE id = $1 AND tries = $2 AND state = 'waiting'`, m.id, m.try, state)
@@ -431,7 +584,8 @@ const asked = `SELECT w.address, u.id AS user_id, u.id IS NOT NULL OR i.address 
 
 // Open writes one mail to each who waits for it, and that they were told: in one transaction, so
 // that a second call finds nobody. page is where the thing is on the website. The addresses that
-// nobody has vouched for are left out, unless everybody is asked for; they keep their place.
+// nobody has vouched for are left out, unless everybody is asked for; they keep their place. While no mail
+// can leave nobody is told, because each is told only once.
 func (b *Box) Open(ctx context.Context, what, where string, everybody bool) (n int, err error) {
 	f := facts{What: what, Page: where}
 	switch {
@@ -439,6 +593,8 @@ func (b *Box) Open(ctx context.Context, what, where string, everybody bool) (n i
 		return 0, ErrBad
 	case !b.On():
 		return 0, errors.New("mails: this installation writes no such mails, they are switched off")
+	case !b.ready(ctx):
+		return 0, errors.New("mails: no mail can leave now, so nobody was told and all keep their place")
 	}
 	err = pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
 		// The rows are locked first: of two calls at once the second one sees who was told.
@@ -471,13 +627,4 @@ func (b *Box) Open(ctx context.Context, what, where string, everybody bool) (n i
 		return nil
 	})
 	return n, err
-}
-
-// codeOf is what the mail server has said, or 0. Its words may quote the address.
-func codeOf(err error) int {
-	var said *textproto.Error
-	if errors.As(err, &said) {
-		return said.Code
-	}
-	return 0
 }
