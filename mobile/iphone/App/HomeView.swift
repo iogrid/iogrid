@@ -122,7 +122,7 @@ struct HomeView: View {
 
     private var title: LocalizedStringKey {
         switch vpn.phase {
-        case .off: vpn.isKnown ? "You are visible" : " "
+        case .off: vpn.isKnown ? "Where to?" : " "
         case .connecting: "Going to \(vpn.place?.name ?? "")"
         case .on: "You are in \(vpn.place?.name ?? "")"
         case .moving: vpn.hasAsked ? "Moving to \(vpn.place?.name ?? "")" : "Looking for another way"
@@ -133,7 +133,7 @@ struct HomeView: View {
     @ViewBuilder
     private var subtitle: some View {
         switch vpn.phase {
-        case .off: Text(vpn.isKnown ? "Websites see where you really are" : " ")
+        case .off: Text(vpn.isKnown ? "Tap a light and browse from there" : " ")
         case .connecting: Text("One moment")
         case .moving: Text(vpn.hasAsked ? "You stay protected on the way" : "Until then nothing leaves your iPhone")
         case .leaving: Text("One moment")
@@ -246,7 +246,7 @@ struct HomeView: View {
                         Text(seen.address).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle)
                     } else {
                         ProgressView().controlSize(.mini)
-                        Text("Looking what websites see").foregroundStyle(Color.soft)
+                        Text("Checking your connection").foregroundStyle(Color.soft)
                     }
                     Spacer()
                     Image(systemName: "chevron.forward").foregroundStyle(Color.soft)

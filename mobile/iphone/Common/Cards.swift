@@ -9,7 +9,7 @@ struct WorldCard: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(moment.isOn ? "Protected" : "Visible", systemImage: moment.isOn ? "lock.fill" : "lock.open")
+                Label(moment.isOn ? "Protected" : "Off", systemImage: moment.isOn ? "lock.fill" : "lock.open")
                     .font(.caption.weight(.semibold)).foregroundStyle(moment.isOn ? Color.sun : Color.soft)
                 Spacer(minLength: 0)
                 if let place = moment.place {
@@ -74,7 +74,7 @@ struct TripView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(isStale ? "ioGrid" : state.trouble ?? (state.isThere ? String(localized: "You are in \(place.name)") : String(localized: "Going to \(place.name)")))
                     .font(.headline).foregroundStyle(Color.ink)
-                Text(isStale ? "Open the app to see where you are" : state.isThere ? "Protected" : state.trouble == nil ? "One moment" : "You are visible")
+                Text(isStale ? "Open the app to see where you are" : state.isThere ? "Protected" : state.trouble == nil ? "One moment" : "The VPN is off")
                     .font(.subheadline).foregroundStyle(Color.soft)
             }
             Spacer(minLength: 0)

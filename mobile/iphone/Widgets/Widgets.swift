@@ -72,7 +72,7 @@ struct WorldWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "io.iogrid.app.world", intent: ChoosePlaces.self, provider: Moments()) { WorldView(moment: $0) }
             .configurationDisplayName("Where you are")
-            .description("What websites see, and other places with one tap.")
+            .description("Your place, and others with one tap.")
             .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
             .contentMarginsDisabled()
     }
@@ -90,7 +90,7 @@ struct WorldView: View {
                 .toggleStyle(.button).containerBackground(.clear, for: .widget)
         case .accessoryRectangular:
             VStack(alignment: .leading) {
-                Label(moment.isOn ? "Protected" : "Visible", systemImage: moment.isOn ? "lock.fill" : "lock.open").font(.headline)
+                Label(moment.isOn ? "Protected" : "Off", systemImage: moment.isOn ? "lock.fill" : "lock.open").font(.headline)
                 Text(short)
             }
             .frame(maxWidth: .infinity, alignment: .leading).containerBackground(.clear, for: .widget)
