@@ -334,11 +334,13 @@ jobs:
         with:
           go-version-file: coordinator/services/providers-svc/go.mod
           cache-dependency-path: coordinator/services/providers-svc/go.sum
-      - name: Build providers-svc
-        working-directory: coordinator/services/providers-svc
+      - name: Build providers-svc, and the edge in front of it
         env:
           GOWORK: "off"
-        run: go build -o ../../../providers-svc.exe ./cmd/providers-svc
+        run: |
+          go build -C coordinator/services/providers-svc -o ../../../providers-svc.exe ./cmd/providers-svc
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          go build -o edge.exe installer/test/edge.go
       - name: What only Windows can show of the job for new versions
         working-directory: daemon
         shell: bash
@@ -366,7 +368,7 @@ jobs:
           Remove-Item (Join-Path $env:ProgramFiles 'iogrid') -Recurse -Force
       - name: New versions come by themselves
         shell: pwsh
-        run: installer/test/updates.ps1 -ProvidersSvc (Resolve-Path providers-svc.exe) -Key (Resolve-Path key.pem) -First (Resolve-Path first.exe) -Second (Resolve-Path second.exe)
+        run: installer/test/updates.ps1 -ProvidersSvc (Resolve-Path providers-svc.exe) -EdgeGo (Resolve-Path edge.exe) -Key (Resolve-Path key.pem) -First (Resolve-Path first.exe) -Second (Resolve-Path second.exe)
 
   # Alpine starts its services with OpenRC and has another C library. A machine of its own, emulated.
   alpine:
