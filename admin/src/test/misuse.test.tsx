@@ -82,6 +82,7 @@ describe("how a report stands", () => {
   it.each([
     [{}, "It is open."],
     [{ did: ["computer"] }, "We stopped a computer. It is open."],
+    [{ did: ["vpn", "vpn", "customer"] }, "We stopped a customer. It is open."],
     [{ did: ["computer", "customer", "answered"], ended_at: "2027-01-02T09:00:00Z", ended_how: "answered" }, "We stopped a computer and a customer. Answered on 2 Jan 2027."],
     [{ did: ["nothing"], ended_at: "2027-01-02T09:00:00Z", ended_how: "nothing" }, "Ended on 2 Jan 2027: nothing had to be done."],
   ] as [Partial<Misuse>, string][])("%j", (more, words) => expect(standingOf(report(more))).toBe(words));
@@ -171,7 +172,7 @@ describe("one report", () => {
   it("stops every balance of a customer, and says how far it came", async () => {
     render(<OneMisuse id={REPORT} />);
     await screen.findByTestId("exit");
-    press("Stop the customer sam@example.com");
+    press("Stop the balance sam@example.com");
     write("Why", "Tried passwords of others.");
     post.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("billing-svc does not answer"));
     press("Stop it");
@@ -179,6 +180,29 @@ describe("one report", () => {
     press("Stop it");
     expect(await screen.findByText("The balances of the customer are stopped. Nothing new starts from them.")).toBeInTheDocument();
     expect(sent().map(([path]) => path)).toEqual([HOME, WORK, HOME, WORK].map((w) => `/${REPORT}/customers/${w}/stop`));
+  });
+
+  it("stops the VPN of a customer by every number of theirs, also of a phone without an account", async () => {
+    render(<OneMisuse id={REPORT} />);
+    await screen.findByTestId("exit");
+    press("Stop the VPN sam@example.com");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Their open connections end within two minutes and no new one starts.");
+    press("Stop it");
+    expect(sent()).toEqual([]);
+    write("What the customer reads", "Somebody tried passwords of others with it.");
+    post.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("vpn-svc does not answer"));
+    press("Stop it");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Only 1 of 3 numbers of this customer are changed for certain. Try it again: vpn-svc does not answer"));
+    press("Stop it");
+    expect(await screen.findByText("The VPN of the customer is stopped. They read why.")).toBeInTheDocument();
+    expect(sent().map(([path]) => path)).toEqual([SAM, HOME, SAM, HOME, WORK].map((w) => `/${REPORT}/vpn/${w}/stop`));
+    expect(sent()[0]![1]).toEqual({ reason: "Somebody tried passwords of others with it." });
+
+    expect(screen.queryByRole("button", { name: `Stop the balance Customer ${PHONE.slice(0, 8)}` })).toBeNull();
+    press(`Stop the VPN Customer ${PHONE.slice(0, 8)}`);
+    write("What the customer reads", "Somebody sent spam with it.");
+    press("Stop it");
+    await waitFor(() => expect(sent().at(-1)).toEqual([`/${REPORT}/vpn/${PHONE}/stop`, { reason: "Somebody sent spam with it." }]));
   });
 
   it("ends with a sentence, and forgets who told us when they want that", async () => {

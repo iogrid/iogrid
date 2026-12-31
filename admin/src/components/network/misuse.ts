@@ -67,7 +67,7 @@ export function openWords(open: Misuse[], now = Date.now()): string {
 
 /** How a report stands, in one or two sentences. */
 export function standingOf(r: Misuse): string {
-  const stopped = [r.did.includes("computer") && "a computer", r.did.includes("customer") && "a customer"].filter(Boolean).join(" and ");
+  const stopped = [r.did.includes("computer") && "a computer", r.did.some((d) => d === "customer" || d === "vpn") && "a customer"].filter(Boolean).join(" and ");
   const did = stopped ? `We stopped ${stopped}. ` : "";
   if (!r.ended_at) return `${did}It is open.`;
   return `${did}${r.ended_how === "answered" ? "Answered" : "Ended"} on ${day(r.ended_at)}${r.ended_how === "nothing" && !stopped ? ": nothing had to be done" : ""}.`;
@@ -79,6 +79,7 @@ const STEPS: Record<string, string> = {
   came: "Written down",
   computer: "Stopped a computer",
   customer: "Stopped the balance of a customer",
+  vpn: "Stopped the VPN of a customer",
   answered: "Answered",
   nothing: "Ended: nothing more had to be done",
   forgotten: "Forgot who told us",
@@ -92,7 +93,7 @@ export type User = {
   /** A person, a workspace, or the number of a phone. Missing when it is forgotten who that was. */
   customer?: string;
   account?: Account;
-  /** What one of us can stop. Empty for a phone without an account. */
+  /** Their balances. Empty for a phone without an account. */
   workspaces: string[];
   used: Used[];
 };
