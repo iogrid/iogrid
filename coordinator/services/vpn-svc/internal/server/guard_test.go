@@ -81,6 +81,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 		return nil, providerauth.ErrInvalid
 	}}
 	access.Traffic = g.traffic
+	access.Months = paidMonths{}
 	if validator != nil {
 		v := twoKeys{keyOne: g.one, keyTwo: g.two}
 		validator, access.Customers = v, v
@@ -148,8 +149,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 			}
 		}
 		switch {
-		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile":
-			// The key is in the body; see TestGuard_SessionRequestNeedsAKey.
+		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile" || route == "/v1/vpn/months":
+			// The key is in the body; see TestGuard_SessionRequestNeedsAKey and TestMonth_NeedsAKeyAndASecret.
 		case providerRoute.MatchString(route):
 			wrong := http.StatusForbidden
 			if strings.HasSuffix(route, "/bind-provider") {
@@ -177,8 +178,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 24 {
-		t.Errorf("%d routes checked, want 20: add the new route's caller to guard.go and to this test", n)
+	if n != 26 {
+		t.Errorf("%d routes checked, want 26: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {

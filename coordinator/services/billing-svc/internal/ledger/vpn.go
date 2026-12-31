@@ -1,0 +1,100 @@
+package ledger
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// A month of the VPN without a limit. The app makes a secret and pays with a fingerprint of a fingerprint of it, paid.
+// Then it shows the secret to vpn-svc, which shows us the first of the two, open. Only that opens the month: whoever has
+// read what is paid, in our books or on its way, can do nothing with it. A claim is a fingerprint of the secret and the
+// customer together, so we never learn who he is, and vpn-svc never learns who has paid (ADR 0004, section 10).
+
+const (
+	vpnMonth = "vpn_month" // the row of the table price
+	vpnKind  = "vpn"       // of the entry
+)
+
+// The codes of a Refusal.
+const (
+	UnknownMonth = "unknown_month"
+	MonthUsed    = "month_used"
+	PriceChanged = "price_changed"
+)
+
+// VPNMonth is what a month costs, 0 without a price.
+func (l *Ledger) VPNMonth(ctx context.Context) (price int64, err error) {
+	return price, l.pool.QueryRow(ctx, `SELECT coalesce(max(amount), 0) FROM price WHERE item = $1`, vpnMonth).Scan(&price)
+}
+
+// PayVPNMonth takes the price of a month from the balance and returns it. The same fingerprint again is the same
+// month, at the price of the first time. A new one costs no more than most, which is what the buyer has seen.
+func (l *Ledger) PayVPNMonth(ctx context.Context, workspace uuid.UUID, paid string, most int64, who string) (cost int64, err error) {
+	return cost, l.locked(ctx, workspace, func(tx pgx.Tx, a account) (*Refusal, error) {
+		var owner uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT workspace_id, -available FROM credit_entry WHERE kind = $1 AND reference = $2`,
+			vpnKind, paid).Scan(&owner, &cost)
+		switch {
+		case err == nil && owner != workspace:
+			return &Refusal{Code: OtherContent, Message: "this month was paid from another balance"}, nil
+		case err == nil:
+			return nil, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return nil, err
+		}
+		if err := tx.QueryRow(ctx, `SELECT amount FROM price WHERE item = $1`, vpnMonth).Scan(&cost); errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNoPrice
+		} else if err != nil {
+			return nil, err
+		}
+		switch {
+		case cost > most:
+			return &Refusal{Code: PriceChanged, Message: "a month costs more now", Needed: cost}, nil
+		case a.frozen:
+			return refuse(AccountFrozen, cost, a.available), nil
+		case a.available < cost:
+			return refuse(InsufficientCredit, cost, a.available), nil
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO vpn_month (paid) VALUES ($1)`, paid); err != nil {
+			return nil, err
+		}
+		return nil, post(ctx, tx, entry{workspace: workspace, kind: vpnKind, reference: paid, available: -cost, who: who})
+	})
+}
+
+// PaidWith is what was paid for a month that open opens. The app makes the same (mobile/iphone, App/Month.swift).
+func PaidWith(open string) string {
+	sum := sha256.Sum256([]byte("ioGrid VPN month, paid\n" + open))
+	return hex.EncodeToString(sum[:])
+}
+
+// ClaimVPNMonth uses a paid month. The same claim again is the same use, whatever became of the answer to the
+// first one, and another one is refused.
+func (l *Ledger) ClaimVPNMonth(ctx context.Context, open, claim string) error {
+	var mine bool
+	err := l.pool.QueryRow(ctx, `UPDATE vpn_month SET claim = coalesce(claim, $2) WHERE paid = $1 RETURNING claim = $2`, PaidWith(open), claim).Scan(&mine)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return &Refusal{Code: UnknownMonth, Message: "this month is not paid"}
+	case err != nil:
+		return err
+	case !mine:
+		return &Refusal{Code: MonthUsed, Message: "this month was used by somebody else"}
+	}
+	return nil
+}
+
+// mixVPNCustomers writes the keys of all customers of the VPN anew, at once and in the order of their fingerprints.
+// PostgreSQL keeps with each row the number of the transaction that wrote it. Whoever pays and then uses the month for
+// the first time would have an entry here and a key with neighbouring numbers for ever.
+func (l *Ledger) mixVPNCustomers(ctx context.Context) error {
+	_, err := l.pool.Exec(ctx, `
+		WITH gone AS (DELETE FROM api_key WHERE label = 'consumer:self-registered' RETURNING *)
+		INSERT INTO api_key SELECT * FROM gone ORDER BY key_hash`)
+	return err
+}

@@ -671,7 +671,7 @@ export interface CheckoutSessionResponse {
 export interface BalanceLine {
   id: number;
   at: string;
-  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "storage" | "send" | "send_back" | (string & {});
+  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "storage" | "vpn" | "send" | "send_back" | (string & {});
   /** With its sign. */
   amount: string;
   /** What was used, for a build. */

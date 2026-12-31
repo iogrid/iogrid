@@ -91,6 +91,8 @@ for such words in the answers.
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
+| `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, and what he has used of the free share |
+| `POST /months` | iOS app | API key in the body, and the secret of a month that is paid. billing-svc says whether it is; it counts once and for one customer ([ADR 0004, section 10](../adr/0004-paying-for-builds.md)) |
 | WebSocket `GET /way` | daemon `home-vpn/src/server.rs`, the program on a person's own device `vpn/way` | provider credential, or the credential of the device. Then the line brings the two ends of one account together, never of two ([the contract](../contracts/vpn-way-v1.md)). 404 while `VPN_DIRECT` is off |
 | `POST /devices` | `vpn/way` | a code from the owner's page: 10 minutes, one device. The answer is its credential, once. The same 404 |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
@@ -168,6 +170,9 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
+| `POST /customer/billing/vpn-months` | workspace id | owner or admin of the workspace. 404 while no month is sold |
+| | `paid`, a fingerprint made by the app | the same one is the same month; of another workspace 409 |
+| | `most` | what the buyer has seen as the price: when a month costs more, 409 and nothing is taken |
 | `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
 | `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |

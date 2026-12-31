@@ -75,6 +75,9 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			solana_burn.status solana_payout.error_message solana_payout.status usage_aggregate_daily.currency usage_aggregate_daily.workload_type
 			usage_event.currency usage_event.workload_type
 		`,
+		"stays: a fingerprint of a secret that only the phone knew. It says that a month of the VPN was paid and used, and not by whom": `
+			vpn_month.claim vpn_month.paid
+		`,
 		"goes: closeAI deletes the calls of a hold 30 days after its end. Nothing is there of what was asked or answered": `
 			ai_call.build_id ai_call.call_id
 		`,

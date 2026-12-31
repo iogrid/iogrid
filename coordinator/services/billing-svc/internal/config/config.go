@@ -71,6 +71,9 @@ type Config struct {
 	// What a key, a workspace and the operators may do with credit
 	// (docs/adr/0004-paying-for-builds.md, sections 6 and 7).
 	CreditLimits ledger.Limits
+	// VPNMonths: a month of the VPN without a limit is sold from the balance. Only where the computers measure what
+	// goes through them, for otherwise the free share never ends and the month would buy nothing.
+	VPNMonths bool
 	// Chain confirms money that an operator found in our wallet; nil confirms none.
 	Chain *chain.Chain
 	// ChainError is what is wrong with its settings. It ends the checks, not the service.
@@ -119,6 +122,8 @@ func Load() (*Config, error) {
 
 		IdentityURL:  os.Getenv("IDENTITY_SVC_URL"),
 		ProvidersURL: os.Getenv("PROVIDERS_SVC_URL"),
+
+		VPNMonths: os.Getenv("IOGRID_VPN_MONTH_SOLD") == "true",
 	}
 
 	// Required for any real Stripe operation. Skipped silently if the

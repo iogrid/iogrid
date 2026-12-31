@@ -16,8 +16,9 @@ import (
 )
 
 // untraced are the beginnings of the paths of the direct way. A trace of them would tell from which internet address
-// somebody uses their VPN, when and for how long, and whose devices are looked at.
-var untraced = []string{"/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/"}
+// somebody uses their VPN, when and for how long, and whose devices are looked at. Those of a paid month would stand
+// beside the trace of its payment, from the same address.
+var untraced = []string{"/v1/vpn/months", "/v1/vpn/customers/", "/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/"}
 
 // buildDirect returns the routes for the direct way between a person's own devices and their own computer
 // (docs/contracts/vpn-way-v1.md). While it is off, only the one is there that forgets a person who leaves.

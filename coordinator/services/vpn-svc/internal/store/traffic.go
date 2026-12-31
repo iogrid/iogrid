@@ -21,7 +21,9 @@ type Measured struct {
 }
 
 // Traffic keeps what the computers have measured and answers the operator from it. Only the computer itself measures, so
-// a dishonest one can say wrong numbers about its own connections: nothing that costs or blocks may hang on them alone.
+// a dishonest one can say wrong numbers about its own connections: nothing that costs may hang on them alone. The free
+// share of a customer does (SumCustomerBytesThisMonth): such a computer can end it early for whom it serves, and gains
+// nothing from it.
 //
 // Give it a small pool of its own. The phones connect through the pool of Store, and neither a page of ours nor a
 // computer that reports without end may take their places in it.

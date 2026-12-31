@@ -179,6 +179,19 @@ spec:
         flushInterval: 100ms
       scheme: http
       serversTransport: plain-calls
+  # What a customer of the VPN has, and a month that he has paid (ADR 0004, section 10). The same phone has just asked for
+  # its balance with a login, so a line here would say whose VPN it is: the edge writes nothing down.
+  - kind: Rule
+    match: Host(`api.iogrid.org`) && (Path(`/v1/vpn/months`) || PathRegexp(`^/v1/vpn/customers/[^/]+/plan$`))
+    middlewares:
+    - name: from-outside
+    observability:
+      accessLogs: false
+      tracing: false
+    priority: 110
+    services:
+    - name: vpn-svc
+      port: 8080
   # The direct way of the VPN (ADR 0024): a device joins with a code, and each end keeps one WebSocket open. No
   # web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off.
   - kind: Rule

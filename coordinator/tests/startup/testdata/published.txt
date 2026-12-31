@@ -52,6 +52,8 @@ vpn-svc POST /v1/vpn/sessions/{id}/bind-provider fault {"provider_wg_public_key"
 vpn-svc POST /v1/vpn/sessions/{id}/bind-customer-wg-key fault {"customer_wg_public_key":"k"}
 vpn-svc GET /v1/vpn/customers/{id}/sessions fault
 vpn-svc POST /v1/vpn/customers/{id}/sessions/terminate-all fault {}
+vpn-svc GET /v1/vpn/customers/{id}/plan fault
+vpn-svc POST /v1/vpn/months fault {"api_key":"{apiKey}","secret":"abababababababababababababababababababababababababababababababab"}
 # The two of the direct way are 404 while VPN_DIRECT is off.
 vpn-svc GET /v1/vpn/way 401
 vpn-svc POST /v1/vpn/devices fault {"code":"ABCDE-FGHJK","name":"n","public_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
@@ -204,6 +206,7 @@ gateway-bff GET /api/v1/customer/billing/balance?workspace_id=11111111-1111-4111
 gateway-bff GET /api/v1/customer/billing/topups?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/topups fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","units":10}
 gateway-bff POST /api/v1/customer/billing/topups/{id}/cancel fault {"workspace_id":"11111111-1111-4111-8111-111111111111"}
+gateway-bff POST /api/v1/customer/billing/vpn-months fault {"workspace_id":"11111111-1111-4111-8111-111111111111","paid":"abababababababababababababababababababababababababababababababab","most":"60000000000"}
 gateway-bff GET /api/v1/customer/billing/sends?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/sends fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","amount":"1000000000","wallet":1}
 gateway-bff GET /api/v1/customer/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault
