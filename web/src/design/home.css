@@ -516,9 +516,9 @@
     }
   }
   @media (prefers-reduced-motion: no-preference) {
-    .pair > .panel,
-    .sky > :is(.now, .plate) {
-      animation: rises 0.6s var(--move) both;
+    /* Nothing here glides: somebody is about to press what stands in it. */
+    .pair > .panel {
+      animation: appears 0.4s var(--move) both;
     }
     .pair > .panel + .panel {
       animation-delay: 0.08s;
@@ -526,9 +526,8 @@
   }
 }
 
-@keyframes rises {
+@keyframes appears {
   from {
     opacity: 0;
-    translate: 0 14px;
   }
 }
