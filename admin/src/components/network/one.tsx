@@ -15,7 +15,7 @@ import { pageOf, pageOfMac } from "../people/find";
 import { both, does, type Of, pageOfComputer, placeName, useAccounts, useComputers, useConnections, useOrders, whose } from "./data";
 import { Again, bytes, Connections, duration, namesOf, Orders, Who } from "./network";
 import { StopComputer } from "./stop";
-import { StopVpn, useVpnStop, vpnNumbers } from "./stop-vpn";
+import { earlierStops, stoppedWhen, StopVpn, useVpnStop, vpnOf } from "./stop-vpn";
 
 /** One computer: what it is, what it does, who is on it now and who was. */
 export function OneComputer({ id }: { id: string }) {
@@ -106,7 +106,9 @@ export function OneCustomer({ id }: { id: string }) {
   const accounts = useAccounts();
   const account = whose(accounts.data?.accounts, id);
   const vpn = network.data?.customers.find((c) => c.id === id || c.id === account?.user || account?.workspaces?.includes(c.id));
-  const stop = useVpnStop(accounts.data || accounts.error ? vpnNumbers(account, id) : null);
+  const of = accounts.data || accounts.error ? vpnOf(accounts, id) : null;
+  const stop = useVpnStop(of);
+  const before = earlierStops(stop, accounts.data?.accounts);
   const [says, setSays] = React.useState<string | null>(null);
   const failed = accounts.error ?? looks.find((l) => l.error)?.error ?? stop.error;
   return (
@@ -117,7 +119,9 @@ export function OneCustomer({ id }: { id: string }) {
           account
             ? `Has an account since ${when(account.since)}.${account.leaving ? " Closes the account." : ""}`
             : accounts.data
-              ? "Has no account here: the VPN app knows its phone only by this number."
+              ? of?.unsure
+                ? "Is not among the newest accounts, which are all that this page knows."
+                : "Has no account here: the VPN app knows its phone only by this number."
               : "It is being looked at."
         }
         back={{ href: "/network", word: "Network" }}
@@ -141,8 +145,9 @@ export function OneCustomer({ id }: { id: string }) {
         {failed ? <Trouble>Not all of it could be loaded: {failed}</Trouble> : null}
         <Facts
           facts={[
-            stop.stop && { name: "VPN stopped by us", value: `${when(stop.stop.stopped_at!)}${stop.whole ? "" : ", but not for all of their numbers: stop it again"}`, bad: true },
+            stop.stop && { name: "VPN stopped by us", value: `${stoppedWhen(stop.stop, accounts.data?.accounts)}${stop.whole ? "" : ", but not for all of their numbers: stop it again"}`, bad: true },
             stop.stop && { name: "Why", value: sentence(stop.stop.reason ?? "") },
+            before.length ? { name: "VPN stopped before", value: before.map((s) => <div key={s}>{s}</div>) } : null,
             account && { name: "Signed in", value: account.last ? ago(account.last, now) : "not now" },
             account && (account.workspaces?.length ?? 0) > 1 ? { name: "Workspaces", value: account.workspaces!.length } : null,
             vpn && { name: "VPN connections this month", value: `${vpn.connections_month}, ${count(vpn.open, "is", "are")} open` },

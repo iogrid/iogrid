@@ -193,7 +193,10 @@ describe("one report", () => {
     render(<OneMisuse id={REPORT} />);
     await screen.findByTestId("exit");
     press("Stop the VPN sam@example.com");
-    expect(screen.getByRole("dialog")).toHaveTextContent("Their open connections end within two minutes and no new one starts.");
+    expect(screen.getByTestId("whom")).toHaveTextContent(
+      `It stops all that this person has: their account and their 2 workspaces ${HOME.slice(0, 8)} and ${WORK.slice(0, 8)}. Whoever else works there loses the VPN there too.`,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("Their open connections end within two minutes and no new one starts");
     press("Stop it");
     expect(sent()).toEqual([]);
     write("What the customer reads", "Somebody tried passwords of others with it.");

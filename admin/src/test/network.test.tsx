@@ -192,7 +192,8 @@ describe("a customer whose VPN we stop", () => {
     answers[stop] = { stopped: false };
     render(<OneCustomer id={PHONE} />);
     fireEvent.click(await screen.findByRole("button", { name: "Stop the VPN" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent("on another phone they are somebody new");
+    expect(screen.getByTestId("whom")).toHaveTextContent("It stops this number only: no account is known for it.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("on another phone, or in the app without their account they are somebody new");
     fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
     expect(put).toEqual([]);
     fireEvent.change(screen.getByLabelText("What the customer reads"), { target: { value: "It sent spam" } });
@@ -205,6 +206,30 @@ describe("a customer whose VPN we stop", () => {
     expect(await screen.findByText("VPN stopped by us")).toBeInTheDocument();
     expect(fact("Why")).toHaveTextContent("It sent spam.");
     expect(screen.getByRole("button", { name: "Let the VPN go on" })).toBeInTheDocument();
+  });
+
+  it("has the stops before this one, with who, when and why", async () => {
+    const stopped = { reason: "It sent spam", stopped_at: past(600), stopped_by: SAM, ended_at: past(60), ended_by: PHONE };
+    answers[stop] = { stopped: false, earlier: [stopped] };
+    render(<OneCustomer id={PHONE} />);
+    await screen.findByText("VPN stopped before");
+    expect(fact("VPN stopped before")).toHaveTextContent(/^.+, by sam@example\.com, until .+, by a person, 61111111: “It sent spam”$/);
+    expect(screen.queryByText("VPN stopped by us")).toBeNull();
+  });
+
+  // The list of accounts ends somewhere. Then a stop can reach less than all, and nobody may read that it was all.
+  it("says when there may be numbers that this page does not see", async () => {
+    answers["/people/accounts"] = { accounts: [], more: true };
+    for (const [number, says] of [
+      [WORKSPACE, /^It stops only this number, 51111111\. Their account is not on this page, so they may have others that go on\.$/],
+      [PHONE.replace("-4", "-5"), /^It stops this number only: no account is known for it\.$/],
+    ] as const) {
+      answers[`/vpn/customers/${number}/stop`] = { stopped: false };
+      render(<OneCustomer id={number} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Stop the VPN" }));
+      expect(screen.getByTestId("whom")).toHaveTextContent(says);
+      cleanup();
+    }
   });
 
   it("is not shown as free while vpn-svc does not say", async () => {

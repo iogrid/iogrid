@@ -17,8 +17,8 @@ import { useBalances } from "../money/balances";
 import { Give, Stop, TakeBack } from "../money/give";
 import { Happened, type History } from "../money/happened";
 import { RefundSheet } from "../money/refund";
-import { useAccounts, whose } from "../network/data";
-import { StopVpn, useVpnStop, vpnNumbers } from "../network/stop-vpn";
+import { useAccounts } from "../network/data";
+import { earlierStops, stoppedWhen, StopVpn, useVpnStop, vpnOf } from "../network/stop-vpn";
 import { pageOfMac, recall } from "./find";
 import { TheirData } from "./their-data";
 
@@ -64,7 +64,7 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
   const history = useLook(() => read<History>(`/api/v1/admin/credit/accounts/${encodeURIComponent(balance)}/balance`), NEVER);
   const balances = useBalances();
   const accounts = useAccounts();
-  const vpn = useVpnStop(accounts.data || accounts.error ? vpnNumbers(whose(accounts.data?.accounts, user ?? balance), user, balance) : null);
+  const vpn = useVpnStop(accounts.data || accounts.error ? vpnOf(accounts, user, balance) : null);
   const now = useNow();
   const [done, setDone] = React.useState<{ key: number; says: string }[]>([]);
   const [build, setBuild] = React.useState<string | null>(null);
@@ -117,10 +117,15 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
           ) : null}
           {vpn.stop ? (
             <p style={{ marginTop: 8 }}>
-              <b style={{ color: "var(--bad)" }}>The VPN is stopped since {when(vpn.stop.stopped_at!)}.</b> {vpn.stop.reason}
+              <b style={{ color: "var(--bad)" }}>The VPN is stopped since {stoppedWhen(vpn.stop, accounts.data?.accounts)}.</b> {vpn.stop.reason}
               {vpn.whole ? "" : " It is not stopped for all of their numbers: stop it again."}
             </p>
           ) : null}
+          {earlierStops(vpn, accounts.data?.accounts).map((s) => (
+            <p key={s} className="soft" style={{ marginTop: 8 }}>
+              The VPN was stopped before: {s}
+            </p>
+          ))}
           {vpn.error ? <Trouble>Whether the VPN is stopped could not be loaded: {vpn.error}</Trouble> : null}
         </Section>
       </div>

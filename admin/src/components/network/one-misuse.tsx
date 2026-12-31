@@ -15,9 +15,9 @@ import { dayName } from "../people/requests";
 import { kindName, NEVER, pageOfComputer, pageOfCustomer, useAccounts, useComputers } from "./data";
 import { canSay, type Exit, type ExitComputer, type Misuse, pathOfMisuse, standingOf, stepOf, usedWords, type User, usersOf } from "./misuse";
 import { Again, namesOf } from "./network";
-import { stopEach, THEY_READ, vpnNumbers, WHAT_IT_STOPS } from "./stop-vpn";
+import { stopEach, THEY_READ, type VpnOf, vpnOf, WhatItStops } from "./stop-vpn";
 
-type Question = { computer: string; name: string } | { customer: User; name: string } | { vpn: User; name: string } | "end" | "forget";
+type Question = { computer: string; name: string } | { customer: User; name: string } | { vpn: VpnOf; name: string } | "end" | "forget";
 
 const nameOfUser = (u: User) => (!u.customer ? "Forgotten" : (u.account?.mail ?? `Customer ${u.customer.slice(0, 8)}`));
 
@@ -139,6 +139,7 @@ function Which({ r, path, open, said, onAsk }: WhichProps) {
 
   const names = namesOf(all), known = accounts.data?.accounts;
   const name = (id: string) => names.get(id) ?? `Computer ${id.slice(0, 8)}`;
+  const vpnOfUser = (u: User) => vpnOf(accounts, u.customer, ...u.workspaces);
   // Before the accounts are there the same person could stand here twice, by the account and by the workspace.
   const ready = exit.data && (accounts.data || accounts.error);
   const e = ready ? exit.data! : null;
@@ -159,7 +160,7 @@ function Which({ r, path, open, said, onAsk }: WhichProps) {
           {state}
           {ordered && e?.order ? (
             <Rows>
-              <Customer of={ordered} name={`${kindName(e.order.kind)}, by ${nameOfUser(ordered)}`} open={open} onAsk={onAsk} />
+              <Customer of={ordered} vpn={vpnOfUser(ordered)} name={`${kindName(e.order.kind)}, by ${nameOfUser(ordered)}`} open={open} onAsk={onAsk} />
               {e.order.machine ? <Machine id={e.order.machine} name={name(e.order.machine)} stopped={stoppedAt(all, e.order.machine)} open={open} onAsk={onAsk} more="It had this order." /> : null}
             </Rows>
           ) : e ? <p className="soft none">There is no order with this number.</p> : null}
@@ -174,7 +175,7 @@ function Which({ r, path, open, said, onAsk }: WhichProps) {
               <Rows>
                 <Machine id={c.provider_id} name={name(c.provider_id)} stopped={stoppedAt(all, c.provider_id)} open={open} onAsk={onAsk} more={had(c)} />
                 {usersOf(c, known).map((u) => (
-                  <Customer key={u.key} of={u} name={nameOfUser(u)} open={open} onAsk={onAsk} />
+                  <Customer key={u.key} of={u} vpn={vpnOfUser(u)} name={nameOfUser(u)} open={open} onAsk={onAsk} />
                 ))}
               </Rows>
               {c.more ? <p className="soft">There were more than stand here. The page of the computer has them.</p> : null}
@@ -221,10 +222,10 @@ const Machine = ({ id, name, more, stopped, open, onAsk }: MachineProps) => (
   </Row>
 );
 
-const Customer = ({ of, name, open, onAsk }: { of: User; name: string; open: boolean; onAsk: (q: Question) => void }) => (
+const Customer = ({ of, vpn, name, open, onAsk }: { of: User; vpn: VpnOf; name: string; open: boolean; onAsk: (q: Question) => void }) => (
   <Row title={of.customer ? <Link href={pageOfCustomer(of.customer) as Route}>{name}</Link> : name} more={`${of.used.map(usedWords).join("; ")}.${of.customer && !of.workspaces.length ? " No account is known here for this number, so there is no balance to stop." : ""}`}>
     {open && of.customer ? (
-      <Button small look="line" about={name} onClick={() => onAsk({ vpn: of, name })}>
+      <Button small look="line" about={name} onClick={() => onAsk({ vpn, name })}>
         Stop the VPN
       </Button>
     ) : null}
@@ -341,10 +342,10 @@ function StopTheCustomer({ of, name, path, onDone, onClose }: Asks & { of: User;
   );
 }
 
-function StopTheVpn({ of, name, path, onDone, onClose }: Asks & { of: User; name: string }) {
+function StopTheVpn({ of, name, path, onDone, onClose }: Asks & { of: VpnOf; name: string }) {
   const { busy, send } = useSend();
   const go = async (reason: string) => {
-    if (await send(() => stopEach(vpnNumbers(of.account, ...of.workspaces, of.customer), (id) => browserApi().post(`${path}/vpn/${encodeURIComponent(id)}/stop`, { reason })))) onDone("The VPN of the customer is stopped. They read why.");
+    if (await send(() => stopEach(of.ids, (id) => browserApi().post(`${path}/vpn/${encodeURIComponent(id)}/stop`, { reason })))) onDone("The VPN of the customer is stopped. They read why.");
   };
   return (
     <Why
@@ -358,7 +359,7 @@ function StopTheVpn({ of, name, path, onDone, onClose }: Asks & { of: User; name
           <p>
             <b>{name}</b>
           </p>
-          <p className="soft">{WHAT_IT_STOPS} On the page of the customer you can let the VPN go on.</p>
+          <WhatItStops of={of}>On the page of the customer you can let the VPN go on.</WhatItStops>
         </>
       }
     />
