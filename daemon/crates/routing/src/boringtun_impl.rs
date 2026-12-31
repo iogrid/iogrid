@@ -39,12 +39,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
 use base64::Engine;
+use boringtun::noise::handshake::parse_handshake_anon;
 use boringtun::noise::rate_limiter::RateLimiter;
-use boringtun::noise::{Tunn, TunnResult};
+use boringtun::noise::{Packet, Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use parking_lot::{Mutex, RwLock};
 use rand::rngs::OsRng;
@@ -62,6 +63,10 @@ use crate::{Meter, PeerCount, RoutingError, Tunnel, WireGuardPeer};
 /// usually 1420 (host MTU 1500 minus WG header overhead); 2 KiB
 /// gives generous headroom for jumbo + cookie messages.
 const RECV_BUF: usize = 2 * 1024;
+
+/// More than this, and a phone shows first with a cookie that it is where it
+/// says, which takes it five seconds. The number of boringtun's own server.
+const HANDSHAKES_A_SECOND: u64 = 100;
 
 /// Configuration handed to [`BoringTun::new`].
 #[derive(Clone)]
@@ -180,13 +185,51 @@ impl PeerEntry {
     }
 }
 
-type Peers = Arc<RwLock<HashMap<String, Peer>>>;
+/// All phones.
+#[derive(Default)]
+struct Phones {
+    by_key: HashMap<String, Peer>,
+    /// By the number that we have given to a connection, see
+    /// [`next_peer_index`]. One that is gone in `by_key` is gone here too.
+    by_index: HashMap<u32, Weak<PeerEntry>>,
+}
 
-/// Every connection that a packet can belong to.
+type Peers = Arc<RwLock<Phones>>;
+
 fn all_entries(peers: &Peers) -> Vec<Arc<PeerEntry>> {
     let peers = peers.read();
-    let entries = peers.values().flat_map(|peer| &peer.entries);
+    let entries = peers.by_key.values().flat_map(|peer| &peer.entries);
     entries.cloned().collect()
+}
+
+/// The connections that a packet can belong to. The first word names the phone
+/// for whoever has our private key, and does not say which of its connections it
+/// means. Everything after it carries our number.
+fn asked(
+    peers: &Peers,
+    packet: &Packet,
+    private: &StaticSecret,
+    public: &PublicKey,
+) -> Vec<Arc<PeerEntry>> {
+    let index = match packet {
+        Packet::HandshakeInit(first_word) => {
+            let Ok(phone) = parse_handshake_anon(private, public, first_word) else {
+                return Vec::new();
+            };
+            let key = base64::engine::general_purpose::STANDARD.encode(phone.peer_static_public);
+            let peers = peers.read();
+            return peers
+                .by_key
+                .get(&key)
+                .map_or_else(Vec::new, |peer| peer.entries.clone());
+        }
+        Packet::HandshakeResponse(p) => p.receiver_idx,
+        Packet::PacketCookieReply(p) => p.receiver_idx,
+        Packet::PacketData(p) => p.receiver_idx,
+    };
+    let peers = peers.read();
+    let entry = peers.by_index.get(&(index >> 8)).and_then(Weak::upgrade);
+    entry.into_iter().collect()
 }
 
 /// A packet of the phone has come through this connection.
@@ -195,7 +238,7 @@ fn has_proved(peers: &Peers, entry: &Arc<PeerEntry>, from: SocketAddr) {
     if entry.proved.swap(true, Ordering::Relaxed) {
         return;
     }
-    if let Some(peer) = peers.write().get_mut(&entry.public_key_b64) {
+    if let Some(peer) = peers.write().by_key.get_mut(&entry.public_key_b64) {
         peer.use_from_now_on(entry);
     }
     tracing::info!(peer = %entry.public_key_b64, "the phone uses its connection");
@@ -218,22 +261,13 @@ pub struct BoringTun {
     meter: Arc<Meter>,
     /// Inner-packet sink — where decapsulated inner packets go.
     sink: Arc<dyn InnerPacketSink>,
-    /// ONE shared boringtun rate limiter, derived from our static
-    /// keypair, handed to EVERY peer's `Tunn` (#781). boringtun bumps
-    /// its internal `count` on each handshake packet and only zeroes
-    /// it in `reset_count()`, which it documents must run ~1/s; the
-    /// daemon previously passed `None` so each `Tunn` built its own
-    /// limiter that was never reset → after `PEER_HANDSHAKE_RATE_LIMIT`
-    /// (10) packets `is_under_load()` latched `true` permanently and
-    /// `verify_packet` cookie-replied every handshake init forever, so
-    /// no client could ever complete a handshake. Sharing ONE limiter
-    /// also means ONE cookie secret across the peer table, so a client
-    /// that *is* cookie-challenged sees a consistent cookie regardless
-    /// of which peer's `Tunn` trial-decapsulates its retry (the
-    /// multi-peer cookie-thrash captured in #781's A/B harness). A
-    /// background task started in [`Tunnel::start`] pumps
-    /// `reset_count()` once per second.
+    /// Counts the handshakes that arrive, each one once, and asks a phone for a
+    /// cookie when there are too many in a second. It must be told when a second
+    /// is over ([`Tunnel::start`] does that): otherwise it would ask for cookies
+    /// for ever and let nobody in (#781).
     rate_limiter: Arc<RateLimiter>,
+    /// For the connections, which count each handshake again: never too many.
+    no_limit: Arc<RateLimiter>,
     /// Pre-computed WireGuard MAC1 key for OUR static public key:
     /// `BLAKE2s-256("mac1----" || our_static_public_raw32)` (#762/#701).
     /// Used ONLY on the rare decap-FAIL path to recompute a handshake
@@ -251,7 +285,7 @@ impl std::fmt::Debug for BoringTun {
         f.debug_struct("BoringTun")
             .field("config", &self.config)
             .field("static_public_b64", &self.static_public_b64)
-            .field("peers", &self.peers.read().len())
+            .field("peers", &self.peers.read().by_key.len())
             .finish()
     }
 }
@@ -263,14 +297,8 @@ impl BoringTun {
         let static_public = PublicKey::from(&config.static_private);
         let static_public_b64 =
             base64::engine::general_purpose::STANDARD.encode(static_public.as_bytes());
-        // ONE shared rate limiter for the daemon's static keypair
-        // (#781). `10` mirrors boringtun's own default
-        // `PEER_HANDSHAKE_RATE_LIMIT` (the value it uses when a
-        // `Tunn::new` rate_limiter arg is `None`); the only behavioural
-        // change vs the old code is that we now hold the handle and a
-        // 1 s task pumps `reset_count()` so the under-load counter
-        // doesn't latch forever.
-        let rate_limiter = Arc::new(RateLimiter::new(&static_public, 10));
+        let rate_limiter = Arc::new(RateLimiter::new(&static_public, HANDSHAKES_A_SECOND));
+        let no_limit = Arc::new(RateLimiter::new(&static_public, u64::MAX));
         // Pre-compute the WG MAC1 key for OUR static public key once, so
         // the decap-FAIL diagnostic (#762/#701) can recompute a handshake
         // init's MAC1 without re-hashing on every dropped packet.
@@ -279,11 +307,12 @@ impl BoringTun {
             config,
             static_public_b64,
             socket: RwLock::new(None),
-            peers: Arc::new(RwLock::new(HashMap::new())),
+            peers: Peers::default(),
             shutdown_tx: Mutex::new(None),
             meter,
             sink,
             rate_limiter,
+            no_limit,
             mac1_key,
         }
     }
@@ -338,6 +367,7 @@ impl Tunnel for BoringTun {
         let meter = self.meter.clone();
         let sink = self.sink.clone();
         let mac1_key = self.mac1_key;
+        let private = self.config.static_private.clone();
 
         tracing::info!(
             listen = %addr,
@@ -353,6 +383,7 @@ impl Tunnel for BoringTun {
         // complete a handshake). Tie this task's lifetime to the same
         // shutdown watch as the UDP pump so `stop()` ends it cleanly.
         let limiter = self.rate_limiter.clone();
+        let pump_limiter = self.rate_limiter.clone();
         let mut reset_shutdown = rx.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -441,7 +472,17 @@ impl Tunnel for BoringTun {
         });
 
         tokio::spawn(async move {
-            run_pump(socket, peers, meter, sink, mac1_key, rx).await;
+            run_pump(
+                socket,
+                peers,
+                meter,
+                sink,
+                private,
+                pump_limiter,
+                mac1_key,
+                rx,
+            )
+            .await;
         });
         Ok(())
     }
@@ -490,7 +531,8 @@ impl Tunnel for BoringTun {
             .find_map(|cidr| single_address(cidr));
         self.sink.customer_added(&peer.public_key, address);
         let mut peers = self.peers.write();
-        let there = peers.entry(peer.public_key.clone()).or_default();
+        let Phones { by_key, by_index } = &mut *peers;
+        let there = by_key.entry(peer.public_key.clone()).or_default();
         if there
             .entries
             .iter()
@@ -502,6 +544,7 @@ impl Tunnel for BoringTun {
             );
             return Ok(());
         }
+        let index = next_peer_index();
         let tunn = Tunn::new(
             self.config.static_private.clone(),
             public_key,
@@ -511,18 +554,19 @@ impl Tunnel for BoringTun {
             } else {
                 Some(peer.persistent_keepalive)
             },
-            next_peer_index(),
-            // Share the ONE daemon-wide rate limiter (#781) instead of
-            // letting each Tunn build its own that never gets reset.
-            Some(self.rate_limiter.clone()),
+            index,
+            Some(self.no_limit.clone()),
         );
-        there.wait(Arc::new(PeerEntry {
+        let entry = Arc::new(PeerEntry {
             tunn: Mutex::new(tunn),
             public_key_b64: peer.public_key.clone(),
             endpoint: RwLock::new(peer.endpoint),
             second_key: peer.second_key,
             proved: AtomicBool::new(false),
-        }));
+        });
+        by_index.insert(index, Arc::downgrade(&entry));
+        there.wait(entry);
+        by_index.retain(|_, entry| entry.strong_count() > 0);
         tracing::info!(
             peer = %peer.public_key,
             allowed_ips = ?peer.allowed_ips,
@@ -535,12 +579,13 @@ impl Tunnel for BoringTun {
 
     fn counts(&self) -> Vec<PeerCount> {
         let peers = self.peers.read();
-        peers.iter().map(|(key, peer)| peer.count(key)).collect()
+        let peers = peers.by_key.iter();
+        peers.map(|(key, peer)| peer.count(key)).collect()
     }
 
     fn retain_peers(&self, keep: &HashSet<String>) {
         let mut ended = Vec::new();
-        self.peers.write().retain(|key, _| {
+        self.peers.write().by_key.retain(|key, _| {
             let stays = keep.contains(key);
             if !stays {
                 ended.push(key.clone());
@@ -554,22 +599,17 @@ impl Tunnel for BoringTun {
     }
 }
 
-/// First byte of a WireGuard cookie reply.
-const WG_COOKIE_REPLY: u8 = 3;
 /// First byte of a packet with something in it, or with nothing.
 const WG_DATA: u8 = 4;
 
+#[allow(clippy::too_many_arguments)]
 /// UDP packet pump. Loops forever until `shutdown_rx` flips. On each
 /// recv:
 ///
 ///  1. Increment `meter.bytes_in` by the datagram length.
-///  2. Trial-decapsulate against every registered peer. Boringtun's
-///     `decapsulate` cheaply rejects packets that don't belong to a
-///     peer (the rate-limiter pre-check fails fast), so even 100s of
-///     peers stays manageable. The first peer that returns
-///     `WriteToNetwork`, `WriteToTunnelV4`, `WriteToTunnelV6`, or
-///     `Done` claims the packet; we update its `endpoint` to the
-///     observed source, if the packet proved that it is the peer's.
+///  2. Find the connections that it can belong to, see [`asked`], and give it
+///     to them. The endpoint of a phone is where a packet came from that only
+///     the phone can have made.
 ///  3. Dispatch on the boringtun result:
 ///     - `WriteToNetwork(out)`: send `out` back to the peer's
 ///       endpoint (handshake response or cookie reply).
@@ -586,6 +626,8 @@ async fn run_pump(
     peers: Peers,
     meter: Arc<Meter>,
     sink: Arc<dyn InnerPacketSink>,
+    private: StaticSecret,
+    limiter: Arc<RateLimiter>,
     // Pre-computed WG MAC1 key for OUR static public key (#762/#701),
     // used only on the decap-FAIL path to classify the failure.
     mac1_key: [u8; 32],
@@ -600,6 +642,7 @@ async fn run_pump(
         socket: socket.clone(),
         meter: meter.clone(),
     };
+    let public = PublicKey::from(&private);
     let mut recv_buf = vec![0u8; RECV_BUF];
     let mut out_buf = vec![0u8; RECV_BUF];
     loop {
@@ -626,21 +669,23 @@ async fn run_pump(
                     continue;
                 }
 
-                // Snapshot the peer list so we don't hold the
-                // RwLock across the (potentially slow) trial
-                // decapsulate loop. Cloning the Arcs is cheap;
-                // there are typically < 100 peers per provider.
-                let snapshot = all_entries(&peers);
-                let is_first_word =
-                    n == WG_HANDSHAKE_INIT_SZ && recv_buf[0] == WG_MSG_HANDSHAKE_INIT;
+                let from = Some(src.ip());
+                let (theirs, is_first_word) =
+                    match limiter.verify_packet(from, &recv_buf[..n], &mut out_buf) {
+                        Ok(packet) => (
+                            asked(&peers, &packet, &private, &public),
+                            matches!(packet, Packet::HandshakeInit(_)),
+                        ),
+                        Err(TunnResult::WriteToNetwork(cookie)) => {
+                            let to_send = cookie.to_vec();
+                            send_back(&socket, &to_send, src, &meter).await;
+                            continue;
+                        }
+                        Err(_) => (Vec::new(), false),
+                    };
 
                 let mut claimed = false;
-                // The phone whose first word this is, and we have answered.
-                let mut whose: Option<&str> = None;
-                for entry in &snapshot {
-                    if whose.is_some_and(|key| key != entry.public_key_b64) {
-                        continue;
-                    }
+                for entry in &theirs {
                     // Reset out_buf head between attempts.
                     let result = {
                         let mut tunn = entry.tunn.lock();
@@ -655,8 +700,8 @@ async fn run_pump(
                     };
                     match result {
                         TunnResult::Err(_) => {
-                            // Not this peer's packet (or rate limited);
-                            // try the next.
+                            // Another second key, an old packet, or not the
+                            // phone's at all.
                             continue;
                         }
                         TunnResult::Done => {
@@ -667,14 +712,6 @@ async fn run_pump(
                             if recv_buf[0] == WG_DATA {
                                 has_proved(&peers, entry, src);
                             }
-                            claimed = true;
-                            break;
-                        }
-                        TunnResult::WriteToNetwork(out) if out[0] == WG_COOKIE_REPLY => {
-                            // Under load boringtun answers any handshake this
-                            // way, before it knows whose it is.
-                            let to_send = out.to_vec();
-                            send_back(&socket, &to_send, src, &meter).await;
                             claimed = true;
                             break;
                         }
@@ -695,7 +732,6 @@ async fn run_pump(
                             // It does not say which second key the phone has.
                             // Each of its connections answers, and the phone
                             // takes the answer that fits.
-                            whose = Some(&entry.public_key_b64);
                         }
                         TunnResult::WriteToTunnelV4(inner, dst) => {
                             has_proved(&peers, entry, src);
@@ -984,8 +1020,8 @@ fn likely_client_for_port(src_port: u16) -> &'static str {
 /// Monotonically incrementing peer index issued to boringtun on
 /// upsert_peer. Boringtun uses this as the local-side WG session
 /// receiver index, so it must be unique across all peers on this
-/// daemon. A 32-bit counter wraps after ~4B peer registrations,
-/// which is far more than any realistic deployment.
+/// daemon. It counts the sessions of a connection in the lowest 8 bits of
+/// that index and has 24 for ours: enough for 16 million connections.
 fn next_peer_index() -> u32 {
     use std::sync::atomic::AtomicU32;
     static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -1014,6 +1050,7 @@ impl OutboundEncapsulator for PumpEncap {
         let entry = {
             let peers = self.peers.read();
             let peer = peers
+                .by_key
                 .get(peer_public_key_b64)
                 .ok_or_else(|| OutboundError::UnknownPeer(peer_public_key_b64.to_owned()))?;
             let used = peer.used().cloned();
@@ -1387,16 +1424,20 @@ mod tests {
             second_key: None,
         };
         bt.upsert_peer(p.clone()).await.expect("upsert ok");
-        assert_eq!(bt.peers.read().len(), 1, "one peer registered");
+        assert_eq!(bt.peers.read().by_key.len(), 1, "one peer registered");
         // Grab the Arc identity of the registered PeerEntry — it owns the
         // live `Tunn`. A genuine "replace" would swap this for a new Arc.
-        let entry_before = bt.peers.read()[&peer_b64].entries[0].clone();
+        let entry_before = bt.peers.read().by_key[&peer_b64].entries[0].clone();
 
         // Re-upsert the SAME key: must be a no-op on the entry (idempotent),
         // preserving the exact same `Tunn` (and thus the live session).
         bt.upsert_peer(p).await.expect("re-upsert ok");
-        assert_eq!(bt.peers.read().len(), 1, "still one peer after re-upsert");
-        let entry_after = bt.peers.read()[&peer_b64].entries[0].clone();
+        assert_eq!(
+            bt.peers.read().by_key.len(),
+            1,
+            "still one peer after re-upsert"
+        );
+        let entry_after = bt.peers.read().by_key[&peer_b64].entries[0].clone();
         assert!(
             Arc::ptr_eq(&entry_before, &entry_after),
             "re-upsert MUST preserve the existing PeerEntry (live session), not re-key it"
@@ -1415,7 +1456,11 @@ mod tests {
         })
         .await
         .expect("upsert new key ok");
-        assert_eq!(bt.peers.read().len(), 2, "a different key adds a new peer");
+        assert_eq!(
+            bt.peers.read().by_key.len(),
+            2,
+            "a different key adds a new peer"
+        );
     }
 
     #[tokio::test]
@@ -1442,7 +1487,11 @@ mod tests {
             .await
             .expect_err("malformed key must be rejected");
         let _ = err;
-        assert_eq!(bt.peers.read().len(), 0, "no peer registered for a bad key");
+        assert_eq!(
+            bt.peers.read().by_key.len(),
+            0,
+            "no peer registered for a bad key"
+        );
     }
 
     /// Stand up two BoringTun instances (server + client) wired
@@ -1537,7 +1586,7 @@ mod tests {
         client_sock.send_to(&wg_packet, server_addr).await.unwrap();
 
         // 5) Wait for the server's pump to decapsulate + deliver.
-        for _ in 0..40 {
+        for _ in 0..2 * HANDSHAKES_A_SECOND {
             if server_sink.count() > 0 {
                 break;
             }
@@ -1699,7 +1748,9 @@ mod tests {
     }
 
     fn endpoint(server: &BoringTun, device: &Device) -> Option<SocketAddr> {
-        *server.peers.read()[&device.key].entries[0].endpoint.read()
+        *server.peers.read().by_key[&device.key].entries[0]
+            .endpoint
+            .read()
     }
 
     async fn settle() {
@@ -1728,7 +1779,7 @@ mod tests {
         // So many handshakes of an unknown key that the server answers with
         // cookies.
         let init = forge_handshake_init(&decode_public_key(server.static_public_b64()).unwrap());
-        for _ in 0..40 {
+        for _ in 0..2 * HANDSHAKES_A_SECOND {
             outsider.send_to(&init, to).await.unwrap();
         }
         let mut answer = [0u8; RECV_BUF];
@@ -1919,11 +1970,11 @@ mod tests {
         .expect("first reconcile ok");
         assert_eq!(n1, 1, "startup reconcile must re-derive the one bound peer");
         assert_eq!(
-            bt.peers.read().len(),
+            bt.peers.read().by_key.len(),
             1,
             "peer present after startup recovery"
         );
-        let entry_after_first = bt.peers.read()[&client_key_b64].entries[0].clone();
+        let entry_after_first = bt.peers.read().by_key[&client_key_b64].entries[0].clone();
 
         // PASS 2 — the periodic 60s tick: the peer is already present. The
         // reconcile still reports it re-derived the live peer (count == 1),
@@ -1939,11 +1990,11 @@ mod tests {
         .expect("second reconcile ok");
         assert_eq!(n2, 1, "periodic reconcile still accounts for the live peer");
         assert_eq!(
-            bt.peers.read().len(),
+            bt.peers.read().by_key.len(),
             1,
             "still exactly one peer (no churn)"
         );
-        let entry_after_second = bt.peers.read()[&client_key_b64].entries[0].clone();
+        let entry_after_second = bt.peers.read().by_key[&client_key_b64].entries[0].clone();
 
         assert!(
             Arc::ptr_eq(&entry_after_first, &entry_after_second),
@@ -1951,6 +2002,9 @@ mod tests {
              every tick is the #795 regression that dropped the founder's transport"
         );
     }
+
+    /// First byte of a WireGuard cookie reply.
+    const WG_COOKIE_REPLY: u8 = 3;
 
     /// A phone at a server.
     struct Phone {
@@ -2023,7 +2077,7 @@ mod tests {
 
     fn connections(server: &BoringTun, private: &StaticSecret) -> Vec<Option<SecondKey>> {
         let peers = server.peers.read();
-        let entries = &peers[&public_b64(private)].entries;
+        let entries = &peers.by_key[&public_b64(private)].entries;
         entries.iter().map(|e| e.second_key.clone()).collect()
     }
 
@@ -2097,7 +2151,7 @@ mod tests {
         let private = rand_key();
         let_in(&server, &private, Some(1)).await;
         assert!(Phone::begin(&server, &private, Some(2)).await.is_none());
-        let entry = server.peers.read()[&public_b64(&private)].entries[0].clone();
+        let entry = server.peers.read().by_key[&public_b64(&private)].entries[0].clone();
         assert!(entry.endpoint.read().is_some() && !entry.is_proved());
         let sent = server.meter.bytes_out.load(Ordering::Relaxed);
         let_in(&server, &private, Some(1)).await;
@@ -2165,7 +2219,7 @@ mod tests {
         let server = device::server(Arc::new(RecordingSink::default())).await;
         let ann = rand_key();
         let_in(&server, &ann, Some(1)).await;
-        let answered = server.peers.read()[&public_b64(&ann)].entries[0].clone();
+        let answered = server.peers.read().by_key[&public_b64(&ann)].entries[0].clone();
         *answered.endpoint.write() = Some("127.0.0.1:1".parse().unwrap());
         for second in 11..=16 {
             let_in(&server, &ann, Some(second)).await;
@@ -2174,6 +2228,29 @@ mod tests {
         assert_eq!(there.len(), MOST_WAITING);
         assert_eq!(there[0], Some(SecondKey([1; 32])));
         assert!(Phone::begin(&server, &ann, Some(1)).await.is_some());
+        server.stop().await.unwrap();
+    }
+
+    /// Each phone gets in at its first word, however many there are.
+    #[tokio::test]
+    async fn fifty_phones() {
+        let sink = Arc::new(RecordingSink::default());
+        let server = device::server(sink.clone()).await;
+        let phones: Vec<_> = (0..50).map(|_| rand_key()).collect();
+        for private in &phones {
+            let_in(&server, private, None).await;
+            let_in(&server, private, Some(1)).await;
+        }
+        let packet = build_minimal_ipv4([10, 66, 0, 2], [1, 1, 1, 1], b"x");
+        for private in &phones {
+            let mut phone = Phone::begin(&server, private, Some(1)).await.unwrap();
+            phone.send(&packet).await;
+        }
+        assert_eq!(sink.count(), 50);
+        // The connection that nobody uses is gone from both tables.
+        assert_eq!(server.counts().len(), 50);
+        let_in(&server, &rand_key(), None).await;
+        assert_eq!(server.peers.read().by_index.len(), 51);
         server.stop().await.unwrap();
     }
 

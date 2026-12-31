@@ -189,8 +189,8 @@ func TestSubmit_WithoutAVersionTakesWhatTheMacHas(t *testing.T) {
 		{"", "", "", "", xcode.Latest, true}, // a workloads-svc from before
 		{xcode.Latest, "", "", "26.6", xcode.Latest, false},
 		{"26.6", "", "", "", "26.6", false},
-		{"", "demo", "", "26.6", "26.6", true}, // a link keeps nothing
-		{"", "demo", "phone", "26.6", xcode.Latest, false},
+		{"", "demo", "", "26.6", "26.6", true},
+		{"", "demo", "phone", "26.6", "26.6", true}, // one that is kept
 	} {
 		svc, fx := newTestService(t)
 		req := validSubmit()

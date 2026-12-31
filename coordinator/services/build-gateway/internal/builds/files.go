@@ -259,8 +259,9 @@ func (s *Service) upload(ctx context.Context, places *slots, f incoming) (int64,
 func (s *Service) begin(key string) (end func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.onTheirWay.Store(key, nil)
-	tick := time.NewTicker(touchEvery)
+	tick, quiet := time.NewTicker(touchEvery), make(chan struct{})
 	go func() {
+		defer close(quiet)
 		defer tick.Stop()
 		for {
 			select {
@@ -275,6 +276,7 @@ func (s *Service) begin(key string) (end func()) {
 	}()
 	return func() {
 		cancel()
+		<-quiet // a last touch would keep what nobody names any more for some minutes longer
 		s.onTheirWay.Delete(key)
 	}
 }

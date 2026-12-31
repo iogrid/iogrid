@@ -42,6 +42,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_way_codes.account_id vpn_way_codes.code_hash
 			vpn_way_devices.account_id vpn_way_devices.id vpn_way_devices.name vpn_way_devices.public_key vpn_way_devices.secret_hash
 		`,
+		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
+			vpn_refusals.region vpn_refusals.why
+		`,
 		"stays: a computer that carries others, under its number": `
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
 		`,

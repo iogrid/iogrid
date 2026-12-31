@@ -267,6 +267,9 @@ type Store interface {
 	// is a no-op (billed_at column is not re-overwritten).
 	MarkSessionBilled(ctx context.Context, sessionID uuid.UUID) error
 
+	// CountRefusal notes that a phone asked for a place and could not be connected (refusals.go).
+	CountRefusal(ctx context.Context, region, why string) error
+
 	// --- Quota enforcement (#548) ---
 
 	// AddMonth gives a customer a month without a limit, after the last one that he has. used is the
