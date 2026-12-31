@@ -4,6 +4,9 @@
 #
 #   e2e.ps1 -Iogridd <iogridd.exe> -ProvidersSvc <providers-svc.exe>
 #
+# A program that was built with a key for new versions gets the job for them too (docs/adr/0030),
+# and any other one does not. How a new version comes by itself: updates.ps1.
+#
 # Run it as administrator and only on a machine that can be thrown away.
 param(
     [Parameter(Mandatory = $true)][string]$Iogridd,
@@ -11,7 +14,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+$folder = Join-Path $env:ProgramFiles 'iogrid'
+$program = Join-Path $folder 'iogridd.exe'
+$updater = Join-Path $folder 'iogrid-update.exe'
 $state = Join-Path $env:ProgramData 'iogrid'
 $file = 'iogridd-windows-amd64.exe'
 $coordinator = 'http://127.0.0.1:18080'
@@ -43,7 +48,34 @@ function Get-Readers([string]$path) {
 }
 function Get-Files { @('config.toml', 'cert.pem', 'key.pem' | ForEach-Object { (Get-FileHash (Join-Path $state $_)).Hash }) -join ' ' }
 function Test-Nothing {
-    if ((Test-Path $program) -or (Test-Path $state) -or (Get-Service iogridd -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
+    if ((Test-Path $program) -or (Test-Path $updater) -or (Test-Path $state) -or (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
+}
+# Who can change this file or folder, beside the system, administrators and the installer of Windows.
+function Get-Others([string]$path) {
+    @((Get-Acl $path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and ([int]$_.FileSystemRights -band 0x500D0156) -and
+        -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)
+    } | ForEach-Object { $_.IdentityReference.Value } | Where-Object { $_ -notmatch '^S-1-5-(18|32-544|80-956008885-.*)$' }) -join ' '
+}
+# The job for new versions is there if this program can use it, and nobody else can change what
+# the job runs with all rights.
+function Test-TheJob([string]$when) {
+    $entry = Get-CimInstance Win32_Service -Filter "Name='iogrid-update'"
+    & $program update-host --can 2>&1 | Write-Host
+    if ($LASTEXITCODE -ne 0) {
+        if ($entry -or (Test-Path $updater)) { throw "FAIL: there is a job for new versions $when, and this program knows nothing of it" }
+        return
+    }
+    Same $entry.State 'Running' "the job for new versions $when"
+    Same $entry.StartName 'LocalSystem' "account of the job $when"
+    Same $entry.StartMode 'Auto' "start of the job $when"
+    Same $entry.PathName "`"$updater`" update-host" "command of the job $when"
+    Same (Get-FileHash $updater).Hash (Get-FileHash $program).Hash "program of the job $when"
+    $log = Join-Path $folder 'update\update.log'
+    for ($i = 0; -not (Test-Path $log); $i++) { if ($i -ge 30) { throw "FAIL: the job does nothing $when" }; Start-Sleep 1 }
+    foreach ($path in $folder, $program, $updater, (Join-Path $folder 'update'), (Join-Path $folder 'update\job')) {
+        Same (Get-Others $path) '' "who else can change $path $when"
+    }
 }
 # Runs the installer as a person does, in Windows PowerShell. $script:rc is not 0
 # if it stopped with an error.
@@ -169,6 +201,7 @@ class P {
     Same (Get-Machines) $id 'machines on the server'
     Same (Get-CimInstance Win32_Service -Filter "Name='iogridd'").StartName 'NT AUTHORITY\LocalService' 'account of the service'
     Same (Get-Readers (Join-Path $state 'key.pem')) 'S-1-5-18 S-1-5-19 S-1-5-32-544' 'who may read the key'
+    Test-TheJob 'after the installation'
 
     Step 'Restart: up, same identity'
     Restart-Service iogridd
@@ -179,9 +212,12 @@ class P {
     $second = Join-Path $work 'second.exe'
     [IO.File]::WriteAllBytes($second, [IO.File]::ReadAllBytes($Iogridd) + [byte]0)
     Offer $second
+    # Somebody has opened the folder to all: the installer closes it before the job gets there.
+    & icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
     Install-With
     Same $rc 0 'exit code'
     Wait-Up 'after the update'
+    Test-TheJob 'after the update'
     Test-OnlyTheService 'after the update'
     Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
     Same (Get-ProviderId) $id 'provider id'
@@ -231,6 +267,7 @@ class P {
     Install-With
     if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
     Wait-Up 'after going back'
+    Test-TheJob 'after going back'
     Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
     Same (Get-ProviderId) $id 'provider id'
     Same (Get-Item (Join-Path $state 'key.pem')).LastWriteTimeUtc.Ticks $written 'time of the key'
@@ -283,9 +320,9 @@ class P {
     Step 'Uninstall'
     & $program uninstall
     Same $LASTEXITCODE 0 'exit code'
-    for ($i = 0; $i -lt 20 -and (Get-Service iogridd -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
-    if (Get-Service iogridd -ErrorAction SilentlyContinue) { throw 'FAIL: the service is still there' }
-    if (Test-Path $state) { throw "FAIL: $state is still there" }
+    for ($i = 0; $i -lt 20 -and (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+    if (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue) { throw 'FAIL: a service is still there' }
+    foreach ($path in $state, $updater, (Join-Path $folder 'update')) { if (Test-Path $path) { throw "FAIL: $path is still there" } }
     Write-Host "`nPASS"
 } finally {
     $servers | Stop-Process -Force -ErrorAction SilentlyContinue

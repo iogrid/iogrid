@@ -112,7 +112,7 @@ jobs:
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh
         run: |
-          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/windows/build.ps1') {
+          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/test/updates.ps1', 'installer/windows/build.ps1') {
             $errors = $null
             [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { throw "${file}: $errors" }
@@ -222,6 +222,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test -n "$PHONE_SHA256"
             test -n "$IOGRID_APPLE_TEAM"
+            test -n "$IOGRID_UPDATE_KEY" # without it, it would be the last version that comes by itself
             export IOGRID_PHONE_SHA256="$PHONE_SHA256"
             export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
           fi
@@ -305,6 +306,58 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: installer/test/e2e.ps1 -Iogridd (Resolve-Path ${{ matrix.file }}) -ProvidersSvc (Resolve-Path providers-svc.exe)
+
+  # A version comes by itself to a computer with Windows: the real installer, the real services of the
+  # system, and in the middle of one change all of ours is ended. The two versions are built here, with
+  # a key of this run.
+  windows-updates:
+    name: a Windows computer updates itself
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      # A program without any optimisation can need more stack than Windows gives it.
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-protoc
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/services/providers-svc/go.mod
+          cache-dependency-path: coordinator/services/providers-svc/go.sum
+      - name: Build providers-svc
+        working-directory: coordinator/services/providers-svc
+        env:
+          GOWORK: "off"
+        run: go build -o ../../../providers-svc.exe ./cmd/providers-svc
+      - name: What only Windows can show of the job for new versions
+        working-directory: daemon
+        shell: bash
+        run: |
+          cargo test --locked -p iogrid-update -p iogrid-platform-windows
+          cargo test --locked -p iogrid-core --lib answer::
+      - name: Two versions
+        shell: bash
+        run: |
+          openssl genpkey -algorithm ed25519 -out key.pem
+          IOGRID_UPDATE_KEY=$(openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64)
+          export IOGRID_UPDATE_KEY
+          cd daemon
+          cargo build --locked --bin iogridd --features update-kit
+          cp target/debug/iogridd.exe ../first.exe
+          # Three numbers stay free between them, for the versions that are not good.
+          version=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml | head -n 1)
+          sed -i "s/^version = \"$version\"/version = \"${version%.*}.$((${version##*.} + 4))\"/" Cargo.toml
+          cargo build --bin iogridd --features update-kit
+          cp target/debug/iogridd.exe ../second.exe
+      - name: Install, update by hand, go back, uninstall, with a program that takes new versions
+        shell: pwsh
+        run: |
+          installer/test/e2e.ps1 -Iogridd (Resolve-Path first.exe) -ProvidersSvc (Resolve-Path providers-svc.exe)
+          Remove-Item (Join-Path $env:ProgramFiles 'iogrid') -Recurse -Force
+      - name: New versions come by themselves
+        shell: pwsh
+        run: installer/test/updates.ps1 -ProvidersSvc (Resolve-Path providers-svc.exe) -Key (Resolve-Path key.pem) -First (Resolve-Path first.exe) -Second (Resolve-Path second.exe)
 
   # Alpine starts its services with OpenRC and has another C library. A machine of its own, emulated.
   alpine:
@@ -603,6 +656,30 @@ jobs:
           $entry = Get-CimInstance Win32_Service -Filter "Name='iogridd'"
           if ($entry.StartName -ne 'NT AUTHORITY\LocalService') { throw "the service runs as $($entry.StartName)" }
           $global:LASTEXITCODE = 0
+      - name: A newer one leaves the job for new versions there, and the uninstall takes it away
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # The command of the onboard page puts it beside what the package has installed.
+          $folder = Join-Path $env:ProgramFiles 'iogrid'
+          $program = Join-Path $folder 'iogridd.exe'
+          $updater = Join-Path $folder 'iogrid-update.exe'
+          Copy-Item $program $updater
+          New-Service iogrid-update -BinaryPathName "`"$updater`" update-host" -StartupType Automatic | Out-Null
+          Start-Service iogrid-update
+          $parts = $env:VERSION.Split('.')
+          ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)" -OutDir next
+          $msi = (Resolve-Path next/iogrid-windows-x64.msi).Path
+          foreach ($what in '/i', '/x') {
+            $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList $what, "`"$msi`"", '/qn', '/l*v', 'msi.log'
+            if ($run.ExitCode -ne 0) { Get-Content msi.log -Tail 80; throw "msiexec ${what}: $($run.ExitCode)" }
+            $left = @(Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running').Count
+            $left += @($program, $updater, (Join-Path $folder 'update') | Where-Object { Test-Path $_ }).Count
+            if ($left -ne $(if ($what -eq '/i') { 5 } else { 0 })) {
+              Get-Content msi.log | Select-String 'RemoveUpdates'
+              throw "after msiexec $what $left of the two services, the two programs and the folder are there"
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: packages-windows
@@ -617,7 +694,7 @@ jobs:
       ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
       && needs.linux-repositories.result == 'success'
       && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
-    needs: [version, lint, build, e2e, alpine, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
+    needs: [version, lint, build, e2e, windows-updates, alpine, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.
