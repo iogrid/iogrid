@@ -46,7 +46,9 @@ beforeEach(() => {
       more: false,
     },
     "/work/orders": { orders: [{ id: "a".repeat(32), customer: WORKSPACE, person: SAM, machine: STUDIO, kind: "ios_build", status: "running", computers: 2, ordered: past(3), began: past(2) }], more: false },
-    "/network/traffic": { days: [{ day: past(0), region: "it-milan", connections: 4, customers: 2, bytes_in: 2_097_152, bytes_out: 0 }] },
+    "/network/traffic": { days: [{ day: past(0), region: "it-milan", connections: 4, customers: 2, bytes_in: 2_097_152, bytes_out: 0 }], refusals: [
+      { day: past(1500), region: "it-milan", why: "no_peer", times: 2 }, { day: past(0), region: "it-milan", why: "no_peer", times: 3 }, { day: past(0), region: "", why: "share_used", times: 7 },
+    ] },
     "/work/days": { days: [{ day: past(0), kind: "ios_build", orders: 7, failed: 1, customers: 2, seconds: 4_200 }] },
     "/acts": { acts: [{ id: 9, at: past(3), by: SAM, who: "sam@example.com", act: `GET /network/connections machine=${MILAN}`, said: {}, status: 200 }], more: true },
   };
@@ -125,6 +127,15 @@ describe("the network", () => {
     fireEvent.change(screen.getByLabelText("A part of the name, place, number or work"), { target: { value: "voice" } });
     expect(screen.getAllByTestId("computer").map((r) => cells(r)[0])).toEqual(["Studio Mac"]);
   });
+});
+
+it("says where and why somebody did not get the VPN", async () => {
+  render(<Network />);
+  expect((await screen.findAllByTestId("refusal")).map(cells)).toEqual([
+    ["a place that we do not have", "the free share of the month was used up", "7"],
+    ["Italy, Milan", "no computer was there", "5"],
+  ]);
+  expect(screen.getByRole("img", { name: /^Asked for the VPN and did not get it/ })).toBeInTheDocument();
 });
 
 describe("one of them", () => {

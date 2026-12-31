@@ -78,11 +78,12 @@ export type WorkOrder = {
 export type Account = { user: string; mail: string; since: string; last?: string; workspaces: string[] | null; leaving?: boolean };
 export type Act = { id: number; at: string; by: string; who?: string; act: string; said?: Record<string, unknown>; status?: number };
 export type VpnDay = { day: string; region: string; connections: number; customers: number; bytes_in: number; bytes_out: number };
+export type Refusal = { day: string; region: string; why: string; times: number };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
 
 export const useNetwork = () => useLook(() => read<Network>("/api/v1/admin/network"));
 export const useOffers = () => useLook(() => read<{ offers: Offer[] }>("/api/v1/admin/work/offers"));
-export const useVpnDays = () => useLook(() => read<{ days: VpnDay[] }>("/api/v1/admin/network/traffic?days=30"), 300_000);
+export const useVpnDays = () => useLook(() => read<{ days: VpnDay[]; refusals?: Refusal[] }>("/api/v1/admin/network/traffic?days=30"), 300_000);
 export const useWorkDays = () => useLook(() => read<{ days: WorkDay[] }>("/api/v1/admin/work/days?days=30"), 300_000);
 export const useAccounts = () => useLook(() => read<{ accounts: Account[]; more: boolean }>("/api/v1/admin/people/accounts"), NEVER);
 export const useActs = () => useLook(() => read<{ acts: Act[]; more: boolean }>("/api/v1/admin/acts"), NEVER);
