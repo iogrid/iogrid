@@ -2,131 +2,89 @@ import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
 
 export const metadata: Metadata = {
-  title: { absolute: "iogrid mobile — privacy policy" },
-  description:
-    "iogrid mobile (iOS) privacy policy. Required for App Store Connect submission.",
+  title: { absolute: "ioGrid VPN for iPhone: what it knows about you" },
+  description: "What the ioGrid VPN app keeps on your iPhone, what our servers and the computer you go out through see, and for how long.",
 };
 
-/**
- * Mobile-app privacy policy — required for App Store submission
- * (#574). Linked from app.json's NSPrivacyPolicyURL and
- * appInfoLocalization.privacyPolicyUrl on App Store Connect.
- */
+/** The privacy address of the iPhone app (mobile/iphone) at Apple. Every sentence has to hold for what runs. */
 export default function MobilePrivacyPage() {
   return (
-    <LegalPage title="iogrid mobile — privacy policy" lastUpdated="2026-06-02">
-      <h2>Summary</h2>
+    <LegalPage title="ioGrid VPN for iPhone: what it knows about you" lastUpdated="2026-12-31">
+      <h2>In short</h2>
       <p>
-        iogrid mobile (iOS) is a VPN client. It routes your network traffic
-        through residential peers operated by other iogrid users. We do not
-        log, inspect, or sell your traffic. We do not run third-party
-        analytics or advertising SDKs in this app.
+        The VPN needs no name, no mail address and no sign-in. We count how much goes through and not what. A month after
+        a connection has ended, we no longer know whose it was. There is no advertising and no tracking in the app.
       </p>
 
-      <h2>What the app stores on your device</h2>
+      <h2>What stays on your iPhone</h2>
       <ul>
         <li>
-          <strong>Apple sign-in token</strong> — securely held in the iOS
-          Keychain. Used to authenticate API requests to iogrid&apos;s
-          coordinator. Cleared on Sign out.
+          <strong>Your number.</strong> The app makes up 16 digits, and they are your account for the VPN. They are kept
+          in the keychain of the iPhone. You can copy them and write them down.
         </li>
         <li>
-          <strong>WireGuard private key</strong> — generated locally,
-          securely held in the iOS Keychain in an App Group container shared
-          only with the iogrid VPN extension. Never leaves your device.
+          <strong>The keys of the VPN.</strong> The app makes them itself, and the private ones do not leave the iPhone.
         </li>
         <li>
-          <strong>Preferences</strong> — your region selection, auto-connect
-          toggle, kill-switch toggle, DNS-leak-protection toggle. AsyncStorage
-          (unencrypted, app-sandboxed).
-        </li>
-        <li>
-          <strong>Wallet binding</strong> — if you bind a Phantom or Ping
-          wallet for $GRID payments, only the public key is stored. Private
-          keys remain inside the wallet app.
+          <strong>What you have set:</strong> the last place, your favourites, what to block, and the Wi-Fi networks that
+          you trust.
         </li>
       </ul>
 
-      <h2>What the app sends to iogrid&apos;s servers</h2>
+      <h2>What our servers get</h2>
       <ul>
         <li>
-          <strong>Apple ID token</strong> — at sign-in. Validated against
-          Apple&apos;s JWKS; we store only a salted SHA-256 hash of the Apple
-          subject identifier. Your email is never persisted.
+          <strong>When you connect:</strong> your number, the place that you picked and the public keys of the iPhone. We
+          choose a computer there and tell the two about each other. We store which computer it was, when it began and
+          ended, and how much went through. That is how the free share of a month is counted.
         </li>
         <li>
-          <strong>Wireguard handshake</strong> — your client public key, the
-          region you chose, and (when paying with $GRID) a signed payment
-          authorization. We do not see the encrypted tunnel contents.
+          <strong>31 days after the end</strong> we take your number, your keys and your address in the tunnel out of it.
+          What stays is that somebody was connected to that computer, when, and how much it was. Copies of our databases,
+          made to repair them after a failure, are kept for up to 37 days, and it is in the older ones until then.
         </li>
         <li>
-          <strong>Byte counters</strong> — total bytes sent and received via
-          the tunnel, reported every minute, used for billing only. We do not
-          retain per-flow or per-destination data.
+          <strong>We do not see</strong> which websites you open or what you read and write. Your traffic goes from your
+          iPhone straight to the computer, and not through our servers.
         </li>
       </ul>
 
-      <h2>What the app does NOT collect</h2>
+      <h2>What others see</h2>
       <ul>
-        <li>Browsing history, visited URLs, or DNS queries.</li>
         <li>
-          Device identifiers (IDFA, IDFV) — we don&apos;t request the
-          AppTrackingTransparency prompt and don&apos;t link any data to your
-          device.
+          <strong>The computer that you go out through</strong> belongs to somebody in the ioGrid network. It sees the
+          address of your internet connection and which servers you reach, as your internet provider does without a VPN.
+          What you read and write on websites with a lock stays closed to it.
         </li>
-        <li>Contacts, photos, calendar, location, or any other iOS data.</li>
         <li>
-          Crash logs are reported to Apple&apos;s built-in TestFlight
-          diagnostics only when you opt in at TestFlight install time; iogrid
-          does not run its own crash-reporting SDK.
+          <strong>The name servers</strong> that the app asks through the VPN see which names are looked up, with the
+          address of the computer and not with yours: Cloudflare, or AdGuard or Quad9 when you have something blocked.
+          The app also asks Cloudflare through the VPN which address a website sees, to show it to you.
+        </li>
+        <li>
+          <strong>Your internet provider</strong> sees that you use a VPN and not what you open.
         </li>
       </ul>
 
-      <h2>How we handle $GRID payments</h2>
+      <h2>GRID</h2>
       <p>
-        Payments are made on the Solana blockchain. Transaction signatures are
-        public by nature; your wallet address is visible to anyone inspecting
-        the chain. We do not link your Apple identity to your wallet on any public
-        record — the binding lives only in iogrid&apos;s internal database.
+        For your balance you sign in with your mail address and a code. That is your ioGrid account, and what we keep for
+        it is on our page about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
+        month of the VPN with GRID, the app gets a random word for it and hands that in under your number: our books say
+        that a month was sold and not to which number.
       </p>
 
-      <h2>Third-party services</h2>
-      <ul>
-        <li>
-          <strong>Apple</strong> — Sign in with Apple, App Store Connect
-          analytics (aggregate), Apple Pay (for $GRID top-up via Apple Pay).
-        </li>
-        <li>
-          <strong>Solana RPC providers</strong> — your wallet provider
-          (Phantom / Ping) uses public Solana RPC endpoints to read your
-          balance and submit transactions; iogrid does not see this traffic.
-        </li>
-      </ul>
+      <h2>What you can do</h2>
       <p>
-        iogrid does NOT use: Google Analytics, Firebase, Mixpanel, Amplitude,
-        Sentry, Bugsnag, AppsFlyer, Adjust, Branch, or any tracking /
-        attribution SDK.
-      </p>
-
-      <h2>Your rights</h2>
-      <p>
-        You can sign out at any time — this removes your Apple token + WG
-        private key from the device. You can delete your iogrid account by
-        emailing privacy@iogrid.org; we remove your salted Apple-subject
-        hash, your wallet binding, and your aggregate byte counters within 30
-        days. Solana on-chain payment records cannot be deleted by us (they
-        are public ledger entries).
-      </p>
-
-      <h2>Changes</h2>
-      <p>
-        Material changes to this policy will be announced in-app via a
-        modal you must acknowledge before continuing to use the VPN. Last
-        updated: 2026-06-02.
+        You can sign out of your GRID balance in the app at any time, and delete your ioGrid account at{" "}
+        <a href="/you/leave">iogrid.org/you/leave</a>. For the VPN there is nothing to delete that has your name. If you
+        want us to forget the connections of your number sooner, write to us and name it.
       </p>
 
       <h2>Contact</h2>
-      <p>privacy@iogrid.org</p>
+      <p>
+        <a href="mailto:privacy@iogrid.org">privacy@iogrid.org</a>
+      </p>
     </LegalPage>
   );
 }

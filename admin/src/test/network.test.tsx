@@ -128,6 +128,14 @@ describe("the network", () => {
 });
 
 describe("one of them", () => {
+  it("says that it is forgotten whose an old connection was", async () => {
+    const { connections } = answers["/network/connections"] as { connections: { customer?: string }[] };
+    delete connections[1]!.customer;
+    render(<OneComputer id={MILAN} />);
+    const lines = await screen.findAllByTestId("connection");
+    expect(cells(lines[1]!)[0]).toBe("Forgotten");
+  });
+
   it("says of a computer whose it is, and asks only for what was on it", async () => {
     render(<OneComputer id={STUDIO} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Studio Mac" })).toBeInTheDocument();

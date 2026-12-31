@@ -139,10 +139,11 @@ func (t *Traffic) Machines(ctx context.Context) ([]Machine, error) {
 		"healthy", ProviderStaleAfter, 3*time.Minute, 24*time.Hour, "month", "UTC")
 }
 
-// Connection is one connection of a customer to a computer. No key and no address of anybody is in it.
+// Connection is one connection of a customer to a computer. No key and no address of anybody is in it. Customer is
+// missing where the connection no longer says whose it was (Forget).
 type Connection struct {
 	ID       uuid.UUID  `json:"id"`
-	Customer uuid.UUID  `json:"customer"`
+	Customer *uuid.UUID `json:"customer,omitempty"`
 	Machine  uuid.UUID  `json:"machine"`
 	Region   string     `json:"region"`
 	Began    time.Time  `json:"began"`
@@ -165,7 +166,7 @@ type Which struct {
 
 func (t *Traffic) Connections(ctx context.Context, w Which) ([]Connection, error) {
 	return list[Connection](ctx, t.pool, `
-		SELECT s.id, s.customer_id, s.current_provider_id, s.region, s.created_at, s.terminated_at, COALESCE(s.exit_reason, $6),
+		SELECT s.id, CASE WHEN s.forgotten_at IS NULL THEN s.customer_id END, s.current_provider_id, s.region, s.created_at, s.terminated_at, COALESCE(s.exit_reason, $6),
 		       `+open+`, v.handshake_at, v.bytes_in, v.bytes_out
 		FROM vpn_sessions s
 		LEFT JOIN LATERAL (

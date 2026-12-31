@@ -195,7 +195,7 @@ export function Connections({ all, names, accounts, now, none, without }: ListPr
       <Table label="Connections" heads={[...left(without, "Customer", "Computer"), "Place", "Began", "State", "Sent and received"]} ends={1}>
         {rows.map((c) => (
           <tr key={c.id} data-testid="connection">
-            {without === "customer" ? null : <td><Who id={c.customer} accounts={accounts} /></td>}
+            {without === "customer" ? null : <td>{c.customer ? <Who id={c.customer} accounts={accounts} /> : "Forgotten"}</td>}
             {without === "computer" ? null : <td><Where id={c.machine} names={names} /></td>}
             <td>{placeName(c.region)}</td>
             <td>{ago(c.began, now)}</td>
