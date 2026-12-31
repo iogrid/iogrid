@@ -108,9 +108,10 @@
              there, also of a link to a folder of the system. So this sets them only on a new
              folder, in the moment it is made. A link or a folder of another account gets another
              name first. One of ours stays as it is; the command that pairs the computer looks
-             at its rights. -->
+             at its rights. Windows says nothing when another account was faster and has made the
+             folder, so this looks once more after it. -->
         <CustomAction Id="MakeStateFolder"
-                      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference='Stop'; $s='[CommonAppDataFolder]iogrid'; $i=Get-Item $s -Force -ErrorAction SilentlyContinue; if ($i -and ($i.Attributes -match 'ReparsePoint' -or (Get-Acl $s).Sddl -notmatch '^O:(BA|SY|LS)')) { Rename-Item $s ('iogrid.'+(Get-Date -Format yyyyMMddHHmmss)); $i=$null }; if (-not $i) { $r=New-Object Security.AccessControl.DirectorySecurity; $r.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)'); (New-Object IO.DirectoryInfo $s).Create($r) }&quot;"
+                      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference='Stop'; $s='[CommonAppDataFolder]iogrid'; $i=Get-Item $s -Force -ErrorAction SilentlyContinue; if ($i -and ($i.Attributes -match 'ReparsePoint' -or (Get-Acl $s).Sddl -notmatch '^O:(BA|SY|LS)')) { Rename-Item $s ('iogrid.'+(Get-Date -Format yyyyMMddHHmmss)); $i=$null }; if (-not $i) { $r=New-Object Security.AccessControl.DirectorySecurity; $r.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)'); (New-Object IO.DirectoryInfo $s).Create($r); $i=Get-Item $s -Force; if ($i.Attributes -match 'ReparsePoint' -or (Get-Acl $s).Sddl -notmatch '^O:BA') { throw ('Another account makes the folder '+$s) } }&quot;"
                       Directory="INSTALLDIR"
                       Execute="deferred"
                       Impersonate="no"
