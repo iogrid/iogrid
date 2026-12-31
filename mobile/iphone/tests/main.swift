@@ -1,0 +1,171 @@
+// Tests of what needs no iPhone. scripts/build.sh builds them together with the files they test and runs them on the Mac.
+
+import Foundation
+
+var failures = 0
+
+func check(_ what: String, _ isTrue: Bool) {
+    print(isTrue ? "ok    \(what)" : "FAIL  \(what)")
+    if !isTrue { failures += 1 }
+}
+
+// ── Places ──
+
+let zurich = Place(id: "ch-zurich")
+check("a known place has its city, country and point", zurich.city == "Zurich" && zurich.country == "CH" && zurich.point != nil)
+let young = Place(id: "pt-vila-nova")
+check("a place that is younger than the app has a name, a flag and no point", young.name == "Vila Nova" && young.flag == "🇵🇹" && young.point == nil)
+check("a country alone has its own name", Place(id: "ch-").name == Place(id: "ch-zurich").countryName)
+let dubai = Point(latitude: 25.3, longitude: 55.3)
+check("Dubai to Zurich is about 4,760 km", abs(dubai.distance(to: zurich.point!) - 4760) < 30)
+check("the way to where one is is 0", dubai.distance(to: dubai) < 1)
+check("every hub is a known place", Place.hubs.allSatisfy { Place.known[$0] != nil })
+
+// ── Orders ──
+
+let order = Order(place: "ch-zurich", shield: .ads, account: "1", customer: "2", privateKey: "3", publicKey: "4")
+var older = order
+older.place = "fr-paris"
+check("an order survives the way to the tunnel", Order(text: order.text) == order)
+check("the values of this start come before the saved ones", Order.choose(options: [Order.key: order.text], saved: [Order.key: older.text]) == order)
+check("without them the saved ones count", Order.choose(options: ["is-on-demand": 1], saved: [Order.key: older.text]) == older)
+check("what the first version of the app saved is no order", Order.choose(options: nil, saved: ["peerPublicKey": "x"]) == nil)
+let told = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(Message.go(order)))
+if case .go(let heard) = told { check("the tunnel hears the order", heard == order) } else { check("the tunnel hears the order", false) }
+
+// ── Our server ──
+
+let yes = """
+{"session_id":"s","peer_public_key":"k","peer_endpoint":"203.0.113.7:51820","customer_inner_cidr":"10.66.1.2/32","inner_ip":"10.66.1.2","region":"ch-zurich"}
+"""
+let session = try Coordinator.read(Data(yes.utf8), status: 201)
+check("the address of the phone has its length", session.address == "10.66.1.2/32" && session.place == "ch-zurich")
+
+func problem(_ body: String, _ status: Int) -> Problem? {
+    do { _ = try Coordinator.read(Data(body.utf8), status: status) } catch { return error as? Problem }
+    return nil
+}
+check("503: nobody is there", problem("{}", 503) == .nobodyThere)
+check("429: the free share is used up", problem("{}", 429) == .shareUsed)
+check("500: the server has a problem", problem("", 500) == .serviceDown)
+check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of: "203.0.113.7:51820", with: ""), 201) == .nobodyThere)
+check("a problem of the tunnel arrives in the app", Problem(NSError(domain: Problem.errorDomain, code: Problem.noAnswer.rawValue)) == .noAnswer)
+check("without internet one is offline", Problem(URLError(.notConnectedToInternet)) == .offline)
+
+// ── Our server by its address ──
+
+let raw = Direct.read(Data("HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n\r\n{\"a\":1}".utf8))
+check("an answer has its number and its body", raw?.1 == 503 && raw?.0 == Data("{\"a\":1}".utf8))
+check("half an answer is none", Direct.read(Data("HTTP/1.0 200 OK\r\nContent-".utf8)) == nil)
+let addresses = Direct.addresses(of: "api.iogrid.org")
+if let address = addresses.first {
+    final class Box: @unchecked Sendable { var answer: (Data, Int)? }
+    let box = Box()
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        do { box.answer = try await Direct.ask(URLRequest(url: Coordinator.base.appending(path: "v1/vpn/regions")), at: address) } catch { print("      \(error)") }
+        done.signal()
+    }
+    done.wait()
+    check("our server answers by its address", box.answer?.1 == 200 && (box.answer.map { String(decoding: $0.0, as: UTF8.self).contains("regions") } ?? false))
+} else { print("not run: our server by its address (no internet here)") }
+
+// ── GRID ──
+
+let some = try JSONDecoder().decode(Balance.self, from: Data(#"{"available":"1284500000000","reserved":"0","frozen":false,"lines":[{"id":7,"at":"2026-12-30T18:02:11.123456Z","kind":"topup","amount":"100000000000","topup":"x"},{"id":6,"at":"2026-12-30T18:02:11Z","kind":"build","amount":"-4750000001","ai":true}]}"#.utf8))
+check("a balance is read to the last digit", some.available.nano == 1_284_500_000_000 && some.lines[1].amount.nano == -4_750_000_001)
+check("an amount is cut and not rounded", Amount(nano: 1_999_999_999).text().hasPrefix("1") && Amount(nano: 1_999_999_999).text().hasSuffix("99"))
+check("a line has its day, with and without parts of a second", some.lines.allSatisfy { $0.date != nil })
+check("a line says what it was", String(localized: some.lines[0].title) == "Bought with Ping" && String(localized: some.lines[1].title) == "Answers of AI")
+let shop = try JSONDecoder().decode(Shop.self, from: Data(#"{"sells":true,"broken":false,"unit":"1000000000","unit_price":10,"currency":"USD","unit_minutes":1,"min_units":10,"max_units":200,"label":"x","test":true,"topups":[{"id":"a","units":25,"amount":"25000000000","price":250,"currency":"USD","state":"waiting","added":"0","taken_back":"0","pay_at":"https://pay.example/x","created_at":"2026-12-30T18:02:11Z"}]}"#.utf8))
+check("the amounts to buy are the ones that are sold", shop.amounts == [25, 50, 100])
+check("the price of 25 GRID is 2.50", shop.price(of: 25).contains("2") && shop.price(of: 25).contains("50"))
+check("an order that is not paid is open", shop.topups[0].isOpen && shop.topups[0].pay_at != nil)
+
+check("no month is sold where the shop says nothing of it", shop.vpn_month == nil)
+
+// ── A month of the VPN ──
+
+// The same secret and the same fingerprint are in the test of our server (vpn-svc, internal/server/month_test.go).
+let month = Month(kept: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+check("the fingerprint is the one that our server makes", month?.paid == "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3")
+check("every secret is another one, of 64 letters", Month() != Month() && Month().secret.count == 64 && Month(kept: Month().secret) != nil)
+check("half a secret is none", Month(kept: "0011") == nil && Month(kept: nil) == nil)
+let free = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":1610612736,"free_bytes":2147483648}"#.utf8))
+check("a quarter is left", free.until == nil && free.lastDay == nil && free.share == 0.25)
+check("more than all is not less than nothing", Plan(paid_until: nil, used_bytes: 9, free_bytes: 5).left == 0)
+let paid = try JSONDecoder().decode(Plan.self, from: Data(#"{"paid_until":"2999-02-01T00:00:00Z","used_bytes":0,"free_bytes":2147483648}"#.utf8))
+check("the last day is the one before the end", paid.lastDay?.contains("31") == true)
+check("a month that has ended is none", Plan(paid_until: "2020-02-01T00:00:00Z", used_bytes: 0, free_bytes: 5).until == nil)
+
+// ── Does somebody answer? ──
+
+func counters(_ received: Int, _ sent: Int, _ handshake: Date) -> Counters {
+    Counters("rx_bytes=\(received)\ntx_bytes=\(sent)\nlast_handshake_time_sec=\(Int(handshake.timeIntervalSince1970))\nlast_handshake_time_nsec=0\n")
+}
+let start = Date(timeIntervalSince1970: 1_800_000_000)
+check("no handshake yet is none", Counters("last_handshake_time_sec=0\nrx_bytes=1\n").handshake == nil)
+func at(_ seconds: Int) -> Date { start.addingTimeInterval(Double(seconds)) }
+var pulse = Pulse()
+check("quiet is not lost", (0..<60).allSatisfy { !pulse.isLost(counters(1000, 1000, start), at: at($0 * 5)) })
+pulse = Pulse()
+check("empty words that nobody answers are no loss", (0..<60).allSatisfy { !pulse.isLost(counters(1000, 1000 + $0 / 5 * 32, start), at: at($0 * 5)) })
+pulse = Pulse()
+check("answers keep it alive", (1..<60).allSatisfy { !pulse.isLost(counters($0 * 1000, $0 * 1000, at($0 * 5)), at: at($0 * 5)) })
+let lostAt = (1..<20).first { pulse.isLost(counters(59_000, 59_000 + $0 * 148, at(295)), at: at(295 + $0 * 5)) }
+check("20 seconds of questions without an answer are enough", lostAt == 5)
+pulse = Pulse()
+_ = pulse.isLost(counters(59_000, 59_000, at(295)), at: at(295))
+let deafAt = (1..<20).first { pulse.isLost(counters(59_000 + $0 * 148, 59_000 + $0 * 500, at(295)), at: at(295 + $0 * 5)) }
+check("a computer that only begins anew does not answer", deafAt == 5)
+pulse = Pulse()
+_ = pulse.isLost(counters(1000, 1000, start), at: start)
+_ = pulse.isLost(counters(1000, 2000, start), at: at(5))
+check("a phone that has slept begins to count anew", !pulse.isLost(counters(1000, 3000, start), at: at(4000)) && !pulse.isLost(counters(1000, 4000, start), at: at(4005)))
+check("another computer begins to count anew", !pulse.isLost(counters(92, 148, at(4030)), at: at(4010)))
+
+// ── What a website sees ──
+
+let trace = "fl=1\nh=1.1.1.1\nip=203.0.113.7\nts=1\nvisit_scheme=https\nloc=CH\ntls=TLSv1.3\n"
+check("the address and the country are read", Seen(trace, delay: 46) == Seen(address: "203.0.113.7", country: "CH", delay: 46))
+check("another answer is none", Seen("<html>", delay: nil) == nil)
+
+// ── Through two countries ──
+
+let near = ["it-milan", "de-frankfurt", "jp-tokyo", "ch-zurich", "sg-singapore", "zz-nowhere"].map(Place.init(id:))
+let muscat = Point(latitude: 23.6, longitude: 58.6)
+check("in at large crossings near the phone, the nearest first", Array(Place.entries(among: near, to: Place(id: "us-ohio"), from: muscat).map(\.id).prefix(4)) == ["it-milan", "de-frankfurt", "sg-singapore", "jp-tokyo"])
+check("then those that nobody has seen lately", Place.entries(among: near, to: Place(id: "us-ohio"), from: muscat).map(\.id).suffix(2) == ["se-stockholm", "fr-paris"])
+check("also before the first list has come", Place.entries(among: [], to: Place(id: "us-ohio"), from: muscat).count == 6)
+check("never in the country where one goes out", !Place.entries(among: near, to: Place(id: "it-milan"), from: muscat).contains { $0.country == "IT" })
+check("without a clock that says where: near the place itself", Place.entries(among: near, to: Place(id: "kr-seoul"), from: nil).first?.id == "jp-tokyo")
+var both = Order(place: "jp-tokyo", shield: .ads, account: "1", customer: "c", privateKey: "a", publicKey: "b")
+check("an order of before has no entry", Order(text: both.text)?.entry == nil && !both.text.contains("entry"))
+both.entry = .init(places: ["it-milan"], privateKey: "x", publicKey: "y")
+check("an order with two computers comes through", Order(text: both.text) == both)
+let first = both.into("it-milan", by: both.entry!)
+check("the first computer gets a key of its own and no word of the second", first.place == "it-milan" && first.publicKey == "y" && first.privateKey == "x" && first.entry == nil)
+
+// ── The second key ──
+
+let old = #"{"session_id":"s","peer_public_key":"k","peer_endpoint":"1.2.3.4:5","customer_inner_cidr":"10.66.0.2/32","region":"ch-zurich"}"#
+check("a server without second keys is understood", try Coordinator.read(Data(old.utf8), status: 201).secondKey == nil)
+if #available(iOS 26, macOS 26, *) {
+    // The same numbers as in second_key.rs, closed there with another library.
+    let phone = try SecondKey(seed: Data((0..<64).map { UInt8($0) }))
+    let sealed = "C70WQJms+vvdOsiO0fyIPoKQP1KYJEsdWQH2H6TAqi5EB8PajtDdamAS78YAVkyiKsIov9PKXCW56XQ7UHUdTUfmloR10lB6+7EXZJrsr+iJLA+97gjJ7I71DeO/RKMfVnd+R2YQPPtSCdJBdTqIyZxmebimEeqi19Xh1HznNTZyNo5QfOhNnEPmxkQrlF7U52V3Gxr3aIb5xUJtNhVzTIK2MW8IlzoLKbKv4LCJYpLsqoozaotBMwNp1Z2iT9jzqvUAKJBELs3DSx+zjrp7pHWGFdq3r4CHchxhrS75I/iWkn/sP1uzzJdL7me9EQcMDFFYsWuKIvZM1ezum+r/Pu9cn9oPlvoK+1jXgmYzc+2TXo30sfemQh6rTYrd6cDR6aECzwKqvSot4z99T2mguomL4t6B/+fmZGPAS7r82j2b5hUAtsivLDkbRZHxCMbyMFzNLyahbA8UpyAVP158Y1T9bQcv23tI4366I+R4/iapeN3YQD2rSdcKgc4TIbLJ5j9H0u20ZP+Re7n261P7fY5McORE6h5hh7hUbOYApbsQeNzxIdwmFUFVrxnM5axdbROc9YA0R/8rSxNTHCzIUYPhSTCZBgNYAUZCDEUV8KQTPdzyFyRQW1eFiEvYr8SkpRYlkwgchH54avkwRYNy0Jbus+YkSWAClsAZY8O/SFlgVe2gpQUUWpODlh77CtBf4GPmzMWdl/fKh2ZPGwcmpOeEk2p+O+Y+g5zjNc0Bj7Y93vTo62TwSz1Rzr42fBJEqSxTw6T1T/vV+APZAYRPNhhZchaf6i/3LHbg24xq0wrzp3wtKRcfQgMWmGHq6ZpWjKXAf44nfkGVMLTraEOL4urz5g4Wc+/eZL2oQWN4w3Ha+NJEXz+C+Ob8KD7T7RIIAWd6psyPYMOyfV+jmLSVQKYyzXXA6/7gZoGt4kME1MchAVV3/+f6JlnloS1bAnUyiZlgAWNHPj4ncfJ8K3AQ9OdJ3G56rMEgbl0ovnF5a1oikFXZKrFyWFuemgOBlCB6SBLe3WO4Zvjs/0d5STpL4+79UEGlGfzEFWaXJN5goKj7xIiJb+a0JYEc3s6d2nnhqP9HM+d35O8WN5y2hlyK99lZqKrwI2EiA0nEjxs0H0ycCp7QikBELyDgXQZ+nZLcO8nr4uU2bznVl48cHM7ByQZ0VICFi2Z9E68BaDrcv8re45d3QNw/uAJCu1YpVul8rMba1Qmz91XN06IHgRPyduts1MSta0A1WR3PCv9y7VQfBtPCDrUTihZTvOSsdh8rFKxAEJYa6UnrXvtdHwyYao1g3FHuhkOJf0BkxzTX8b5fp1kmDfNTL6gL2MGW+ezuMVHx7OoTG6EhwLDQCHk0XaoW21BnPBNR/XdQD6M7nOob5mqMLj12+YLulcUH5hmUnsjMkqq+lBFoPQJaGWkeMixqiGcWBF+iPq6BC1z6uLE="
+    let (theirs, mine) = (Data(repeating: 1, count: 32), Data(repeating: 2, count: 32))
+    check("the phone opens what a computer has closed", phone.key(from: sealed, theirs: theirs, mine: mine)?.base64EncodedString() == "o6mF3MRxaptFd25agSrkuRc+asX9wlaFMbKjAGPcSL4=")
+    check("other ends have another key", phone.key(from: sealed, theirs: mine, mine: theirs)?.base64EncodedString() != "o6mF3MRxaptFd25agSrkuRc+asX9wlaFMbKjAGPcSL4=")
+    check("what is no answer opens nothing", phone.key(from: "bm90aGluZw==", theirs: theirs, mine: mine) == nil)
+    check("the public half has 1184 bytes and is new each time", Data(base64Encoded: SecondKey()?.question ?? "")?.count == 1184 && SecondKey()?.question != SecondKey()?.question)
+    print("the second key was tried with Apple's library")
+} else { print("NOT TRIED here: ML-KEM needs iOS 26 or macOS 26") }
+
+// ── Who one is ──
+
+check("eight bytes make 16 digits", Identity.number(from: [0, 0, 0, 0, 0, 0, 0, 7]) == "0000000000000007")
+check("the customer follows from the number, as in the first version", Identity.customer(of: "1234567890123456") == "7a51d064-a1a2-46a6-92f7-53fcdab276e4")
+
+print(failures == 0 ? "all good" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)

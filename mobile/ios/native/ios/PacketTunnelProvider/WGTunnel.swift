@@ -12,7 +12,6 @@
 
 import Foundation
 import Network
-import NetworkExtension
 import WireGuardKit
 
 /// Errors produced while building a TunnelConfiguration from the
@@ -143,67 +142,6 @@ enum WGTunnel {
             interface: interfaceConfig,
             peers: [peer]
         )
-    }
-
-    /// Build NEPacketTunnelNetworkSettings for the same peer config.
-    /// WireGuardAdapter takes care of most of this internally (it calls
-    /// setTunnelNetworkSettings again with its own generator output, which
-    /// is the LAST writer and therefore the effective config), but
-    /// PacketTunnelProvider needs to know the inner address for the
-    /// initial setTunnelNetworkSettings call (the OS uses these to
-    /// configure the utun interface in the host process).
-    ///
-    /// We mirror the adapter's full-tunnel route shape here for
-    /// defense-in-depth — both IPv4 (0.0.0.0/0) and IPv6 (::/0) default
-    /// routes — so the initial settings already capture every family and
-    /// there is no window where IPv6 traffic could leak past the tunnel
-    /// before the adapter's settings land (#701 client browsing fix).
-    ///
-    /// Returns nil if the inner CIDR is malformed — caller fails the
-    /// tunnel start path.
-    static func buildNetworkSettings(_ cfg: SessionPeerConfig) -> NEPacketTunnelNetworkSettings? {
-        let parts = cfg.innerCIDR.split(separator: "/")
-        guard parts.count == 2 else { return nil }
-        let host = String(parts[0])
-        let prefix = Int(parts[1]) ?? 32
-
-        let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: cfg.peerEndpoint)
-        let ipv4 = NEIPv4Settings(addresses: [host], subnetMasks: [Self.subnetMask(for: prefix)])
-        ipv4.includedRoutes = [NEIPv4Route.default()]  // full-tunnel IPv4 default
-        settings.ipv4Settings = ipv4
-
-        // #701: capture the device's IPv6 traffic too. The inner CIDR is
-        // IPv4-only (vpn-svc assigns no IPv6 address), so we don't add an
-        // IPv6 interface address — but we DO install the IPv6 default route
-        // so iOS pulls all IPv6 onto the utun. The v4-only WG peer has no
-        // route for it, so those packets are dropped at the tunnel (no leak)
-        // and apps fall back to the captured IPv4 path via Happy Eyeballs.
-        let ipv6 = NEIPv6Settings(addresses: [], networkPrefixLengths: [])
-        ipv6.includedRoutes = [NEIPv6Route.default()]  // full-tunnel IPv6 default
-        settings.ipv6Settings = ipv6
-
-        let dns = NEDNSSettings(servers: cfg.dnsServers)
-        // matchDomains = [""] forces all DNS through the tunnel, which is
-        // what we want for VPN (otherwise iOS prefers system resolvers
-        // for queries that don't match a listed domain).
-        dns.matchDomains = [""]
-        settings.dnsSettings = dns
-
-        settings.mtu = NSNumber(value: TunnelDefaults.mtu)
-        return settings
-    }
-
-    /// Dotted-quad subnet mask for an IPv4 prefix length (0-32).
-    /// Returns "255.255.255.255" for any out-of-range value (safest /32
-    /// fallback that won't accidentally widen the route).
-    static func subnetMask(for prefix: Int) -> String {
-        guard prefix >= 0 && prefix <= 32 else { return "255.255.255.255" }
-        let mask = prefix == 0 ? UInt32(0) : ~UInt32(0) << (32 - prefix)
-        let a = (mask >> 24) & 0xff
-        let b = (mask >> 16) & 0xff
-        let c = (mask >> 8) & 0xff
-        let d = mask & 0xff
-        return "\(a).\(b).\(c).\(d)"
     }
 
     // ── Helpers ────────────────────────────────────────────────────

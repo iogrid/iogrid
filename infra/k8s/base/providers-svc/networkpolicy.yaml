@@ -16,7 +16,6 @@ spec:
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
-        - podSelector: {matchLabels: {app.kubernetes.io/name: admin}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: workloads-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}

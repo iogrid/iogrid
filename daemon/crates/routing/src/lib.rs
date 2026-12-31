@@ -62,6 +62,12 @@ pub use tun_forward::{
 #[cfg(all(target_os = "linux", feature = "routing-tun-forward"))]
 mod firewall;
 
+pub mod traffic;
+pub use traffic::PeerCount;
+
+mod second_key;
+pub use second_key::{SecondKey, SecondKeys};
+
 pub mod peer_binder;
 pub use peer_binder::{
     bind_session, reconcile_bound_peers, spawn_binder as spawn_peer_binder, AssignedSession,
@@ -128,6 +134,9 @@ pub struct WireGuardPeer {
     pub allowed_ips: Vec<String>,
     /// Keepalive interval in seconds (0 disables).
     pub persistent_keepalive: u16,
+    /// What WireGuard mixes into its own key, where both ends have it.
+    #[serde(skip)]
+    pub second_key: Option<SecondKey>,
 }
 
 /// WireGuard tunnel driver.
@@ -144,6 +153,9 @@ pub trait Tunnel: Send + Sync {
 
     /// Remove every peer whose public key is not in `keep`.
     fn retain_peers(&self, keep: &HashSet<String>);
+
+    /// How much has gone through for each peer since the tunnel knows it.
+    fn counts(&self) -> Vec<PeerCount>;
 
     /// The WG public key the daemon advertises to customers — sent
     /// back to the Coordinator on the `/bind-provider` POST per
@@ -176,6 +188,9 @@ impl Tunnel for NoopTunnel {
         Ok(())
     }
     fn retain_peers(&self, _keep: &HashSet<String>) {}
+    fn counts(&self) -> Vec<PeerCount> {
+        Vec::new()
+    }
     fn provider_public_key(&self) -> String {
         // Sentinel — the binder still POSTs this so wire-shape tests
         // can assert the request body field is present and a string.
@@ -732,6 +747,7 @@ mod tests {
             endpoint: None,
             allowed_ips: vec!["0.0.0.0/0".into()],
             persistent_keepalive: 25,
+            second_key: None,
         })
         .await
         .unwrap();

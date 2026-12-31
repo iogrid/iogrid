@@ -129,7 +129,7 @@ fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
         }
         "user_active" => "somebody uses this machine (idle_only)",
         "cpu_cap" => "its processors are busy (cpu_cap_pct)",
-        "memory_cap" => "its memory is in use (memory_cap_pct)",
+        "memory_cap" => "its memory is full, or iogridd has as much as you allow (memory_cap_pct)",
         "bandwidth_cap" => "what you give in a month is used up (bandwidth_cap_gb)",
         "outside_calendar" => "this is not one of the hours that you have set (calendar)",
         other => other,

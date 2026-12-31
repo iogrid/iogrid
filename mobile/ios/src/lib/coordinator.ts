@@ -178,7 +178,8 @@ export interface MobileSession {
   sessionId: string;
   peerPublicKey: string;
   peerEndpoint: string;
-  innerIP: string;
+  /** The address of the phone inside the tunnel, with its length: 10.66.1.2/32. */
+  innerCIDR: string;
   region: string;
   // Populated when vpn-svc returns 503 (no peer available yet); the
   // JS layer reads this to schedule a retry per the spec.
@@ -246,7 +247,7 @@ export async function requestMobileSession(args: {
       sessionId: '',
       peerPublicKey: '',
       peerEndpoint: '',
-      innerIP: '',
+      innerCIDR: '',
       region: args.region,
       retryAfterSec,
       status: 503,
@@ -257,7 +258,7 @@ export async function requestMobileSession(args: {
       sessionId: '',
       peerPublicKey: '',
       peerEndpoint: '',
-      innerIP: '',
+      innerCIDR: '',
       region: args.region,
       status: 429,
     };
@@ -269,14 +270,14 @@ export async function requestMobileSession(args: {
     session_id: string;
     peer_public_key: string;
     peer_endpoint: string;
-    inner_ip?: string;
+    customer_inner_cidr: string;
     region?: string;
   };
   return {
     sessionId: body.session_id,
     peerPublicKey: body.peer_public_key,
     peerEndpoint: body.peer_endpoint,
-    innerIP: body.inner_ip ?? '',
+    innerCIDR: body.customer_inner_cidr,
     region: body.region ?? args.region,
     status: res.status,
   };

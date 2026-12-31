@@ -24,6 +24,9 @@ public enum WireGuardAdapterError: Error {
 
     /// Failure to start WireGuard backend.
     case startWireGuardBackend(Int32)
+
+    /// iogrid: WireGuard has not taken the settings. It may have forgotten the ones before.
+    case refusedConfiguration(Int64)
 }
 
 /// Enum representing internal state of the `WireGuardAdapter`
@@ -43,6 +46,9 @@ public class WireGuardAdapter {
 
     /// Network routes monitor.
     private var networkMonitor: NWPathMonitor?
+
+    /// iogrid: a restart after an outage waits for its next try.
+    private var isRetrying = false
 
     /// Packet tunnel provider.
     private weak var packetTunnelProvider: NEPacketTunnelProvider?
@@ -191,7 +197,7 @@ public class WireGuardAdapter {
                 let settingsGenerator = try self.makeSettingsGenerator(with: tunnelConfiguration)
                 try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                let (wgConfig, resolutionResults) = try settingsGenerator.wholeUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
                 self.state = .started(
@@ -259,15 +265,17 @@ public class WireGuardAdapter {
 
                 switch self.state {
                 case .started(let handle, _):
-                    let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                    let (wgConfig, resolutionResults) = try settingsGenerator.wholeUapiConfiguration()
                     self.logEndpointResolutionResults(resolutionResults)
 
-                    wgSetConfig(handle, wgConfig)
+                    let answer = wgSetConfig(handle, wgConfig)
                     #if os(iOS)
                     wgDisableSomeRoamingForBrokenMobileSemantics(handle)
                     #endif
 
+                    // iogrid: also when it was refused. What came before is not to come back with the next network.
                     self.state = .started(handle, settingsGenerator)
+                    if answer != 0 { throw WireGuardAdapterError.refusedConfiguration(answer) }
 
                 case .temporaryShutdown:
                     self.state = .temporaryShutdown(settingsGenerator)
@@ -388,6 +396,14 @@ public class WireGuardAdapter {
     /// - Throws: an error of type `WireGuardAdapterError`.
     /// - Returns: an instance of type `PacketTunnelSettingsGenerator`.
     private func makeSettingsGenerator(with tunnelConfiguration: TunnelConfiguration) throws -> PacketTunnelSettingsGenerator {
+        // iogrid: what lies behind a first computer is not looked up in the network of the phone.
+        if let entry = tunnelConfiguration.entry {
+            return PacketTunnelSettingsGenerator(
+                tunnelConfiguration: tunnelConfiguration,
+                resolvedEndpoints: tunnelConfiguration.peers.map { $0.endpoint },
+                entry: try self.makeSettingsGenerator(with: entry)
+            )
+        }
         return PacketTunnelSettingsGenerator(
             tunnelConfiguration: tunnelConfiguration,
             resolvedEndpoints: try self.resolvePeers(for: tunnelConfiguration)
@@ -445,7 +461,7 @@ public class WireGuardAdapter {
             do {
                 try self.setNetworkSettings(settingsGenerator.generateNetworkSettings())
 
-                let (wgConfig, resolutionResults) = settingsGenerator.uapiConfiguration()
+                let (wgConfig, resolutionResults) = try settingsGenerator.wholeUapiConfiguration()
                 self.logEndpointResolutionResults(resolutionResults)
 
                 self.state = .started(
@@ -454,6 +470,15 @@ public class WireGuardAdapter {
                 )
             } catch {
                 self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
+                // iogrid: otherwise the phone has no internet until its network changes once more.
+                guard !self.isRetrying else { return }
+                self.isRetrying = true
+                self.workQueue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    guard let self = self else { return }
+                    self.isRetrying = false
+                    guard case .temporaryShutdown = self.state, let path = self.networkMonitor?.currentPath else { return }
+                    self.didReceivePathUpdate(path: path)
+                }
             }
 
         case .stopped:

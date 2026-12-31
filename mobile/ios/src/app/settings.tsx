@@ -13,8 +13,8 @@
  * the real values once they land.
  */
 
-import { useEffect, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -23,46 +23,15 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Card, Radii, Spacing, TypeScale } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-
-const PREF_KEYS = {
-  autoConnect: 'iogrid.pref.autoConnect',
-  killSwitch: 'iogrid.pref.killSwitch',
-  dnsLeak: 'iogrid.pref.dnsLeak',
-} as const;
+import { HAS_ACCOUNTS, VERSION } from '@/lib/build-options';
 
 export default function SettingsScreen() {
   const theme = useTheme();
-  const [autoConnect, setAutoConnect] = useState(false);
-  const [killSwitch, setKillSwitch] = useState(true);
-  const [dnsLeak, setDnsLeak] = useState(true);
-
   // Stub identity surface. Track 1 (#582) populates the real Apple
   // email + Track 2 (#583/#584/#585) populates wallet + balance.
   const [appleEmail, setAppleEmail] = useState<string | null>(null);
   const [walletProvider, setWalletProvider] = useState<'phantom' | 'ping' | null>(null);
   const [gridBalance, setGridBalance] = useState<number | null>(null);
-
-  useEffect(() => {
-    (async () => {
-      const [auto, kill, dns] = await Promise.all([
-        AsyncStorage.getItem(PREF_KEYS.autoConnect),
-        AsyncStorage.getItem(PREF_KEYS.killSwitch),
-        AsyncStorage.getItem(PREF_KEYS.dnsLeak),
-      ]);
-      if (auto != null) setAutoConnect(auto === '1');
-      if (kill != null) setKillSwitch(kill === '1');
-      if (dns != null) setDnsLeak(dns === '1');
-    })().catch(() => undefined);
-  }, []);
-
-  const persistPref = async (key: string, value: boolean) => {
-    try {
-      await AsyncStorage.setItem(key, value ? '1' : '0');
-    } catch {
-      // Persistence failure shouldn't crash the UI; in-memory toggle
-      // still takes effect for this session.
-    }
-  };
 
   const onSignOut = () => {
     Alert.alert(
@@ -118,70 +87,49 @@ export default function SettingsScreen() {
         </View>
 
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-          {/* ── ACCOUNT section ──────────────────────────────────── */}
-          <SectionHeader label="ACCOUNT" theme={theme} />
-          <SectionGroup theme={theme}>
-            <Row
-              testID="settings-row-account-apple"
-              theme={theme}
-              label="Signed in as"
-              value={truncateEmail(appleEmail)}
-              chevron
-              onPress={() => {
-                if (!appleEmail) router.push('/(onboarding)/sign-in-with-apple' as any);
-              }}
-            />
-            <Row
-              testID="settings-row-account-wallet"
-              theme={theme}
-              label="Wallet"
-              value={
-                walletProvider
-                  ? `${walletProvider === 'phantom' ? 'Phantom' : 'Ping'} · ${
-                      gridBalance != null ? `${gridBalance} $GRID` : '—'
-                    }`
-                  : 'Not connected'
-              }
-              chevron
-              last
-              onPress={() => router.push('/(onboarding)/connect-wallet' as any)}
-            />
-          </SectionGroup>
+          {HAS_ACCOUNTS ? (
+            <>
+              {/* ── ACCOUNT section ──────────────────────────────────── */}
+              <SectionHeader label="ACCOUNT" theme={theme} />
+              <SectionGroup theme={theme}>
+                <Row
+                  testID="settings-row-account-apple"
+                  theme={theme}
+                  label="Signed in as"
+                  value={truncateEmail(appleEmail)}
+                  chevron
+                  onPress={() => {
+                    if (!appleEmail) router.push('/(onboarding)/sign-in-with-apple' as any);
+                  }}
+                />
+                <Row
+                  testID="settings-row-account-wallet"
+                  theme={theme}
+                  label="Wallet"
+                  value={
+                    walletProvider
+                      ? `${walletProvider === 'phantom' ? 'Phantom' : 'Ping'} · ${
+                          gridBalance != null ? `${gridBalance} $GRID` : '—'
+                        }`
+                      : 'Not connected'
+                  }
+                  chevron
+                  last
+                  onPress={() => router.push('/(onboarding)/connect-wallet' as any)}
+                />
+              </SectionGroup>
+            </>
+          ) : null}
 
           {/* ── CONNECTION section ───────────────────────────────── */}
           <SectionHeader label="CONNECTION" theme={theme} />
           <SectionGroup theme={theme}>
-            <ToggleRow
-              testID="settings-row-auto-connect"
+            <Row
+              testID="settings-row-all-traffic"
               theme={theme}
-              label="Auto-connect on launch"
-              value={autoConnect}
-              onChange={(v) => {
-                setAutoConnect(v);
-                void persistPref(PREF_KEYS.autoConnect, v);
-              }}
-            />
-            <ToggleRow
-              testID="settings-row-kill-switch"
-              theme={theme}
-              label="Kill switch"
-              hint="Block all traffic when tunnel drops"
-              value={killSwitch}
-              onChange={(v) => {
-                setKillSwitch(v);
-                void persistPref(PREF_KEYS.killSwitch, v);
-              }}
-            />
-            <ToggleRow
-              testID="settings-row-dns-leak"
-              theme={theme}
-              label="DNS-leak protection"
-              hint="Force DNS through the tunnel"
-              value={dnsLeak}
-              onChange={(v) => {
-                setDnsLeak(v);
-                void persistPref(PREF_KEYS.dnsLeak, v);
-              }}
+              label="All traffic goes through the VPN"
+              hint="While it is on, also the names of websites"
+              value="Always"
             />
             <Row
               testID="settings-row-split-tunneling"
@@ -214,28 +162,33 @@ export default function SettingsScreen() {
                 void Linking.openURL('https://iogrid.org/legal/mobile-terms');
               }}
             />
-            <Row testID="settings-row-version" theme={theme} label="Version" value="1.0.0" last />
+            <Row testID="settings-row-version" theme={theme} label="Version" value={VERSION} last />
           </SectionGroup>
 
-          {/* ── Sign out ─────────────────────────────────────────── */}
-          <SectionGroup theme={theme}>
-            <Pressable
-              testID="settings-sign-out"
-              onPress={onSignOut}
-              accessibilityRole="button"
-              accessibilityLabel="Sign out"
-              style={({ pressed }) => [
-                styles.row,
-                { borderBottomColor: theme.border },
-                pressed ? { opacity: 0.7 } : null,
-                styles.rowLast,
-              ]}
-            >
-              <ThemedText style={[styles.rowLabel, { color: theme.errorText }]}>
-                Sign out
-              </ThemedText>
-            </Pressable>
-          </SectionGroup>
+          {HAS_ACCOUNTS ? (
+            <>
+              {/* ── Sign out ─────────────────────────────────────────── */}
+              <SectionGroup theme={theme}>
+                <Pressable
+                  testID="settings-sign-out"
+                  onPress={onSignOut}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sign out"
+                  style={({ pressed }) => [
+                    styles.row,
+                    { borderBottomColor: theme.border },
+                    pressed ? { opacity: 0.7 } : null,
+                    styles.rowLast,
+                  ]}
+                >
+                  <ThemedText style={[styles.rowLabel, { color: theme.errorText }]}>
+                    Sign out
+                  </ThemedText>
+                </Pressable>
+              </SectionGroup>
+            </>
+          ) : null}
+
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
@@ -338,41 +291,6 @@ function Row({ testID, theme, label, hint, value, chevron, disabled, last, onPre
         ) : null}
       </View>
     </Container>
-  );
-}
-
-interface ToggleRowProps {
-  testID?: string;
-  theme: ReturnType<typeof useTheme>;
-  label: string;
-  hint?: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
-}
-
-function ToggleRow({ testID, theme, label, hint, value, onChange }: ToggleRowProps) {
-  return (
-    <View
-      testID={testID}
-      accessibilityLabel={`${label} ${value ? 'enabled' : 'disabled'}`}
-      accessibilityRole="switch"
-      style={[styles.row, { borderBottomColor: theme.border }]}
-    >
-      <View style={styles.rowText}>
-        <ThemedText style={[styles.rowLabel, { color: theme.text }]}>{label}</ThemedText>
-        {hint ? (
-          <ThemedText style={[styles.rowHint, { color: theme.textSecondary }]}>
-            {hint}
-          </ThemedText>
-        ) : null}
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ false: theme.border, true: theme.accent }}
-        thumbColor={theme.background}
-      />
-    </View>
   );
 }
 

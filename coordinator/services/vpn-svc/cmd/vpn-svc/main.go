@@ -125,6 +125,17 @@ func main() {
 		ServiceToken: serviceToken,
 		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken),
 	}
+	if pool != nil {
+		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})
+		if err != nil {
+			logger.Error("db pool of the traffic failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		defer counts.Close()
+		access.Traffic = store.NewTraffic(counts)
+		go store.MixMonthsEveryDay(ctx, counts, logger)
+		go store.ForgetEveryHour(ctx, counts, logger)
+	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")
 	if billingURL != "" {
@@ -133,9 +144,14 @@ func main() {
 		// tier) on its first connect instead of 401ing forever.
 		billing := server.NewBillingValidator(billingURL, nil)
 		validator = server.NewConsumerRegisteringValidator(billing, billingURL, nil)
+		if os.Getenv("IOGRID_VPN_MONTH_SOLD") != "true" {
+			validator = server.MonthNotSold{Keys: validator}
+			logger.Info("no month is sold, so the free share is counted and stops nobody")
+		}
 		// An account that was never used owns nothing to look at, so the
 		// other routes do not register it.
 		access.Customers = billing
+		access.Months = server.NewBillingMonths(billingURL, serviceToken)
 		logger.Info("api key validation enabled (consumer register-on-first-use)", slog.String("billing_url", billingURL))
 	} else {
 		logger.Error("BILLING_SVC_URL is not set: API keys cannot be checked",

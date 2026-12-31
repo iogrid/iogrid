@@ -76,6 +76,9 @@ func (a *API) MountV1(r chi.Router) {
 			r.Post("/magic-link/complete", a.completeMagicLink)
 			r.Get("/magic-link/complete", a.completeMagicLinkGET)
 
+			r.Post("/code", a.askForCode)
+			r.Post("/code/use", a.signInWithCode)
+
 			r.Post("/refresh", a.refresh)
 			r.Post("/sign-out", a.signOut)
 

@@ -45,6 +45,13 @@ const (
 	// its question was on the way or waited (lid closed, network lost), and somebody who
 	// opens a phone sits there. It is three questions, and the check before one of them.
 	AskAgainWithin = 30 * time.Second
+	// SilentBeforeBegin is ProviderSilentLimit for a build that has not begun: another Mac loses
+	// nothing with it. A laptop that falls asleep asks once or twice more before it is gone. It is
+	// nine questions, and also of a Mac that loads an image or starts a virtual machine they come.
+	SilentBeforeBegin = 90 * time.Second
+	// StaysFor is how long a Mac that was away has to be back before it gets a build. One that
+	// sleeps wakes for some seconds now and then, and begins to ask as if it were awake.
+	StaysFor = time.Minute
 	// BeginWithin and ReportWithin bound a build that a live Mac forgot. Until it
 	// begins it may load an image for three hours, and other builds may be before it.
 	// Then it ends the build itself after Workload.Timeout; what it does after that,
@@ -55,7 +62,7 @@ const (
 	// error before it gives a build up. Daemons need that time to reconnect
 	// and to deliver what they could not report while the service was away.
 	RestartGrace = 5 * time.Minute
-	// connectedFor is how long a Mac counts as connected after its last poll.
+	// connectedFor is how long a Mac counts as connected after its last poll. After that it was away.
 	connectedFor = time.Minute
 	// maxNotBegun is how often a build may come back from Macs that did not even
 	// begin it. That is no fault of the build, so it does not count as its one return.
@@ -408,6 +415,12 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	m.CannotStart = append(m.CannotStart, resting...)
 	m.LastPollAt = now
+	if m.BackAt, err = d.backAt(ctx, m.ProviderID, now); err != nil {
+		return nil, nil, err
+	}
+	if m.CannotBuild == "" && now.Sub(m.BackAt) < StaysFor {
+		m.CannotBuild = preparingWord + "it was away and is back since a moment; builds come after a minute"
+	}
 	offer := m.Program
 	if trustErr == nil && !t.agreed() {
 		m.Program = store.Offer{} // for everybody else it is no computer for programs
@@ -557,6 +570,22 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		}
 	}
 	return active, handovers, nil
+}
+
+// backAt tells since when a Mac that asks now is back, zero if it never was away. One that nobody knows yet
+// was not away.
+func (d *D) backAt(ctx context.Context, providerID string, now time.Time) (time.Time, error) {
+	last, err := d.Store.Mac(ctx, providerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if now.Sub(later(last.LastPollAt, last.ProgramPollAt)) >= connectedFor {
+		return now, nil
+	}
+	return last.BackAt, nil
 }
 
 // room is how many builds a Mac gets at a time.
@@ -800,6 +829,12 @@ func (d *D) inTheWay(ctx context.Context, w *store.Workload) (fit, error) {
 		best = max(best, d.fitsAfterBuilds(m, loads[m.ProviderID], w))
 	}
 	return best, nil
+}
+
+// NoneCan says that none of the connected Macs can run w, whatever ends on them: whoever waits for it is not in a line.
+func (d *D) NoneCan(ctx context.Context, w *store.Workload) (bool, error) {
+	f, err := d.inTheWay(ctx, w)
+	return err == nil && f < noMemory, err
 }
 
 // BuildsBefore tells how many builds go before w, the machine of a demo: the ones that the
@@ -1122,12 +1157,18 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		return a, a.RejectionReason
 	}
 	begun := a.LatestStatus == store.StatusRunning
-	// Both times are written together, so equal means that nothing was heard since. When it
-	// comes back all the same it hears that the build is not its own any more, and stops.
-	if !begun && a.LastSeenAt.Equal(a.DeliveredAt) && min(sweeping, now.Sub(a.DeliveredAt)) >= AskAgainWithin {
+	// When it comes back all the same it hears that the build is not its own any more, and stops.
+	if silent := min(sweeping, now.Sub(a.LastSeenAt)); !begun {
+		// Both times are written together, so equal means that nothing was heard since.
+		never := a.LastSeenAt.Equal(a.DeliveredAt) && silent >= AskAgainWithin
 		why := fmt.Sprintf("the %s has not been heard of since it was given the build", w.Host())
-		if giveBack(w, a, begun, why, now) {
-			a.LastSeenAt = time.Time{}
+		if !never {
+			why = fmt.Sprintf("the %s has gone before it began the build", w.Host())
+		}
+		if (never || silent >= SilentBeforeBegin) && giveBack(w, a, begun, why, now) {
+			if never {
+				a.LastSeenAt = time.Time{}
+			}
 			return a, why
 		}
 	}

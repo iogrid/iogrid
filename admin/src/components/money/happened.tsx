@@ -55,6 +55,8 @@ export function wordsOf(l: BalanceLine): [title: string, more?: string] {
       return l.phone ? ["A phone", `Open for ${minutes}.`] : ["A build", `Ran for ${minutes}.`];
     case "storage":
       return ["A phone", `Kept for a day${l.gb ? `, ${l.gb} GB` : ""}.`];
+    case "vpn":
+      return ["The VPN", "A month without a limit."];
     case "send":
       return ["Sent to a wallet", l.state === "on_its_way" ? "On its way." : l.state === "came_back" ? "It came back." : undefined];
     case "send_back":

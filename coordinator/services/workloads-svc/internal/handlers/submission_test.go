@@ -350,13 +350,14 @@ func TestGetWorkload_TellsADemoWhatIsBeforeIt(t *testing.T) {
 	for _, c := range []struct {
 		w    *store.Workload
 		want []string
-	}{{build, []string{"", ""}}, {demo, []string{"1", "1"}}, {begun, []string{"0", "1"}}, {over, []string{"", ""}}} {
+	}{{build, []string{"", "", ""}}, {demo, []string{"1", "1", "true"}}, {begun, []string{"0", "1", ""}}, {over, []string{"", "", ""}}} {
 		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: c.w.ID}}))
 		if err != nil {
 			t.Fatal(err)
 		}
 		labels := resp.Msg.GetWorkload().GetLabels()
-		if got := []string{labels["builds_before"], labels["builds_before_next"]}; !slices.Equal(got, c.want) {
+		// No Mac is connected here, so none can run the one that waits.
+		if got := []string{labels["builds_before"], labels["builds_before_next"], labels["none_can"]}; !slices.Equal(got, c.want) {
 			t.Errorf("%s %v: %q, want %q", c.w.Status, c.w.Labels, got, c.want)
 		}
 	}

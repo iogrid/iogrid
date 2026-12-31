@@ -33,6 +33,8 @@ type CreditDeps struct {
 	// ServiceToken is what a caller has to show. Without one every call is refused.
 	ServiceToken string
 	Logger       *slog.Logger // for what the chain says and no caller hears
+	// VPNMonths: a month of the VPN is sold. Only where its free share is counted, else it buys nothing.
+	VPNMonths bool
 
 	pingTime time.Duration // for a message of Ping, and for an order. 0: eight seconds
 }
@@ -94,6 +96,9 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		if d.Ping != nil {
 			d.mountTopUps(operators)
 		}
+
+		operators.Post("/v1/credit/vpn-months", d.payVPNMonth)
+		r.Post("/v1/credit/vpn-months/claim", d.claimVPNMonth) // vpn-svc shows no token of its own yet
 
 		r.Post("/v1/alarms", d.raise) // moves no credit, and is also called by hand
 	})
@@ -218,6 +223,9 @@ var statusOf = map[string]int{
 	ledger.UnknownBuild:       http.StatusNotFound,
 	ledger.UnknownCall:        http.StatusNotFound,
 	ledger.UnknownAlarm:       http.StatusNotFound,
+	ledger.UnknownMonth:       http.StatusNotFound,
+	ledger.MonthUsed:          http.StatusConflict,
+	ledger.PriceChanged:       http.StatusConflict,
 	ledger.TooManyTopUps:      http.StatusConflict,
 	ledger.AmountNotSold:      http.StatusBadRequest,
 	ledger.UnknownMoney:       http.StatusNotFound,

@@ -80,7 +80,8 @@ A link can hold a secret. It stands in no log and no error, neither of the relay
   at the end. No field says how much time is left, because a demo has no time limit: a page shows no clock. While it waits: `place` is his place among the visitors; `machine` = it is his turn, and he waits
   for a Mac; `builds_before` = how many builds have to end before a Mac is his: the one that it has now included, and of
   several Macs that all have one only the first that ends. When a Mac has his order the state is `starting`. Without that field nobody
-  knows. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
+  knows. `none_can` = no Mac that is connected can run it, so it is no line and nobody knows when it opens; it opens by itself when one is
+  back. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
   last ten took no longer, and until there are ten it is at least 240. `away_seconds`, only while he waits in the line: so long his page
   may be away, and he does not lose his place; 30 s when it closes the connection itself with 1000 or 1001. Without that field a closed
   page ends nothing: a Mac works for him, and the demo runs until somebody ends it. `idle_seconds`: after so long without a touch it ends by itself, and without that

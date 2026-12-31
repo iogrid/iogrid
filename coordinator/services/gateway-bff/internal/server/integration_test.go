@@ -160,6 +160,7 @@ func buildSrv(t *testing.T, verifier auth.Verifier) (*httptest.Server, *rsa.Priv
 	}
 	cs := &clients.Set{
 		Identity:            stubIdentity{},
+		IdentityRaw:         actsKept(t),
 		Auth:                stubAuth{},
 		ProvidersDashboard:  stubDashboard{},
 		ProvidersScheduling: stubScheduling{},

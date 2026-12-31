@@ -521,3 +521,26 @@ func TestNewCode(t *testing.T) {
 		}
 	}
 }
+
+// What the watch over guessing counts: the wrong tries of a day over all mailboxes, and no right one.
+func TestCode_WrongOnesOfADay(t *testing.T) {
+	c := newCodes(t)
+	count := func(what string, wrong, mailboxes int) {
+		t.Helper()
+		if w, m, err := c.svc.Store.WrongCodes(t.Context()); err != nil || w != wrong || m != mailboxes {
+			t.Errorf("%s: %d wrong for %d mailboxes (%v), want %d for %d", what, w, m, err, wrong, mailboxes)
+		}
+	}
+	count("nobody", 0, 0)
+	code := c.ask(ann, laptop)
+	c.use("wrong", ann, laptop, not(code), store.ErrCodeWrong)
+	c.use("wrong again", ann, laptop, not(code), store.ErrCodeWrong)
+	c.use("right", ann, laptop, code, nil)
+	c.use("the wrong one of somebody else", "bob@example.org", laptop, not(c.ask("bob@example.org", laptop)), store.ErrCodeWrong)
+	c.ask("carl@example.org", laptop)
+	count("three", 3, 2)
+	c.ago(23 * time.Hour)
+	count("within the day", 3, 2)
+	c.ago(61 * time.Minute)
+	count("after it", 0, 0)
+}

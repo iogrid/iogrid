@@ -384,9 +384,7 @@ func (s *Service) Submit(ctx context.Context, workspaceID, userID, plan string, 
 			ArtifactPaths: req.ArtifactPaths, ArtifactPathsOnFailure: req.ArtifactPathsOnFailure, Order: order},
 	}
 	b.DemoID, b.NeedsVM = req.DemoID, req.DemoID != ""
-	// A phone that is kept stays with xcode.Latest, which most Macs have: data that a newer iOS
-	// has written goes back to no older one, so only the few Macs with that could open it again.
-	b.AnyXcode = platform == PlatformIOS && req.PhoneID == "" && !xcode.Named(req.XcodeVersion)
+	b.AnyXcode = platform == PlatformIOS && !xcode.Named(req.XcodeVersion)
 	if req.ArtifactPaths == nil {
 		if s.storage != nil {
 			b.ArtifactPaths = defaultArtifactPaths[platform]
@@ -633,8 +631,8 @@ type View struct {
 	StatementNote string `json:"statement_note,omitempty"`
 	// BuildsBefore and BuildsBeforeNext are workloadclient.State's, for the visitors of a demo.
 	BuildsBefore, BuildsBeforeNext *int `json:"-"`
-	// MacRenews is workloadclient.State's too.
-	MacRenews bool `json:"-"`
+	// MacRenews and NoneCan are workloadclient.State's too.
+	MacRenews, NoneCan bool `json:"-"`
 }
 
 // viewTimeout bounds what an answer waits for workloads-svc.
@@ -669,7 +667,7 @@ func (s *Service) Views(ctx context.Context, bs ...*Build) []*View {
 		case !away:
 			st, err := s.dispatcher.Lookup(ctx, b.ID)
 			away = err != nil && !errors.Is(err, workloadclient.ErrUnknownBuild)
-			v.BuildsBefore, v.BuildsBeforeNext, v.MacRenews = st.BuildsBefore, st.BuildsBeforeNext, st.MacRenews
+			v.BuildsBefore, v.BuildsBeforeNext, v.MacRenews, v.NoneCan = st.BuildsBefore, st.BuildsBeforeNext, st.MacRenews, st.NoneCan
 			if err == nil && Status(st.Status) == StatusQueued {
 				c.Status, c.StartedAt = StatusQueued, nil
 				v.QueuePosition, v.WaitingReason = st.QueuePosition, st.WaitingReason

@@ -69,6 +69,8 @@ Tokens:
 | POST   | `/v1/auth/magic-link/request`         | none        | Sends an emailed link                    |
 | POST   | `/v1/auth/magic-link/complete`        | none        | Redeems a link token → AuthBundle        |
 | GET    | `/v1/auth/magic-link/complete`        | none        | Browser-click form (token in query)      |
+| POST   | `/v1/auth/code`                       | none        | Mails a six-digit code to an app that keeps its own session |
+| POST   | `/v1/auth/code/use`                   | none        | Uses up the code → AuthBundle            |
 | POST   | `/v1/auth/refresh`                    | none        | Rotates the refresh token                |
 | POST   | `/v1/auth/sign-out`                   | none        | Revokes the session                      |
 | POST   | `/v1/auth/step-up/request`            | bearer      | Sends step-up magic-link to primary email |

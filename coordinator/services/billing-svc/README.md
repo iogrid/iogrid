@@ -33,6 +33,7 @@ $GRID amounts have **9 decimals** (never 6). See `docs/BUSINESS-STRATEGY.md` §4
 | `LISTEN_ADDR` | no | `:8080` | chi listener |
 | `DATABASE_URL` | **yes** | — | libpq DSN for billing-svc's logical database |
 | `NATS_URL` | no | — | When empty, metering consumer is disabled. The service starts without NATS and consumes when it is there |
+| `IOGRID_VPN_MONTH_SOLD` | no | `false` | A month of the VPN without a limit is sold (ADR 0004, section 10). Only where the free share is counted by what the computers measure |
 | `IOGRID_SERVICE_TOKEN` | for the ledger | — | The token of the services. When empty, `/v1/credit` and `/v1/alarms` refuse everybody |
 | `IOGRID_CREDIT_*` | no | as in `infra/k8s/base/billing-svc/configmap.yaml` | The limits of [RUNBOOKS §8](../../../docs/RUNBOOKS.md#8-credit-for-ios-builds-and-alarms). One that is no whole number above 0 stops the start |
 | `IOGRID_ALARM_MAIL_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS` | no | —, —, `587`, —, —, —, `true` | Where a mail about each new alarm goes, and the server that sends it. Without them, or with a port that is none, an alarm stands on the first page of `admin` alone; the log says so |

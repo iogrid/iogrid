@@ -1,0 +1,119 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { Route } from "next";
+
+import { Button, Head, Trouble } from "@/design";
+import { formatGrid } from "@/lib/grid";
+import { read } from "@/lib/look";
+import { when } from "@/lib/words";
+
+import { type Act, pageOfComputer, pageOfCustomer, useActs } from "./data";
+import { Table } from "./table";
+
+const ID = "[0-9a-f-]{36}";
+/** What an act was, by its call. The first that fits. */
+const ACTS: [call: RegExp, words: string][] = [
+  [/^GET \/acts/, "Read this log"],
+  [/^GET \/people\/accounts/, "Looked at the customers"],
+  [/^POST \/people\/find/, "Searched for a person"],
+  [/^GET \/wishes/, "Looked at who asked to come in"],
+  [/^GET \/network\/connections/, "Looked at VPN connections"],
+  [/^GET \/network/, "Looked at the network"],
+  [/^POST \/providers\/list/, "Looked at the list of computers"],
+  [/^GET \/programs/, "Looked at the versions of the computers"],
+  [/^GET \/work\/offers/, "Looked at what the computers do"],
+  [/^GET \/abuse-queue/, "Looked at reports of abuse"],
+  [/^GET \/earnings/, "Looked at what somebody earned"],
+  [/^GET \/work\/orders/, "Looked at orders"],
+  [/^GET \/credit\/accounts/, "Looked at a balance"],
+  [/^GET \/credit\/(money|receipts)/, "Looked at money that waits"],
+  [/^GET \/credit/, "Looked at the balances"],
+  [/^POST \/credit\/grants/, "Gave GRID"],
+  [/^POST \/credit\/takebacks/, "Took GRID back"],
+  [/^POST \/credit\/accounts\/.*freeze/, "Stopped a balance, or let it go on"],
+  [/^POST \/credit\/holds/, "Gave held GRID back"],
+  [/^POST \/credit\/money/, "Settled money that waited"],
+  [/^POST \/alarms/, "Closed an alarm"],
+  [/build-trust$/, "Said whether a computer may work"],
+  [/^POST \/providers\/.*removal$/, "Took a computer out"],
+  [/^GET \/providers/, "Looked at a computer"],
+  [/^POST \/programs/, "Ordered a version of the program"],
+  [/^POST \/earnings/, "Stopped payouts, or let them go on"],
+  [/^POST \/wishes\/invite/, "Invited somebody"],
+  [/^POST \/wishes\/forget/, "Deleted a wish to come in"],
+];
+export const actWords = (act: string) => ACTS.find(([is]) => is.test(act))?.[1] ?? act;
+
+/** The computer or the customer that it was about, when the call names one. */
+function About({ act, said }: Act) {
+  const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/credit/accounts/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
+  const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/providers/(${ID})`))?.[1];
+  if (customer) return <Link href={pageOfCustomer(customer) as Route}>Customer {customer.slice(0, 8)}</Link>;
+  if (machine) return <Link href={pageOfComputer(machine) as Route}>Computer {machine.slice(0, 8)}</Link>;
+  return <span className="soft">–</span>;
+}
+
+const details = (said?: Record<string, unknown>) =>
+  Object.entries(said ?? {})
+    .filter(([name]) => name !== "workspace_id")
+    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${value === "(not kept)" ? "not kept here" : name === "amount" && /^\d+$/.test(String(value)) ? formatGrid(String(value)) : typeof value === "object" ? JSON.stringify(value) : String(value)}`)
+    .join(", ");
+
+const how = ({ status }: Act) => (status === undefined ? "Not known" : status < 400 ? "Done" : `Refused (${status})`);
+
+/** What the people who look after ioGrid did and looked at. Nobody can change or delete a line of it, us included. */
+export function Log() {
+  const first = useActs();
+  const [older, setOlder] = React.useState<Act[]>([]);
+  const [more, setMore] = React.useState<boolean | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [asks, setAsks] = React.useState(false);
+  const all = [...(first.data?.acts ?? []), ...older];
+
+  async function before() {
+    setAsks(true);
+    try {
+      const got = await read<{ acts: Act[]; more: boolean }>(`/api/v1/admin/acts?before=${all.at(-1)!.id}`);
+      setOlder((so) => [...so, ...got.acts]);
+      setMore(got.more);
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setAsks(false);
+  }
+
+  return (
+    <>
+      <Head title="What administrators did" lead="Each act, and each look at people or computers, the same look once an hour. The database refuses to change or delete a line." back={{ href: "/network", word: "Network" }} />
+      <div className="sec end">
+        {first.error ?? error ? <Trouble>The log could not be loaded: {first.error ?? error}</Trouble> : null}
+        {!first.data && !first.error ? <p className="soft none">It is being looked at.</p> : null}
+        {first.data && !all.length ? <p className="soft none">Nothing stands here yet.</p> : null}
+        {all.length ? (
+          <Table label="What administrators did" heads={["When", "Who", "What", "About", "With", "How it ended"]}>
+            {all.map((a) => (
+              <tr key={a.id} data-testid="act">
+                <td className="nw">{when(a.at)}</td>
+                <td>{a.who ?? `a person, ${a.by.slice(0, 8)}`}</td>
+                <td>{actWords(a.act)}</td>
+                <td><About {...a} /></td>
+                <td>{details(a.said) || <span className="soft">–</span>}</td>
+                <td style={a.status !== undefined && a.status >= 400 ? { color: "var(--bad)" } : undefined}>{how(a)}</td>
+              </tr>
+            ))}
+          </Table>
+        ) : null}
+        {(more ?? first.data?.more) ? (
+          <p style={{ marginTop: 16 }}>
+            <Button look="line" disabled={asks} onClick={() => void before()}>
+              Show older ones
+            </Button>
+          </p>
+        ) : null}
+      </div>
+    </>
+  );
+}

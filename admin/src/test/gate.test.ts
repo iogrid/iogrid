@@ -6,7 +6,7 @@ vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 
 import { GET as abuseQueue } from "@/app/api/v1/admin/abuse-queue/route";
 import { POST as invite } from "@/app/api/v1/admin/wishes/invite/route";
-import { POST as listProviders } from "@/app/api/v1/providers/list/route";
+import { POST as listProviders } from "@/app/api/v1/admin/providers/list/route";
 import { authConfig } from "@/auth.config";
 import { isAdminEmail } from "@/lib/admin-emails";
 import { auth } from "@/lib/auth";
@@ -93,9 +93,13 @@ it("the log of NextAuth is the one without claims and tokens", () => {
 // a request that gets around the middleware must not get that role.
 describe.each([
   ["the bridge to gateway-bff", abuseQueue, "GET", "/api/v1/admin/abuse-queue"],
-  ["the list of providers", listProviders, "POST", "/api/v1/providers/list"],
+  ["the list of providers", listProviders, "POST", "/api/v1/admin/providers/list"],
 ] as const)("%s", (_name, handler, method, path) => {
-  const request = () => new NextRequest(`http://admin.test${path}`, { method });
+  const request = () =>
+    new NextRequest(`http://admin.test${path}`, {
+      method,
+      ...(method === "POST" && { headers: { "content-type": "application/json", origin: "http://admin.test" }, body: "{}" }),
+    });
 
   it("refuses a person who is not on the list", async () => {
     signedIn("third@example.org");
@@ -107,7 +111,7 @@ describe.each([
     signedIn("first@example.org");
     expect((await handler(request())).status).toBe(200);
     const [url, init] = vi.mocked(fetch).mock.calls[0]!;
-    if (method === "GET") expect(new URL(String(url)).pathname).toBe(path);
+    expect(new URL(String(url)).pathname).toBe(path);
     expect(init?.headers).toMatchObject({ "x-iogrid-user-roles": "ADMIN" });
   });
 });
@@ -123,5 +127,5 @@ it("an answer without a body arrives as one: a service says 204 when it has done
     });
   const answer = await invite(asks("/api/v1/admin/wishes/invite"));
   expect([answer.status, answer.body]).toEqual([204, null]);
-  expect((await listProviders(asks("/api/v1/providers/list"))).status).toBe(204);
+  expect((await listProviders(asks("/api/v1/admin/providers/list"))).status).toBe(204);
 });

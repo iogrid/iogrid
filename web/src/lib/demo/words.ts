@@ -132,6 +132,7 @@ export function waitingFor(s: DemoState, device?: string): string {
     if (device === "booting") return `The simulated ${phoneOf(s)} is starting up.`;
     return (device && DEVICE[device]) || "A fresh machine is being prepared for you.";
   }
+  if (s.none_can) return "No machine that is connected can run this right now. It starts by itself when one is back.";
   // What the others wait with is nothing to him: a phone, or a build. Who stands in line before him and has
   // an order already is in both numbers, so their sum would count him twice.
   const others = Math.max(s.machine ? 0 : (s.place ?? 1) - 1, s.builds_before ?? 0);

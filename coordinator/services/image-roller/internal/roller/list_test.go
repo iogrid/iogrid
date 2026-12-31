@@ -53,45 +53,28 @@ func all() []Workload { return append([]Workload{Own}, Workloads...) }
 // A service whose image CI writes into a file, and which is not on the list, keeps its old
 // image and nobody notices (#636).
 func TestListIsThatOfCI(t *testing.T) {
-	marker := regexp.MustCompile(`infra\(([a-z-]+)\): deploy`)
-	manifest := regexp.MustCompile(`(?m)^ +MANIFEST: (infra/\S+)$`)
+	var images map[string][]struct{ Service, Manifest, Also string } // below the workflow that builds them
+	if err := yaml.Unmarshal([]byte(text(t, ".github/images.yml")), &images); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, list := range images {
+		for _, one := range list {
+			for _, m := range []string{one.Manifest, one.Also} {
+				if m != "" {
+					got = append(got, one.Service+" "+m)
+				}
+			}
+		}
+	}
 	workflows, err := filepath.Glob(repository + ".github/workflows/*.y*ml")
 	if err != nil || len(workflows) == 0 {
 		t.Fatal("no workflows", err)
 	}
-	var got []string
 	for _, path := range workflows {
-		file := text(t, strings.TrimPrefix(path, repository))
-		if !strings.Contains(file, "infra(") {
-			continue
-		}
-		var workflow struct {
-			Jobs map[string]struct {
-				Strategy struct {
-					Matrix struct {
-						Include []struct{ Service, Manifest, Also string }
-					}
-				}
-			}
-		}
-		if err := yaml.Unmarshal([]byte(file), &workflow); err != nil {
-			t.Fatal(path, err)
-		}
-		before := len(got)
-		for _, job := range workflow.Jobs {
-			for _, one := range job.Strategy.Matrix.Include {
-				for _, m := range []string{one.Manifest, one.Also} {
-					if one.Service != "" && m != "" {
-						got = append(got, one.Service+" "+m)
-					}
-				}
-			}
-		}
-		if name, m := marker.FindStringSubmatch(file), manifest.FindStringSubmatch(file); name != nil && m != nil {
-			got = append(got, name[1]+" "+m[1])
-		}
-		if len(got) == before {
-			t.Errorf("%s writes images into files in a way that this test does not know", path)
+		name := strings.TrimPrefix(filepath.ToSlash(path), repository+".github/workflows/")
+		if file := text(t, ".github/workflows/"+name); strings.Contains(file, "infra(") && len(images[strings.TrimSuffix(name, ".yml")]) == 0 {
+			t.Errorf("%s writes images into files, and .github/images.yml has none of it", name)
 		}
 	}
 	want := []string{"web infra/k8s/base/web/deployment.yaml"} // another repository applies it

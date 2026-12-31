@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
@@ -106,14 +109,45 @@ func (s *Service) mailCode(ctx context.Context, id int64, email, secret string) 
 // of the website ends (SignInUser). The other answers are ErrCodeWrong, ErrCodeOld
 // and ErrCodeTries of the store, the same for an address that has got no mail.
 func (s *Service) UseCode(ctx context.Context, email, secret, code string) error {
-	email, err := plainAddress(email)
+	_, err := s.proveByCode(ctx, email, secret, code)
+	return err
+}
+
+// proveByCode is UseCode, and returns the address in the form that the code has proven.
+func (s *Service) proveByCode(ctx context.Context, typed, secret, code string) (string, error) {
+	email, err := plainAddress(typed)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if len(secret) < browserSecret {
-		return ErrNoBrowser
+		return "", ErrNoBrowser
 	}
-	return s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), codeTries)
+	return email, s.Store.UseCode(ctx, email, tokens.SHA256Hex(secret), codeHash(secret, email, code), codeTries)
+}
+
+// SignInWithCode is UseCode for a program of ours that keeps its own session, as the app on an
+// iPhone does: whoever proves the address and may come in gets what a link gives. secret is
+// one that this copy of the program has made up.
+func (s *Service) SignInWithCode(ctx context.Context, email, secret, code string, req *http.Request) (*Bundle, error) {
+	email, err := s.proveByCode(ctx, email, secret, code)
+	if err != nil {
+		return nil, err
+	}
+	var bundle *Bundle
+	var found signedIn
+	err = s.Store.WithTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if found, err = s.userForSignIn(ctx, tx, SignIn{Kind: store.KindMagicLink, Email: email}); err != nil {
+			return err
+		}
+		bundle, err = s.issueBundleTx(ctx, tx, found.user, email, req, found.created, found.joinedBy != "")
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.notifyJoined(found, email)
+	return bundle, nil
 }
 
 // newCode returns six digits, each of the million as likely as the others.

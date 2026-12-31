@@ -23,6 +23,15 @@ type Memory struct {
 	// innerIPLast is the last Y the search for a new address handed out
 	// in 10.66.X.Y for each provider (#605).
 	innerIPLast map[uuid.UUID]int // provider_id → last Y
+
+	months map[string]month // by the fingerprint of what paid it
+
+	secondKeys map[uuid.UUID]string // session_id → the answer that waits for the phone
+}
+
+type month struct {
+	customer uuid.UUID
+	until    time.Time
 }
 
 // NewMemory creates a new in-memory store.
@@ -32,6 +41,8 @@ func NewMemory() Store {
 		candidates:  make(map[uuid.UUID][]*pb.IceCandidate),
 		providers:   make(map[uuid.UUID]*ProviderInfo),
 		innerIPLast: make(map[uuid.UUID]int),
+		months:      make(map[string]month),
+		secondKeys:  make(map[uuid.UUID]string),
 	}
 }
 
@@ -64,6 +75,12 @@ func (m *Memory) createSession(session *Session) error {
 	return nil
 }
 
+// copy is what goes out of the store: the one inside changes while somebody reads.
+func (s *Session) copy() *Session {
+	out := *s
+	return &out
+}
+
 // GetSession implements Store.
 func (m *Memory) GetSession(ctx context.Context, sessionID uuid.UUID) (*Session, error) {
 	m.mu.RLock()
@@ -72,7 +89,7 @@ func (m *Memory) GetSession(ctx context.Context, sessionID uuid.UUID) (*Session,
 	if !exists {
 		return nil, fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
 	}
-	return session, nil
+	return session.copy(), nil
 }
 
 // UpdateSessionState implements Store.
@@ -126,7 +143,7 @@ func (m *Memory) ListActiveSessionsByRegion(ctx context.Context, region string) 
 	var result []*Session
 	for _, session := range m.sessions {
 		if session.Region == region && session.TerminatedAt == nil {
-			result = append(result, session)
+			result = append(result, session.copy())
 		}
 	}
 	return result, nil
@@ -139,7 +156,7 @@ func (m *Memory) ListSessionsByCustomer(ctx context.Context, customerID uuid.UUI
 	var result []*Session
 	for _, session := range m.sessions {
 		if session.CustomerID == customerID {
-			result = append(result, session)
+			result = append(result, session.copy())
 		}
 	}
 	return result, nil
@@ -485,12 +502,29 @@ func (m *Memory) BindProviderToSession(ctx context.Context, sessionID uuid.UUID,
 		return err
 	}
 	if (expect.ProviderID != uuid.Nil && expect.ProviderID != session.CurrentProvider) ||
-		(expect.CustomerWgPublicKey != "" && expect.CustomerWgPublicKey != session.CustomerWgPublicKey) {
+		(expect.CustomerWgPublicKey != "" && expect.CustomerWgPublicKey != session.CustomerWgPublicKey) ||
+		(expect.SecondKey != "" && session.SecondKeyAsk == "") {
 		return fmt.Errorf("session %s: %w", sessionID, ErrSessionNotLive)
 	}
 	session.ProviderWgPublicKey = providerWgPubKey
+	session.HasSecondKey = expect.SecondKey != ""
+	m.secondKeys[sessionID] = expect.SecondKey
 	session.LastActivityAt = time.Now()
 	return nil
+}
+
+// TakeSecondKey implements Store.
+func (m *Memory) TakeSecondKey(_ context.Context, sessionID uuid.UUID) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[sessionID]
+	if !ok {
+		return "", fmt.Errorf("session %s: %w", sessionID, ErrNotFound)
+	}
+	answer := m.secondKeys[sessionID]
+	delete(m.secondKeys, sessionID)
+	session.SecondKeyAsk = ""
+	return answer, nil
 }
 
 // BindCustomerWgKey implements Store.
@@ -503,6 +537,7 @@ func (m *Memory) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, cus
 	}
 	if session.CustomerWgPublicKey != customerWgPubKey {
 		session.ProviderWgPublicKey = "" // back to the bind poll (#816)
+		session.HasSecondKey = false
 	}
 	session.CustomerWgPublicKey = customerWgPubKey
 	session.LastActivityAt = time.Now()
@@ -534,7 +569,7 @@ func (m *Memory) ListUnbilledTerminatedSessions(ctx context.Context, limit int) 
 	out := make([]*Session, 0)
 	for _, s := range m.sessions {
 		if s.TerminatedAt != nil && s.BilledAt == nil {
-			out = append(out, s)
+			out = append(out, s.copy())
 			if limit > 0 && len(out) >= limit {
 				break
 			}
@@ -543,12 +578,45 @@ func (m *Memory) ListUnbilledTerminatedSessions(ctx context.Context, limit int) 
 	return out, nil
 }
 
+// AddMonth implements Store.
+func (m *Memory) AddMonth(_ context.Context, customerID uuid.UUID, used string) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, known := m.months[used]; !known {
+		from := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
+		if last := m.paidUntil(customerID); last.After(from) {
+			from = last
+		}
+		m.months[used] = month{customer: customerID, until: from.AddDate(0, 0, MonthDays)}
+	}
+	return m.paidUntil(customerID), nil
+}
+
+// PaidUntil implements Store.
+func (m *Memory) PaidUntil(_ context.Context, customerID uuid.UUID) (time.Time, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.paidUntil(customerID), nil
+}
+
+func (m *Memory) paidUntil(customerID uuid.UUID) (last time.Time) {
+	for _, one := range m.months {
+		if one.customer == customerID && one.until.After(last) {
+			last = one.until
+		}
+	}
+	return last
+}
+
 // SumCustomerBytesThisMonth implements Store.
 func (m *Memory) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.UUID) (uint64, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	now := time.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if until := m.paidUntil(customerID); until.After(monthStart) && !until.After(now) {
+		monthStart = until
+	}
 	var total uint64
 	for _, s := range m.sessions {
 		if s.CustomerID == customerID && !s.CreatedAt.Before(monthStart) {
@@ -617,7 +685,7 @@ func (m *Memory) ListAssignedSessions(ctx context.Context, providerID uuid.UUID)
 		if session.CreatedAt.Before(cutoff) && session.LastActivityAt.Before(cutoff) {
 			continue // abandoned bring-up — never bound, don't poll forever (#730)
 		}
-		result = append(result, session)
+		result = append(result, session.copy())
 	}
 	return result, nil
 }
@@ -643,7 +711,7 @@ func (m *Memory) ListBoundSessions(ctx context.Context, providerID uuid.UUID) ([
 		if session.CustomerWgPublicKey == "" {
 			continue // nothing to upsert as a WG peer
 		}
-		result = append(result, session)
+		result = append(result, session.copy())
 	}
 	return result, nil
 }
@@ -658,6 +726,8 @@ func (m *Memory) TriggerFailover(ctx context.Context, sessionID uuid.UUID, curre
 	}
 	session.CurrentProvider = altProvider
 	session.ProviderWgPublicKey = "" // the old provider's key (#816)
+	session.SecondKeyAsk, session.HasSecondKey = "", false
+	delete(m.secondKeys, sessionID)
 	session.FailoverCount++
 	session.State = pb.VpnSessionState_VPN_SESSION_STATE_FAILING_OVER
 	session.LastActivityAt = time.Now()

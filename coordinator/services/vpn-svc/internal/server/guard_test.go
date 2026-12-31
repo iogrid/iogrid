@@ -49,11 +49,12 @@ type guardedVPN struct {
 	credA, credB string
 	session      uuid.UUID
 	router       chi.Routes
+	traffic      *told
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New()}
+	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
 		id := uuid.New()
@@ -79,6 +80,8 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 		}
 		return nil, providerauth.ErrInvalid
 	}}
+	access.Traffic = g.traffic
+	access.Months = paidMonths{}
 	if validator != nil {
 		v := twoKeys{keyOne: g.one, keyTwo: g.two}
 		validator, access.Customers = v, v
@@ -146,8 +149,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 			}
 		}
 		switch {
-		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile":
-			// The key is in the body; see TestGuard_SessionRequestNeedsAKey.
+		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile" || route == "/v1/vpn/months":
+			// The key is in the body; see TestGuard_SessionRequestNeedsAKey and TestMonth_NeedsAKeyAndASecret.
 		case providerRoute.MatchString(route):
 			wrong := http.StatusForbidden
 			if strings.HasSuffix(route, "/bind-provider") {
@@ -161,6 +164,9 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 			if strings.Contains(route, "/customers/") {
 				wrong = http.StatusForbidden
 			}
+			if strings.Contains(route, "/operator/") {
+				wrong = http.StatusUnauthorized // no customer at all
+			}
 			refused("nobody", "", "", http.StatusUnauthorized)
 			refused("an unknown key", auth, "Bearer made-up", http.StatusUnauthorized)
 			refused("a provider", auth, "Bearer "+g.credA, http.StatusUnauthorized)
@@ -172,8 +178,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 20 {
-		t.Errorf("%d routes checked, want 20: add the new route's caller to guard.go and to this test", n)
+	if n != 26 {
+		t.Errorf("%d routes checked, want 26: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {
@@ -219,7 +225,7 @@ func TestGuard_LegitimateCallers(t *testing.T) {
 		// customer: CLI and SDK with a bearer key, iOS app with X-API-Key
 		{"GET", "/v1/vpn/sessions/{sessionID}", auth, own, ""},
 		{"GET", "/v1/vpn/sessions/{sessionID}", "X-API-Key", keyOne, ""},
-		{"POST", "/v1/vpn/sessions/{sessionID}/bind-customer-wg-key", auth, own, `{"customer_wg_public_key":"k2"}`},
+		{"POST", "/v1/vpn/sessions/{sessionID}/bind-customer-wg-key", auth, own, `{"customer_wg_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="}`},
 		{"POST", "/v1/vpn/sessions/{sessionID}/refresh", auth, own, `{"bytes_in":1}`},
 		{"POST", "/v1/vpn/sessions/{sessionID}/failover", auth, own, `{}`},
 		{"GET", "/v1/vpn/customers/{customerID}/sessions", auth, own, ""},
@@ -301,7 +307,7 @@ func TestCustomersGetPublicAddressesOfAProviderOnly(t *testing.T) {
 func TestGuard_SessionRequestNeedsAKey(t *testing.T) {
 	g := bootGuarded(t, twoKeys{}, svcToken)
 	body := func(key string) string {
-		return `{"customer_id":"` + uuid.NewString() + `","region":"us-east-1","client_public_key":"k","api_key":"` + key + `"}`
+		return `{"customer_id":"` + uuid.NewString() + `","region":"us-east-1","client_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=","api_key":"` + key + `"}`
 	}
 	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile"} {
 		for _, key := range []string{"", "made-up"} {

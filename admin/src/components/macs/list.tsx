@@ -18,7 +18,7 @@ import { NEW_MACS, NewMacs } from "./new-macs";
 /** Whether it may work, in two words, and "removed" before everything. */
 export function stateOf(mac: Mac): { says: string; bad?: boolean } {
   const c = mac.buildCheck;
-  if (mac.removedAt) return { says: "Removed by its owner" };
+  if (mac.removedAt) return { says: "Taken out" };
   if (c?.checked) return { says: "May work" };
   if (waits(mac)) return { says: "Waits for a yes", bad: true };
   if (c?.answeredAt) return { says: `Not yet: ${c.reason ?? ""}` };

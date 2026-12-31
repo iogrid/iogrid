@@ -118,6 +118,78 @@ func TestOwnMachine(t *testing.T) {
 }
 
 // Which version runs where is for administrators alone, and what one orders carries his name.
+// An administrator takes a machine out for its owner, whoever that is.
+func TestAnAdministratorRemovesAMachine(t *testing.T) {
+	const mac, owner = "0b1f6a52-3c1e-4d7f-9a68-2f5c1d3e4a5b", "7a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	const path = "/api/v1/admin/providers/" + mac + "/removal"
+	for _, c := range []struct {
+		name, path, role string
+		known, removal   int
+		want             int
+		calls            string
+	}{
+		{"it is gone", path, "ADMIN", 200, 204, 204, "GET build-trust, POST removal by " + owner + ", POST release"},
+		{"nobody has such a machine", path, "ADMIN", 404, 204, 404, "GET build-trust"},
+		{"it cannot be removed now", path, "ADMIN", 200, 503, 503, "GET build-trust, POST removal by " + owner},
+		{"a customer", path, "CUSTOMER", 200, 204, 403, ""},
+		{"no number", "/api/v1/admin/providers/x/removal", "ADMIN", 200, 204, 400, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var calls []string
+			acts := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer s3cret" {
+					t.Errorf("%s without the service token", r.URL.Path)
+				}
+				what, mine := strings.CutPrefix(r.URL.Path, "/internal/v1/providers/"+mac+"/")
+				if !mine {
+					if r.URL.Path == "/internal/v1/acts" {
+						acts++
+						w.WriteHeader(http.StatusCreated)
+						_, _ = w.Write([]byte(`{"id":7}`))
+					} else {
+						w.WriteHeader(http.StatusNoContent)
+					}
+					return
+				}
+				var in struct{ By string }
+				_ = json.NewDecoder(r.Body).Decode(&in)
+				call := r.Method + " " + what
+				if in.By != "" {
+					call += " by " + in.By
+				}
+				calls = append(calls, call)
+				switch what {
+				case "build-trust":
+					w.WriteHeader(c.known)
+					_, _ = w.Write([]byte(`{"owner_user_id":"` + owner + `"}`))
+				case "removal":
+					w.WriteHeader(c.removal)
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer srv.Close()
+			to := clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()}
+			jwt := anyJWT{}
+			jwt.claims = auth.Claims{Roles: []string{c.role}}
+			jwt.claims.Subject = "11111111-1111-4111-8111-111111111111"
+			r := chi.NewRouter()
+			Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{ProvidersRaw: to, WorkloadsRaw: to, IdentityRaw: to}})(r)
+			req := httptest.NewRequest(http.MethodPost, c.path, nil)
+			req.Header.Set("Authorization", "Bearer x")
+			got := httptest.NewRecorder()
+			r.ServeHTTP(got, req)
+			if got.Code != c.want || strings.Join(calls, ", ") != c.calls {
+				t.Errorf("%d after [%s], want %d after [%s]", got.Code, strings.Join(calls, ", "), c.want, c.calls)
+			}
+			if (acts == 1) != (len(calls) > 0) {
+				t.Errorf("written down %d times", acts)
+			}
+		})
+	}
+}
+
 func TestAdminPrograms(t *testing.T) {
 	const admin = "11111111-1111-4111-8111-111111111111"
 	var got string
@@ -136,6 +208,7 @@ func TestAdminPrograms(t *testing.T) {
 		jwt.claims.Roles = []string{role}
 		r := chi.NewRouter()
 		Mount(Deps{Config: &config.Config{ServiceToken: "s3cret"}, Verifier: jwt, Clients: &clients.Set{
+			IdentityRaw:  actsKept(t),
 			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
 		}})(r)
 		got = ""

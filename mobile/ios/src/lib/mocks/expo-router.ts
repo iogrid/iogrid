@@ -14,7 +14,7 @@
 // Tests can reach into the mock state via __getRouter() and
 // __reset() exported from this file.
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 type Path = string;
 
@@ -58,10 +58,21 @@ export function useLocalSearchParams(): Record<string, string> {
   return {};
 }
 
-/** The screen under test is always the one in front. */
+const inFront = new Set<() => void>();
+
+/** The screen under test is always the one in front, and comes back to it with __focus(). */
 export function useFocusEffect(effect: () => void | (() => void)): void {
-  useEffect(effect, [effect]);
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    const again = () => setVisit((n) => n + 1);
+    inFront.add(again);
+    return () => void inFront.delete(again);
+  }, []);
+  useEffect(effect, [effect, visit]);
 }
+
+/** Another screen was in front, and the person comes back. */
+export const __focus = () => inFront.forEach((again) => again());
 
 export function usePathname(): string {
   return '/';

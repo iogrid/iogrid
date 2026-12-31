@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -151,6 +152,38 @@ func (a *API) CancelTopUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.askLedger(w, r, http.MethodPost, "/v1/credit/topups/"+id.String()+"/cancel", nil, bytes.NewReader(body))
+}
+
+// BuyVPNMonth handles POST /api/v1/customer/billing/vpn-months {"workspace_id", "paid", "most"}. paid is a
+// fingerprint of a secret that the app has made: the same one again is the same month. The app shows the secret to
+// vpn-svc, and nobody can tell from what passes here whose VPN it is (ADR 0004, section 10).
+func (a *API) BuyVPNMonth(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Paid        string    `json:"paid"`
+		Most        int64     `json:"most,string"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "workspace_id, paid and most are needed")
+		return
+	}
+	role, ok := a.workspaceRole(w, r, in.WorkspaceID)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace pays from its balance")
+		return
+	}
+	buyer, _ := auth.FromContext(r.Context())
+	body, err := json.Marshal(map[string]any{
+		"workspace_id": in.WorkspaceID, "paid": in.Paid, "most": strconv.FormatInt(in.Most, 10), "by": buyer.UserID().String(),
+	})
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	a.askLedger(w, r, http.MethodPost, "/v1/credit/vpn-months", nil, bytes.NewReader(body))
 }
 
 func mayBuy(role identityv1.Role) bool {

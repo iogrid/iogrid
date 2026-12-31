@@ -1,0 +1,108 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+)
+
+// told is a Traffic that notes what it was asked.
+type told struct {
+	provider, run uuid.UUID
+	measured      []store.Measured
+	which         store.Which
+	days          int
+	rows          int
+	fault         error
+}
+
+func (f *told) Add(_ context.Context, provider, run uuid.UUID, all []store.Measured) (int, error) {
+	f.provider, f.run, f.measured = provider, run, all
+	return len(all), f.fault
+}
+func (f *told) Machines(context.Context) ([]store.Machine, error) { return []store.Machine{}, nil }
+func (f *told) Connections(_ context.Context, w store.Which) ([]store.Connection, error) {
+	f.which = w
+	return make([]store.Connection, f.rows), nil
+}
+func (f *told) Customers(context.Context, int) ([]store.Customer, error) {
+	return []store.Customer{}, nil
+}
+func (f *told) Days(_ context.Context, days int) ([]store.Day, error) {
+	f.days = days
+	return []store.Day{}, nil
+}
+func (f *told) Refusals(_ context.Context, days int) ([]store.Refusal, error) {
+	if days != f.days {
+		return nil, errors.New("other days than those of the traffic")
+	}
+	return []store.Refusal{{Region: "it-milan", Why: store.RefusedNoComputer, Times: 3}}, nil
+}
+
+func TestTraffic_AComputerReportsForItself(t *testing.T) {
+	g, run := bootGuarded(t, nil, svcToken), uuid.New()
+	path := "/v1/vpn/providers/" + g.provA.String() + "/traffic"
+	say := func(sessions string) (int, string) {
+		return g.call(t, http.MethodPost, path, "Authorization", "Bearer "+g.credA, `{"run":"`+run.String()+`","sessions":[`+sessions+`]}`)
+	}
+	id := `"session_id":"` + g.session.String() + `"`
+	if code, body := say(`{` + id + `,"bytes_in":7,"bytes_out":70,"handshake_age_s":60},{` + id + `,"bytes_in":1,"bytes_out":2}`); code != http.StatusOK || !strings.Contains(body, `"taken":2`) {
+		t.Fatal(code, body)
+	}
+	m := g.traffic.measured
+	if g.traffic.provider != g.provA || g.traffic.run != run || m[0].SessionID != g.session || m[0].BytesIn != 7 || m[0].BytesOut != 70 {
+		t.Errorf("stored: %+v", g.traffic)
+	}
+	if age := time.Since(*m[0].HandshakeAt); age < 59*time.Second || age > 70*time.Second {
+		t.Errorf("the handshake was %v ago, want a minute", age)
+	}
+	if m[1].HandshakeAt != nil {
+		t.Error("a handshake that nobody has reported")
+	}
+	for _, bad := range []string{`{` + id + `,"bytes_in":-1}`, `{` + id + `,"bytes_out":9000000000000000000}`, `7`} {
+		if code, _ := say(bad); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", bad, code)
+		}
+	}
+	g.traffic.fault = store.ErrReporting
+	if code, _ := say(""); code != http.StatusTooManyRequests {
+		t.Errorf("a report beside another one: %d, want 429", code)
+	}
+	if code, _ := g.call(t, http.MethodPost, path, "Authorization", "Bearer "+g.credA, `{"sessions":[]}`); code != http.StatusBadRequest {
+		t.Errorf("a report without its run: %d, want 400", code)
+	}
+}
+
+func TestOperator_AsksForWhatIsNamed(t *testing.T) {
+	g := bootGuarded(t, nil, svcToken)
+	get := func(path string) (int, string) {
+		return g.call(t, http.MethodGet, "/v1/vpn/operator/"+path, "Authorization", "Bearer "+svcToken, "")
+	}
+	if code, body := get("network"); code != http.StatusOK || !strings.Contains(body, `"machines":[]`) || !strings.Contains(body, `"customers":[]`) {
+		t.Error(code, body)
+	}
+	g.traffic.rows = mostRows + 1
+	at := "2026-12-30T18:00:00.123Z"
+	code, body := get("connections?open=yes&customer=" + g.one.String() + "&machine=" + g.provA.String() + "&before=" + at)
+	if w := g.traffic.which; code != http.StatusOK || !w.OnlyOpen || *w.Customer != g.one || *w.Machine != g.provA || w.Before.Format(time.RFC3339Nano) != at {
+		t.Errorf("%d, asked for %+v", code, w)
+	}
+	if strings.Count(body, `"began"`) != mostRows || !strings.Contains(body, `"more":true`) {
+		t.Errorf("a full page does not say that there are more")
+	}
+	if code, body := get("traffic"); code != http.StatusOK || g.traffic.days != 30 || !strings.Contains(body, `"region":"it-milan","why":"no_peer","times":3`) {
+		t.Errorf("%d, %d days, %s", code, g.traffic.days, body)
+	}
+	for _, bad := range []string{"connections?customer=x", "connections?machine=x", "connections?before=today", "traffic?days=0", "traffic?days=93"} {
+		if code, _ := get(bad); code != http.StatusBadRequest {
+			t.Errorf("%s: %d, want 400", bad, code)
+		}
+	}
+}
