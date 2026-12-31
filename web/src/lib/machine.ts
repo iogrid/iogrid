@@ -176,6 +176,7 @@ export function machineNow(
 ): MachineNow {
   const paused = pausedBy(state, says, program);
   if (isStopped(p)) return { state: "stopped" };
+  if (program?.stopped_at) return { state: "stopped", why: program.stopped_why };
   const heard = protoTimestampToMillis(p.lastSeenAt);
   if (heard === null || nowMs - heard > SILENT_MS) return { state: "silent", paused };
   if (paused) return { state: "paused", paused };

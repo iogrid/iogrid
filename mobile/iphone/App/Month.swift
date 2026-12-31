@@ -26,6 +26,9 @@ struct Month: Equatable, Sendable {
 
 /// What this iPhone has: a paid month, or a part of what is free (GET /v1/vpn/customers/{id}/plan).
 struct Plan: Decodable, Equatable, Sendable {
+    /// Of an iPhone that has never connected: our server does not know it yet.
+    static let unused = Plan(paid_until: nil, used_bytes: 0, free_bytes: 2_147_483_648)
+
     let paid_until: String?
     let used_bytes: UInt64
     let free_bytes: UInt64

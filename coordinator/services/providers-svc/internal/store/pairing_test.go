@@ -110,7 +110,7 @@ func testPairing(t *testing.T, s Store) {
 
 		// A blocked machine stays blocked on this way too.
 		again.Status = StatusSuspended
-		if err := s.UpdateProvider(ctx, again); err != nil {
+		if err := put(ctx, s, again); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte("k1")}); !errors.Is(err, ErrBlocked) {
@@ -239,7 +239,7 @@ func testPairing(t *testing.T, s Store) {
 		// The installer says only its name, and what the machine is was known before.
 		known := get(t, first.ID)
 		known.HostInfo = HostInfo{Platform: PlatformMacOS, CPUModel: "Apple M1", GPUModels: []string{}}
-		if err := s.UpdateProvider(ctx, known); err != nil {
+		if err := put(ctx, s, known); err != nil {
 			t.Fatal(err)
 		}
 		pair(t, owner, "k1", "laptop")
@@ -278,7 +278,7 @@ func testPairing(t *testing.T, s Store) {
 			owner := uuid.NewString()
 			p := pair(t, owner, "k1", "laptop")
 			p.Status = status
-			if err := s.UpdateProvider(ctx, p); err != nil {
+			if err := put(ctx, s, p); err != nil {
 				t.Fatal(err)
 			}
 			tok := issue(t, owner)

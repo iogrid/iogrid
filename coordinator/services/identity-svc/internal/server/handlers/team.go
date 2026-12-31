@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -30,6 +31,9 @@ import (
 // teamLimits keep a closed installation closed: an invitation of a colleague lets somebody sign in.
 var teamLimits = store.TeamLimits{People: 20, AMonth: 10}
 
+// mostOwned is how many workspaces one person can own. Who had more before there was a limit keeps them.
+const mostOwned = 20
+
 var (
 	errAddress = errors.New("this is not one mail address")
 	errRole    = errors.New("the role is ADMIN, BILLING_ONLY or READ_ONLY; there is one OWNER")
@@ -55,7 +59,7 @@ func (h *WorkspaceHandler) askIn(ctx context.Context, inv *store.WorkspaceInvite
 	return h.Store.AskIn(ctx, inv, teamLimits)
 }
 
-// teamAnswers says for each no about a team its codes and words.
+// teamAnswers says for each no about a team, or about one workspace more, its codes and words.
 var teamAnswers = []struct {
 	err     error
 	status  int
@@ -72,6 +76,8 @@ var teamAnswers = []struct {
 	{store.ErrOnlyOwner, http.StatusBadRequest, "failed_precondition", connect.CodeFailedPrecondition, "a workspace always has its owner"},
 	{store.ErrTeamFull, http.StatusConflict, "team_full", connect.CodeFailedPrecondition, "this team is full"},
 	{store.ErrTooManyAsked, http.StatusTooManyRequests, "too_many_asked", connect.CodeResourceExhausted, "too many people were asked in within 30 days"},
+	{store.ErrTooManyWorkspaces, http.StatusConflict, "too_many_workspaces", connect.CodeFailedPrecondition,
+		fmt.Sprintf("one person can own %d workspaces, so you cannot make another one", mostOwned)},
 }
 
 func teamConnect(err error) error {

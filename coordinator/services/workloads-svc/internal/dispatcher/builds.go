@@ -52,6 +52,9 @@ const (
 	// StaysFor is how long a Mac that was away has to be back before it gets a build. One that
 	// sleeps wakes for some seconds now and then, and begins to ask as if it were awake.
 	StaysFor = time.Minute
+	// saysItAnew is how long after the end of a build a Mac may still say what was true while it ran. It looks
+	// at its disk once the build is gone, and asks every ten seconds.
+	saysItAnew = time.Minute
 	// BeginWithin and ReportWithin bound a build that a live Mac forgot. Until it
 	// begins it may load an image for three hours, and other builds may be before it.
 	// Then it ends the build itself after Workload.Timeout; what it does after that,
@@ -114,6 +117,7 @@ type Trust struct {
 	MustHave string `json:"must_have"`
 	Cut      bool   `json:"cut"`
 	Paused   bool   `json:"paused"` // by its owner on the website
+	Held     bool   `json:"held"`   // by an administrator
 	// SetUpAt is when the machine was set up again, zero if it never was. The program that is there since then knows
 	// nothing of what came before.
 	SetUpAt time.Time `json:"set_up_at"`
@@ -127,9 +131,18 @@ type Trust struct {
 // agreed: programs of others may go there.
 func (t Trust) agreed() bool { return t.Programs != nil && *t.Programs }
 
-// mayNotHave: the machine must not have this program, also when it runs there already.
-func (t Trust) mayNotHave(w *store.Workload) bool {
-	return w.Type == store.TypeProgram && t.Programs != nil && !*t.Programs && !t.ofItsOwner(w)
+// mustLeave says why this program must not go on there, or nothing. A machine that an administrator has stopped keeps
+// what comes to an end by itself. A program that stays for as long as its customer wants would never leave, and
+// customers would go on to be sent to it.
+func (t Trust) mustLeave(w *store.Workload) string {
+	switch {
+	case w.Type != store.TypeProgram || t.ofItsOwner(w):
+	case t.Programs != nil && !*t.Programs:
+		return "its computer is not for programs any more"
+	case t.Held && t.OwnerUserID != "" && w.Program.EndsAfterSecs == 0:
+		return "ioGrid has stopped its computer"
+	}
+	return ""
 }
 
 func (t Trust) ofItsOwner(w *store.Workload) bool {
@@ -141,6 +154,8 @@ func (t Trust) nothingNew() string {
 	switch {
 	case t.MustHave != "":
 		return preparingWord + "it needs version " + t.MustHave + " of ioGrid's program first"
+	case t.Held:
+		return "ioGrid has stopped this machine; its page on the website says why"
 	case t.Paused:
 		return "you have paused this machine on the website"
 	}
@@ -188,6 +203,14 @@ const (
 // preparingWord begins the cannot_build of a Mac that is getting ready by itself, for
 // example while it makes its image.
 const preparingWord = "preparing: "
+
+// fullWord begins the cannot_build of a Mac whose disk has too little space free (too_little_space in
+// daemon/crates/workload-ios/src/mac.rs). Its program says the same when it is one of our builds that takes
+// the space. fullOfBuilds stands in its place then, see connected.
+const (
+	fullWord     = "too little space: "
+	fullOfBuilds = "a build that runs there takes the space"
+)
 
 // takenByPhones: a phone runs until the one who uses it ends it, so nobody knows when that is.
 // It does not say whose phones they are.
@@ -299,11 +322,12 @@ func (d *D) fitsWith(m store.Mac, w *store.Workload, image string) fit {
 	if strings.HasPrefix(m.CannotBuild, preparingWord) {
 		return preparing
 	}
-	if m.CannotBuild != "" {
+	if m.CannotBuild != "" && m.CannotBuild != fullOfBuilds {
 		return cannotBuild
 	}
-	// Only an image for the iPhone is loaded because of an order. That for Android is there or not.
-	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, image) {
+	// Only an image for the iPhone is loaded because of an order. That for Android is there or not. A Mac that cannot
+	// build names no image. One that is full says that it takes Android only if it has that image.
+	if (m.CannotFetch != "" || w.Type == store.TypeAndroidBuild) && !slices.Contains(m.Images, image) && m.CannotBuild == "" {
 		return noRoom
 	}
 	if !hasMemory(m, w, 0) {
@@ -326,8 +350,9 @@ type load struct {
 }
 
 // connected returns the Macs that have polled a moment ago, and what each of them has.
-// MemoryMiB is here what a Mac can give once all of that has ended. So one that is only
-// busy counts as one that can run a build. The memory of a program is not in it: a program may stay for good.
+// MemoryMiB is here what a Mac can give once all of that has ended, and CannotBuild is fullOfBuilds if
+// that is what fills its disk. So one that is only busy counts as one that can run a build. What a
+// program takes is not in either: a program may stay for good.
 func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error) {
 	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
 	if err != nil {
@@ -366,9 +391,29 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 		loads[mac] = l
 	}
 	for i, m := range macs {
-		macs[i].MemoryMiB += loads[m.ProviderID].memory
+		l := loads[m.ProviderID]
+		macs[i].MemoryMiB += l.memory
+		if !strings.HasPrefix(m.CannotBuild, fullWord) {
+			continue
+		}
+		busy := l.all > 0
+		if !busy {
+			if busy, err = d.hasJustEnded(ctx, m.ProviderID); err != nil {
+				return nil, nil, err
+			}
+		}
+		if busy { // and there is no place beside what it has
+			macs[i].CannotBuild, macs[i].MaxBuilds = fullOfBuilds, min(m.MaxBuilds, l.all)
+		}
 	}
 	return macs, loads, nil
+}
+
+// hasJustEnded reports whether a build has ended on a Mac so short a time ago that the last words of the Mac may be
+// from before.
+func (d *D) hasJustEnded(ctx context.Context, providerID string) (bool, error) {
+	last, err := d.Store.LastBuildAttempts(ctx, providerID, restLook)
+	return slices.ContainsFunc(last, func(a store.BuildAttempt) bool { return d.now().Sub(a.LastSeenAt) < saysItAnew }), err
 }
 
 // Poll answers the poll of a Mac. active are all attempts it still has, handovers
@@ -452,8 +497,8 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		if err != nil {
 			return nil, nil, err
 		}
-		if t.mayNotHave(w) {
-			if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err == nil {
+		if why := t.mustLeave(w); why != "" {
+			if err := d.takeProgram(ctx, a, why); err == nil {
 				continue
 			}
 		}
@@ -685,7 +730,7 @@ func (d *D) CheckTrust(ctx context.Context, w *store.Workload, providerID string
 }
 
 // trust asks providers-svc about a machine. If that does not answer, there is an error, and with it
-// what held the machine back in the last answer (MustHave, Paused), and nothing else of it. That counts
+// what held the machine back in the last answer (MustHave, Paused, Held), and nothing else of it. That counts
 // until the next answer, however long it takes; a service that has just started has had no answer yet
 // and holds nothing back, so then only the pause that the program itself knows of counts.
 func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
@@ -700,7 +745,7 @@ func (d *D) trust(ctx context.Context, providerID string) (Trust, error) {
 		return Trust{}, err
 	}
 	if t.nothingNew() != "" {
-		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused})
+		d.heldBack.Store(providerID, Trust{MustHave: t.MustHave, Paused: t.Paused, Held: t.Held})
 	} else {
 		d.heldBack.Delete(providerID)
 	}

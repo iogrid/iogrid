@@ -42,9 +42,9 @@ fi
     CONFIGURATION_BUILD_DIR="$out" CONFIGURATION_TEMP_DIR="$PWD/build/wireguard"
 } >build/wireguard.log 2>&1 &
 wireguard=$!
-tests=(Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Month.swift tests/main.swift)
+tests=(Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Month.swift App/Session.swift tests/main.swift)
 xcrun --sdk macosx swiftc -o build/test "${tests[@]}"
-build/test
+build/test tests/answers
 part "tests"
 wait $wireguard || { tail -n 30 build/wireguard.log; exit 1; }
 part "WireGuard"
@@ -60,7 +60,7 @@ if [ "$what" = pictures ]; then
   wait $boot || { tail -n 20 build/simulator.log; exit 1; }
   # Once more in the system of an iPhone: what this Mac is too old for is tried there.
   xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios18.0-simulator -o build/test-iphone "${tests[@]}"
-  xcrun simctl spawn "$phone" "$PWD/build/test-iphone"
+  xcrun simctl spawn "$phone" "$PWD/build/test-iphone" "$PWD/tests/answers"
   part "tests on iOS"
   xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
   xcrun simctl install "$phone" "$app"

@@ -201,97 +201,149 @@ var errOutage = errors.New("providerauth: providers-svc is not available")
 // RemoteKeys looks keys up at providers-svc, for the services that do not own
 // the providers table.
 func RemoteKeys(providersURL, serviceToken string) KeyFunc {
-	return remoteKeys(providersURL, serviceToken, time.Now)
+	return NewRemote(providersURL, serviceToken).Key
+}
+
+// Remote is RemoteKeys for a service that also has to know which providers get nothing new, though
+// they still connect: see PublicKey.Held.
+type Remote struct {
+	url    string
+	client *http.Client
+	now    func() time.Time
+
+	mu    sync.Mutex
+	cache map[string]entry
+}
+
+type entry struct {
+	PublicKey
+	confirmed time.Time // when providers-svc last returned it
+	askAgain  time.Time
+	unheard   bool // the last question for it found no providers-svc
+	// When it was last asked for it, nil or closed once that is over, and whether nothing was decided then.
+	asked time.Time
+	over  chan struct{}
+	away  bool
+}
+
+// NewRemote asks the providers-svc at this address.
+func NewRemote(providersURL, serviceToken string) *Remote {
+	return &Remote{
+		url: providersURL, now: time.Now, cache: map[string]entry{},
+		client: &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)},
+	}
 }
 
 func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
-	type entry struct {
-		key       []byte
-		confirmed time.Time // when providers-svc last returned it
-		askAgain  time.Time
-		// When it was last asked for it, nil or closed once that is over, and whether nothing was decided then.
-		asked time.Time
-		over  chan struct{}
-		away  bool
+	r := NewRemote(providersURL, serviceToken)
+	r.now = now
+	return r.Key
+}
+
+// Key is the KeyFunc.
+func (r *Remote) Key(ctx context.Context, id string) ([]byte, error) {
+	newest := WantsNewest(ctx)
+	r.mu.Lock()
+	e, known := r.cache[id]
+	t := r.now()
+	cached := known && t.Before(e.askAgain)
+	if cached && newest && !t.Before(e.asked.Add(keyPause)) {
+		// Of many at once only this one asks, and it goes on when its caller hangs up: the others wait for it.
+		cached, ctx = false, context.WithoutCancel(ctx)
+		e.asked, e.over = t, make(chan struct{})
+		defer close(e.over)
+		r.cache[id] = e
 	}
-	var (
-		mu     sync.Mutex
-		cache  = map[string]entry{}
-		client = &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)}
-	)
-	return func(ctx context.Context, id string) ([]byte, error) {
-		newest := WantsNewest(ctx)
-		mu.Lock()
-		e, known := cache[id]
-		t := now()
-		cached := known && t.Before(e.askAgain)
-		if cached && newest && !t.Before(e.asked.Add(keyPause)) {
-			// Of many at once only this one asks, and it goes on when its caller hangs up: the others wait for it.
-			cached, ctx = false, context.WithoutCancel(ctx)
-			e.asked, e.over = t, make(chan struct{})
-			defer close(e.over)
-			cache[id] = e
+	r.mu.Unlock()
+	if cached && newest && e.over != nil {
+		select {
+		case <-e.over:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		mu.Unlock()
-		if cached && newest && e.over != nil {
-			select {
-			case <-e.over:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			mu.Lock()
-			e, known = cache[id]
-			mu.Unlock()
-			if !known {
-				return nil, ErrInvalid
-			}
+		r.mu.Lock()
+		e, known = r.cache[id]
+		r.mu.Unlock()
+		if !known {
+			return nil, ErrInvalid
 		}
-		switch {
-		case cached && newest && e.away:
-			return nil, errOutage // not "invalid": the caller may have the new key
-		case cached:
-			return e.key, nil
-		}
-		key, err := lookUp(ctx, client, providersURL, id)
-		mu.Lock()
-		defer mu.Unlock()
-		e, known = cache[id] // another request may have got a 404 meanwhile
-		switch t := now(); {
-		case err == nil:
-			cache[id] = entry{key: key, confirmed: t, asked: t, askAgain: t.Add(keyTTL)}
-		case errors.Is(err, ErrInvalid):
-			delete(cache, id)
-		case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
-			e.asked, e.askAgain, e.away = t, t.Add(keyRetry), true
-			cache[id] = e
-			if !newest {
-				return e.key, nil
-			}
-		case known:
-			e.away = true // an answer that is none, like a 429: those that wait for it must not hear "invalid"
-			cache[id] = e
-		}
-		return key, err
 	}
+	switch {
+	case cached && newest && e.away:
+		return nil, errOutage // not "invalid": the caller may have the new key
+	case cached:
+		return e.PublicKey.PublicKey, nil
+	}
+	found, err := r.ask(ctx, id)
+	return found.PublicKey, err
+}
+
+// ask is the answer of now, or in an outage the last one, but for whoever wants the newest.
+func (r *Remote) ask(ctx context.Context, id string) (PublicKey, error) {
+	found, err := lookUp(ctx, r.client, r.url, id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, known := r.cache[id] // another request may have got a 404 meanwhile
+	switch t := r.now(); {
+	case err == nil:
+		r.cache[id] = entry{PublicKey: found, confirmed: t, asked: t, askAgain: t.Add(keyTTL)}
+	case errors.Is(err, ErrInvalid):
+		delete(r.cache, id)
+	case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
+		e.asked, e.askAgain, e.away, e.unheard = t, t.Add(keyRetry), true, true
+		r.cache[id] = e
+		if !WantsNewest(ctx) {
+			return e.PublicKey, nil
+		}
+	case known:
+		e.away = true // an answer that is none, like a 429: those that wait for it must not hear "invalid"
+		r.cache[id] = e
+	}
+	return found, err
+}
+
+// Held reports whether the last answer for this provider said that it gets nothing new. It asks
+// nobody: whoever has just checked a credential with Key has that answer.
+func (r *Remote) Held(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cache[id].Held
+}
+
+// HeldNow is Held with an answer of now: whoever gives a provider something new must not go by one
+// that is a minute old. A provider that may not connect any more gets nothing either. In an outage
+// the last answer counts, and without one it is not held: no answer must not stop all of them.
+func (r *Remote) HeldNow(ctx context.Context, id string) bool {
+	r.mu.Lock()
+	e := r.cache[id]
+	r.mu.Unlock()
+	if e.unheard && r.now().Before(e.askAgain) {
+		return e.Held
+	}
+	found, err := r.ask(ctx, id)
+	if err != nil {
+		return errors.Is(err, ErrInvalid) || r.Held(id)
+	}
+	return found.Held
 }
 
 // lookUp asks providers-svc for the key of one provider.
-func lookUp(ctx context.Context, client *http.Client, providersURL, id string) ([]byte, error) {
+func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (body PublicKey, err error) {
 	if providersURL == "" {
-		return nil, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
+		return body, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+id+"/public-key", nil)
 	if err != nil {
-		return nil, err
+		return body, err
 	}
-	outage := func(err error) ([]byte, error) {
+	outage := func(err error) (PublicKey, error) {
 		if ctx.Err() != nil {
 			// Our caller hung up, which says nothing about providers-svc. A
 			// suspended provider must not live on by doing that.
-			return nil, ctx.Err()
+			return PublicKey{}, ctx.Err()
 		}
-		return nil, fmt.Errorf("%w: %v", errOutage, err)
+		return PublicKey{}, fmt.Errorf("%w: %v", errOutage, err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -300,24 +352,23 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, ErrInvalid
+		return body, ErrInvalid
 	case resp.StatusCode >= 500:
 		return outage(errors.New("it answered " + resp.Status))
 	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusGone:
-		return nil, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
+		return body, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
 		return outage(err)
 	}
-	var body PublicKey
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
+		return PublicKey{}, err
 	}
 	if resp.StatusCode == http.StatusGone {
-		return nil, &RemovedError{Key: body.PublicKey}
+		return PublicKey{}, &RemovedError{Key: body.PublicKey}
 	}
-	return body.PublicKey, nil
+	return body, nil
 }
 
 // PublicKey is what providers-svc answers on
@@ -325,4 +376,7 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 // that its owner has removed. The key of such a one lets nobody in.
 type PublicKey struct {
 	PublicKey []byte `json:"public_key"`
+	// Held: its owner has paused it, or an administrator has stopped it by hand. It connects, and
+	// gets nothing new.
+	Held bool `json:"held,omitempty"`
 }

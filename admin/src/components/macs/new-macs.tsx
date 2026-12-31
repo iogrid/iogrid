@@ -37,7 +37,7 @@ export function NewMacs({ list, programs, now }: { list: Standing<MacList, Mac>;
         {(mac) => (
           <>
             <h3 className="withos">
-              <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} />
+              <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} model={mac.hostInfo?.model} />
               {nameOf(mac)}
             </h3>
             <Asked at={mac.buildCheck!.askedAt!} now={now} />

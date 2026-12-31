@@ -52,12 +52,12 @@ func TestBuildTrust(t *testing.T) {
 
 	// What the daemon and the owner do does not change the mark.
 	got.DisplayName, got.Status = "renamed", StatusOffline
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
 	trusted(true, "after an update")
 	got.Status = StatusSuspended
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
 	trusted(false, "suspended")
@@ -68,7 +68,7 @@ func TestBuildTrust(t *testing.T) {
 	// The row has another key, however that came: the mark was for the one before. How a machine gets a new key is
 	// in same_computer_test.go.
 	got.Status = StatusActive
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
 	trusted(true, "active again")

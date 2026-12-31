@@ -12,6 +12,7 @@ import (
 var (
 	makesTable = regexp.MustCompile(`(?i)\bCREATE TABLE\b`)
 	looksAtAll = regexp.MustCompile(`\berasetest\.(Words|Knows)\(`)
+	showsAll   = regexp.MustCompile(`\berasetest\.Shows\(`)
 )
 
 // Every service that has tables of its own looks with this package at each of them, so a new table, a
@@ -24,7 +25,7 @@ func TestEveryServiceWithTablesLooksAtThem(t *testing.T) {
 	}
 	with := 0
 	for _, service := range services {
-		makes, looks := "", false
+		makes, looks, shows := "", false, false
 		if err := filepath.WalkDir(service, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, ".sql") {
 				return err
@@ -36,6 +37,7 @@ func TestEveryServiceWithTablesLooksAtThem(t *testing.T) {
 			switch test := strings.HasSuffix(path, "_test.go"); {
 			case test:
 				looks = looks || looksAtAll.Match(text)
+				shows = shows || showsAll.Match(text)
 			case makesTable.Match(text):
 				makes = path
 			}
@@ -49,6 +51,9 @@ func TestEveryServiceWithTablesLooksAtThem(t *testing.T) {
 		with++
 		if !looks {
 			t.Errorf("%s makes a table, and no test of this service says with erasetest.Words or erasetest.Knows what becomes of it when a person leaves", makes)
+		}
+		if !shows {
+			t.Errorf("%s makes a table, and no test of this service says with erasetest.Shows that a person who asks what is kept about them gets it", makes)
 		}
 	}
 	if with < 7 {

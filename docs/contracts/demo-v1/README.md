@@ -45,7 +45,7 @@ A picture before `hello`, or of another kind than its `codec` says, is dropped.
 | `{"t":"key","key":"enter"}` | `enter`, `delete`, `tab`, `escape`, `arrow-up`, `arrow-down`, `arrow-left`, `arrow-right`. And `clear`, which our page never sends: it empties the field that has the cursor. Only an Android phone does it, and whoever asks looks first whether a field has the cursor. A relay or a device from before drops the word |
 | `{"t":"button","name":"home"}` | our page sends it only to [the phone of its owner](#the-phone-of-its-owner): a visitor gets the app, and nothing else of the phone |
 | `{"t":"rotate","to":"landscape"}` | or `portrait` |
-| `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture |
+| `{"t":"restart"}` | end the app and start it again. What comes before the app is there is done after that, one thing after the other. So our page sends no touch from `restart` until `running` or `app_stopped`: it was meant for the old picture. Another `restart` before that word is the same one, not a second |
 | `{"t":"link","id":3,"link":"example://connect?to=a&ask=b"}` | [a link](#a-link-of-the-app) for the app, or on [the phone of its owner](#the-phone-of-its-owner) the address of a web page, 1 to 2048 characters of printable ASCII without a space. `id` is a number from 1 that the page gives it |
 | `{"t":"quality","kbps":1500}` | 200 to 6000 |
 | `{"t":"codec","want":"jpeg"}` | or `h264`: the browser cannot show the other one. The device answers with a new `hello` and a key frame |
@@ -81,8 +81,10 @@ A link can hold a secret. It stands in no log and no error, neither of the relay
   for a Mac; `builds_before` = how many builds have to end before a Mac is his: the one that it has now included, and of
   several Macs that all have one only the first that ends. When a Mac has his order the state is `starting`. Without that field nobody
   knows. `none_can` = no Mac that is connected can run it, so it is no line and nobody knows when it opens; it opens by itself when one is
-  back. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
-  last ten took no longer, and until there are ten it is at least 240. `away_seconds`, only while he waits in the line: so long his page
+  back. `could_run`, with it: what kind of computer could, in words for a person ("a Mac with macOS 26 or newer"); without that field none of
+  that kind was here in the last 30 days. The order then stays until workloads-svc ends it after 24 hours, and has the whole time of the line
+  once such a Mac is there. `tells`: its owner gets a mail when it begins. `start_up_to_seconds`, until the first picture: how long a start can take, from the begin on a Mac. All but one of the
+  last ten took no longer, and until there are ten it is at least 240. `away_seconds`, only while he waits in the line, or as the visitor of a link with `none_can`: so long his page
   may be away, and he does not lose his place; 30 s when it closes the connection itself with 1000 or 1001. Without that field a closed
   page ends nothing: a Mac works for him, and the demo runs until somebody ends it. `idle_seconds`: after so long without a touch it ends by itself, and without that
   field it does not. The same comes from `POST /v1/demos/{id}/state`.

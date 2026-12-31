@@ -178,6 +178,10 @@ function machineSentence(md: Record<string, string>): string {
       return "It was set up again. What you had switched on there is asked at the computer again.";
     case "deactivated":
       return "iogrid has stopped it.";
+    case "held": {
+      const says = md["held"] === "true" ? "iogrid has stopped it. It gets nothing new" : "iogrid lets it work again";
+      return md["reason"] ? `${says}: ${md["reason"]}` : `${says}.`;
+    }
     case "build_check_asked":
       return "You asked iogrid to check it.";
     case "removed":

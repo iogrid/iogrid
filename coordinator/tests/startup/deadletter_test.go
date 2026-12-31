@@ -602,6 +602,63 @@ func TestUsageThatCannotBeStored(t *testing.T) {
 	billing.silent(t)
 }
 
+// The first event of a workload is the one that counts. One that does not say how much, or says less than nothing, is put
+// aside, and the right one after it is stored. One that says 0 is right.
+func TestUsageThatDoesNotSayHowMuch(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	addr := freeport.Addr(t)
+	openNATS(t, addr)
+	js, ctx := admin(t, addr), context.Background()
+	billing := find(t, w, "billing-svc", "amounts", addr)
+	billing.start(t, "billing-svc")
+	billing.ready(t)
+	streamConfig(t, js, "BILLING")
+	send := func(event string) {
+		t.Helper()
+		if _, err := js.Publish(ctx, "BILLING.metering.test", []byte(event)); err != nil {
+			t.Fatal(err)
+		}
+		done(t, js, "BILLING", "billing-svc-metering")
+	}
+	stored := func(workload string) string {
+		t.Helper()
+		return fmt.Sprint(billing.query(t, "SELECT quantity, cost_cents FROM usage_event WHERE workload_id = $1", workload))
+	}
+	number, right := `"quantity":7`, `"cost_cents":1`
+	for i, c := range []struct{ field, instead, reason string }{
+		{number, `"amount":7`, "quantity is missing"},
+		{number, `"quantity":-7`, "quantity is negative"},
+		{right, `"cost":1`, "cost_cents is missing"},
+		{right, `"cost_cents":-1`, "cost_cents is negative"},
+	} {
+		workload := uuid.NewString()
+		event := usage(workload, "DOCKER")
+		bad := strings.Replace(event, c.field, c.instead, 1)
+		send(bad)
+		if got := stored(workload); got != "[]" {
+			t.Errorf("%s, and it is stored as %s", c.reason, got)
+		}
+		l := letters(t, js)
+		if len(l) != i+1 || string(l[i].Data) != bad || l[i].Header.Get("Iogrid-Reason") != c.reason {
+			t.Fatalf("%s: the letters are %v", c.reason, l)
+		}
+		for range 2 {
+			send(event)
+		}
+		if got := stored(workload); got != "[[7 1]]" {
+			t.Errorf("%s: the right event after it is stored as %s", c.reason, got)
+		}
+	}
+	workload := uuid.NewString()
+	send(strings.NewReplacer(number, `"quantity":0`, right, `"cost_cents":0`).Replace(usage(workload, "DOCKER")))
+	if got, l := stored(workload), letters(t, js); got != "[[0 0]]" || len(l) != 4 {
+		t.Errorf("an event that says 0 is stored as %s, with %d letters", got, len(l))
+	}
+	eventually(t, "the alarm", func() bool { return len(billing.alarms(t)) == 1 })
+	billing.stop(t)
+}
+
 // Usage that is tried again and again for too long raises an alarm, once a day. What is
 // stored, and a stream without a consumer, raises none, also when the service itself was
 // away for longer.

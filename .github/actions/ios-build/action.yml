@@ -8,15 +8,27 @@ inputs:
     description: Your ioGrid API key for builds (one for the VPN does not work). Pass it from a secret.
     required: true
   command:
-    description: What to run, with bash, in the project folder. Several lines are fine.
-    required: true
+    description: What to run, with bash, in the project folder. Several lines are fine. Needed without test-scheme.
+    default: ''
+  test-scheme:
+    description: |
+      Instead of command: the scheme of Xcode whose tests run on a simulated iPhone. Their
+      report, a film and the screenshots come back, among the results or, when a test fails,
+      in the folder of results-on-failure. The job ends with the exit code of xcodebuild.
+      Needs a newer tool than v0.1.6-cli: an older one builds nothing and says that it does
+      not know the option.
+    default: ''
+  test-device:
+    description: The simulator for test-scheme, for example iPhone 17. Default is the newest iPhone that the Mac has.
+    default: ''
   project-directory:
     description: The folder to send. What .gitignore names stays here.
     default: .
   results:
     description: |
       Patterns of the files to bring back, one in each line, relative to the project
-      folder. Default: .ipa, .xcarchive and simulator .app under build/.
+      folder. Default: .ipa, .xcarchive and simulator .app under build/, and with
+      test-scheme what is said there.
     default: ''
   results-on-failure:
     description: |
@@ -86,6 +98,8 @@ runs:
         IOGRID_BUILD_ENV: ${{ inputs.env }}
         IOGRID_BUILD_SECRETS: ${{ inputs.secrets }}
         IOGRID_BUILD_ALLOW_KEY_FILES: ${{ inputs.allow-key-files }}
+        TEST_SCHEME: ${{ inputs.test-scheme }}
+        TEST_DEVICE: ${{ inputs.test-device }}
         PROJECT_DIR: ${{ inputs.project-directory }}
         OUTPUT_DIR: ${{ inputs.output-directory }}
         SIGNED_BY: ${{ inputs.signed-by }}

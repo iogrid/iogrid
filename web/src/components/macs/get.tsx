@@ -272,7 +272,7 @@ function NextSteps({ system, switches }: { system: SystemId; switches: boolean }
     <div className="mt-4">
       <h3>What happens now</h3>
       {system === "mac" ? (
-        <p className="soft mt-2">If you said yes to phones and apps, the Mac now gets ready. That takes an hour or more, and it has to stay awake. Its page says how far it is.</p>
+        <p className="soft mt-2">If you said yes to phones and apps, the Mac now gets ready. That takes an hour or more. Leave it switched on, a MacBook on its charger and with its lid open. Its page says how far it is.</p>
       ) : null}
       <p className="soft mt-2">{!switches ? BEFORE.connection : system === "mac" ? CONNECTION_OF_A_MAC : CONNECTION}</p>
       <p className="soft mt-2">

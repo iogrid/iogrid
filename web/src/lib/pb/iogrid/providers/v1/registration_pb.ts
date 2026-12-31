@@ -203,6 +203,15 @@ export class HostInfo extends Message<HostInfo> {
    */
   cards: Card[] = [];
 
+  /**
+   * Which model it is, so that it is drawn as its own box whatever its name is. A Mac: what
+   * Apple calls it ("Mac16,10"). Any other computer: "laptop", "desktop" or "server".
+   * Empty: not known. Never a number that belongs to one computer alone.
+   *
+   * @generated from field: string model = 12;
+   */
+  model = "";
+
   constructor(data?: PartialMessage<HostInfo>) {
     super();
     proto3.util.initPartial(data, this);
@@ -222,6 +231,7 @@ export class HostInfo extends Message<HostInfo> {
     { no: 9, name: "docker_available", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 10, name: "tart_available", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 11, name: "cards", kind: "message", T: Card, repeated: true },
+    { no: 12, name: "model", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): HostInfo {

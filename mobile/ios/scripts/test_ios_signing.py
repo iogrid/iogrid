@@ -425,13 +425,13 @@ class OnlyTheUpload(unittest.TestCase):
 
     def test_every_package_comes_by_its_hash_and_is_found(self):
         steps = [step for step in WORKFLOW.read_text().split("\n      - ")
-                 if re.search("pip install|verify-cert|check-groups|unittest", step)]
-        self.assertEqual([step.count("pip install") for step in steps], [1, 0, 1])
+                 if re.search("pip install|verify-cert|check-groups", step)]
+        self.assertEqual([step.count("pip install") for step in steps], [1, 0])
         for step in steps:
-            self.assertRegex(step, r'\n +export PYTHONPATH="\$RUNNER_TEMP/py".*\n +python3 (-m unittest|scripts/ios_sig)')
+            self.assertRegex(step, r'\n +export PYTHONPATH="\$RUNNER_TEMP/py".*\n +python3 scripts/ios_sig')
         for line in re.findall(".*pip install.*", "\n".join(steps)):
             self.assertRegex(line, r'--target "\$RUNNER_TEMP/py" --quiet --require-hashes --only-binary :all: '
-                                   r"-r (scripts/)?requirements\.txt$")
+                                   r"-r scripts/requirements\.txt$")
 
     def test_build_on_our_own_mac(self):
         """It runs the Swift tests, and leaves the signature of the simulator app to Xcode."""
@@ -443,10 +443,8 @@ class OnlyTheUpload(unittest.TestCase):
     def test_no_merge_uploads_the_app(self):
         workflow = WORKFLOW.read_text()
         triggers = workflow.split("\non:\n")[1].split("\nconcurrency:")[0]
-        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch", "pull_request"])
-        upload = workflow.split("\n  build:\n")[1].split("\n  pr-build-validation:\n")[0]
-        self.assertIn("\n    if: github.event_name != 'pull_request'\n", upload)
-        self.assertIn("altool --upload-app", upload)
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["workflow_dispatch"])
+        self.assertIn("altool --upload-app", workflow)
 
 
 if __name__ == "__main__":

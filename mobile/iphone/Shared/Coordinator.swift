@@ -70,8 +70,16 @@ enum Coordinator {
             else { throw Problem.nobodyThere }
             return session
         case 429: throw Problem.shareUsed
-        case 503: throw Problem.nobodyThere
+        case 503: throw (try? JSONDecoder().decode(No.self, from: data))?.isNobodyThere == true ? Problem.nobodyThere : .serviceDown
         default: throw Problem.serviceDown
         }
+    }
+
+    /// Why there is no way. Any other 503 is about our server, or comes from what stands before it.
+    private struct No: Decodable {
+        let code: String?
+        /// What the server said before it had a code.
+        let error: String?
+        var isNobodyThere: Bool { code == "no_provider" || error == "no_peer_available" }
     }
 }

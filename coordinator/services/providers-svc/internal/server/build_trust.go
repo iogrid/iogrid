@@ -26,6 +26,7 @@ type buildTrust struct {
 	MustHave string `json:"must_have,omitempty"`
 	Cut      bool   `json:"cut,omitempty"`
 	Paused   bool   `json:"paused,omitempty"` // by its owner on the website
+	Held     bool   `json:"held,omitempty"`   // by an administrator, store.Provider.Held
 	// SetUpAt: since then another program is there than before. What the one before had to do, nobody does.
 	SetUpAt *time.Time `json:"set_up_at,omitempty"`
 	Country string     `json:"country,omitempty"` // of its address, two capital letters
@@ -101,7 +102,7 @@ func answerBuildTrust(w http.ResponseWriter, r *http.Request, st store.Store, p 
 		a := fault.New(r, err, fault.TryAgain)
 		svcauth.Error(w, a.Status, a.Code, a.Message)
 	default:
-		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Paused: p.Paused(), Country: p.NetworkInfo.CountryCode, Earns: earns, Programs: terms.ForPrograms()}
+		out := buildTrust{Trusted: p.Trusted(), OwnerUserID: p.OwnerUserID, Removed: p.Removed(), MustHave: must, Cut: cut, Paused: p.Paused(), Held: p.Held(), Country: p.NetworkInfo.CountryCode, Earns: earns, Programs: terms.ForPrograms()}
 		if !p.SetUpAt.IsZero() {
 			out.SetUpAt = &p.SetUpAt
 		}

@@ -70,6 +70,9 @@ type HostInfo struct {
 	// Cards are the graphics cards on which a customer's program can run, with their sentence
 	// for the owner where one cannot.
 	Cards []Card
+	// Model is what Apple calls a Mac ("Mac16,10"), or "laptop", "desktop" or "server". Empty:
+	// not known.
+	Model string
 }
 
 // Card is one graphics card, as its own driver names it (providers/v1.Card).
@@ -138,6 +141,10 @@ type Provider struct {
 	RemovedAt  time.Time
 	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
 	PausedAt time.Time
+	// SaysPaused is changed by UpdateLastSeen only: its program has said that it is paused.
+	SaysPaused bool
+	// HeldAt is changed by Hold only. See Held.
+	HeldAt time.Time
 
 	// Hardware is what the program sends with a pairing. Pair alone reads it, and nobody gets it back: the store
 	// keeps mark, which no other package sees. Both are in same_computer.go.
@@ -222,9 +229,12 @@ type EarningsEntry struct {
 type Store interface {
 	// Provider CRUD ------------------------------------------------------
 	CreateProvider(ctx context.Context, p *Provider) error
-	// UpdateProvider stores p as long as the machine has the key of p: whatever was read before it was set up
-	// again is not written over the new program. ErrNotFound then, and for an unknown id.
-	UpdateProvider(ctx context.Context, p *Provider) error
+	// UpdateProvider lets change alter the entry as it is now and returns what is stored. Nobody else
+	// writes it meanwhile, so what change leaves alone stays as somebody else has just made it: a stop,
+	// a name that was erased. change must not call the store. key is the one of the program that speaks:
+	// when the machine was set up again since and has another one, nothing is written over the new
+	// program. ErrNotFound then, and for an unknown id.
+	UpdateProvider(ctx context.Context, id string, key []byte, change func(*Provider)) (*Provider, error)
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
 	DeactivateProvider(ctx context.Context, id, reason string) error
@@ -256,12 +266,17 @@ type Store interface {
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer. key is the one of the program
-	// that is heard: when the machine has another one since, it is ErrNotFound too.
-	UpdateLastSeen(ctx context.Context, id string, key []byte, at time.Time) (paused bool, err error)
+	// surfaced as a warning by the caller). key is the one of the program that is heard: when the machine has
+	// another one since, it is ErrNotFound too. saysPaused is for Provider.SaysPaused. paused, for the
+	// answer: Provider.Paused or Provider.Held.
+	UpdateLastSeen(ctx context.Context, id string, key []byte, at time.Time, saysPaused bool) (paused bool, err error)
 	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
+	// Hold is for Provider.Held, with an audit entry for each word. by is the administrator's user id,
+	// and the owner reads the reason. was: it was held before. ErrNotTrustable: it has no key, so it
+	// cannot connect at all.
+	Hold(ctx context.Context, id string, on bool, by, reason string) (was bool, err error)
 	// CountOwnersAt returns how many owners have an active provider that is
 	// seen under this address and was heard after since.
 	CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error)
@@ -401,6 +416,7 @@ type memStore struct {
 	ai            []AIComputer
 	listeners     map[string][]string // which models a machine shall listen with; "": all
 	terms         map[string]map[string]bool // the last answer of an owner to a version of the terms
+	held          map[string]hold // by the key of the machine
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent
@@ -413,6 +429,7 @@ func NewInMemory() Store {
 		configs:   make(map[string]*SchedulingConfig),
 		tokens:    make(map[string]*PairingToken),
 		programs:  make(map[string]Program),
+		held:      make(map[string]hold),
 		subs:      make(map[string][]chan AuditEvent),
 	}
 }
@@ -456,37 +473,40 @@ func (m *memStore) CreateProvider(_ context.Context, p *Provider) error {
 	return nil
 }
 
-func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
+func (m *memStore) UpdateProvider(_ context.Context, id string, key []byte, change func(*Provider)) (*Provider, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.providers[p.ID]; !exists {
-		return ErrNotFound
+	was, ok := m.providers[id]
+	if !ok {
+		return nil, ErrNotFound
 	}
-	copy := *p
-	was := m.providers[p.ID]
-	if !bytes.Equal(was.PublicKey, p.PublicKey) {
-		return ErrNotFound
+	if !bytes.Equal(was.PublicKey, key) {
+		return nil, ErrNotFound
 	}
-	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
-	copy.Hardware, copy.mark, copy.sameAs, copy.SetUpAt = "", was.mark, was.sameAs, was.SetUpAt
+	copy := *was
+	change(&copy)
+	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
+	copy.PausedAt, copy.HeldAt, copy.SaysPaused = was.PausedAt, was.HeldAt, was.SaysPaused
+	copy.PublicKey, copy.Hardware, copy.mark, copy.sameAs, copy.SetUpAt = was.PublicKey, "", was.mark, was.sameAs, was.SetUpAt
 	copy.before, copy.twoComputers, copy.oldKeySeenAt = was.before, was.twoComputers, was.oldKeySeenAt
-	m.providers[p.ID] = &copy
-	return nil
+	m.providers[id] = &copy
+	out := copy
+	return &out, nil
 }
 
 // UpdateLastSeen bumps the last_seen_at timestamp on a single provider.
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, key []byte, at time.Time) (bool, error) {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, key []byte, at time.Time, saysPaused bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
 	if !ok || !bytes.Equal(p.PublicKey, key) {
 		return false, ErrNotFound
 	}
-	p.LastSeenAt = at
-	return p.Paused(), nil
+	p.LastSeenAt, p.SaysPaused = at, saysPaused
+	return p.Paused() || p.Held(), nil
 }
 
 func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {
@@ -716,6 +736,7 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time, last lastPairing
 		if len(p.mark) == 0 {
 			p.mark = was.mark
 		}
+		p.SaysPaused = was.SaysPaused // until its program speaks for itself
 		p.sameAs, p.SetUpAt = was.sameAs, was.SetUpAt
 		p.before, p.twoComputers, p.oldKeySeenAt = was.before, was.twoComputers, was.oldKeySeenAt
 		if name == "" { // the computer does not say it, and it has one
@@ -778,11 +799,15 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 	if err != nil {
 		return nil, err
 	}
+	if from := heldBefore(p, was, owned); from != nil {
+		events = m.holdToo(p, from)
+	}
 	if was != nil && !bytes.Equal(was.PublicKey, p.PublicKey) {
-		events = setUpAgain(p, was, earns(was, m.wordsOf(was.ID)))
+		events = append(events, setUpAgain(p, was, earns(was, m.wordsOf(was.ID)))...)
 		m.ai = slices.DeleteFunc(m.ai, func(c AIComputer) bool { return c.ProviderID == p.ID })
 		m.programs[p.ID] = Program{Always: m.programs[p.ID].Always}
 	}
+	p.HeldAt = m.held[string(p.PublicKey)].at
 	stored := *p
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID

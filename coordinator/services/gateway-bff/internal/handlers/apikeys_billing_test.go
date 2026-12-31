@@ -78,6 +78,8 @@ func TestBillingAPIKeyStore_CreateHappyPath(t *testing.T) {
 				Id:          &commonv1.UUID{Value: keyID.String()},
 				WorkspaceId: &commonv1.UUID{Value: wsID.String()},
 				Label:       "deploy bot",
+				Scope:       "builds",
+				DailyLimit:  5e9,
 				LastFour:    "ab12",
 				CreatedAt:   timestamppb.New(now),
 			},
@@ -87,7 +89,7 @@ func TestBillingAPIKeyStore_CreateHappyPath(t *testing.T) {
 	store := NewBillingAPIKeyStore(fake)
 
 	maker := uuid.New()
-	got, err := store.Create(context.Background(), wsID, maker, "deploy bot")
+	got, err := store.Create(context.Background(), wsID, maker, NewKey{Label: "deploy bot", Scope: "builds", DailyLimit: 5e9})
 	if err != nil {
 		t.Fatalf("Create: unexpected error %v", err)
 	}
@@ -99,6 +101,9 @@ func TestBillingAPIKeyStore_CreateHappyPath(t *testing.T) {
 	}
 	if got.Label != "deploy bot" {
 		t.Fatalf("label: want %q got %q", "deploy bot", got.Label)
+	}
+	if got.Scope != "builds" || got.DailyLimit != 5e9 {
+		t.Fatalf("what it is for: %+v", got)
 	}
 	if got.Prefix != "iog_…ab12" {
 		t.Fatalf("prefix: want %q got %q", "iog_…ab12", got.Prefix)
@@ -114,8 +119,8 @@ func TestBillingAPIKeyStore_CreateHappyPath(t *testing.T) {
 	if fake.lastCreate.GetWorkspaceId().GetValue() != wsID.String() {
 		t.Fatalf("wire ws_id mismatch: %s", fake.lastCreate.GetWorkspaceId().GetValue())
 	}
-	if fake.lastCreate.GetUserId().GetValue() != maker.String() || fake.lastCreate.GetScope() != "" {
-		t.Fatalf("who makes it, and a key for everything: %v", fake.lastCreate)
+	if fake.lastCreate.GetUserId().GetValue() != maker.String() || fake.lastCreate.GetScope() != "builds" || fake.lastCreate.GetDailyLimit() != 5e9 {
+		t.Fatalf("who makes it, what it is for and what it may cost: %v", fake.lastCreate)
 	}
 	if fake.lastCreate.GetLabel() != "deploy bot" {
 		t.Fatalf("wire label mismatch: %q", fake.lastCreate.GetLabel())
@@ -127,7 +132,7 @@ func TestBillingAPIKeyStore_CreatePropagatesError(t *testing.T) {
 		createErr: connect.NewError(connect.CodePermissionDenied, errors.New("not owner of workspace")),
 	}
 	store := NewBillingAPIKeyStore(fake)
-	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), "x")
+	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), NewKey{Label: "x"})
 	if err == nil {
 		t.Fatal("Create: expected error from underlying client, got nil")
 	}
@@ -138,7 +143,7 @@ func TestBillingAPIKeyStore_CreateNilApiKeyIsError(t *testing.T) {
 		createResp: &billingv1.CreateApiKeyResponse{ApiKey: nil, PlaintextKey: "iog_sk_…"},
 	}
 	store := NewBillingAPIKeyStore(fake)
-	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), "x")
+	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), NewKey{Label: "x"})
 	if err == nil {
 		t.Fatal("Create: expected error on nil ApiKey in response, got nil")
 	}
@@ -154,7 +159,7 @@ func TestBillingAPIKeyStore_CreateBadIDIsError(t *testing.T) {
 		},
 	}
 	store := NewBillingAPIKeyStore(fake)
-	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), "x")
+	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), NewKey{Label: "x"})
 	if err == nil {
 		t.Fatal("Create: expected parse error on malformed id, got nil")
 	}

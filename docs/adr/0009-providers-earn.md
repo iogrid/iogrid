@@ -192,7 +192,7 @@ An owner who is paid at its end would wait for weeks, or for ever. So:
 **Each charged slice is a part of the build, and each part is an earning of its own**, written in the same transaction as the renewal of the hold. Part 1, 2, 3 … are the slices, part 0 is what the close charges: the whole of a build, or the rest of a phone after its last slice. Everything
 that this record says of a build holds for a part: its own minutes and charge, 85 %, the moment from which it can be paid, one payout at a time (the unique index is now on build **and** part). A phone of 40 days is paid out like many small builds, on the test network every few minutes.
 
-- **What is charged** is what `build-gateway` measured since the start, in full minutes, less what was charged before. The number only grows: a renewal that is repeated, comes late or says less charges nothing and earns nothing. Never more than what was reserved, so the customer's credit covers every part, and a payout is always covered by a charge.
+- **What is charged** is what `build-gateway` measured from the start until the last sign of life of the Mac, in full minutes, less what was charged before. So the owner earns nothing for the time in which his Mac was silent. The number only grows: a renewal that is repeated, comes late or says less charges nothing and earns nothing. Never more than what was reserved, so the customer's credit covers every part, and a payout is always covered by a charge.
 - **A phone counts from its first picture until somebody ends it,** for the bill of the customer and for the earning alike: the 85 % are always taken from the minutes that the customer
   pays. While the machine starts, a minute for Android and two for an iPhone, and while it stops, nobody pays and nobody earns ([ADR 0004](./0004-paying-for-builds.md), section 4).
 - **Time without a line** to the phone is not charged, and so not earned, as far as it is free ([ADR 0004](./0004-paying-for-builds.md), section 4). `build-gateway` leaves it out of the minutes that it sends with a slice, and says it at the close as `idle_seconds`. A gap of which it hears only after a slice has charged it stays charged.
@@ -289,7 +289,8 @@ The reading, the sum and the failures are in one file, `web/src/lib/wallet.tsx`.
 ## Before real money
 
 None of this is built, and the service refuses the main network until a new record answers it: bought and given credit apart · a proof build before a Mac's first paid one, and the question whether the owner belongs to the customer's workspace · `payout-svc` asks `build-gateway` for the builds, so that the ledger alone cannot invent one ·
-a person's approval above an amount · a wallet with more than one signature · who may be paid at all (identity, countries, tax) · a price of GRID in money · the whole address of a Ping wallet, on both sides, where a person says that it is his, and a web address as the link to Ping · a way for an operator to free a wallet from the account that it belongs to.
+a person's approval above an amount · a wallet with more than one signature · who may be paid at all (identity, countries, tax) · a price of GRID in money · the whole address of a Ping wallet, on both sides, where a person says that it is his, and a web address as the link to Ping · a way for an operator to free a wallet from the account that it belongs to ·
+how long a part of a phone waits before it is paid out: on the test network it is 10 minutes (`IOGRID_EARNING_AGE`), and what an operator gives back to the customer after that is our own loss.
 
 ## Work
 

@@ -71,9 +71,7 @@ func (h HTTP) Mount(r chi.Router) {
 		}))
 		h.routes(r, func(r *http.Request) Customer {
 			id, _ := auth.IdentityFrom(r.Context())
-			// As a name and not as the id of a key: billing-svc gives nothing more to an order whose key has ended,
-			// and the programs of a team would stop when the person leaves who has connected something.
-			return Customer{WorkspaceID: id.WorkspaceID, UserID: id.UserID, KeyName: "programs:" + id.KeyName}
+			return Customer{WorkspaceID: id.WorkspaceID, UserID: id.UserID, KeyName: byKey + id.KeyName}
 		})
 	})
 	r.Route(inside, func(r chi.Router) {
@@ -89,7 +87,7 @@ func (h HTTP) Mount(r chi.Router) {
 		}, h.on)
 		h.routes(r, func(r *http.Request) Customer {
 			workspace := chi.URLParam(r, "workspace")
-			return Customer{WorkspaceID: workspace, UserID: r.Header.Get("X-Iogrid-User-Id"), KeyName: "programs:" + workspace}
+			return Customer{WorkspaceID: workspace, UserID: r.Header.Get("X-Iogrid-User-Id"), KeyName: byKey + workspace}
 		})
 	})
 	r.Route(ofQueue, func(r chi.Router) {

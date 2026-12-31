@@ -99,7 +99,11 @@ func TestWhoCallsIsCounted(t *testing.T) {
 			cluster.NoDoor(t, workload.BillingSvc, r, c)
 			return nil
 		}
-		cluster.Door(t, workload.BillingSvc, r, c, "Authorization", from)
+		may := []string{from}
+		if method+" "+route == "GET /v1/credit/accounts/{workspaceID}" { // the door for AI asks before it reads a call
+			may = append(may, workload.ProgramGateway)
+		}
+		cluster.Door(t, workload.BillingSvc, r, c, "Authorization", may...)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

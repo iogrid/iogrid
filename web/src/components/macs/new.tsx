@@ -141,7 +141,7 @@ export function WhatItBrings(visitor: Visitor) {
             title="It needs room"
             more={!visitor.switches ? `${BEFORE.macNeeds} ${BEFORE.macDisk}` : `Android phones take ${android.taken} GB of the disk, iPhones ${withXcode.taken} to ${withoutXcode.taken}. To begin, ${android.free} GB have to be free for Android, and ${withXcode.free} to ${withoutXcode.free} for iPhones. You choose at the Mac.`}
           />
-          <Row title="It has to be awake" more="A Mac that sleeps takes no work. First it gets ready, for an hour or more, and then we look at it, within a day." />
+          <Row title="It has to be awake" more="A Mac that sleeps takes no work. On the charger it stays awake by itself, until you switch that off at the Mac. First it gets ready, for an hour or more, and then we look at it, within a day." />
           <Row title="You can stop at any time" more="Take it out here from any device, and remove the program at the Mac with one line. What it earned stays yours." />
         </Rows>
       </Section>
@@ -178,7 +178,7 @@ export function SmallMac(visitor: Visitor) {
               more="Each phone runs in a computer of its own inside your Mac, which is deleted afterwards. You switch it on yourself, at the Mac."
             />
             <Row title="It needs room" more={`Android phones take ${android.taken} GB of the disk. To begin, ${android.free} GB have to be free.`} />
-            <Row title="It has to be awake" more="A Mac that sleeps takes no work. First it gets ready, for an hour or more, and then we look at it, within a day." />
+            <Row title="It has to be awake" more="A Mac that sleeps takes no work. On the charger it stays awake by itself, until you switch that off at the Mac. First it gets ready, for an hour or more, and then we look at it, within a day." />
           </Rows>
         </Section>
         <Foot />

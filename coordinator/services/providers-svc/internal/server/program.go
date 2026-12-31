@@ -234,6 +234,9 @@ type MachineProgram struct {
 	// OldKeySeenAt is there while another computer says that it is this one, with the key that this one had before it
 	// was set up again: when it said so last. The owner reads what to do.
 	OldKeySeenAt *time.Time `json:"old_key_seen_at,omitempty"`
+	// StoppedAt: since then an administrator has stopped it (store.Provider.Held), and why, for its owner.
+	StoppedAt  *time.Time `json:"stopped_at,omitempty"`
+	StoppedWhy string     `json:"stopped_why,omitempty"`
 }
 
 // tellsOldKey is how long after its last sign the owner reads of a computer with an old key. It says something every
@@ -263,6 +266,9 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 	}
 	if !p.OldKeySeenAt.IsZero() && now.Sub(p.OldKeySeenAt) < tellsOldKey {
 		out.OldKeySeenAt = &p.OldKeySeenAt
+	}
+	if !p.HeldAt.IsZero() {
+		out.StoppedAt, out.StoppedWhy = &p.HeldAt, p.HeldWhy
 	}
 	if p.SaidAt.IsZero() {
 		out.State = "old"

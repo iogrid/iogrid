@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 
@@ -55,6 +56,13 @@ func (h *hands) take(ctx context.Context) (wire.Message, error) {
 			return wire.Message{}, ctx.Err()
 		}
 	}
+}
+
+// forget takes the waiting ones of this kind out. The others stay, in their order.
+func (h *hands) forget(what string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.waiting = slices.DeleteFunc(h.waiting, func(m wire.Message) bool { return m.T == what })
 }
 
 // A key of the HID table 7, and the ones that are held with it: bit 1 = shift, bit 3 = command.

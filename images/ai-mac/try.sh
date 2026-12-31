@@ -12,7 +12,7 @@ set -uo pipefail
 [ $# -gt 0 ] || set -- tools pack list program models all listens voices tests
 R=$(pwd -P)
 B=/private/var/tmp/iogrid-ai
-NAME=ai-mac-3
+NAME=ai-mac-4
 # The release that has the models, as PACK.models says it.
 MODELS=ai-mac-1
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 CARGO_TERM_COLOR=never

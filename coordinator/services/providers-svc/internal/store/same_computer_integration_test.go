@@ -94,7 +94,7 @@ func TestSameComputer_OldProgramAtTheSameMoment(t *testing.T) {
 				}
 			})
 			wg.Go(func() {
-				if err := a.s.UpdateProvider(ctx, old); err != nil && !errors.Is(err, ErrNotFound) {
+				if err := put(ctx, a.s, old); err != nil && !errors.Is(err, ErrNotFound) {
 					a.Error(err)
 				}
 			})

@@ -25,6 +25,7 @@ import (
 //	DELETE /api/v1/customer/phones/{id}/apps/{app}?workspace_id=...
 //	POST   /api/v1/customer/phones/{id}/open?workspace_id=... {"version": 7, "now": true}, or nothing
 //	POST   /api/v1/customer/phones/{id}/pause?workspace_id=...
+//	POST   /api/v1/customer/phones/{id}/tell?workspace_id=...
 //	POST   /api/v1/customer/phones/{id}/bring-back?workspace_id=...
 
 // Phones lists the phones of a workspace.
@@ -129,6 +130,12 @@ func (a *API) OpenPhone(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := json.Marshal(map[string]any{"version": in.Version, "now": in.Now, "user": signedIn(r)})
 	a.onePhone(w, r, "/open", body)
+}
+
+// TellPhone lets whoever is signed in have a mail when the phone begins, for which no computer is connected now.
+func (a *API) TellPhone(w http.ResponseWriter, r *http.Request) {
+	body, _ := json.Marshal(map[string]any{"user": signedIn(r)})
+	a.onePhone(w, r, "/tell", body)
 }
 
 // PhoneStep is one of the things that a phone can be told: pause or bring-back.

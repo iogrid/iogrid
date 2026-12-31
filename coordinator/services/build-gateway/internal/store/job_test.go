@@ -22,6 +22,7 @@ func TestPersistedJob_EveryFieldSurvives(t *testing.T) {
 
 		ArtifactPathsOnFailure: []string{"l"}, ArtifactsOnFailure: []builds.Artifact{{Name: "y", Key: "k2", UploadedAt: now}},
 		Failure: builds.FailureCommand, Measured: &builds.Measured{Xcode: "26.5", Simulators: []builds.Simulator{{Name: "iPhone 17", OS: "iOS 26.5"}}},
+		Errors: []builds.BuildError{{Text: "error: x", File: "a.swift", Line: 3}},
 	}
 	for v, i := reflect.ValueOf(in), 0; i < v.NumField(); i++ {
 		// These two have a table of their own.

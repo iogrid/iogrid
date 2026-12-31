@@ -6,7 +6,7 @@ const AGAIN =
 const CLOSED = `This page is closed. If a new one has opened, go on there. To open one: ${AGAIN}`;
 /** Between two looks, in ms. */
 const LOOK = 2000;
-/** The program starts again when the first switch changes, and nobody answers for a while: it is gone after so
+/** The program starts again when the switch of the AI changes, and nobody answers for a while: it is gone after so
  * many looks. When it is back it knows this page no more, and `iogridd services` opens a new one. */
 const PATIENCE = 36;
 
@@ -89,6 +89,26 @@ function renew(where, what, parts) {
   }
 }
 
+/** `125` is "2 hours and 5 minutes". */
+function long(minutes) {
+  const some = (many, one) => (many ? [`${many} ${one}${many === 1 ? "" : "s"}`] : []);
+  return [...some(Math.floor(minutes / 60), "hour"), ...some(minutes % 60, "minute")].join(" and ");
+}
+
+function awake({ on, builds, slept }) {
+  by("awake-on").checked = on;
+  const last = slept && (slept.hours === 1 ? "last hour" : `last ${slept.hours} hours`);
+  say(
+    by("awake-how"),
+    [
+      !on && builds && "This Mac may sleep, and hears of no order then.",
+      slept && (slept.minutes ? `In the ${last} it slept for ${long(slept.minutes)}.` : `In the ${last} it did not sleep.`),
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+
 function models(now) {
   const its = by("models-on");
   its.checked = now.on;
@@ -129,8 +149,14 @@ function help(now) {
 }
 
 function show(now) {
-  say(words, now.wrong ?? "Each of the three is off until you switch it on.");
+  say(
+    words,
+    now.wrong ??
+      "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other three is off until you switch it on.",
+  );
   words.classList.toggle("wrong", now.wrong !== null);
+  awake(now.awake);
+  by("direct-on").checked = now.demo_direct;
   models(now.models);
   help(now);
   const first = by("parts").hidden;
@@ -167,6 +193,8 @@ function wants(what) {
   });
 }
 
+by("awake-on").addEventListener("change", (e) => wants({ do: "awake", on: e.target.checked }));
+by("direct-on").addEventListener("change", (e) => wants({ do: "demo-direct", on: e.target.checked }));
 by("models-on").addEventListener("change", (e) => wants({ do: "models", on: e.target.checked }));
 by("help-on").addEventListener("change", (e) => wants({ do: "help", on: e.target.checked }));
 by("others-on").addEventListener("change", (e) => wants({ do: "help-others", on: e.target.checked }));

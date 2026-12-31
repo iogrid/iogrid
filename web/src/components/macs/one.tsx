@@ -270,7 +270,7 @@ function ThisMac({ mac, switches, again, others }: { mac: HomeMac; switches: boo
             The program stays on it until you remove it there: <code>iogridd uninstall</code>
           </React.Fragment>,
           mac.state === "stopped"
-            ? "You cannot connect it again as long as ioGrid has stopped it."
+            ? "ioGrid has stopped it. Taking it out and connecting it again does not end that."
             : `You can connect it again at any time.${about.check?.checked ? " ioGrid then looks at it anew." : ""}`,
         ]}
         yes="Take it out"

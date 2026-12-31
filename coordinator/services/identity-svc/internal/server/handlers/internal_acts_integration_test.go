@@ -59,14 +59,18 @@ func TestActs(t *testing.T) {
 	if acts, more := list(""); len(acts) != 0 || more {
 		t.Errorf("before the first: %v %v", acts, more)
 	}
-	first := begin("POST /credit/grants", `{"amount":"5"}`)
+	first := begin("POST /credit/grants", `{"amount":"5"},"before":{"available":"1"}`)
 	begin("GET /people", `{}`)
-	call(token, "POST", "/internal/v1/acts/"+first+"/end", `{"status":200}`, 204)
+	call(token, "POST", "/internal/v1/acts/"+first+"/end", `{"status":200,"after":{"available":"6"}}`, 204)
 	call(token, "POST", "/internal/v1/acts/"+first+"/end", `{"status":500}`, 204) // the first word stays
 	acts, _ := list("")
 	if len(acts) != 2 || acts[0].Act != "GET /people" || acts[0].Status != nil || acts[1].By != by ||
 		acts[1].Status == nil || *acts[1].Status != 200 || string(acts[1].Said) != `{"amount": "5"}` && string(acts[1].Said) != `{"amount":"5"}` {
 		t.Errorf("the list: %+v", acts)
+	}
+	flat := func(raw json.RawMessage) string { return strings.ReplaceAll(string(raw), " ", "") }
+	if flat(acts[1].Before) != `{"available":"1"}` || flat(acts[1].After) != `{"available":"6"}` || acts[0].Before != nil || acts[0].After != nil {
+		t.Errorf("how it stood: %s to %s, and with a look %s to %s", acts[1].Before, acts[1].After, acts[0].Before, acts[0].After)
 	}
 
 	for _, body := range []string{"", "{}", `{"by":"` + by.String() + `"}`, `{"act":"GET /people"}`, `{"by":"` + by.String() + `","act":"` + strings.Repeat("a", 301) + `"}`} {

@@ -162,7 +162,7 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 			supported_types, gpu_enabled, ios_build_enabled,
 			public_key, registered_at, last_seen_at,
 			is_primary, host_macos_version, android_build_enabled,
-			program_enabled, internet_enabled, cards
+			program_enabled, internet_enabled, cards, model
 		) VALUES (
 			$1, $2, $3, $4,
 			$5, $6, $7, $8,
@@ -173,7 +173,7 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 			$23, $24, $25,
 			$26, $27, $28,
 			$29, $30, $31,
-			$32, $33, $34
+			$32, $33, $34, $35
 		)`,
 		id, owner, pr.DisplayName, string(pr.Status),
 		nullString(string(pr.HostInfo.Platform)), nullString(pr.HostInfo.Architecture), nullString(pr.HostInfo.OSVersion), nullString(pr.HostInfo.DaemonVersion),
@@ -184,7 +184,7 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 		emptyStrings(pr.Capabilities.SupportedTypes), pr.Capabilities.GPUEnabled, pr.Capabilities.IOSBuildEnabled,
 		pr.PublicKey, pr.RegisteredAt, pr.LastSeenAt,
 		pr.IsPrimary, int32(pr.Capabilities.HostMacosVersion), pr.Capabilities.AndroidBuildEnabled,
-		pr.Capabilities.ProgramEnabled, pr.Capabilities.InternetEnabled, cardsColumn(pr.HostInfo.Cards),
+		pr.Capabilities.ProgramEnabled, pr.Capabilities.InternetEnabled, cardsColumn(pr.HostInfo.Cards), nullString(pr.HostInfo.Model),
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -200,14 +200,15 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, key []byte, at time.Time) (paused bool, err error) {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, key []byte, at time.Time, saysPaused bool) (paused bool, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return false, ErrNotFound
 	}
 	err = p.pool.QueryRow(ctx, `
-		UPDATE providers SET last_seen_at = $2 WHERE id = $1 AND public_key IS NOT DISTINCT FROM $3
-		RETURNING paused_at IS NOT NULL`, id, at, key).Scan(&paused)
+		UPDATE providers SET last_seen_at = $2, says_paused = $3 WHERE id = $1 AND public_key IS NOT DISTINCT FROM $4
+		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key)`,
+		id, at, saysPaused, key).Scan(&paused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound
 	}
@@ -229,21 +230,35 @@ func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.
 	return owners, nil
 }
 
-func (p *pgStore) UpdateProvider(ctx context.Context, pr *Provider) error {
-	return updateProvider(ctx, p.pool, pr, time.Now().UTC())
+func (p *pgStore) UpdateProvider(ctx context.Context, idStr string, key []byte, change func(*Provider)) (out *Provider, err error) {
+	id, err := parseUUID("id", idStr)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if out, err = lockProvider(ctx, tx, id); err != nil {
+			return err
+		}
+		if !bytes.Equal(out.PublicKey, key) {
+			return ErrNotFound
+		}
+		change(out)
+		out.LastSeenAt = time.Now().UTC().Truncate(time.Microsecond)
+		return updateProvider(ctx, tx, out, out.LastSeenAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// execer is the pool or a transaction.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Time) error {
+// updateProvider writes all of pr, so tx has to hold the lock of its row since before pr was read.
+func updateProvider(ctx context.Context, tx pgx.Tx, pr *Provider, seenAt time.Time) error {
 	id, err := parseUUID("id", pr.ID)
 	if err != nil {
 		return err
 	}
-	tag, err := db.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE providers SET
 			display_name = $2,
 			status = $3,
@@ -255,7 +270,7 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 			supported_types = $22, gpu_enabled = $23, ios_build_enabled = $24,
 			last_seen_at = $26,
 			host_macos_version = $27, android_build_enabled = $28,
-			program_enabled = $29, internet_enabled = $30, cards = $31
+			program_enabled = $29, internet_enabled = $30, cards = $31, model = $32
 		WHERE id = $1 AND public_key IS NOT DISTINCT FROM $25`,
 		id, pr.DisplayName, string(pr.Status),
 		nullString(string(pr.HostInfo.Platform)), nullString(pr.HostInfo.Architecture), nullString(pr.HostInfo.OSVersion), nullString(pr.HostInfo.DaemonVersion),
@@ -265,7 +280,7 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 		nullString(pr.NetworkInfo.RegionSlug), nullString(pr.NetworkInfo.RegionName), nullString(pr.NetworkInfo.CountryCode),
 		emptyStrings(pr.Capabilities.SupportedTypes), pr.Capabilities.GPUEnabled, pr.Capabilities.IOSBuildEnabled,
 		pr.PublicKey, seenAt, int32(pr.Capabilities.HostMacosVersion), pr.Capabilities.AndroidBuildEnabled,
-		pr.Capabilities.ProgramEnabled, pr.Capabilities.InternetEnabled, cardsColumn(pr.HostInfo.Cards),
+		pr.Capabilities.ProgramEnabled, pr.Capabilities.InternetEnabled, cardsColumn(pr.HostInfo.Cards), nullString(pr.HostInfo.Model),
 	)
 	if err != nil {
 		return fmt.Errorf("update provider: %w", err)
@@ -315,11 +330,13 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		androidBuild         bool
 		program, internet    bool
 		cards                []Card
+		model                *string
 		trustedAt            *time.Time
 		trustedBy            *uuid.UUID
 		trust                BuildTrust
 		removedAt            *time.Time
-		pausedAt             *time.Time
+		pausedAt, heldAt     *time.Time
+		saysPaused           bool
 		mark                 []byte
 		sameAs               *uuid.UUID
 		setUpAt              *time.Time
@@ -337,8 +354,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&supportedTypes, &gpuEnabled, &iosBuild,
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
-		&program, &internet, &cards,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &mark, &sameAs, &setUpAt, &two, &oldKeySeenAt, &check, &before,
+		&program, &internet, &cards, &model,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &saysPaused, &heldAt,
+		&mark, &sameAs, &setUpAt, &two, &oldKeySeenAt, &check, &before,
 	); err != nil {
 		return nil, err
 	}
@@ -367,6 +385,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		IsPrimary:    isPrimary,
 		BuildTrust:   trust,
 		Check:        asked,
+		SaysPaused:   saysPaused,
 		mark:         mark,
 		before:       programsBefore,
 		twoComputers: two,
@@ -382,6 +401,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 			DockerAvailable: dockerAvail,
 			TartAvailable:   tartAv,
 			Cards:           cards,
+			Model:           strPtr(model),
 		},
 		NetworkInfo: NetworkInfo{
 			PublicIP:       strPtr(publicIP),
@@ -410,6 +430,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if pausedAt != nil {
 		p.PausedAt = pausedAt.UTC()
 	}
+	if heldAt != nil {
+		p.HeldAt = heldAt.UTC()
+	}
 	if setUpAt != nil {
 		p.SetUpAt = setUpAt.UTC()
 	}
@@ -432,9 +455,10 @@ const selectProviderCols = `
 	supported_types, gpu_enabled, ios_build_enabled,
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
-	program_enabled, internet_enabled, cards,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, computer_mark, maybe_same_as, set_up_at,
-	two_computers, old_key_seen_at, ` + selectCheck + `, ` + selectBefore
+	program_enabled, internet_enabled, cards, model,
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, says_paused,
+	(SELECT h.held_at FROM held_computers h WHERE h.public_key = providers.public_key),
+	computer_mark, maybe_same_as, set_up_at, two_computers, old_key_seen_at, ` + selectCheck + `, ` + selectBefore
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -702,6 +726,13 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 		UPDATE providers SET is_primary = FALSE WHERE owner_user_id = $1 AND is_primary AND removed_at IS NOT NULL`, owner); err != nil {
 		return fmt.Errorf("clear a removed primary: %w", err)
 	}
+	// Nobody stops the machine between the look at its entry and the change of it. With a new key its entry is one
+	// with the same mark.
+	if _, err := tx.Exec(ctx, `
+		SELECT FROM providers WHERE owner_user_id = $1 AND (public_key = $2 OR computer_mark = $3) ORDER BY id FOR UPDATE`,
+		owner, pr.PublicKey, pr.Hardware.of(owner.String())); err != nil {
+		return fmt.Errorf("lock the entry of the machine: %w", err)
+	}
 	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
 	if err != nil {
 		return fmt.Errorf("read the owner's providers: %w", err)
@@ -720,6 +751,7 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if err != nil {
 		return err
 	}
+	from := heldBefore(pr, was, owned)
 	var events []AuditEvent
 	if was != nil {
 		if !bytes.Equal(was.PublicKey, pr.PublicKey) {
@@ -738,6 +770,13 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	}
 	if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = $2, maybe_same_as = $3 WHERE id = $1`, pr.ID, pr.mark, nullUUID(pr.sameAs)); err != nil {
 		return fmt.Errorf("keep the mark of the hardware: %w", err)
+	}
+	if from != nil {
+		held, err := holdToo(ctx, tx, pr, from)
+		if err != nil {
+			return err
+		}
+		events = append(events, held...)
 	}
 	if was == nil && len(pr.mark) > 0 { // besides
 		if _, err := tx.Exec(ctx, `UPDATE providers SET old_key_seen_at = NULL WHERE owner_user_id = $1 AND computer_mark = $2`, owner, pr.mark); err != nil {

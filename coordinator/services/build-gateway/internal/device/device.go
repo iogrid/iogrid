@@ -46,8 +46,15 @@ const (
 	mostOpen = 5000
 )
 
-// Scopes are what a key can be for, and a question has exactly one.
-var Scopes = []string{"ai", "programs"}
+// Programs is what the customers' programs say about a key for them.
+type Programs struct {
+	// May says whether the programs of this workspace are taken.
+	May func(workspaceID string) bool
+	// GridADay is what all programs of a workspace may cost in a day, "500".
+	GridADay string
+}
+
+const forPrograms = "programs"
 
 // The answers to a program that has no key (yet), in the words of RFC 8628 and RFC 6749.
 var (
@@ -67,6 +74,8 @@ func (r refusal) Error() string { return "device: " + string(r) }
 var (
 	// ErrCode is for the person: nobody waits with this code.
 	ErrCode = errors.New("device: nobody waits with this code")
+	// ErrOff is for the person too: no programs are taken from this workspace, so a key for them would be good for nothing.
+	ErrOff = errors.New("device: no programs from this workspace")
 	// ErrMaybe: a key may have been made whose text is lost.
 	ErrMaybe = errors.New("device: there may be a key already")
 	// ErrFull: too many questions are open.
@@ -86,6 +95,8 @@ type Ask struct {
 	Scope string    `json:"scope"`
 	Code  string    `json:"code"`
 	Until time.Time `json:"until"`
+	// GridADay is what the programs of a workspace may cost in a day. Only with the scope programs.
+	GridADay string `json:"grid_a_day,omitempty"`
 }
 
 // Answer is what a person says to a question.
@@ -96,15 +107,24 @@ type Answer struct {
 
 // Service answers the questions.
 type Service struct {
-	tables *Tables
-	keys   Keys
-	logger *slog.Logger
-	now    func() time.Time
+	tables   *Tables
+	keys     Keys
+	programs *Programs
+	logger   *slog.Logger
+	now      func() time.Time
 }
 
-// New needs all three.
-func New(tables *Tables, keys Keys, logger *slog.Logger) *Service {
-	return &Service{tables: tables, keys: keys, logger: logger, now: time.Now}
+// New needs all but programs: without them nobody gets a key for programs.
+func New(tables *Tables, keys Keys, programs *Programs, logger *slog.Logger) *Service {
+	return &Service{tables: tables, keys: keys, programs: programs, logger: logger, now: time.Now}
+}
+
+// scopes are what a key can be for, and a question has exactly one.
+func (s *Service) scopes() []string {
+	if s.programs == nil {
+		return []string{"ai"}
+	}
+	return []string{"ai", forPrograms}
 }
 
 var (
@@ -118,7 +138,7 @@ func (s *Service) Ask(ctx context.Context, client, name, scope string) (Asked, e
 	if !clientForm.MatchString(client) || !nameForm.MatchString(name) {
 		return Asked{}, ErrRequest
 	}
-	if !slices.Contains(Scopes, scope) {
+	if !slices.Contains(s.scopes(), scope) {
 		return Asked{}, ErrScope
 	}
 	secret := make([]byte, 32)
@@ -186,7 +206,11 @@ func (s *Service) Look(ctx context.Context, code string) (Ask, error) {
 	if !ok {
 		return Ask{}, ErrCode
 	}
-	return s.tables.look(ctx, plain, s.now())
+	ask, err := s.tables.look(ctx, plain, s.now())
+	if err == nil && ask.Scope == forPrograms && s.programs != nil {
+		ask.GridADay = s.programs.GridADay
+	}
+	return ask, err
 }
 
 // Say answers it, once.
@@ -197,6 +221,15 @@ func (s *Service) Say(ctx context.Context, code string, a Answer) error {
 	}
 	if a.Yes && (a.WorkspaceID == "" || a.UserID == "") {
 		return errors.New("device: a yes without a workspace or a person")
+	}
+	if a.Yes {
+		ask, err := s.tables.look(ctx, plain, s.now())
+		if err != nil {
+			return err
+		}
+		if ask.Scope == forPrograms && (s.programs == nil || !s.programs.May(a.WorkspaceID)) {
+			return ErrOff
+		}
 	}
 	return s.tables.say(ctx, plain, a, s.now())
 }
@@ -287,9 +320,6 @@ CREATE INDEX IF NOT EXISTS build_gateway_asks_end ON build_gateway_asks (ends_at
 var errTaken = errors.New("device: the code is taken")
 
 func (t *Tables) add(ctx context.Context, mine []byte, code, client, name, scope string, now time.Time) error {
-	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_asks WHERE ends_at < $1`, now.Add(-kept)); err != nil {
-		return fmt.Errorf("device: forget old questions: %w", err)
-	}
 	made, err := t.pool.Exec(ctx, `
 INSERT INTO build_gateway_asks (code_hash, user_code, client, name, scope, state, ends_at, pause_s)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8
@@ -389,6 +419,14 @@ UPDATE build_gateway_asks SET state = $2, workspace_id = $3, user_id = $4
 	}
 	if said.RowsAffected() == 0 {
 		return ErrCode
+	}
+	return nil
+}
+
+// Sweep forgets the questions whose time is long over, whoever has answered them.
+func (t *Tables) Sweep(ctx context.Context, now time.Time) error {
+	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_asks WHERE ends_at < $1`, now.Add(-kept)); err != nil {
+		return fmt.Errorf("device: forget old questions: %w", err)
 	}
 	return nil
 }

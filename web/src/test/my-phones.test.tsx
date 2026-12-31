@@ -702,6 +702,7 @@ describe("my phones", () => {
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Is being saved"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "paused", away: true } }, "Its Mac went away"],
     [{ state: "running", opening: { ...running, state: "waiting" } }, "Waits for a Mac"],
+    [{ state: "running", opening: { ...running, state: "waiting", none_can: true, platform: "ios" } }, "No connected Mac can open it right now"],
     [{ state: "running", opening: { ...running, state: "starting" } }, "Is opening"],
     [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 11.5 * 60_000).toISOString() } }, "Open, 12 minutes so far"],
   ])("say how each is: %j", async (part, words) => {
@@ -1045,6 +1046,11 @@ describe("the page about a phone", () => {
     ["lost its place", { last: { at: today.toISOString(), reason: "left" } }, /^You lost your place\. /],
     ["an unknown word", { last: { at: today.toISOString(), reason: "a_new_word" } }, /^Shop has stopped\. /],
     ["in line", { state: "running", opening: { ...running, state: "waiting" } }, /^It waits for a Mac\. It costs nothing until it is open\.$/],
+    [
+      "no Mac can",
+      { state: "running", opening: { ...running, state: "waiting", none_can: true, could_run: "a Mac with macOS 26 or newer", platform: "ios" } },
+      /^No connected Mac can open it right now\. A Mac with macOS 26 or newer can\. It opens by itself when one is there\. It costs nothing until it is open\.$/,
+    ],
     ["open", { state: "running", opening: running, cost: { ...COST, used_minutes: 13, used: grid(6.5) } }, /^Open, 13 minutes so far: 6\.5 GRID\.$/],
   ])("says what it does, or why it does not run: %s", async (_, part, words) => {
     all.phones = [phone(part)];

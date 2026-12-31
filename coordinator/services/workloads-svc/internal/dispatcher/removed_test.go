@@ -240,6 +240,7 @@ func TestPaused_NothingNew(t *testing.T) {
 func TestTrust_WhatWasSaidLast(t *testing.T) {
 	for name, back := range map[string]Trust{
 		"paused":          {Paused: true, Trusted: true, OwnerUserID: "sam"},
+		"stopped":         {Held: true, Trusted: true, OwnerUserID: "sam"},
 		"needs a version": {MustHave: "0.1.8", Trusted: true, OwnerUserID: "sam"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -506,4 +507,49 @@ func TestPoll_AfterTheMacWasSetUpAgain(t *testing.T) {
 		}
 	}
 	e.want(build, store.StatusRunning)
+}
+
+// A computer that an administrator has stopped gets nothing new. A build and a program that ends by itself go to
+// their end there; one that stays for as long as its customer wants goes to another computer, and the owner's own stays.
+func TestHeld_NothingNew(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	m := e.androidMac("a", 1, 32<<10)
+	m.Platforms = append(m.Platforms, store.PlatformProgram)
+	m.Address, m.Program = "home", store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}
+	is := func(t Trust) {
+		t.Trusted, t.OwnerUserID, t.Programs = true, "owner a", new(true)
+		e.trusted["a"] = t
+	}
+	is(Trust{})
+	stays := e.run(d, "p", 1, 1, nil)
+	e.stage(d, e.hands(d, m, stays), store.StageReady)
+	ends := e.run(d, "q", 1, 1, func(w *store.Workload) { w.Program.EndsAfterSecs = 3600 })
+	e.stage(d, e.hands(d, m, ends), store.StageReady)
+	own := e.run(d, "r", 1, 1, func(w *store.Workload) { w.SubmittedByUserID = "owner a" })
+	e.stage(d, e.hands(d, m, own), store.StageReady)
+	build := e.submit(d)
+	e.report(d, e.hands(d, m, build), store.StatusRunning)
+
+	is(Trust{Held: true})
+	e.trustErr = errors.New("away")
+	e.hands(d, m)
+	if got := e.now(stays); got.Status != store.StatusRunning {
+		t.Errorf("without an answer: %s", got.Status)
+	}
+	e.trustErr = nil
+	next := e.submit(d)
+	e.hands(d, m)
+	if got := e.now(stays); got.Status != store.StatusFailed || got.Result.Failure != failureGone || got.Result.Note != "ioGrid has stopped its computer" {
+		t.Errorf("the one that stays: %s, %+v", got.Status, got.Result)
+	}
+	for what, w := range map[string]*store.Workload{"the one that ends": ends, "the owner's own": own, "the build": build} {
+		if got := e.now(w); got.Status != store.StatusRunning {
+			t.Errorf("%s: %s, %+v", what, got.Status, got.Result)
+		}
+	}
+	e.want(next, store.StatusQueued)
+	if known, err := e.st.Mac(bg, "a"); err != nil || !strings.HasPrefix(known.CannotBuild, "ioGrid has stopped") {
+		t.Errorf("its owner reads %+v, %v", known, err)
+	}
 }

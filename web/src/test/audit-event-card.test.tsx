@@ -82,6 +82,8 @@ describe("AuditEventCard", () => {
       ["It was added to your account.", { transition: "paired" }],
       ["It was set up again. What you had switched on there is asked at the computer again.", { transition: "set_up_again" }],
       ["iogrid has stopped it.", { transition: "deactivated", reason: "a note of ours" }],
+      ["iogrid has stopped it. It gets nothing new: It is slow.", { transition: "held", held: "true", reason: "It is slow.", by: "an-id" }],
+      ["iogrid lets it work again: Repaired", { transition: "held", held: "false", reason: "Repaired", by: "an-id" }],
       ["You asked iogrid to check it.", { transition: "build_check_asked", by: "an-id" }],
       ["You removed it from your account.", { transition: "removed", by: "an-id" }],
       ["iogrid lets it build private apps too.", { transition: "build_trust", trusted: "true", by: "an-id" }],

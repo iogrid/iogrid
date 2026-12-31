@@ -2,6 +2,7 @@ package iogrid
 
 import (
 	"fmt"
+	"net/http"
 	"strconv"
 )
 
@@ -52,6 +53,19 @@ const (
 	ErrCodeStepUpRequired           = "STEP_UP_REQUIRED"
 	ErrCodeBillingPastDue           = "BILLING_PAST_DUE"
 )
+
+// withHint adds how long the server wants the caller to wait, which it says in a header.
+func withHint(metadata map[string]string, answer http.Header) map[string]string {
+	wait := answer.Get("Retry-After")
+	if wait == "" || metadata["retry_after_seconds"] != "" {
+		return metadata
+	}
+	if metadata == nil {
+		metadata = map[string]string{}
+	}
+	metadata["retry_after_seconds"] = wait
+	return metadata
+}
 
 // RetryAfterSeconds reports the server-suggested retry delay (seconds)
 // extracted from an *Error's metadata. Returns (0, false) when the

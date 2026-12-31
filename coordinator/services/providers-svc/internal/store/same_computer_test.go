@@ -84,7 +84,7 @@ func testSameComputer(t *testing.T, s Store) {
 	}
 	heard := func(t *testing.T, p *Provider, ago time.Duration) {
 		t.Helper()
-		_, err := s.UpdateLastSeen(ctx, p.ID, p.PublicKey, time.Now().UTC().Add(-ago))
+		_, err := s.UpdateLastSeen(ctx, p.ID, p.PublicKey, time.Now().UTC().Add(-ago), false)
 		must(t, err)
 	}
 	page := func(t *testing.T, owner string) []Program {
@@ -132,7 +132,7 @@ func testSameComputer(t *testing.T, s Store) {
 		t.Helper()
 		p.Capabilities = Capability{SupportedTypes: []string{"ios_build", "docker"}, IOSBuildEnabled: true, AndroidBuildEnabled: true, ProgramEnabled: true, InternetEnabled: true, GPUEnabled: true}
 		p.HostInfo.DaemonVersion, p.HostInfo.Platform = "0.1.12", PlatformMacOS
-		must(t, s.UpdateProvider(ctx, p))
+		must(t, put(ctx, s, p))
 	}
 	earns := func(t *testing.T, id string) bool {
 		t.Helper()
@@ -203,10 +203,10 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 
 		// The key from before ends at once, also for a write that was under way.
-		if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC()); !errors.Is(err, ErrNotFound) {
+		if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC(), false); !errors.Is(err, ErrNotFound) {
 			t.Errorf("the program from before is still heard: %v", err)
 		}
-		if err := s.UpdateProvider(ctx, stale); !errors.Is(err, ErrNotFound) {
+		if err := put(ctx, s, stale); !errors.Is(err, ErrNotFound) {
 			t.Errorf("the program from before still writes: %v", err)
 		}
 		if got := get(t, first.ID); !bytes.Equal(got.PublicKey, second.PublicKey) || got.Capabilities.IOSBuildEnabled {
@@ -285,7 +285,7 @@ func testSameComputer(t *testing.T, s Store) {
 			t.Error("it earns nothing after our look")
 		}
 		// A write of the program changes none of it.
-		must(t, s.UpdateProvider(ctx, &Provider{ID: third.ID, OwnerUserID: third.OwnerUserID, DisplayName: "studio", PublicKey: third.PublicKey, Status: StatusActive}))
+		must(t, put(ctx, s, &Provider{ID: third.ID, OwnerUserID: third.OwnerUserID, DisplayName: "studio", PublicKey: third.PublicKey, Status: StatusActive}))
 		heard(t, third, time.Hour)
 		fourth := setUp(t, first.OwnerUserID, "studio", mark)
 		two := Period{From: again.BuildTrust.At, Until: fourth.SetUpAt}
@@ -373,7 +373,7 @@ func testSameComputer(t *testing.T, s Store) {
 			if q := asked(t, second); second.ID == first.ID || q == nil || q.ID != first.ID {
 				t.Errorf("%q: %+v, he is asked: %+v", name, second, q)
 			}
-			if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC().Add(-time.Hour)); err != nil {
+			if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC().Add(-time.Hour), false); err != nil {
 				t.Errorf("%q: the key of the first one: %v", name, err)
 			}
 		}
@@ -428,7 +428,7 @@ func testSameComputer(t *testing.T, s Store) {
 		if second.ID == first.ID {
 			t.Fatal("a computer that works has lost its entry")
 		}
-		if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC()); err != nil {
+		if _, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC(), false); err != nil {
 			t.Errorf("its key: %v", err)
 		}
 		if q := asked(t, second); q != nil {
@@ -483,7 +483,7 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 		must(t, s.SameComputer(ctx, owner, again.ID, back.ID))
 		on(t, owner, "back", "front")
-		if _, err := s.UpdateLastSeen(ctx, front.ID, front.PublicKey, time.Now().UTC().Add(-time.Hour)); err != nil {
+		if _, err := s.UpdateLastSeen(ctx, front.ID, front.PublicKey, time.Now().UTC().Add(-time.Hour), false); err != nil {
 			t.Errorf("the other computer is thrown out: %v", err)
 		}
 		// It holds for ever, also when the other one has gone.
@@ -511,7 +511,7 @@ func testSameComputer(t *testing.T, s Store) {
 		if again.ID == second.ID || asked(t, again) == nil {
 			t.Errorf("against his no it has the entry of the other one, and nobody is asked: %+v", again)
 		}
-		if _, err := s.UpdateLastSeen(ctx, second.ID, second.PublicKey, time.Now().UTC()); err != nil {
+		if _, err := s.UpdateLastSeen(ctx, second.ID, second.PublicKey, time.Now().UTC(), false); err != nil {
 			t.Errorf("the other computer is thrown out: %v", err)
 		}
 	})
@@ -694,6 +694,118 @@ func testSameComputer(t *testing.T, s Store) {
 		}
 	})
 
+	// Provider.Held is a word about the computer, and it hangs on its key.
+	t.Run("one that an administrator has stopped by hand stays so with each new key", func(t *testing.T) {
+		admin, owner, mark := uuid.NewString(), uuid.NewString(), hardware(uuid.NewString())
+		const why = "It answers too slowly."
+		hold := func(t *testing.T, p *Provider, on, was bool) {
+			t.Helper()
+			if got, err := s.Hold(ctx, p.ID, on, admin, why); err != nil || got != was {
+				t.Errorf("held before: %v, %v, want %v", got, err, was)
+			}
+		}
+		// is what each reader sees: the services, its own program, and its owner.
+		is := func(t *testing.T, when string, p *Provider, held bool) {
+			t.Helper()
+			now := get(t, p.ID)
+			it, err := s.Program(ctx, p.ID)
+			must(t, err)
+			hears, err := s.UpdateLastSeen(ctx, now.ID, now.PublicKey, time.Now().UTC().Add(-time.Hour), false)
+			must(t, err)
+			if now.Held() != held || now.Rests() != held || hears != held || it.HeldAt.IsZero() == held || (it.HeldWhy == why) != held {
+				t.Errorf("%s: held %v, its program hears %v, its owner reads %v %q; want %v", when, now.Held(), hears, it.HeldAt, it.HeldWhy, held)
+			}
+		}
+		first := setUp(t, owner, "studio", mark)
+		hold(t, first, true, false)
+		is(t, "stopped", first, true)
+		since := get(t, first.ID).HeldAt
+		second := setUp(t, owner, "studio", mark)
+		if second.ID != first.ID || !second.HeldAt.Equal(since) {
+			t.Errorf("the entry %s since %v, want %s since %v", second.ID, second.HeldAt, first.ID, since)
+		}
+		is(t, "set up again", second, true)
+		if got := said(t, first.ID, "held"); len(got) != 2 || got[1].Metadata["by"] != admin || got[1].Metadata["held"] != "true" || got[1].Metadata["reason"] != why {
+			t.Errorf("audit: %+v", got)
+		}
+		// The same program with another code is no news.
+		must(t, s.Pair(ctx, issue(t, owner), &Provider{DisplayName: "studio", PublicKey: second.PublicKey, Hardware: mark}))
+		if got := said(t, first.ID, "held"); len(got) != 2 {
+			t.Errorf("audit after the same key: %+v", got)
+		}
+		must(t, s.RemoveProvider(ctx, owner, second.ID))
+		third := setUp(t, owner, "studio", mark)
+		is(t, "removed, and set up again", third, true)
+
+		// The word that ends it is for the keys from before too.
+		hold(t, third, false, true)
+		is(t, "it goes on", third, false)
+		fourth := setUp(t, owner, "studio", mark)
+		is(t, "set up again after that", fourth, false)
+		is(t, "with its first key", func() *Provider {
+			p := &Provider{DisplayName: "studio", PublicKey: first.PublicKey, Hardware: mark}
+			must(t, s.Pair(ctx, issue(t, owner), p))
+			return p
+		}(), false)
+
+		// It gets an entry of its own, because it has another name now or because its owner has to be asked.
+		owner = uuid.NewString()
+		first = setUp(t, owner, "studio", mark)
+		hold(t, first, true, false)
+		beside := setUp(t, owner, "garage", mark)
+		if beside.ID == first.ID {
+			t.Fatal("the entry of a computer with another name is taken")
+		}
+		is(t, "beside the one from before", beside, true)
+		if got := said(t, beside.ID, "held"); len(got) != 1 {
+			t.Errorf("audit of the second entry: %+v", got)
+		}
+		is(t, "another computer of his", setUp(t, owner, "loft", hardware(uuid.NewString())), false)
+		// Each of the two has its own word: they may be two computers.
+		hold(t, beside, false, true)
+		is(t, "the one from before", first, true)
+	})
+
+	t.Run("after his yes it is stopped and paused as the one from before", func(t *testing.T) {
+		owner := uuid.NewString()
+		first := setUp(t, owner, "studio", "")
+		_, err := s.Hold(ctx, first.ID, true, uuid.NewString(), "It answers too slowly.")
+		must(t, err)
+		must(t, s.SetPaused(ctx, first.ID, owner, true))
+		heard(t, first, time.Hour)
+		first = get(t, first.ID)
+		second := setUp(t, owner, "studio", hardware(uuid.NewString()))
+		if second.Held() || second.Paused() {
+			t.Errorf("before anybody has said that they are one: %+v", second)
+		}
+		must(t, s.SameComputer(ctx, owner, second.ID, first.ID))
+		it, err := s.Program(ctx, second.ID)
+		must(t, err)
+		if now := get(t, second.ID); !now.HeldAt.Equal(first.HeldAt) || it.HeldWhy != "It answers too slowly." || !now.PausedAt.Equal(first.PausedAt) || !now.Paused() {
+			t.Errorf("stopped %v %q, paused %v; want %v, %v", now.HeldAt, it.HeldWhy, now.PausedAt, first.HeldAt, first.PausedAt)
+		}
+		if got := said(t, second.ID, "held"); len(got) != 1 {
+			t.Errorf("audit: %+v", got)
+		}
+		must(t, s.SetPaused(ctx, second.ID, owner, false)) // it is his pause still
+	})
+
+	// Its program has said that it is paused. Nobody gives it anything until the new one speaks for itself.
+	t.Run("one that is paused at the computer rests until its new program speaks", func(t *testing.T) {
+		owner, mark := uuid.NewString(), hardware(uuid.NewString())
+		first := setUp(t, owner, "studio", mark)
+		_, err := s.UpdateLastSeen(ctx, first.ID, first.PublicKey, time.Now().UTC().Add(-time.Hour), true)
+		must(t, err)
+		second := setUp(t, owner, "studio", mark)
+		if second.ID != first.ID || !second.SaysPaused || !second.Rests() || second.Paused() {
+			t.Errorf("set up again: %+v", second)
+		}
+		heard(t, second, 0)
+		if now := get(t, second.ID); now.Rests() {
+			t.Errorf("its new program says that it works: %+v", now)
+		}
+	})
+
 	t.Run("one with another name is not asked about", func(t *testing.T) {
 		owner := uuid.NewString()
 		for _, name := range []string{"studio", "studio two"} {
@@ -729,7 +841,7 @@ func testSameComputer(t *testing.T, s Store) {
 		must(t, s.Pair(ctx, issue(t, owner), &Provider{DisplayName: "studio", PublicKey: key, Hardware: mark}))
 		// An old program again, and one that stores something: the mark stays.
 		must(t, s.Pair(ctx, issue(t, owner), &Provider{DisplayName: "studio", PublicKey: key}))
-		must(t, s.UpdateProvider(ctx, get(t, first.ID)))
+		must(t, put(ctx, s, get(t, first.ID)))
 		heard(t, first, time.Minute)
 		if got := setUp(t, owner, "studio", mark); got.ID != first.ID {
 			t.Errorf("it is not known by its mark: %+v", got)

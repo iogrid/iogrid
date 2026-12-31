@@ -153,7 +153,7 @@ type Limits struct {
 	Calls           int           // of visitors that use the database at a time, in one pod
 	App             int64         // bytes of the app
 	Apps            int64         // bytes of all apps of one phone together, when it has several: with Android they are in each save of its data
-	WaitFor         time.Duration // for a turn and a Mac
+	WaitFor         time.Duration // for a turn and a Mac, while a connected one could run it
 	StartWithin     time.Duration // from the begin on the Mac to the first picture
 	FreeStarts      time.Duration // in 24 hours, of a workspace, and also of a person: see freeStarts
 	VisitorAway     time.Duration // while he is in the line, see expire
@@ -243,7 +243,8 @@ type Service struct {
 	keeping   chan struct{} // one: see keep
 	making    sync.Map      // the workspaces for which this pod makes a link at the moment
 	tidied    atomic.Int64
-	sending   atomic.Int64 // orders that this pod sends at the moment
+	sending   atomic.Int64  // orders that this pod sends at the moment
+	next      chan struct{} // something is there for the next round, which then does not wait for its time
 
 	rounds      sync.Mutex
 	since, last time.Time // the first and the last round with an answer of the database, see awake
@@ -258,7 +259,7 @@ func New(o Options) (*Service, error) {
 		o.Logger = slog.Default()
 	}
 	s := &Service{pool: o.Pool, builds: o.Builds, log: o.Logger, on: o.On, whole: o.Whole, limits: o.Limits.orDefaults()}
-	s.calls, s.checks = make(chan struct{}, s.limits.Calls), make(chan struct{}, 2)
+	s.calls, s.checks, s.next = make(chan struct{}, s.limits.Calls), make(chan struct{}, 2), make(chan struct{}, 1)
 	s.reads, s.keeping = make(chan struct{}, 1), make(chan struct{}, 1)
 	if !o.On {
 		return s, nil
@@ -310,7 +311,9 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB,
   ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small',
-  ADD COLUMN IF NOT EXISTS sized BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS none_can BOOLEAN NOT NULL DEFAULT FALSE`)
+  ADD COLUMN IF NOT EXISTS sized BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS none_can BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS could_run TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS none_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS tell TEXT NOT NULL DEFAULT ''`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -373,6 +376,9 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     builds_before      INT, -- how many builds its order waits for. NULL: not known
     builds_before_next INT, -- and how many a later order would wait for
     none_can           BOOLEAN NOT NULL DEFAULT FALSE, -- its order waits, and no connected Mac can run it
+    could_run          TEXT NOT NULL DEFAULT '', -- what kind of computer could. '': none of that kind was here lately
+    none_at            TIMESTAMPTZ, -- when that was so for the last time. NULL: it never was
+    tell               TEXT NOT NULL DEFAULT '', -- who gets a mail when it begins. '': nobody has asked for one
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
     refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds, or no credit until one ends

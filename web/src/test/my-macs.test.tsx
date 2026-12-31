@@ -191,6 +191,16 @@ describe("one Mac", () => {
   });
 });
 
+it.each<[string, Partial<ProviderRef>, string]>([
+  ["a Mac with another name, by its model", { displayName: "Kitchen", hostInfo: { ...mac().hostInfo, model: "Mac16,3" } }, "imac"],
+  ["a computer with Linux", { displayName: "Kitchen", hostInfo: { platform: "PLATFORM_LINUX", model: "laptop" }, capabilities: {} }, "laptop"],
+  ["an older program, by the name", { displayName: "Mac mini" }, "mini"],
+])("draws %s", async (_, more, box) => {
+  providers = [mac(more)];
+  await open();
+  expect(page().querySelector(".os.dev")).toHaveClass(box);
+});
+
 describe("what a Mac says of itself", () => {
   const linux = { hostInfo: { platform: "PLATFORM_LINUX" }, capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } };
   it.each<[string, Partial<ProviderRef>, object | undefined, string, RegExp]>([
@@ -342,6 +352,14 @@ describe("a pause", () => {
     expect(headline()).not.toBe("Mac mini is paused.");
   });
 
+  it("says what becomes of the connections that others have open there", async () => {
+    providers = [mac({ capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } })];
+    await open();
+    await share(false);
+    expect(said()).toContain("Mac mini is paused. Internet connections that others still have open there go to their end.");
+    expect(page()).toHaveTextContent(/You paused it at \S+( [AP]M)?\. It takes no work until you say so\. Internet connections that others still have open there go to their end\./);
+  });
+
   // On only at the Mac, off from any device.
   it.each<[string, Record<string, object>, Record<string, object>]>([
     ["by the words of the program", { [MAC]: { cannot_build: "you have paused this machine", hears: true } }, {}],
@@ -373,6 +391,14 @@ describe("a pause", () => {
     programs = { [MAC]: program({ paused_at: new Date().toISOString() }) };
     await open();
     expect(headline()).toBe("Mac mini takes no work.");
+    expect(shared()).toBeNull();
+  });
+
+  it("is not offered for one that an administrator has stopped, and the page says why", async () => {
+    programs = { [MAC]: program({ paused_at: new Date().toISOString(), stopped_at: new Date().toISOString(), stopped_why: "It gives wrong answers" }) };
+    await open();
+    expect(headline()).toBe("Mac mini takes no work.");
+    expect(page()).toHaveTextContent("ioGrid has stopped it: It gives wrong answers. It gets nothing new, and what runs there goes to its end.");
     expect(shared()).toBeNull();
   });
 });
@@ -849,6 +875,15 @@ describe("a new version", () => {
     await press("Update Mac mini");
     expect(post).toHaveBeenCalledWith(`${AT}/program`, { version: "0.1.8" });
     expect(said()).toContain("Mac mini gets it, and takes it over when nobody uses it.");
+  });
+
+  it("comes to a Linux computer in the same way", async () => {
+    providers = [mac({ displayName: "Office", hostInfo: { platform: "PLATFORM_LINUX", daemonVersion: "0.1.7" }, capabilities: {} })];
+    await has({ platform: "linux", state: "offered", wanted });
+    expect(box()).toHaveTextContent("It takes over when nobody uses the computer.");
+    await press("Update Office");
+    expect(post).toHaveBeenCalledWith(`${AT}/program`, { version: "0.1.8" });
+    expect(screen.getByRole("switch", { name: "New versions of Office by themselves" })).toBeEnabled();
   });
 
   it("reaches one that is paused", async () => {

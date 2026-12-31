@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +31,8 @@ type Charge struct {
 
 // Ledger holds the most that a call can cost and then takes what it has used.
 type Ledger interface {
+	// Account is what the workspace has.
+	Account(ctx context.Context, workspace string) (credit.Account, error)
 	// Begin answers free for a call at the customer's own computer: such a call is not ended. A
 	// *credit.Refusal is final.
 	Begin(ctx context.Context, c Charge) (free bool, err error)
@@ -41,16 +42,27 @@ type Ledger interface {
 
 // Billing is the ledger of billing-svc.
 type Billing struct {
-	base string
-	http *http.Client
+	base     string
+	http     *http.Client
+	accounts *credit.Client
 }
 
 // NewBilling returns it. transport shows billing-svc who calls.
 func NewBilling(baseURL string, transport http.RoundTripper) (*Billing, error) {
-	if u, err := url.Parse(baseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("BILLING_SVC_URL is not set, or no http address")
+	accounts, err := credit.New(baseURL, transport)
+	if err != nil {
+		return nil, err
 	}
-	return &Billing{strings.TrimRight(baseURL, "/"), &http.Client{Transport: transport, Timeout: 3 * time.Second}}, nil
+	return &Billing{strings.TrimRight(baseURL, "/"), &http.Client{Transport: transport, Timeout: patience}, accounts}, nil
+}
+
+// patience is what billing-svc has for an answer.
+const patience = 3 * time.Second
+
+func (b *Billing) Account(ctx context.Context, workspace string) (credit.Account, error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	return b.accounts.Account(ctx, workspace)
 }
 
 func (b *Billing) Begin(ctx context.Context, c Charge) (bool, error) {
@@ -116,6 +128,19 @@ func (b *Billing) call(ctx context.Context, path string, in, out any) error {
 }
 
 const unknownCall = "unknown_call"
+
+// nothing is what a customer hears who has nothing to pay with, before his call is read. The words are those of
+// refusedBy, without what the call would hold.
+func nothing(a credit.Account) *failure {
+	switch {
+	case a.Frozen:
+		return refusedBy(&credit.Refusal{Code: credit.Frozen})
+	case a.Reserved > 0:
+		return refusedBy(&credit.Refusal{Code: credit.TryLater})
+	}
+	return &failure{status: http.StatusPaymentRequired, code: "insufficient_credit",
+		message: fmt.Sprintf("A call holds some GRID until it has ended, and you have %s.", a.Available)}
+}
 
 // refusedBy is what the customer hears when Begin says no.
 func refusedBy(err error) *failure {

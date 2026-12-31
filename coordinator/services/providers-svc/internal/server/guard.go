@@ -14,6 +14,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -65,11 +66,15 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			Mount(deps)(r)
 			r.Get("/internal/v1/providers/{id}/build-trust", getBuildTrust(deps.Store))
 			r.Put("/internal/v1/providers/{id}/build-trust", putBuildTrust(deps.Store))
+			r.Put("/internal/v1/providers/{id}/stop", stopProvider(deps.Store))
 			r.Post("/internal/v1/providers/{id}/build-check", askForCheck(deps.Store))
 			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
 			r.Post("/internal/v1/providers/{id}/other-computer", otherComputer(deps.Store))
 			if leaver, ok := deps.Store.(store.Leaver); ok {
 				r.Delete("/internal/v1/owners/{owner}", EndOwner(leaver))
+			}
+			if keeper, ok := deps.Store.(kept.Keeper); ok {
+				r.Post(kept.Path, keeper.Kept())
 			}
 			r.Post("/internal/v1/providers/{id}/pause", pauseProvider(deps.Store))
 			r.Get("/internal/v1/owners/{user}/terms", getTerms(deps.Store))
@@ -96,7 +101,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				if p.Removed() {
 					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
 				}
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey})
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests()})
 			})
 		})
 	}

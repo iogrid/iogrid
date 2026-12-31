@@ -137,9 +137,10 @@ func TestAnAdministratorRemovesAMachine(t *testing.T) {
 		want             int
 		calls            string
 	}{
-		{"it is gone", path, "ADMIN", 200, 204, 204, "GET build-trust, POST removal by " + owner + ", POST release"},
-		{"nobody has such a machine", path, "ADMIN", 404, 204, 404, "GET build-trust"},
-		{"it cannot be removed now", path, "ADMIN", 200, 503, 503, "GET build-trust, POST removal by " + owner},
+		// The first look, and one after an act that worked, are for the log.
+		{"it is gone", path, "ADMIN", 200, 204, 204, "GET build-trust, GET build-trust, POST removal by " + owner + ", POST release, GET build-trust"},
+		{"nobody has such a machine", path, "ADMIN", 404, 204, 404, "GET build-trust, GET build-trust"},
+		{"it cannot be removed now", path, "ADMIN", 200, 503, 503, "GET build-trust, GET build-trust, POST removal by " + owner},
 		{"a customer", path, "CUSTOMER", 200, 204, 403, ""},
 		{"no number", "/api/v1/admin/providers/x/removal", "ADMIN", 200, 204, 400, ""},
 	} {

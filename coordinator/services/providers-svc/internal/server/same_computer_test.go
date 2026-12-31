@@ -75,7 +75,7 @@ func TestSetUpAgain_TheOldKeyEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC().Add(-time.Minute)); err != nil { // it sleeps
+	if _, err := st.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC().Add(-time.Minute), false); err != nil { // it sleeps
 		t.Fatal(err)
 	}
 	url := base + "/internal/v1/providers/" + id + "/build-trust"
@@ -112,7 +112,7 @@ func TestSetUpAgain_BeforeTheFirstBeat(t *testing.T) {
 		err = st.Pair(ctx, tok, &store.Provider{DisplayName: "mac", PublicKey: p.PublicKey, Hardware: store.ReadHardwareMark(mark)})
 	}
 	if err == nil {
-		_, err = st.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC().Add(-time.Hour))
+		_, err = st.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC().Add(-time.Hour), false)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +269,7 @@ func TestOwnerIsAskedWhetherItIsTheSame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateLastSeen(context.Background(), old, p.PublicKey, time.Now().UTC().Add(-time.Hour)); err != nil {
+	if _, err := st.UpdateLastSeen(context.Background(), old, p.PublicKey, time.Now().UTC().Add(-time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
 	id, cred := pair(t, base, st, "studio")
@@ -307,11 +307,11 @@ func TestOwnerIsAskedWhetherItIsTheSame(t *testing.T) {
 		t.Fatal("somebody else has answered")
 	}
 	// It is heard again: a yes from a page that was open does not throw it out.
-	if _, err := st.UpdateLastSeen(context.Background(), old, p.PublicKey, time.Now().UTC()); err != nil {
+	if _, err := st.UpdateLastSeen(context.Background(), old, p.PublicKey, time.Now().UTC(), false); err != nil {
 		t.Fatal(err)
 	}
 	answer("it is at work", old+"/removal", svcToken, yes(owner), http.StatusConflict, "still_at_work")
-	if _, err := st.UpdateLastSeen(context.Background(), old, p.PublicKey, time.Now().UTC().Add(-time.Hour)); err != nil {
+	if _, err := st.UpdateLastSeen(context.Background(), old, p.PublicKey, time.Now().UTC().Add(-time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
 	answer("the owner", old+"/removal", svcToken, yes(owner), http.StatusNoContent, "")

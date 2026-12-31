@@ -27,6 +27,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/slo"
 	"github.com/iogrid/iogrid/coordinator/services/telemetry-svc/internal/status"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -78,6 +79,9 @@ func MountFunc(d Deps) func(chi.Router) {
 		})
 
 		r.With(serviceOnly(d.ServiceToken)).Post("/internal/v1/people/forget", forget(d.Store))
+		if keeper, ok := d.Store.(kept.Keeper); ok {
+			r.With(serviceOnly(d.ServiceToken)).Post(kept.Path, keeper.Kept())
+		}
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(serviceOnly(d.ServiceToken))

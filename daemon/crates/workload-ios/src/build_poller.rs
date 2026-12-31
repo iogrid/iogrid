@@ -388,9 +388,11 @@ impl Poller {
     }
 
     /// Between two builds nothing else holds a Mac, and one that sleeps hears of no order. Not
-    /// for an owner who has paused it, and not for a Mac that cannot build.
+    /// for an owner who has paused it or lets it sleep, and not for a Mac that cannot build.
     fn stay_awake(&mut self) {
-        let waits = self.paused.is_none() && !matches!(self.problem, Some(NotReady::Trouble(_)));
+        let waits = self.paused.is_none()
+            && !(self.runner.may_sleep)()
+            && !matches!(self.problem, Some(NotReady::Trouble(_)));
         if !waits {
             self.awake = None;
         } else if self.awake.is_none() {
@@ -661,12 +663,8 @@ impl Poller {
                     }
                     _ => {}
                 }
-                for slow in &self.offer.slow {
-                    ready += &format!("; {slow}");
-                }
-                if !self.offer.cannot_start.is_empty() {
-                    let images = self.offer.cannot_start.join(", ");
-                    ready += &format!("; none starts with {images}");
+                for words in self.offer.slow.iter().chain(&self.offer.broken) {
+                    ready += &format!("; {words}");
                 }
                 if let Err(why) = self.runner.tart.images.outside.addresses() {
                     ready += &format!("; {why}. Builds could reach it, and the owner allows that");

@@ -20,6 +20,8 @@ const (
 	// orderTimeout bounds one try to send an order. It is shorter than Limits.claim, so
 	// that no second pod begins while the first is still at it.
 	orderTimeout = 4 * time.Minute
+	// comesWithin is how long a phone that has opened while nobody was at its page waits for somebody.
+	comesWithin = 15 * time.Minute
 )
 
 // Round brings every open demo one step further, and every one that has to end to its
@@ -46,7 +48,16 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-s.next:
 		}
+	}
+}
+
+// soon lets the next round of this pod begin at once: whoever has pressed "Open" reads within a few seconds whether a Mac can run it.
+func (s *Service) soon() {
+	select {
+	case s.next <- struct{}{}:
+	default:
 	}
 }
 
@@ -65,6 +76,10 @@ func (s *Service) Run(ctx context.Context) {
 // A device that can come back tries for as long as its machine runs, and when that or its Mac is gone
 // its order says so (see follow). So a phone that no pod has at the moment waits for it, and only the time
 // that its maker has set for one that nobody touches goes on.
+//
+// While no connected Mac can run it, there is no line to wait in, and an order keeps until workloads-svc ends it. The time for a
+// line begins when such a Mac is there. Nobody may be at the page by then: a phone that opens without anybody pauses after comesWithin,
+// because it costs from its first picture on. And the visitor of a link has to stay, or nobody else could use it.
 func (s *Service) expire(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, CASE
@@ -74,13 +89,14 @@ SELECT id, CASE
     WHEN device_at IS NOT NULL AND again_key_sha256 IS NULL AND lease_until < now() THEN 'interrupted'
     WHEN picture_at IS NOT NULL AND GREATEST(picture_at, lease_until)
          + (SELECT idle_seconds FROM build_gateway_demo_links l WHERE l.id = link_id) * interval '1 second' < now() THEN 'idle'
-    WHEN order_id IS NULL AND GREATEST(viewer_seen_at, lease_until) + $2::interval < now() THEN 'left'
+    WHEN none_at IS NOT NULL AND viewer_seen_at < picture_at AND picture_at + $7::interval < now() THEN 'idle'
+    WHEN (order_id IS NULL OR `+stuck+` AND EXISTS (SELECT FROM build_gateway_demo_links l WHERE l.id = link_id AND NOT owned)) AND GREATEST(viewer_seen_at, lease_until) + $2::interval < now() THEN 'left'
     WHEN viewer_seen_at = created_at AND created_at + $2::interval < now() THEN 'left'
     WHEN picture_at IS NULL AND begun_at + $3::interval < now() THEN 'start_failed'
-    WHEN begun_at IS NULL AND device_at IS NULL AND created_at + $4::interval < now() THEN 'no_machine'
+    WHEN NOT (`+stuck+`) AND begun_at IS NULL AND device_at IS NULL AND GREATEST(created_at, none_at) + $4::interval < now() THEN 'no_machine'
   END AS why, viewer_seen_at
   FROM build_gateway_demos WHERE status <> 'ended'`,
-		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil, s.awake(time.Now()) >= s.limits.settle)
+		s.on, s.limits.VisitorAway, s.limits.StartWithin, s.limits.WaitFor, s.kits[builds.PlatformAndroid] != nil, s.awake(time.Now()) >= s.limits.settle, comesWithin)
 	if err != nil {
 		s.sleeps()
 		return err
@@ -211,12 +227,14 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 			}
 			_, err = s.pool.Exec(ctx, `
 UPDATE build_gateway_demos
-   SET builds_before = $2, builds_before_next = $3, none_can = $6,
+   SET builds_before = $2, builds_before_next = $3,
+       none_can = CASE WHEN $7 THEN $6 ELSE none_can END, could_run = CASE WHEN $7 THEN $8 ELSE could_run END,
+       none_at = CASE WHEN $6 THEN now() ELSE none_at END,
        begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
        status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
  WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
 				v.Status == builds.StatusDispatched && answers, // his Mac makes the machine
-				v.NoneCan)
+				v.NoneCan, answers, v.CouldRun)
 			return err
 		}())
 	}
@@ -258,6 +276,7 @@ func (s *Service) promote(ctx context.Context) error {
 		defer cancel()
 		err := s.order(ctx, c)
 		if err == nil {
+			s.soon() // for follow
 			return
 		}
 		s.log.Warn("demo not ordered", slog.String("demo_id", c.id), slog.String("error", err.Error()))

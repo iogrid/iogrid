@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +84,45 @@ func publicKey(_ context.Context, id string) ([]byte, error) {
 	return nil, providerauth.ErrInvalid
 }
 
+// computers are those of publicKey. Which of them an administrator has stopped can change while a line stands, and
+// nobody may be there to say it.
+type computers struct {
+	mu      sync.Mutex
+	stopped string
+	silent  bool
+	newest  error // what whoever wants the key of this moment gets, while a cache has the old one
+}
+
+func (c *computers) Key(ctx context.Context, id string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.silent {
+		return nil, errors.New("nobody can say")
+	}
+	if c.newest != nil && providerauth.WantsNewest(ctx) {
+		return nil, c.newest
+	}
+	return publicKey(ctx, id)
+}
+
+func (c *computers) Held(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopped == id
+}
+
+func (c *computers) set(stopped string, silent bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped, c.silent = stopped, silent
+}
+
+func (c *computers) says(newest error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.newest = newest
+}
+
 // pod is one of ours, until it is told to stop.
 type pod struct {
 	*Server
@@ -94,7 +132,12 @@ type pod struct {
 
 func newPod(t *testing.T, n Numbers) *pod {
 	t.Helper()
-	s, err := NewServer(slog.New(slog.DiscardHandler), publicKey, n)
+	return newPodWith(t, n, &computers{})
+}
+
+func newPodWith(t *testing.T, n Numbers, c *computers) *pod {
+	t.Helper()
+	s, err := NewServer(slog.New(slog.DiscardHandler), c, n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,22 +765,15 @@ func (deaf) Sign(context.Context, string, uint64) (bool, error) { return false, 
 // The computer was set up again, and the program from before still has its line.
 func TestALineEndsWithItsKey(t *testing.T) {
 	t.Parallel()
-	p := newPod(t, &table{})
-	var is atomic.Pointer[error]
-	p.computers = func(ctx context.Context, id string) ([]byte, error) {
-		if err := is.Load(); err != nil && providerauth.WantsNewest(ctx) {
-			return nil, *err
-		}
-		return publicKey(ctx, id) // a cache has it
-	}
+	of := &computers{}
+	p := newPodWith(t, &table{}, of)
 	c := newComputer(t, p, "", echo)
-	away := errors.New("nobody can say")
-	is.Store(&away)
+	of.says(errors.New("nobody can say"))
 	time.Sleep(p.of(askEvery + askEvery/2))
 	if !p.Alive(home) {
 		t.Fatal("it ends although nobody has said that its key counts no more")
 	}
-	is.Store(&providerauth.ErrInvalid)
+	of.says(providerauth.ErrInvalid)
 	if why := c.overWith(t); why != "" || p.Alive(home) {
 		t.Errorf("%q, %v", why, p.Alive(home))
 	}

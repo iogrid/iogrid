@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
@@ -177,6 +178,20 @@ func parseUUIDProto(u *commonv1.UUID) (uuid.UUID, error) {
 	return uuid.Parse(u.GetValue())
 }
 
+// longestName is what the column workspaces.name takes, in characters.
+const longestName = 100
+
+// goodName refuses, with the reason, a name that the database would refuse.
+func goodName(name string) error {
+	if utf8.RuneCountInString(name) > longestName {
+		return fmt.Errorf("the name is too long: it can have at most %d characters", longestName)
+	}
+	if strings.ContainsRune(name, 0) {
+		return errors.New("the name has a character that cannot be stored")
+	}
+	return nil
+}
+
 // --- Connect handler: CreateWorkspace ------------------------------------
 
 func (h *WorkspaceHandler) CreateWorkspace(
@@ -191,8 +206,8 @@ func (h *WorkspaceHandler) CreateWorkspace(
 	if name == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name required"))
 	}
-	if len(name) > 100 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name too long (max 100)"))
+	if err := goodName(name); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	plan := protoToPlan(req.Msg.GetPlan())
 	if plan == "" {
@@ -203,14 +218,8 @@ func (h *WorkspaceHandler) CreateWorkspace(
 		Name:        name,
 		Plan:        plan,
 	}
-	// CreateWorkspace inserts the workspace row AND owner membership.
-	// We don't wrap in a transaction here because the only logical
-	// failure mode (workspace insert succeeds but membership fails) is
-	// degenerate and surfaces as an error — the workspace row is
-	// soft-deletable so an operator can clean it up. The auth flow's
-	// EnsurePersonalWorkspace runs inside its existing pgx.Tx.
-	if err := h.Store.CreateWorkspace(ctx, nil, w); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := h.Store.AddWorkspace(ctx, w, mostOwned); err != nil {
+		return nil, teamConnect(err)
 	}
 	return connect.NewResponse(&identityv1.CreateWorkspaceResponse{
 		Workspace: workspaceToProto(w),
@@ -307,8 +316,8 @@ func (h *WorkspaceHandler) UpdateWorkspace(
 		return nil, err
 	}
 	name := strings.TrimSpace(req.Msg.GetName())
-	if len(name) > 100 {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("name too long (max 100)"))
+	if err := goodName(name); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	plan := protoToPlan(req.Msg.GetPlan())
 	w, err := h.Store.UpdateWorkspace(ctx, nil, id, name, plan)
@@ -579,6 +588,10 @@ func (h *WorkspaceHandler) jsonCreateWorkspace(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid_argument", "name required")
 		return
 	}
+	if err := goodName(name); err != nil {
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
+		return
+	}
 	plan := store.WorkspacePlan(strings.ToUpper(req.Plan))
 	switch plan {
 	case "", store.PlanFree, store.PlanStarter, store.PlanGrowth, store.PlanEnterprise:
@@ -590,8 +603,8 @@ func (h *WorkspaceHandler) jsonCreateWorkspace(w http.ResponseWriter, r *http.Re
 		plan = store.PlanFree
 	}
 	ws := &store.Workspace{OwnerUserID: userID, Name: name, Plan: plan}
-	if err := h.Store.CreateWorkspace(r.Context(), nil, ws); err != nil {
-		writeFault(w, r, err)
+	if err := h.Store.AddWorkspace(r.Context(), ws, mostOwned); err != nil {
+		writeTeam(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, workspaceToJSON(ws))
@@ -682,7 +695,12 @@ func (h *WorkspaceHandler) jsonUpdateWorkspace(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown plan")
 		return
 	}
-	ws, err := h.Store.UpdateWorkspace(r.Context(), nil, id, strings.TrimSpace(req.Name), plan)
+	name := strings.TrimSpace(req.Name)
+	if err := goodName(name); err != nil {
+		writeFailure(w, r, http.StatusBadRequest, "invalid_argument", err)
+		return
+	}
+	ws, err := h.Store.UpdateWorkspace(r.Context(), nil, id, name, plan)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "workspace not found")

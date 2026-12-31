@@ -1,15 +1,15 @@
-# docs.iogrid.org
+# Documentation of iogrid
 
-Public documentation site for iogrid. Lives at https://docs.iogrid.org.
+The pages are read on GitHub so far: nothing serves this site yet, and https://docs.iogrid.org leads to the website.
 
 ## Stack
 
-- **[Astro](https://astro.build) 5** + **[Starlight](https://starlight.astro.build) 0.30**
+- **[Astro](https://astro.build)** + **[Starlight](https://starlight.astro.build)**
 - Static export (`astro build` → `dist/`), no runtime server
 - **Pagefind** for client-side search (no third-party SaaS dependency)
 - **MDX** content, **Shiki** code highlighting
-- **OpenAPI** integration via `@astrojs/starlight-openapi` — renders
-  `../proto/gen/openapi/iogrid.yaml` into `/api/reference/*` pages
+- `/openapi.yaml` is a copy of `../proto/gen/openapi/iogrid.yaml`. No pages are made from it, because
+  nearly every call in it answers `404` today
 
 ### Why Starlight and not Mintlify
 
@@ -30,7 +30,7 @@ ship it covers every requirement on the EPIC.
 
 ```
 docs-site/
-├── astro.config.mjs           # Sidebar tree, OpenAPI integration, head tags
+├── astro.config.mjs           # Sidebar tree, head tags
 ├── package.json
 ├── tsconfig.json
 ├── public/                    # Static assets served at /
@@ -53,33 +53,27 @@ docs-site/
 
 ## Content tree
 
+The pages describe what a reader can use today, and name what is not open yet without a price.
+`web/src/test/what-we-sell.test.tsx` reads them all and is red for a price in dollars or a promise.
+
 | Path | Purpose |
 |---|---|
-| `index.mdx` | Hero / landing |
-| `getting-started/quickstart.mdx` | 5-min customer onboarding |
-| `getting-started/provider-quickstart.mdx` | 5-min provider install |
-| `concepts/overview.mdx` | Mesh architecture explainer |
-| `concepts/workloads.mdx` | Bandwidth · Docker · GPU · iOS-build |
-| `concepts/providers.mdx` | Supply side, payouts, economics |
-| `concepts/transparency.mdx` | The anti-Hola dashboard |
-| `concepts/tokenomics.mdx` | $GRID utility, vesting, deflation |
-| `api/overview.mdx` | REST + gRPC, auth, rate limits |
-| `api/authentication.mdx` | API keys, scopes, rotation |
-| `api/rate-limits.mdx` | Token bucket, headers, retry |
-| `api/errors.mdx` | Full error code catalog |
-| `api/reference/*` | **Auto-generated** from OpenAPI spec |
+| `index.mdx` | Start |
+| `getting-started/quickstart.mdx` | From the invitation to the first build, phone and speech call |
+| `getting-started/provider-quickstart.mdx` | How to add a computer |
+| `concepts/overview.mdx` | How ioGrid works |
+| `concepts/workloads.mdx` | What runs today, what is not open yet |
+| `concepts/providers.mdx` | The people who share a computer |
+| `concepts/transparency.mdx` | What the owner of a computer sees |
+| `concepts/tokenomics.mdx` | $GRID, on a test network |
+| `api/overview.mdx` | The calls that work today: builds, speech, VPN |
 | `sdks/{typescript,python,go,java}.mdx` | One page per SDK |
-| `workloads/proxy.mdx` | Bandwidth API reference + examples |
-| `workloads/compute.mdx` | Docker workload guide |
-| `workloads/gpu.mdx` | NVIDIA + Apple Silicon MLX |
-| `workloads/ios-build.mdx` | **The wedge — biggest page** |
-| `billing/plans.mdx` | Free / Pro / Business / Enterprise |
-| `billing/payouts.mdx` | Cash / VPN / $GRID / charity |
-| `security/privacy.mdx` | What we see, what we don't |
-| `security/anti-abuse.mdx` | Pre-flight filters, AUP, LE |
-| `legal/{tos,aup,privacy}.mdx` | Summaries; canonical on marketing site |
-| `changelog/index.mdx` | Auto-fed from Git tags |
-| `blog/index.mdx` | Engineering blog index |
+| `workloads/ios-build.mdx` | Builds |
+| `workloads/{proxy,compute,gpu}.mdx` | Not open yet |
+| `billing/plans.mdx` | Prices. They come from `web/src/content/products.ts` |
+| `billing/payouts.mdx` | What the owner of a Mac gets |
+| `security/{privacy,anti-abuse}.mdx` | The short form of `docs/SECURITY.md` |
+| `legal/{tos,aup,privacy}.mdx` | Links to the texts on the website |
 
 ## Develop
 
@@ -93,10 +87,6 @@ pnpm openapi:fetch
 # Run dev server at http://localhost:4321
 pnpm dev
 ```
-
-The OpenAPI integration short-circuits to a placeholder sidebar group when
-the spec is missing — the docs-site builds even on a fresh clone before the
-SDK pipeline has run.
 
 ## Build
 
@@ -133,10 +123,6 @@ same as anywhere else:
 3. Run `pnpm typecheck` and `pnpm link-check`.
 4. Submit a PR. The `docs-ci` workflow will rebuild, run link-check, and
    run Lighthouse against the major pages.
-
-For changes to the OpenAPI-driven `/api/reference/` pages: those are
-generated from `../proto/`. Edit the `.proto` files, run `make proto` from
-the repo root, then build the docs.
 
 ## Issues
 

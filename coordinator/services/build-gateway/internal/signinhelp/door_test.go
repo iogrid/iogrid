@@ -69,7 +69,7 @@ type world struct {
 func newWorld(t *testing.T, says func(context.Context) (*http.Response, error)) *world {
 	t.Helper()
 	w := &world{mac: &mac{says: says}}
-	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.mac, nil, nil)
+	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.mac, nil, Passes{}, nil)
 	srv := httptest.NewServer(behindTheServer(w.door.Mount))
 	t.Cleanup(srv.Close)
 	w.url = srv.URL + "/v1/sign-in-help/"
@@ -265,7 +265,7 @@ func TestWhoStopsInTheMiddle(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				d := New(slog.New(slog.DiscardHandler), &mac{says: no(line.ErrGone)}, nil, nil)
+				d := New(slog.New(slog.DiscardHandler), &mac{says: no(line.ErrGone)}, nil, Passes{}, nil)
 				mount := d.Mount
 				switch c.door {
 				case "full":
@@ -317,7 +317,7 @@ func TestTheMacHasATimeOfItsOwn(t *testing.T) {
 					case <-ctx.Done():
 						return nil, ctx.Err()
 					}
-				}}, nil, nil)
+				}}, nil, Passes{}, nil)
 				conn, from := connect(t, d.Mount)
 				for i := range 2 {
 					go func() {

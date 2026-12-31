@@ -135,7 +135,8 @@ type Lines interface {
 	Await(ctx context.Context, providerIDs ...string) bool
 	// Helps says whether a computer has this place.
 	Helps(place string) bool
-	// ForOthers returns the places of the computers whose owners let other people in too, in no order.
+	// ForOthers returns the places of the computers whose owners let other people in too, in no order. One that an
+	// administrator has stopped is not among them, and Help does not reach it.
 	ForOthers() []string
 	// Help sends one question of an iPhone, "join", "ask" or "let-in", to the computer that has this place, and returns as
 	// soon as the answer begins. The answer has to be read to its end or closed.

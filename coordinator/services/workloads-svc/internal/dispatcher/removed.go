@@ -21,8 +21,8 @@ func (d *D) Removed(ctx context.Context, providerID string) bool {
 
 // Allowed says whether the stream of a machine may stay, and whether it gets new traffic. It may not
 // stay when the owner has removed the machine, or when it has to get a new version of our program
-// at once (docs/adr/0012). If it has to get one before it takes new orders, or its owner has paused
-// it, what it has goes on. If nobody can say it now, it stays, and what held it back last goes on to.
+// at once (docs/adr/0012). If it has to get one before it takes new orders, or its owner or an administrator
+// lets it rest, what it has goes on. If nobody can say it now, it stays, and what held it back last goes on to.
 //
 // A stream that is still here of the program that was there before the machine was set up again ends now: Register
 // would give the new one what the old one could do, and its owner has said yes to nothing of that there.

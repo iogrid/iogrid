@@ -576,8 +576,9 @@ so do the libraries of Homebrew that Ruby is linked against.
   whether it works, not which version is there, and an image in which it works stays as it
   was fetched. It is the image that is repaired and not each build, which would wait for it
   every time. Images that are there get the look too. Whatever it brings, builds use the
-  image; if CocoaPods does not work in it, `iogridd ios-image list` and the log say why. An
-  image that a Mac makes gets the same look while it is made.
+  image, as soon as a virtual machine with macOS has started on this Mac once (ADR 0003);
+  if CocoaPods does not work in it, `iogridd ios-image list` and the log say why. An image
+  that a Mac makes gets the same look while it is made.
 - **A ready-made image gets the first start of its iPhone** after that look, with the same
   scripts as an image that a Mac makes. It happens in a copy, and the copy takes the place
   of the image only when the iPhone starts and names its programs in a copy of that one.

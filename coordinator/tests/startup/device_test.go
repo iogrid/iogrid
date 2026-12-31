@@ -67,7 +67,10 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	if said := program("/v1/device/token", comes, 400); said["error"] != "authorization_pending" {
 		t.Fatalf("before the yes: %v", said)
 	}
-	var ask struct{ Name, Scope, Code string }
+	var ask struct {
+		Name, Scope, Code string
+		Most              string `json:"grid_a_day"`
+	}
 	into(t, p.as(t, other, "POST", customer+"/look", `{"code":"`+strings.ToLower(code)+`"}`, 200), &ask)
 	if ask.Name != "mark-of-a-program" || ask.Scope != "ai" || ask.Code != code {
 		t.Fatalf("the person sees %+v", ask)
@@ -88,7 +91,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	// The key for programs opens both doors for programs, that of build-gateway and that of program-gateway.
 	code, comes = asks("programs")
 	into(t, p.as(t, other, "POST", customer+"/look", `{"code":"`+code+`"}`, 200), &ask)
-	if ask.Scope != "programs" {
+	if ask.Scope != "programs" || ask.Most != "500" {
 		t.Fatalf("the person sees %+v", ask)
 	}
 	p.as(t, other, "POST", customer, yes(code), 204)
@@ -100,15 +103,21 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	if !opens(byHand, "ai") || opens(byHand, "programs") {
 		t.Error("nobody has said yes to programs for a key that names nothing")
 	}
+	var made struct{ Plaintext string }
+	into(t, p.as(t, other, "POST", "/api/v1/customer/api-keys", `{"workspace_id":"`+somebody+`","label":"mark-of-a-repository","scope":"builds","daily_limit":"30000000000"}`, 201), &made)
+	forBuilds := made.Plaintext
+	if !opens(forBuilds, "builds") || opens(forBuilds, "ai") || opens(forBuilds, "programs") || opens(forBuilds, "") {
+		t.Error("the key is good for builds, and for nothing else")
+	}
 	for _, c := range []struct {
-		service, path string
-		ai, programs  int
+		service, path        string
+		ai, programs, builds int
 	}{
-		{"build-gateway", "/v1/programs", 401, 200},
-		{"program-gateway", "/v1/programs/" + strings.Repeat("a", 32) + "/http/", 401, 404}, // there is no such program
-		{"build-gateway", "/v1/builds", 401, 401},
+		{"build-gateway", "/v1/programs", 401, 200, 401},
+		{"program-gateway", "/v1/programs/" + strings.Repeat("a", 32) + "/http/", 401, 404, 401}, // there is no such program
+		{"build-gateway", "/v1/builds", 401, 401, 200},
 	} {
-		for as, want := range map[string]int{key: c.ai, forPrograms: c.programs, byHand: 401} {
+		for as, want := range map[string]int{key: c.ai, forPrograms: c.programs, forBuilds: c.builds, byHand: 401} {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+p.runs[c.service].health+c.path, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -119,7 +128,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _ = resp.Body.Close(); resp.StatusCode != want {
-				t.Errorf("%s %s: %d, want %d; the key for programs: %t", c.service, c.path, resp.StatusCode, want, as == forPrograms)
+				t.Errorf("%s %s: %d, want %d; the key for programs: %t, for builds: %t", c.service, c.path, resp.StatusCode, want, as == forPrograms, as == forBuilds)
 			}
 		}
 	}
@@ -128,7 +137,7 @@ func TestAProgramGetsItsKeyByAYes(t *testing.T) {
 	code, comes = asks("ai")
 	p.as(t, other, "POST", customer, yes(code), 204)
 	p.as(t, somebody, "DELETE", "/api/v1/workspaces/"+somebody+"/members/"+other, "", 204)
-	if opens(key, "ai") || opens(forPrograms, "programs") {
+	if opens(key, "ai") || opens(forPrograms, "programs") || opens(forBuilds, "builds") {
 		t.Error("a key of somebody who has left still opens")
 	}
 	if said := program("/v1/device/token", comes, 400); said["error"] != "access_denied" {

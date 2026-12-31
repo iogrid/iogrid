@@ -73,6 +73,7 @@ func clone(b *builds.Build) *builds.Build {
 	c.ArtifactsOnFailure = slices.Clone(b.ArtifactsOnFailure)
 	c.ArtifactPathsOnFailure = slices.Clone(b.ArtifactPathsOnFailure)
 	c.StoreFailed = maps.Clone(b.StoreFailed)
+	c.Errors = slices.Clone(b.Errors)
 	if b.Webhook != nil {
 		w := *b.Webhook
 		c.Webhook = &w
@@ -87,7 +88,7 @@ func clone(b *builds.Build) *builds.Build {
 // forList leaves out what can be large.
 func forList(b *builds.Build) *builds.Build {
 	c := clone(b)
-	c.EnvVars, c.Statement, c.Measured = nil, nil, nil
+	c.EnvVars, c.Statement, c.Measured, c.Errors = nil, nil, nil, nil
 	return c
 }
 
@@ -436,6 +437,19 @@ func (s *InMemory) Logs(_ context.Context, id string, after uint64) ([]builds.Lo
 		n++
 	}
 	return slices.Clone(all[:n]), nil
+}
+
+// LogTail implements Store.
+func (s *InMemory) LogTail(_ context.Context, id string, n int) ([]builds.LogLine, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all := s.logs[id]
+	from, after := len(all), int64(0)
+	for from > max(0, len(all)-n) && after < builds.LogTailBytes {
+		from--
+		after += all[from].Cost()
+	}
+	return slices.Clone(all[from:]), nil
 }
 
 // DeleteLogs implements Store.

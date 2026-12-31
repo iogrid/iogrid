@@ -236,8 +236,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			h.logger.Warn("no healthy provider across regions",
 				slog.String("error", err.Error()))
-			respondError(w, http.StatusServiceUnavailable,
-				"no healthy provider available")
+			respondNoProvider(w, "no healthy provider available")
 			return
 		}
 	} else {
@@ -251,8 +250,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("no healthy provider in region",
 				slog.String("region", req.Region),
 				slog.String("error", err.Error()))
-			respondError(w, http.StatusServiceUnavailable,
-				"no healthy provider in region "+req.Region)
+			respondNoProvider(w, "no healthy provider in region "+req.Region)
 			return
 		}
 	}
@@ -690,7 +688,7 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("no alternate provider available",
 			slog.String("region", region),
 			slog.String("error", err.Error()))
-		respondError(w, http.StatusServiceUnavailable, "no alternate provider available")
+		respondNoProvider(w, "no alternate provider available")
 		return
 	}
 
@@ -1522,7 +1520,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"error":           "no_peer_available",
+				"code":            "no_provider",
+				"message":         "no healthy peer in region — retry shortly",
+				"error":           "no_peer_available", // this and detail are for the app before version 2
 				"detail":          "no healthy peer in region — retry shortly",
 				"region":          req.Region,
 				"retry_after_sec": retryAfter,
@@ -1551,7 +1551,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			slog.String("error", providerErr.Error()))
 		retryAfter := int(h.defaults.RetryAfter.Seconds())
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		respondError(w, http.StatusServiceUnavailable, "peer endpoint not yet published")
+		respondNoProvider(w, "peer endpoint not yet published")
 		return
 	}
 

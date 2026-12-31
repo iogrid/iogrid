@@ -629,6 +629,10 @@ pub struct Runner {
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
     paused: Pause,
+    /// See [`Runner::sleeps_when`].
+    may_sleep: Box<dyn Fn() -> bool + Send + Sync>,
+    /// See [`Runner::direct_when`].
+    direct: Box<dyn Fn() -> bool + Send + Sync>,
     /// See [`mac::only_dozes`], and when that was seen.
     dozes: Mutex<(Option<SystemTime>, bool)>,
     changes: Arc<dyn Changes>,
@@ -714,6 +718,8 @@ impl Runner {
             // Below what a build may start with, whatever the owner has set.
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             paused: Box::new(|| None),
+            may_sleep: Box::new(|| false),
+            direct: Box::new(|| true),
             dozes: Mutex::default(),
             changes: Arc::new(Never),
             tart: Tart::new(settings),
@@ -728,6 +734,22 @@ impl Runner {
         paused: impl Fn() -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.paused = Box::new(paused);
+        self
+    }
+
+    /// Do not hold the Mac awake between two orders while `may_sleep` says so: its owner wants that. One that
+    /// builds is held until the end of the build.
+    #[must_use]
+    pub fn sleeps_when(mut self, may_sleep: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.may_sleep = Box::new(may_sleep);
+        self
+    }
+
+    /// Let the visitors of a demo connect straight to this Mac only while `direct` says so: they see the address
+    /// of its owner's home then. Each phone asks once, when it begins.
+    #[must_use]
+    pub fn direct_when(mut self, direct: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.direct = Box::new(direct);
         self
     }
 
@@ -788,9 +810,9 @@ impl Runner {
         match self.kind {
             RunnerKind::Tart => {
                 let offer = self.tart.ready().await?;
-                let trouble = self.tart.trouble();
+                let trouble = self.tart.trouble().map(NotReady::Trouble);
                 let trouble = trouble.or_else(|| self.tart.trouble_with_all());
-                trouble.map_or(Ok(offer), |why| Err(why.into()))
+                trouble.map_or(Ok(offer), Err)
             }
             RunnerKind::Native => {
                 self.native.ready().await?;
@@ -803,7 +825,7 @@ impl Runner {
     async fn trial(&self, image: &Image, stop: &Stop) {
         tracing::info!(
             image = image.name,
-            "a trial start, because the last virtual machine failed"
+            "a trial start, because the last virtual machine failed or there was none yet"
         );
         let platform = image.record.platform;
         let mut vm = self.tart.vm(platform, Uuid::new_v4());
@@ -940,7 +962,7 @@ impl Runner {
                     return End::Fault(Who::Machine, why);
                 }
                 if let Some(why) = self.tart.trouble_with(&image) {
-                    let why = format!("this Mac cannot build with {name}: {why}");
+                    let why = format!("this Mac cannot build with {name}: {}", why.why());
                     return End::NotBegun(why);
                 }
                 // The key of now: the owner may change the account of this Mac meanwhile, and
@@ -957,8 +979,12 @@ impl Runner {
                 let mut place = None;
                 let mut end = {
                     let work = async {
-                        let ahead = build::Ahead::of(a, attempt, self.limits.ahead);
-                        let job = build::Job { a, attempt, ahead };
+                        let job = build::Job {
+                            a,
+                            attempt,
+                            ahead: build::Ahead::of(a, attempt, self.limits.ahead),
+                            direct: &self.direct,
+                        };
                         let start = self.tart.start(&image, size, &mut vm, logs);
                         let place = &*place.insert(start.await.map_err(End::NotBegun)?);
                         let patience = self.limits.measure;
@@ -1008,8 +1034,12 @@ impl Runner {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
                         let patience = self.limits.measure;
-                        let ahead = build::Ahead::default();
-                        let job = build::Job { a, attempt, ahead };
+                        let job = build::Job {
+                            a,
+                            attempt,
+                            ahead: build::Ahead::default(),
+                            direct: &self.direct,
+                        };
                         let steps = build::steps(&place, job, logs, &mut made, measured, patience);
                         self.while_there_is_space(&mut full, steps).await
                     };

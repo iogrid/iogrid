@@ -1,8 +1,10 @@
 # Example customer — completing a contact card (vCard)
 
+> **It cannot run against ioGrid today.** The bandwidth proxy is built and not open yet: nobody can order it, and nobody's
+> connection carries such a request. [What works today](../../docs/ledger/TRACKER.md) is one page.
+
 A runnable example of a customer of the bandwidth proxy, for Phase 0 of
-[`docs/ROADMAP.md`](../../docs/ROADMAP.md). What works today stands in
-[`docs/ledger/TRACKER.md`](../../docs/ledger/TRACKER.md).
+[`docs/ROADMAP.md`](../../docs/ROADMAP.md).
 
 ## The scenario
 
@@ -37,7 +39,7 @@ This exercises three things:
 ## Quick start (local)
 
 ```bash
-# 1. Set credentials (the workspace and an API key from https://iogrid.org/customer)
+# 1. Set credentials (there are none for the proxy yet)
 export IOGRID_API_KEY=ig_live_xxxx
 export IOGRID_WORKSPACE=my-workspace
 export PROXY_URL=proxy.iogrid.org:443
@@ -196,5 +198,5 @@ its result as JSON on standard output.
 
 ## Next steps
 
-- For the proxy workload docs see
-  [docs.iogrid.org/workloads/proxy](../../docs-site/src/content/docs/workloads/proxy.mdx).
+- What the proxy will be, and that it is not open yet:
+  [Residential proxy](../../docs-site/src/content/docs/workloads/proxy.mdx).

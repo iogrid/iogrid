@@ -22,6 +22,7 @@ use parking_lot::Mutex;
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde::{Deserialize, Serialize};
 
+use crate::awake::LastDay;
 use crate::connect::Connector;
 use crate::reader::Reader;
 use crate::renewal::Renewal;
@@ -129,11 +130,24 @@ impl Code {
 /// How it is, for the page.
 #[derive(Serialize)]
 struct Now<'a> {
+    awake: AwakeNow,
+    /// See [`DaemonConfig::demo_direct`].
+    demo_direct: bool,
     models: Models,
     #[serde(flatten)]
     help: HelpNow<'a>,
     /// What did not work with this click.
     wrong: Option<String>,
+}
+
+/// Whether it stays awake on its charger.
+#[derive(Serialize)]
+struct AwakeNow {
+    on: bool,
+    /// Whether it takes builds: then it hears of no order when it sleeps.
+    builds: bool,
+    /// How much of the last day it slept.
+    slept: Option<LastDay>,
 }
 
 #[derive(Serialize)]
@@ -259,6 +273,8 @@ impl Services {
         let not_stored = |e| format!("This Mac could not store what you have chosen: {e}");
         match what {
             What::Look => {}
+            What::Awake { on } => self.connector.switch_awake(on).await?,
+            What::DemoDirect { on } => self.connector.switch_demo_direct(on).await?,
             What::Models { on } => {
                 if let Some(why) = why_no_models(looks).filter(|_| on) {
                     return Err(why);
@@ -326,6 +342,12 @@ impl iogrid_ui_bridge::services::Services for Services {
         };
         let missing = help.on && self.reader.is_missing();
         let now = Now {
+            awake: AwakeNow {
+                on: config.stays_awake().unwrap_or(config.builds()),
+                builds: config.builds(),
+                slept: self.connector.awake().last_day(),
+            },
+            demo_direct: config.demo_direct,
             models: Models {
                 on: config.programs,
                 cannot: why_no_models(&looks),
@@ -401,6 +423,7 @@ mod tests {
     use crate::control::{ask, Answer, Ask};
     use iogrid_transport::identity::IdentityBundle;
     use iogrid_ui_bridge::services::Services as _;
+    use iogrid_workload_ios::RunnerChoice;
     use serde_json::Value;
     use tokio::time::{sleep, timeout};
 
@@ -503,6 +526,61 @@ mod tests {
         assert_eq!(is(&help(false).await.unwrap()), (true, false));
         assert_eq!(is(&models(false).await.unwrap()), (false, false));
         assert!(!programs());
+    }
+
+    #[tokio::test]
+    async fn a_mac_that_builds_stays_awake_until_its_owner_says_no() {
+        let service = Service::new(true);
+        pair(&service);
+        let stored = || DaemonConfig::read(service.dir.path()).unwrap();
+        let person = Person::opens(&service).await;
+        let look = || person.clicks(&service, What::Look);
+        let is = |now: &Value| (now["awake"]["on"] == true, now["awake"]["builds"] == true);
+        let builds = |on| {
+            let mut config = stored();
+            config.ios_runner = RunnerChoice::Off;
+            config.android_builds = on;
+            config.save().unwrap();
+        };
+        builds(false);
+        assert_eq!(is(&look().await.unwrap()), (false, false));
+        builds(true);
+        assert_eq!(is(&look().await.unwrap()), (true, true));
+        assert_eq!(stored().stays_awake(), None);
+
+        let awake = service.services.connector.awake().clone();
+        for on in [false, true, false] {
+            let now = person.clicks(&service, What::Awake { on }).await.unwrap();
+            assert_eq!(is(&now), (on, true));
+            assert_eq!(awake.may_sleep(), !on);
+            assert_eq!(stored().stays_awake(), Some(on));
+        }
+        // Nothing has to start again for that, and one who builds no more has said what he has said.
+        sleep(Duration::from_millis(50)).await;
+        assert!(!service.services.renewal.is_due());
+        builds(false);
+        assert_eq!(is(&look().await.unwrap()), (false, false));
+        assert_eq!(stored().stays_awake(), Some(false));
+        assert!(look().await.unwrap()["awake"]["slept"].is_null());
+    }
+
+    #[tokio::test]
+    async fn the_owner_hides_the_address_of_his_home_from_visitors() {
+        let service = Service::new(true);
+        pair(&service);
+        let person = Person::opens(&service).await;
+        let now = person.clicks(&service, What::Look).await.unwrap();
+        assert_eq!(now["demo_direct"], true);
+        for on in [false, true, false] {
+            let what = What::DemoDirect { on };
+            let now = person.clicks(&service, what).await.unwrap();
+            assert_eq!(now["demo_direct"], on);
+            assert!(now["wrong"].is_null());
+            // What the next phone reads.
+            assert_eq!(DaemonConfig::demo_direct_now(service.dir.path()), on);
+        }
+        sleep(Duration::from_millis(50)).await;
+        assert!(!service.services.renewal.is_due());
     }
 
     #[tokio::test]

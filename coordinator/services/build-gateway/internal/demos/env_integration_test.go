@@ -124,7 +124,8 @@ func (e *env) ago(id string, d time.Duration) {
 	e.t.Helper()
 	e.sql(`UPDATE build_gateway_demos SET created_at = created_at - $2::interval, claimed_until = claimed_until - $2::interval,
   ordered_at = ordered_at - $2::interval, begun_at = begun_at - $2::interval, device_at = device_at - $2::interval,
-  picture_at = picture_at - $2::interval, viewer_seen_at = viewer_seen_at - $2::interval, lease_until = lease_until - $2::interval
+  picture_at = picture_at - $2::interval, viewer_seen_at = viewer_seen_at - $2::interval, lease_until = lease_until - $2::interval,
+  none_at = none_at - $2::interval
  WHERE id = $1`, id, d)
 }
 

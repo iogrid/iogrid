@@ -54,7 +54,7 @@ func databaseAt(t *testing.T, version int64) *sql.DB {
 	return conn
 }
 
-// A dump of the database reads the table of the machines for a long time. Migration 0016 does not wait for its end:
+// A dump of the database reads the table of the machines for a long time. Migration 0019 does not wait for its end:
 // whoever comes after it would wait too, and that is every sign of life. It gives up, and works at the next start.
 func TestSameComputer_ADumpIsRunning(t *testing.T) {
 	conn := databaseAt(t, 15)

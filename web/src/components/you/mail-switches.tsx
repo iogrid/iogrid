@@ -56,7 +56,7 @@ export function MailSwitches() {
           ? "What you have chosen cannot be read just now."
           : value && !value.mails
             ? "We send none of these yet. What you choose counts from the first one."
-            : "We also write when a payment took longer, and when your GRID are used up while a phone keeps something."}
+            : "We also write when GRID that you bought are here, and when your GRID are used up while a phone keeps something."}
       </p>
     </>
   );

@@ -14,7 +14,9 @@
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
 //	PROGRAM_GATEWAY_VPN             on or off (default): the door for the owner's own devices, see vpn.go
 //	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
-//	SIGN_IN_HELP_FIND_TICKETS       which iPhones may find a Mac by themselves, see help.go. Empty (default) or wrong: none
+//	SIGN_IN_HELP_FIND_TICKETS       the tickets with which an iPhone may find a Mac by itself, see help.go. Empty (default) or wrong: none
+//	SIGN_IN_HELP_FIND_PASS_KEYS     the public keys of the passes that do the same. Empty (default) or wrong: no pass is taken
+//	SIGN_IN_HELP_FIND_SEATS_A_DAY   how many iPhones that nobody knows a day takes with a pass, default 100
 package main
 
 import (
@@ -38,6 +40,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
@@ -57,7 +60,7 @@ type parts struct {
 	// the keys from the website beside them.
 	settings  auth.Validator
 	closed    func(ctx context.Context, id string) (bool, error)
-	computers providerauth.KeyFunc
+	computers *providerauth.Remote
 	tables    *programs.Tables
 }
 
@@ -96,10 +99,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the door for own devices: %w", err)
 	}
-	help, err := buildHelp(p, lines)
+	passes := readPasses(p.logger)
+	help, err := buildHelp(p, lines, passes)
 	if err != nil {
 		return fmt.Errorf("the help with signing in: %w", err)
 	}
+	go keepSeats(ctx, p, passes.NewSeats)
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
 	var stay time.Duration
@@ -111,7 +116,20 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		// What stands below a program's address is its customer's and in no trace. And nothing says which Mac helps
 		// whom with signing in.
 		SecretPaths: []string{"/v1/programs/", "/v1/sign-in-help/"},
-		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r); help(r) },
+		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r); help(r); mountKept(r, p.pool) },
+	})
+}
+
+// mountKept says what is kept about one person. build-gateway has the same tables and the same door: this one is asked where
+// an installation has no build-gateway.
+func mountKept(r chi.Router, pool *pgxpool.Pool) {
+	token, answer := os.Getenv(svcauth.EnvVar), store.KeptBy(pool)
+	r.Post(kept.Path, func(w http.ResponseWriter, r *http.Request) {
+		if !svcauth.Allowed(r, token) {
+			svcauth.Refuse(w, token)
+			return
+		}
+		answer(w, r)
 	})
 }
 
@@ -152,7 +170,7 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 	}
 	return parts{
 		logger: logger, pool: pool, tables: tables, closed: store.Closed(pool), settings: keys.Validator(logger),
-		computers: providerauth.RemoteKeys(providers, token),
+		computers: providerauth.NewRemote(providers, token),
 	}, nil
 }
 

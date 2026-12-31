@@ -19,7 +19,8 @@ import (
 //
 // The program sends a mark of the hardware when it pairs. Among the machines of ONE owner, and only in a pairing with
 // one of his codes, the same mark lets the new program go on with the entry that is there. What belongs to the
-// computer and its owner stays: the id, the name, the history, what it has earned, what he has set on the website.
+// computer and its owner stays: the id, the name, the history, what it has earned, what he has set on the website, his
+// pause with it, and that an administrator has stopped it (Provider.Held).
 // What belongs to the program that was there ends: its key, each yes that was given at the computer, and the yes of
 // ioGrid to private apps. All of this ends for what comes after: what that program had done by then stays as good as it
 // was, see programBefore.
@@ -397,14 +398,18 @@ func heir(next, old *Provider, owner string, now time.Time) (done bool, err erro
 }
 
 // goOn gives to next what it takes over from the entry was, when their owner has said that they are one computer. Its
-// name is the one that the computer says now, and without a number when the old entry had it without. was no longer
-// counts as an entry with this mark: next time there is one, and nobody has to be asked.
+// name is the one that the computer says now, and without a number when the old entry had it without. What he had
+// paused stays paused. was no longer counts as an entry with this mark: next time there is one, and nobody has to be
+// asked.
 func goOn(next, was *Provider) {
 	if sameName(next, was) {
 		next.DisplayName = was.DisplayName
 	}
 	next.IsPrimary = next.IsPrimary || was.IsPrimary
 	next.twoComputers = next.twoComputers || was.twoComputers
+	if !next.Paused() {
+		next.PausedAt = was.PausedAt
+	}
 	was.mark = nil
 }
 
@@ -419,12 +424,20 @@ func (m *memStore) SameComputer(ctx context.Context, ownerUserID, id, old string
 		m.mu.Unlock()
 		return err
 	}
+	var events []AuditEvent
+	if was.Held() {
+		events = m.holdToo(next, was)
+	}
 	goOn(next, was)
 	before := ends(was, was.Trusted(), time.Now().UTC())
-	event := remove(was)
+	events = append(events, remove(was))
 	was.before = before
 	m.mu.Unlock()
-	return m.AppendAuditEvent(ctx, event)
+	var err error
+	for _, e := range events {
+		err = errors.Join(err, m.AppendAuditEvent(ctx, e))
+	}
+	return err
 }
 
 func (m *memStore) OtherComputer(_ context.Context, ownerUserID, id string) error {
@@ -448,7 +461,8 @@ func (p *pgStore) SameComputer(ctx context.Context, ownerUserID, idStr, oldStr s
 	}
 	var next *Provider
 	var before []programBefore
-	return p.removeProvider(ctx, ownerUserID, oldStr, func(tx pgx.Tx, old *Provider) (done bool, err error) {
+	var held []AuditEvent
+	err = p.removeProvider(ctx, ownerUserID, oldStr, func(tx pgx.Tx, old *Provider) (done bool, err error) {
 		if next, err = lockProvider(ctx, tx, id); err != nil {
 			return false, err
 		}
@@ -457,10 +471,13 @@ func (p *pgStore) SameComputer(ctx context.Context, ownerUserID, idStr, oldStr s
 		}
 		goOn(next, old)
 		before = ends(old, old.Trusted(), time.Now().UTC())
-		return false, nil
+		if old.Held() {
+			held, err = holdToo(ctx, tx, next, old)
+		}
+		return false, err
 	}, func(tx pgx.Tx, old *Provider, _ bool) error {
-		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, is_primary = $3, two_computers = $4 WHERE id = $1`,
-			id, next.DisplayName, next.IsPrimary, next.twoComputers); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, is_primary = $3, two_computers = $4, paused_at = $5 WHERE id = $1`,
+			id, next.DisplayName, next.IsPrimary, next.twoComputers, nullTime(next.PausedAt)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = NULL WHERE id = $1`, old.ID); err != nil {
@@ -469,6 +486,13 @@ func (p *pgStore) SameComputer(ctx context.Context, ownerUserID, idStr, oldStr s
 		old.before = before
 		return saveBefore(ctx, tx, old)
 	})
+	if err != nil {
+		return err
+	}
+	for _, e := range held {
+		p.publishAuditEvent(e)
+	}
+	return nil
 }
 
 func (p *pgStore) OtherComputer(ctx context.Context, ownerUserID, idStr string) error {

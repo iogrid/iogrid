@@ -858,8 +858,14 @@ a computer without such a number.
   nobody has said or shown that there are two.
 - In every other case it is a new entry, and once the old one is silent for five minutes the owner is asked: "Is this the
   same computer?" The same question comes for an old entry without a mark that has the same name. His yes removes the old
-  one, which keeps its earnings, and the new one goes on with its name if both have the same. His no holds for ever: the
+  one, which keeps its earnings, and the new one goes on with its name if both have the same, and with his pause. His no
+  holds for ever: the
   entries with this mark are never put together without him again. Nothing happens by the name alone.
+- **A computer that an administrator has stopped stays stopped.** `held_computers` goes by the key, so the new key gets the
+  hold of an entry of the same owner with the same mark, also where it is a new entry, and at his yes. The word that lets
+  it go on is for the keys from before too. Without a mark, and at another owner, a new key is a computer that nobody knows.
+- A pause that was made at the computer itself is a word of the program: the computer rests until the new one speaks, and
+  that one knows of the pause if its folder was kept.
 - When the old key speaks again more than two minutes after a takeover, there are two computers. The owner reads that on
   his page for a day, and what to do: set the second one up with a new command. From then on he is asked each time.
 - **The old key ends** for each new call at once in providers-svc, and in the other services when the new program has
@@ -909,9 +915,9 @@ The limits in `config.toml` (idle time, GB per month, processor, memory) do not 
 | Component | Mac | Linux | Windows |
 |-----------|-----|-------|---------|
 | Program | `/usr/local/iogrid/iogridd` | `/usr/local/bin/iogridd` | `C:\Program Files\iogrid\iogridd.exe` |
-| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools` and `org.iogrid.update`, root, only while they get the tools or a new version | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid` | Windows service `iogridd`, account LocalService |
+| Service | LaunchDaemons `org.iogrid.daemon` and `org.iogrid.vm-host` in `/Library/LaunchDaemons`, account `_iogrid`; `org.iogrid.tools` and `org.iogrid.update`, root, only while they get the tools or a new version | systemd user unit `~/.config/systemd/user/iogridd.service`; a VPN exit: system unit `iogridd.service`, account `iogrid`; on Alpine always the second, as `/etc/init.d/iogridd` | Windows service `iogridd`, account LocalService |
 | Identity and settings | `/private/var/iogrid`, only for that account | `~/.iogrid`; a VPN exit: `/var/lib/iogrid` | `%ProgramData%\iogrid` |
-| Log | `/private/var/log/iogrid/iogridd.log` | the journal | `%ProgramData%\iogrid\iogridd.log` |
+| Log | `/private/var/log/iogrid/iogridd.log` | the journal; on Alpine `/var/log/messages` | `%ProgramData%\iogrid\iogridd.log` |
 | Only after a yes to builds or phones: tools | `/usr/local/libexec/iogrid`, owned by root | — | — |
 | Only after a yes to builds or phones: VMs and images | `/private/var/iogrid/tart`, 50 GB or more for the iPhone, 5 GB for Android | — | — |
 
