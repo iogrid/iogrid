@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,13 @@ func outcomeCount(t *testing.T, outcome string) float64 {
 type failingStore struct {
 	*store.Memory
 	allocErr error
+	// What was counted as refused, "<place> <why>".
+	refused []string
+}
+
+func (f *failingStore) CountRefusal(_ context.Context, region, why string) error {
+	f.refused = append(f.refused, region+" "+why)
+	return errors.New("the database is gone")
 }
 
 func (f *failingStore) CreateMobileSession(ctx context.Context, session *store.Session) (store.EndedSessions, error) {
@@ -241,9 +249,9 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			mem := store.NewMemory().(*store.Memory)
-			var st store.Store = mem
+			st := &failingStore{Memory: mem}
 			if tc.failAlloc {
-				st = &failingStore{Memory: mem, allocErr: errors.New("inner-ip alloc deadlock")}
+				st.allocErr = errors.New("inner-ip alloc deadlock")
 			}
 			if tc.seedProvider {
 				seedReadyProvider(t, st, "us-east-1")
@@ -260,10 +268,34 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			if got := after - before; got != 1 {
 				t.Errorf("MobileSessionRequests{outcome=%q} delta=%v, want 1", tc.wantOutcome, got)
 			}
+			// The operator sees who came with a good request and went away without the VPN.
+			var refused []string
+			if tc.wantOutcome == store.RefusedNoComputer || tc.wantOutcome == store.RefusedFault {
+				refused = []string{fmt.Sprint(tc.body["region"], " ", tc.wantOutcome)}
+			}
+			if !slices.Equal(st.refused, refused) {
+				t.Errorf("counted as refused: %q; want %q", st.refused, refused)
+			}
 			if tc.wantRetryAfter && resp.Header.Get("Retry-After") == "" {
 				t.Errorf("expected Retry-After header on 503, got none")
 			}
 		})
+	}
+}
+
+// Whoever has used up the free share goes away without the VPN, and the operator sees that too.
+func TestRequestMobileSession_CountsTheUsedShare(t *testing.T) {
+	mem, customer := store.NewMemory().(*store.Memory), uuid.New()
+	st := &failingStore{Memory: mem}
+	if err := mem.CreateSession(t.Context(), &store.Session{ID: uuid.New(), CustomerID: customer, Region: "it-milan", BytesIn: FreeTierQuotaBytes + 1, CreatedAt: time.Now(), LastActivityAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	srv := mountMobile(t, st, &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{"iog_free": {uuid.NewString(), customer.String(), "SUBSCRIPTION_TIER_UNSPECIFIED"}}})
+	resp, body := postMobile(t, srv.URL, map[string]interface{}{
+		"customer_id": customer.String(), "client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=", "region": "it-milan", "api_key": "iog_free",
+	}, nil)
+	if resp.StatusCode != http.StatusTooManyRequests || !slices.Equal(st.refused, []string{"it-milan share_used"}) {
+		t.Errorf("%d %s, counted as refused: %q", resp.StatusCode, body, st.refused)
 	}
 }
 

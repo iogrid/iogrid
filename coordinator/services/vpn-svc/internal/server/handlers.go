@@ -1407,6 +1407,16 @@ func isBase64Of(text string, size int) bool {
 	return err == nil && len(raw) == size && base64.StdEncoding.EncodeToString(raw) == text
 }
 
+// refused counts a phone that asked and could not be connected. The phone gets its answer also when that fails.
+func (h *RequestMobileSession) refused(r *http.Request, region, why string) {
+	MobileSessionRequests.WithLabelValues(why).Inc()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Second)
+	defer cancel()
+	if err := h.st.CountRefusal(ctx, region, why); err != nil {
+		h.logger.Warn("mobile session: a refusal is missing in the counts", slog.String("why", why), slog.String("error", err.Error()))
+	}
+}
+
 // Handle implements http.Handler for RequestMobileSession.
 func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	req := &requestMobileSessionReq{}
@@ -1453,7 +1463,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_, custID, tier, vErr := h.validator.Validate(r.Context(), req.APIKey)
 		if vErr != nil && !errors.Is(vErr, errInvalidKey) {
-			MobileSessionRequests.WithLabelValues("internal_error").Inc()
+			h.refused(r, req.Region, store.RefusedFault)
 			respondFault(w, r, vErr)
 			return
 		}
@@ -1482,6 +1492,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 				slog.String("error", vErr.Error()))
 		}
 		if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
+			h.refused(r, req.Region, store.RefusedShareUsed)
 			respondShareUsed(w, used)
 			return
 		}
@@ -1501,7 +1512,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	providerID, chosenRegion, pickErr := h.picker.Pick(r.Context(), req.Region, ipHint)
 	if pickErr != nil {
 		if errors.Is(pickErr, peer.ErrNoPeer) {
-			MobileSessionRequests.WithLabelValues("no_peer").Inc()
+			h.refused(r, req.Region, store.RefusedNoComputer)
 			h.logger.Warn("mobile session: no peer available",
 				slog.String("region", req.Region))
 			retryAfter := int(h.defaults.RetryAfter.Seconds())
@@ -1516,7 +1527,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		MobileSessionRequests.WithLabelValues("internal_error").Inc()
+		h.refused(r, req.Region, store.RefusedFault)
 		respondFault(w, r, pickErr)
 		return
 	}
@@ -1527,12 +1538,12 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// surface 503 — the peer is registered but un-reachable.
 	providerInfo, providerErr := h.lookupProvider(r.Context(), providerID, chosenRegion)
 	if providerErr != nil && !errors.Is(providerErr, errUnpublished) {
-		MobileSessionRequests.WithLabelValues("internal_error").Inc()
+		h.refused(r, req.Region, store.RefusedFault)
 		respondFault(w, r, providerErr)
 		return
 	}
 	if providerErr != nil {
-		MobileSessionRequests.WithLabelValues("no_peer").Inc()
+		h.refused(r, req.Region, store.RefusedNoComputer)
 		h.logger.Warn("mobile session: peer endpoint lookup failed",
 			slog.String("provider_id", providerID.String()),
 			slog.String("error", providerErr.Error()))
@@ -1573,7 +1584,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	ended, err := h.st.CreateMobileSession(r.Context(), session)
 	if err != nil {
-		MobileSessionRequests.WithLabelValues("internal_error").Inc()
+		h.refused(r, req.Region, store.RefusedFault)
 		respondFault(w, r, fmt.Errorf("mobile session: create, provider %v: %w", providerID, err))
 		return
 	}
@@ -1589,7 +1600,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if secondKey, err = h.st.TakeSecondKey(ctx, sessionID); err != nil {
 			// The provider may use the second key now, and the phone would not know. It asks once more.
-			MobileSessionRequests.WithLabelValues("internal_error").Inc()
+			h.refused(r, req.Region, store.RefusedFault)
 			respondFault(w, r, fmt.Errorf("mobile session: provider %v: %w", providerID, err))
 			return
 		}
