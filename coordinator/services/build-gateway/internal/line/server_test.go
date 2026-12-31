@@ -90,6 +90,7 @@ type computers struct {
 	mu      sync.Mutex
 	stopped string
 	silent  bool
+	limited bool  // the computer `home` may do no programs
 	newest  error // what whoever wants the key of this moment gets, while a cache has the old one
 }
 
@@ -102,7 +103,11 @@ func (c *computers) Key(ctx context.Context, id string) ([]byte, error) {
 	if c.newest != nil && providerauth.WantsNewest(ctx) {
 		return nil, c.newest
 	}
-	return publicKey(ctx, id)
+	key, err := publicKey(ctx, id)
+	if c.limited && id == home {
+		return nil, &providerauth.KindError{Key: key}
+	}
+	return key, err
 }
 
 func (c *computers) Held(id string) bool {
@@ -121,6 +126,39 @@ func (c *computers) says(newest error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.newest = newest
+}
+
+// A computer gets a limit without programs while its line stands: the line ends, and it gets no other one. Nobody else
+// loses his, and nobody at all while nobody can say it.
+func TestALineEndsWithTheRightToIt(t *testing.T) {
+	t.Parallel()
+	of := &computers{}
+	p := newPodWith(t, tables{home: {}, away: {}}, of)
+	c := newComputer(t, p, "", says("yes"))
+	newComputerOf(t, p, away, "", says("yes"))
+	of.set("", true)
+	time.Sleep(p.of(askEvery + askEvery/2))
+	if got, err := p.do(t, run, ask(http.MethodGet, "/", nil)); got != "yes" {
+		t.Errorf("nobody can say it: %q, %v", got, err)
+	}
+	of.set("", false)
+	of.mu.Lock()
+	of.limited = true
+	of.mu.Unlock()
+	c.overWith(t)
+	if got, err := p.do(t, run, ask(http.MethodGet, "/", nil)); !errors.Is(err, ErrGone) {
+		t.Errorf("a request after that: %q, %v", got, err)
+	}
+	if ws, answer, err := dial(t, p, home); err == nil || answer == nil || answer.StatusCode != http.StatusForbidden {
+		t.Errorf("another line: %v, %v", answer, err)
+		if ws != nil {
+			_ = ws.CloseNow()
+		}
+	}
+	time.Sleep(p.of(askEvery + askEvery/2))
+	if !p.Alive(away) {
+		t.Error("the line of another computer is over too")
+	}
 }
 
 // pod is one of ours, until it is told to stop.

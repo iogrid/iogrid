@@ -57,6 +57,11 @@ export function sharesConnection(p: ProviderRef, state?: GetCurrentStateResponse
   return !limitIsZero && !!p.capabilities?.supportedWorkloadTypes?.includes("WORKLOAD_TYPE_BANDWIDTH");
 }
 
+/** The kinds of work that ioGrid holds it to, whatever its program says. Undefined: there is no such limit. */
+export const onlyOf = (p: ProviderRef): string[] | undefined => (p.onlyKinds ? (p.onlyKinds.kinds ?? []) : undefined);
+/** Whether the limit leaves this kind of work. */
+export const leaves = (only: string[] | undefined, kind: "IOS_BUILD" | "ANDROID_BUILD" | "BANDWIDTH") => !only || only.includes(`WORKLOAD_TYPE_${kind}`);
+
 /** What a machine has not, and phones and app builds need. */
 export interface Lacks {
   needs: string;
@@ -188,7 +193,10 @@ export function machineNow(
   const { iphone, android } = doesPhones(p);
   if (iphone || android) return atWork(p, says);
   const lack = lacks(p);
-  return { state: !lack || lack.soon ? "off" : "small", lacks: lack };
+  const only = onlyOf(p);
+  // Its owner can switch on the builds that its limit leaves, and nothing else: one for phones alone has none.
+  const could = !only || (!phonesAlone(p) && (leaves(only, "ANDROID_BUILD") || leaves(only, "IOS_BUILD")));
+  return { state: could && (!lack || lack.soon) ? "off" : "small", lacks: lack };
 }
 
 /** One that may do paid work: what it says of itself, and whether ioGrid has looked at it. */

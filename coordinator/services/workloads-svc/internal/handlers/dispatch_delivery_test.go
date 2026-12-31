@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/workloads/v1/workloadsv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // h2cClient returns an HTTP client that speaks cleartext HTTP/2 (h2c) —
@@ -216,19 +217,27 @@ func TestDispatch_PingsAnIdleDaemonEveryFiveSeconds(t *testing.T) {
 
 // A home is offered for the proxy only while its daemon says so.
 func TestDispatch_AnotherHelloChangesTheOffer(t *testing.T) {
+	const free, limited = "c0138910-9f41-4a05-972f-c6915760e0f0", "c0138910-9f41-4a05-972f-c6915760e0f1"
 	d := dispatcher.New(store.NewInMemory(), nil)
+	d.Limit = func(_ context.Context, id string) (providerauth.Limit, error) {
+		if id == limited {
+			return providerauth.Limit{providerauth.KindIOSBuild}, nil
+		}
+		return nil, nil
+	}
 	mux := http.NewServeMux()
 	mux.Handle(workloadsv1connect.NewWorkloadDispatchServiceHandler(NewDispatchHandler(d.Store, d, nil)))
 	srv := httptest.NewServer(h2c.NewHandler(mux, &http2.Server{}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	stream := workloadsv1connect.NewWorkloadDispatchServiceClient(h2cClient(), srv.URL).Dispatch(ctx)
+	client := workloadsv1connect.NewWorkloadDispatchServiceClient(h2cClient(), srv.URL)
+	stream, provider := client.Dispatch(ctx), free
 	hello := func(types ...commonv1.WorkloadType) {
 		t.Helper()
 		if err := stream.Send(&workloadsv1.DispatchFrame{Frame: &workloadsv1.DispatchFrame_DaemonHello{
 			DaemonHello: &workloadsv1.DaemonHello{
-				ProviderId:    &commonv1.UUID{Value: "c0138910-9f41-4a05-972f-c6915760e0f0"},
+				ProviderId:    &commonv1.UUID{Value: provider},
 				EligibleTypes: types,
 			},
 		}}); err != nil {
@@ -252,6 +261,28 @@ func TestDispatch_AnotherHelloChangesTheOffer(t *testing.T) {
 	offered(true)
 	hello()
 	offered(false)
+
+	// One that was paired for builds for the iPhone alone, whatever it says and however often.
+	d.Drop(d.ConnectionByProviderID(free))
+	stream, provider = client.Dispatch(ctx), limited
+	only := func(want ...string) {
+		t.Helper()
+		for ctx.Err() == nil {
+			snaps := d.SnapshotAll()
+			if len(snaps) == 1 && slices.Contains(snaps[0].SupportedTypes, store.TypeBandwidth) {
+				t.Fatalf("a limited one is offered as %+v", snaps)
+			}
+			if len(snaps) == 1 && slices.Equal(snaps[0].SupportedTypes, want) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("want %v, have %+v", want, d.SnapshotAll())
+	}
+	hello(commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH, commonv1.WorkloadType_WORKLOAD_TYPE_DOCKER)
+	only()
+	hello(commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH, commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD)
+	only(store.TypeIOSBuild)
 }
 
 // The log names the address our proxy saw, not one the client invents.

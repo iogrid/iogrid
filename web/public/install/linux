@@ -72,7 +72,8 @@
 # 3 the new program did not come up, 4 the code was not accepted, 130 interrupted.
 # Unless it is 0, the code is unused, and program, service, settings and what ran are
 # as they were before. One exception: the pairing is the last step. If only that
-# fails, the new program stays, and the output says how to go on. On a Mac that had the
+# fails, or a machine that is paired already gets a code that is not taken, the new
+# program stays, and the output says how to go on. On a Mac that had the
 # service before, the two tools for IOGRID_IOS_RUNNER=tart stay in any case; 'iogridd
 # uninstall' removes them.
 #
@@ -3289,6 +3290,8 @@ main() {
         [ "$BY_ITSELF" = 0 ] || (put_app "$2") || warn "The icon at the top of the screen is not the new one."
     fi
     [ -z "$CODE" ] || pair
+    # Whoever gave a code counts on what it brings, such as a limit, so this is no success.
+    [ -z "$REFUSED" ] || die 4 "The program is up to date and runs as the machine that it was, but the code was not used, so nothing of it counts. $REFUSED"
 
     the_end
 }
@@ -3304,7 +3307,6 @@ the_end() {
     [ "$OS" = linux ] || machine=Mac
     say "Done. This $machine is connected to ioGrid."
     LEFT=2
-    [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
     if waits_for_kernel; then
         tell "Restart this machine once. It came with an older kernel than the VPN needs; the new one is there and starts with it. ioGrid then goes on by itself."
     fi

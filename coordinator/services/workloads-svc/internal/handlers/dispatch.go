@@ -194,6 +194,7 @@ func (h *DispatchHandler) Dispatch(
 		EndpointHint: h.ProviderEndpointTemplate,
 		Snapshot:     snapshotFromHello(providerID, dh),
 		NothingNew:   !takesNew,
+		Limit:        h.Dispatcher.LimitNow(ctx, providerID),
 		Counts: func(ctx context.Context) bool {
 			if h.Keys == nil {
 				return true

@@ -1320,7 +1320,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 
 **An owner asks** with "Ask us to look" on the page of the Mac (`/macs`). No mail goes out: look into the console every day: the open questions stand on `Today`, the longest first. Yes and no both need a reason, and the owner reads it there. After a no the owner can ask again. A question alone changes nothing about what the Mac gets.
 
-**Without a question**, for a Mac of our own, with the login of an administrator:
+**Without a question**, for a Mac of our own (one that is to do nothing but builds: [section 13](#13-a-mac-for-builds-and-nothing-else)), with the login of an administrator:
 
 ```bash
 curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/build-trust" \
@@ -1342,7 +1342,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
 
 **That is no way around a stop by ioGrid.** A suspended machine that its owner removes stays suspended, and cannot be added again until an administrator has lifted that.
 
-**An administrator stops a computer** with "Stop this computer" on its page in the console (`Network`, then `Computers`), with a reason that its owner reads. From then on it gets no new build, phone or program, no new VPN connection, and within about a minute no iPhone of somebody else comes to it for help with signing in. A build that runs there is finished, a phone that is open in the browser stays until its user closes it, and a customer's program without an end moves to another computer. "Let it work again" lifts it. The stop lies on the key of the computer: taking it out and adding it again, also under another account, changes nothing; in another account its owner reads that it is stopped, and not the reason, which was about somebody else. A computer whose owner has deleted the folder of the program makes a new key, and then it is a new computer that is not stopped. When it has the same owner as a stopped one and the same name or internet address, `Network` says so above the list of computers, and the page of the computer names the stopped one: two computers of one home have one address too, so look at it before you stop the new one as well. It is not the suspension above, which voids the key and cuts off everything that runs at once.
+**An administrator stops a computer** with "Stop this computer" on its page in the console (`Network`, then `Computers`), with a reason that its owner reads. From then on it gets no new build, phone or program, no new VPN connection, and within about a minute no iPhone of somebody else comes to it for help with signing in. A build that runs there is finished, a phone that is open in the browser stays until its user closes it, and a customer's program without an end moves to another computer. "Let it work again" lifts it. The stop lies on the key of the computer: taking it out and adding it again, also under another account, changes nothing; in another account its owner reads that it is stopped, and not the reason, which was about somebody else. A computer whose owner has deleted the folder of the program makes a new key. In the same account it stays the same entry, known by the mark of its hardware, and stays stopped. In another account, or when it says no such mark, it is a new computer that is not stopped. When it has the same owner as a stopped one and the same name or internet address, `Network` says so above the list of computers, and the page of the computer names the stopped one: two computers of one home have one address too, so look at it before you stop the new one as well. It is not the suspension above, which voids the key and cuts off everything that runs at once.
 
 The program stays on the Mac until somebody runs `iogridd uninstall` there. That does not tell the server: the machine then stands in the owner's list as not reachable until he removes it.
 
@@ -2163,3 +2163,60 @@ Then do one of these two, right after the website:
 | Put `providers-svc` back too. It starts on the newer database and does not know the column | The same | **The pauses are still stored, and count again** |
 
 Either way a Mac works that its owner wanted to rest. Write to the owners in the list: until the newer website is back, `iogridd pause` at the Mac does it.
+
+## 13. A Mac for builds and nothing else
+
+A code from the website lets a computer do everything that its program says it can do. For a Mac that is to build iPhone apps and nothing else, make the code here. The server then holds the Mac to that, whatever its program reports.
+
+```bash
+kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc \
+  pair-code --owner "$OWNER_ID" --only ios_build --minutes 30
+```
+
+The code is the last line. It is good for one computer and for the minutes that you name, 60 at most. Whoever has it can add a computer to this account, so do not put it into a ticket or a chat. On the Mac:
+
+```bash
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<the code> sh
+```
+
+`--only` takes one kind of work or several with commas: `bandwidth`, `docker`, `gpu`, `ios_build`, `android_build`, `program`. `--label` is the name of the account that the Mac shows. For customers' private code the Mac still needs [our mark](#74-check-a-mac-and-mark-it-as-trusted).
+
+**What it does not get.** No traffic of the proxy or the VPN, no containers, no Android builds, no customers' programs, no speech. Also no iPhone that somebody opens in the browser: that runs a stranger's app until he ends it, so it is no build. This holds for every limit, and for Android phones too, also with `android_build`. Nor does it help people with signing in: that comes over the line for programs, which it does not get.
+
+**Nothing takes the limit away**: no later report, no switch of the owner, no mark of an administrator, no other code, and no other account. It belongs to the key of the Mac. A Mac that is set up again has a new key and keeps the limit all the same, as it keeps a stop and its owner's pause: we know it by the mark of its hardware ([ARCHITECTURE 11.1](ARCHITECTURE.md#111-add-a-machine)), or its owner says that it is the one from before. A code without a limit changes nothing. A code with another limit leaves only what both allow, and nothing at all when they have nothing in common.
+
+**Two other things that sound alike** and change nothing here: the stop by an administrator ([§7.4](#74-check-a-mac-and-mark-it-as-trusted)) gives a computer nothing new until he lifts it, whatever its limit, and does not touch the limit; the scope `builds` of a customer's key says what may be ordered with that key, not what a computer does.
+
+**A Mac that is there already** gets the limit when the same command runs on it with such a code. If the code is not taken, because it was used or its time is over, the program is new and the command still ends with an error (exit code 4) and "the code was not used": then the Mac has **no** new limit. Make a new code, and look at `only_kinds` with the lines below before you count on it. The command starts its program again, so its open connections end; also when it does not start again, its line for programs and its place as its owner's own VPN end within two minutes. After two minutes at the latest it gets no new traffic of the proxy and no new build that it may not have, and customers' programs are taken from it. While `providers-svc` does not answer, nothing of that ends. The VPN chooses it no more after six minutes. A build that runs goes to its end. A phone in use has no end of its own, so it ends with the next question of the Mac: who had it pays the minutes until then, and reads why. One that has not begun gets another Mac.
+
+**What its owner sees.** His page says it in one sentence: "This Mac was added for iPhone builds and nothing else, so nobody opens a phone on it. No switch here or on the Mac changes that. To use it for more, write to us at support@iogrid.org." What the limit leaves out stands there as "Not on this one", without a word about a switch. The answer to the pairing names the limit too (`only_kinds`). The program of the Mac hears `403 kind_not_allowed` at the services that it may not use, and never that it should be paired again.
+
+**To lift it**, when its owner has written to us and it is to do more. Nobody can do this but whoever may write to the database. It counts within two minutes, and then its owner switches on at the Mac what he wants:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "UPDATE providers SET only_kinds = NULL WHERE public_key = (SELECT public_key FROM providers WHERE id = '$PROVIDER_ID') OR computer_mark = (SELECT computer_mark FROM providers WHERE id = '$PROVIDER_ID') RETURNING id"
+```
+
+That takes it from every entry of the Mac. One that is left out would give the limit back when the Mac is set up again.
+
+**Where the limit ends.** With a new key a Mac is a new computer to us in two cases: in another account, and where its program sends no mark of the hardware (an older program, a virtual machine) until its owner says that it is the one from before. Pair it with a new code from here, never with one from the website.
+
+Look at the limits, and at the codes that were made here:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "SELECT id, owner_user_id, only_kinds FROM providers WHERE only_kinds IS NOT NULL"
+sql "SELECT occurred_at, metadata FROM audit_events WHERE metadata->>'transition' = 'code_made' ORDER BY occurred_at DESC LIMIT 20"
+```
+
+An entry names the kinds, the end and the `pairing_id` of the code, never the code. The account is not in it: it stands in `pairing_tokens`, whose `token` is this id, while the account exists. The id of a code with a limit begins with `only:`.
+
+**Order of an update.** `providers-svc` first, until no older one is left. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. When the versions are mixed all the same, a limited Mac gets less, never more:
+
+| Older than the limits | What happens |
+|---|---|
+| `workloads-svc`, `vpn-svc` or `program-gateway` | It does not know a limited Mac, and refuses it. All others work |
+| `providers-svc`, while one of the other three is new | It refuses a code with a limit. The new ones take it for one that does not answer: they go by its last answer for 15 minutes, and then **no computer at all gets in**, limited or not, until a new `providers-svc` is back |
+
+**The way back** is the other way round: first remove the limited Macs on the page of their owner, or stop them, because four older services let them do everything. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and `providers-svc` last.

@@ -92,7 +92,9 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Get("/internal/v1/providers/{id}/public-key", func(w http.ResponseWriter, r *http.Request) {
 				p, err := deps.Store.GetProvider(r.Context(), chi.URLParam(r, "id"))
 				switch {
-				case errors.Is(err, store.ErrNotFound) || err == nil && (len(p.PublicKey) == 0 || p.Stopped()):
+				// Whoever does not know that there are limits would let a limited one do everything.
+				case errors.Is(err, store.ErrNotFound) || err == nil && (len(p.PublicKey) == 0 || p.Stopped() ||
+					p.OnlyKinds != nil && r.Header.Get(providerauth.KnowsLimits) == ""):
 					svcauth.Error(w, http.StatusNotFound, "not_found", "no such active provider")
 					return
 				case err != nil:
@@ -104,7 +106,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				if p.Removed() {
 					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
 				}
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests()})
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests(), Limits: true, OnlyKinds: p.OnlyKinds})
 			})
 		})
 	}

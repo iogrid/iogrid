@@ -186,7 +186,7 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 	}
 	return parts{
 		logger: logger, pool: pool, tables: tables, tally: tally, closed: store.Closed(pool), settings: keys.Validator(logger),
-		computers: providerauth.NewRemote(providers, token),
+		computers: providerauth.NewRemote(providers, token, providerauth.KindProgram),
 	}, nil
 }
 

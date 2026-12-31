@@ -479,6 +479,8 @@ export interface ProviderRef {
     /** Why, in the words of ioGrid. */
     reason?: string;
   } | null;
+  /** What it was added for, such as "WORKLOAD_TYPE_IOS_BUILD". None: there is no limit. One without a kind: nothing. */
+  onlyKinds?: { kinds?: string[] } | null;
   registeredAt?: string | null;
   /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
   lastSeenAt?: string | null;

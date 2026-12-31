@@ -469,11 +469,13 @@ same "$rc" 0 "exit code"
 same "$(provider_id)" "$id" "provider id"
 same "$(machines_of "$owner" | grep -cx "$id")" 1 "entries of this machine"
 
-step "A bad code on a paired machine: the update goes on, and says so"
+step "A bad code on a paired machine: the update is done, and the end is an error that says so"
 install_with IOGRID_PAIR_CODE=0123456789abcdef
-same "$rc" 0 "exit code"
-grep -q "The code was not used" "$work/out" || fail "it does not say that the code was not used"
+same "$rc" 4 "exit code"
+grep -q "the code was not used" "$work/out" || fail "it does not say that the code was not used"
+if grep -q "Done\." "$work/out"; then fail "it says that all is done"; fi
 same "$(provider_id)" "$id" "provider id"
+is_up || fail "status: $(cat "$work/status")"
 
 step "A code of another account: nothing changes without an explicit word"
 files() { as_state cat "$state/config.toml" "$state/cert.pem" "$state/key.pem" >"$work/files" && hash_of "$work/files"; }

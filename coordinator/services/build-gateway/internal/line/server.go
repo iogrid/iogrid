@@ -43,8 +43,9 @@ const (
 	// signEvery is how often a line is written down, and takeWithin what the database has for a new one.
 	signEvery  = 10 * time.Second
 	takeWithin = 5 * time.Second
-	// askEvery is how often it is asked whether the credential that has opened a line still counts. After a computer
-	// was set up again the program from before must not go on behind its line.
+	// askEvery is how often it is asked whether the credential that has opened a line still counts: a line stays open
+	// for days, and meanwhile its computer may get a limit without programs. And after it was set up again the program
+	// from before must not go on behind its line.
 	askEvery = time.Minute
 	// writeWithin is what a computer has to take one message.
 	writeWithin = 15 * time.Second
@@ -320,7 +321,7 @@ func (s *Server) keep(l *held, credential string, stop <-chan struct{}) {
 			_, err := providerauth.Verify(providerauth.Newest(ctx), credential, s.computers.Key)
 			cancel()
 			if errors.Is(err, providerauth.ErrInvalid) {
-				l.end("", "its key counts no more")
+				l.end("", err.Error())
 			}
 		case <-over:
 			// Without a bye: this may still be the newest line of the computer, which then has to come again.

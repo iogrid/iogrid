@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // Errors returned by the store. Handlers map these to Connect codes.
@@ -145,6 +147,8 @@ type Provider struct {
 	SaysPaused bool
 	// HeldAt is changed by Hold only. See Held.
 	HeldAt time.Time
+	// OnlyKinds is changed by Pair and SameComputer alone, and never becomes wider. See cut.
+	OnlyKinds providerauth.Limit
 
 	// Hardware is what the program sends with a pairing. Pair alone reads it, and nobody gets it back: the store
 	// keeps mark, which no other package sees. Both are in same_computer.go.
@@ -197,6 +201,8 @@ type PairingToken struct {
 	ExpiresAt   time.Time
 	ConsumedAt  *time.Time
 	ConsumedBy  string // the provider that used it, empty until then
+	// OnlyKinds is the limit for the machine that pairs with it.
+	OnlyKinds providerauth.Limit
 }
 
 // AuditEvent is the persisted projection used by the transparency feed.
@@ -303,8 +309,9 @@ type Store interface {
 	SelectProviderForOwner(ctx context.Context, ownerUserID string) (*Provider, error)
 
 	// Pairing -----------------------------------------------------------
-	// label is what the machine shows of the owner's account, see newPairingToken.
-	IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration) (string, error)
+	// label is what the machine shows of the owner's account, see newPairingToken. only are the
+	// kinds of work to which it limits the machine; none: no limit.
+	IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration, only ...string) (string, error)
 	// Pair uses up a token and stores the machine p for the token's owner, both
 	// or nothing. The public key identifies the machine: one that the owner
 	// has already keeps its id and history, any other is new. The display name
@@ -322,6 +329,8 @@ type Store interface {
 	// A machine that its owner has removed comes back with its id and history. That needs a
 	// token which it has not used before.
 	//
+	// The limit of the token goes to the machine and stays: a later token can only add another one
+	// to it, whatever account it is for.
 	// A machine that is set up again has a new key. With the mark of the hardware in p.Hardware it goes on with the
 	// entry that the owner has of it where nothing speaks against that, see same_computer.go.
 	Pair(ctx context.Context, token string, p *Provider) error
@@ -470,6 +479,7 @@ func (m *memStore) CreateProvider(_ context.Context, p *Provider) error {
 			p.IsPrimary = true
 		}
 	}
+	p.cut()
 	copy := *p
 	m.providers[p.ID] = &copy
 	return nil
@@ -489,8 +499,10 @@ func (m *memStore) UpdateProvider(_ context.Context, id string, key []byte, chan
 	change(&copy)
 	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
 	copy.PausedAt, copy.HeldAt, copy.SaysPaused = was.PausedAt, was.HeldAt, was.SaysPaused
+	copy.OnlyKinds = was.OnlyKinds
 	copy.PublicKey, copy.Hardware, copy.mark, copy.sameAs, copy.SetUpAt = was.PublicKey, "", was.mark, was.sameAs, was.SetUpAt
 	copy.before, copy.twoComputers, copy.oldKeySeenAt = was.before, was.twoComputers, was.oldKeySeenAt
+	copy.cut()
 	m.providers[id] = &copy
 	out := copy
 	return &out, nil
@@ -688,9 +700,27 @@ func newPairingToken(label string) string {
 // PairingID is the SHA-256 of a pairing token. The store keeps the token under
 // it, and GetPairing answers to it. The token is random, so it needs no salt
 // and the id does not give it away. Migration 0005 computes the same in SQL.
+//
+// A token with a limit has LimitedPairingID.
 func PairingID(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
+}
+
+// LimitedPairingID is the PairingID of a token with a limit. It is another one because a
+// providers-svc from before there were limits would take the token, and leave the limit out for
+// good. It does not find the token under this id, and refuses it.
+func LimitedPairingID(token string) string { return "only:" + PairingID(token) }
+
+// pairingIDs are those under which a token can be kept.
+func pairingIDs(token string) []string { return []string{PairingID(token), LimitedPairingID(token)} }
+
+// newPairingID is the one for a new token, whose limit is only.
+func newPairingID(token string, only []string) string {
+	if only != nil {
+		return LimitedPairingID(token)
+	}
+	return PairingID(token)
 }
 
 // takes says if the machine with this key may use the token now. owned are the
@@ -764,17 +794,18 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time, last lastPairing
 	return was, nil
 }
 
-func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label string, ttl time.Duration) (string, error) {
+func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label string, ttl time.Duration, only ...string) (string, error) {
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
 	tok := newPairingToken(label)
 	now := time.Now().UTC()
 	m.mu.Lock()
-	m.tokens[PairingID(tok)] = &PairingToken{
+	m.tokens[newPairingID(tok, only)] = &PairingToken{
 		OwnerUserID: ownerUserID,
 		IssuedAt:    now,
 		ExpiresAt:   now.Add(ttl),
+		OnlyKinds:   only,
 	}
 	m.mu.Unlock()
 	return tok, nil
@@ -810,6 +841,7 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 		m.programs[p.ID] = Program{Always: m.programs[p.ID].Always}
 	}
 	p.HeldAt = m.held[string(p.PublicKey)].at
+	m.limitPaired(p, pt.OnlyKinds.And(limitBefore(p, was, owned)))
 	stored := *p
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID
@@ -834,8 +866,13 @@ func (m *memStore) PairingOwner(_ context.Context, token string, publicKey []byt
 // openPairing returns a token that the machine with this key may use, and the
 // machines of its owner. The caller holds the lock.
 func (m *memStore) openPairing(token string, publicKey []byte, now time.Time) (*PairingToken, []*Provider, error) {
-	pt, ok := m.tokens[PairingID(token)]
-	if !ok {
+	var pt *PairingToken
+	for _, id := range pairingIDs(token) {
+		if found, ok := m.tokens[id]; ok {
+			pt = found
+		}
+	}
+	if pt == nil {
 		return nil, nil, ErrTokenInvalid
 	}
 	var owned []*Provider

@@ -139,6 +139,13 @@ func TestAuthenticateStatus(t *testing.T) {
 	}
 }
 
+// remoteKeys is Remote.Key with a clock.
+func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
+	r := NewRemote(providersURL, serviceToken, EveryKind)
+	r.now = now
+	return r.Key
+}
+
 func TestRemoteKeys(t *testing.T) {
 	_, der := newKey(t)
 	calls, status := 0, http.StatusOK
@@ -153,12 +160,12 @@ func TestRemoteKeys(t *testing.T) {
 			return
 		}
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
 
-	keys := RemoteKeys(srv.URL+"/", "s3cret")
+	keys := RemoteKeys(srv.URL+"/", "s3cret", KindProgram)
 	for i := 0; i < 2; i++ {
 		if got, err := keys(ctx, provA); err != nil || string(got) != string(der) {
 			t.Fatalf("lookup %d: %v", i, err)
@@ -171,14 +178,14 @@ func TestRemoteKeys(t *testing.T) {
 		t.Errorf("unknown provider: %v", err)
 	}
 	// Whatever else goes wrong must not look like a refusal, and must not pass.
-	if _, err := RemoteKeys(srv.URL, "wrong")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys(srv.URL, "wrong", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("wrong service token: %v", err)
 	}
-	if _, err := RemoteKeys("", "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys("", "s3cret", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("no URL: %v", err)
 	}
 	status = http.StatusBadGateway
-	if _, err := RemoteKeys(srv.URL, "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys(srv.URL, "s3cret", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("providers-svc in trouble: %v", err)
 	}
 }
@@ -204,7 +211,7 @@ func TestRemoteKeys_Outage(t *testing.T) {
 			status = http.StatusNotFound
 		}
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
@@ -284,7 +291,7 @@ func TestRemoteKeys_HangingProvidersSvc(t *testing.T) {
 			<-r.Context().Done()
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -309,7 +316,7 @@ func TestRemoteKeys_Removed(t *testing.T) {
 		if removed.Load() {
 			w.WriteHeader(http.StatusGone)
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -360,7 +367,7 @@ func TestRemoteKeys_SetUpAgain(t *testing.T) {
 		if again.Load() {
 			der = newDER
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der, Limits: true})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -454,7 +461,7 @@ func TestNewest(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der, Limits: true})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -501,7 +508,7 @@ func TestRemoteKeys_AnAnswerThatIsNone(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: oldDER})
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: oldDER, Limits: true})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -532,11 +539,11 @@ func TestRemote_Held(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: []byte("key"), Held: held})
 	}))
 	defer srv.Close()
 	clock := time.Now()
-	r := NewRemote(srv.URL, "s3cret")
+	r := NewRemote(srv.URL, "s3cret", EveryKind)
 	r.now = func() time.Time { return clock }
 	const id = "11111111-1111-4111-8111-111111111111"
 	if r.Held(id) {
@@ -564,11 +571,11 @@ func TestRemote_HeldNow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		asked++
 		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: []byte("key"), Held: held})
 	}))
 	defer srv.Close()
 	clock := time.Now()
-	r := NewRemote(srv.URL, "s3cret")
+	r := NewRemote(srv.URL, "s3cret", EveryKind)
 	r.now = func() time.Time { return clock }
 	const id = "11111111-1111-4111-8111-111111111111"
 	is := func(when string, answers int, says, want bool, questions int) {

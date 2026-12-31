@@ -6,6 +6,7 @@ import { ButtonLink, Switch, Tag } from "@/design";
 import { LINE_IS_YOURS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import { kind, never, press } from "@/lib/home/macs";
+import { leaves } from "@/lib/machine";
 import type { Pauses } from "@/lib/home/use-pauses";
 
 /**
@@ -48,12 +49,13 @@ export function ShareSwitch({ mac, pauses }: { mac: HomeMac; pauses: Pauses }) {
 
 /** The one thing that needs a yes of its own, because of the country and the contract. */
 export function InternetLine({ mac }: { mac: HomeMac }) {
-  const { does, hears } = mac.about;
+  const { does, hears, only } = mac.about;
+  const may = leaves(only, "BANDWIDTH");
   return (
     <div className="line1" data-testid="line">
       <div className="t1">
         <h2>Others may use my internet line</h2>
-        <Tag>{does.connection ? "On" : "Not open yet"}</Tag>
+        <Tag>{does.connection ? "On" : may ? "Not open yet" : "Not on this one"}</Tag>
       </div>
       <p>
         {does.connection ? (
@@ -66,8 +68,10 @@ export function InternetLine({ mac }: { mac: HomeMac }) {
               </>
             ) : null}
           </>
-        ) : (
+        ) : may ? (
           "It stays off until you switch it on yourself. The large switch does not change it."
+        ) : (
+          `This ${kind(mac)} was added for other work, so nobody uses its internet.`
         )}
       </p>
       <p>{LINE_IS_YOURS}</p>

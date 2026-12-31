@@ -20,7 +20,7 @@ import (
 // The program sends a mark of the hardware when it pairs. Among the machines of ONE owner, and only in a pairing with
 // one of his codes, the same mark lets the new program go on with the entry that is there. What belongs to the
 // computer and its owner stays: the id, the name, the history, what it has earned, what he has set on the website, his
-// pause with it, and that an administrator has stopped it (Provider.Held).
+// pause with it, that an administrator has stopped it (Provider.Held), and its limit (Provider.OnlyKinds).
 // What belongs to the program that was there ends: its key, each yes that was given at the computer, and the yes of
 // ioGrid to private apps. All of this ends for what comes after: what that program had done by then stays as good as it
 // was, see programBefore.
@@ -428,6 +428,7 @@ func (m *memStore) SameComputer(ctx context.Context, ownerUserID, id, old string
 	if was.Held() {
 		events = m.holdToo(next, was)
 	}
+	m.limitPaired(next, next.OnlyKinds.And(was.OnlyKinds))
 	goOn(next, was)
 	before := ends(was, was.Trusted(), time.Now().UTC())
 	events = append(events, remove(was))
@@ -472,9 +473,11 @@ func (p *pgStore) SameComputer(ctx context.Context, ownerUserID, idStr, oldStr s
 		goOn(next, old)
 		before = ends(old, old.Trusted(), time.Now().UTC())
 		if old.Held() {
-			held, err = holdToo(ctx, tx, next, old)
+			if held, err = holdToo(ctx, tx, next, old); err != nil {
+				return false, err
+			}
 		}
-		return false, err
+		return false, limitPaired(ctx, tx, next, old.OnlyKinds)
 	}, func(tx pgx.Tx, old *Provider, _ bool) error {
 		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, is_primary = $3, two_computers = $4, paused_at = $5 WHERE id = $1`,
 			id, next.DisplayName, next.IsPrimary, next.twoComputers, nullTime(next.PausedAt)); err != nil {

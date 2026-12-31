@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
@@ -81,6 +82,11 @@ func (a *API) vpnHome(w http.ResponseWriter, r *http.Request) {
 	}
 	computers := make([]vpnComputer, 0, len(machines))
 	for _, m := range machines {
+		// One that was added for other work never gives its internet away, so the page must not ask its owner for a yes.
+		if kinds := m.GetOnlyKinds().GetKinds(); m.GetOnlyKinds() != nil &&
+			(!slices.Contains(kinds, commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH) || !slices.Contains(kinds, commonv1.WorkloadType_WORKLOAD_TYPE_PROGRAM)) {
+			continue
+		}
 		id, country := m.GetId().GetValue(), countryOf(m)
 		computers = append(computers, vpnComputer{
 			ID: id, Name: vpnNameOf(m), System: vpnSystems[m.GetHostInfo().GetPlatform()], Yes: slices.Contains(is.Lines, id),

@@ -865,6 +865,8 @@ a computer without such a number.
 - **A computer that an administrator has stopped stays stopped.** `held_computers` goes by the key, so the new key gets the
   hold of an entry of the same owner with the same mark, also where it is a new entry, and at his yes. The word that lets
   it go on is for the keys from before too. Without a mark, and at another owner, a new key is a computer that nobody knows.
+- **A computer with a limit keeps it** (`only_kinds`) in the same cases, also when the code of the new pairing has none: the
+  two are put together, so it can only become narrower. A key that the entry had once brings the limit along at any owner.
 - A pause that was made at the computer itself is a word of the program: the computer rests until the new one speaks, and
   that one knows of the pause if its folder was kept.
 - When the old key speaks again more than two minutes after a takeover, there are two computers. The owner reads that on

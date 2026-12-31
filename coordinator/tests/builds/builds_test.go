@@ -69,6 +69,7 @@ var parts = [][]struct {
 		{"QueueAndCancel", queueAndCancel},
 		{"MacThatCannotGivesItBack", givenBack},
 		{"FailedCommand", failedCommand},
+		{"BuildsAloneOnBothSides", buildsAloneOnBothSides},
 		{"OrderedTwice", orderedTwice},
 		{"CustomerGone", customerGone},
 		{"SignedResults", signedResults},
@@ -512,9 +513,10 @@ func givenBack(t *testing.T, w *world) {
 }
 
 // A command that fails: its exit code, its log and the files for that case come back, signed
-// as what they are, and nothing of it can be taken for a result.
+// as what they are, and nothing of it can be taken for a result. The Mac may do builds and nothing else.
 func failedCommand(t *testing.T, w *world) {
 	m := w.mac(t, 1)
+	m.onlyBuilds(t)
 	m.trust(t)
 	// What is in this folder comes into each new VM: an Xcode that is selected, with a simulator.
 	write(t, m.dir, "Xcode.app/Contents/version.plist", "CFBundleShortVersionString=26.5\nProductBuildVersion=17F42\n")
