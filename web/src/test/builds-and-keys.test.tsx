@@ -200,6 +200,7 @@ describe("keys", () => {
     expect(screen.queryByLabelText("The most GRID in 24 hours")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /^Order builds/ }));
     const most = screen.getByLabelText("The most GRID in 24 hours");
+    expect(most).toHaveAccessibleDescription(/^For what this key orders: each key has its own\./);
     for (const wrong of ["a lot", "0", "-3"]) {
       fireEvent.change(most, { target: { value: wrong } });
       await press("Make a key");

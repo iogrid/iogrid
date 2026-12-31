@@ -20,11 +20,13 @@ For Android the order is nearly the same: [Build an Android app, and install it 
 You make it on the website, on the page [Builds and keys](https://iogrid.org/builds): choose "Order builds". It is
 shown once. In a team its owner and the admins can make one, and the team's balance pays. ioGrid is open by invitation.
 
-- It orders builds, reads them and stops them, all those of the workspace. It opens nothing else: no phones, no
+- It orders builds, reads them and stops them, all those of the workspace. It reads the balance that pays for them, and
+  makes and ends the [links to install what was built](#get-the-app-onto-your-own-iphone). It opens nothing else: no phones, no
   [links to show an app](./show-an-app-in-the-browser.md), no programs, no AI, no VPN. Any other key made on the website gets
   `401 invalid_api_key` here, also the one that `iogrid login` stores.
 - **A limit for a day.** Say when you make it how many GRID its builds may cost in 24 hours: what they have
-  cost, together with the most that those can cost that are not done yet. An order above it is refused with
+  cost, together with the most that those can cost that are not done yet. A build that you got your GRID back for counts
+  no more. Each key has its own limit; there is none for the whole workspace. An order above it is refused with
   `429 daily_limit_reached`, before anything is sent to a Mac. The limit of a key cannot be changed: make a new key.
 - Give each repository its own key. When you end one, it orders nothing more within a minute. A build that
   runs then goes on to its end, and costs; one that still waits is refused, and costs nothing.
