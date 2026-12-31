@@ -9,6 +9,8 @@
 # the Windows service "iogridd". If the new program does not come up, program, service,
 # settings and what ran are put back, and the code is unused. When it runs, the code is
 # used and this machine is paired. The state folder %ProgramData%\iogrid is used as it is.
+# When a machine that is paired already gets a code that is not good, the program is
+# updated, and the end is an error that says that the code was not used.
 #
 # Options, given like IOGRID_PAIR_CODE:
 #   IOGRID_VERSION          this version instead of the newest one
@@ -23,7 +25,8 @@
 # Only the job that gets new versions gives this: the folder where it has put one.
 param([string]$Update)
 
-# $from: that folder. $how gets a mark when the old program may be stopped.
+# $from: that folder. $how gets a mark when the old program may be stopped, and the file that holds
+# the state folder.
 function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'    # Windows PowerShell downloads very slowly with it
@@ -34,8 +37,11 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $account = 'NT AUTHORITY\LocalService'
     $folder = Join-Path $env:ProgramFiles 'iogrid'
     $program = Join-Path $folder 'iogridd.exe'
-    $new = Join-Path $folder 'iogridd.new.exe'
-    $old = Join-Path $folder 'iogridd.old.exe'
+    # What is not in use lies in a new folder, where only administrators write and nobody else has
+    # been before.
+    $beside = "$folder.$([Guid]::NewGuid())"
+    $new = Join-Path $beside 'iogridd.new.exe'
+    $old = Join-Path $beside 'iogridd.old.exe'
     # The service of the system that gets new versions, see update_host.rs in
     # daemon/crates/platform-windows. The journal is there while it changes the program.
     $job = 'iogrid-update'
@@ -44,6 +50,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $journal = Join-Path $updates 'job\journal'
     $busy = 'This computer is updating itself right now. Nothing was changed. Run this again in ten minutes.'
     $state = Join-Path $env:ProgramData 'iogrid'
+    $restless = "Another program changes the folder $state right now. Nothing was changed."
     # The program used the profile of the person before it ran as a service.
     $profileState = if ($env:IOGRID_PROFILE_STATE) { $env:IOGRID_PROFILE_STATE } else { Join-Path $env:USERPROFILE '.iogrid' }
     $releases = if ($env:IOGRID_RELEASE_URL) { $env:IOGRID_RELEASE_URL } else { 'https://releases.iogrid.org' }
@@ -51,7 +58,9 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $code = $env:IOGRID_PAIR_CODE
 
     function Say([string]$text) { Write-Host "[iogrid] $text" }
+    # What another account has put there is no identity of this machine.
     function Test-Identity([string]$path) {
+        -not ($path -eq $state -and $stateIs -eq 'theirs') -and
         (Test-Path (Join-Path $path 'key.pem')) -and (Test-Path (Join-Path $path 'cert.pem'))
     }
     function Get-ServiceEntry([string]$name = $service) { Get-CimInstance Win32_Service -Filter "Name='$name'" }
@@ -61,9 +70,12 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         }
         if ($result.ReturnValue -ne 0) { throw "Windows refused the service settings (code $($result.ReturnValue))." }
     }
-    # Every iogridd, also under the file name of the download.
+    # Every iogridd, also under the file name of the download. For the job only the program that is
+    # installed: everybody can give this name to a program, and could hold a new version back with it.
     function Get-Running {
-        Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^iogridd(-windows-.*)?\.exe$' }
+        Get-CimInstance Win32_Process | Where-Object {
+            if ($from) { $_.ExecutablePath -eq $program } else { $_.Name -match '^iogridd(-windows-.*)?\.exe$' }
+        }
     }
     function Stop-Iogridd {
         if (Get-Service $service -ErrorAction SilentlyContinue) { Stop-Service $service -Force }
@@ -107,30 +119,129 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     # A file that has just been in use may still be held for a moment.
     function Remove-Soon([string]$path) {
         for ($i = 0; Test-Path $path; $i++) {
-            try { Remove-Item $path -Recurse -Force } catch { if ($i -ge 20) { throw } }
+            try { Remove-Item $path -Recurse -Force -ErrorAction Stop } catch { if ($i -ge 20) { throw } }
             Start-Sleep -Milliseconds 500
         }
+    }
+    # For the same reason.
+    function Retry([scriptblock]$what) {
+        for ($i = 0; ; $i++) {
+            try { & $what; return } catch { if ($i -ge 20) { throw } }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    $sid = [Security.Principal.SecurityIdentifier]
+    # Whether anybody can change this folder, or the files in it, beside the system, administrators, the
+    # installer of Windows itself, and $me. S-1-3-0 is nobody: it stands for who makes a file.
+    function Test-Open([string]$path, [string]$me) {
+        $may = 'S-1-3-0', 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', $me
+        $acl = Get-Acl $path
+        # Write, delete, change the rights or the owner, and the short words for them.
+        $others = $acl.GetAccessRules($true, $true, $sid) | Where-Object {
+            $_.AccessControlType -eq 'Allow' -and $may -notcontains $_.IdentityReference.Value -and
+            ([int]$_.FileSystemRights -band 0x500D0156)
+        }
+        $others -or $may -notcontains $acl.GetOwner($sid).Value
     }
     # The job runs what lies there with all rights, so nobody but the system and
     # administrators may change anything there.
     function Protect-Folder {
         & icacls.exe $folder /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
         & icacls.exe $folder /reset /T /C /Q | Out-Null
-        # The third one is the installer of Windows itself.
-        $may = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
-        $sid = [Security.Principal.SecurityIdentifier]
         foreach ($path in $folder, (Split-Path $folder)) {
-            $acl = Get-Acl $path
-            # Write, delete, change the rights or the owner, and the short words for them.
-            $others = $acl.GetAccessRules($true, $true, $sid) | Where-Object {
-                $_.AccessControlType -eq 'Allow' -and $may -notcontains $_.IdentityReference.Value -and
-                -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-                ([int]$_.FileSystemRights -band 0x500D0156)
-            }
-            if ($others -or $may -notcontains $acl.GetOwner($sid).Value) {
-                throw "others than administrators can change $path."
-            }
+            if (Test-Open $path) { throw "others than administrators can change $path." }
         }
+    }
+    # Every account may make a folder in ProgramData, and the account of the service may change the
+    # state folder. So its rights are set in the moment it is made, and never on what is there
+    # already: a link there, or a second name for a file, would lead them to something of the system.
+    # Only the service, the system and administrators may read the key. iogrid.wxs does the same.
+    $stateRights = New-Object Security.AccessControl.DirectorySecurity
+    $stateRights.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)')
+    function Get-Rights($acl) {
+        @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
+            "$($_.AccessControlType) $($_.IdentityReference) $([int]$_.FileSystemRights) $($_.InheritanceFlags) $($_.PropagationFlags)"
+        } | Sort-Object) -join '; '
+    }
+    # 'none'; 'ours': as it is made here; 'open': ours, but with other rights; 'theirs': another account has made it.
+    function Get-State {
+        $there = Get-Item $state -Force -ErrorAction SilentlyContinue
+        if (-not $there) { return 'none' }
+        if ($there.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$state is a link to another place. The key of this computer lies there, so iogrid uses no link. Take the link away, then run this again. Nothing was changed."
+        }
+        $acl = Get-Acl $state
+        if ('S-1-5-18', 'S-1-5-32-544', 'S-1-5-19' -notcontains $acl.GetOwner($sid).Value) { return 'theirs' }
+        if ((Get-Rights $acl) -eq (Get-Rights $stateRights)) { 'ours' } else { 'open' }
+    }
+    function New-State {
+        $there = New-Object IO.DirectoryInfo $state
+        if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::Create($there, $stateRights) } else { $there.Create($stateRights) }
+        # Windows says nothing when somebody else was faster.
+        if ((Get-State) -ne 'ours') { throw $restless }
+    }
+    function New-File([string]$path, [IO.FileOptions]$options = 'None') {
+        New-Object IO.FileStream $path, ([IO.FileMode]::CreateNew), ([IO.FileAccess]::Write), ([IO.FileShare]::None), 4096, $options
+    }
+    # Where Windows has this open file, whatever links led to it.
+    function Get-Place($file) {
+        if (-not ('Iogrid.Place' -as [type])) {
+            Add-Type -Namespace Iogrid -Name Place -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, System.Text.StringBuilder path, uint size, uint flags);'
+        }
+        $place = New-Object Text.StringBuilder 32768
+        if (-not [Iogrid.Place]::GetFinalPathNameByHandle($file.SafeFileHandle, $place, 32768, 0)) { throw "Windows does not say where $($file.Name) is." }
+        "$place"
+    }
+    # The account of the service may give its folder another name at any moment and put a link there. Windows
+    # does not let it while a file in the folder is open. So this opens one, and sees that it did not come
+    # through such a link: it has to lie beside a file in the folder above.
+    function Get-Hold([string]$path) {
+        $name = [Guid]::NewGuid()
+        $near = New-File "$path.$name" 'DeleteOnClose'
+        try {
+            $hold = New-File (Join-Path $path $name) 'DeleteOnClose'
+            if ((Get-Place $hold) -eq (Get-Place $near).Replace(".$name", "\$name")) { return $hold }
+            $hold.Close()
+        } finally { $near.Close() }
+        throw "Another program changes the folder $path right now."
+    }
+    # What is in a file, or nothing for a link and for one of two names of a file. It is open while this
+    # looks, so nobody can put another one in its place.
+    function Read-File([string]$path) {
+        $file = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
+        try {
+            if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -or @(& fsutil.exe hardlink list $path).Count -ne 1) { return }
+            $bytes = New-Object IO.MemoryStream
+            $file.CopyTo($bytes)
+            , $bytes.ToArray()
+        } finally { $file.Close() }
+    }
+    # What has this name already goes first: it may be a second name for a file of the system.
+    function Write-File([string]$path, [byte[]]$bytes) {
+        [IO.File]::Delete($path)
+        $file = New-File $path
+        try { $file.Write($bytes, 0, $bytes.Length) } finally { $file.Close() }
+    }
+    # On Windows a state folder has no folders in it that iogridd needs.
+    function Copy-Files($files) {
+        foreach ($item in $files) {
+            $bytes = Read-File $item.FullName
+            if ($null -ne $bytes) { Write-File (Join-Path $state $item.Name) $bytes }
+        }
+    }
+    # Takes a state folder away. A folder in it could become a link meanwhile, so each one is held too.
+    function Remove-Folder([string]$path) {
+        $ErrorActionPreference = 'Stop'
+        if (-not ((Get-Item $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            $hold = Get-Hold $path
+            try {
+                foreach ($item in Get-ChildItem $path -Force | Where-Object FullName -ne $hold.Name) {
+                    if ($item.PSIsContainer) { Remove-Folder $item.FullName } else { [IO.File]::Delete($item.FullName) }
+                }
+            } finally { $hold.Close() }
+        }
+        # Only what is empty, and of a link only the link.
+        [IO.Directory]::Delete($path)
     }
     function Test-Updates {
         # Its reason is no error of this script.
@@ -176,11 +287,14 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         & $file pair @options | Out-Host
     }
     # A new file beside it and then the exchange, so that the identity is whole at every
-    # moment. A file that did not change is not touched.
+    # moment. Nobody knows its name before. A file that did not change is not touched.
     function Restore-File([string]$path, [byte[]]$was) {
         if ((Test-Path $path) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -eq [Convert]::ToBase64String($was)) { return }
-        [IO.File]::WriteAllBytes("$path.back", $was)
-        if (Test-Path $path) { [IO.File]::Replace("$path.back", $path, [NullString]::Value) } else { [IO.File]::Move("$path.back", $path) }
+        $back = Join-Path (Split-Path $path) ([Guid]::NewGuid())
+        Write-File $back $was
+        try {
+            if (Test-Path $path) { [IO.File]::Replace($back, $path, [NullString]::Value) } else { [IO.File]::Move($back, $path) }
+        } catch { throw "$_ The file from before is $back now." }
     }
 
     # --- before anything changes
@@ -193,6 +307,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     if (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Say 'Windows asks for your permission now, because this installs a service.'
         $env:IOGRID_PROFILE_STATE = $profileState
+        $env:IOGRID_PERSON = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $lines = @(Get-ChildItem Env:IOGRID_* | Where-Object Name -ne 'IOGRID_PAIR_CODE' |
             ForEach-Object { "`$env:$($_.Name)='$($_.Value -replace "'", "''")'" })
         # Other programs can read a command line, so the code goes into a file that only
@@ -208,20 +323,30 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             $lines += "`$env:IOGRID_PAIR_CODE = [IO.File]::ReadAllText('$quoted'); Remove-Item '$quoted'"
         }
         $source = if ($PSCommandPath) { "& '$($PSCommandPath -replace "'", "''")'" } else { 'iwr -useb https://iogrid.org/install/win | iex' }
-        $lines += "`$failed = 0; try { $source } catch { Write-Host `$_ -ForegroundColor Red; `$failed = 1 }"
-        $lines += "Read-Host 'Press Enter to close this window'; exit `$failed"
+        # 4: the program is there and runs, but the code was not used.
+        $lines += "`$ends = 0; try { $source } catch { Write-Host `$_ -ForegroundColor Red; `$ends = if (`"`$_`" -like 'The program is *') { 4 } else { 1 } }"
+        $lines += "Read-Host 'Press Enter to close this window'; exit `$ends"
         $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lines -join "`n"))
         try {
             $window = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
         } finally {
             if ($note) { Remove-Item $note -Force -ErrorAction SilentlyContinue }
         }
+        if ($window.ExitCode -eq 4) { throw 'iogrid is installed and runs, but the code was not used. The other window said why.' }
         if ($window.ExitCode -ne 0) { throw 'iogrid was not installed. The other window said why.' }
         Say 'Done.'
         return
     }
 
     if (-not $from -and (Test-Path $journal) -and (Get-ServiceEntry $job).State -eq 'Running') { throw $busy }
+
+    $stateIs = if ($from) { 'ours' } else { Get-State }
+    if ($stateIs -eq 'theirs') { Say "Another account of this computer has made $state. Nothing of it is used." }
+
+    # Others could change the folder of the program, or it leads somewhere else. Then the program
+    # gets a new one: whoever holds something open in the old one keeps his rights on it.
+    $open = -not $from -and (Test-Path $folder) -and (
+        ((Get-Item $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Test-Open $folder $user.Identity.User.Value))
 
     # A new version by itself is for the machine that it is: no question about that then.
     $paired = $from -or (Test-Identity $state)
@@ -232,13 +357,18 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     }
 
     # The machine must stay the provider that it is. So each program that somebody
-    # started by hand is asked for its state folder before the code is used.
+    # started by hand is asked for its state folder before the code is used. Only those of this person,
+    # of the system and of the account of the service: any other account could give the machine its own identity.
     $before = Get-ServiceEntry
-    $byHand = @(Get-Running | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId })
+    $asked = $env:IOGRID_PERSON, $user.Identity.User.Value, 'S-1-5-18', 'S-1-5-19'
+    $byHand = @(if (-not $from) {
+        Get-Running | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId } | ForEach-Object {
+            $owner = (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid
+            if ($owner -and $asked -contains $owner) { Add-Member -InputObject $_ -NotePropertyName Owner -NotePropertyValue $owner -PassThru }
+        }
+    })
     foreach ($process in $byHand) {
         $number = $process.ProcessId
-        # The job ends all that it has started, so it could not start this one again.
-        if ($from) { throw "Somebody has started another iogridd by hand (process $number). Nothing was changed." }
         if (Get-Option $process '--vpn-svc') { throw "Process $number runs as a VPN exit, which needs Linux. Stop it, then run this again." }
         $theirs = Get-Option $process '--state-dir'
         if (-not $theirs) { $theirs = if (Test-Identity $profileState) { $profileState } else { $state } }
@@ -274,12 +404,16 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     # There is one build for Windows. On an ARM machine Windows translates it.
     $url = "$releases/$release/iogridd-windows-amd64.exe"
     $sum = "$new.sha256"
-    New-Item -ItemType Directory -Force $folder | Out-Null
+    New-Item -ItemType Directory $beside | Out-Null
     $changed = $false
     $swapped = $false
     $done = $false
     $paused = $false    # the job is stopped
-    $hadState = $from -or (Test-Path $state)
+    $shut = $null       # where the open folder of the program is now
+    $kept = $false      # the old program is still in $beside
+    $refused = $false   # the code was not taken
+    $made = $false      # the state folder is a new one
+    $aside = $null      # where the one that was there is now
     $stateFiles = 'config.toml', 'cert.pem', 'key.pem'
     $saved = $null    # what was in them; in memory, because key.pem is a secret
     try {
@@ -307,21 +441,42 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         # --- identity
 
         if (-not $from) {
-            # Only the service, the system and administrators may read the key.
-            New-Item -ItemType Directory -Force $state | Out-Null
-            & icacls.exe $state /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
-            & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "The rights of $state could not be set. Nothing was changed." }
-            $saved = @{}
+            if ((Get-State) -ne $stateIs) { throw $restless }
+            if ('open', 'theirs' -contains $stateIs) {
+                $to = "$state.$(Get-Date -Format yyyyMMddHHmmss)"
+                try { [IO.Directory]::Move($state, $to) } catch {
+                    throw "Other accounts can change the folder $state, so it has to be a new one, and the old one could not be moved away: $_ Stop the program that uses it (for the service: Stop-Service $service), then run this again. Nothing was changed."
+                }
+                $aside = $to
+            }
+            if ($stateIs -ne 'ours') {
+                New-State
+                $made = $true
+            }
+            # From here to the end nobody can swap it.
+            $how.Hold = Get-Hold $state
+            if ((Get-State) -ne 'ours') { throw $restless }
+            if ($stateIs -eq 'open') {
+                # The same machine, so it gets its files.
+                $files = Get-ChildItem $aside -File -Force
+                $hold = Get-Hold $aside
+                try { Copy-Files $files } finally { $hold.Close() }
+            }
+            $all = @{}
             foreach ($name in $stateFiles) {
                 $path = Join-Path $state $name
-                if (Test-Path $path) { $saved[$name] = [IO.File]::ReadAllBytes($path) }
+                if (-not (Test-Path $path)) { continue }
+                $all[$name] = Read-File $path
+                # It would come back as a file that the service may read, and perhaps it may not read this one.
+                if ($null -eq $all[$name]) { throw "$path is a link or a second name for another file. Put a copy there, then run this again. Nothing was changed." }
             }
+            # Only when it is all of them: going back takes away what is not in it.
+            $saved = $all
         }
         if ($adopt) {
             Say "Using the identity in $adopt. That folder stays until 'iogridd uninstall', and is not used any more."
-            Copy-Item (Join-Path $adopt '*') $state -Recurse -Force
-            [IO.File]::WriteAllText((Join-Path $state 'adopted-from'), $adopt)
+            Copy-Files (Get-ChildItem $adopt -File -Force)
+            Write-File (Join-Path $state 'adopted-from') ([Text.Encoding]::UTF8.GetBytes($adopt))
         }
         # Ask the server if it would take the code. This uses nothing up.
         if ($code) {
@@ -333,6 +488,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             } elseif ($LASTEXITCODE -ne 0) {
                 Say 'This machine is paired already: going on with the update, without the code. The reason is above.'
                 $code = $null
+                $refused = $true
             }
         }
 
@@ -349,10 +505,20 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         $how.Changed = $true
         foreach ($process in $byHand) { Say "Stopping a program that somebody started by hand: $($process.CommandLine)" }
         Stop-Iogridd
-        if (Get-Running) { throw 'Another iogridd comes back whenever it is stopped. Stop what starts it, then run this again.' }
-        if (Test-Path $program) { Copy-Item $program $old -Force } elseif (Test-Path $old) { Remove-Item $old -Force }
+        if (-not $from -and (Get-Running)) { throw 'Another iogridd comes back whenever it is stopped. Stop what starts it, then run this again.' }
+        for ($i = 0; $open -and -not $shut; $i++) {
+            $to = "$folder.$(Get-Date -Format yyyyMMddHHmmss)"
+            try { [IO.Directory]::Move($folder, $to); $shut = $to } catch {
+                if ($i -ge 20) { throw "Other accounts can change the folder $folder, so it has to be a new one, and the old one could not be moved away: $_ Restart the computer, then run this again." }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        # Everybody can start the program again and again. One that runs cannot be written over, but it
+        # can get another name.
+        if (Test-Path $program) { Move-Item $program $old }
         $swapped = $true
-        Move-Item $new $program -Force
+        Move-Item $new $program
 
         $command = "`"$program`" run"
         if (-not $before) {
@@ -371,20 +537,50 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         if ($changed) {
             Say 'Going back to how it was.'
             Stop-Iogridd
-            if ($swapped) {
-                if (Test-Path $old) { Move-Item $old $program -Force } else { Remove-Item $program -Force -ErrorAction SilentlyContinue }
+            if ($shut) {
+                try {
+                    Remove-Soon $folder
+                    [IO.Directory]::Move($shut, $folder)
+                } catch {
+                    Say "$folder could not be put back: $_ What was in it is in $shut now."
+                }
+            } elseif ($swapped) {
+                try {
+                    Retry {
+                        if ((Test-Path $program) -and -not (Test-Path $new)) { [IO.File]::Move($program, $new) }
+                        if (Test-Path $old) { [IO.File]::Move($old, $program) }
+                    }
+                } catch {
+                    # Everybody may read it, and can keep its name with that. Then a copy of it goes there.
+                    try { if (Test-Path $old) { [IO.File]::Copy($old, $program, $true) } } catch {
+                        $kept = $true
+                        Say "The old program could not be put back: $_ It is $old now."
+                    }
+                }
             }
         }
-        if (-not $done -and ($saved -or -not $hadState)) {
-            if (-not $hadState) {
-                Remove-Item $state -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $done -and ($saved -or $made -or $aside)) {
+            if ($made -or $aside) {
+                if ($how.Hold) { $how.Hold.Close() }
+                $gone = "$state.$([Guid]::NewGuid())"
+                try {
+                    Retry {
+                        if ($made -and (Test-Path $state) -and -not (Test-Path $gone)) { [IO.Directory]::Move($state, $gone) }
+                        if ($aside) { [IO.Directory]::Move($aside, $state) }
+                    }
+                } catch {
+                    Say "$state could not be put back: $_$(if ($aside) { " What was in it is in $aside now." })"
+                }
+                if (Test-Path $gone) {
+                    try { Retry { Remove-Folder $gone } } catch { Say "$gone could not be taken away: $_ Nothing uses it." }
+                }
             } else {
                 foreach ($name in $stateFiles) {
                     $path = Join-Path $state $name
                     try {
-                        if ($saved.ContainsKey($name)) { Restore-File $path $saved[$name] } elseif (Test-Path $path) { Remove-Item $path -Force }
+                        if ($saved.ContainsKey($name)) { Restore-File $path $saved[$name] } else { [IO.File]::Delete($path) }
                     } catch {
-                        Say "$path could not be put back: $_ If there is a $path.back, it is the file from before."
+                        Say "$path could not be put back: $_"
                     }
                 }
             }
@@ -396,7 +592,8 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             } else {
                 & sc.exe delete $service | Out-Null
             }
-            foreach ($process in $byHand) {
+            # They get the rights of an administrator here, so no program of the account of the service.
+            foreach ($process in $byHand | Where-Object Owner -ne 'S-1-5-19') {
                 if (Get-Running) { break }
                 # The command line may name the program without its folder.
                 $arguments = $process.CommandLine -replace '^\s*("[^"]*"|\S+)\s*', ''
@@ -411,9 +608,14 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                 foreach ($process in $byHand) { Say "It ran as: $($process.CommandLine)" }
             }
         }
-        Remove-Item $new, $sum -Force -ErrorAction SilentlyContinue
+        if (-not $kept) { try { Remove-Soon $beside } catch { } }
+        # And what a run has left that was cut off. The only old program may be in there, so not before a
+        # new one runs.
+        Get-Item "$folder.*" | Where-Object { $done -and $_.Name -match '^iogrid\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' } | ForEach-Object {
+            try { [IO.Directory]::Delete($_.FullName, $true) } catch { }
+        }
         if ($paused -and -not $done) { Start-Service $job }
-        if (-not (Get-ChildItem $folder -Force)) { Remove-Item $folder }
+        if ((Test-Path $folder) -and -not (Get-ChildItem $folder -Force)) { Remove-Item $folder }
     }
     # The job puts the new program in its own place when it has seen that it works.
     if ($from) { return }
@@ -433,19 +635,24 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     }
 
     Say $answer
+    foreach ($pair in @($folder, $shut), @($state, $aside)) {
+        if ($pair[1]) { Say "Other accounts could change the folder that was in $($pair[0]). It is in $($pair[1]) now, and nothing uses it." }
+    }
+    # Whoever gave a code counts on what it brings, such as a limit, so this is no success.
+    if ($refused) { throw 'The program is up to date and runs as the machine that it was, but the code was not used, so nothing of it counts. The reason is above.' }
     Say $(if ($byItself) { 'Done. It starts by itself from now on, and new versions come by themselves.' } else { 'Done. It starts by itself from now on. To update it, run the same command without the code.' })
     Say "State, in an administrator window: & '$program' status    Log: $(Join-Path $state 'iogridd.log')"
 }
 
+$how = @{}
 if ($Update) {
     # The version before this one makes this call. So its shape, the place of the program in
     # that folder, the numbers and "[iogrid] " stay as they are. 1: the old program goes on as
     # it was. 3: it was stopped.
-    $how = @{}
     try { Install-Iogrid $Update $how } catch {
         Write-Host "[iogrid] $_"
         exit $(if ($how.Changed) { 3 } else { 1 })
     }
     exit 0
 }
-Install-Iogrid
+try { Install-Iogrid '' $how } finally { if ($how.Hold) { $how.Hold.Close() } }
