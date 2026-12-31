@@ -165,7 +165,9 @@ actor Engine {
               let key = PublicKey(base64Key: session.peerKey), let endpoint = Endpoint(from: session.peerEndpoint)
         else { throw Problem.broken }
         var phone = InterfaceConfiguration(privateKey: mine)
-        phone.addresses = [address]
+        // The second one is only for the iPhone itself, so that it has IPv6 in the tunnel and takes none beside it. It is
+        // of the private kind: a server that has both is asked over IPv4 first (RFC 6724).
+        phone.addresses = [address, IPAddressRange(from: "fd69:6f67:7269:6400::2/128")].compactMap(\.self)
         phone.mtu = 1280
         phone.dns = order.shield.servers.compactMap(DNSServer.init(from:))
         var other = PeerConfiguration(publicKey: key)
