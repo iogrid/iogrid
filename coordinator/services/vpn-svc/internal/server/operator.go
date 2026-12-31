@@ -54,7 +54,7 @@ func MountTraffic(h chi.Router, t Traffic) {
 	h.Get("/v1/vpn/operator/connections", func(w http.ResponseWriter, r *http.Request) {
 		which, ok := asked(r)
 		if !ok {
-			respondError(w, http.StatusBadRequest, "customer and machine are numbers of ours, before is a time, open is yes")
+			respondError(w, http.StatusBadRequest, "customer and machine are numbers of ours, before and since are times, open is yes")
 			return
 		}
 		all, err := t.Connections(r.Context(), which)
@@ -140,12 +140,14 @@ func asked(r *http.Request) (store.Which, bool) {
 			*into = &id
 		}
 	}
-	if s := q.Get("before"); s != "" {
-		at, err := time.Parse(time.RFC3339Nano, s)
-		if err != nil {
-			return w, false
+	for name, into := range map[string]**time.Time{"before": &w.Before, "since": &w.Since} {
+		if s := q.Get(name); s != "" {
+			at, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				return w, false
+			}
+			*into = &at
 		}
-		w.Before = &at
 	}
 	return w, true
 }

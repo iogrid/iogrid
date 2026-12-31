@@ -163,8 +163,10 @@ type Connection struct {
 type Which struct {
 	Customer, Machine *uuid.UUID
 	OnlyOpen          bool
-	Before            *time.Time
-	Limit             int
+	// Before is when a connection began at the latest, Since leaves out those that had ended by then. With Since, a
+	// computer has also those that another one took over from it later.
+	Before, Since *time.Time
+	Limit         int
 }
 
 func (t *Traffic) Connections(ctx context.Context, w Which) ([]Connection, error) {
@@ -176,10 +178,13 @@ func (t *Traffic) Connections(ctx context.Context, w Which) ([]Connection, error
 			SELECT max(handshake_at) AS handshake_at, `+total("bytes_in")+` AS bytes_in, `+total("bytes_out")+` AS bytes_out
 			FROM vpn_traffic WHERE session_id = s.id
 		) v ON true
-		WHERE ($1::uuid IS NULL OR s.customer_id = $1) AND ($2::uuid IS NULL OR s.current_provider_id = $2)
+		WHERE ($1::uuid IS NULL OR s.customer_id = $1)
+		  AND ($2::uuid IS NULL OR s.current_provider_id = $2 OR ($7::timestamptz IS NOT NULL AND (s.primary_provider_id = $2
+		       OR EXISTS (SELECT FROM vpn_traffic m WHERE m.session_id = s.id AND m.provider_id = $2))))
 		  AND (NOT $3 OR `+open+`) AND ($4::timestamptz IS NULL OR s.created_at < $4)
+		  AND ($7::timestamptz IS NULL OR COALESCE(LEAST(s.terminated_at, s.expires_at) >= $7, true))
 		ORDER BY s.created_at DESC, s.id LIMIT $5`,
-		w.Customer, w.Machine, w.OnlyOpen, w.Before, w.Limit, "")
+		w.Customer, w.Machine, w.OnlyOpen, w.Before, w.Limit, "", w.Since)
 }
 
 // Customer is who has used the VPN, by the number of the account.

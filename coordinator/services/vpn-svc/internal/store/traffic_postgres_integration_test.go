@@ -188,3 +188,53 @@ func TestTraffic_WhoIsWhere(t *testing.T) {
 		t.Errorf("one of the two open connections is heard of: %+v, %v", machines, err)
 	}
 }
+
+// Who was on a computer at a time: whoever had begun by then and was not away yet, also when another computer has the
+// connection now.
+func TestTraffic_WhoWasOnItThen(t *testing.T) {
+	tr, p, machine, connect := traffic(t)
+	ctx, then := context.Background(), time.Now().Add(-48*time.Hour)
+	old, moved, now := connect(uuid.New()), connect(uuid.New()), connect(uuid.New())
+	for _, set := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE vpn_sessions SET created_at = $2, terminated_at = $3 WHERE id = $1`, []any{old, then, then.Add(time.Hour)}},
+		{`UPDATE vpn_sessions SET created_at = $2, expires_at = $3, current_provider_id = $4 WHERE id = $1`, []any{moved, then, then.Add(time.Hour), uuid.New()}},
+	} {
+		if _, err := p.pool.Exec(ctx, set.sql, set.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for when, c := range map[string]struct {
+		since, before time.Duration
+		want          []uuid.UUID
+	}{
+		"then":                {30 * time.Minute, 40 * time.Minute, []uuid.UUID{old, moved}},
+		"after they had gone": {2 * time.Hour, 3 * time.Hour, nil},
+		"before they came":    {-2 * time.Hour, -time.Hour, nil},
+		"until now":           {2 * time.Hour, 72 * time.Hour, []uuid.UUID{now}},
+	} {
+		since, before := then.Add(c.since), then.Add(c.before)
+		all, err := tr.Connections(ctx, Which{Machine: &machine, Since: &since, Before: &before, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[uuid.UUID]bool{}
+		for _, one := range all {
+			got[one.ID] = true
+		}
+		if len(all) != len(c.want) {
+			t.Errorf("%s: %+v", when, all)
+		}
+		for _, id := range c.want {
+			if !got[id] {
+				t.Errorf("%s: %s is missing", when, id)
+			}
+		}
+	}
+	// Without a time the list stays as it was: what another computer has now is not this one's.
+	if all, err := tr.Connections(ctx, Which{Machine: &machine, Limit: 10}); err != nil || len(all) != 2 {
+		t.Errorf("the list of the computer: %+v, %v", all, err)
+	}
+}
