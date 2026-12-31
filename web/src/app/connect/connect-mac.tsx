@@ -17,7 +17,7 @@ import {
   OWNER_SHARE,
   tooSmall,
 } from "@/content/products";
-import { Button, ButtonLink, Details, Head, OsSign, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
+import { Button, ButtonLink, Details, Head, Device, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { door, MY } from "@/lib/door";
 import { stillOn } from "@/lib/running";
@@ -173,7 +173,7 @@ function SignInFirst({ mac }: { mac: ThisMac }) {
   return (
     <Head
       tone="sun"
-      picture={<OsSign os="mac" />}
+      picture={<Device os="mac" />}
       title={mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
       lead="Then you come back to this page."
     >
@@ -322,7 +322,7 @@ function Choose({
             </>
           )}
           <div className="hide-m mt-8 text-[9rem] leading-none">
-            <OsSign os="mac" />
+            <Device os="mac" />
           </div>
         </div>
 
@@ -526,7 +526,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
     <div ref={top}>
       <Head
         tone="sun"
-        picture={<OsSign os="mac" />}
+        picture={<Device os="mac" />}
         title={mac.machine ? "Saved" : `${watch.machine?.name ?? mac.name} is connected`}
         lead={sent?.account !== undefined ? <span className="break-words">{isIn(sent.account)}</span> : undefined}
       >

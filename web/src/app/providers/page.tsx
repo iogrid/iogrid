@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { BEFORE } from "@/content/before-switches";
 import { CONNECTION_OF_A_MAC, GRID_DOLLARS, MAC_NEEDS_WORDS, OWNER_MINUTE, OWNER_PERCENT, ownerDay, OWNERS_ARE_PAID, TEST_MONEY } from "@/content/products";
-import { ButtonLink, Details, OsSign, Row, Rows, Section, type Os } from "@/design";
+import { ButtonLink, Details, Device, Row, Rows, Section, type Os } from "@/design";
 import { isClosed } from "@/lib/closed";
 import { ask, MY } from "@/lib/door";
 import { programHasSwitches } from "@/lib/hosts";
@@ -86,7 +86,7 @@ export default function ProvidersPage() {
           {computers(switches).map(([os, name, state, more]) => (
             <li key={os} className="one1 plain">
               <div className="tx">
-                <OsSign os={os} />
+                <Device os={os} />
                 <h3>{name}</h3>
                 <p>
                   <b>{state}</b>

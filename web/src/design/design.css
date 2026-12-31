@@ -388,8 +388,8 @@
     outline-offset: 3px;
   }
   .opt > span > .os {
-    font-size: 30px;
-    min-width: 32px;
+    font-size: 38px;
+    min-width: 48px;
     justify-content: center;
   }
   .opt b {
@@ -575,14 +575,8 @@
   .seg > .os {
     font-size: 27px;
   }
-  /* An iPhone has the sign of a Mac: here, where both can stand in one line, it has its shape around it. */
-  .seg > .os.held {
-    height: 31px;
-    width: 20px;
-    justify-content: center;
-    border: 2px solid;
-    border-radius: 5px;
-    font-size: 13px;
+  .seg > .os.dev {
+    font-size: 32px;
   }
 
   /* the stage: in, balance, out */
