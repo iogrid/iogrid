@@ -104,8 +104,8 @@ Options:
                         does not need the tool any more, and Ctrl-C only ends that
 
 Environment:
-  IOGRID_API_KEY        the API key for builds. ioGrid gives it to you; the one of
-                        "iogrid login" is for the VPN and does not work here
+  IOGRID_API_KEY        the API key for builds. You make it on https://iogrid.org; the one
+                        of "iogrid login" is for the VPN and does not work here
   IOGRID_BUILD_URL      another address of the service
   IOGRID_BUILD_COMMAND, IOGRID_BUILD_RESULTS, IOGRID_BUILD_ENV, IOGRID_BUILD_SECRETS,
   IOGRID_BUILD_ALLOW_KEY_FILES, IOGRID_BUILD_RESULTS_ON_FAILURE

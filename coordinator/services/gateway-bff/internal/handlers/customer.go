@@ -31,8 +31,11 @@ import (
 // never reveal it again.
 //
 //	POST /api/v1/customer/api-keys
-//	  { workspace_id, label }
-//	-> 201 { id, workspace_id, label, prefix, created_at, plaintext }
+//	  { workspace_id, label, scope, daily_limit }
+//	-> 201 { id, workspace_id, label, prefix, scope, daily_limit, created_at, plaintext }
+//
+// scope is empty, or "builds" for a key that orders builds and does nothing else. Such a key may have a
+// daily_limit, a text with nano-GRID. A key for programs, or for the AI alone, a program asks for itself (/connect/app).
 func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -42,6 +45,8 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		WorkspaceID string `json:"workspace_id"`
 		Label       string `json:"label"`
+		Scope       string `json:"scope"`
+		DailyLimit  int64  `json:"daily_limit,string"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
@@ -51,10 +56,14 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if body.Scope != "" && body.Scope != "builds" || body.DailyLimit < 0 || body.DailyLimit > 0 && body.Scope == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "scope is empty or builds, and only a key for builds has a daily_limit")
+		return
+	}
 	if !a.mayChange(w, r, wsID) {
 		return
 	}
-	k, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), body.Label)
+	k, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), NewKey{body.Label, body.Scope, body.DailyLimit})
 	if err != nil {
 		writeFault(w, r, err)
 		return

@@ -21,7 +21,7 @@
 //	IOGRID_SERVICE_TOKEN            sent to workloads-svc and providers-svc,
 //	                                which refuse callers without it. gateway-bff
 //	                                sends it to us for a signed-in customer.
-//	BILLING_SVC_URL                 where the customers' credit is: each build reserves
+//	BILLING_SVC_URL                 where the customers' keys and their credit are: each build reserves
 //	                                it there and is charged there (ADR 0004). Without
 //	                                it the service does not start.
 //	PROVIDERS_SVC_URL               where to ask whether a Mac is trusted. Without it no
@@ -111,6 +111,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
@@ -212,7 +213,7 @@ func main() {
 		Service:       svc,
 		Programs:      runningPrograms,
 		Callers:       callers,
-		Validator:     validator,
+		Validator:     auth.Beside(validator, auth.NewCachingValidator(auth.Billing(os.Getenv("BILLING_SVC_URL"), "builds", toBilling()), 0)),
 		DispatchToken: os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Logger:        logger,
 		Installs:      installs,
@@ -250,6 +251,11 @@ func main() {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+}
+
+// toBilling shows billing-svc who asks it what a customer's key is good for.
+func toBilling() http.RoundTripper {
+	return svcauth.Transport(os.Getenv(svcauth.EnvVar), workload.Transport(nil, map[string]string{workload.BillingSvc: os.Getenv("BILLING_SVC_URL")}))
 }
 
 // startReaper launches the stale-build reaper goroutine (#811). It calls

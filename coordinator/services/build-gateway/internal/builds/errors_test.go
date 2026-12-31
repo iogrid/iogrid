@@ -44,7 +44,7 @@ func TestErrors_WhatIsOne(t *testing.T) {
 		line string
 		want *builds.BuildError
 	}{
-		{"/Users/x/App/View.swift:12:3: error: cannot find 'x' in scope", &builds.BuildError{Text: "error: cannot find 'x' in scope", File: "/Users/x/App/View.swift", Line: 12}},
+		{"/w/x/App/View.swift:12:3: error: cannot find 'x' in scope", &builds.BuildError{Text: "error: cannot find 'x' in scope", File: "/w/x/App/View.swift", Line: 12}},
 		{"\x1b[1mmain.c:7:1: \x1b[31mfatal error: \x1b[0m'x.h' file not found", &builds.BuildError{Text: "fatal error: 'x.h' file not found", File: "main.c", Line: 7}},
 		{"  /w/AppTests/T.swift:20: error: -[AppTests.T testX] : XCTAssertEqual failed", &builds.BuildError{Text: "error: -[AppTests.T testX] : XCTAssertEqual failed", File: "/w/AppTests/T.swift", Line: 20}},
 		{`✘ Test "adds" recorded an issue at T.swift:9:5: Expectation failed: 1 == 2`, &builds.BuildError{Text: `✘ Test "adds" recorded an issue at T.swift:9:5: Expectation failed: 1 == 2`, File: "T.swift", Line: 9}},

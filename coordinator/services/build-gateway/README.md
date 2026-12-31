@@ -20,7 +20,7 @@ It does NOT:
 
 ## API
 
-All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer API key (or `X-Iogrid-Api-Key` header) from this service's own settings (`BUILD_GATEWAY_STATIC_API_KEY*`, below). A key made on the website is `billing-svc`'s and gets `401` here until #868 connects the two. Every successful request is tagged with the `workspace_id` resolved from the key.
+All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer API key (or `X-Iogrid-Api-Key` header) that a customer has made on the website for builds (scope `builds`; `billing-svc` says whether it is good), or one from this service's own settings (`BUILD_GATEWAY_STATIC_API_KEY*`, below). Any other key gets `401`. Every successful request is tagged with the `workspace_id` resolved from the key.
 
 | Method | Path | Description |
 |--------|------|-------------|

@@ -17,9 +17,19 @@ For Android the order is nearly the same: [Build an Android app, and install it 
 
 ## The API key
 
-iOS builds can be ordered by invitation. You get the key for them from us: the operator adds
-it to the settings of build-gateway. A key made on the website, also the one that
-`iogrid login` stores, does not work here and gets `401 invalid_api_key` (#868).
+You make it on the website, on the page [Builds and keys](https://iogrid.org/builds): choose "Order builds". It is
+shown once. In a team its owner and the admins can make one, and the team's balance pays. ioGrid is open by invitation.
+
+- It orders builds, reads them and stops them, all those of the workspace. It opens nothing else: no phones, no
+  [links to show an app](./show-an-app-in-the-browser.md), no programs, no AI, no VPN. Any other key made on the website gets
+  `401 invalid_api_key` here, also the one that `iogrid login` stores.
+- **A limit for a day.** Say when you make it how many GRID its builds may cost in 24 hours: what they have
+  cost, together with the most that those can cost that are not done yet. An order above it is refused with
+  `429 daily_limit_reached`, before anything is sent to a Mac. The limit of a key cannot be changed: make a new key.
+- Give each repository its own key. When you end one, it orders nothing more within a minute; what it has
+  ordered is still built, and costs.
+
+A key that you have from us for builds goes on as before.
 
 Give the key to the tool in the environment variable `IOGRID_API_KEY`, and in GitHub
 Actions as a secret. Never commit it.
@@ -533,7 +543,8 @@ comes back when it ends. A build that never ran costs nothing, and neither does 
 |---|---|
 | `402 insufficient_credit` | the credit does not pay for it, `needed` and `available` say by how much. Add credit, or order with a smaller `timeout_secs` |
 | `429 try_again_later` | it fits when builds of yours have ended. `Retry-After` says when to ask again |
-| `403 account_frozen`, `daily_limit_reached`, `key_revoked` | `message` says what to do |
+| `429 daily_limit_reached` | the key has [a limit for a day](#the-api-key), and this build could cost more than what is left of it, or its builds have run for 20 hours in the last 24. What was spent is free again 24 hours after that build has ended; a smaller `timeout_secs` needs less |
+| `403 account_frozen` | an operator has stopped your balance: write to us |
 | `503 billing_unavailable` | nobody could say whether there is credit. Send the order again with the same `Idempotency-Key` after `Retry-After` |
 
 `credit` in a build has `price_per_minute`, `reserved`, `reserved_minutes`, `charged`, `charged_minutes`, and `open` as long as it is

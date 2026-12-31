@@ -37,8 +37,10 @@ message ApiKey {
   google.protobuf.Timestamp last_used_at = 7;
   // Set when the key was revoked; nil when active.
   google.protobuf.Timestamp revoked_at = 8;
-  // The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
+  // The one thing that the key is good for, "ai", "programs" or "builds"; empty: all but programs and builds.
   string scope = 9;
+  // What its builds may cost in 24 hours, in nano-GRID; 0: no limit of its own.
+  int64 daily_limit = 10;
 }
 
 // --- RPCs -----------------------------------------------------------------
@@ -46,11 +48,13 @@ message ApiKey {
 message CreateApiKeyRequest {
   iogrid.common.v1.UUID workspace_id = 1;
   string label = 2;
-  // The one thing that the key is good for, "ai" or "programs"; empty: all but programs.
+  // The one thing that the key is good for, "ai", "programs" or "builds"; empty: all but programs and builds.
   string scope = 3;
   // The person who makes it. A call at this person's own computer is free, and the key ends with
   // the person's account. Empty when the caller does not say.
   iogrid.common.v1.UUID user_id = 4;
+  // Only with the scope "builds": what its builds may cost in 24 hours, in nano-GRID; 0: no limit of its own.
+  int64 daily_limit = 5;
 }
 message CreateApiKeyResponse {
   ApiKey api_key = 1;
@@ -79,7 +83,7 @@ message RevokeApiKeyResponse {
 // up the cached hash and answers in O(1).
 message ValidateApiKeyRequest {
   string api_key = 1;
-  // What the caller lets this key in for: "ai" or "programs". A key with a scope is valid only for a
+  // What the caller lets this key in for: "ai", "programs" or "builds". A key with a scope is valid only for a
   // caller that names this scope, so one that names nothing never takes it.
   string scope = 2;
 }

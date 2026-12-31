@@ -87,7 +87,8 @@ an app, and why; "start" ends with 7 then, also when it has opened an older buil
 While it is open each minute is charged, and its saved files cost a little each day: "list" shows it.
 
 Environment:
-  IOGRID_API_KEY        the API key, the same as for builds
+  IOGRID_API_KEY        an API key for phones, which ioGrid gives you. One that you have made
+                        for builds orders builds only
   IOGRID_BUILD_URL      another address of the service
 
 Exit code: 0 done. 2 wrong use. 3 no such phone. 4 the phone is not open. 5 the text is not on
@@ -437,7 +438,7 @@ var swipes = map[string][]float64{
 // call asks the service. What can be asked twice without harm is asked again when no answer comes.
 func (p *phoneTool) call(ctx context.Context, again bool, method, path string, in, out any) error {
 	if p.c.apiKey == "" {
-		return usagef("no API key: set IOGRID_API_KEY to your key, the same as for builds. How to get one:\n  %s", keyHelp)
+		return usagef("no API key: set IOGRID_API_KEY to your key for phones. How to get one:\n  %s", keyHelp)
 	}
 	for try := 1; ; try++ {
 		err := p.c.once(ctx, method, path, in, out)

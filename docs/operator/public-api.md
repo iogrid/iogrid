@@ -19,7 +19,7 @@ what it answers while the databases are away.
 | Credential | Held by | Checked by |
 |---|---|---|
 | Login: `Authorization: Bearer <JWT>` | signed-in user | gateway-bff `internal/auth/auth.go`, identity-svc `internal/server/middleware/middleware.go` |
-| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway: only the keys in its own settings, which the operator gives out. It refuses (401) a key made on the website until #868 connects the two |
+| API key: `Authorization: Bearer <key>`, `X-API-Key` (vpn-svc), `X-Iogrid-Api-Key` (build-gateway) | customer: CLI, SDKs, iOS app | billing-svc `ValidateApiKey`. build-gateway asks it as well, and knows the keys in its own settings, which the operator gives out. A key made on the website opens there only what its scope names: `builds`, `programs` or `ai` |
 | Provider credential: `Authorization: Bearer iogridp1.<provider id>.<signature>` | paired daemon: the signature is made with `key.pem` from its state directory | `coordinator/shared/providerauth`, against the public key stored at pairing |
 | Service token: `Authorization: Bearer $IOGRID_SERVICE_TOKEN` | coordinator services, web, admin; inside the cluster only | `coordinator/shared/svcauth`, constant time; refused with `X-Iogrid-From-Outside`, which the edge sets |
 | Token of the pod: `X-Iogrid-Workload` | gateway-bff, build-gateway, workloads-svc, web, admin, the transparency report; beside the service token | `coordinator/shared/workload`: counted, nobody is refused because of it. The edge takes it out of a request from outside |
@@ -238,10 +238,10 @@ else. Handlers are in
 
 | Host | Methods | Asks for |
 |---|---|---|
-| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}`, `…/artifacts-on-failure/{name}` | API key for builds, given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
+| `build.iogrid.org` | `/v1/builds`, `/v1/builds/{id}`, `…/logs`, `PUT …/source`, `…/lease`, `…/artifacts/{name}`, `…/artifacts-on-failure/{name}` | API key for builds, made on the website (scope `builds`) or given out by the operator; builds of the key's workspace only. Builds enter nowhere else. An order for Android is refused as long as `BUILD_GATEWAY_ANDROID` is off |
 | | `GET /v1/builds/credit` | the same API key: what its own workspace has left to build with |
-| | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | the same API key |
-| | `GET /v1/demos`, `DELETE /v1/demos/{id}` | the same API key; the phones of the links of its workspace that run |
+| | `/v1/builds/{id}/demo-links`, `…/demo-links/{link}` | API key given out by the operator |
+| | `GET /v1/demos`, `DELETE /v1/demos/{id}` | the API key of the links; the phones of the links of its workspace that run |
 | | `POST /v1/demos` | the reference of a link, in the body. From a web page only the website's own, by its `Origin` |
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |

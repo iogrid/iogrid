@@ -54,7 +54,7 @@ type programParts struct {
 func buildPrograms(p programParts) (func(chi.Router), func(context.Context, string, []string) ([]builds.Running, error)) {
 	billing := os.Getenv("BILLING_SVC_URL") // buildCredit has refused to start without it
 	h := programs.HTTP{
-		Validator:    auth.Customers(p.validator, billing, "programs", svcauth.Transport(os.Getenv(svcauth.EnvVar), workload.Transport(nil, map[string]string{workload.BillingSvc: billing})), p.builds.Closed),
+		Validator:    auth.Customers(p.validator, billing, "programs", toBilling(), p.builds.Closed),
 		ServiceToken: strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 		QueueToken:   os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Callers:      p.callers,

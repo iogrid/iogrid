@@ -782,6 +782,10 @@ func noCredit(w http.ResponseWriter, no *credit.Refusal) {
 		status = http.StatusTooManyRequests
 		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(no.RetryAfter/time.Second))))
 		body["reason"], body["message"] = no.Reason, no.Message
+	case credit.DailyLimit:
+		status = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", "3600") // what was charged leaves the 24 hours one build after the other
+		body["message"] = no.Message
 	case credit.Frozen:
 		body["message"] = "the credit of your workspace is frozen, so it cannot order builds; write to support"
 	default:

@@ -27,7 +27,7 @@ var (
 	colours = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 	// "App/View.swift:12:3: error: ..." of a compiler, "Tests.swift:20: error: ..." of XCTest.
 	errorAt = regexp.MustCompile(`^([^:]*[./][^:]*):(\d+)(?::\d+)?: ((?:fatal )?error: .+)$`)
-	// "e: file:///home/x/Main.kt:12:5 ..." of Kotlin.
+	// "e: file:///w/Main.kt:12:5 ..." of Kotlin.
 	kotlinAt = regexp.MustCompile(`^e: (?:file://)?(/[^:]+):(\d+):\d+:? (.+)$`)
 	// `✘ Test "x" recorded an issue at Tests.swift:12:5: ...` of Swift Testing.
 	issueAt = regexp.MustCompile(` recorded an issue(?: with .+?)? at ([^:]+):(\d+):\d+: `)

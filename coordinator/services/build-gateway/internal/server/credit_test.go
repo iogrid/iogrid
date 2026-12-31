@@ -50,7 +50,7 @@ func TestSubmit_NoCredit(t *testing.T) {
 		reason     string
 	}{
 		{&credit.Refusal{Code: credit.Frozen, Message: "an operator has frozen this workspace"}, http.StatusForbidden, "", ""},
-		{&credit.Refusal{Code: credit.DailyLimit, Message: "this key has used up its minutes for 24 hours"}, http.StatusForbidden, "", ""},
+		{&credit.Refusal{Code: credit.DailyLimit, Message: "this key has used up its minutes for 24 hours"}, http.StatusTooManyRequests, "3600", ""},
 		{&credit.Refusal{Code: credit.TryLater, Message: "wait for a build", Reason: "open_builds", RetryAfter: time.Minute}, http.StatusTooManyRequests, "60", "open_builds"},
 		{&credit.Refusal{Code: credit.TryLater, Message: "wait for a build", Reason: "submissions"}, http.StatusTooManyRequests, "1", "submissions"},
 	} {

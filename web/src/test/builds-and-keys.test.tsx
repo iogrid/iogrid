@@ -38,7 +38,7 @@ const key = (label: string) => ({ id: KEY, workspace_id: WORKSPACE, label, prefi
 
 let builds: Ordered[];
 // As in handlers/apikeys.go of gateway-bff.
-let keys: { id: string; workspace_id: string; label: string; prefix: string; scope?: string; created_at: string }[];
+let keys: { id: string; workspace_id: string; label: string; prefix: string; scope?: string; daily_limit?: string; created_at: string }[];
 let refused: Record<string, [number, string]>;
 let asked: { call: string; body?: unknown }[];
 
@@ -55,7 +55,7 @@ const fetched = vi.fn(async (url: string, init: RequestInit = {}) => {
     case "GET /api-keys":
       return Response.json({ keys });
     case "POST /api-keys": {
-      const made = key(body.label);
+      const made = { ...key(body.label), scope: body.scope, daily_limit: body.daily_limit };
       keys = [...keys, made];
       return Response.json({ ...made, plaintext: "iog_ab-the-whole-key" }, { status: 201 });
     }
@@ -187,6 +187,29 @@ describe("keys", () => {
     expect(await screen.findByRole("list", { name: "Keys" })).toHaveTextContent(/my computeriog_…-key, made on .*2026/);
     await press("I have it", once);
     expect(screen.queryByText("iog_ab-the-whole-key")).toBeNull();
+  });
+
+  it("makes one for builds, with the most that it may spend in a day", async () => {
+    render(<Builds />);
+    fireEvent.change(await screen.findByLabelText("What is the new key for?"), { target: { value: "shop" } });
+    expect(screen.queryByLabelText("The most GRID in 24 hours")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /^Order builds/ }));
+    const most = screen.getByLabelText("The most GRID in 24 hours");
+    for (const wrong of ["a lot", "0", "-3"]) {
+      fireEvent.change(most, { target: { value: wrong } });
+      await press("Make a key");
+      expect(screen.getByText("Write an amount like 30, or nothing.")).toBeVisible();
+    }
+    expect(sent("POST /api-keys")).toHaveLength(0);
+    fireEvent.change(most, { target: { value: "30.5" } });
+    await press("Make a key");
+    expect(sent("POST /api-keys")[0]!.body).toEqual({ workspace_id: WORKSPACE, label: "shop", scope: "builds", daily_limit: "30500000000" });
+    expect(await screen.findByRole("list", { name: "Keys" })).toHaveTextContent("For builds, at most 30.5 GRID in 24 hours. iog_…-key");
+    fireEvent.change(screen.getByLabelText("What is the new key for?"), { target: { value: "without a limit" } });
+    await press("Make a key");
+    expect(sent("POST /api-keys")[1]!.body).toEqual({ workspace_id: WORKSPACE, label: "without a limit", scope: "builds" });
+    await press("End it shop");
+    expect(screen.getByRole("dialog", { name: "End the key “shop”?" })).toHaveTextContent("What it has ordered is still built, and costs.");
   });
 
   it("ends one only after a question, and a double press is no answer", async () => {

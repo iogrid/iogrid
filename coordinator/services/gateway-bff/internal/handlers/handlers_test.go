@@ -1019,6 +1019,30 @@ func TestCreateAndListAPIKeys(t *testing.T) {
 	}
 }
 
+// A key that orders builds, and what it may cost in a day. The texts are what the website sends and reads.
+func TestCreateAPIKey_ForBuilds(t *testing.T) {
+	api := newWorld(t).api
+	api.Workspaces = allowAllWorkspaces{}
+	ws := uuid.NewString()
+	for name, c := range map[string]struct {
+		more   string
+		status int
+		said   string // of the answer
+	}{
+		"for builds":           {`,"scope":"builds"`, http.StatusCreated, `"scope":"builds"`},
+		"with a limit":         {`,"scope":"builds","daily_limit":"30000000000"`, http.StatusCreated, `"daily_limit":"30000000000"`},
+		"a limit for the rest": {`,"daily_limit":"1"`, http.StatusBadRequest, "daily_limit"},
+		"a limit below zero":   {`,"scope":"builds","daily_limit":"-1"`, http.StatusBadRequest, "daily_limit"},
+		"for programs":         {`,"scope":"programs"`, http.StatusBadRequest, "scope"},
+	} {
+		w := httptest.NewRecorder()
+		api.CreateAPIKey(w, withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/customer/api-keys", strings.NewReader(`{"workspace_id":"`+ws+`","label":"ci"`+c.more+`}`))))
+		if w.Code != c.status || !strings.Contains(w.Body.String(), c.said) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+}
+
 func TestDeleteAPIKey_NotFound(t *testing.T) {
 	api := newAPI(t, &clients.Set{})
 	rctx := chi.NewRouteContext()
