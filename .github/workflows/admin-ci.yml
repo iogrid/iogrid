@@ -32,6 +32,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # On main only the list of the images is made here: a merge holds the files that have been checked,
+  # and a second round of the same checks would only hold the images back.
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -59,25 +61,31 @@ jobs:
           fetch-depth: 0 # for "Which images to build"
 
       - name: Setup pnpm
+        if: github.event_name == 'pull_request'
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 9.15.0
 
       - name: Setup Node.js
+        if: github.event_name == 'pull_request'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Install dependencies
+        if: github.event_name == 'pull_request'
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        if: github.event_name == 'pull_request'
         run: pnpm typecheck
 
       - name: Lint
+        if: github.event_name == 'pull_request'
         run: pnpm lint
 
       - name: Build
+        if: github.event_name == 'pull_request'
         run: pnpm build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
@@ -87,15 +95,19 @@ jobs:
           NEXTAUTH_URL: http://localhost:3000
 
       - name: Unit tests
+        if: github.event_name == 'pull_request'
         run: pnpm test
 
       - name: Start the built server with its secrets in files
+        if: github.event_name == 'pull_request'
         run: node ../scripts/test-web-from-files.mjs admin
 
       - name: Send every route and page of it a large request
+        if: github.event_name == 'pull_request'
         run: node ../scripts/test-request-size.mjs admin
 
       - name: Sign in at an issuer of the installation's own
+        if: github.event_name == 'pull_request'
         run: node ../scripts/test-organization-sign-in.mjs admin
 
       # Last, so that what earlier rounds wrote to main is seen.

@@ -60,6 +60,8 @@ jobs:
   # --------------------------------------------------------------------------
   # Lint, vet, test, build — runs once across the whole workspace.
   # --------------------------------------------------------------------------
+  # On main only the list of the images is made here: a merge holds the files that have been checked,
+  # and a second round of the same checks would only hold the images back.
   go-quality:
     name: Go quality (lint / vet / test / build)
     runs-on: ubuntu-latest
@@ -72,11 +74,13 @@ jobs:
           fetch-depth: 0 # for "Which images to build", and for the new migrations
 
       - name: A new migration only adds
+        if: github.event_name == 'pull_request'
         run: |
           python3 scripts/test-check-migrations.py
           python3 scripts/check-migrations.py
 
       - name: Set up Go
+        if: github.event_name == 'pull_request'
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: coordinator/go.work
@@ -87,6 +91,7 @@ jobs:
             coordinator/cmd/*/go.sum
 
       - name: golangci-lint
+        if: github.event_name == 'pull_request'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.9.0
@@ -94,6 +99,7 @@ jobs:
           args: --timeout=5m
 
       - name: Sync workspace checksums
+        if: github.event_name == 'pull_request'
         # `go work sync` ensures go.work.sum has entries for every
         # module the workspace references — necessary after adding
         # ./cmd/dev-stub-daemon (which pulls golang.org/x/net for
@@ -103,6 +109,7 @@ jobs:
         run: go work sync
 
       - name: Vet / test / build every module
+        if: github.event_name == 'pull_request'
         working-directory: coordinator
         run: |
           set -euo pipefail
@@ -128,6 +135,7 @@ jobs:
           done
 
       - name: Build dev-stub-daemon multi-arch binaries
+        if: github.event_name == 'pull_request'
         # Phase 0 unblock binary — see iogrid#215 (vCard smoke) and
         # iogrid#273 (Rust daemon TCP-RST). Produces a static-ish Go
         # binary an operator can copy + run against api.iogrid.org with
@@ -145,6 +153,7 @@ jobs:
           ls -la /tmp/dist/
 
       - name: Upload dev-stub-daemon binaries
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dev-stub-daemon-binaries
