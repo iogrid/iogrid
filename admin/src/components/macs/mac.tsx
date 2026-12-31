@@ -16,6 +16,7 @@ import { type Earned, earnedWords, readEarned, stateOf, statusOf } from "./list"
 import { idOf, MOST_MACS, nameOf, useMacs, usePrograms, waits } from "./macs";
 import { MacFacts } from "./new-macs";
 import { howFar } from "./orders";
+import { isGone, TakeOut } from "./take-out";
 
 /** One machine: what it is, whether it may work and what one can do about that, what it brought, and what it does. */
 export function OneMac({ id }: { id: string }) {
@@ -25,6 +26,7 @@ export function OneMac({ id }: { id: string }) {
   const [earned, setEarned] = React.useState<Earned | null>();
   const [kind, setKind] = React.useState<Kind | null>(null);
   const [said, setSaid] = React.useState<string | null>(null);
+  const [out, setOut] = React.useState(false);
   React.useEffect(() => {
     readEarned(id).then(setEarned, () => setEarned(null));
   }, [id]);
@@ -106,13 +108,20 @@ export function OneMac({ id }: { id: string }) {
                 <Facts
                   facts={[
                     statusOf(mac) ? { name: "For work", value: statusOf(mac) } : null,
-                    mac.removedAt ? { name: "Removed by its owner", value: when(mac.removedAt) } : null,
+                    mac.removedAt ? { name: "Taken out", value: when(mac.removedAt) } : null,
                     program && { name: "People on it now", value: program.customers },
                     program && { name: "Its program", value: howFar(program), bad: program.state === "failed" },
                     program?.why ? { name: "Why", value: program.why } : null,
                   ]}
                 />
                 {programs.error ? <Trouble>What its program says could not be loaded: {programs.error}</Trouble> : null}
+                {isGone(mac, now) ? (
+                  <div className="row" style={{ marginTop: 16 }}>
+                    <Button look="line" onClick={() => setOut(true)}>
+                      Take it out
+                    </Button>
+                  </div>
+                ) : null}
               </Section>
             ) : null}
           </div>
@@ -121,6 +130,15 @@ export function OneMac({ id }: { id: string }) {
           </div>
         </div>
       </div>
+      <TakeOut
+        mac={out && mac ? mac : null}
+        onClose={() => setOut(false)}
+        onDone={(says) => {
+          setSaid(says);
+          setOut(false);
+          void look.again();
+        }}
+      />
       <AnswerSheet
         ask={mac && kind ? { mac, kind } : null}
         onClose={() => setKind(null)}
