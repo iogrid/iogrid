@@ -6,6 +6,10 @@ const (
 	ownRow  = `x.user_id = the_person`
 	toThem  = `lower(x.address) = ANY(the_mails)`
 	ownWork = `SELECT id FROM workspaces WHERE owner_user_id = the_person`
+
+	// lookedAt is an act without the ids that gateway-bff has put behind "customer=" and "machine=", but for their own.
+	// It leaves out their own computers too: this service does not know whose a computer is.
+	lookedAt = `regexp_replace(x.act, '(customer|machine)=(?!(' || array_to_string(the_workspaces || the_person, '|') || '))\S+', '\1=(not shown)', 'g')`
 )
 
 // Kept is what this service keeps about a person, for the file that they get when they ask to see it.
@@ -14,7 +18,7 @@ var Kept = []kept.Table{
 	{Name: "identifiers", What: "The ways you sign in", Whose: ownRow},
 	{Name: "removed_sign_ins", What: "Ways to sign in that you have removed", Whose: ownRow},
 	{Name: "sessions", What: "Where and when you have signed in", Whose: ownRow, Without: "refresh_token_hash", Newest: "created_at"},
-	{Name: "magic_link_tokens", What: "Links to sign in that we have sent you", Whose: ownRow + ` OR lower(x.email::text) = ANY(the_mails)`,
+	{Name: "magic_link_tokens", What: "Links to sign in that we have sent you", Whose: ownRow + ` OR x.user_id IS NULL AND lower(x.email::text) = ANY(the_mails)`,
 		Without: "token_hash", Newest: "created_at"},
 	{Name: "sign_in_codes", What: "Codes to sign in that you have asked for", Whose: toThem + ` OR lower(x.mailbox) = ANY(the_mails)`,
 		Without: "browser code_hash", Newest: "asked_at"},
@@ -22,7 +26,7 @@ var Kept = []kept.Table{
 	{Name: "customer_wallet_bindings", What: "Your wallet", Whose: ownRow},
 	{Name: "invited_addresses", What: "Your address on the list of the invited", Whose: toThem},
 	{Name: "wishes", What: "What you have asked us for", Whose: toThem},
-	{Name: "mails", What: "Mails to you about your computers and your account, without their text", Whose: ownRow + ` OR ` + toThem, Newest: "made_at"},
+	{Name: "mails", What: "Mails to you about your computers and your account, without their text", Whose: ownRow + ` OR x.user_id IS NULL AND ` + toThem, Newest: "made_at"},
 	{Name: "workspaces", What: "Your workspaces", Whose: `x.owner_user_id = the_person`},
 	{Name: "workspace_members", What: "The workspaces that you are in", Whose: ownRow},
 	{Name: "workspace_invites", What: "Whom you have invited into a workspace", Whose: `x.invited_by = the_person`, Newest: "created_at"},
@@ -35,11 +39,12 @@ var Kept = []kept.Table{
 	{Name: "data_request_steps", What: "What we have done about it", Whose: `x.request_id IN (SELECT id FROM data_requests WHERE user_id = the_person)`, Without: "by"},
 	{Name: "admin_acts", What: "When somebody of ioGrid has looked at your account or changed something there", Whose: `
 		EXISTS (SELECT 1 FROM unnest(the_workspaces || the_person) his WHERE strpos(x.act, his::text) > 0 OR strpos(x.said::text, his::text) > 0)`,
-		Without: "by", Newest: "id"},
+		Without: "by", Newest: "id", Instead: map[string]string{"act": lookedAt}},
 }
 
 // NotShown is what this service has about a person and does not show, and why.
 var NotShown = []string{
 	"The codes, links and marks of your browser that let you sign in: we keep only their fingerprints, and those say nothing about you.",
 	"Which person of ioGrid has looked at your account: the file says when and what, not who.",
+	"Which other customer or computer they looked at together with you: the file says \"(not shown)\" there.",
 }

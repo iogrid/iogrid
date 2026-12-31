@@ -21,6 +21,8 @@ const (
 	MaxErrors     = 50
 	maxErrorText  = 500
 	maxErrorPlace = 500
+	// maxErrorLine is how much of a line is read: with all of a long one the patterns below would keep a processor busy.
+	maxErrorLine = 4 << 10
 )
 
 var (
@@ -38,7 +40,8 @@ var (
 // errorIn reads one line of a log. hide has the secrets of the build: a colour in the middle of one kept it from being
 // found in the line, and here the colours go.
 func errorIn(line string, hide masker) (e BuildError, ok bool) {
-	if len(line) > maxLogLine || !strings.Contains(line, "error: ") && !strings.Contains(line, " FAILED **") &&
+	line = line[:min(len(line), maxErrorLine)]
+	if !strings.Contains(line, "error: ") && !strings.Contains(line, " FAILED **") &&
 		!strings.HasPrefix(line, "e: ") && !strings.Contains(line, " recorded an issue") {
 		return e, false // nearly every line
 	}

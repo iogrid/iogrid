@@ -237,8 +237,9 @@ async def test_request_mobile_session_503_surfaces_iogrid_error() -> None:
             503,
             headers={"Retry-After": "15"},
             json={
+                "code": "no_provider",
+                "message": "no healthy peer in region — retry shortly",
                 "error": "no_peer_available",
-                "detail": "no healthy peer in region — retry shortly",
                 "region": "us-west",
                 "retry_after_sec": 15,
             },
@@ -253,6 +254,7 @@ async def test_request_mobile_session_503_surfaces_iogrid_error() -> None:
                 }
             )
     assert ei.value.status == 503
+    assert ei.value.code == "no_provider"
     assert retry_after_seconds(ei.value) == 15
 
 

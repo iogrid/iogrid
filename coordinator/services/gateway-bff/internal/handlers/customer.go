@@ -34,8 +34,9 @@ import (
 //	  { workspace_id, label, scope, daily_limit }
 //	-> 201 { id, workspace_id, label, prefix, scope, daily_limit, created_at, plaintext }
 //
-// scope is empty, or "builds" for a key that orders builds and does nothing else. Such a key may have a
-// daily_limit, a text with nano-GRID. A key for programs, or for the AI alone, a program asks for itself (/connect/app).
+// scope is empty, or "builds" for a key that orders builds, reads the balance and makes links to install what was built,
+// and does nothing else. Such a key may have a daily_limit, a text with nano-GRID. A key for programs, or for the AI
+// alone, a program asks for itself (/connect/app).
 func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.FromContext(r.Context())
 	if !ok {
@@ -46,7 +47,7 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID string `json:"workspace_id"`
 		Label       string `json:"label"`
 		Scope       string `json:"scope"`
-		DailyLimit  int64  `json:"daily_limit,string"`
+		DailyLimit  *int64 `json:"daily_limit,string"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
@@ -56,14 +57,22 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Scope != "" && body.Scope != "builds" || body.DailyLimit < 0 || body.DailyLimit > 0 && body.Scope == "" {
-		writeError(w, http.StatusBadRequest, "bad_request", "scope is empty or builds, and only a key for builds has a daily_limit")
+	if body.Scope != "" && body.Scope != "builds" {
+		writeError(w, http.StatusBadRequest, "bad_request", "scope is empty or builds")
 		return
+	}
+	var limit int64
+	if body.DailyLimit != nil {
+		// billing-svc cannot tell a limit of 0 from none: a key that is to spend nothing would spend everything.
+		if limit = *body.DailyLimit; limit <= 0 || body.Scope == "" {
+			writeError(w, http.StatusBadRequest, "bad_request", "daily_limit is above 0, and only a key for builds has one. Without it the key has no limit")
+			return
+		}
 	}
 	if !a.mayChange(w, r, wsID) {
 		return
 	}
-	k, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), NewKey{body.Label, body.Scope, body.DailyLimit})
+	k, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), NewKey{body.Label, body.Scope, limit})
 	if err != nil {
 		writeFault(w, r, err)
 		return

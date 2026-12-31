@@ -593,7 +593,7 @@ export interface MachineProgram {
   same_as?: { id: string; name: string; seen_at: string };
   /** The program that was there before it was set up again has spoken since, at this time: there are two computers. */
   old_key_seen_at?: string;
-  /** Since when ioGrid has stopped it, and the reason for its owner. What runs there goes to its end. */
+  /** Since when ioGrid has stopped it, and the reason. There is no reason where it was stopped in another account. */
   stopped_at?: string;
   stopped_why?: string;
 }
@@ -669,11 +669,6 @@ export interface VPNAccount {
   bandwidth_used_bytes: number;
   bandwidth_quota_bytes: number;
   upgrade_available: boolean;
-}
-
-export interface CheckoutSessionResponse {
-  checkoutUrl: string;
-  sessionId?: string;
 }
 
 // ---- the tokens of a workspace --------------------------------------------

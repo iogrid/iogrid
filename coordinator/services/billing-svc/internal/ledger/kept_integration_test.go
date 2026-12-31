@@ -29,12 +29,19 @@ func TestTheFileOfAPersonHasNobodyOfUsInIt(t *testing.T) {
 	if err := l.Book(t.Context(), number, workspace, admin, "it is theirs"); err != nil {
 		t.Fatal(err)
 	}
+	// Two people of the same workspace have a key. The file says who has made it only where it was its person.
+	another := uuid.NewString()
+	for hash, by := range map[string]string{"key of bob": bob.ID.String(), "key of another": another} {
+		if _, err := l.pool.Exec(t.Context(), `INSERT INTO api_key (workspace_id, user_id, label, key_hash, last_four, tier) VALUES ($1, $2, $3, $3, '', '')`, workspace, by, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	parts, err := kept.Read(t.Context(), l.pool, store.Kept, bob)
 	if err != nil {
 		t.Fatal(err)
 	}
-	has := map[string]string{"credit_entry": "it is theirs", "credit_money": "a wallet"}
+	has := map[string]string{"credit_entry": "it is theirs", "credit_money": "a wallet", "api_key": bob.ID.String()}
 	for _, p := range parts {
 		rows, err := json.Marshal(p.Rows)
 		if err != nil {
@@ -42,6 +49,9 @@ func TestTheFileOfAPersonHasNobodyOfUsInIt(t *testing.T) {
 		}
 		if strings.Contains(string(rows), admin) || strings.Contains(string(rows), "our own note") {
 			t.Errorf("%s says who of us did it, or what they noted: %s", p.Name, rows)
+		}
+		if strings.Contains(string(rows), another) || p.Name == "api_key" && !strings.Contains(string(rows), "key of another") {
+			t.Errorf("%s says who else of the workspace did it, or not that somebody did: %s", p.Name, rows)
 		}
 		if strings.Contains(string(rows), has[p.Name]) {
 			delete(has, p.Name)

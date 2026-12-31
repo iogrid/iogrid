@@ -178,6 +178,13 @@ function Computers({ all, now }: { all: Computer[] | null; now: number }) {
     <Section title="Computers" more={all ? <span className="soft">{count(all.length, "computer")}</span> : null}>
       {all === null ? <p className="soft none">It is being looked at.</p> : null}
       {all?.length === 0 ? <p className="soft none">No computer is here yet.</p> : null}
+      {(all ?? [])
+        .filter((c) => c.program?.like_stopped)
+        .map((c) => (
+          <p key={c.id} data-testid="like-stopped">
+            <Link href={pageOfComputer(c.id) as Route}>{c.name}</Link> may be a computer that we have stopped. Its page says why.
+          </p>
+        ))}
       {all && all.length > 5 ? (
         <div style={{ margin: "16px 0", maxWidth: 420 }}>
           <Input label="A part of the name, place, number or work" type="search" autoComplete="off" value={part} onChange={(e) => setPart(e.target.value)} />

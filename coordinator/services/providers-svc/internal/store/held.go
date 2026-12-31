@@ -14,10 +14,12 @@ import (
 )
 
 // Held reports whether an administrator has stopped the machine by hand: it gets no new work and no
-// new connection, and what runs there goes to its end. Stopped is harder: that takes its key too, so
-// what runs there is lost. The word stands for the machine and not for its entry in an account, so
-// its owner cannot end it by removing the machine and adding it again, nor by setting it up again:
-// see heldBefore.
+// new connection. A build there goes to its end and an open phone stays until its user closes it; a
+// program without an end leaves (workloads-svc, mustLeave). Stopped is harder: that takes its key too,
+// so what runs there is lost. The word stands for the machine and not for its entry in an account, so
+// its owner cannot end it by removing the machine and adding it again, nor by setting it up again: see
+// heldBefore. Without a mark of its hardware a machine is its key: one whose owner has deleted that is
+// a new machine, see StoppedPrograms.
 func (p *Provider) Held() bool { return !p.HeldAt.IsZero() }
 
 // hold is one word of an administrator about a machine.
@@ -25,6 +27,7 @@ type hold struct {
 	at     time.Time
 	by     string
 	reason string
+	as     string // the id of the entry on which it was said: the reason is for its owner
 }
 
 func heldEvent(p *Provider, on bool, w hold) AuditEvent {
@@ -54,13 +57,16 @@ func heldBefore(p, was *Provider, owned []*Provider) (it *Provider) {
 }
 
 // holdToo gives the hold of from to the key of p as well, and returns the audit entry of p. The old key keeps it, so
-// nobody gets rid of it by going back to that one.
+// nobody gets rid of it by going back to that one. A reason that was for this owner stays for this owner.
 func (m *memStore) holdToo(p, from *Provider) []AuditEvent {
 	key := string(p.PublicKey)
 	if _, held := m.held[key]; held {
 		return nil
 	}
 	w := m.held[string(from.PublicKey)]
+	if w.as == from.ID {
+		w.as = p.ID // the same owner: the reason is for him, too
+	}
 	m.held[key], p.HeldAt = w, w.at
 	m.readHeld()
 	w.at = time.Now().UTC()
@@ -70,10 +76,11 @@ func (m *memStore) holdToo(p, from *Provider) []AuditEvent {
 func holdToo(ctx context.Context, tx pgx.Tx, p, from *Provider) ([]AuditEvent, error) {
 	var w hold
 	err := tx.QueryRow(ctx, `
-		INSERT INTO held_computers (public_key, held_at, held_by, reason)
-		SELECT $1, held_at, held_by, reason FROM held_computers WHERE public_key = $2
+		INSERT INTO held_computers (public_key, held_at, held_by, reason, provider_id)
+		SELECT $1, held_at, held_by, reason, CASE WHEN provider_id = $3::text::uuid THEN $4::text::uuid ELSE provider_id END
+		  FROM held_computers WHERE public_key = $2
 		ON CONFLICT (public_key) DO NOTHING
-		RETURNING held_at, held_by::text, reason`, p.PublicKey, from.PublicKey).Scan(&w.at, &w.by, &w.reason)
+		RETURNING held_at, held_by::text, reason`, p.PublicKey, from.PublicKey, from.ID, p.ID).Scan(&w.at, &w.by, &w.reason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -107,7 +114,7 @@ func (m *memStore) Hold(ctx context.Context, id string, on bool, by, reason stri
 	}
 	key := string(p.PublicKey)
 	before, was := m.held[key]
-	w := hold{at: time.Now().UTC(), by: by, reason: reason}
+	w := hold{at: time.Now().UTC(), by: by, reason: reason, as: id}
 	event := heldEvent(p, on, w)
 	if was {
 		w.at = before.at
@@ -146,9 +153,9 @@ func (p *pgStore) Hold(ctx context.Context, idStr string, on bool, by, reason st
 		was, event = it.Held(), heldEvent(it, on, w)
 		if on {
 			_, err = tx.Exec(ctx, `
-				INSERT INTO held_computers (public_key, held_at, held_by, reason) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (public_key) DO UPDATE SET held_by = EXCLUDED.held_by, reason = EXCLUDED.reason`,
-				it.PublicKey, w.at, w.by, w.reason)
+				INSERT INTO held_computers (public_key, held_at, held_by, reason, provider_id) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (public_key) DO UPDATE SET held_by = EXCLUDED.held_by, reason = EXCLUDED.reason, provider_id = EXCLUDED.provider_id`,
+				it.PublicKey, w.at, w.by, w.reason, id)
 		} else {
 			// With the keys that it had before it was set up again, where they are nobody's now.
 			_, err = tx.Exec(ctx, `

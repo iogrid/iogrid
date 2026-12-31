@@ -26,10 +26,10 @@ func theirFile(t *testing.T, pool *pgxpool.Pool, owner string, mac *Provider) {
 	t.Helper()
 	erasetest.Shows(t, pool, keptOf, map[string]string{"program_orders": "what an operator has ordered for computers"}, "providers.old_key_seen_at")
 
-	other, _, _ := leaver(t, NewPostgres(pool))
+	other, _, others := leaver(t, NewPostgres(pool))
 	operator := uuid.NewString()
 	for sql, args := range map[string][]any{
-		`INSERT INTO held_computers VALUES ($1, now(), $2, 'It is broken')`:                                             {mac.PublicKey, operator},
+		`INSERT INTO held_computers VALUES ($1, now(), $2, 'It is broken', $3)`:                                         {mac.PublicKey, operator, mac.ID},
 		`INSERT INTO programs (provider_id, version) VALUES ($1, '0.1.0') ON CONFLICT DO NOTHING`:                       {mac.ID},
 		`INSERT INTO earnings_entries (provider_id, workload_type, micros) VALUES ($1, 'ios-build', 5)`:                 {mac.ID},
 		`INSERT INTO programs_before (provider_id, ended_at, public_key, earned) VALUES ($1, now(), '\x7a6f65', true)`:  {mac.ID},
@@ -48,6 +48,15 @@ func theirFile(t *testing.T, pool *pgxpool.Pool, owner string, mac *Provider) {
 	for _, mark := range []string{"zoe's one", "zoeville", "zoenet", "192.0.2.7", "It is broken"} {
 		if !strings.Contains(file, mark) {
 			t.Errorf("%q is not in the file", mark)
+		}
+	}
+	// The computer was somebody else's when it was stopped, or nobody has noted whose it was.
+	for _, as := range []any{others[0].ID, nil} {
+		if _, err := pool.Exec(t.Context(), `UPDATE held_computers SET provider_id = $1`, as); err != nil {
+			t.Fatal(err)
+		}
+		if file := erasetest.Found(t, pool, keptOf, kept.Person{ID: uuid.MustParse(owner)}, "It is broken"); !strings.Contains(file, "held_at") {
+			t.Errorf("the owner does not read that it is stopped: %s", file)
 		}
 	}
 	if _, err := pool.Exec(t.Context(), `DELETE FROM held_computers`); err != nil {

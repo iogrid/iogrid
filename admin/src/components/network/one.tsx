@@ -10,8 +10,9 @@ import { ago, count, sentence, when } from "@/lib/words";
 
 import { writeTo } from "../asked/people";
 import { Done } from "../cases";
+import type { Program } from "../macs/macs";
 import { pageOf, pageOfMac } from "../people/find";
-import { both, does, type Of, placeName, useAccounts, useComputers, useConnections, useOrders, whose } from "./data";
+import { both, does, type Of, pageOfComputer, placeName, useAccounts, useComputers, useConnections, useOrders, whose } from "./data";
 import { Again, bytes, Connections, duration, namesOf, Orders, Who } from "./network";
 import { StopComputer } from "./stop";
 
@@ -36,7 +37,7 @@ export function OneComputer({ id }: { id: string }) {
             </span>
           ) : all ? "A computer that is not in the list" : "A computer"
         }
-        lead={c ? `${c.place ? `${c.place}. ` : ""}${c.there ? "It is there now." : `It is not there. Seen ${ago(c.seen, now)}.`}${c.program?.stopped_at ? " We have stopped it: it gets nothing new, and what runs there goes to its end." : ""}` : all ? id : "It is being looked at."}
+        lead={c ? `${c.place ? `${c.place}. ` : ""}${c.there ? "It is there now." : `It is not there. Seen ${ago(c.seen, now)}.`}${c.program?.stopped_at ? " We have stopped it: it gets nothing new." : ""}` : all ? id : "It is being looked at."}
         back={{ href: "/network", word: "Network" }}
       >
         <div className="row">
@@ -60,6 +61,7 @@ export function OneComputer({ id }: { id: string }) {
                 ? { name: "Stopped by us", value: when(c.program.stopped_at), bad: true }
                 : { name: "Does for others now", value: does(c).join(", ") || "nothing" },
               c.program?.stopped_at ? { name: "Why", value: sentence(c.program.stopped_why ?? "") } : null,
+              c.program?.like_stopped ? { name: "May be one that we stopped", value: <LikeStopped {...c.program.like_stopped} />, bad: true } : null,
               c.offer?.cannot_build ? { name: "Takes no builds, because", value: c.offer.cannot_build, bad: true } : null,
               c.version ? { name: "Version of ioGrid", value: c.version } : null,
               c.owner ? { name: "Belongs to", value: <Link href={pageOf({ user: c.owner }) as Route}>{owner ? owner.mail : `a person, ${c.owner.slice(0, 8)}`}</Link> } : null,
@@ -82,6 +84,16 @@ export function OneComputer({ id }: { id: string }) {
           void Promise.all(looks.map((l) => l.again()));
         }}
       />
+    </>
+  );
+}
+
+/** Two computers of one home have one address too, so nobody but a person can say whether it is the same. */
+function LikeStopped({ provider_id, name, stopped_at, stopped_why, same_name, same_address }: NonNullable<Program["like_stopped"]>) {
+  const same = [same_name ? "name" : "", same_address ? "internet address" : ""].filter(Boolean).join(" and the same ");
+  return (
+    <>
+      <Link href={pageOfComputer(provider_id) as Route}>{name}</Link>, stopped {when(stopped_at)}. It has the same owner and the same {same}. We wrote then: {sentence(stopped_why)}
     </>
   );
 }

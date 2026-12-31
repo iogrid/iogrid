@@ -695,14 +695,22 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 			return asListed(c, status, answer)
 		})
 
-	logs := strings.Builder{}
-	for _, r := range a.runs {
-		logs.WriteString(r.out.String())
-		r.silent(t)
+	// An answer can be here before the line of its fault has come through the pipe of the service.
+	lines, faults := map[string]string{}, regexp.MustCompile(`.*"fault":"([0-9a-f]{8})".*`)
+	for until := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		for _, found := range faults.FindAllStringSubmatch(everyLog(a), -1) {
+			lines[found[1]] = found[0]
+		}
+		missing := 0
+		for number := range numbers {
+			missing += btoi(lines[number] == "")
+		}
+		if missing == 0 || time.Now().After(until) {
+			break
+		}
 	}
-	lines := map[string]string{}
-	for _, found := range regexp.MustCompile(`.*"fault":"([0-9a-f]{8})".*`).FindAllStringSubmatch(logs.String(), -1) {
-		lines[found[1]] = found[0]
+	for _, r := range a.runs {
+		r.silent(t)
 	}
 	for number, of := range numbers {
 		var line struct{ Route, Error string }

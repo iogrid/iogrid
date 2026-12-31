@@ -18,7 +18,7 @@ var keptOf = []kept.Table{
 	{Name: "programs_before", What: "The ioGrid programs that your computers had before they were set up again", Whose: ofTheirs, Without: "public_key"},
 	{Name: "build_checks", What: "When you have asked us to check a computer, and our answer", Whose: ofTheirs, Without: "answered_by"},
 	{Name: "held_computers", What: "Computers of yours that we have stopped, and why", Whose: `x.public_key IN (SELECT public_key FROM providers WHERE owner_user_id = the_person)`,
-		Without: "public_key held_by"},
+		Without: "public_key held_by provider_id", Instead: map[string]string{"reason": `CASE WHEN ` + ofTheirs + ` THEN x.reason END`}},
 	{Name: "proofs", What: "What your computers have proven about their protection", Whose: ofTheirs},
 	{Name: "ai_computers", What: "How fast your computers answer with AI models", Whose: ofTheirs},
 	{Name: "ai_listeners", What: "The AI models on your computers", Whose: ofTheirs},
@@ -32,5 +32,6 @@ var keptOf = []kept.Table{
 func (s *pgStore) Kept() http.HandlerFunc {
 	return kept.Handler(s.pool, keptOf,
 		"Whose work your computers have done and where it went: that is about other people.",
+		"Why we have stopped a computer of yours, if it was in the account of somebody else then: that is about them.",
 		"The keys of your computers: whoever has one can speak for the computer.")
 }

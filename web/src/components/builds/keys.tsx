@@ -69,7 +69,7 @@ export function Keys({ workspace }: { workspace: string }) {
   return (
     <Section title="Keys">
       <p className="soft" style={{ margin: "6px 0 18px", maxWidth: "42rem" }}>
-        A key signs in a program instead of you. One is for the program of the VPN, which some people test, and for the AI of ioGrid. Another one orders builds, and does nothing else.
+        A key signs in a program instead of you. One is for the program of the VPN, which some people test, and for the AI of ioGrid. Another one is for builds: it orders them, sees how much GRID is there, and makes the links to install what was built.
       </p>
       {!value ? (
         <p role={failed ? "alert" : "status"} className="soft">
@@ -121,7 +121,7 @@ export function Keys({ workspace }: { workspace: string }) {
           <div style={{ marginTop: 16 }}>
             <Input
               label="The most GRID in 24 hours"
-              hint="Leave it empty, and it is as much as you have."
+              hint="For what this key orders: each key has its own. Leave it empty, and it is as much as you have."
               inputMode="decimal"
               value={most}
               autoComplete="off"

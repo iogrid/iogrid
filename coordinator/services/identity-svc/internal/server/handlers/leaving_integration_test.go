@@ -243,8 +243,13 @@ func TestLeaving_NothingStays(t *testing.T) {
 			('silent', 'computer-1', 'computer-1', $1, '', now() + interval '1 day', 'waiting', NULL),
 			('invited', 'x', 'invited', NULL, 'zoe@example.org', now(), 'unsure', now())`: {id},
 		`INSERT INTO admin_acts (by, act, said) VALUES ($1, 'GET /people', '{}'), ($2, 'GET /people/' || $1::text, '{}')`: {id, e.ann},
-		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                                   {own, name + " — Personal"},
-		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`:         {id},
+		// She stands beside somebody else in these, or they are about somebody else who had her address.
+		`INSERT INTO admin_acts (by, act, said) VALUES ($2, 'GET /network/connections customer=' || $1::text || ' machine=' || $3::text, '{}'),
+			($2, 'POST /network customer=' || $3::text, jsonb_build_object('of', $1::text))`: {id, e.ann, e.ann},
+		`INSERT INTO mails (kind, event, about, user_id, address, ends_at, state, over_at) VALUES ('ready', 'carol@', 'x', $1, 'zoe@example.org', now(), 'sent', now())`: {e.carol},
+		`INSERT INTO magic_link_tokens (token_hash, email, intent, user_id, return_to, expires_at) VALUES ('u', 'zoe@example.org', 'merge', $1, '/carol@', now())`:       {e.carol},
+		`UPDATE workspaces SET name = $2 WHERE id = $1`:                                                           {own, name + " — Personal"},
+		`UPDATE users SET apple_sub_hash = '\x00', notification_prefs = '{"to":"zoe@example.org"}' WHERE id = $1`: {id},
 	} {
 		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
 			t.Fatalf("%s: %v", sql, err)
@@ -281,7 +286,7 @@ func TestLeaving_NothingStays(t *testing.T) {
 		t.Fatalf("%+v, %v", of, err)
 	}
 	file := erasetest.Found(t, e.pool, store.Kept, of, e.ann.String(), e.carol.String(), "ann@", "carol@")
-	for _, mark := range marks {
+	for _, mark := range append(marks, "customer="+id.String()+" machine=(not shown)", "POST /network customer=(not shown)") {
 		if mark != "yan@" && !strings.Contains(file, mark) { // yan got no invitation in the end
 			t.Errorf("%q is not in the file", mark)
 		}

@@ -712,7 +712,7 @@ func testSameComputer(t *testing.T, s Store) {
 			must(t, err)
 			hears, err := s.UpdateLastSeen(ctx, now.ID, now.PublicKey, time.Now().UTC().Add(-time.Hour), false)
 			must(t, err)
-			if now.Held() != held || now.Rests() != held || hears != held || it.HeldAt.IsZero() == held || (it.HeldWhy == why) != held {
+			if now.Held() != held || now.Rests() != held || hears != held || it.HeldAt.IsZero() == held || (it.HeldWhy == why) != held || held && !it.HeldHere {
 				t.Errorf("%s: held %v, its program hears %v, its owner reads %v %q; want %v", when, now.Held(), hears, it.HeldAt, it.HeldWhy, held)
 			}
 		}
@@ -781,7 +781,7 @@ func testSameComputer(t *testing.T, s Store) {
 		must(t, s.SameComputer(ctx, owner, second.ID, first.ID))
 		it, err := s.Program(ctx, second.ID)
 		must(t, err)
-		if now := get(t, second.ID); !now.HeldAt.Equal(first.HeldAt) || it.HeldWhy != "It answers too slowly." || !now.PausedAt.Equal(first.PausedAt) || !now.Paused() {
+		if now := get(t, second.ID); !now.HeldAt.Equal(first.HeldAt) || it.HeldWhy != "It answers too slowly." || !it.HeldHere || !now.PausedAt.Equal(first.PausedAt) || !now.Paused() {
 			t.Errorf("stopped %v %q, paused %v; want %v, %v", now.HeldAt, it.HeldWhy, now.PausedAt, first.HeldAt, first.PausedAt)
 		}
 		if got := said(t, second.ID, "held"); len(got) != 1 {

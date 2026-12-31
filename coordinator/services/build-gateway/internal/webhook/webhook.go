@@ -25,9 +25,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/publicnet"
 )
 
 // Event is the wire shape we POST to the customer.
@@ -106,12 +110,7 @@ func NewAsyncDispatcher(ctx context.Context, logger *slog.Logger, workers, bufSi
 		logger = slog.Default()
 	}
 	d := &AsyncDispatcher{
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-			// The address was checked when the build was submitted; where it sends us on to
-			// was not, and that may be a host of ours.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		httpClient:  client(publicnet.Control),
 		logger:      logger,
 		queue:       make(chan pending, bufSize),
 		maxAttempts: 5,
@@ -121,6 +120,20 @@ func NewAsyncDispatcher(ctx context.Context, logger *slog.Logger, workers, bufSi
 		go d.worker(ctx)
 	}
 	return d
+}
+
+// client calls addresses that customers have written. control looks at each address after its name was resolved: only
+// that it begins with https was checked at the order, and a name can lead to a host of ours.
+func client(control func(network, address string, c syscall.RawConn) error) *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		// Without a proxy: it would resolve the name itself.
+		Transport: &http.Transport{
+			DialContext:       (&net.Dialer{Timeout: 5 * time.Second, Control: control}).DialContext,
+			ForceAttemptHTTP2: true, IdleConnTimeout: 30 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // Enqueue implements Dispatcher.

@@ -446,11 +446,6 @@ export interface VPNAccount {
   upgrade_available: boolean;
 }
 
-export interface CheckoutSessionResponse {
-  checkoutUrl: string;
-  sessionId?: string;
-}
-
 // ---- admin ----------------------------------------------------------------
 
 /**

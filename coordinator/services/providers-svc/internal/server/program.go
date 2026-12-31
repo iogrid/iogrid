@@ -237,6 +237,8 @@ type MachineProgram struct {
 	// StoppedAt: since then an administrator has stopped it (store.Provider.Held), and why, for its owner.
 	StoppedAt  *time.Time `json:"stopped_at,omitempty"`
 	StoppedWhy string     `json:"stopped_why,omitempty"`
+	// LikeStopped is for the administrators alone.
+	LikeStopped *LikeStopped `json:"like_stopped,omitempty"`
 }
 
 // tellsOldKey is how long after its last sign the owner reads of a computer with an old key. It says something every
@@ -305,9 +307,20 @@ func ViewPrograms(ctx context.Context, st store.Store, owner string) (ProgramsVi
 	if err != nil {
 		return out, err
 	}
+	var stopped []store.Program
+	if owner == "" {
+		if stopped, err = st.StoppedPrograms(ctx); err != nil {
+			return out, err
+		}
+	}
 	versions := map[string]int{}
 	for _, p := range all {
-		out.Machines = append(out.Machines, viewOf(orders, p, time.Now()))
+		if owner != "" && !p.HeldHere {
+			p.HeldWhy = ""
+		}
+		one := viewOf(orders, p, time.Now())
+		one.LikeStopped = likeStopped(p, stopped)
+		out.Machines = append(out.Machines, one)
 		versions[p.Word.Version]++
 	}
 	if owner == "" {

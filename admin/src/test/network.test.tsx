@@ -197,7 +197,8 @@ describe("a computer that we stop", () => {
     await screen.findByRole("button", { name: "Stop this computer" });
     press("Stop this computer");
     // The stop lies on the key of the computer, and whoever deletes the folder of the program gets a new one.
-    expect(screen.getByRole("dialog")).toHaveTextContent("It stays stopped when its owner takes it out and adds it again. But when they first delete all that ioGrid has on it, it comes back as a new computer, and that one is not stopped.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("It stays stopped when its owner takes it out and adds it again. But when they first delete all that ioGrid has on it, it comes back as a new computer, and that one is not stopped. If it has the same name or the same internet address as this one, the page Network says so.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("A build that runs there is finished, a phone in the browser stays until its user closes it, and a program without an end leaves at once.");
     inSheet("Stop it");
     expect(screen.getByRole("alert")).toHaveTextContent("Write a reason first.");
     expect(put).toEqual([]);
@@ -215,13 +216,28 @@ describe("a computer that we stop", () => {
     expect((await screen.findAllByTestId("computer")).map((r) => cells(r)[3])).toContain("stopped by us");
     cleanup();
     render(<OneComputer id={STUDIO} />);
-    expect(await screen.findByText(/It is there now\. We have stopped it: it gets nothing new, and what runs there goes to its end\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/It is there now\. We have stopped it: it gets nothing new\.$/)).toBeInTheDocument();
     expect(fact("Why")).toHaveTextContent("It gives wrong answers.");
     expect(screen.getByText("Stopped by us")).toBeInTheDocument();
     press("Let it work again");
     write("Its owner has repaired it");
     inSheet("Let it work again");
     await waitFor(() => expect(put).toEqual([[`/api/v1/admin/providers/${STUDIO}/stop`, { stopped: false, reason: "Its owner has repaired it" }]]));
+  });
+
+  it("is seen when it comes back as a new one", async () => {
+    render(<Network />);
+    await screen.findAllByTestId("computer");
+    expect(screen.queryByTestId("like-stopped")).toBeNull();
+    cleanup();
+    studio({ like_stopped: { provider_id: MILAN, name: "Old Mac", stopped_at: past(60), stopped_why: "It gives wrong answers", same_name: false, same_address: true } });
+    render(<Network />);
+    expect(await screen.findByTestId("like-stopped")).toHaveTextContent("Studio Mac may be a computer that we have stopped. Its page says why.");
+    cleanup();
+    render(<OneComputer id={STUDIO} />);
+    await screen.findByText("May be one that we stopped");
+    expect(fact("May be one that we stopped")).toHaveTextContent(/^Old Mac, stopped .+\. It has the same owner and the same internet address\. We wrote then: It gives wrong answers\.$/);
+    expect(screen.getByRole("link", { name: "Old Mac" })).toHaveAttribute("href", `/network/computer/${MILAN}`);
   });
 
   it("is not stopped a second time when somebody else was faster", async () => {
