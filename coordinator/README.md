@@ -146,8 +146,24 @@ controller is.
    one that was cancelled or failed makes up for it. They are pushed to both
    `ghcr.io/iogrid/<svc>` and `harbor.openova.io/iogrid/<svc>` with the tags
    `sha-<full commit>`, `main` and `latest`, then the matching
-   `infra/k8s/base/<svc>` manifest is rewritten with the fresh digest. A pull
-   request builds all of them and pushes none.
+   `infra/k8s/base/<svc>` manifest is rewritten with the fresh digest
+   (`scripts/deploy-images.py`). A pull request builds all of them and pushes none.
+
+The images can also be built on a machine of our own. With the repository variable
+`IMAGES_BUILT_AT` set to `own`, `coordinator-ci`, `web-ci` and `admin-ci` build no image on
+`main` and only name those that are to be built; with any other word, or without the
+variable, they build them as above. The checks run in both cases. The digests of images from
+our own machine come to `main` by one pull request for all of them, from a branch of the
+newest `main`:
+
+```bash
+scripts/deploy-images.py < LIST.txt   # a line for each image: <service> <commit> <digest>
+```
+
+It makes a commit for each image, whose first line says which commit the image is from. The
+next round reads that line, so keep these lines when you merge. The build of `web` needs two
+arguments: `NEXT_PUBLIC_APPLE_TEAM_ID` and `IOGRID_COMMIT`, the full commit. Without them it
+ends well and the image is wrong: links do not open the iPhone app.
 
 `.github/workflows/coordinator-integration.yml` runs every test behind the
 `integration` build tag against a real Postgres (`scripts/go-integration.sh`).

@@ -105,7 +105,8 @@ fi
 # look like "nothing is installed, nothing to do".
 live="$(read_live deploy .spec.template.spec)" \
   || { echo "FATAL: cannot read the deployments of ns/${NS}" >&2; exit 1; }
-markers="$(git log origin/main --format=%s)"
+# Whole messages: a pull request that is merged as one commit has the markers of its images below its first line.
+markers="$(git log origin/main --format=%B)"
 
 changed=0
 present=() # deployments: a CronJob has no rollout

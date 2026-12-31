@@ -116,11 +116,11 @@ jobs:
         id: images
         env:
           ALL: ${{ github.event_name == 'pull_request' && '--all' || '' }}
+          # With the word `own` a machine of ours builds the images of main, and this workflow none of them.
+          IMAGES_BUILT_AT: ${{ vars.IMAGES_BUILT_AT }}
         run: |
           git fetch --quiet origin main
           images=$(python3 ../scripts/images-to-build.py admin-ci $ALL)
-          # Our own machine, where `act` plays this file, gives no job a Docker: a pull request builds no image there.
-          if [ -n "${ACT:-}" ] && [ -n "$ALL" ]; then images="[]"; fi
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
   docker:
@@ -208,27 +208,4 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Pin the image and push
-        env:
-          # The cluster pulls from harbor, and the reroll job looks for this name.
-          IMAGE: harbor.openova.io/iogrid/admin@${{ needs.docker.outputs.digest }}
-          MANIFEST: infra/k8s/base/admin/deployment.yaml
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::the image build gave no digest"; exit 1; }
-          sed -i -E "s#^( +image: +)(ghcr\.io|harbor\.openova\.io)/iogrid/admin[:@][^ ]+#\1${IMAGE}#" "$MANIFEST"
-          [ "$(grep -cF "image: ${IMAGE}" "$MANIFEST")" = 1 ] || { echo "::error::the image line of the manifest was not found"; exit 1; }
-          if git diff --quiet "$MANIFEST"; then echo "already pinned"; exit 0; fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          # The reroll and scripts/images-to-build.py read this line.
-          git commit -m "infra(admin): deploy ${IMAGE} after CI ${GITHUB_SHA:0:12}" "$MANIFEST"
-          # Another image of the same merge can push at the same moment.
-          for attempt in 1 2 3 4 5; do
-            if git push origin HEAD:main; then exit 0; fi
-            sleep $((attempt * 2))
-            git pull --rebase origin main
-          done
-          echo "::error::the entry did not reach main"
-          exit 1
+      - run: python3 scripts/deploy-images.py --to-main admin ${{ needs.docker.outputs.digest }} ${{ github.sha }}

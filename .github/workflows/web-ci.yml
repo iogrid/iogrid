@@ -143,11 +143,11 @@ jobs:
         id: images
         env:
           ALL: ${{ github.event_name == 'pull_request' && '--all' || '' }}
+          # With the word `own` a machine of ours builds the images of main, and this workflow none of them.
+          IMAGES_BUILT_AT: ${{ vars.IMAGES_BUILT_AT }}
         run: |
           git fetch --quiet origin main
           images=$(python3 ../scripts/images-to-build.py web-ci $ALL)
-          # Our own machine, where `act` plays this file, gives no job a Docker: a pull request builds no image there.
-          if [ -n "${ACT:-}" ] && [ -n "$ALL" ]; then images="[]"; fi
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
   docker:
@@ -221,167 +221,19 @@ jobs:
             NEXT_PUBLIC_APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}
             IOGRID_COMMIT=${{ github.sha }}
 
+  # Writes the new image into the manifest on main. A job of its own, so that only
+  # these few lines may write to the repository, not the image build.
   deploy:
-    # CD bump: rewrite infra/k8s/base/web/deployment.yaml to pin the freshly
-    # pushed image by digest + bump the kubectl.kubernetes.io/restartedAt
-    # annotation, then push the change back to main so Flux's
-    # kustomize-controller picks it up on the next 5m reconcile interval.
-    #
-    # Refs #332 — closes the gap where every web/ PR built+pushed a new
-    # image but the deployment kept serving :scaffold.
-    #
-    # Dry-run on PRs: we still compute what the bumped values would be and
-    # echo a preview, so reviewers can sanity-check the substitution logic
-    # without writing to the repo.
     name: Deploy (web)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: docker
     timeout-minutes: 10
     permissions:
-      # Write content scope is needed to push the manifest commit back to
-      # main. No new PAT — we lean on the workflow-scoped GITHUB_TOKEN per
-      # founder rule §6 (avoid sprawling PAT secrets unless absolutely
-      # required).
       contents: write
     steps:
-      - name: Checkout main (full history for rebase loop)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           fetch-depth: 0
-          # Persist the workflow-scoped token so the eventual `git push`
-          # below authenticates as github-actions[bot].
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Resolve digest + timestamp
-        id: vars
-        env:
-          DIGEST: ${{ needs.docker.outputs.digest }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          # On PRs the docker job runs with push:false (no registry write,
-          # so build-push-action emits no digest). The downstream
-          # "Preview manifest bump (dry-run on PRs)" step still wants to
-          # render the substitution — emit a placeholder. The main-only
-          # rewrite step is guarded on event==push so the placeholder
-          # never reaches a commit.
-          if [ -z "${DIGEST:-}" ]; then
-            if [ "${EVENT}" = "pull_request" ]; then
-              DIGEST="sha256:<resolved-on-merge-to-main>"
-            else
-              echo "::error::docker job did not emit a digest output on event=${EVENT}" >&2
-              exit 1
-            fi
-          fi
-          # docker/build-push-action emits the digest as "sha256:<hex>"; the
-          # deployment manifest needs the fully-qualified
-          # `harbor.openova.io/iogrid/web@sha256:<hex>` form. Pinned to
-          # harbor not ghcr because cluster k3s gets 403 from
-          # ghcr.io/iogrid/* (see #561).
-          IMAGE="harbor.openova.io/iogrid/web@${DIGEST}"
-          RESTARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          echo "image=${IMAGE}"        | tee -a "$GITHUB_OUTPUT"
-          echo "restartedAt=${RESTARTED_AT}" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Preview manifest bump (dry-run on PRs)
-        if: github.event_name == 'pull_request'
-        env:
-          IMAGE: ${{ steps.vars.outputs.image }}
-          RESTARTED_AT: ${{ steps.vars.outputs.restartedAt }}
-        run: |
-          set -euo pipefail
-          echo "── PR dry-run: web-ci would rewrite infra/k8s/base/web/deployment.yaml as ──"
-          echo "    image            -> ${IMAGE}"
-          echo "    restartedAt      -> ${RESTARTED_AT}"
-          echo "── (no commit will be pushed on PR builds) ──"
-
-      - name: Rewrite manifest + commit + push (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          IMAGE: ${{ steps.vars.outputs.image }}
-          RESTARTED_AT: ${{ steps.vars.outputs.restartedAt }}
-          COMMIT_SHA: ${{ github.sha }}
-          MANIFEST: infra/k8s/base/web/deployment.yaml
-        run: |
-          set -euo pipefail
-
-          # 1. Rewrite the manifest. We anchor on the exact YAML keys to
-          # avoid clobbering unrelated `image:` or `kubectl.kubernetes.io/`
-          # lines that may appear elsewhere in the file (sidecars, init
-          # containers, other annotations).
-          #
-          # The image line we want is the single one under the `web`
-          # container — currently `ghcr.io/iogrid/web:scaffold` or
-          # `ghcr.io/iogrid/web@sha256:...` after the first rewrite. We
-          # match `ghcr.io/iogrid/web[:@][^[:space:]]+` precisely.
-          python3 - <<PY
-          import re, sys, pathlib
-          p = pathlib.Path("${MANIFEST}")
-          src = p.read_text()
-
-          # image: ghcr.io/iogrid/web... -> image: ${IMAGE}
-          # Match either ghcr.io OR harbor.openova.io (Refs #473).
-          img_pat = re.compile(r'(\s+image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/web[:@][^\s]+')
-          new_src, n_img = img_pat.subn(r'\g<1>${IMAGE}', src, count=1)
-          if n_img != 1:
-              print(f"::error::image line substitution count={n_img}, expected 1", file=sys.stderr)
-              sys.exit(1)
-
-          # kubectl.kubernetes.io/restartedAt: "..."  ->  ... ${RESTARTED_AT}
-          ts_pat = re.compile(r'(kubectl\.kubernetes\.io/restartedAt:\s+")[^"]*(")')
-          new_src, n_ts = ts_pat.subn(r'\g<1>${RESTARTED_AT}\g<2>', new_src, count=1)
-          if n_ts != 1:
-              print(f"::error::restartedAt substitution count={n_ts}, expected 1", file=sys.stderr)
-              sys.exit(1)
-
-          p.write_text(new_src)
-          print(f"Rewrote {p}: image={n_img} subs, restartedAt={n_ts} subs")
-          PY
-
-          # 2. Configure git identity for the deploy-bot commit.
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # 3. No-op guard: if the manifest happens to be byte-identical to
-          # main (e.g. re-run on the same SHA where digest + minute haven't
-          # changed), skip the commit entirely.
-          if git diff --quiet "${MANIFEST}"; then
-            echo "Manifest already matches the freshly built image — nothing to commit."
-            exit 0
-          fi
-
-          git add "${MANIFEST}"
-          # scripts/images-to-build.py reads the first line.
-          COMMIT_MSG="infra(web): deploy ${IMAGE} after CI ${COMMIT_SHA}
-
-          Auto-generated by web-ci on push to main. Pins the web Deployment
-          to the freshly built+pushed image digest so Flux's kustomize-
-          controller rolls the pods on the next reconcile interval.
-
-          Refs #332."
-          git commit -m "${COMMIT_MSG}"
-
-          # 4. Push with rebase loop — parallel merges on main can race the
-          # deploy-bot commit (founder rule §6: wrap in pull --rebase retry).
-          # We retry up to 5 times with backoff; if a real conflict on the
-          # manifest itself happens (e.g. a hand-edit landed mid-flight)
-          # the rebase will surface it and we'll fail loud.
-          for attempt in 1 2 3 4 5; do
-            if git push origin HEAD:main; then
-              echo "Pushed deploy bump on attempt ${attempt}."
-              exit 0
-            fi
-            echo "Push attempt ${attempt} rejected — rebasing onto origin/main."
-            git fetch origin main
-            # We replay the deploy-bot commit on top of whatever else landed.
-            # If a manifest conflict surfaces, fail rather than auto-resolve.
-            git rebase origin/main || {
-              echo "::error::rebase conflict on deploy-bot commit; aborting."
-              git rebase --abort || true
-              exit 1
-            }
-            sleep $((attempt * 2))
-          done
-          echo "::error::failed to push deploy bump after 5 attempts"
-          exit 1
+      - run: python3 scripts/deploy-images.py --to-main web ${{ needs.docker.outputs.digest }} ${{ github.sha }}
