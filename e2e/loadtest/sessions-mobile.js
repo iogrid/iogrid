@@ -142,7 +142,7 @@ function buildPayload() {
   // vary it per iter too — last 4 bytes derived from the UUID
   // entropy.
   const tail = customer_id.replace(/-/g, '').slice(0, 8);
-  const client_public_key = `AAAA1111BBBB2222CCCC3333DDDD${tail}=`;
+  const client_public_key = `AAAA1111BBBB2222CCCC3333DDDD${tail}EEEEAAA=`;
 
   return JSON.stringify({
     customer_id: customer_id,

@@ -144,7 +144,7 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			seedProvider: true,
 			body: map[string]interface{}{
 				"customer_id":       uuid.New().String(),
-				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 				"region":            "us-east-1",
 			},
 			wantStatus:  http.StatusCreated,
@@ -155,12 +155,22 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			seedProvider: false, // no providers anywhere → picker ErrNoPeer
 			body: map[string]interface{}{
 				"customer_id":       uuid.New().String(),
-				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 				"region":            "us-east-1",
 			},
 			wantStatus:     http.StatusServiceUnavailable,
 			wantOutcome:    "no_peer",
 			wantRetryAfter: true,
+		},
+		{
+			name: "bad_request_400_what_is_no_key",
+			body: map[string]interface{}{
+				"customer_id":       uuid.New().String(),
+				"region":            "us-east-1",
+				"client_public_key": "AAAA1111BBBB2222CCCC3333DDDD4444",
+			},
+			wantStatus:  http.StatusBadRequest,
+			wantOutcome: "bad_request",
 		},
 		{
 			name: "bad_request_400_missing_client_public_key",
@@ -176,7 +186,7 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			name: "bad_request_400_bad_uuid",
 			body: map[string]interface{}{
 				"customer_id":       "not-a-uuid",
-				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 				"region":            "us-east-1",
 			},
 			wantStatus:  http.StatusBadRequest,
@@ -191,7 +201,7 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			},
 			body: map[string]interface{}{
 				"customer_id":       uuid.New().String(),
-				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 				"region":            "us-east-1",
 				// api_key omitted → 401
 			},
@@ -206,7 +216,7 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			},
 			body: map[string]interface{}{
 				"customer_id":       uuid.New().String(),
-				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 				"region":            "us-east-1",
 				"api_key":           revokedKey,
 			},
@@ -219,7 +229,7 @@ func TestRequestMobileSession_OutcomeMetrics(t *testing.T) {
 			failAlloc:    true,
 			body: map[string]interface{}{
 				"customer_id":       uuid.New().String(),
-				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+				"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 				"region":            "us-east-1",
 			},
 			wantStatus:  http.StatusInternalServerError,
@@ -267,7 +277,7 @@ func TestRequestMobileSession_BindableByDaemon(t *testing.T) {
 	providerID := seedReadyProvider(t, mem, "us-east-1")
 	srv := mountMobile(t, mem, nil)
 
-	const clientKey = "CLIENTwgKEY1111AAAA2222BBBB3333CCCC4444DDD="
+	const clientKey = "CLIENTwgKEY1111AAAA2222BBBB3333CCCC4444DDDA="
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
 		"customer_id":       uuid.New().String(),
 		"client_public_key": clientKey,
@@ -306,7 +316,7 @@ func TestRequestMobileSession_EndsOnlyTheCallersEarlierSession(t *testing.T) {
 		"bob":         {bob.String(), bob.String(), "SUBSCRIPTION_TIER_STARTER"},
 		"no-customer": {"", "", "SUBSCRIPTION_TIER_STARTER"},
 	}})
-	const deviceKey = "ALICESPHONE1111AAAA2222BBBB3333CCCC4444DDD="
+	const deviceKey = "ALICESPHONE1111AAAA2222BBBB3333CCCC4444DDDA="
 	connect := func(apiKey string, wantStatus int) uuid.UUID {
 		t.Helper()
 		resp, body := postMobile(t, srv.URL, map[string]interface{}{
@@ -366,7 +376,7 @@ func TestRequestMobileSession_CreatedResponseShape(t *testing.T) {
 	before := outcomeCount(t, "created")
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
 		"customer_id":       uuid.New().String(),
-		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 		"region":            "us-east-1",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
@@ -457,7 +467,7 @@ func TestRequestMobileSession_NoPeerWhenWgKeyUnpublished(t *testing.T) {
 	before := outcomeCount(t, "no_peer")
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
 		"customer_id":       uuid.New().String(),
-		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 		"region":            "us-east-1",
 	}, nil)
 	if resp.StatusCode != http.StatusServiceUnavailable {
@@ -483,7 +493,7 @@ func TestRequestMobileSession_NoPeerWhenEndpointUnpublished(t *testing.T) {
 	before := outcomeCount(t, "no_peer")
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
 		"customer_id":       uuid.New().String(),
-		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 		"region":            "us-east-1",
 	}, nil)
 	if resp.StatusCode != http.StatusServiceUnavailable {
@@ -517,7 +527,7 @@ func TestGetSession_SurfacesInnerIP(t *testing.T) {
 	// 1. Create a mobile session — captures the allocated inner IP.
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
 		"customer_id":       uuid.New().String(),
-		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB=",
+		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 		"region":            "us-east-1",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
@@ -584,7 +594,7 @@ func TestRequestSession_InventedAddressesAreOneClient(t *testing.T) {
 	for i := range 10 {
 		for _, handle := range []http.HandlerFunc{NewRequestSession(st, log).Handle, NewRequestMobileSession(st, log).Handle} {
 			r := httptest.NewRequest("POST", "/", strings.NewReader(
-				`{"customer_id":"`+uuid.NewString()+`","region":"auto","client_public_key":"k"}`))
+				`{"customer_id":"`+uuid.NewString()+`","region":"auto","client_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="}`))
 			r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.7", i))
 			w := httptest.NewRecorder()
 			handle(w, r)

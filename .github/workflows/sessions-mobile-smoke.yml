@@ -63,7 +63,7 @@ jobs:
           # ending in '='. Coordinator validates length/shape, not
           # cryptographic provenance, so a deterministic stub is
           # fine for a reachability probe.
-          CLIENT_PUBKEY="AAAA1111BBBB2222CCCC3333DDDD4444="
+          CLIENT_PUBKEY="AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555AAA="
 
           echo "endpoint:    $ENDPOINT"
           echo "customer_id: $CUSTOMER_ID"

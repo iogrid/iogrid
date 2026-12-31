@@ -1218,8 +1218,8 @@ func (h *BindCustomerWgKey) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.CustomerWgPublicKey == "" {
-		respondError(w, http.StatusBadRequest, "customer_wg_public_key required")
+	if !isBase64Of(req.CustomerWgPublicKey, wireGuardKeyBytes) {
+		respondError(w, http.StatusBadRequest, "customer_wg_public_key is the base64 of 32 bytes")
 		return
 	}
 	if err := h.st.BindCustomerWgKey(r.Context(), sessionID, req.CustomerWgPublicKey); err != nil {
@@ -1394,8 +1394,9 @@ type requestMobileSessionReq struct {
 	SecondKeyAsk string `json:"mlkem768_key,omitempty"`
 }
 
-// The sizes of ML-KEM-768 (FIPS 203, table 3).
+// The sizes of a WireGuard key and of ML-KEM-768 (FIPS 203, table 3).
 const (
+	wireGuardKeyBytes    = 32
 	secondKeyAskBytes    = 1184
 	secondKeyAnswerBytes = 1088
 )
@@ -1418,9 +1419,10 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "customer_id required")
 		return
 	}
-	if req.ClientPublicKey == "" {
+	// A provider cannot let in what is no key, and would find it on its list for a quarter of an hour.
+	if !isBase64Of(req.ClientPublicKey, wireGuardKeyBytes) {
 		MobileSessionRequests.WithLabelValues("bad_request").Inc()
-		respondError(w, http.StatusBadRequest, "client_public_key required")
+		respondError(w, http.StatusBadRequest, "client_public_key is the base64 of 32 bytes")
 		return
 	}
 	if req.SecondKeyAsk != "" && !isBase64Of(req.SecondKeyAsk, secondKeyAskBytes) {

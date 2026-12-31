@@ -95,7 +95,7 @@ func TestNewPhoneIsHeardAtOnce(t *testing.T) {
 
 	start := time.Now()
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
-		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "phone",
+		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("status %d: %s", resp.StatusCode, body)
@@ -116,7 +116,7 @@ func TestPhoneDoesNotWaitForAProviderThatDoesNotAsk(t *testing.T) {
 	seedReadyProvider(t, st, "us-east-1")
 	start := time.Now()
 	resp, body := postMobile(t, srv.URL, map[string]interface{}{
-		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "phone",
+		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=",
 	}, nil)
 	if resp.StatusCode != http.StatusCreated || time.Since(start) > letInHold/2 {
 		t.Errorf("status %d after %v: %s", resp.StatusCode, time.Since(start), body)
@@ -174,7 +174,7 @@ func TestTheSecondKeyGoesThroughOnce(t *testing.T) {
 			}()
 			time.Sleep(200 * time.Millisecond) // the question is open
 			resp, body := postMobile(t, srv.URL, map[string]interface{}{
-				"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "phone", "mlkem768_key": ask,
+				"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=", "mlkem768_key": ask,
 			}, nil)
 			var way struct {
 				Answer *string `json:"mlkem768_answer"`
@@ -191,7 +191,7 @@ func TestTheSecondKeyGoesThroughOnce(t *testing.T) {
 	srv := mountMobile(t, st, nil)
 	seedReadyProvider(t, st, "us-east-1")
 	if resp, body := postMobile(t, srv.URL, map[string]interface{}{
-		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "phone", "mlkem768_key": "bm90aGluZw==",
+		"customer_id": uuid.NewString(), "region": "us-east-1", "client_public_key": "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=", "mlkem768_key": "bm90aGluZw==",
 	}, nil); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("a key that is none: %d %s", resp.StatusCode, body)
 	}
