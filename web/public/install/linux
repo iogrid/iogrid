@@ -23,7 +23,10 @@
 # Options, given like IOGRID_PAIR_CODE. The program keeps the ones marked with *
 # in its settings, so an update does not need them again.
 #   IOGRID_VERSION=0.1.4        this version instead of the newest one
-#   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power
+#   IOGRID_KEEP_AWAKE=1       * Mac: do not sleep while on mains power. A Mac that
+#                               takes builds does so without this line; 0 lets it
+#                               sleep, and it hears of no order then. The switch is
+#                               on the page of `iogridd services` too
 #   IOGRID_IOS_RUNNER=tart    * Mac: build iOS apps for others, each build in a
 #                               virtual machine of its own (tart), or straight
 #                               on this Mac, without isolation (native), or not
