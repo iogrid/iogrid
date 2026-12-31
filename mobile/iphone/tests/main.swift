@@ -74,6 +74,17 @@ if let address = addresses.first {
     check("our server answers by its address", box.answer?.1 == 200 && (box.answer.map { String(decoding: $0.0, as: UTF8.self).contains("regions") } ?? false))
 } else { print("not run: our server by its address (no internet here)") }
 
+do {
+    // An address of the documentation: nobody is there, and nothing comes back.
+    let begun = Date.now
+    let done = DispatchSemaphore(value: 0)
+    let call = Task.detached { _ = try? await Direct.ask(URLRequest(url: Coordinator.base), at: "203.0.113.9"); done.signal() }
+    Thread.sleep(forTimeInterval: 0.3)
+    call.cancel()
+    let hasEnded = done.wait(timeout: .now() + 5) == .success
+    check("a question that nobody waits for any more ends at once", hasEnded && Date.now.timeIntervalSince(begun) < 2)
+}
+
 // ── GRID ──
 
 let some = try JSONDecoder().decode(Balance.self, from: Data(#"{"available":"1284500000000","reserved":"0","frozen":false,"lines":[{"id":7,"at":"2026-12-30T18:02:11.123456Z","kind":"topup","amount":"100000000000","topup":"x"},{"id":6,"at":"2026-12-30T18:02:11Z","kind":"build","amount":"-4750000001","ai":true}]}"#.utf8))

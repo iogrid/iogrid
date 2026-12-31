@@ -50,6 +50,8 @@ actor Engine {
     private var isBusy = false
     private var latest = 0
     private var waiting = 0
+    /// The questions to our server for the order that is being carried out.
+    private var question: Task<(Way, TunnelConfiguration), Error>?
     private var isStopped = false
     /// The old way is gone, and nobody has answered on a new one.
     private var isLost = false
@@ -139,6 +141,8 @@ actor Engine {
         latest += 1
         let mine = latest
         waiting += 1
+        // Nobody waits any more for the answer to the order before.
+        question?.cancel()
         while isBusy, !isStopped { try? await Task.sleep(for: .milliseconds(100)) }
         waiting -= 1
         try stillWanted(mine)
@@ -174,6 +178,13 @@ actor Engine {
 
     /// A way, and what WireGuard has to know for it.
     private func search(for order: Order) async throws -> (Way, TunnelConfiguration) {
+        let asked = Task { try await look(for: order) }
+        question = asked
+        defer { question = nil }
+        return try await asked.value
+    }
+
+    private func look(for order: Order) async throws -> (Way, TunnelConfiguration) {
         do {
             let way = try await way(for: order)
             return (way, dressed(try tunnel(of: way), for: order))
