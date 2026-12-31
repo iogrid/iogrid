@@ -116,6 +116,71 @@ let paid = try JSONDecoder().decode(Plan.self, from: Data(#"{"paid_until":"2999-
 check("the last day is the one before the end", paid.lastDay?.contains("31") == true)
 check("a month that has ended is none", Plan(paid_until: "2020-02-01T00:00:00Z", used_bytes: 0, free_bytes: 5).until == nil)
 
+// ── What our server answers ──
+
+// The real answers, kept by the walk web/tests/journey/iphone-app-buys.journey.ts: it turns red when one gets another shape.
+func answer<Answer: Decodable>(_ name: String) throws -> Answer {
+    let file = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(name + ".json")
+    return try JSONDecoder().decode(Answer.self, from: Data(contentsOf: file))
+}
+
+let signedIn: Session = try answer("session")
+check("a session has its two tokens and its end", signedIn.access_token == "a.token" && signedIn.refresh_token == "a.token" && Date(server: signedIn.access_token_expires_at) != nil)
+let renewed: Session = try answer("session-renewed")
+check("a renewed session is of the same person", renewed.user.id == signedIn.user.id && Date(server: renewed.access_token_expires_at) != nil)
+var stale = signedIn
+stale.access_token_expires_at = "2020-02-01T00:00:00.123456Z"
+check("a session of long ago is renewed", !stale.isFresh)
+let spaces: Workspaces = try answer("workspaces")
+check("the wallet belongs to whoever has signed in", spaces.home(of: signedIn.user.id) != nil && spaces.workspaces?.last?.owner_user_id?.value == signedIn.user.id)
+let two = try JSONDecoder().decode(Workspaces.self, from: Data(#"{"workspaces":[{"id":{"value":"a"},"owner_user_id":{"value":"me"}},{"id":{"value":"b"},"owner_user_id":{"value":"ann"}}]}"#.utf8))
+check("an invitation moves nobody out of the own one", two.home(of: "me") == "a" && two.home(of: "ann") == "b" && two.home(of: "ben") == "a")
+check("without a workspace there is no wallet", try JSONDecoder().decode(Workspaces.self, from: Data("{}".utf8)).home(of: "me") == nil)
+
+let bought: Shop.Order = try answer("order")
+check("an order is open, and Ping has a page for it", bought.isOpen && bought.pay_at?.scheme == "https")
+check("it is about 100 GRID", bought.amount == Amount(nano: 100_000_000_000))
+let sale: Shop = try answer("shop")
+check("GRID is sold, and nobody is charged there", sale.sells && !sale.broken && sale.test)
+check("each amount of the app can be bought", sale.amounts == [25, 50, 100, 250])
+check("a month is sold", sale.vpn_month == Amount(nano: 60_000_000_000))
+check("the price of an order is the one that the shop shows", bought.price == 100 * sale.unit_price)
+check("what is paid has arrived", sale.topups.map(\.state) == ["added"] && sale.topups.map(\.id) == [bought.id] && !sale.topups[0].isOpen)
+let left: Balance = try answer("balance")
+check("a month was paid from the balance", left.available == Amount(nano: 40_000_000_000) && left.lines[0].amount == Amount(nano: -60_000_000_000))
+check("a balance is not stopped", !left.frozen)
+check("each line says when and what", left.lines.allSatisfy { $0.date != nil } && String(localized: left.lines[0].title) == "A month of the VPN" && String(localized: left.lines[1].title) == "Bought with Ping (test)")
+
+let unpaid: Plan = try answer("plan-free")
+check("whoever has used nothing has what the app shows before the first connection", unpaid == .unused && unpaid.share == 1)
+let unlimited: Plan = try answer("plan-paid")
+check("a month has an end", unlimited.paid_until.flatMap(Date.init(server:)) != nil)
+
+struct Said: Decodable { let status: Int, answer: Refusal.Word }
+let noes: [String: Said] = try answer("refusals")
+let words: [(String, Refusal.Step, String)] = [
+    ("no_address", .address, "That is not an e-mail address."),
+    ("too_many_codes", .address, "Too many tries. Please wait an hour."),
+    ("wrong_code", .code, "That is not the code. Look at the newest mail."),
+    ("old_code", .code, "This code is too old. Ask for a new one."),
+    ("too_many_tries", .code, "Too many wrong tries. Ask for a new code."),
+    ("not_invited", .code, "Only invited people can sign in for now, and this address is not invited yet."),
+    ("signed_out", .inside, "Please sign in again."),
+    ("not_hers", .inside, "Only an owner of this balance can do that."),
+    ("not_enough", .inside, "You do not have enough GRID."),
+    ("not_that_many", .inside, "You cannot buy this right now. You have paid nothing."),
+    ("too_many_topups", .inside, "Too many purchases are not finished. Please try again in an hour."),
+    ("frozen", .inside, "Your GRID cannot be used right now. Write to us, and we tell you why."),
+    ("no_ping", .inside, "ioGrid does not answer right now. Nothing is lost."),
+]
+for (name, step, says) in words {
+    check("\(name): \(says)", noes[name].map { Refusal(status: $0.status, code: $0.answer.code).words(at: step) } == says)
+}
+// What the wallet does with the others is in Wallet.buyMonth and in Pass.use.
+check("a new price and a month that is not sold have a code", noes["new_price"]?.answer.code == "price_changed" && noes["not_sold"]?.answer.code == "not_offered")
+check("a month of another iPhone is a 409", noes["used_by_another"]?.status == 409)
+check("no other no is kept", noes.count == words.count + 3)
+
 // ── Does somebody answer? ──
 
 func counters(_ received: Int, _ sent: Int, _ handshake: Date) -> Counters {
@@ -183,7 +248,8 @@ if #available(iOS 26, macOS 26, *) {
 // ── Who one is ──
 
 check("eight bytes make 16 digits", Identity.number(from: [0, 0, 0, 0, 0, 0, 0, 7]) == "0000000000000007")
-check("the customer follows from the number, as in the first version", Identity.customer(of: "1234567890123456") == "7a51d064-a1a2-46a6-92f7-53fcdab276e4")
+// The same pair as in billing-svc, TestRegisterConsumerAccount_DeterministicWorkspace.
+check("the customer follows from the number, as at our server", Identity.customer(of: "1234567890123456") == "0da7d6fc-a82e-588b-98a0-fcc73b46fcfb")
 
 print(failures == 0 ? "all good" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
