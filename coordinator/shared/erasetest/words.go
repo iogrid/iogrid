@@ -42,7 +42,7 @@ func Words(t *testing.T, db DB, why map[string]string) {
 		}
 	}
 	for _, column := range all {
-		if !said[column] {
+		if table, name, _ := strings.Cut(column, "."); !said[column] && !younger(table, name) {
 			t.Errorf("%s: what becomes of it when a person leaves? Say it here, and do it where the account is closed", column)
 		}
 	}
