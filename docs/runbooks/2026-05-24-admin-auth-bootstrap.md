@@ -66,7 +66,7 @@ that terminates TLS (Traefik does).
 |---|---|---|---|
 | ConfigMap `admin-config` | same as the env var | `AUTH_URL`, `AUTH_TRUST_HOST`, `IOGRID_ADMIN_HOST`, `IOGRID_ADMIN_EMAILS` | in git |
 | Secret `identity-svc-secrets` (`infra/k8s/sealed-secrets`) | `IOGRID_SERVICE_TOKEN` | `IOGRID_SERVICE_TOKEN` | pod does not start |
-| Secret `iogrid-smtp` (`gitops/flux/iogrid-secrets-skeleton.yaml` §2) | `host`, `port`, `username`, `password`, `from_address` | `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT`, `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD`, `EMAIL_FROM` | pod does not start |
+| Secret `admin-mail-secrets` (`gitops/flux/iogrid-secrets-skeleton.yaml` §2) | same as the env var | `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT`, `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD`, `EMAIL_FROM` | pod does not start |
 | Secret `admin-auth-secrets` (this script) | `AUTH_SECRET` | `AUTH_SECRET` | `MissingSecret` |
 | Secret `admin-db-secrets` (this script) | `DATABASE_URL` | `DATABASE_URL` | `MissingAdapter` |
 | Secret `admin-secrets` (optional) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | same | Google sign-in does not work |
@@ -78,7 +78,7 @@ If the live Deployment has literal values for these names (`kubectl set env`),
 First check that both Secrets exist and hold every key (this prints names only):
 
 ```bash
-for s in identity-svc-secrets iogrid-smtp; do
+for s in identity-svc-secrets admin-mail-secrets; do
   kubectl -n iogrid get secret "$s" -o json | jq -r '.metadata.name, (.data | keys[])'
 done
 ```
