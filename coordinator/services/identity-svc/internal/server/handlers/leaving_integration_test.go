@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -264,6 +265,13 @@ func TestLeaving_NothingStays(t *testing.T) {
 	if _, err := e.st.Ask(ctx, id, store.WantsSee, time.Now(), e.ann, "The mail came from zoe@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	// She has told us of misuse, and somebody else has told us of hers.
+	report, err := e.st.NoteMisuse(ctx, store.Told{Arrived: time.Now(), Happened: time.Now(), Exit: netip.MustParseAddr("203.0.113.9"), Mail: "zoe.b@example.org", Says: "I am Zoe Example, and I got spam."}, e.ann)
+	e.is("her report", err, nil)
+	e.is("its end", e.st.EndMisuse(ctx, report, e.ann, store.Answered, "Zoe has our answer."), nil)
+	about, err := e.st.NoteMisuse(ctx, store.Told{Arrived: time.Now(), Happened: time.Now(), Order: &own, Mail: "carol@example.org", Says: "It was carol@example.org who saw it."}, e.ann)
+	e.is("a report about her", err, nil)
+	e.is("she is stopped", e.st.CustomerStopped(ctx, about, e.ann, own, "Zoe Example sent spam."), nil)
 	if _, err := e.st.Leave(ctx, id, LeavingAfter, 0); err != nil {
 		t.Fatal(err)
 	}
