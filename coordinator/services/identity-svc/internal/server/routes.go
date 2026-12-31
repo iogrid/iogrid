@@ -9,14 +9,18 @@
 package server
 
 import (
+	"context"
+
 	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1/identityv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/handlers"
 	authmw "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/server/middleware"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/news"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
 
@@ -25,7 +29,7 @@ import (
 type MountConfig struct {
 	API       *handlers.API
 	Workspace *handlers.WorkspaceHandler
-	// Identity hosts the RemoveIdentifier + DeleteAccount RPCs the
+	// Identity hosts the RemoveIdentifier RPC that the
 	// /account/identifiers + /account/danger-zone surfaces depend on.
 	// Optional so existing test wiring that constructs MountConfig
 	// without it keeps compiling.
@@ -47,13 +51,17 @@ type MountConfig struct {
 // internal chi.Router. Decorates every request with bearer-token parsing
 // so handlers can read the authed user from context.
 func MountFunc(cfg MountConfig) func(r chi.Router) {
+	var gone func(context.Context, uuid.UUID) (bool, error)
+	if cfg.API != nil && cfg.API.Store != nil {
+		gone = cfg.API.Store.Deleted
+	}
 	return func(r chi.Router) {
 		// shared bootstrap mounts /healthz, /readyz, /metrics before
 		// calling MountFunc, so we cannot `r.Use(...)` on the parent —
 		// chi rejects middleware additions once routes are present.
 		// Scope the bearer middleware to a Group sub-router instead.
 		r.Group(func(r chi.Router) {
-			r.Use(authmw.VerifyBearer(cfg.Signer, cfg.Callers))
+			r.Use(authmw.VerifyBearer(cfg.Signer, cfg.Callers, gone))
 			// All four handler trees (API, Workspace, Identity, Auth)
 			// share the /v1 prefix. chi.Mux allows Route("/v1", ...)
 			// only once per parent — so own the /v1 here and mount
@@ -105,6 +113,11 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		r.Get("/internal/v1/wishes", cfg.API.InternalWishes(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/wishes/invite", cfg.API.InternalInvite(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/wishes/forget", cfg.API.InternalForgetWishes(cfg.ServiceToken, cfg.Callers))
+		r.Post(news.Path, cfg.API.InternalNews(cfg.ServiceToken, cfg.Callers))
 		r.Post("/internal/v1/people/find", cfg.API.InternalFindPerson(cfg.ServiceToken, cfg.Callers))
+		r.Get("/internal/v1/people/accounts", cfg.API.InternalAccounts(cfg.ServiceToken, cfg.Callers))
+		cfg.API.MountLeaving(r, cfg.ServiceToken, cfg.Callers)
+		cfg.API.MountKeys(r, cfg.ServiceToken, cfg.Callers)
+		cfg.API.MountActs(r, cfg.ServiceToken, cfg.Callers)
 	}
 }

@@ -86,7 +86,8 @@ func TestBillingAPIKeyStore_CreateHappyPath(t *testing.T) {
 	}
 	store := NewBillingAPIKeyStore(fake)
 
-	got, err := store.Create(context.Background(), wsID, "deploy bot")
+	maker := uuid.New()
+	got, err := store.Create(context.Background(), wsID, maker, "deploy bot")
 	if err != nil {
 		t.Fatalf("Create: unexpected error %v", err)
 	}
@@ -113,6 +114,9 @@ func TestBillingAPIKeyStore_CreateHappyPath(t *testing.T) {
 	if fake.lastCreate.GetWorkspaceId().GetValue() != wsID.String() {
 		t.Fatalf("wire ws_id mismatch: %s", fake.lastCreate.GetWorkspaceId().GetValue())
 	}
+	if fake.lastCreate.GetUserId().GetValue() != maker.String() || fake.lastCreate.GetScope() != "" {
+		t.Fatalf("who makes it, and a key for everything: %v", fake.lastCreate)
+	}
 	if fake.lastCreate.GetLabel() != "deploy bot" {
 		t.Fatalf("wire label mismatch: %q", fake.lastCreate.GetLabel())
 	}
@@ -123,7 +127,7 @@ func TestBillingAPIKeyStore_CreatePropagatesError(t *testing.T) {
 		createErr: connect.NewError(connect.CodePermissionDenied, errors.New("not owner of workspace")),
 	}
 	store := NewBillingAPIKeyStore(fake)
-	_, err := store.Create(context.Background(), uuid.New(), "x")
+	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), "x")
 	if err == nil {
 		t.Fatal("Create: expected error from underlying client, got nil")
 	}
@@ -134,7 +138,7 @@ func TestBillingAPIKeyStore_CreateNilApiKeyIsError(t *testing.T) {
 		createResp: &billingv1.CreateApiKeyResponse{ApiKey: nil, PlaintextKey: "iog_sk_…"},
 	}
 	store := NewBillingAPIKeyStore(fake)
-	_, err := store.Create(context.Background(), uuid.New(), "x")
+	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), "x")
 	if err == nil {
 		t.Fatal("Create: expected error on nil ApiKey in response, got nil")
 	}
@@ -150,7 +154,7 @@ func TestBillingAPIKeyStore_CreateBadIDIsError(t *testing.T) {
 		},
 	}
 	store := NewBillingAPIKeyStore(fake)
-	_, err := store.Create(context.Background(), uuid.New(), "x")
+	_, err := store.Create(context.Background(), uuid.New(), uuid.New(), "x")
 	if err == nil {
 		t.Fatal("Create: expected parse error on malformed id, got nil")
 	}

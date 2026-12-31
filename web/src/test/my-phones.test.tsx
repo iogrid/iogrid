@@ -211,7 +211,10 @@ const [SHOP, NOTES] = [
 ] as const;
 
 /** What a service says that has a choice of sizes. */
-const SIZES = { android: ["small", "normal", "large", "tablet"] } as Phones["sizes"];
+const ALL = ["small", "normal", "large", "tablet"];
+const SIZES = { android: ALL, ios: ALL } as Phones["sizes"];
+/** And one from before an iPhone had it. */
+const ANDROID_ONLY = { android: ALL } as Phones["sizes"];
 
 describe("how large it is", () => {
   const taken = () => screen.getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked && r.closest(".sizes")).map((r) => (r as HTMLInputElement).value);
@@ -228,8 +231,22 @@ describe("how large it is", () => {
     await waitFor(() => expect(calls("POST")[0]).toEqual(["", { workspace_id: WORKSPACE, platform: "android", name: "", temporary: false, size: "tablet" }]));
   });
 
-  it("is no question where there is none: for an iPhone, and at a service from before", async () => {
-    all = { ...all, platforms: ["android", "ios"], sizes: SIZES, without_app: ["android", "ios"] };
+  it("is chosen for an iPhone with the same words, drawn as iPhones, and its tablet is an iPad", async () => {
+    all = { ...all, platforms: ["android", "ios"], sizes: SIZES, without_app: ["android", "ios"], whole: ["android", "ios"] };
+    render(<NewPhone />);
+    fireEvent.click(await screen.findByRole("radio", { name: /iPhone/ }));
+    const choice = within(await screen.findByRole("group", { name: "How large?" }));
+    expect(choice.getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["Small", "Normal", "Large", "Tablet"]);
+    expect([...document.querySelectorAll(".size .ph")].map((p) => p.className)).toEqual(ALL.map((size) => `ph i-${size}`));
+    expect(taken()).toEqual(["normal"]);
+    fireEvent.click(choice.getByRole("radio", { name: "Tablet" }));
+    expect(choice.getByText("An iPad of 11 inches.")).toBeVisible();
+    await press(OPEN);
+    await waitFor(() => expect(calls("POST")[0]).toEqual(["", { workspace_id: WORKSPACE, platform: "ios", name: "", temporary: false, size: "tablet" }]));
+  });
+
+  it("is no question where there is none: at a service that has no sizes of an iPhone, or none at all", async () => {
+    all = { ...all, platforms: ["android", "ios"], sizes: ANDROID_ONLY, without_app: ["android", "ios"] };
     render(<NewPhone />);
     fireEvent.click(await screen.findByRole("radio", { name: /iPhone/ }));
     expect(screen.queryByRole("group", { name: "How large?" })).toBeNull();
@@ -273,8 +290,20 @@ describe("how large it is", () => {
     expect(screen.getByText("Normal")).toBeVisible();
   });
 
-  it("is not there to change for an iPhone", async () => {
-    all = { ...all, sizes: SIZES, phones: [phone({ platform: "ios" })] };
+  it("can be changed for an iPhone, too, and nothing on it goes", async () => {
+    all = { ...all, sizes: SIZES, phones: [phone({ platform: "ios", size: "normal", state: "running", opening: { ...running, size: "tablet" } })] };
+    render(<OnePhone id={ONE} />);
+    expect(await screen.findByText("Normal from the next time you open it. Now it is open as an iPad.")).toBeVisible();
+    await press("Change its size");
+    expect(taken()).toEqual(["normal"]);
+    expect(screen.getByText(/has the new size the next time you open it. All that is on it stays/)).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Small" }));
+    await press("Save");
+    expect(calls("PATCH")).toEqual([[`/${ONE}`, { size: "small" }]]);
+  });
+
+  it("is not there to change where the service has none for an iPhone", async () => {
+    all = { ...all, sizes: ANDROID_ONLY, phones: [phone({ platform: "ios" })] };
     render(<OnePhone id={ONE} />);
     await screen.findByRole("button", { name: "Change its name" });
     expect(screen.queryByRole("button", { name: "Change its size" })).toBeNull();
@@ -1375,7 +1404,7 @@ describe("words", () => {
       ...["too_large", "too_much_stored", "store_full", "store_unavailable", "transfer_broke_off", "busy"].filter((c) => read("server/routes.go").includes(`"${c}"`)),
       ...["NotAnApp", "UnsafePath", "Ambiguous", "TooLarge", "Damaged"].map((n) => all("archive/archive.go", new RegExp(`\\b${n} += "([a-z_]+)"`, "g"))[0]!),
     ];
-    expect(new Set(codes).size).toBe(42);
+    expect(new Set(codes).size).toBe(43);
     expect(codes.filter((c) => why(new ApiError(422, c, "")) === unknown)).toEqual([]);
   });
 

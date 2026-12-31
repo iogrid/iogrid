@@ -28,20 +28,23 @@ type Config struct {
 
 	// Downstream services ------------------------------------------------
 
-	IdentitySvcURL   string `env:"IDENTITY_SVC_URL"   envDefault:"http://identity-svc:8080"`
-	ProvidersSvcURL  string `env:"PROVIDERS_SVC_URL"  envDefault:"http://providers-svc:8080"`
-	WorkloadsSvcURL  string `env:"WORKLOADS_SVC_URL"  envDefault:"http://workloads-svc:8080"`
-	AntiAbuseSvcURL  string `env:"ANTIABUSE_SVC_URL"  envDefault:"http://antiabuse-svc:8080"`
-	BillingSvcURL    string `env:"BILLING_SVC_URL"    envDefault:"http://billing-svc:8080"`
+	IdentitySvcURL  string `env:"IDENTITY_SVC_URL"   envDefault:"http://identity-svc:8080"`
+	ProvidersSvcURL string `env:"PROVIDERS_SVC_URL"  envDefault:"http://providers-svc:8080"`
+	WorkloadsSvcURL string `env:"WORKLOADS_SVC_URL"  envDefault:"http://workloads-svc:8080"`
+	AntiAbuseSvcURL string `env:"ANTIABUSE_SVC_URL"  envDefault:"http://antiabuse-svc:8080"`
+	BillingSvcURL   string `env:"BILLING_SVC_URL"    envDefault:"http://billing-svc:8080"`
 	// VPNGatewayURL is the vpn-gateway control-plane URL (in-cluster).
 	// The BFF proxies the per-platform config download request to this
 	// endpoint via /v1/config/render.
-	VPNGatewayURL    string `env:"VPN_GATEWAY_URL"    envDefault:"http://vpn-gateway:8080"`
+	VPNGatewayURL string `env:"VPN_GATEWAY_URL"    envDefault:"http://vpn-gateway:8080"`
 	// TelemetrySvcURL backs the public /status/* proxy (posture + uptime
 	// feeds for the iogrid.org/status dashboard, #674).
-	TelemetrySvcURL  string `env:"TELEMETRY_SVC_URL"  envDefault:"http://telemetry-svc:8080"`
+	TelemetrySvcURL string `env:"TELEMETRY_SVC_URL"  envDefault:"http://telemetry-svc:8080"`
 	// BuildGatewayURL is where the links that install an app on an iPhone are made.
-	BuildGatewayURL  string `env:"BUILD_GATEWAY_URL"  envDefault:"http://build-gateway:8080"`
+	BuildGatewayURL string `env:"BUILD_GATEWAY_URL"  envDefault:"http://build-gateway:8080"`
+	// ProgramGatewayURL is where a phone goes out through its owner's computer (docs/adr/0020). Without it
+	// the page says that this is not open yet.
+	ProgramGatewayURL string `env:"PROGRAM_GATEWAY_URL"`
 
 	// Downstream timeouts ------------------------------------------------
 

@@ -3,13 +3,19 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 
+	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/clients"
 )
@@ -23,6 +29,49 @@ func claimsForUser(userID string) *auth.Claims {
 	return c
 }
 
+func aWorkspace() (uuid.UUID, error) { return uuid.New(), nil }
+
+// newOnboarding is an API whose identity-svc makes workspaces and writes down who makes a key.
+func newOnboarding(t *testing.T) *API {
+	w := newWorld(t)
+	w.api.Workspaces = &stubWorkspaceClient{createResp: &identityv1.CreateWorkspaceResponse{Workspace: &identityv1.Workspace{Id: &commonv1.UUID{Value: leaverOwn}}}}
+	return w.api
+}
+
+// The workspace is one of identity-svc and the key has a maker, so both end with the account.
+func TestOnboardCustomer_EndsWithTheAccount(t *testing.T) {
+	w := newWorld(t)
+	w.api.WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	team := &stubWorkspaceClient{err: connect.NewError(connect.CodeUnavailable, errors.New("away"))}
+	w.api.Workspaces = team
+	ask := func() *httptest.ResponseRecorder {
+		w.calls = nil
+		rec := httptest.NewRecorder()
+		w.api.OnboardCustomer(rec, withAuth(onboardCustomerReq(map[string]any{"handle": "example-prod", "display_name": "Example"})))
+		return rec
+	}
+	if rec := ask(); rec.Code != http.StatusServiceUnavailable || len(w.calls) != 0 {
+		t.Errorf("identity-svc is away: %d %s, %q", rec.Code, rec.Body, w.calls)
+	}
+	team.err = nil
+	team.createResp = &identityv1.CreateWorkspaceResponse{Workspace: &identityv1.Workspace{Id: &commonv1.UUID{Value: leaverOwn}}}
+	rec := ask()
+	var made CustomerOnboardResponse
+	mustReadJSON(t, rec.Body, &made)
+	want := `identity POST /internal/v1/keys {"id":"` + made.APIKey.ID.String() + `","workspace_id":"` + leaverOwn + `","maker":"` + fakeUserID + `"}`
+	if rec.Code != http.StatusCreated || made.WorkspaceID != leaverOwn || team.lastCreateReq.GetName() != "Example" || !slices.Equal(w.calls, []string{want}) {
+		t.Errorf("%d, workspace %s named %q, %q", rec.Code, made.WorkspaceID, team.lastCreateReq.GetName(), w.calls)
+	}
+	// The account is being deleted: identity-svc writes nothing down, and the key has ended.
+	w.says["identity POST /internal/v1/keys"] = `403 {"code":"permission_denied"}`
+	keys, _ := w.api.APIKeyStore.List(t.Context(), uuid.MustParse(leaverOwn))
+	rec = ask()
+	after, _ := w.api.APIKeyStore.List(t.Context(), uuid.MustParse(leaverOwn))
+	if rec.Code != http.StatusForbidden || len(after) != len(keys) || strings.Contains(rec.Body.String(), "iog_") {
+		t.Errorf("%d %s, %d keys, before %d", rec.Code, rec.Body, len(after), len(keys))
+	}
+}
+
 // onboardCustomerReq builds a POST /api/v1/onboard/customer request.
 func onboardCustomerReq(body map[string]any) *http.Request {
 	b, _ := json.Marshal(body)
@@ -30,7 +79,7 @@ func onboardCustomerReq(body map[string]any) *http.Request {
 }
 
 func TestOnboardCustomer_RequiresAuth(t *testing.T) {
-	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	api := newOnboarding(t).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
 	w := httptest.NewRecorder()
 	api.OnboardCustomer(w, onboardCustomerReq(map[string]any{
 		"handle":       "vcard-prod",
@@ -56,7 +105,7 @@ func TestOnboardCustomer_RejectsMalformedHandle(t *testing.T) {
 	}
 	for _, h := range cases {
 		t.Run(h, func(t *testing.T) {
-			api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+			api := newOnboarding(t).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
 			r := withAuth(onboardCustomerReq(map[string]any{
 				"handle":       h,
 				"display_name": "vCard",
@@ -73,7 +122,7 @@ func TestOnboardCustomer_RejectsMalformedHandle(t *testing.T) {
 func TestOnboardCustomer_RejectsReservedHandle(t *testing.T) {
 	for _, h := range []string{"admin", "iogrid", "api", "billing"} {
 		t.Run(h, func(t *testing.T) {
-			api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+			api := newOnboarding(t).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
 			r := withAuth(onboardCustomerReq(map[string]any{
 				"handle":       h,
 				"display_name": "Reserved",
@@ -91,7 +140,7 @@ func TestOnboardCustomer_RejectsReservedHandle(t *testing.T) {
 }
 
 func TestOnboardCustomer_RejectsMalformedBillingEmail(t *testing.T) {
-	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	api := newOnboarding(t).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
 	r := withAuth(onboardCustomerReq(map[string]any{
 		"handle":        "vcard-prod",
 		"display_name":  "vCard",
@@ -105,7 +154,7 @@ func TestOnboardCustomer_RejectsMalformedBillingEmail(t *testing.T) {
 }
 
 func TestOnboardCustomer_HappyPathReturnsKeyOnce(t *testing.T) {
-	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	api := newOnboarding(t).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
 	api.ProxyEndpoint = "proxy.example.org:1443"
 	r := withAuth(onboardCustomerReq(map[string]any{
 		"handle":                  "vcard-prod",
@@ -148,7 +197,7 @@ func TestOnboardCustomer_HappyPathReturnsKeyOnce(t *testing.T) {
 }
 
 func TestOnboardCustomer_WithoutAProxy(t *testing.T) {
-	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	api := newOnboarding(t).WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
 	w := httptest.NewRecorder()
 	api.OnboardCustomer(w, withAuth(onboardCustomerReq(map[string]any{"handle": "example-prod", "display_name": "Example"})))
 	if body := w.Body.String(); w.Code != http.StatusCreated ||
@@ -159,7 +208,7 @@ func TestOnboardCustomer_WithoutAProxy(t *testing.T) {
 
 func TestOnboardCustomer_HandleCollisionReturns409(t *testing.T) {
 	store := NewMemoryCustomerOnboardStore()
-	api := newAPI(t, &clients.Set{}).WithCustomerOnboardStore(store)
+	api := newOnboarding(t).WithCustomerOnboardStore(store)
 
 	// First user claims the handle.
 	r1 := withAuth(onboardCustomerReq(map[string]any{
@@ -197,11 +246,11 @@ func TestOnboardCustomer_NoStoreReturns503(t *testing.T) {
 
 func TestMemoryCustomerOnboardStore_IdempotentReserve(t *testing.T) {
 	s := NewMemoryCustomerOnboardStore()
-	id1, err := s.Reserve("vcard-prod", "user-1")
+	id1, err := s.Reserve("vcard-prod", "user-1", aWorkspace)
 	if err != nil {
 		t.Fatalf("first reserve: %v", err)
 	}
-	id2, err := s.Reserve("vcard-prod", "user-1")
+	id2, err := s.Reserve("vcard-prod", "user-1", aWorkspace)
 	if err != nil {
 		t.Fatalf("idempotent reserve: %v", err)
 	}
@@ -212,7 +261,7 @@ func TestMemoryCustomerOnboardStore_IdempotentReserve(t *testing.T) {
 
 func TestMemoryCustomerOnboardStore_LookupByHandle(t *testing.T) {
 	s := NewMemoryCustomerOnboardStore()
-	id, _ := s.Reserve("vcard-prod", "user-1")
+	id, _ := s.Reserve("vcard-prod", "user-1", aWorkspace)
 	got, ok := s.LookupByHandle("vcard-prod")
 	if !ok || got != id {
 		t.Fatalf("lookup mismatch: ok=%v got=%s id=%s", ok, got, id)

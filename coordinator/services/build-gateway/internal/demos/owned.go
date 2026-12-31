@@ -186,8 +186,8 @@ SELECT GREATEST(count(*) FILTER (WHERE d.workspace_id = $1), count(*) FILTER (WH
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, data_url, phone_id, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			d.ID, link, workspace, who, hashOf(d.ViewerKey), data, o.Phone, cmp.Or(o.Size, Small))
+INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_sha256, data_url, phone_id, size, sized) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)`,
+			d.ID, link, workspace, who, hashOf(d.ViewerKey), data, o.Phone, cmp.Or(o.Size, Normal))
 		return err
 	})
 	if err != nil {

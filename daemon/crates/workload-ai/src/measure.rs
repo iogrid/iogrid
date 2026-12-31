@@ -2,6 +2,7 @@
 //! are ours, so nothing of anybody is in the numbers, and nobody has to log in to the Mac of an owner.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -13,11 +14,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::Instant;
 
-use crate::list::{Kind, Model, READY, SOCKET};
-use crate::place::{new_folder, AiPlace};
+use crate::list::{How, Kind, Model, LONGEST_SOUND, READY, SOCKET};
+use crate::place::{new_folder, AiPlace, Held, Stay};
 
 /// So many times the same call, after one that nobody counts: the first one makes the program ready.
 const TIMES: usize = 5;
+/// Then once a sound of this many times ours, about two minutes: how long a customer's sound may be here is taken
+/// from that, and not from some seconds.
+const LONG: usize = 6;
 /// To load a model. The Neural Engine takes minutes when it sees one for the first time.
 const LOADS: Duration = Duration::from_secs(600);
 /// For one call.
@@ -53,13 +57,40 @@ pub struct Measured {
     pub first_ms: u32,
     /// What one call was: milliseconds of sound that it wrote down or spoke, or tokens that it answered.
     pub work: u32,
+    /// The call with a long sound, only of a model that writes down. A file of an older version does not have it,
+    /// is no [`Measured`] then, and the model is measured again.
+    pub long_ms: u32,
+    /// And how long that sound was, in milliseconds.
+    pub long_work: u32,
     /// Of 100 words that were said, how many it got wrong. Only of a model that writes down.
     pub wrong_percent: Option<u32>,
 }
 
+impl Measured {
+    /// The longest sound that this Mac writes down within the time of a call, in half minutes. A quarter of the time
+    /// is kept: for a sound in which more is said than in ours, and for a Mac that has become warm.
+    pub fn longest_sound(&self) -> Duration {
+        let time = u64::try_from(self.kind.longest().as_millis()).unwrap_or(u64::MAX) / 4 * 3;
+        let fits = time * u64::from(self.long_work) / u64::from(self.long_ms.max(1));
+        Duration::from_secs(fits / 30_000 * 30).min(LONGEST_SOUND)
+    }
+
+    /// How a customer's calls are to be answered, by these numbers.
+    pub fn how(&self) -> How {
+        How {
+            neural: self.neural,
+            longest_sound: match self.kind {
+                Kind::Transcription => self.longest_sound(),
+                Kind::Speech | Kind::Chat => LONGEST_SOUND,
+            },
+        }
+    }
+}
+
 impl AiPlace {
     /// Measures a model. An error is a reason, in the program's own words where it has some. `None`: a build
-    /// or something else needs this Mac now.
+    /// or something else needs this Mac now. Customers of a model that is here already wait for one call of this,
+    /// as for one of each other, and not for all of it.
     pub async fn measure(
         &self,
         model: &'static Model,
@@ -67,16 +98,17 @@ impl AiPlace {
         sample: &Path,
     ) -> Option<Result<Measured, String>> {
         let stay = self.enter()?;
-        let turn = self.turn.acquire().await.ok()?;
         let run = format!("measures-{}", if neural { "neural" } else { "graphics" });
         let scratch = self.host.scratch(&run);
         let done = tokio::select! {
             biased;
             () = stay.leaves() => None,
-            done = self.measured(model, neural, sample, &run, &scratch) => Some(done),
+            done = self.measured(model, neural, sample, &run, &scratch, &stay) => Some(done),
         };
-        drop(turn);
         let _ = crate::files::remove(&scratch);
+        if matches!(done, Some(Ok(_))) {
+            self.brake.measured(model.name);
+        }
         done
     }
 
@@ -87,12 +119,22 @@ impl AiPlace {
         sample: &Path,
         run: &str,
         scratch: &Path,
+        stay: &Arc<dyn Stay>,
     ) -> Result<Measured, String> {
         new_folder(scratch).map_err(|e| e.to_string())?;
-        let said = std::sync::Arc::new(parking_lot::Mutex::new(String::new()));
-        let last = std::sync::Arc::clone(&said);
+        let said = Arc::new(parking_lot::Mutex::new(String::new()));
+        let last = Arc::clone(&said);
         let words = Box::new(move |line: &str| *last.lock() = line.chars().take(200).collect());
-        let mut program = self.host.begin(model, Some(neural), run, words)?;
+        let how = How {
+            neural,
+            ..How::default()
+        };
+        // One mark for all of it. When this is dropped, because a build comes or the owner says no, the program is
+        // ended, and the mark and the Mac are given back after it, and not before.
+        let risk = self.host.risk(model, run)?;
+        let program = self.host.begin(model, how, run, words)?;
+        let mut held = Held::new(program, (risk, Arc::clone(stay)));
+        let program = held.program();
         let socket = scratch.join(SOCKET);
         let call = Call::of(model, sample)?;
         let work = async {
@@ -104,11 +146,27 @@ impl AiPlace {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
             let loaded_ms = ms(began);
-            call.once(&socket).await?;
+            // Each of them has its turn like a customer's call.
+            let once = |call: &Call| {
+                let (body, socket) = (call.clone(), &socket);
+                async move {
+                    let turn = self.together.turn().await;
+                    let answer = body.once(socket).await;
+                    drop(turn);
+                    answer
+                }
+            };
+            once(&call).await?;
             let mut times = Vec::new();
             for _ in 0..TIMES {
-                times.push(call.once(&socket).await?);
+                times.push(once(&call).await?);
             }
+            let long = match call.long() {
+                Some(long) => once(&long)
+                    .await
+                    .map_err(|why| format!("with a sound of {} minutes, {why}", LONG * 20 / 60))?,
+                None => Answer::default(),
+            };
             let middle = |of: &dyn Fn(&Answer) -> u32| {
                 let mut all: Vec<u32> = times.iter().map(of).collect();
                 all.sort_unstable();
@@ -124,6 +182,8 @@ impl AiPlace {
                 slowest_ms,
                 first_ms: middle(&|a| a.first_ms).0,
                 work: middle(&|a| a.work).0,
+                long_ms: long.whole_ms,
+                long_work: long.work,
                 wrong_percent: times[0].wrong_percent,
             })
         };
@@ -146,14 +206,18 @@ fn ms(since: Instant) -> u32 {
 }
 
 /// The call that is measured.
+#[derive(Clone)]
 struct Call {
     kind: Kind,
     form: String,
     body: Bytes,
     /// What is said in the sound.
     text: String,
+    /// The sound itself.
+    sound: Bytes,
 }
 
+#[derive(Default)]
 struct Answer {
     first_ms: u32,
     whole_ms: u32,
@@ -164,22 +228,16 @@ struct Answer {
 impl Call {
     fn of(model: &Model, sample: &Path) -> Result<Self, String> {
         let json = "application/json".to_string();
+        let mut sound = Bytes::new();
         let (form, body, text) = match model.kind {
             Kind::Transcription => {
                 let read = |name: &str| {
                     std::fs::read(sample.join(name)).map_err(|e| format!("{name} in the pack: {e}"))
                 };
-                let sound = read("sample.wav")?;
+                sound = read("sample.wav")?.into();
                 let text = String::from_utf8_lossy(&read("sample.txt")?).into_owned();
-                let edge = "iogrid-measures-itself";
-                let head = format!(
-                    "--{edge}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nen\r\n--{edge}\r\n\
-                     Content-Disposition: form-data; name=\"prompt\"\r\n\r\n{BEFORE}\r\n--{edge}\r\n\
-                     Content-Disposition: form-data; name=\"file\"; filename=\"sound\"\r\n\r\n"
-                );
-                let tail = format!("\r\n--{edge}--\r\n");
-                let body = [head.as_bytes(), &sound, tail.as_bytes()].concat();
-                (format!("multipart/form-data; boundary={edge}"), body, text)
+                let (form, body) = asks_for_words(&sound);
+                (form, body, text)
             }
             Kind::Speech => {
                 let body =
@@ -199,6 +257,20 @@ impl Call {
             form,
             body: body.into(),
             text,
+            sound,
+        })
+    }
+
+    /// The same with a long sound; `None`: this one has no sound.
+    fn long(&self) -> Option<Self> {
+        let sound = many_times(&self.sound, LONG)?;
+        let (form, body) = asks_for_words(&sound);
+        Some(Self {
+            kind: self.kind,
+            form,
+            body: body.into(),
+            text: [self.text.as_str(); LONG].join(" "),
+            sound: Bytes::new(),
         })
     }
 
@@ -285,6 +357,44 @@ async fn ready(socket: &Path) -> bool {
     matches!(asked, Ok(Ok((200..300, ..))))
 }
 
+/// The form and the body of a call with a sound of ours.
+fn asks_for_words(sound: &[u8]) -> (String, Vec<u8>) {
+    let edge = "iogrid-measures-itself";
+    let head = format!(
+        "--{edge}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nen\r\n--{edge}\r\n\
+         Content-Disposition: form-data; name=\"prompt\"\r\n\r\n{BEFORE}\r\n--{edge}\r\n\
+         Content-Disposition: form-data; name=\"file\"; filename=\"sound\"\r\n\r\n"
+    );
+    let tail = format!("\r\n--{edge}--\r\n");
+    let body = [head.as_bytes(), sound, tail.as_bytes()].concat();
+    (format!("multipart/form-data; boundary={edge}"), body)
+}
+
+/// The sound of a WAV so many times, one after the other. `None`: it is no WAV with a sound.
+fn many_times(wav: &[u8], times: usize) -> Option<Vec<u8>> {
+    let number = |at: usize| -> Option<usize> {
+        let four = wav.get(at..at + 4)?.try_into().ok()?;
+        usize::try_from(u32::from_le_bytes(four)).ok()
+    };
+    if wav.get(..4)? != b"RIFF" {
+        return None;
+    }
+    // Behind RIFF, its length and WAVE come pieces, each with its name and its length.
+    let mut at = 12;
+    while wav.get(at..at + 4)? != b"data" {
+        let long = number(at + 4)?;
+        at += 8 + long + long % 2;
+    }
+    let sound = &wav[at + 8..(at + 8 + number(at + 4)?).min(wav.len())];
+    let all = u32::try_from(sound.len() * times).ok()?;
+    let head = u32::try_from(at).ok()?;
+    let mut long = wav[..at + 8].to_vec();
+    long[4..8].copy_from_slice(&(all + head).to_le_bytes());
+    long[at + 4..].copy_from_slice(&all.to_le_bytes());
+    long.extend(sound.repeat(times));
+    (all > 0).then_some(long)
+}
+
 /// How long a WAV of one channel with 16 bits is.
 fn sound_ms(wav: &[u8]) -> u32 {
     let Some(rate) = wav.get(24..28).and_then(|b| b.try_into().ok()) else {
@@ -335,6 +445,71 @@ mod tests {
         );
         assert_eq!(wrong_percent("one two three four", ""), 100);
         assert_eq!(wrong_percent("", ""), 0);
+    }
+
+    /// The numbers of a trial: a sound of five minutes took 147 seconds. Fifteen minutes would have taken seven.
+    #[test]
+    fn a_slow_mac_takes_a_shorter_sound() {
+        let took = |long_ms, long_work| Measured {
+            model: "w".into(),
+            kind: Kind::Transcription,
+            neural: false,
+            loaded_ms: 1,
+            middle_ms: 1,
+            slowest_ms: 1,
+            first_ms: 1,
+            work: 1,
+            long_ms,
+            long_work,
+            wrong_percent: None,
+        };
+        for (ms, sound, longest) in [
+            (147_300, 298_700, 150),
+            (15_000, 123_000, 660),
+            (6_000, 123_000, 900),
+            (0, 123_000, 900),
+            (82_000, 123_000, 120),
+            (110_000, 60_000, 30),
+            (110_000, 20_000, 0),
+        ] {
+            let measured = took(ms, sound);
+            let longest = Duration::from_secs(longest);
+            assert_eq!(measured.longest_sound(), longest, "{ms} ms for {sound}");
+            assert_eq!(measured.how().longest_sound, longest);
+            // And it is done in time.
+            let needs = longest * ms / sound;
+            assert!(needs <= Kind::Transcription.longest() / 4 * 3, "{needs:?}");
+        }
+        let voice = Measured {
+            kind: Kind::Speech,
+            ..took(0, 0)
+        };
+        assert_eq!(voice.how(), How::default());
+    }
+
+    #[test]
+    fn a_long_sound_is_made_of_a_short_one() {
+        // With a piece between the head and the sound, as ffmpeg writes it.
+        let mut wav = b"RIFF\x34\0\0\0WAVEfmt \x10\0\0\0".to_vec();
+        wav.extend([1, 0, 1, 0, 0x80, 0x3e, 0, 0, 0, 0x7d, 0, 0, 2, 0, 16, 0]);
+        wav.extend(b"LIST\x03\0\0\0abc\0data\x04\0\0\0wxyz");
+        let long = many_times(&wav, 3).unwrap();
+        assert!(long.ends_with(b"abc\0data\x0c\0\0\0wxyzwxyzwxyz"));
+        assert_eq!(long.len(), wav.len() + 8);
+        assert_eq!(usize::from(long[4]), long.len() - 8);
+        // The plain one of 44 bytes, which says its own length.
+        let mut plain = wav[..36].to_vec();
+        plain.extend(b"data\x04\0\0\0wxyz");
+        assert_eq!(sound_ms(&many_times(&plain, 16_000).unwrap()), 2000);
+        for wrong in [
+            &b""[..],
+            b"RIFF",
+            b"RIFF....WAVE",
+            b"OggS....WAVEdata\x01\0\0\0x",
+            &wav[..56],
+        ] {
+            assert!(many_times(wrong, 2).is_none(), "{wrong:?}");
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { Place } from "@/components/phones/place";
 import { DayOrNight } from "@/components/you/day-or-night";
+import { MailSwitches } from "@/components/you/mail-switches";
 import { SignOut } from "@/components/you/sign-out";
 import { SignedIn } from "@/components/you/signed-in";
 import { WaysIn } from "@/components/you/ways-in";
@@ -36,9 +37,7 @@ export default async function YouPage() {
               <Row title="When another way in is joined" more="For example Google, once you sign in with it." />
               <Row title="When your wallet changes" more="It was connected, undone or disconnected." />
             </Rows>
-            <p className="soft small" style={{ marginTop: 14 }}>
-              We write no mail about your earnings, and none with news of ioGrid.
-            </p>
+            <MailSwitches />
           </div>
           <div id="look">
             <h2>Day or night</h2>
@@ -47,6 +46,16 @@ export default async function YouPage() {
             <Rows label="More">
               <Row title="Builds and keys" more="For your tools: they build apps and put them on your phones.">
                 <ButtonLink look="line" small href="/builds" about="at builds and keys">
+                  Look
+                </ButtonLink>
+              </Row>
+              <Row title="My team" more="Others use your balance with you, or you use theirs.">
+                <ButtonLink look="line" small href="/you/team" about="at my team">
+                  Look
+                </ButtonLink>
+              </Row>
+              <Row title="Delete my account" more="It goes in seven days, and until then you can keep it.">
+                <ButtonLink look="line" small href="/you/leave" about="at deleting my account">
                   Look
                 </ButtonLink>
               </Row>

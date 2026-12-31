@@ -808,7 +808,7 @@ var KeepForGood = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 // nil ends that.
 func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {
 	_, err := s.store.Update(ctx, id, func(b *Build) error {
-		if until != nil && (b.Purging || b.PurgedAt != nil) {
+		if until != nil && (b.Purging || b.PurgedAt != nil || b.OwnerGone) {
 			return ErrNoSuchFile
 		}
 		b.KeepUntil = until
@@ -817,8 +817,8 @@ func (s *Service) Keep(ctx context.Context, id string, until *time.Time) error {
 	return err
 }
 
-// Purge deletes results and logs that are older than the retention time, and the keys of
-// orders after KeyLife.
+// Purge deletes results and logs that are older than the retention time, and those of an account
+// that is gone, and the keys of orders after KeyLife.
 func (s *Service) Purge(ctx context.Context) error {
 	if err := s.store.ForgetOrders(ctx); err != nil {
 		return err
@@ -877,6 +877,11 @@ func (s *Service) purge(ctx context.Context, b *Build) error {
 	_, err = s.store.Update(ctx, b.ID, func(curr *Build) error {
 		now := s.now()
 		curr.PurgedAt = &now
+		if curr.OwnerGone { // its credit is settled, so nobody asks any more who ordered it
+			curr.Artifacts, curr.ArtifactsOnFailure, curr.StoreFailed = nil, nil, nil
+			curr.SubmittedByUserID, curr.Nonce, curr.SourceSHA256 = "", "", ""
+			return nil
+		}
 		if len(curr.Artifacts)+len(curr.ArtifactsOnFailure) > 0 {
 			curr.Artifacts, curr.ArtifactsOnFailure, curr.Statement = nil, nil, nil
 			curr.ResultsNote = "the results were deleted after " + days(s.retention)

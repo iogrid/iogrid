@@ -35,7 +35,6 @@ type mockIdentity struct {
 	getUser          func(context.Context, *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error)
 	updateUser       func(context.Context, *identityv1.UpdateUserRequest) (*identityv1.UpdateUserResponse, error)
 	removeIdentifier func(context.Context, *identityv1.RemoveIdentifierRequest) (*identityv1.RemoveIdentifierResponse, error)
-	deleteAccount    func(context.Context, *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error)
 }
 
 func (m *mockIdentity) GetUser(ctx context.Context, req *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error) {
@@ -60,12 +59,6 @@ func (m *mockIdentity) EnsureIdentifier(ctx context.Context, req *identityv1.Ens
 		},
 		Created: true,
 	}, nil
-}
-func (m *mockIdentity) DeleteAccount(ctx context.Context, req *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error) {
-	if m.deleteAccount == nil {
-		return &identityv1.DeleteAccountResponse{}, nil
-	}
-	return m.deleteAccount(ctx, req)
 }
 
 type mockAuth struct {
@@ -452,42 +445,12 @@ func TestDeleteMyAccount_RequiresAuth(t *testing.T) {
 	}
 }
 
-func TestDeleteMyAccount_ForwardsToIdentity(t *testing.T) {
-	called := false
-	set := &clients.Set{
-		Identity: &mockIdentity{
-			getUser: func(_ context.Context, _ *identityv1.GetUserRequest) (*identityv1.GetUserResponse, error) {
-				return &identityv1.GetUserResponse{}, nil
-			},
-			updateUser: func(_ context.Context, _ *identityv1.UpdateUserRequest) (*identityv1.UpdateUserResponse, error) {
-				return &identityv1.UpdateUserResponse{}, nil
-			},
-			deleteAccount: func(_ context.Context, req *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error) {
-				called = true
-				if req.UserId == nil || req.UserId.Value != fakeUserID {
-					t.Fatalf("unexpected user_id %#v", req.UserId)
-				}
-				if req.Reason != "switching to other provider" {
-					t.Fatalf("unexpected reason %q", req.Reason)
-				}
-				return &identityv1.DeleteAccountResponse{SessionsRevoked: 2}, nil
-			},
-		},
-	}
-	api := newAPI(t, set)
-	body, _ := json.Marshal(map[string]string{"reason": "switching to other provider"})
-	r := withAuth(httptest.NewRequest(http.MethodDelete, "/api/v1/me", bytes.NewReader(body)))
+// It deletes nothing: no service is there that it could ask.
+func TestDeleteMyAccount_PointsToTheNewWay(t *testing.T) {
 	w := httptest.NewRecorder()
-	api.DeleteMyAccount(w, r)
-	if !called {
-		t.Fatal("identity.DeleteAccount not called")
-	}
-	if w.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d body=%s", w.Code, w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), `"sessions_revoked":2`) &&
-		!strings.Contains(w.Body.String(), `"sessionsRevoked":2`) {
-		t.Fatalf("missing sessions_revoked in body: %s", w.Body.String())
+	newAPI(t, &clients.Set{}).DeleteMyAccount(w, withAuth(httptest.NewRequest(http.MethodDelete, "/api/v1/me", strings.NewReader(`{"step_up_token":"x"}`))))
+	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "/api/v1/me/leaving") {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
 
@@ -720,6 +683,59 @@ func TestGetProviderDashboard_WhatTheMacsSay(t *testing.T) {
 		mustReadJSON(t, w.Body, &env)
 		if w.Code != http.StatusOK || string(env.Macs) != c.want || len(env.Providers) != 1 || !env.Providers[0].BuildCheck.Checked {
 			t.Errorf("%s: %d, macs %s, providers %+v, want %s", name, w.Code, env.Macs, env.Providers, c.want)
+		}
+	}
+}
+
+// The website asks an owner for a yes to the terms only when it knows what was answered before.
+func TestGetProviderDashboard_WhatTheOwnerHasAgreedTo(t *testing.T) {
+	for name, c := range map[string]struct {
+		status       int
+		answer, want string
+	}{
+		"agreed":      {200, `{"accepted":"2026-12-26","answered":"2026-12-28"}`, `{"accepted":"2026-12-26","answered":"2026-12-28"}`},
+		"never asked": {200, `{"accepted":"","answered":""}`, `{"accepted":"","answered":""}`},
+		"an old one":  {404, `404 page not found`, `null`},
+		"in trouble":  {503, `{}`, `null`},
+		"not JSON":    {200, `x`, `null`},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/internal/v1/programs" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if r.URL.Path != "/internal/v1/owners/"+fakeUserID+"/terms" || r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer s3cret" {
+				t.Errorf("providers-svc is asked %s %s with %q", r.Method, r.URL, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(c.answer))
+		}))
+		api := newAPI(t, &clients.Set{
+			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: srv.URL, ServiceToken: "s3cret", HTTPClient: srv.Client()},
+			ProvidersDashboard: &mockDashboard{
+				earningsSummary: func(context.Context, *providersv1.GetEarningsSummaryRequest) (*providersv1.GetEarningsSummaryResponse, error) {
+					return &providersv1.GetEarningsSummaryResponse{}, nil
+				},
+				listEvents: func(context.Context, *providersv1.ListAuditEventsRequest) (*providersv1.ListAuditEventsResponse, error) {
+					return &providersv1.ListAuditEventsResponse{}, nil
+				},
+			},
+			ProvidersScheduling: &mockScheduling{
+				getState: func(context.Context, *providersv1.GetCurrentStateRequest) (*providersv1.GetCurrentStateResponse, error) {
+					return &providersv1.GetCurrentStateResponse{}, nil
+				},
+			},
+			ProvidersRegistration: staticRegistration(&providersv1.Provider{Id: &commonv1.UUID{Value: uuid.NewString()}}),
+		})
+		w := httptest.NewRecorder()
+		api.GetProviderDashboard(w, withAuth(httptest.NewRequest(http.MethodGet, "/api/v1/provide/dashboard", nil)))
+		srv.Close()
+		var env struct {
+			Terms json.RawMessage `json:"terms"`
+		}
+		mustReadJSON(t, w.Body, &env)
+		if w.Code != http.StatusOK || string(env.Terms) != c.want {
+			t.Errorf("%s: %d, terms %s, want %s", name, w.Code, env.Terms, c.want)
 		}
 	}
 }
@@ -971,7 +987,8 @@ func TestUpdateProviderSchedule_CamelCasePayload(t *testing.T) {
 // --- customer ------------------------------------------------------------
 
 func TestCreateAndListAPIKeys(t *testing.T) {
-	api := newAPI(t, &clients.Set{})
+	api := newWorld(t).api
+	api.Workspaces = allowAllWorkspaces{}
 	wsID := uuid.NewString()
 	body, _ := json.Marshal(map[string]string{"workspace_id": wsID, "label": "ci"})
 	r := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/customer/api-keys", bytes.NewReader(body)))

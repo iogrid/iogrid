@@ -17,7 +17,7 @@ type State struct {
 	App   string `json:"app"`
 	// Platform is that of the app, and so of the phone.
 	Platform string `json:"platform"`
-	// Size is the one that it was opened with, where there is a choice.
+	// Size is the one that it was opened with.
 	Size Size `json:"size,omitempty"`
 	// Reason is there once it has ended.
 	Reason Reason `json:"reason,omitempty"`
@@ -218,11 +218,11 @@ var (
 func (s *Service) stateIn(ctx context.Context, q Reader, id string) (*State, error) {
 	st := &State{}
 	var before int
-	var ordered bool
+	var ordered, sized bool
 	// The line is that of claim: whoever has an order, and then as they get one.
 	err := q.QueryRow(ctx, `
 WITH me AS (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.id = $1)
-SELECT d.status, d.reason, l.app, l.platform, d.size, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
+SELECT d.status, d.reason, l.app, l.platform, d.size, d.sized, d.order_id IS NOT NULL, d.ordered_at IS NOT NULL,
        (SELECT count(*) FROM me, (SELECT d.*, t.* FROM build_gateway_demos d, `+turn+` WHERE d.status <> 'ended') o
          WHERE me.order_id IS NULL AND o.id <> me.id
            AND (o.order_id IS NOT NULL OR (o.refused_at, o.round, o.served, o.created_at, o.id) < (me.refused_at, me.round, me.served, me.created_at, me.id))),
@@ -231,14 +231,14 @@ SELECT d.status, d.reason, l.app, l.platform, d.size, d.order_id IS NOT NULL, d.
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
        extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int, COALESCE(l.idle_seconds, 0)
   FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id).
-		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &st.Size, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &st.Idle)
+		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &st.Size, &sized, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &st.Idle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}
 	if err != nil {
 		return nil, err
 	}
-	st.Size = st.Size.On(st.Platform)
+	st.Size = st.Size.On(st.Platform, sized)
 	st.Machine = st.Machine && st.State == Waiting
 	if st.State == Ended {
 		return st, nil

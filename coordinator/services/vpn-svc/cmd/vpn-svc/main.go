@@ -16,6 +16,7 @@ import (
 	"os"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	vdb "github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/db"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/earnings"
@@ -65,10 +66,10 @@ func main() {
 	// DATABASE_URL empty → in-memory store (unit tests, local dev).
 	var st store.Store
 	var escrowStore payment.EscrowStore
+	var pool *pgxpool.Pool
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL != "" {
-		pool, err := db.Connect(ctx, db.Config{URL: databaseURL})
-		if err != nil {
+		if pool, err = db.Connect(ctx, db.Config{URL: databaseURL}); err != nil {
 			logger.Error("db pool failed", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
@@ -90,6 +91,9 @@ func main() {
 			slog.String("impact", "sessions are LOST on pod restart; set DATABASE_URL for prod"))
 	}
 
+	// The network addresses of a computer that no longer reports are not kept.
+	go store.CleanCandidates(ctx, st, store.CandidatesEvery, logger)
+
 	// --- STUN server setup (RFC 5389) ----------------------------------------
 	stunAddr := os.Getenv("STUN_LISTEN_ADDR")
 	if stunAddr == "" {
@@ -107,12 +111,12 @@ func main() {
 			logger.Error("stun server error", slog.String("error", err.Error()))
 		}
 	}()
-	defer stunServer.Close()
+	defer func() { _ = stunServer.Close() }()
 
 	// --- API key validator (#531) ------------------------------------------
 	// When BILLING_SVC_URL is set, every POST /v1/vpn/sessions must carry
-	// a valid api_key (validated against billing-svc.ValidateApiKey with a
-	// 60s positive cache). Unset = no customer can connect.
+	// a valid api_key (validated against billing-svc.ValidateApiKey at every
+	// request). Unset = no customer can connect.
 	//
 	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
 	// without it (or without IOGRID_SERVICE_TOKEN) no provider can connect.
@@ -120,6 +124,16 @@ func main() {
 	access := server.Access{
 		ServiceToken: serviceToken,
 		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken),
+	}
+	if pool != nil {
+		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})
+		if err != nil {
+			logger.Error("db pool of the traffic failed", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		defer counts.Close()
+		access.Traffic = store.NewTraffic(counts)
+		go store.MixMonthsEveryDay(ctx, counts, logger)
 	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")
@@ -132,6 +146,7 @@ func main() {
 		// An account that was never used owns nothing to look at, so the
 		// other routes do not register it.
 		access.Customers = billing
+		access.Months = server.NewBillingMonths(billingURL, serviceToken)
 		logger.Info("api key validation enabled (consumer register-on-first-use)", slog.String("billing_url", billingURL))
 	} else {
 		logger.Error("BILLING_SVC_URL is not set: API keys cannot be checked",
@@ -200,17 +215,26 @@ func main() {
 			slog.String("impact", "providers earn nothing from VPN bytes"))
 	}
 
+	// --- The direct way between a person's own devices and their own computer (ADR 0024) ---
+	direct, err := buildDirect(pool, serviceToken, logger)
+	if err != nil {
+		logger.Error("the direct way of the VPN cannot start", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	// --- HTTP server setup + run -------------------------------------------------
 	hr.MarkReady()
 	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName,
 		Logger:      logger,
 		Health:      hr,
+		SecretPaths: untraced,
 		Mount: func(r chi.Router) {
 			if err := server.MountGuarded(r, st, logger, validator, escrowDeps, access); err != nil {
 				logger.Error("server mount failed", slog.String("error", err.Error()))
 				os.Exit(1)
 			}
+			direct(r)
 		},
 	})
 	if err != nil {

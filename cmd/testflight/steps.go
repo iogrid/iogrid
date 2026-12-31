@@ -11,11 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 )
@@ -24,6 +22,9 @@ import (
 type target struct {
 	Identifier string `json:"identifier"`
 	Profile    string `json:"profile"`
+	// Name is for the step identifiers, which leaves a target without one as it is. Capabilities are those of its identifier.
+	Name         string   `json:"name"`
+	Capabilities []string `json:"capabilities"`
 }
 
 // plan says for whom and for what. It names a person, so it lies in no repository.
@@ -40,6 +41,8 @@ type plan struct {
 	Group    string `json:"group"`
 	Internal bool   `json:"internal"`
 	Tester   string `json:"tester"`
+	// Country is the one that look has an eye on, in Apple's three letters.
+	Country string `json:"country"`
 	// Encryption is the answer to Apple's questions about it. Whoever writes the plan answers for it: the program has no answer of its own.
 	Encryption *encryption `json:"encryption"`
 }
@@ -67,6 +70,9 @@ func (p *plan) check(step string) error {
 		if step == "profiles" {
 			need("profile for "+t.Identifier, t.Profile)
 		}
+	}
+	if step == "identifiers" {
+		wrong = append(wrong, p.checkNew()...)
 	}
 	if step == "profiles" {
 		need("serial", p.Serial)
@@ -101,21 +107,29 @@ type job struct {
 
 func (j *job) say(format string, a ...any) { _, _ = fmt.Fprintf(j.out, format+"\n", a...) }
 
-// one wants exactly one entry whose field is exactly value: Apple's filters also find longer ones.
-func (j *job) one(ctx context.Context, path, filter, field, value string) (thing, error) {
+// matching finds the entries whose field is exactly value: Apple's filters also find longer ones.
+func (j *job) matching(ctx context.Context, path, filter, field, value string) (found []thing, err error) {
 	all, err := j.list(ctx, path, url.Values{"filter[" + filter + "]": {value}})
 	if err != nil {
-		return thing{}, err
+		return nil, err
 	}
-	var found []thing
 	for _, t := range all {
 		var fields map[string]any
 		if err := t.read(&fields); err != nil {
-			return thing{}, err
+			return nil, err
 		}
 		if fields[field] == value {
 			found = append(found, t)
 		}
+	}
+	return found, nil
+}
+
+// one wants exactly one such entry.
+func (j *job) one(ctx context.Context, path, filter, field, value string) (thing, error) {
+	found, err := j.matching(ctx, path, filter, field, value)
+	if err != nil {
+		return thing{}, err
 	}
 	if len(found) != 1 {
 		return thing{}, fmt.Errorf("%s: %d entries with %s %q, and it has to be one", path, len(found), field, value)
@@ -137,9 +151,8 @@ type group struct {
 }
 
 type tester struct {
-	id    string
-	Email string
-	State string
+	id                       string
+	Email, State, InviteType string
 }
 
 func (g *group) others(email string) (n int) {
@@ -187,111 +200,6 @@ func (j *job) groups(ctx context.Context, app string) ([]*group, error) {
 	return groups, nil
 }
 
-// look writes down what there is, and changes nothing.
-func (j *job) look(ctx context.Context) error {
-	app, err := j.app(ctx)
-	if err != nil {
-		return err
-	}
-	j.say("app %s %s", app.ID, app.Attributes)
-	show := func(what, path string, query url.Values, most string) error {
-		all, err := j.some(ctx, path, query, most)
-		if err != nil {
-			return err
-		}
-		j.say("%s: %d", what, len(all))
-		for _, t := range all {
-			j.say("  %s %s", t.ID, t.Attributes)
-		}
-		return nil
-	}
-	if err := errors.Join(
-		show("versions in the App Store", "/v1/apps/"+app.ID+"/appStoreVersions", url.Values{}, "20"),
-		show("newest builds", "/v1/builds", url.Values{"filter[app]": {app.ID}, "sort": {"-uploadedDate"},
-			"fields[builds]": {"version,uploadedDate,expired,processingState,usesNonExemptEncryption"}}, "5"),
-		show("newest uploads", "/v1/apps/"+app.ID+"/buildUploads", url.Values{"sort": {"-uploadedDate"},
-			"fields[buildUploads]": {"cfBundleShortVersionString,cfBundleVersion,state,uploadedDate"}}, "5"),
-		show("answers about encryption", "/v1/appEncryptionDeclarations", url.Values{"filter[app]": {app.ID}}, "20"),
-		show("people of the team", "/v1/users", url.Values{"fields[users]": {"username,roles,allAppsVisible"}}, "50"),
-		show("profiles for the App Store", "/v1/profiles", url.Values{"filter[profileType]": {"IOS_APP_STORE"},
-			"fields[profiles]": {"name,profileState,expirationDate"}}, "50"),
-		show("certificates", "/v1/certificates", url.Values{
-			"fields[certificates]": {"certificateType,serialNumber,expirationDate,name"}}, "50"),
-	); err != nil {
-		return err
-	}
-	newest, err := j.some(ctx, "/v1/builds", url.Values{"filter[app]": {app.ID}, "sort": {"-uploadedDate"}}, "1")
-	if err != nil {
-		return err
-	}
-	for _, b := range newest {
-		if err := j.stands(ctx, b.ID); err != nil {
-			return err
-		}
-	}
-	groups, err := j.groups(ctx, app.ID)
-	if err != nil {
-		return err
-	}
-	j.say("groups of testers: %d", len(groups))
-	for _, g := range groups {
-		j.say("  %q internal=%v every-build=%v public-link=%v testers=%d", g.Name, g.IsInternalGroup, g.HasAccessToAllBuilds, g.PublicLinkEnabled, len(g.testers))
-		for _, t := range g.testers {
-			j.say("    %s %s", t.Email, t.State)
-		}
-	}
-	return j.offered(ctx)
-}
-
-// offered shows for each app of the team where Apple offers it, beside its newest build. TestFlight shows an app also to
-// somebody in whose country Apple does not have it yet, and then cannot install it.
-func (j *job) offered(ctx context.Context) error {
-	apps, err := j.list(ctx, "/v1/apps", url.Values{"fields[apps]": {"bundleId"}})
-	if err != nil {
-		return err
-	}
-	for _, app := range apps {
-		newest, err := j.some(ctx, "/v1/builds", url.Values{"filter[app]": {app.ID}, "sort": {"-uploadedDate"},
-			"fields[builds]": {"version,uploadedDate,expired,expirationDate,minOsVersion,buildAudienceType"}}, "1")
-		if err != nil {
-			return err
-		}
-		j.say("where it is offered: %s", app.Attributes)
-		for _, b := range newest {
-			j.say("  newest build %s", b.Attributes)
-		}
-		var at struct{ Data thing }
-		err = j.do(ctx, http.MethodGet, "/v1/apps/"+app.ID+"/appAvailabilityV2", nil, nil, &at)
-		if no := (*refused)(nil); errors.As(err, &no) && no.status == http.StatusNotFound {
-			j.say("  nobody has said yet where: %s", no.text)
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		j.say("  %s", at.Data.Attributes)
-		where, err := j.list(ctx, "/v2/appAvailabilities/"+at.Data.ID+"/territoryAvailabilities", nil)
-		if err != nil {
-			return err
-		}
-		countries := map[string]int{}
-		for _, t := range where {
-			var f struct {
-				Available       bool
-				ContentStatuses []string
-			}
-			if err := t.read(&f); err != nil {
-				return err
-			}
-			countries[fmt.Sprintf("available=%v %v", f.Available, f.ContentStatuses)]++
-		}
-		for _, how := range slices.Sorted(maps.Keys(countries)) {
-			j.say("  %d countries: %s", countries[how], how)
-		}
-	}
-	return nil
-}
-
 // profiles makes the profile for each target that is not there yet, and keeps the files.
 func (j *job) profiles(ctx context.Context) error {
 	cert, err := j.certificate(ctx)
@@ -302,6 +210,15 @@ func (j *job) profiles(ctx context.Context) error {
 		id, err := j.one(ctx, "/v1/bundleIds", "identifier", "identifier", t.Identifier)
 		if err != nil {
 			return err
+		}
+		if len(t.Capabilities) > 0 { // a profile keeps what its identifier could do when it was made
+			has, err := j.capabilities(ctx, id.ID)
+			if err != nil {
+				return err
+			}
+			if lacks := missing(t.Capabilities, has); len(lacks) > 0 {
+				return fmt.Errorf("%s lacks %s, and a profile made now would lack it, too. The step identifiers comes first", t.Identifier, strings.Join(lacks, " "))
+			}
 		}
 		content, made, err := j.profile(ctx, t, id.ID, cert)
 		if err != nil {
@@ -633,18 +550,36 @@ func (j *job) invite(ctx context.Context) error {
 	if g != nil && (g.IsInternalGroup != j.plan.Internal || g.PublicLinkEnabled || g.others(j.plan.Tester) > 0) {
 		return errors.New("the group of the plan is of another kind, has a public link or holds somebody else. Take another name")
 	}
+	if g == nil && !j.plan.Internal {
+		return errors.New("the group of the plan is not there, and this program makes no group for people from outside of the team")
+	}
 	if g == nil {
 		made, err := j.send(ctx, http.MethodPost, "/v1/betaGroups", map[string]any{
 			"type": "betaGroups",
-			"attributes": map[string]any{"name": j.plan.Group, "isInternalGroup": j.plan.Internal,
+			"attributes": map[string]any{"name": j.plan.Group, "isInternalGroup": true,
 				"hasAccessToAllBuilds": false, "feedbackEnabled": true},
 			"relationships": map[string]any{"app": map[string]any{"data": link{"apps", app.ID}}},
 		})
 		if err != nil {
 			return err
 		}
-		g = &group{id: made.ID, Name: j.plan.Group, IsInternalGroup: j.plan.Internal}
+		g = &group{id: made.ID, Name: j.plan.Group, IsInternalGroup: true}
 		j.say("group %q: made now", g.Name)
+	}
+	// An internal group takes only a team member who may see the app. A member whose access is limited to named
+	// apps cannot see one that was just made, and Apple then refuses to add the tester. The one app is added to
+	// what that one member may see; nothing else about the member changes.
+	if j.plan.Tester != "" {
+		uid, allApps, appVisible, err := j.access(ctx, app.ID)
+		if err != nil {
+			return err
+		}
+		if uid != "" && !allApps && !appVisible {
+			if _, err := j.send(ctx, http.MethodPost, "/v1/users/"+uid+"/relationships/visibleApps", []link{{"apps", app.ID}}); err != nil {
+				return err
+			}
+			j.say("the app of the plan was added to the apps the tester's team user may see; without it an internal tester cannot be added")
+		}
 	}
 	if err := j.join(ctx, g); err != nil {
 		return err
@@ -786,7 +721,17 @@ func (j *job) join(ctx context.Context, g *group) error {
 		}
 		if strings.EqualFold(f.Email, j.plan.Tester) {
 			_, err := j.send(ctx, http.MethodPost, "/v1/betaGroups/"+g.id+"/relationships/betaTesters", []link{{"betaTesters", t.ID}})
-			return err
+			if err == nil {
+				return nil
+			}
+			// Apple refuses with 409 to link an existing record to an internal group when that record is an
+			// e-mail tester of other apps. A fresh record for this group is the other way Apple offers; try it once.
+			var no *refused
+			if !errors.As(err, &no) || no.status != http.StatusConflict {
+				return err
+			}
+			j.say("linking the tester's existing record to the group was refused (409); making a fresh record for this group instead")
+			break
 		}
 	}
 	_, err = j.send(ctx, http.MethodPost, "/v1/betaTesters", map[string]any{

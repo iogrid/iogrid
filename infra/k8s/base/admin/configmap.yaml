@@ -20,6 +20,3 @@ data:
   # redirects from it. (NEXTAUTH_URL is the old name and is only read when
   # AUTH_URL is unset.)
   AUTH_URL: "https://admin.iogrid.org"
-  # The /providers page calls providers-svc's ListProviders RPC. The code falls
-  # back to gateway-bff, which does not serve that RPC, so this must be set.
-  IOGRID_PROVIDERS_RPC_URL: "http://providers-svc.iogrid.svc.cluster.local:8080"

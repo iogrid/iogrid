@@ -40,7 +40,6 @@ type IdentityClient interface {
 	UpdateUser(ctx context.Context, req *identityv1.UpdateUserRequest) (*identityv1.UpdateUserResponse, error)
 	EnsureIdentifier(ctx context.Context, req *identityv1.EnsureIdentifierRequest) (*identityv1.EnsureIdentifierResponse, error)
 	RemoveIdentifier(ctx context.Context, req *identityv1.RemoveIdentifierRequest) (*identityv1.RemoveIdentifierResponse, error)
-	DeleteAccount(ctx context.Context, req *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error)
 }
 
 // AuthClient wraps the sign-in / session lifecycle calls.
@@ -195,6 +194,8 @@ type Set struct {
 	BillingRaw IdentityRawForwarder
 	// BuildsRaw is the same for build-gateway.
 	BuildsRaw IdentityRawForwarder
+	// ProgramsRaw is the same for program-gateway.
+	ProgramsRaw IdentityRawForwarder
 }
 
 // IdentityRawForwarder lets handlers reach identity-svc's JSON HTTP
@@ -217,6 +218,7 @@ type Config struct {
 	AntiabuseURL string
 	BillingURL   string
 	BuildsURL    string
+	ProgramsURL  string
 	Timeout      time.Duration
 	Retries      int
 	// ServiceToken is the shared secret identity-svc's Phase 0 shim
@@ -284,6 +286,11 @@ func New(cfg Config, httpClient *http.Client) *Set {
 			ServiceToken: cfg.ServiceToken,
 			HTTPClient:   httpClient,
 		},
+		ProgramsRaw: IdentityRawForwarder{
+			BaseURL:      cfg.ProgramsURL,
+			ServiceToken: cfg.ServiceToken,
+			HTTPClient:   httpClient,
+		},
 		BuildsRaw: IdentityRawForwarder{
 			BaseURL:      cfg.BuildsURL,
 			ServiceToken: cfg.ServiceToken,
@@ -336,16 +343,6 @@ func (a *identityAdapter) EnsureIdentifier(ctx context.Context, req *identityv1.
 func (a *identityAdapter) RemoveIdentifier(ctx context.Context, req *identityv1.RemoveIdentifierRequest) (*identityv1.RemoveIdentifierResponse, error) {
 	return retry(ctx, a.retries, func(ctx context.Context) (*identityv1.RemoveIdentifierResponse, error) {
 		r, err := a.c.RemoveIdentifier(ctx, connect.NewRequest(req))
-		if err != nil {
-			return nil, err
-		}
-		return r.Msg, nil
-	})
-}
-
-func (a *identityAdapter) DeleteAccount(ctx context.Context, req *identityv1.DeleteAccountRequest) (*identityv1.DeleteAccountResponse, error) {
-	return retry(ctx, a.retries, func(ctx context.Context) (*identityv1.DeleteAccountResponse, error) {
-		r, err := a.c.DeleteAccount(ctx, connect.NewRequest(req))
 		if err != nil {
 			return nil, err
 		}
@@ -659,10 +656,10 @@ type connectWorkloadStream struct {
 	s *connect.ServerStreamForClient[workloadsv1.WorkloadEvent]
 }
 
-func (s *connectWorkloadStream) Receive() bool                    { return s.s.Receive() }
-func (s *connectWorkloadStream) Msg() *workloadsv1.WorkloadEvent  { return s.s.Msg() }
-func (s *connectWorkloadStream) Err() error                       { return s.s.Err() }
-func (s *connectWorkloadStream) Close() error                     { return s.s.Close() }
+func (s *connectWorkloadStream) Receive() bool                   { return s.s.Receive() }
+func (s *connectWorkloadStream) Msg() *workloadsv1.WorkloadEvent { return s.s.Msg() }
+func (s *connectWorkloadStream) Err() error                      { return s.s.Err() }
+func (s *connectWorkloadStream) Close() error                    { return s.s.Close() }
 
 func (a *workloadsAdapter) StreamWorkloadEvents(ctx context.Context, req *workloadsv1.StreamWorkloadEventsRequest) (WorkloadEventStream, error) {
 	s, err := a.c.StreamWorkloadEvents(ctx, connect.NewRequest(req))

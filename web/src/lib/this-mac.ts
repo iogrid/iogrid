@@ -20,6 +20,8 @@ export interface ThisMac {
   /** "own": its owner has set another way himself, and no page changes that. */
   iphone: "on" | "off" | "own";
   android: "on" | "off";
+  /** Whether the owner's own iPhone may go out through it. Not there: a program of before, which knows nothing of it. */
+  own?: "on" | "off";
   /** Its program runs Android phones on a Mac that is too small for all else. One until 0.1.8 does not say it. */
   onlyPhones: boolean;
   /** Its id, if it is in an account already. */
@@ -54,6 +56,7 @@ export function readThisMac(hash: string): ThisMac | null {
     xcode: text("xcode") === "1",
     iphone,
     android,
+    own: one("own", "on", "off"),
     onlyPhones: text("only") === "phones",
     machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
   };
@@ -83,6 +86,8 @@ export const isSmall = (mac: ThisMac) => mac.memory < MAC_NEEDS.memory && !whatI
 export interface Choice {
   iphone: boolean;
   android: boolean;
+  /** Whether his own iPhone may go out through it. Not there: he has said nothing, and it stays as it is. */
+  own?: boolean;
 }
 
 /** Only this program listens there, and only on the Mac itself. */
@@ -96,6 +101,8 @@ export function doorOf(mac: ThisMac, choice: Choice, token: string): string {
   const part = new URLSearchParams({ s: mac.secret, token });
   if (mac.iphone !== "own") part.set("iphone", choice.iphone ? "on" : "off");
   part.set("android", choice.android ? "on" : "off");
+  // A program of before refuses an order with a word that it does not know.
+  if (mac.own && choice.own !== undefined) part.set("own", choice.own ? "on" : "off");
   return `${DOOR}#${part}`;
 }
 

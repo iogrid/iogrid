@@ -107,13 +107,15 @@ DAEMONS=/Library/LaunchDaemons
 # Everybody sees it: the socket for 'iogridd status' and 'iogridd pause', and who has
 # installed this and may use them.
 PUBLIC="/Library/Application Support/iogrid"
+# What launchd knows of the icon at the top of the screen, in the home folder of the person.
+ICON=Library/LaunchAgents/io.iogrid.statusbar.plist
 # The tools for iOS builds. The folder belongs to root, and so do those above it.
 TOOLS=/usr/local/libexec/iogrid
 # The PATH of the service: Tart finds Softnet through it. No folder that may belong to a
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks sign-in-help.json Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -225,8 +227,9 @@ get_sudo() {
     sudo true || die 1 "Nothing was changed. Over ssh, sudo needs a terminal: ssh -t. $instead"
 }
 
+# A machine that sets itself up at its first start (cloud-init) has no HOME.
 home_of() {
-    if [ "$1" = "$ME" ]; then
+    if [ "$1" = "$ME" ] && [ -n "${HOME:-}" ]; then
         printf '%s\n' "$HOME"
     elif [ "$OS" = darwin ]; then
         dscl . -read "/Users/$1" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //'
@@ -455,6 +458,7 @@ check_machine() {
         die 1 "The identity of this machine is in $ADOPT, and $STATE holds other files. Move $STATE away, then run this again."
     fi
     if [ -n "$ADOPT" ]; then find_reader; fi
+    get_tools
     if [ "$VPN" = 1 ] && [ "$WANT_VPN" = 1 ]; then find_network; fi
 }
 
@@ -583,9 +587,47 @@ same_file() {
     [ "$said" = yes ]
 }
 
+# The Linuxes of the Red Hat family come without iptables, and small images also without ip. Their
+# own package manager has both. Here it is only looked up; get_tools gets it.
+need_tool() {
+    if command -v apt-get >/dev/null; then
+        GET="env DEBIAN_FRONTEND=noninteractive apt-get -qy install" ip=iproute2 iptables=iptables
+    elif command -v dnf >/dev/null; then
+        GET="dnf -qy install" ip=iproute iptables=iptables-nft
+    elif command -v zypper >/dev/null; then
+        GET="zypper -qn install" ip=iproute2 iptables=iptables
+    else
+        die 1 "A VPN exit needs the command '$1' (package iproute2 or iptables). Install it and run this again."
+    fi
+    [ "$1" = ip ] || ip=$iptables
+    PACKAGES="$PACKAGES $ip"
+}
+
+get_tools() {
+    [ -n "$PACKAGES" ] || return 0
+    say "A VPN exit needs$PACKAGES. Your system gets that now: ${GET#*noninteractive }$PACKAGES"
+    # A new image of Debian or Ubuntu knows no package before it has the lists.
+    case "$GET" in *apt-get*) as_root apt-get -q update >/dev/null 2>&1 || true ;; esac
+    # shellcheck disable=SC2086 # several words
+    as_root $GET $PACKAGES >"$WORK/packages" 2>&1 </dev/null || {
+        tail -n 3 "$WORK/packages" >&2
+        die 1 "Your system could not get$PACKAGES. Install that and run this again."
+    }
+    rm -f "$WORK/packages"
+}
+
+# Rocky and AlmaLinux 10 bring the part of the kernel that iptables needs together with a newer
+# kernel. The one that runs does not have it, so nothing goes through the VPN before a restart.
+waits_for_kernel() {
+    [ "$VPN" = 1 ] && ! as_root modprobe -q xt_MASQUERADE 2>/dev/null \
+        && find /lib/modules/ -name "xt_MASQUERADE.ko*" 2>/dev/null | grep -q .
+}
+
 # May the service be written, and is this machine a VPN exit or a place for programs?
 check_service() {
     VPN=0
+    PACKAGES= # what a VPN exit still needs, and
+    GET=      # the command that gets it
     PROGRAMS=0
     check_state
     if [ "$OS" = darwin ]; then
@@ -627,8 +669,7 @@ check_service() {
     if [ "$WANT_VPN" = 1 ] || { [ -z "$WANT_VPN" ] && grep -qs CAP_NET_ADMIN "$SYSTEM_UNIT"; }; then
         VPN=1
         for tool in ip iptables; do
-            command -v "$tool" >/dev/null \
-                || die 1 "A VPN exit needs the command '$tool' (package iproute2 or iptables). Install it and run this again."
+            command -v "$tool" >/dev/null || need_tool "$tool"
         done
         [ -e /dev/net/tun ] || as_root modprobe tun 2>/dev/null || true
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
@@ -819,7 +860,7 @@ ask_about_phones() {
     can_answer || return 0
     room=
     free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
-    if [ -n "$free" ] && [ "$free" -lt 48 ]; then
+    if [ -n "$free" ] && [ "$free" -lt 45 ]; then
         room="
     This Mac has $free GB free. Until you make room it runs no phone and earns nothing."
     fi
@@ -831,7 +872,7 @@ for it, in GRID. GRID is on a test network and has no value today. Before you sa
   - Programs of people whom you do not know run on this Mac. Each one runs in a
     closed virtual machine that is deleted afterwards. It uses your internet line,
     but it reaches neither this Mac nor the other devices in your home.
-  - It takes 8 GB of the disk for good, and 48 GB have to be free now. Apple's Rosetta is
+  - It takes 5 GB of the disk for good, and 45 GB have to be free now. Apple's Rosetta is
     installed with it, under Apple's licence.$room
   - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
     and no new one begins while macOS is short of memory.
@@ -1908,8 +1949,9 @@ WantedBy=multi-user.target
 EOF
 }
 
-# It is root, because only root can lock a program in and hold it to its limits. It asks nobody on
-# the internet but the registries that the images are in, and answers only the account of the program.
+# It is root, because only root can lock a program in and hold it to its limits. On the internet it asks
+# only the registries that the images are in, and ioGrid's server which address this home has. It answers
+# only the account of the program, and reads in its folder which server that is.
 place_unit() {
     cat <<EOF
 [Unit]
@@ -1921,6 +1963,7 @@ StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$PLACE_TOOLS/iogrid-place place-host --account $SERVICE_USER
+Environment="IOGRID_STATE_DIR=$STATE"
 RuntimeDirectory=iogrid-programs
 RuntimeDirectoryMode=0755
 Restart=always
@@ -1931,6 +1974,10 @@ Delegate=yes
 OOMPolicy=continue
 TasksMax=infinity
 LimitNOFILE=1048576
+# What customers bring lies in its memory, and goes from there to no disk: neither as swap nor after a crash. With
+# a limit of 0 the kernel still hands the memory to a program that collects crashes, with 1 it does not.
+MemorySwapMax=0
+LimitCORE=1
 # First it cleans up after the programs, and for that it needs what it has started.
 KillMode=mixed
 TimeoutStopSec=90
@@ -2624,16 +2671,43 @@ start_updates() {
     fi
 }
 
-# put_app <new one>: the menu bar app, where there is one. iogridd works without it. An
+# show_icon <its file for launchd>: the icon at the top of the screen, in the session of the person
+# now, or when he signs in. The package puts it there with this too (macos/scripts/postinstall). It
+# is noted that it was there: whoever throws it away does not get it back with an update.
+show_icon() {
+    domain=gui/$(id -u "$PERSON")
+    as_person mkdir -p "$PERSON_HOME/Library/LaunchAgents" "$PERSON_HOME/Library/Logs/iogrid" || return 1
+    sed "s|__USER_HOME__|$PERSON_HOME|g" "$1" | as_person tee "$PERSON_HOME/$ICON" >/dev/null || return 1
+    touch "$PUBLIC/icon" || return 1
+    as_person launchctl bootout "$domain/io.iogrid.statusbar" 2>/dev/null || true
+    sleep 1
+    as_person launchctl bootstrap "$domain" "$PERSON_HOME/$ICON" 2>/dev/null \
+        || say "The ioGrid icon at the top of the screen appears at the next login."
+}
+
+# put_app <folder of the new version>: the app of that icon. iogridd works without it. An
 # administrator can put anything into /Applications without a password, so root gets it ready where
-# it lies: in the folder that nobody else can open.
+# it lies: in the folder that nobody else can open. A Mac that has never had the icon gets it now:
+# there its owner finds what this Mac can do, without the Terminal.
 put_app() {
-    app=/Applications/iogridd.app
-    if [ ! -d "$app" ] || [ ! -d "$1" ]; then return 0; fi
-    if chown -R root:wheel "$1" && rm -rf "$app" && mv "$1" "$app" && [ ! -e "$app/iogridd.app" ]; then
+    app=/Applications/iogridd.app new=$1/Applications/iogridd.app file=$1/../Scripts/io.iogrid.statusbar.plist
+    [ -d "$new" ] || return 0
+    first=0
+    if [ ! -d "$app" ]; then
+        first=1
+        # Versions before this one have not noted it. Their file for launchd says it too.
+        if as_person test -e "$PERSON_HOME/$ICON"; then touch "$PUBLIC/icon"; fi
+        if [ -e "$PUBLIC/icon" ] || [ "$PERSON" = root ] || [ ! -f "$file" ]; then return 0; fi
+    fi
+    if ! { chown -R root:wheel "$new" && rm -rf "$app" && mv "$new" "$app" && [ ! -e "$app/iogridd.app" ]; }; then
+        return 1
+    fi
+    if [ "$first" = 0 ]; then
+        touch "$PUBLIC/icon"
         launchctl kickstart -k "gui/$(stat -f %u /dev/console)/io.iogrid.statusbar" 2>/dev/null || true
-    else
-        warn "The icon at the top of the screen is not the new one."
+    elif ! show_icon "$file"; then
+        rm -rf "$app"
+        return 1
     fi
 }
 
@@ -2677,6 +2751,7 @@ main() {
         exit 0
     fi
     if [ "${1:-}" = place-unit ]; then
+        STATE=/var/lib/iogrid
         place_unit
         exit 0
     fi
@@ -2689,6 +2764,12 @@ main() {
         umask 022
         vm_tools "${2:-}"
         exit 0
+    fi
+    if [ "${1:-}" = icon ]; then
+        umask 022
+        look_around
+        show_icon "${2:-}"
+        exit
     fi
     [ "${1:-}" != update ] || begin_update "${2:-}"
 
@@ -2761,7 +2842,7 @@ main() {
         [ -n "${IOGRID_BIN_DIR:-}" ] || link_program
         look_at_homes
         name_old_logs
-        [ "$BY_ITSELF" = 0 ] || put_app "$2/Applications/iogridd.app"
+        [ "$BY_ITSELF" = 0 ] || (put_app "$2") || warn "The icon at the top of the screen is not the new one."
     fi
     [ -z "$CODE" ] || pair
 
@@ -2780,6 +2861,9 @@ the_end() {
     say "Done. This $machine is connected to ioGrid."
     LEFT=2
     [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
+    if waits_for_kernel; then
+        tell "Restart this machine once. It came with an older kernel than the VPN needs; the new one is there and starts with it. ioGrid then goes on by itself."
+    fi
     tell "$(printf '%s\n' "$STATUS" | sed -n -e '/^\(You have\|iogrid has\) paused/p' -e '/^VPN exit: closed/p' | sed -n 1p)"
     # Otherwise the line above says that it is closed.
     if [ "$VPN" = 1 ] && [ "${STATUS#*VPN exit: closed}" = "$STATUS" ]; then

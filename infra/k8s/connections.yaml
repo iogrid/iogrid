@@ -45,6 +45,8 @@ connections:
   - {from: edge, to: demo-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: program-gateway, port: 8080, at: "infra/k8s/traefik/ingressroutes.yaml"}
   - {from: edge, to: proxy-gateway, port: 8443, at: "infra/k8s/traefik/ingressroutetcp-proxy-passthrough.yaml"}
+  # A person's own devices, on their way to that person's computer. TLS ends in the pod.
+  - {from: edge, to: program-gateway, port: 8443, at: "infra/k8s/traefik/ingressroutetcp-own-home-vpn.yaml"}
   # Provider machines and VPN customers, once these ports are published.
   - {from: anywhere, to: vpn-svc, port: 3478/UDP, at: "daemon/crates/core/src/vpn_wiring.rs"}
   - {from: anywhere, to: vpn-gateway, port: 51820/UDP, at: "coordinator/services/vpn-gateway/cmd/vpn-gateway/main.go"}
@@ -60,7 +62,6 @@ connections:
   - {from: admin, to: gateway-bff, port: 8080, token: shown, at: "admin/src/lib/bff-proxy.ts"}
   # Before each mail with a sign-in link: without it none leaves.
   - {from: admin, to: identity-svc, port: 8080, token: shown, at: "admin/src/lib/sign-in-mail.ts"}
-  - {from: admin, to: providers-svc, port: 8080, at: "admin/src/app/api/v1/providers/list/route.ts"}
   - {from: admin, to: iogrid-pg, port: 5432, at: "admin/src/db/client.ts"}
   # As for web.
   - {from: admin, to: anywhere, port: 587, at: "admin/src/lib/link-mail.ts"}
@@ -75,9 +76,13 @@ connections:
   - {from: gateway-bff, to: vpn-svc, port: 8080, at: "coordinator/services/gateway-bff/internal/handlers/customer.go"}
   # The link that installs a finished app on an iPhone.
   - {from: gateway-bff, to: build-gateway, port: 8080, token: shown, at: "coordinator/services/gateway-bff/internal/handlers/install_links.go"}
+  # The devices that go out through their owner's computer.
+  - {from: gateway-bff, to: program-gateway, port: 8080, at: "coordinator/services/gateway-bff/internal/handlers/vpn_home.go"}
 
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
+  # An alarm when somebody guesses sign-in codes.
+  - {from: identity-svc, to: billing-svc, port: 8080, at: "coordinator/services/identity-svc/internal/guess/guess.go"}
   - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
   # The notification service that mails sign-in codes is the installation's own (docs/RUNBOOKS.md,
   # "Sign-in codes"), and so is the rule for it.
@@ -86,6 +91,8 @@ connections:
 
   - {from: providers-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/providers-svc/cmd/providers-svc/main.go"}
   - {from: providers-svc, to: nats, port: 4222, at: "coordinator/services/providers-svc/internal/transparency/transparency.go"}
+  # A computer is ready or silent: identity-svc writes the mail to its owner.
+  - {from: providers-svc, to: identity-svc, port: 8080, at: "coordinator/services/providers-svc/internal/mailnews/mailnews.go"}
   # The init container loads the list of countries.
   - {from: providers-svc, to: internet, port: 443, at: "infra/k8s/base/providers-svc/deployment.yaml"}
 
@@ -124,6 +131,8 @@ connections:
   - {from: proxy-gateway, to: nats, port: 4222, at: "coordinator/services/proxy-gateway/internal/audit/audit.go"}
 
   - {from: build-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
+  # The GRID of a workspace with a phone are nearly used up: identity-svc writes the mail to its owner.
+  - {from: build-gateway, to: identity-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/internal/phones/mailnews.go"}
   - {from: build-gateway, to: providers-svc, port: 8080, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: workloads-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   - {from: build-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}

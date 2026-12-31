@@ -4,7 +4,7 @@
 #   stream   200, and the same sentence in the stream of events
 #   101      a WebSocket, which is closed at once
 #   <code>   this code, because it does not get as far as a database: it is checked before, or
-#            the answer is known without one. 401|412 is one or the other
+#            the answer is known without one. With a | between two: one or the other
 #
 # TestNoAnswerSaysWhatIsInside asks each one. A new one is missing here until somebody writes
 # it down: scripts/test-check-public-routes.sh compares the paths with what the edge publishes,
@@ -15,6 +15,8 @@
 identity-svc POST /v1/auth/magic-link/request 200 {"email":"ada@example.org"}
 identity-svc POST /v1/auth/magic-link/complete fault {"token":"t"}
 identity-svc GET /v1/auth/magic-link/complete?token=t fault
+identity-svc POST /v1/auth/code 404 {"email":"ada@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up"}
+identity-svc POST /v1/auth/code/use 404 {"email":"ada@example.org","browser":"a-secret-that-this-copy-of-the-app-has-made-up","code":"123456"}
 identity-svc POST /v1/auth/refresh fault {"refresh_token":"t"}
 identity-svc POST /v1/auth/sign-out fault {"refresh_token":"t"}
 
@@ -50,15 +52,23 @@ vpn-svc POST /v1/vpn/sessions/{id}/bind-provider fault {"provider_wg_public_key"
 vpn-svc POST /v1/vpn/sessions/{id}/bind-customer-wg-key fault {"customer_wg_public_key":"k"}
 vpn-svc GET /v1/vpn/customers/{id}/sessions fault
 vpn-svc POST /v1/vpn/customers/{id}/sessions/terminate-all fault {}
+vpn-svc GET /v1/vpn/customers/{id}/plan fault
+vpn-svc POST /v1/vpn/months fault {"api_key":"{apiKey}","secret":"abababababababababababababababababababababababababababababababab"}
+# The two of the direct way are 404 while VPN_DIRECT is off.
+vpn-svc GET /v1/vpn/way 401
+vpn-svc POST /v1/vpn/devices fault {"code":"ABCDE-FGHJK","name":"n","public_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
 vpn-svc POST /v1/vpn/providers/{id}/register fault {"region":"r"}
 vpn-svc POST /v1/vpn/providers/{id}/candidates fault {}
 vpn-svc GET /v1/vpn/providers/{id}/candidates fault
 vpn-svc POST /v1/vpn/providers/{id}/health fault {"status":"healthy"}
+vpn-svc POST /v1/vpn/providers/{id}/traffic fault {"run":"11111111-1111-4111-8111-111111111111","sessions":[]}
 vpn-svc POST /v1/vpn/providers/{id}/offline fault {}
 vpn-svc GET /v1/vpn/providers/{id}/assigned-sessions fault
 vpn-svc GET /v1/vpn/providers/{id}/bound-sessions fault
 
 build-gateway GET /v1/xcode-versions 200
+build-gateway POST /v1/device/code fault|429 {"client_id":"agenity","client_name":"Agenity","scope":"ai"}
+build-gateway POST /v1/device/token fault {"grant_type":"urn:ietf:params:oauth:grant-type:device_code","client_id":"agenity","device_code":"none"}
 build-gateway GET /v1/builds fault
 build-gateway POST /v1/builds fault {"git_url":"https://example.org/a.git","git_ref":"main","build_command":"true"}
 build-gateway GET /v1/builds/credit fault
@@ -116,9 +126,13 @@ build-gateway GET /v1/programs/{id}/logs 503
 program-gateway GET /v1/line 503
 program-gateway GET /v1/programs/{id}/http 503
 program-gateway POST /v1/programs/{id}/http/{...} 503 x
+program-gateway GET /v1/ai/models 503
 program-gateway POST /v1/ai/chat/completions 503 {}
 program-gateway POST /v1/ai/audio/transcriptions 503 x
 program-gateway POST /v1/ai/audio/speech 503 {}
+program-gateway POST /v1/sign-in-help/{link}/join 503 {}
+program-gateway POST /v1/sign-in-help/{link}/ask 503 {}
+program-gateway POST /v1/sign-in-help/find 503 {}
 
 gateway-bff GET /healthz 200
 gateway-bff GET /status/transparency 200
@@ -126,20 +140,23 @@ gateway-bff GET /status/transparency/2026/4 404
 gateway-bff GET /status/posture 200
 gateway-bff GET /status/uptime?service=x fault
 gateway-bff GET /api/v1/me fault
-gateway-bff DELETE /api/v1/me 403 {}
+gateway-bff DELETE /api/v1/me 410 {}
 gateway-bff POST /api/v1/me/identifiers fault {"kind":"IDENTIFIER_KIND_MAGIC_LINK","verified_email":"ada@example.org"}
 gateway-bff DELETE /api/v1/me/identifiers/{id} fault
+gateway-bff GET /api/v1/me/leaving fault
+gateway-bff POST /api/v1/me/leaving fault {"gives_up":"0"}
+gateway-bff DELETE /api/v1/me/leaving fault
 gateway-bff PUT /api/v1/me/preferred-landing-role fault {"role":"provider"}
-gateway-bff POST /api/v1/account/sign-in/google 501 {}
-gateway-bff POST /api/v1/account/sign-in/google/complete 501 {"code":"c","state":"s"}
-gateway-bff POST /api/v1/account/sign-in/magic 501 {"email":"ada@example.org"}
-gateway-bff POST /api/v1/account/sign-in/magic/complete 501 {"token":"t"}
-gateway-bff POST /api/v1/account/sign-out 501 {"refresh_token":"t"}
+gateway-bff POST /api/v1/account/sign-in/google fault {}
+gateway-bff POST /api/v1/account/sign-in/google/complete fault {"code":"c","state":"s"}
+gateway-bff POST /api/v1/account/sign-in/magic fault {"email":"ada@example.org"}
+gateway-bff POST /api/v1/account/sign-in/magic/complete fault {"token":"t"}
+gateway-bff POST /api/v1/account/sign-out fault {"refresh_token":"t"}
 gateway-bff GET /api/v1/account/sessions fault
 gateway-bff DELETE /api/v1/account/sessions/{id} fault
 gateway-bff GET /api/v1/account/wallets fault
-gateway-bff POST /api/v1/account/wallets 401|412 {"walletAddress":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","signature":"s"}
-gateway-bff POST /api/v1/account/wallets/challenge 200 {"walletAddress":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
+gateway-bff POST /api/v1/account/wallets fault {"walletAddress":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","signature":"s"}
+gateway-bff POST /api/v1/account/wallets/challenge fault {"walletAddress":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
 gateway-bff DELETE /api/v1/account/wallets/{address} fault
 gateway-bff GET /api/v1/account/notifications fault
 gateway-bff POST /api/v1/account/notifications fault {}
@@ -167,6 +184,7 @@ gateway-bff POST /api/v1/wallet-proofs fault {"ask":"0123456789abcdefghijABCDEFG
 gateway-bff GET /api/v1/provide/payout-method fault
 gateway-bff PUT /api/v1/provide/payout-method fault {"kind":"PAYOUT_METHOD_KIND_FREE_VPN"}
 gateway-bff PUT /api/v1/provide/primary-provider fault {"provider_id":"11111111-1111-4111-8111-111111111111"}
+gateway-bff POST /api/v1/provide/terms fault {"version":"2026-12-28","yes":true}
 gateway-bff POST /api/v1/provide/machines/{id}/build-check fault {"terms":"2026-12-26"}
 gateway-bff POST /api/v1/provide/machines/{id}/switch-off fault {"platforms":["ios"]}
 gateway-bff POST /api/v1/provide/machines/{id}/program fault {"version":"0.1.8"}
@@ -177,6 +195,8 @@ gateway-bff GET /api/v1/provide/pairing-tokens/{id} fault
 gateway-bff POST /api/v1/customer/api-keys fault {"workspace_id":"11111111-1111-4111-8111-111111111111","label":"l"}
 gateway-bff GET /api/v1/customer/api-keys?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff DELETE /api/v1/customer/api-keys/{id}?workspace_id=11111111-1111-4111-8111-111111111111 fault
+gateway-bff POST /api/v1/customer/connect/look fault|429 {"code":"BCDF-GHJK"}
+gateway-bff POST /api/v1/customer/connect fault|429 {"code":"BCDF-GHJK","yes":true,"workspace_id":"11111111-1111-4111-8111-111111111111"}
 gateway-bff GET /api/v1/customer/usage?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/workloads fault {"workload":{"workspaceId":{"value":"11111111-1111-4111-8111-111111111111"}}}
 gateway-bff GET /api/v1/customer/workloads?workspace_id=11111111-1111-4111-8111-111111111111 fault
@@ -186,6 +206,7 @@ gateway-bff GET /api/v1/customer/billing/balance?workspace_id=11111111-1111-4111
 gateway-bff GET /api/v1/customer/billing/topups?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/topups fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","units":10}
 gateway-bff POST /api/v1/customer/billing/topups/{id}/cancel fault {"workspace_id":"11111111-1111-4111-8111-111111111111"}
+gateway-bff POST /api/v1/customer/billing/vpn-months fault {"workspace_id":"11111111-1111-4111-8111-111111111111","paid":"abababababababababababababababababababababababababababababababab","most":"60000000000"}
 gateway-bff GET /api/v1/customer/billing/sends?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/customer/billing/sends fault {"id":"11111111-1111-4111-8111-111111111111","workspace_id":"11111111-1111-4111-8111-111111111111","amount":"1000000000","wallet":1}
 gateway-bff GET /api/v1/customer/credit?workspace_id=11111111-1111-4111-8111-111111111111 fault
@@ -216,8 +237,16 @@ gateway-bff POST /api/v1/customer/links fault {"workspace_id":"11111111-1111-411
 gateway-bff DELETE /api/v1/customer/links/{id}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff DELETE /api/v1/customer/links/{id}/visits/{visit}?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff GET /api/v1/admin/abuse-queue 200
+gateway-bff GET /api/v1/admin/acts fault
+gateway-bff GET /api/v1/admin/network fault
+gateway-bff GET /api/v1/admin/network/connections fault
+gateway-bff GET /api/v1/admin/network/traffic fault
+gateway-bff GET /api/v1/admin/work/offers fault
+gateway-bff GET /api/v1/admin/work/orders fault
+gateway-bff GET /api/v1/admin/work/days fault
 gateway-bff GET /api/v1/admin/providers/{id}/earnings fault
 gateway-bff GET /api/v1/admin/providers/{id}/audit/stream stream
+gateway-bff POST /api/v1/admin/providers/list fault {"page":{"pageSize":200}}
 gateway-bff GET /api/v1/admin/providers/{id}/build-trust fault
 gateway-bff PUT /api/v1/admin/providers/{id}/build-trust fault {"trusted":true,"reason":"r"}
 gateway-bff GET /api/v1/admin/programs fault
@@ -244,6 +273,7 @@ gateway-bff GET /api/v1/admin/wishes fault
 gateway-bff POST /api/v1/admin/wishes/invite fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/admin/wishes/forget fault {"mail":"a@example.org"}
 gateway-bff POST /api/v1/admin/people/find fault {"mail":"a@example.org"}
+gateway-bff GET /api/v1/admin/people/accounts fault
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}
 gateway-bff GET /api/v1/workspaces fault
 gateway-bff POST /api/v1/workspaces fault {"name":"n"}
@@ -251,9 +281,15 @@ gateway-bff GET /api/v1/workspaces/{id} fault
 gateway-bff PATCH /api/v1/workspaces/{id} fault {"name":"n"}
 gateway-bff DELETE /api/v1/workspaces/{id} fault {}
 gateway-bff GET /api/v1/workspaces/{id}/members fault
-gateway-bff POST /api/v1/workspaces/{id}/members fault {"user_email":"kate@example.org","role":"MEMBER"}
+gateway-bff POST /api/v1/workspaces/{id}/members fault {"user_email":"kate@example.org","role":"ADMIN"}
 gateway-bff PATCH /api/v1/workspaces/{id}/members/{userID} fault {"role":"ADMIN"}
 gateway-bff DELETE /api/v1/workspaces/{id}/members/{userID} fault
+gateway-bff GET /api/v1/workspaces/{id}/invitations fault
+gateway-bff POST /api/v1/workspaces/{id}/invitations fault {"user_email":"kate@example.org","role":"ADMIN"}
+gateway-bff DELETE /api/v1/workspaces/{id}/invitations/{invitation} fault
+gateway-bff GET /api/v1/invitations fault
+gateway-bff POST /api/v1/invitations/{invitation} fault
+gateway-bff DELETE /api/v1/invitations/{invitation} fault
 gateway-bff GET /api/v1/offramp/providers 200
 gateway-bff POST /api/v1/offramp/start fault {"provider_name":"moonpay","wallet_address":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","grid_amount":1,"fiat_currency":"USD","return_url":"https://iogrid.org/"}
 gateway-bff GET /api/v1/offramp/status/{requestID} fault
@@ -263,3 +299,6 @@ gateway-bff GET /api/v1/payments/{id}?workspace_id=11111111-1111-4111-8111-11111
 gateway-bff GET /api/v1/vpn/account?workspace_id=11111111-1111-4111-8111-111111111111 fault
 gateway-bff POST /api/v1/vpn/upgrade fault {"workspace_id":"11111111-1111-4111-8111-111111111111","tier":"SUBSCRIPTION_TIER_STARTER","success_url":"https://iogrid.org/","cancel_url":"https://iogrid.org/"}
 gateway-bff GET /api/v1/vpn/config-for-platform?customer_id=11111111-1111-4111-8111-111111111111&platform=linux 503
+gateway-bff GET /api/v1/vpn/home 200
+gateway-bff POST /api/v1/vpn/home/devices 503 {"computer":"11111111-1111-4111-8111-111111111111","name":"My iPhone"}
+gateway-bff DELETE /api/v1/vpn/home/devices/{id} 503

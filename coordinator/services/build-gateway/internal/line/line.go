@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -60,6 +61,33 @@ type Message struct {
 	// Number of the line, in welcome. For one computer it only grows.
 	Number uint64 `json:"number,omitempty"`
 	Why    string `json:"why,omitempty"`
+	// Help, in hello: the computer helps its own person with signing in, and this is its place.
+	Help Place `json:"help,omitempty"`
+	// HelpOthers, in hello: it helps other people too (docs/contracts/sign-in-help-find-v1.md).
+	HelpOthers Yes `json:"help_others,omitempty"`
+}
+
+// Yes is true for `true` alone. Anything else is a no, and no reason to end a line.
+type Yes bool
+
+func (y *Yes) UnmarshalJSON(raw []byte) error {
+	*y = string(raw) == "true"
+	return nil
+}
+
+// Place names a computer to an iPhone that its person has let in there, and says nothing about it
+// (docs/contracts/sign-in-help-v1.md). It is known here while the line stands, and stands in no log.
+type Place string
+
+// UnmarshalJSON takes anything but 32 lower hex digits for no place: it is no reason to end a line that carries
+// the requests of customers.
+func (p *Place) UnmarshalJSON(raw []byte) error {
+	var s string
+	if json.Unmarshal(raw, &s) != nil || len(s) != 32 || strings.Trim(s, "0123456789abcdef") != "" {
+		s = ""
+	}
+	*p = Place(s)
+	return nil
 }
 
 // Read takes a text message apart. Fields that it does not know are left out, a kind that it does not know is
@@ -105,7 +133,17 @@ type Lines interface {
 	Alive(providerID string) bool
 	// Await says whether one of these computers is there, and waits for them when this pod is new.
 	Await(ctx context.Context, providerIDs ...string) bool
+	// Helps says whether a computer has this place.
+	Helps(place string) bool
+	// ForOthers returns the places of the computers whose owners let other people in too, in no order.
+	ForOthers() []string
+	// Help sends one question of an iPhone, "join", "ask" or "let-in", to the computer that has this place, and returns as
+	// soon as the answer begins. The answer has to be read to its end or closed.
+	Help(ctx context.Context, place, what string, question []byte) (*http.Response, error)
 }
 
 // RunPath is the path on the line for a path of a run.
 func RunPath(runID, path string) string { return "/v1/runs/" + runID + "/http" + path }
+
+// HelpPath is the path on the line for a question for help with signing in.
+func HelpPath(place, what string) string { return "/v1/help/" + place + "/" + what }

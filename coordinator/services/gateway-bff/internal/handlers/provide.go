@@ -7,12 +7,14 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/sse"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
@@ -46,6 +48,8 @@ type providerDashboard struct {
 	// Programs has the version of iogridd on each of his machines, and the one that is wanted
 	// there, by its id. null: providers-svc did not answer.
 	Programs map[string]json.RawMessage `json:"programs"`
+	// Terms are what the caller has answered to the terms for owners. null: providers-svc did not answer.
+	Terms *ownerTerms `json:"terms"`
 }
 
 // providerSchedule mirrors the JSON envelope returned by GET
@@ -127,6 +131,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		macs     map[string]macSays
 		runs     []running
 		programs map[string]json.RawMessage
+		terms    *ownerTerms
 	)
 	g.Go(func() error {
 		macs = a.macsOf(ctx, claims.UserID().String())
@@ -138,6 +143,10 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 	})
 	g.Go(func() error {
 		programs = a.programsOf(ctx, claims.UserID().String())
+		return nil
+	})
+	g.Go(func() error {
+		terms = a.termsOf(ctx, claims.UserID().String())
 		return nil
 	})
 	g.Go(func() error {
@@ -185,7 +194,7 @@ func (a *API) GetProviderDashboard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to encode dashboard")
 		return
 	}
-	out.Macs, out.Running, out.Programs = macs, runs, programs
+	out.Macs, out.Running, out.Programs, out.Terms = macs, runs, programs, terms
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -544,21 +553,32 @@ func (a *API) listOwnedProviders(w http.ResponseWriter, r *http.Request, callerU
 	if !ok {
 		return nil, false
 	}
-	var owned []*providersv1.Provider
+	owned, err := a.computersOf(r.Context(), uid)
+	if err != nil {
+		writeUpstreamError(w, r, err)
+		return nil, false
+	}
+	return owned, true
+}
+
+// computersOf asks providers-svc for all computers of a person.
+func (a *API) computersOf(ctx context.Context, owner uuid.UUID) (owned []*providersv1.Provider, err error) {
+	if a.Clients == nil || a.Clients.ProvidersRegistration == nil {
+		return nil, fault.Away("providers-svc is not configured")
+	}
 	page := &commonv1.PageRequest{PageSize: 200} // the most that providers-svc gives
 	for {
-		resp, err := a.Clients.ProvidersRegistration.ListProviders(r.Context(), &providersv1.ListProvidersRequest{
-			OwnerUserId: &commonv1.UUID{Value: uid.String()},
+		resp, err := a.Clients.ProvidersRegistration.ListProviders(ctx, &providersv1.ListProvidersRequest{
+			OwnerUserId: &commonv1.UUID{Value: owner.String()},
 			Page:        page,
 		})
 		if err != nil {
-			writeUpstreamError(w, r, err)
-			return nil, false
+			return nil, err
 		}
 		owned = append(owned, resp.GetProviders()...)
 		next := resp.GetPage().GetNextPageToken()
 		if next == "" {
-			return owned, true
+			return owned, nil
 		}
 		page = &commonv1.PageRequest{PageSize: page.PageSize, PageToken: next}
 	}

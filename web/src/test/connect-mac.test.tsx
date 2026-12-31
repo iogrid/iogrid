@@ -50,6 +50,8 @@ let machines: string[] | null;
 let runs = 0;
 /** What the Mac says to the server, once it has said something. */
 let cannotBuild: string | undefined;
+/** What stands at /api/v1/vpn/home. */
+let vpn: object;
 const leave = vi.fn();
 
 const of = (email: string) => ({ id: `id of ${email}`, email });
@@ -84,6 +86,7 @@ beforeEach(() => {
   machines = [MACHINE];
   runs = 0;
   cannotBuild = undefined;
+  vpn = { on: false };
   leave.mockClear();
   refresh.mockClear();
   on("MacIntel");
@@ -98,6 +101,7 @@ beforeEach(() => {
           running: Array.from({ length: runs }, () => ({ provider_id: MACHINE })),
         });
       }
+      if (String(path).endsWith("/vpn/home")) return Response.json(vpn);
       if (init?.method !== "POST") {
         return Response.json({ state: "online", machine: { id: MACHINE, name: "Mac mini (2)" } });
       }
@@ -131,6 +135,8 @@ describe("what stands behind the #", () => {
       onlyPhones: false,
       machine: MACHINE,
     });
+    expect(readThisMac(facts({ own: "on" }))!.own).toBe("on");
+    expect(readThisMac(facts({ own: "yes" }))!.own, "as if it had said nothing").toBeUndefined();
     expect(readThisMac(facts({ only: "phones" }))!.onlyPhones).toBe(true);
   });
 
@@ -175,7 +181,7 @@ describe("/connect", () => {
     }
     // The third one is not open: a word, and no switch that does nothing.
     expect(screen.getAllByRole("switch")).toHaveLength(2);
-    expect(document.body).toHaveTextContent("Your internet, for the VPNNot open yet. It stays off until you switch it on yourself.");
+    expect(document.body).toHaveTextContent("Your internet, for othersNot open yet. It stays off until you switch it on yourself.");
     expect(document.body).toHaveTextContent(/carries nobody's traffic unless you switch that on/);
     expect(screen.queryByText("Before you say yes")).toBeNull();
 
@@ -198,7 +204,7 @@ describe("/connect", () => {
   it("asks for the yes in the words of the installer, before it connects", async () => {
     await open(facts());
     // What it takes and brings stands there before he chooses.
-    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Uses 8 GB of the disk. Earns up to 0.425 GRID a minute.");
+    expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription("Uses 5 GB of the disk. Earns up to 0.425 GRID a minute.");
     expect(screen.getByRole("switch", { name: IPHONE })).toHaveAccessibleDescription(
       "Uses up to 85 GB of the disk, 212 are free. Earns up to 0.425 GRID a minute.",
     );
@@ -217,7 +223,7 @@ describe("/connect", () => {
     expect(yes).toHaveTextContent("iPhones: It takes up to 85 GB of the disk for good, 125 GB have to be free now");
     expect(yes).not.toHaveTextContent("Rosetta");
     fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
-    expect(yes).toHaveTextContent(/Android: It takes 8 GB of the disk for good.*Rosetta is installed with it, under Apple's licence/);
+    expect(yes).toHaveTextContent(/Android: It takes 5 GB of the disk for good.*Rosetta is installed with it, under Apple's licence/);
     fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
     await press(CONNECT);
     expect(wentTo().part).toMatchObject({ iphone: "on", android: "off" });
@@ -270,7 +276,7 @@ describe("/connect", () => {
       const one = screen.getByRole("switch", { name: PHONES });
       expect(one).not.toBeChecked();
       expect(one).toHaveAccessibleDescription(
-        "Uses 8 GB of the disk, and 4 of its 8 GB of memory while a phone runs. Earns up to 0.425 GRID a minute.",
+        "Uses 5 GB of the disk, and 4 of its 8 GB of memory while a phone runs. Earns up to 0.425 GRID a minute.",
       );
       expect(document.body).not.toHaveTextContent(/sharing its network|A build brings/);
       expect(document.body).toHaveTextContent(`A phone brings you ${OWNER_PHONE}.`);
@@ -278,7 +284,7 @@ describe("/connect", () => {
       fireEvent.click(one);
       const yes = screen.getByRole("region", { name: "Before you say yes" });
       expect(yes).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors\. One runs at a time/);
-      expect(yes).toHaveTextContent(/It takes 8 GB of the disk for good.*Rosetta/);
+      expect(yes).toHaveTextContent(/It takes 5 GB of the disk for good.*Rosetta/);
       expect(yes).not.toHaveTextContent(/8 GB of memory|a build|Private apps/);
       await press(CONNECT);
       expect(wentTo().part).toMatchObject({ token: "token1", iphone: "off", android: "on" });
@@ -329,7 +335,7 @@ describe("/connect", () => {
   it("says when there is too little space, and does not forbid it", async () => {
     await open(facts({ free: "60" }));
     expect(screen.getByRole("switch", { name: IPHONE })).toHaveAccessibleDescription(
-      /It needs 125 GB free, and this Mac has 60: make 65 GB free\. Android fits already: it needs only 48 GB\./,
+      /It needs 125 GB free, and this Mac has 60: make 65 GB free\. Android fits already: it needs only 45 GB\./,
     );
     expect(screen.getByRole("switch", { name: IPHONE })).toBeEnabled();
     expect(screen.getByRole("switch", { name: ANDROID })).not.toHaveAccessibleDescription(/make .* GB free/);
@@ -340,7 +346,7 @@ describe("/connect", () => {
       /It needs 90 GB free, and this Mac has 30: make 60 GB free\. You need not wait/,
     );
     expect(screen.getByRole("switch", { name: ANDROID })).toHaveAccessibleDescription(
-      /It needs 48 GB free, and this Mac has 30: make 18 GB free\./,
+      /It needs 45 GB free, and this Mac has 30: make 15 GB free\./,
     );
   });
 
@@ -392,6 +398,65 @@ describe("/connect", () => {
     expect(screen.getByTestId("last-customers")).toHaveTextContent(
       /It stops when the last one on it has ended\. ?2 orders are still on\./,
     );
+  });
+
+  describe("lets his own iPhone out through it", () => {
+    const OWN = "Your own iPhone, through this internet";
+    const own = () => screen.queryByRole("switch", { name: OWN });
+
+    it("while that is open, and with a program that knows of it", async () => {
+      const none = [
+        [{ on: false }, { own: "off" }],
+        [{ on: true }, {}],
+        [{ on: true, computers: [{ id: MACHINE, offered: false }] }, { own: "off", machine: MACHINE }],
+      ] as const;
+      for (const [is, says] of none) {
+        vpn = is;
+        await open(facts(says));
+        expect(own(), JSON.stringify([is, says])).toBeNull();
+      }
+      await press("Save");
+      expect(wentTo().part, "nothing was asked, so nothing is said").toEqual({ s: SECRET, token: "", iphone: "off", android: "off" });
+    });
+
+    it("off, until he switches it on", async () => {
+      vpn = { on: true, not_offered_in: [], computers: [] };
+      await open(facts({ own: "off" }));
+      expect(own()).not.toBeChecked();
+      expect(own()!.closest("li")).toHaveTextContent("Only for you.");
+      fireEvent.click(own()!);
+      await press(CONNECT);
+      expect(wentTo().part).toMatchObject({ token: "token1", iphone: "off", android: "off", own: "on" });
+      await open("#connected");
+      expect(screen.getByRole("link", { name: "Add your iPhone" })).toHaveAttribute("href", "/use/vpn");
+    });
+
+    it("and what he has said is not said again by the page", async () => {
+      vpn = { on: true };
+      await open(facts({ own: "on", machine: MACHINE }));
+      expect(own()).toBeChecked();
+      await press("Save");
+      expect(wentTo().part).not.toHaveProperty("own");
+      leave.mockClear();
+      // Somewhere else it can still be switched off.
+      vpn = { on: true, computers: [{ id: MACHINE, offered: false }] };
+      await open(facts({ own: "on", machine: MACHINE }));
+      fireEvent.click(own()!);
+      await press("Save");
+      expect(wentTo().part).toMatchObject({ own: "off" });
+      await open("#connected");
+      expect(screen.queryByRole("link", { name: "Add your iPhone" })).toBeNull();
+    });
+
+    it("anew in another account", async () => {
+      vpn = { on: true };
+      machines = [];
+      await open(facts({ own: "on", machine: MACHINE }));
+      expect(heading()).toBe("Connect this Mac?");
+      expect(own(), "somebody else has said yes").not.toBeChecked();
+      await press(LATER);
+      expect(wentTo().part).not.toHaveProperty("own");
+    });
   });
 
   it("says when the last customer has ended", async () => {

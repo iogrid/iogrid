@@ -15,6 +15,7 @@ const TITLES: Record<string, string> = {
   refund: "An app",
   close: "An app",
   storage: "A phone",
+  vpn: "The VPN",
   send: "Sent to a wallet",
   send_back: "Came back",
   earned: "Your Mac",

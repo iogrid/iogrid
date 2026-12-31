@@ -70,7 +70,7 @@ describe("the middleware of a closed website", () => {
   beforeEach(() => vi.stubEnv("IOGRID_PRIVATE_BETA", "true"));
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each(["/home", "/macs", "/macs/new/get", "/macs/x", "/phones", "/balance/earned", "/builds", "/you", "/show", `/show/${"a".repeat(32)}`, `/phone/${"a".repeat(32)}`])(
+  it.each(["/home", "/macs", "/macs/new/get", "/macs/x", "/phones", "/balance/earned", "/builds", "/you", "/use/vpn", "/show", `/show/${"a".repeat(32)}`, `/phone/${"a".repeat(32)}`])(
     "sends a person without a session from %s to the door, and keeps the way back",
     async (path) => {
       expect((await ask(`${path}?a=1`)).leadsTo).toBe(
@@ -195,6 +195,27 @@ describe("the page that connects a Mac", () => {
     expect(policy).toContain("connect-src 'self' ");
     expect(answer.headers.get("referrer-policy")).toBe("no-referrer");
     expect(config.matcher).toContain("/connect");
+  });
+});
+
+describe("the page that connects a program", () => {
+  it("is for whoever is signed in, and the way there keeps the code", async () => {
+    expect((await ask("/connect/app?code=BCDF-GHJK")).leadsTo).toBe("http://localhost:3000/in?to=%2Fconnect%2Fapp%3Fcode%3DBCDF-GHJK");
+    expect(config.matcher).toContain("/connect/app");
+  });
+
+  it("stands in no frame, and speaks only to us", async () => {
+    const answer = (await middleware(
+      new NextRequest("http://localhost:3000/connect/app", {
+        headers: { host: "localhost:3000", "x-forwarded-proto": "http", cookie: `${COOKIE}=${await session("identity-svc")}` },
+      }),
+      {} as NextFetchEvent,
+    ))!;
+    const policy = answer.headers.get("content-security-policy")!.split("; ");
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy.find((p) => p.startsWith("connect-src"))).toContain("'self'");
+    expect(answer.headers.get("referrer-policy")).toBe("no-referrer");
   });
 });
 

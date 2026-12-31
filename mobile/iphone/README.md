@@ -1,0 +1,28 @@
+# ioGrid for the iPhone
+
+The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
+
+| Folder | What is in it |
+|---|---|
+| `App/` | The screens, the VPN as the app sees it, the wallet |
+| `Tunnel/` | The program that iOS runs while the VPN is on. It asks our server for a computer, brings WireGuard up, and finds another computer when one goes away. It goes on when the app is closed |
+| `Widgets/` | Home Screen, Lock Screen, Control Center, Dynamic Island |
+| `Common/` | App and widgets: the globe, the places, the colours |
+| `Shared/` | All three: places, orders to the tunnel, our server |
+
+- **No account for the VPN.** The iPhone makes up a number of its own; only the wallet asks for an address, and only somebody who
+  opens it.
+- **App and widgets share nothing.** The three programs have no app group: what a widget shows it finds out by itself, and its
+  buttons run in the app (`Common/Buttons.swift`).
+- **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`.
+
+## Building
+
+On a Mac with Xcode 26, or with `iogrid build`:
+
+```
+bash scripts/build.sh pictures              # for the simulator, with a picture of every scene (App/IoGridApp.swift)
+COMMIT=$(git rev-parse HEAD) bash scripts/build.sh phone   # for an iPhone, not signed: build/to-sign/
+```
+
+Both build `tests/main.swift` first and run it. The simulator has no VPN: whether it connects shows only a real iPhone.

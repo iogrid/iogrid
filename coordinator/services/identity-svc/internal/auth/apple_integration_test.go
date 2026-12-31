@@ -198,7 +198,7 @@ func TestApple_WebsiteAndAppAreOnePerson(t *testing.T) {
 	atApp("again", sue, "sue", "sue@example.org", "true")
 
 	// Who deletes the account and comes back is somebody new, also in the app.
-	if err := p.svc.Store.SoftDeleteUser(context.Background(), nil, sue.ID); err != nil {
+	if err := p.delete(sue.ID); err != nil {
 		t.Fatal(err)
 	}
 	back, err := app("sue", "sue@example.org", "true")

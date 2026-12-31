@@ -143,7 +143,11 @@ func table(t *testing.T) []service {
 		{
 			name: "vpn-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "SOLANA_RPC_URL"},
-			env:     map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112"},
+			env: map[string]string{"STUN_LISTEN_ADDR": "127.0.0.1:0", "GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112",
+				"VPN_DIRECT": "on", "PROVIDERS_SVC_URL": "http://127.0.0.1:1"},
+			check: func(t *testing.T, r *run) {
+				r.guarded(t, "GET", "/internal/v1/vpn/accounts/somebody/devices", "Authorization", "Bearer "+r.value[token], "")
+			},
 		},
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
@@ -182,6 +186,7 @@ func table(t *testing.T) []service {
 			// It starts without its object store and without billing-svc, and says so.
 			env: map[string]string{"BILLING_SVC_URL": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_ENDPOINT": "http://127.0.0.1:1", "BUILD_GATEWAY_S3_REGION": "test",
 				"BUILD_GATEWAY_S3_BUCKET": "test", "BUILD_GATEWAY_S3_ACCESS_KEY_ID": "test",
+				"BUILD_GATEWAY_DEVICE": "on", "IDENTITY_SVC_URL": "http://127.0.0.1:1",
 				"BUILD_GATEWAY_DEMOS": "on", "BUILD_GATEWAY_DEMO_PAGE_URL": "https://iogrid.org/demo",
 				"BUILD_GATEWAY_DEMO_DEVICE_URL": "wss://build.iogrid.org", "BUILD_GATEWAY_DEMO_KIT": demoKit(t, tmp)},
 			larger: []string{"POST /v1/builds", "PUT /v1/builds/b/source", "POST /internal/v1/builds/b/status",

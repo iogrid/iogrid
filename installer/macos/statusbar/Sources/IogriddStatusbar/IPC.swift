@@ -8,7 +8,12 @@
 //   answer   : any number of {"say":"<words>"}\n, then {"ok":true,"code":4}\n without a code
 //              for 0, or {"ok":false,"error":"<why>"}\n. That of `status` also has
 //              "machine":{"account":"al…@example.com","iphone":true,"android":false,"connection":false,
+//              "programs":false,"help":false,"help_others":false,
 //              "update":{"version":"0.1.8","words":"Version 0.1.8 is there. …","can":true}}
+//
+//   question : {"cmd":"question"}\n, and with what the person has pressed {"cmd":"question","yes":true}\n
+//   answer   : {"ok":true,"window":{"title":"<words>","words":"<words>","page":"https://iogrid.org/macs/…"}}\n
+//              without a window if there is nothing to show
 //
 // The other end is daemon/crates/core/src/control.rs.
 
@@ -24,8 +29,20 @@ enum IogriddIPC {
         var code = 0
         /// With `status`: whose this Mac is, then what it does for others. Not from an older service.
         var machine: [String]?
+        /// With `status`: the service has the page "What this Mac does". An older one has not.
+        var hasPage = false
         /// With `status`, if a newer version is meant for this Mac.
         var update: Update?
+        /// With `question`, if there is something to show.
+        var window: Window?
+    }
+
+    /// Of Question.swift.
+    struct Window {
+        var title: String
+        var words: String
+        /// For a button that opens it.
+        var page: String?
     }
 
     struct Update {
@@ -37,7 +54,11 @@ enum IogriddIPC {
     }
 
     /// What a Mac can do for others: the word of the service, and ours.
-    static let services = [("iphone", "iPhone"), ("android", "Android"), ("connection", "your internet connection")]
+    static let services = [
+        ("iphone", "iPhone"), ("android", "Android"), ("connection", "your internet connection"),
+        ("programs", "voice and other AI"), ("help", "help with signing in to Apple"),
+        ("help_others", "help other people sign in to Apple"),
+    ]
 
     enum IPCError: Error, CustomStringConvertible {
         case unreachable(String)
@@ -55,11 +76,34 @@ enum IogriddIPC {
 
     /// The same path as in daemon/crates/platform-mac/src/service.rs.
     private static let socketPath = "/Library/Application Support/iogrid/run/iogridd.sock"
+    /// Where the package puts it. The folder belongs to root.
+    private static let program = "/usr/local/iogrid/iogridd"
+
+    /// Open the page "What this Mac does". `iogridd services` does it in the account of this person: it opens
+    /// the browser and stays for as long as the page counts, so nobody waits for it here. `atSignIn`: the page
+    /// begins at the switch for help with signing in. `failed` hears why there is no page.
+    static func openServices(atSignIn: Bool, failed: @escaping (String) -> Void) {
+        let page = Process()
+        page.executableURL = URL(fileURLWithPath: program)
+        page.arguments = atSignIn ? ["services", "--sign-in"] : ["services"]
+        page.standardInput = FileHandle.nullDevice
+        page.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        page.standardError = errors
+        page.terminationHandler = { page in
+            guard page.terminationStatus != 0 else { return }
+            let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let why = said.replacingOccurrences(of: "Error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            failed(why.isEmpty ? "iogridd does not run." : why)
+        }
+        do { try page.run() } catch { failed(error.localizedDescription) }
+    }
+
     /// An answer is never longer.
     private static let longest = 64 * 1024
 
-    /// Ask, and wait for the whole answer. Not on the main thread.
-    static func ask(_ command: String) -> Result<Reply, IPCError> {
+    /// Ask, and wait for the whole answer. Not on the main thread. `yes`: what the person has pressed.
+    static func ask(_ command: String, yes pressed: Bool? = nil) -> Result<Reply, IPCError> {
         func failed(_ call: String) -> String { "\(call): \(String(cString: strerror(errno)))" }
 
         let file = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -91,7 +135,8 @@ enum IogriddIPC {
         }
         guard connected == 0 else { return .failure(.unreachable(failed("connect"))) }
 
-        let question = Array("{\"cmd\":\"\(command)\"}\n".utf8)
+        let more = pressed.map { ",\"yes\":\($0)" } ?? ""
+        let question = Array("{\"cmd\":\"\(command)\"\(more)}\n".utf8)
         guard write(file, question, question.count) == question.count else {
             return .failure(.noAnswer(failed("write")))
         }
@@ -122,9 +167,15 @@ enum IogriddIPC {
         switch fields["ok"] as? Bool {
         case true?:
             reply.code = fields["code"] as? Int ?? 0
+            if let window = fields["window"] as? [String: Any],
+               let title = window["title"] as? String, let words = window["words"] as? String
+            {
+                reply.window = Window(title: title, words: words, page: window["page"] as? String)
+            }
             if let machine = fields["machine"] as? [String: Any] {
                 let on = services.map { $0.0 }.filter { machine[$0] as? Bool == true }
                 reply.machine = [machine["account"] as? String ?? ""] + on
+                reply.hasPage = machine["help"] is Bool
                 if let update = machine["update"] as? [String: Any],
                    let version = update["version"] as? String, let words = update["words"] as? String
                 {

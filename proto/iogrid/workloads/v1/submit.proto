@@ -211,7 +211,7 @@ message ProgramRequest {
   bool checked = 14;
   // Only in this country, ISO 3166-1 alpha-2, for example "DE". Empty: anywhere.
   string country = 15;
-  // The names of its settings, never their values.
+  // "*" when it has settings, and nothing else about them.
   repeated string env_names = 16;
   // How large its image is, packed, so that a computer without the space does not get it.
   uint32 image_mib = 17;

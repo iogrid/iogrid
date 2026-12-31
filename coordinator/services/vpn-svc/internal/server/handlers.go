@@ -77,6 +77,19 @@ func computeQuotaState(tier string, used uint64) pb.QuotaState {
 	return pb.QuotaState_QUOTA_STATE_OK
 }
 
+// respondShareUsed says that the free share of this month is used up.
+func respondShareUsed(w http.ResponseWriter, used uint64) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"error":       "quota_exceeded",
+		"detail":      "the 2 GiB of this month that are free are used up; they begin anew on the first of the month",
+		"quota_bytes": FreeTierQuotaBytes,
+		"used_bytes":  used,
+		"quota_state": pb.QuotaState_QUOTA_STATE_EXHAUSTED.String(),
+	})
+}
+
 // RequestSession handles POST /v1/vpn/sessions
 type RequestSession struct {
 	st        store.Store
@@ -155,8 +168,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// We track the resolved tier + month-to-date usage across this block so
 	// the success-path response can attach a quota_state hint (#573) without
 	// re-querying the store.
-	resolvedTier := ""
-	usedBytes := uint64(0)
+	quota := pb.QuotaState_QUOTA_STATE_OK
 	if h.validator != nil {
 		if req.APIKey == "" {
 			respondError(w, http.StatusUnauthorized, "api_key required")
@@ -180,37 +192,25 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			customerUUID = uuid.MustParse(custID)
 		}
 		_ = wsID
-		resolvedTier = tier
 
 		// Free-tier quota gate (#548). Paid tiers are unlimited; free
 		// tiers get FreeTierQuotaBytes (2 GiB/mo). We sum bytes_in +
 		// bytes_out across this calendar month's sessions and reject
-		// with 429 if the customer is already over.
-		if isFreeTier(tier) {
-			used, err := h.st.SumCustomerBytesThisMonth(r.Context(), customerUUID)
-			if err != nil {
-				h.logger.Warn("free-tier quota query failed (allowing through)",
-					slog.String("customer_id", customerUUID.String()),
-					slog.String("error", err.Error()))
-			} else {
-				usedBytes = used
-				if used >= FreeTierQuotaBytes {
-					h.logger.Info("free-tier quota exhausted",
-						slog.String("customer_id", customerUUID.String()),
-						slog.Uint64("used_bytes", used),
-						slog.Uint64("quota_bytes", FreeTierQuotaBytes))
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusTooManyRequests)
-					_ = json.NewEncoder(w).Encode(map[string]interface{}{
-						"error":       "quota_exceeded",
-						"detail":      "free-tier 2 GiB/month bandwidth quota exhausted — upgrade to plus or pro at https://iogrid.org/customer/vpn",
-						"quota_bytes": FreeTierQuotaBytes,
-						"used_bytes":  used,
-						"quota_state": pb.QuotaState_QUOTA_STATE_EXHAUSTED.String(),
-					})
-					return
-				}
-			}
+		// with 429 if the customer is already over and has not paid a month.
+		var used uint64
+		used, quota, err = share(r.Context(), h.st, customerUUID, tier)
+		if err != nil {
+			h.logger.Warn("free-tier quota query failed (allowing through)",
+				slog.String("customer_id", customerUUID.String()),
+				slog.String("error", err.Error()))
+		}
+		if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
+			h.logger.Info("free-tier quota exhausted",
+				slog.String("customer_id", customerUUID.String()),
+				slog.Uint64("used_bytes", used),
+				slog.Uint64("quota_bytes", FreeTierQuotaBytes))
+			respondShareUsed(w, used)
+			return
 		}
 	} else {
 		h.logger.Warn("api key validation skipped (dev mode — set VPN_SVC_BILLING_URL to enable)")
@@ -330,7 +330,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"state":       "CREATING",
 		"provider_id": providerID.String(),
 		"region":      chosenRegion,
-		"quota_state": computeQuotaState(resolvedTier, usedBytes).String(),
+		"quota_state": quota.String(),
 	})
 }
 
@@ -370,8 +370,7 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// conservative path for the mobile-app banner (a paid customer
 	// will never accrue enough usage to flip the state, since they
 	// don't pay the gate).
-	used, _ := h.st.SumCustomerBytesThisMonth(r.Context(), session.CustomerID)
-	qs := computeQuotaState("", used)
+	_, qs, _ := share(r.Context(), h.st, session.CustomerID, "")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
 		"session_id":             session.ID.String(),
@@ -465,9 +464,8 @@ func (h *RefreshSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// heartbeat (this is a hint, not a gate).
 	qs := pb.QuotaState_QUOTA_STATE_UNSPECIFIED
 	if sess, err := h.st.GetSession(r.Context(), sessionID); err == nil {
-		used, sumErr := h.st.SumCustomerBytesThisMonth(r.Context(), sess.CustomerID)
-		if sumErr == nil {
-			qs = computeQuotaState("", used)
+		if _, now, shareErr := share(r.Context(), h.st, sess.CustomerID, ""); shareErr == nil {
+			qs = now
 		}
 	}
 
@@ -623,10 +621,16 @@ func (h *GetCandidates) Handle(w http.ResponseWriter, r *http.Request) {
 type TriggerFailover struct {
 	st     store.Store
 	logger *slog.Logger
+	bell   *bell
 }
 
 func NewTriggerFailover(st store.Store, logger *slog.Logger) *TriggerFailover {
-	return &TriggerFailover{st: st, logger: logger}
+	return &TriggerFailover{st: st, logger: logger, bell: newBell()}
+}
+
+func (h *TriggerFailover) withBell(b *bell) *TriggerFailover {
+	h.bell = b
+	return h
 }
 
 func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
@@ -696,6 +700,7 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		respondStoreError(w, r, "session terminated or expired", fmt.Errorf("failover: %w", err))
 		return
 	}
+	h.bell.ring(altProviderID)
 	FailoversTriggered.WithLabelValues(region, "success").Inc()
 
 	// Mark previous provider as degraded (if reason indicates unreachability)
@@ -1027,10 +1032,16 @@ func innerCIDR(innerIP string) string {
 type ListAssignedSessions struct {
 	st     store.Store
 	logger *slog.Logger
+	bell   *bell
 }
 
 func NewListAssignedSessions(st store.Store, logger *slog.Logger) *ListAssignedSessions {
-	return &ListAssignedSessions{st: st, logger: logger}
+	return &ListAssignedSessions{st: st, logger: logger, bell: newBell()}
+}
+
+func (h *ListAssignedSessions) withBell(b *bell) *ListAssignedSessions {
+	h.bell = b
+	return h
 }
 
 func (h *ListAssignedSessions) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1039,7 +1050,13 @@ func (h *ListAssignedSessions) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid provider id")
 		return
 	}
+	// Before the look into the database, so that nobody slips through in between.
+	rung, stop := h.bell.listen(providerID)
+	defer stop()
 	sessions, err := h.st.ListAssignedSessions(r.Context(), providerID)
+	if err == nil && len(sessions) == 0 && wait(r.Context(), rung, newPhoneHold) {
+		sessions, err = h.st.ListAssignedSessions(r.Context(), providerID)
+	}
 	if err != nil {
 		respondFault(w, r, fmt.Errorf("list assigned sessions, provider %v: %w", providerID, err))
 		return
@@ -1120,10 +1137,16 @@ type bindProviderReq struct {
 type BindProvider struct {
 	st     store.Store
 	logger *slog.Logger
+	bell   *bell
 }
 
 func NewBindProvider(st store.Store, logger *slog.Logger) *BindProvider {
-	return &BindProvider{st: st, logger: logger}
+	return &BindProvider{st: st, logger: logger, bell: newBell()}
+}
+
+func (h *BindProvider) withBell(b *bell) *BindProvider {
+	h.bell = b
+	return h
 }
 
 func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1153,6 +1176,7 @@ func (h *BindProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		respondStoreError(w, r, "session not found", err)
 		return
 	}
+	h.bell.ring(sessionID)
 	h.logger.Info("provider bound to session",
 		slog.String("session_id", sessionID.String()))
 	w.Header().Set("Content-Type", "application/json")
@@ -1319,6 +1343,12 @@ type RequestMobileSession struct {
 	picker    *peer.Picker
 	defaults  MobileDataPlaneDefaults
 	validator APIKeyValidator
+	bell      *bell
+}
+
+func (h *RequestMobileSession) withBell(b *bell) *RequestMobileSession {
+	h.bell = b
+	return h
 }
 
 // NewRequestMobileSession builds the mobile handler. validator may be
@@ -1329,6 +1359,7 @@ func NewRequestMobileSession(st store.Store, logger *slog.Logger) *RequestMobile
 		logger:   logger,
 		picker:   peer.NewPicker(st),
 		defaults: DefaultMobileDataPlane(),
+		bell:     newBell(),
 	}
 }
 
@@ -1382,8 +1413,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Optional API-key validation (#531 parity with the legacy handler).
-	resolvedTier := ""
-	usedBytes := uint64(0)
+	quota := pb.QuotaState_QUOTA_STATE_OK
 	if h.validator != nil {
 		if req.APIKey == "" {
 			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
@@ -1414,25 +1444,15 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "invalid api_key")
 			return
 		}
-		resolvedTier = tier
 
-		if isFreeTier(tier) {
-			used, sumErr := h.st.SumCustomerBytesThisMonth(r.Context(), customerUUID)
-			if sumErr == nil {
-				usedBytes = used
-				if used >= FreeTierQuotaBytes {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusTooManyRequests)
-					_ = json.NewEncoder(w).Encode(map[string]interface{}{
-						"error":       "quota_exceeded",
-						"detail":      "free-tier 2 GiB/month bandwidth quota exhausted — upgrade to plus or pro",
-						"quota_bytes": FreeTierQuotaBytes,
-						"used_bytes":  used,
-						"quota_state": pb.QuotaState_QUOTA_STATE_EXHAUSTED.String(),
-					})
-					return
-				}
-			}
+		var used uint64
+		if used, quota, vErr = share(r.Context(), h.st, customerUUID, tier); vErr != nil {
+			h.logger.Warn("mobile session: nobody knows how much of the free share is used, so it is not asked",
+				slog.String("error", vErr.Error()))
+		}
+		if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
+			respondShareUsed(w, used)
+			return
 		}
 	}
 
@@ -1518,6 +1538,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:            &expiresAt,
 		PaymentAuthorization: paymentAuth,
 	}
+	letIn, stop := h.bell.listen(sessionID)
+	defer stop()
 	ended, err := h.st.CreateMobileSession(r.Context(), session)
 	if err != nil {
 		MobileSessionRequests.WithLabelValues("internal_error").Inc()
@@ -1527,6 +1549,9 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	innerIP := session.InnerIP
 	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended.Replaced))
 	SessionsTerminated.WithLabelValues(store.ExitReasonInnerIPReclaimed).Add(float64(ended.Reclaimed))
+	if h.bell.ring(providerID) {
+		wait(r.Context(), letIn, letInHold)
+	}
 
 	// #698: deliberately do NOT pre-set the session's provider_wg_public_key
 	// here. The daemon's binder owns the data-plane bind: it polls
@@ -1582,7 +1607,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"dns_servers": h.defaults.DNSServers,
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
 		"region":      chosenRegion,
-		"quota_state": computeQuotaState(resolvedTier, usedBytes).String(),
+		"quota_state": quota.String(),
 	})
 }
 
@@ -1740,8 +1765,8 @@ func (h *MobileHeartbeat) Handle(w http.ResponseWriter, r *http.Request) {
 	// degenerate to free-tier semantics (paid customers never accrue
 	// enough to flip the state).
 	qs := pb.QuotaState_QUOTA_STATE_UNSPECIFIED
-	if used, sumErr := h.st.SumCustomerBytesThisMonth(r.Context(), sess.CustomerID); sumErr == nil {
-		qs = computeQuotaState("", used)
+	if _, now, shareErr := share(r.Context(), h.st, sess.CustomerID, ""); shareErr == nil {
+		qs = now
 	}
 
 	w.Header().Set("Content-Type", "application/json")

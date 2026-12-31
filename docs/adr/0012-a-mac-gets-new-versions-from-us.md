@@ -62,7 +62,10 @@ name. It takes nothing but such a line:
 2. **install.** It looks for room and checks again, saves the old program, the icon (if it is ours and
    can be copied; the rest works without it) and the files of the services, and runs the installer that
    the new, signed program carries. So a new version can bring a new service. The installer keeps every
-   choice and switches nothing on: a service that the settings do not name is off.
+   choice and switches nothing on: a service that the settings do not name is off. A Mac that has
+   never had the icon gets it now, once, because there its owner finds what is new without the
+   Terminal; whoever has thrown it away does not get it back. If the new program then goes back, that
+   icon stays: it works with an older program too.
 3. **prove.** The new program has to run for a minute AND have an answer from our service that knows
    this machine, within ten minutes. While this Mac does not reach our service at all, or our service
    says to the program that it cannot answer now (5xx or 429; our edge says it for one that hangs, after
@@ -121,7 +124,8 @@ The program that makes the change is the OLD one, so these are for ever:
 
 - the address `https://releases.iogrid.org/v<version>/iogrid.pkg`;
 - in the package: `iogrid-component.pkg` with `usr/local/iogrid/package/iogridd` (signed as
-  `org.iogrid.daemon`) and `Applications/iogridd.app` (`org.iogrid.statusbar`);
+  `org.iogrid.daemon`) and `Applications/iogridd.app` (`org.iogrid.statusbar`), and beside them, in
+  `Scripts`, `io.iogrid.statusbar.plist`: without it a Mac without the icon stays without;
 - `iogridd version` begins with `iogridd <version> `;
 - `iogridd installer` prints the installer, which begins with `#!/bin/sh`, and
   `install.sh update <folder>` does the change and ends with 0 only when it is done;

@@ -196,6 +196,40 @@ func TestWhoMayBuyCredit(t *testing.T) {
 	}
 }
 
+// Who may buy tokens may also pay a month of the VPN, and who it was comes from the login.
+func TestWhoMayPayAMonthOfTheVPN(t *testing.T) {
+	const path, other = "/api/v1/customer/billing/vpn-months", "33333333-3333-4333-8333-333333333333"
+	paid := strings.Repeat("ab", 32)
+	order := `{"workspace_id":"` + team + `","paid":"` + paid + `","most":"60000000000"}`
+	for name, c := range map[string]struct {
+		role identityv1.Role
+		body string
+		want int
+	}{
+		"the owner":              {identityv1.Role_ROLE_OWNER, order, 200},
+		"an admin":               {identityv1.Role_ROLE_ADMIN, order, 200},
+		"who reads the bills":    {identityv1.Role_ROLE_BILLING_ONLY, order, 403},
+		"who reads":              {identityv1.Role_ROLE_READ_ONLY, order, 403},
+		"for another workspace":  {identityv1.Role_ROLE_OWNER, strings.Replace(order, team, other, 1), 403},
+		"for no workspace":       {identityv1.Role_ROLE_OWNER, `{"paid":"` + paid + `","most":"1"}`, 400},
+		"he says who he is":      {identityv1.Role_ROLE_OWNER, strings.Replace(order, "{", `{"by":"`+other+`",`, 1), 400},
+		"without the price seen": {identityv1.Role_ROLE_OWNER, `{"workspace_id":"` + team + `","paid":"` + paid + `","most":60}`, 400},
+	} {
+		h, got := till(t, member{role: c.role}, 200)
+		code := send(h, "POST", path, "a login", c.body)
+		if c.want == 200 && (code != 200 || len(*got) != 1 || (*got)[0].line != "POST /v1/credit/vpn-months" ||
+			(*got)[0].body != `{"by":"`+buyer+`","most":"60000000000","paid":"`+paid+`","workspace_id":"`+team+`"}`) {
+			t.Errorf("%s: %d, and billing-svc heard %+v", name, code, *got)
+		}
+		if c.want != 200 && (code != 400 && code != 403 || c.want == 403 && code != 403 || len(*got) != 0) {
+			t.Errorf("%s: %d, want %d, and billing-svc heard %+v", name, code, c.want, *got)
+		}
+		if code := send(h, "POST", path, "", c.body); code != 401 {
+			t.Errorf("%s, not signed in: %d", name, code)
+		}
+	}
+}
+
 // What Ping signed arrives at billing-svc byte for byte, with the headers of the signature and no others.
 func TestTheMessagesOfPing(t *testing.T) {
 	const path = "/api/v1/webhooks/ping"

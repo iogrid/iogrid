@@ -17,7 +17,7 @@ lists what is missing for that.
 | A closed hold keeps the build, its price, the minutes charged and the Mac, not the owner of the Mac | READ `internal/ledger`, `credit_hold` |
 | The share is 85 % in the code, in the token's own description and in the service's README. An older paper says 98 % after a burn of 2 % | READ `session_meter.go`, `solana/grid/README.md`, `docs/whitepaper.md` |
 | The customer signs in with a wallet by a signed text that says "sign in"; a person may have several such wallets, and a second table holds the wallet that he buys with | READ `identity-svc`: `siws.go`, migration 0006 |
-| A second sign-in within five minutes ("step-up") exists as a token of `identity-svc` | READ `identity-svc`, `DELETE /api/v1/me` |
+| A second sign-in within five minutes ("step-up") exists as a token of `identity-svc` | READ `identity-svc`, `DELETE /api/v1/me` (which [ADR 0016](./0016-a-team-and-leaving.md) has replaced) |
 | All credit that exists was given away by an operator: the ledger knows no purchase | READ migration 0011, kinds of `credit_entry` |
 
 ## Decision

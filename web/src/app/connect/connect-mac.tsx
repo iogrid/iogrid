@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 
+import { OwnDevicesSwitch } from "@/components/vpn/at-computer";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
@@ -37,6 +38,7 @@ import {
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
 import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
+import { isWhereNotOffered, VPN_HOME, VPN_PAGE, type VpnHome } from "@/lib/vpn";
 
 const DASHBOARD = "/api/v1/provide/dashboard";
 
@@ -276,6 +278,14 @@ function Choose({
     }
   };
 
+  // His own iPhone through this Mac: only while that is open, and with a program that knows of it. In another
+  // account the yes of before does not count. What is on can be switched off everywhere.
+  const { value: vpn } = useFresh<VpnHome>(VPN_HOME);
+  const wasOwn = !!mac.machine && mac.own === "on";
+  const own = choice.own ?? wasOwn;
+  const offered = () => !isWhereNotOffered(vpn?.not_offered_in ?? []) && vpn?.computers?.find((c) => c.id === mac.machine)?.offered !== false;
+  const asksOwn = !!mac.own && !!vpn?.on && (wasOwn || offered());
+
   const never = lacks && `it needs ${lacks}`;
   const newerFirst = needsNewer(mac);
   const androidNever =
@@ -290,7 +300,7 @@ function Choose({
   // Too small for both, and neither is on: one line says it, and no switch.
   const tooLittleMac = !!never && !choice.iphone && !choice.android && mac.iphone === "off" && mac.android === "off";
   const image = mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode;
-  const press = mac.machine ? "Save" : some || androidNever ? "Connect it" : "Connect it, and choose later";
+  const press = mac.machine ? "Save" : some || own || androidNever ? "Connect it" : "Connect it, and choose later";
 
   return (
     <Head tone="sun" title={mac.machine ? `What may ${mac.name} do for others?` : "Connect this Mac?"}>
@@ -365,7 +375,8 @@ function Choose({
                   )}
                 </>
               )}
-              <Row title="Your internet, for the VPN" more="Not open yet. It stays off until you switch it on yourself." />
+              <Row title="Your internet, for others" more="Not open yet. It stays off until you switch it on yourself." />
+              {asksOwn ? <OwnDevicesSwitch on={own} onSwitch={(own) => setChoice((c) => ({ ...c, own }))} /> : null}
             </Rows>
           </section>
 
@@ -551,6 +562,11 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
             </p>
           )}
         </section>
+        {sent?.choice.own ? (
+          <p className="mt-4">
+            Your own iPhone may go into the internet through it now. <Link href={VPN_PAGE as Route}>Add your iPhone</Link>
+          </p>
+        ) : null}
         <div className="row acts1">
           <ButtonLink href={machine ? `${PLACES.macs}/${machine}` : PLACES.macs}>See what it does</ButtonLink>
         </div>

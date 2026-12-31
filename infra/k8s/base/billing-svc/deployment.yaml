@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-27T19:38:51Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-31T02:08:55Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -58,7 +58,7 @@ spec:
           #       node pulls the digest even when the tag string is unchanged
           # Refs #335 (and #324, which depends on this loop to actually
           # ship the new EarningsService RPCs to prod).
-          image: harbor.openova.io/iogrid/billing-svc@sha256:d86e9e7de340d95bbb7b3715fc8325e47c961dbac109d661abe6a13763cda71f
+          image: harbor.openova.io/iogrid/billing-svc@sha256:2af1cf1675e71e0ef6a174e69f8f0630373a6e072cd9708b5b2d7608b3136e95
           imagePullPolicy: Always
           ports:
             - name: http
@@ -168,8 +168,9 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
-        # The key for Ping and the secrets that its messages are signed with, "token" and
-        # "events"; for a shop from before also "token-<wallet>" and "events-<wallet>"
+        # The key for Ping, "token"; and "events", the secrets that its messages are signed with,
+        # for as long as we share some: without that file they are checked with Ping's public
+        # keys. For a shop from before also "token-<wallet>" and "events-<wallet>"
         # (docs/RUNBOOKS.md, section 8.2). They are read at each use, so a new one needs no
         # restart; the kubelet needs a minute or two to bring it. Optional: without it credit
         # is not sold.

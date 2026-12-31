@@ -18,7 +18,7 @@ func TestPersistedJob_EveryFieldSurvives(t *testing.T) {
 		TimeoutSecs: 2, LeaseSecs: 3, SeenAt: &now, Nonce: "o", ArtifactPaths: []string{"a"}, ResultsNote: "n", HasSecrets: true, NeedsVM: true, AnyXcode: true, DemoID: "d", KeepUntil: &now,
 		Artifacts:   []builds.Artifact{{Name: "x", SizeBytes: 3, Key: "k", ContentType: "c", SHA256: "s", UploadedAt: now, BuildID: "b", ProviderID: "p", AttemptID: "a", Round: 1}},
 		Statement:   &builds.Envelope{PayloadType: "t", Payload: []byte("p"), Signatures: []builds.Signature{{KeyID: "k", Sig: []byte("s")}}},
-		StoreFailed: map[string]string{"source": "why"}, GivenBack: 1, Purging: true, PurgedAt: &now,
+		StoreFailed: map[string]string{"source": "why"}, GivenBack: 1, Purging: true, PurgedAt: &now, OwnerGone: true,
 
 		ArtifactPathsOnFailure: []string{"l"}, ArtifactsOnFailure: []builds.Artifact{{Name: "y", Key: "k2", UploadedAt: now}},
 		Failure: builds.FailureCommand, Measured: &builds.Measured{Xcode: "26.5", Simulators: []builds.Simulator{{Name: "iPhone 17", OS: "iOS 26.5"}}},

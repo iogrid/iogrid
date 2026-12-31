@@ -1,0 +1,13 @@
+[package]
+name = "iogrid-wipe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "An allocator that overwrites memory before it gives it back."
+
+[lib]
+name = "iogrid_wipe"
+path = "src/lib.rs"

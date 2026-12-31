@@ -76,7 +76,7 @@ var identity, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 
 func publicKey(_ context.Context, id string) ([]byte, error) {
 	switch id {
-	case home:
+	case home, away:
 		return x509.MarshalPKIXPublicKey(&identity.PublicKey)
 	case strings.Repeat("0", 8) + home[8:]:
 		return nil, errors.New("nobody can say")
@@ -206,17 +206,39 @@ func (c *computer) overWith(t *testing.T) string {
 	}
 }
 
-// newComputer opens a line to a pod. Its programs are the handler, with the path as it is on the line.
-func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc) *computer {
+// newComputer opens a line to a pod. Its programs are the handler, with the path as it is on the line. It helps
+// with signing in if there is a place.
+func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc, place ...Place) *computer {
 	t.Helper()
-	ws, _, err := dial(t, p, home)
+	return newComputerOf(t, p, home, key, programs, place...)
+}
+
+func newComputerOf(t *testing.T, p *pod, id, key string, programs http.HandlerFunc, place ...Place) *computer {
+	t.Helper()
+	hello := Message{Key: key}
+	if len(place) > 0 {
+		hello.Help = place[0]
+	}
+	return newComputerWith(t, p, id, hello, programs)
+}
+
+// newComputerForOthers has an owner who lets other people in too.
+func newComputerForOthers(t *testing.T, p *pod, key string, programs http.HandlerFunc, place Place) *computer {
+	t.Helper()
+	return newComputerWith(t, p, home, Message{Key: key, Help: place, HelpOthers: true}, programs)
+}
+
+func newComputerWith(t *testing.T, p *pod, id string, hello Message, programs http.HandlerFunc) *computer {
+	t.Helper()
+	ws, _, err := dial(t, p, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ws.SetReadLimit(MaxBinary)
 	c := &computer{ws: ws, quiet: make(chan struct{}), moved: make(chan struct{}), ended: make(chan struct{})}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	c.say(t, Message{Kind: Hello, Version: "0.2.0", Key: key})
+	hello.Kind, hello.Version = Hello, "0.2.0"
+	c.say(t, hello)
 	_, raw, err := ws.Read(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -239,19 +261,22 @@ func newComputer(t *testing.T, p *pod, key string, programs http.HandlerFunc) *c
 			}
 		}
 	}()
-	go (&http2.Server{MaxConcurrentStreams: 128, MaxUploadBufferPerConnection: 32 << 20, MaxUploadBufferPerStream: perAnswer}).
+	//nolint:staticcheck // one connection, and no listener
+	go (&http2.Server{MaxConcurrentStreams: mostOnLine + ownAtOnce + helpAtOnce, MaxUploadBufferPerConnection: 64 << 20, MaxUploadBufferPerStream: perAnswer}).
 		ServeConn(c, &http2.ServeConnOpts{Handler: programs})
 	eventually(t, "the line", func() bool {
-		l := p.line()
+		l := p.lineOf(id)
 		return l != nil && l.number >= m.Number
 	})
 	return c
 }
 
-func (p *pod) line() *held {
+func (p *pod) line() *held { return p.lineOf(home) }
+
+func (p *pod) lineOf(id string) *held {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.lines[home]
+	return p.lines[id]
 }
 
 func ask(method, target string, body io.Reader) *http.Request {
@@ -426,6 +451,48 @@ func TestOnlySoManyAtOnce(t *testing.T) {
 	}
 }
 
+// The phone of the owner has every place that it can get, and then the customers do.
+func TestTheOwnDevicesTakeNoPlaceOfACustomer(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"the phone", "the customers"} {
+		t.Run(first+" first", func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t, &table{})
+			newComputer(t, p, "", func(w http.ResponseWriter, r *http.Request) {
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			})
+			fill := func(who string, most int, id func(i int) string) (last *http.Response) {
+				for i := range most {
+					resp, err := p.Do(t.Context(), home, id(i), ask("GET", "/", nil))
+					if err != nil {
+						t.Fatalf("%s, request %d: %v", who, i, err)
+					}
+					last = resp
+				}
+				if _, err := p.Do(t.Context(), home, id(most), ask("GET", "/", nil)); !errors.Is(err, ErrBusy) {
+					t.Errorf("%s, one more: %v", who, err)
+				}
+				return last
+			}
+			phone := func() *http.Response { return fill("the phone", ownAtOnce, func(int) string { return OwnDevices }) }
+			customers := func() *http.Response {
+				return fill("the customers", mostOnLine, func(i int) string { return fmt.Sprintf("%032x", i/AtOnce) })
+			}
+			if first == "the phone" {
+				phone()
+				customers()
+			} else {
+				_ = customers().Body.Close()
+				phone()
+				if _, err := p.Do(t.Context(), home, run, ask("GET", "/", nil)); err != nil {
+					t.Errorf("a place of a customer that is free again: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // 8 MB answers that nobody reads, and requests that no program reads, are nobody else's matter.
 func TestASlowOneHoldsUpNobody(t *testing.T) {
 	t.Parallel()
@@ -542,9 +609,6 @@ func TestTheNewestLineCounts(t *testing.T) {
 	t.Parallel()
 	n := &table{}
 	p := newPod(t, n)
-	says := func(what string) http.HandlerFunc {
-		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, what) }
-	}
 	first := newComputer(t, p, "", says("first"))
 	// A program that has just started, or another one with the same credential.
 	second := newComputer(t, p, "", says("second"))
@@ -569,6 +633,106 @@ func TestTheNewestLineCounts(t *testing.T) {
 	second.say(t, Message{Kind: Hello, Version: "again"})
 	if why := second.overWith(t); why != ByeWords {
 		t.Errorf("a word that has no place there ends it with %q", why)
+	}
+}
+
+// A running program opens a second line beside the first when its owner switches the help with signing in: no request
+// of a customer ends with that. When it comes back without such a change, its first line is dead, and they end at once.
+func TestAProgramThatComesBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, after Place
+		stays         bool
+	}{
+		"help is switched on":             {"", itsPlace, true},
+		"help is switched off":            {itsPlace, "", true},
+		"help is switched off and on":     {itsPlace, "ffeeddccbbaa99887766554433221100", true},
+		"the network was gone":            {"", "", false},
+		"the network was gone, with help": {itsPlace, itsPlace, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPod(t, &table{})
+			let := make(chan struct{})
+			first := newComputer(t, p, "", func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-let:
+					_, _ = io.WriteString(w, "first")
+				case <-r.Context().Done():
+				}
+			}, c.before)
+			long := p.longOne(t)
+			begin := time.Now()
+			newComputer(t, p, first.key, says("second"), c.after)
+			if c.stays {
+				eventually(t, "the old line to take nothing new", func() bool { return !p.Helps(string(c.before)) })
+				if got, err := p.do(t, run, ask("GET", "/", nil)); got != "second" {
+					t.Errorf("a new request: %q, %v", got, err)
+				}
+				select {
+				case <-first.ended:
+					t.Error("the old line has ended before its last request")
+				default:
+				}
+				close(let)
+			}
+			want := "first<nil>"
+			if !c.stays {
+				want = fmt.Sprint(ErrGone)
+			}
+			if got := <-long; got != want {
+				t.Errorf("the one that was open: %s, want %s", got, want)
+			}
+			if took := time.Since(begin); took > p.of(MoveWithin)/2 {
+				t.Errorf("it took %v", took)
+			}
+			if why := first.overWith(t); why != ByeReplaced {
+				t.Errorf("the old line ended with %q", why)
+			}
+			if got := p.Helps(string(c.after)); got != (c.after != "") {
+				t.Errorf("it helps: %v", got)
+			}
+		})
+	}
+}
+
+// longOne sends a request that stays open, and returns when it is on the line.
+func (p *pod) longOne(t *testing.T) (ended chan string) {
+	t.Helper()
+	ended = make(chan string, 1)
+	go func() {
+		got, err := p.do(t, run, ask("GET", "/", nil))
+		ended <- fmt.Sprint(got, err)
+	}()
+	eventually(t, "the long request", func() bool {
+		l := p.line()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.all == 1
+	})
+	return ended
+}
+
+// deaf is a database that gives numbers, and then does not answer any more.
+type deaf struct{ *table }
+
+func (deaf) Sign(context.Context, string, uint64) (bool, error) { return false, errors.New("away") }
+
+// An old line does not stay for a request that never ends, also when no database says that there is a newer one.
+func TestAnOldLineHasItsTime(t *testing.T) {
+	t.Parallel()
+	p := newPod(t, deaf{&table{}})
+	first := newComputer(t, p, "", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	long := p.longOne(t)
+	begin := time.Now()
+	newComputer(t, p, first.key, says("second"), itsPlace)
+	if why := first.overWith(t); why != ByeReplaced {
+		t.Errorf("the old line ended with %q", why)
+	}
+	if took := time.Since(begin); took < p.of(MoveWithin)-time.Second || took > 3*p.of(MoveWithin) {
+		t.Errorf("it ended after %v", took)
+	}
+	if got := <-long; got != fmt.Sprint(ErrGone) {
+		t.Errorf("its request: %s", got)
 	}
 }
 

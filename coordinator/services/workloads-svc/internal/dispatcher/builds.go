@@ -45,6 +45,13 @@ const (
 	// its question was on the way or waited (lid closed, network lost), and somebody who
 	// opens a phone sits there. It is three questions, and the check before one of them.
 	AskAgainWithin = 30 * time.Second
+	// SilentBeforeBegin is ProviderSilentLimit for a build that has not begun: another Mac loses
+	// nothing with it. A laptop that falls asleep asks once or twice more before it is gone. It is
+	// nine questions, and also of a Mac that loads an image or starts a virtual machine they come.
+	SilentBeforeBegin = 90 * time.Second
+	// StaysFor is how long a Mac that was away has to be back before it gets a build. One that
+	// sleeps wakes for some seconds now and then, and begins to ask as if it were awake.
+	StaysFor = time.Minute
 	// BeginWithin and ReportWithin bound a build that a live Mac forgot. Until it
 	// begins it may load an image for three hours, and other builds may be before it.
 	// Then it ends the build itself after Workload.Timeout; what it does after that,
@@ -55,7 +62,7 @@ const (
 	// error before it gives a build up. Daemons need that time to reconnect
 	// and to deliver what they could not report while the service was away.
 	RestartGrace = 5 * time.Minute
-	// connectedFor is how long a Mac counts as connected after its last poll.
+	// connectedFor is how long a Mac counts as connected after its last poll. After that it was away.
 	connectedFor = time.Minute
 	// maxNotBegun is how often a build may come back from Macs that did not even
 	// begin it. That is no fault of the build, so it does not count as its one return.
@@ -63,6 +70,9 @@ const (
 	// minProtocol is ADR 0003. A program from before that reads neither the time limit
 	// nor what is to be returned, and may begin without a word.
 	minProtocol = 2
+	// minGuard is what a computer needs for a customer's program: no way from an image into the home of its owner, no
+	// words of the customer in its log, no swap and no crash dump (docs/adr/0022). Our own models are no such program.
+	minGuard = 1
 	// A Mac that did not begin the last restAfter builds with an image gets none with
 	// that image for restFor. restLook attempts are looked at for that.
 	restAfter = 3
@@ -106,6 +116,21 @@ type Trust struct {
 	Paused   bool   `json:"paused"` // by its owner on the website
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
+	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
+	// there. nil: providers-svc is from before that question; then no new ones go there, and those that run go on.
+	Programs *bool `json:"programs"`
+}
+
+// agreed: programs of others may go there.
+func (t Trust) agreed() bool { return t.Programs != nil && *t.Programs }
+
+// mayNotHave: the machine must not have this program, also when it runs there already.
+func (t Trust) mayNotHave(w *store.Workload) bool {
+	return w.Type == store.TypeProgram && t.Programs != nil && !*t.Programs && !t.ofItsOwner(w)
+}
+
+func (t Trust) ofItsOwner(w *store.Workload) bool {
+	return t.OwnerUserID != "" && w.SubmittedByUserID == t.OwnerUserID
 }
 
 // nothingNew says why a machine gets nothing new, or nothing. What runs there goes to its end.
@@ -294,11 +319,12 @@ func hasMemory(m store.Mac, w *store.Workload, taken int) bool {
 type load struct {
 	all, builds     int // builds are those that are no demo
 	memory, ofDemos int // MiB of all, and of the demos among them
+	programs        int // customers' programs and models of ours, which are in none of the others
 }
 
 // connected returns the Macs that have polled a moment ago, and what each of them has.
 // MemoryMiB is here what a Mac can give once all of that has ended. So one that is only
-// busy counts as one that can run a build. A customer's program is not counted: it may stay for good.
+// busy counts as one that can run a build. The memory of a program is not in it: a program may stay for good.
 func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error) {
 	macs, err := d.Store.Macs(ctx, d.now().Add(-connectedFor))
 	if err != nil {
@@ -310,7 +336,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 	}
 	loads := map[string]load{}
 	for _, w := range live {
-		if w.Status == store.StatusQueued || w.Type == store.TypeProgram {
+		if w.Status == store.StatusQueued {
 			continue
 		}
 		attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
@@ -322,6 +348,11 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 		}
 		mac := attempts[len(attempts)-1].ProviderID
 		l := loads[mac]
+		if w.Type == store.TypeProgram {
+			l.programs++
+			loads[mac] = l
+			continue
+		}
 		l.all++
 		l.memory += w.BuildMemoryMiB()
 		if w.Demo() {
@@ -342,7 +373,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 // queue as long as it has room. Both are only about what the poll asks for (store.Part):
 // a Mac gives back what it does not know, so it must not hear of what its other half has.
 func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers []Handover, err error) {
-	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part())
+	live, err := d.Store.DeliverAssignments(ctx, m.ProviderID, m.Part(), m.Runs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +390,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 			slog.String("provider_id", m.ProviderID), slog.String("error", trustErr.Error()))
 	}
 	if t.Removed {
-		return nil, nil, d.release(ctx, m.ProviderID, "the owner of the %s has taken it out of ioGrid")
+		return nil, nil, d.takenOut(ctx, m.ProviderID)
 	}
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
@@ -384,6 +415,16 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	m.CannotStart = append(m.CannotStart, resting...)
 	m.LastPollAt = now
+	if m.BackAt, err = d.backAt(ctx, m.ProviderID, now); err != nil {
+		return nil, nil, err
+	}
+	if m.CannotBuild == "" && now.Sub(m.BackAt) < StaysFor {
+		m.CannotBuild = preparingWord + "it was away and is back since a moment; builds come after a minute"
+	}
+	offer := m.Program
+	if trustErr == nil && !t.agreed() {
+		m.Program = store.Offer{} // for everybody else it is no computer for programs
+	}
 	if err := d.Store.SaveMac(ctx, &m); err != nil {
 		return nil, nil, err
 	}
@@ -404,6 +445,11 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
 		if err != nil {
 			return nil, nil, err
+		}
+		if t.mayNotHave(w) {
+			if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err == nil {
+				continue
+			}
 		}
 		if a.LatestStatus != store.StatusDispatched {
 			if w.Type == store.TypeProgram && trustErr == nil && w.NeedsTrustedMac() && !m.Trusted {
@@ -448,6 +494,13 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 
 	room := d.room(m)
 	var before []*store.Workload // those that wait until this Mac has memory for them
+	var macs []store.Mac
+	var loads map[string]load
+	if len(queue) > 0 && builds < room {
+		if macs, loads, err = d.connected(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, w := range queue {
 		if builds >= room {
 			break
@@ -455,12 +508,10 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		if d.fits(whole, w) != fits {
 			continue
 		}
-		if !w.GivenBackAt.IsZero() {
-			if wait, err := d.othersFirst(ctx, m, w); err != nil {
-				return nil, nil, err
-			} else if wait {
-				continue
-			}
+		if wait, err := d.othersFirst(ctx, m, w, macs, loads); err != nil {
+			return nil, nil, err
+		} else if wait {
+			continue
 		}
 		// One goes past those only if it will also fit beside each of them. So nothing that
 		// comes later takes the memory for which a build waits. But if that is with a demo, nobody
@@ -511,13 +562,30 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	// What it can give to a program it has said before it knew of these.
 	if len(handovers) == 0 && trustErr == nil {
-		if h, err := d.programFor(ctx, m); err != nil {
+		m.Program = offer
+		if h, err := d.programFor(ctx, m, t); err != nil {
 			return nil, nil, err
 		} else if h != nil {
 			active, handovers = append(active, h.Attempt.ID), append(handovers, *h)
 		}
 	}
 	return active, handovers, nil
+}
+
+// backAt tells since when a Mac that asks now is back, zero if it never was away. One that nobody knows yet
+// was not away.
+func (d *D) backAt(ctx context.Context, providerID string, now time.Time) (time.Time, error) {
+	last, err := d.Store.Mac(ctx, providerID)
+	if errors.Is(err, store.ErrNotFound) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if now.Sub(later(last.LastPollAt, last.ProgramPollAt)) >= connectedFor {
+		return now, nil
+	}
+	return last.BackAt, nil
 }
 
 // room is how many builds a Mac gets at a time.
@@ -562,11 +630,17 @@ func (d *D) resting(ctx context.Context, providerID string, now time.Time) ([]st
 	return out, nil
 }
 
-// othersFirst reports whether a build that came back waits for another Mac than m: as
-// long as one is connected that could run it and has not had it, also if it is busy with
-// builds. Nobody knows when a demo ends, so a Mac on which only demos are in the way is none.
-// A demo that came back waits only for a Mac that has room for it now.
-func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bool, error) {
+// othersFirst reports whether a build waits for another Mac than m, of the connected ones: as long as
+// one could run it and has not had it, also if that one is busy with builds. A build that came back waits
+// so for one that is new to it. And on a Mac that serves a program, such as a voice that people talk to, a
+// build may push that out: so it waits for one that serves none, and m takes it only when there is none.
+// Nobody knows when a demo ends, so a Mac on which only demos are in the way is none, and a demo
+// waits only for a Mac that has room for it now.
+func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload, macs []store.Mac, loads map[string]load) (bool, error) {
+	serves := loads[m.ProviderID].programs > 0
+	if w.GivenBackAt.IsZero() && !serves {
+		return false, nil
+	}
 	attempts, err := d.Store.AssignmentsForWorkload(ctx, w.ID)
 	if err != nil {
 		return false, err
@@ -575,17 +649,20 @@ func (d *D) othersFirst(ctx context.Context, m store.Mac, w *store.Workload) (bo
 	for _, a := range attempts {
 		had[a.ProviderID] = true
 	}
-	if !had[m.ProviderID] {
+	if !had[m.ProviderID] && !serves {
 		return false, nil
 	}
-	macs, loads, err := d.connected(ctx)
 	return slices.ContainsFunc(macs, func(o store.Mac) bool {
-		// Builds may go before a demo there, one after the other, while m is free.
-		if w.Demo() && d.roomFor(o, loads[o.ProviderID], w) == 0 {
+		l := loads[o.ProviderID]
+		if had[o.ProviderID] || !had[m.ProviderID] && l.programs > 0 {
 			return false
 		}
-		return !had[o.ProviderID] && d.fitsAfterBuilds(o, loads[o.ProviderID], w) == fits
-	}), err
+		// Builds may go before a demo there, one after the other, while m is free.
+		if w.Demo() && d.roomFor(o, l, w) == 0 {
+			return false
+		}
+		return d.fitsAfterBuilds(o, l, w) == fits
+	}), nil
 }
 
 // CheckTrust returns store.ErrInvalidState if the build is only for trusted Macs
@@ -972,8 +1049,18 @@ func (d *D) Sweep(ctx context.Context) error {
 		d.sweepingSince = now
 	}
 	sweeping := now.Sub(d.sweepingSince)
+	reachable := sweeping
+	if slices.ContainsFunc(builds, func(w *store.Workload) bool { return w.Type == store.TypeProgram }) {
+		if reachable, err = d.reachable(ctx, now, sweeping); err != nil {
+			return err
+		}
+	}
 	for _, w := range builds {
-		if err := d.sweepBuild(ctx, w, now, sweeping); err != nil && !errors.Is(err, errUnchanged) {
+		able := sweeping
+		if w.Type == store.TypeProgram {
+			able = reachable
+		}
+		if err := d.sweepBuild(ctx, w, now, able); err != nil && !errors.Is(err, errUnchanged) {
 			d.Log.Warn("sweep build failed",
 				slog.String("workload_id", w.ID), slog.String("error", err.Error()))
 		}
@@ -1064,12 +1151,18 @@ func sweepAttempt(w *store.Workload, a *store.Assignment, now time.Time, sweepin
 		return a, a.RejectionReason
 	}
 	begun := a.LatestStatus == store.StatusRunning
-	// Both times are written together, so equal means that nothing was heard since. When it
-	// comes back all the same it hears that the build is not its own any more, and stops.
-	if !begun && a.LastSeenAt.Equal(a.DeliveredAt) && min(sweeping, now.Sub(a.DeliveredAt)) >= AskAgainWithin {
+	// When it comes back all the same it hears that the build is not its own any more, and stops.
+	if silent := min(sweeping, now.Sub(a.LastSeenAt)); !begun {
+		// Both times are written together, so equal means that nothing was heard since.
+		never := a.LastSeenAt.Equal(a.DeliveredAt) && silent >= AskAgainWithin
 		why := fmt.Sprintf("the %s has not been heard of since it was given the build", w.Host())
-		if giveBack(w, a, begun, why, now) {
-			a.LastSeenAt = time.Time{}
+		if !never {
+			why = fmt.Sprintf("the %s has gone before it began the build", w.Host())
+		}
+		if (never || silent >= SilentBeforeBegin) && giveBack(w, a, begun, why, now) {
+			if never {
+				a.LastSeenAt = time.Time{}
+			}
 			return a, why
 		}
 	}

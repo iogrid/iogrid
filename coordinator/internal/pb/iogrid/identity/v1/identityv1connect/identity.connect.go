@@ -89,8 +89,8 @@ type IdentityServiceClient interface {
 	// account; the server enforces "at least one verified identifier
 	// remains" so the account stays recoverable.
 	RemoveIdentifier(context.Context, *connect.Request[v1.RemoveIdentifierRequest]) (*connect.Response[v1.RemoveIdentifierResponse], error)
-	// DeleteAccount soft-deletes the caller's user record + revokes every
-	// session + emits the workspace-cascade notice. Requires step-up auth.
+	// DeleteAccount deletes nothing any more and answers FAILED_PRECONDITION: an
+	// account goes by POST /api/v1/me/leaving of gateway-bff.
 	DeleteAccount(context.Context, *connect.Request[v1.DeleteAccountRequest]) (*connect.Response[v1.DeleteAccountResponse], error)
 }
 
@@ -221,8 +221,8 @@ type IdentityServiceHandler interface {
 	// account; the server enforces "at least one verified identifier
 	// remains" so the account stays recoverable.
 	RemoveIdentifier(context.Context, *connect.Request[v1.RemoveIdentifierRequest]) (*connect.Response[v1.RemoveIdentifierResponse], error)
-	// DeleteAccount soft-deletes the caller's user record + revokes every
-	// session + emits the workspace-cascade notice. Requires step-up auth.
+	// DeleteAccount deletes nothing any more and answers FAILED_PRECONDITION: an
+	// account goes by POST /api/v1/me/leaving of gateway-bff.
 	DeleteAccount(context.Context, *connect.Request[v1.DeleteAccountRequest]) (*connect.Response[v1.DeleteAccountResponse], error)
 }
 

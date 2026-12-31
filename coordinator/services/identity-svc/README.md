@@ -69,6 +69,8 @@ Tokens:
 | POST   | `/v1/auth/magic-link/request`         | none        | Sends an emailed link                    |
 | POST   | `/v1/auth/magic-link/complete`        | none        | Redeems a link token → AuthBundle        |
 | GET    | `/v1/auth/magic-link/complete`        | none        | Browser-click form (token in query)      |
+| POST   | `/v1/auth/code`                       | none        | Mails a six-digit code to an app that keeps its own session |
+| POST   | `/v1/auth/code/use`                   | none        | Uses up the code → AuthBundle            |
 | POST   | `/v1/auth/refresh`                    | none        | Rotates the refresh token                |
 | POST   | `/v1/auth/sign-out`                   | none        | Revokes the session                      |
 | POST   | `/v1/auth/step-up/request`            | bearer      | Sends step-up magic-link to primary email |
@@ -94,6 +96,9 @@ Tokens:
 | GET    | `/v1/wallets/`                        | bearer      | Lists wallets bound to caller            |
 | DELETE | `/v1/wallets/{address}`               | bearer      | Removes one wallet binding               |
 | POST   | `/internal/v1/users/sign-in`          | service token | Finds or creates the user of a website sign-in |
+| DELETE | `/v1/users/{id}`                      | bearer      | 410 `moved`: an account goes by `POST /api/v1/me/leaving` of gateway-bff ([ADR 0016](../../../docs/adr/0016-a-team-and-leaving.md)) |
+
+The routes of a team stand in `internal/server/handlers/team.go`, those of a deletion in `internal_leaving.go` beside it.
 
 \* SIWS endpoints accept an optional bearer token. A `user_id` in the
 body must be the bearer's own; without a bearer no `user_id` is

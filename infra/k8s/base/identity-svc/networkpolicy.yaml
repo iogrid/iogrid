@@ -20,6 +20,8 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: admin}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: build-gateway}}
       ports: [{protocol: TCP, port: 8080}]
   egress:
     - to:
@@ -32,6 +34,9 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
       ports: [{protocol: TCP, port: 6379}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
+      ports: [{protocol: TCP, port: 8080}]
     - ports: [{protocol: TCP, port: 587}]
     - to:
         - ipBlock:

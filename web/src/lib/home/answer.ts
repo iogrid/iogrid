@@ -8,6 +8,7 @@ import type {
   GetCurrentStateResponse,
   MachineProgram,
   OwnerEarnings,
+  OwnerTerms,
   ProviderDashboard,
   ProviderRef,
   RunningNow,
@@ -74,6 +75,8 @@ export interface HomeAnswer {
   balance: { books: CustomerBalance; now: CustomerCredit | null } | null;
   earnings: OwnerEarnings | null;
   macs: HomeMac[] | null;
+  /** What this person has answered to the terms for owners. Null: that is not known. */
+  terms: OwnerTerms | null;
   phones: Phones | null;
 }
 
@@ -119,16 +122,18 @@ async function balance(ask: Ask, workspace: string, once = false): Promise<NonNu
 const DASHBOARD = "/api/v1/provide/dashboard";
 
 /** The dashboard has the state of the first machine; each other one is asked for. */
-async function macs(ask: Ask): Promise<HomeMac[]> {
+async function macs(ask: Ask): Promise<{ list: HomeMac[]; terms: OwnerTerms | null }> {
   const dash = await ask<ProviderDashboard>(DASHBOARD);
   if (typeof dash?.has_provider !== "boolean" && !Array.isArray(dash?.providers)) throw new Error("not a dashboard");
-  return Promise.all(
+  const list = await Promise.all(
     (dash.providers ?? []).map(async (p, i) => {
       const id = p.id?.value ?? "";
       const state = i === 0 ? dash.state : await ask<ProviderDashboard>(`${DASHBOARD}?provider_id=${encodeURIComponent(id)}`).then((one) => one.state, () => null);
       return oneMac(p, state, dash);
     }),
   );
+  const terms = dash.terms;
+  return { list, terms: typeof terms?.accepted === "string" && typeof terms.answered === "string" ? terms : null };
 }
 
 function oneMac(p: ProviderRef, state: GetCurrentStateResponse | null | undefined, dash: ProviderDashboard): HomeMac {
@@ -204,5 +209,5 @@ export async function homeOf(ask: Ask, workspace: string, person?: string): Prom
     part("macs", REST, macs(ask)),
     part("phones", REST, inIt(() => phones(ask, workspace))),
   ]);
-  return { as_of: new Date().toISOString(), missing, balance: has, earnings: earned, macs: machines, phones: all };
+  return { as_of: new Date().toISOString(), missing, balance: has, earnings: earned, macs: machines?.list ?? null, terms: machines?.terms ?? null, phones: all };
 }

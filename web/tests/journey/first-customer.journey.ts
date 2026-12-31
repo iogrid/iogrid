@@ -491,7 +491,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
   await page.goto(await askForLink(page, `${grid.adminUrl}/providers`, ADMINISTRATOR));
   await expect(page).toHaveURL(`${grid.adminUrl}/people/macs`); // an old address leads on
   await expect(page.getByTestId("mac").filter({ hasText: "another machine" })).toBeVisible();
-  const { body } = await ask(page, "POST", "/api/v1/providers/list", {});
+  const { body } = await ask(page, "POST", "/api/v1/admin/providers/list", {});
   const machine = body.providers[0].id.value;
   await page.getByTestId("mac").locator(`a.btn[href$="${machine}"]`).click();
   await expect(page).toHaveURL(`${grid.adminUrl}/people/macs/${machine}`);
@@ -569,7 +569,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
     // Makes the middleware of this version of Next.js step aside.
     { "x-middleware-subrequest": Array(5).fill("src/middleware").join(":") },
   ]) {
-    const list = await stranger.request.post(`${grid.adminUrl}/api/v1/providers/list`, { headers, data: {} });
+    const list = await stranger.request.post(`${grid.adminUrl}/api/v1/admin/providers/list`, { headers, data: {} });
     expect(list.status()).toBe(403);
     const rules = await stranger.request.get(`${grid.adminUrl}/api/v1/admin/abuse-queue`, { headers });
     expect(rules.status()).toBe(403);
@@ -1338,8 +1338,13 @@ test("without Ping nothing is sold, and the page says so", async () => {
   await page.getByRole("button", { name: "Pay $4.00" }).click();
   await expect(page.getByText("There is no answer right now. Nothing was charged.")).toBeVisible();
 
-  // Somebody writes something else into a file of the connection: nothing is sold until it is right.
+  // The old secret is not needed any more: Ping has told us the keys that it signs with.
   writeFileSync(path.join(grid.pingFiles, "events"), "nonsense");
+  await page.goto(buyPage());
+  await expect(page.getByRole("button", { name: /^Pay/ })).toBeVisible();
+
+  // Somebody writes something else into the file with our own key: nothing is sold until it is right.
+  writeFileSync(path.join(grid.pingFiles, "token"), "nonsense");
   await page.goto(buyPage());
   await expect(page.getByTestId("buy-tokens")).toContainText("GRID cannot be bought right now");
   await expect(page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);

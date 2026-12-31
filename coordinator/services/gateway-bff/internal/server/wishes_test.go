@@ -21,6 +21,14 @@ func TestWishes(t *testing.T) {
 	t.Setenv(auth.ServiceTokenEnv, "s3cret")
 	got, status := "", http.StatusAccepted
 	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/internal/v1/acts") {
+			keepAct(w, r)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/gone") { // whether the account of whoever asks is still here
+			_, _ = io.WriteString(w, `{"gone":false}`)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		got = strings.TrimSpace(r.Method + " " + r.URL.RequestURI() + " " + string(body))
 		if r.Header.Get("Authorization") != "Bearer s3cret" || r.Header.Get("X-Forwarded-For") != "203.0.113.7" {

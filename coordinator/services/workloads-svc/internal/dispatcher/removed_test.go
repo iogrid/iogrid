@@ -315,3 +315,44 @@ func TestCheck_AStreamWithNothingNew(t *testing.T) {
 	e.mustHave("mac-1", true)
 	see("at once", false, false)
 }
+
+// A computer with a program is taken out: the program goes on elsewhere, and where the computer was is
+// forgotten. It is so whether gateway-bff says it or the computer asks once more, and not before.
+func TestRemoved_ItsPlaceIsForgotten(t *testing.T) {
+	for name, tell := range map[string]func(d *D, m store.Mac) error{
+		"gateway-bff says it": func(d *D, m store.Mac) error { return d.Release(bg, m.ProviderID) },
+		"the computer asks":   func(d *D, m store.Mac) error { _, _, err := d.Poll(bg, m); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.programs()
+			m := e.computer("pc", "ada")
+			w := e.run(d, "p", 1, 1, nil)
+			e.stage(d, e.hands(d, m, w), "ready")
+			has := func(address, country string, hours int) {
+				t.Helper()
+				got, err := e.st.Mac(bg, "pc")
+				if err != nil || got.Address != address || got.Country != country {
+					t.Errorf("%q in %q, %v; want %q in %q", got.Address, got.Country, err, address, country)
+				}
+				if h, err := e.st.HoursThere(bg, []string{"pc"}, d.now().Add(-2*time.Hour)); err != nil || h["pc"] != hours {
+					t.Errorf("%v hours, %v; want %d", h, err, hours)
+				}
+			}
+			if err := d.Release(bg, "pc"); !errors.Is(err, ErrNotRemoved) {
+				t.Fatal(err)
+			}
+			has("home of pc", "DE", 1)
+			e.remove("pc")
+			for range 2 {
+				if err := tell(d, m); err != nil {
+					t.Fatal(err)
+				}
+				has("", "", 0)
+			}
+			if st := e.now(w).Status; st == store.StatusRunning {
+				t.Errorf("the program is %s", st)
+			}
+		})
+	}
+}

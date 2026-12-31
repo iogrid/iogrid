@@ -26,7 +26,7 @@
 //      comments below).
 //
 // The production code under test (src/app/_layout.tsx +
-// src/app/(onboarding)/connect-wallet.tsx) exports the core
+// src/lib/onboarded.ts) exports the core
 // async helpers so the test can drive them directly without
 // spinning up a React renderer.
 
@@ -34,7 +34,7 @@ import {
   checkOnboardedAndRoute,
   ONBOARDED_FLAG_KEY,
 } from '../_layout';
-import { stampOnboardedAndContinue } from '../(onboarding)/connect-wallet';
+import { stampOnboardedAndContinue } from '../../lib/onboarded';
 import {
   __getRouter,
   __reset as __resetRouter,

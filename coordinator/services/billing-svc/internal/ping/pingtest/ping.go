@@ -4,6 +4,7 @@
 package pingtest
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -58,18 +59,22 @@ func seen(r *http.Request, sent []byte, status int, answer []byte) {
 
 // Ping is the gateway with one merchant.
 type Ping struct {
-	// Tokens and Secrets are those of the merchant: two of them while one is replaced.
+	// Tokens and Secrets are those of the merchant: two of them while one is replaced. Without
+	// Secrets there is no signature v1, as for a merchant who made his token himself.
 	Tokens, Secrets []string
-	PayTo           string // empty when no wallet can pay here
-	Page            int    // payments on one page of the list
-	Gaps            bool   // an empty page before each other one
-	Checkout        string // the address before the id of a payment
-	Live            bool   // its payments are for real money
+	// Endpoint is the name of the merchant, a part of what is signed with v2a.
+	Endpoint string
+	PayTo    string // empty when no wallet can pay here
+	Page     int    // payments on one page of the list
+	Gaps     bool   // an empty page before each other one
+	Checkout string // the address before the id of a payment
+	Live     bool   // its payments are for real money
 	// Behind is how long ago everything here happens: the list names nothing from right now.
 	// The buyer of a new payment has his time all the same.
 	Behind time.Duration
 
 	mu       sync.Mutex
+	pairs    []ed25519.PrivateKey // the newest first
 	instead  func(w http.ResponseWriter, r *http.Request) bool
 	payments map[string]*Payment
 	asked    map[string]wire.Order // by the id of the payment
@@ -86,11 +91,36 @@ func Key() string {
 	return "whsec_" + base64.StdEncoding.EncodeToString(raw)
 }
 
+// Pair makes a pair of keys for the signature v2a, a new one each time.
+func Pair() ed25519.PrivateKey {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return private
+}
+
 func New() *Ping {
 	return &Ping{
-		Tokens: []string{"token-" + Key()[6:]}, Secrets: []string{Key()}, PayTo: Wallet, Page: 2, Checkout: "https://pay.example.com/",
+		Tokens: []string{"token-" + Key()[6:]}, Secrets: []string{Key()}, Endpoint: "shop-" + strings.ToLower(rand.Text()[:8]),
+		PayTo: Wallet, Page: 2, Checkout: "https://pay.example.com/", pairs: []ed25519.PrivateKey{Pair()},
 		payments: map[string]*Payment{}, asked: map[string]wire.Order{}, byKey: map[string]struct{ body, id string }{},
 	}
+}
+
+// SignWith replaces the pairs of keys: two of them while one is replaced, the newest first.
+// From then on every message has a signature of each, and no other key is told to anybody.
+func (p *Ping) SignWith(pairs ...ed25519.PrivateKey) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pairs = slices.Clone(pairs)
+}
+
+// Pairs returns them. All merchants of one gateway can have the same.
+func (p *Ping) Pairs() []ed25519.PrivateKey {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.pairs)
 }
 
 func (p *Ping) now() time.Time { return time.Now().Add(-p.Behind).UTC().Truncate(time.Microsecond) }
@@ -264,7 +294,7 @@ func (p *Ping) Forget(id string, entirely bool) {
 	}
 }
 
-// Message writes an event and signs it with every secret, as of now.
+// Message writes an event and signs it with every secret and every key, as of now.
 func (p *Ping) Message(e Event) (http.Header, []byte) {
 	body, err := json.Marshal(e)
 	if err != nil {
@@ -286,6 +316,11 @@ func (p *Ping) Sign(body []byte, when time.Time) http.Header {
 		mac := hmac.New(sha256.New, key)
 		_, _ = fmt.Fprintf(mac, "%s.%s.%s", id, at, body)
 		signatures = append(signatures, "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+	}
+	hash := sha256.New()
+	_, _ = fmt.Fprintf(hash, "%s.%s.%s.%s", p.Endpoint, id, at, body)
+	for _, pair := range p.Pairs() {
+		signatures = append(signatures, "v2a,"+base64.StdEncoding.EncodeToString(ed25519.Sign(pair, hash.Sum(nil))))
 	}
 	h := http.Header{}
 	h.Set(wire.MessageID, id)
@@ -317,6 +352,7 @@ func (p *Ping) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"GET " + wire.Payments:  p.list,
 		"GET " + wire.Payment1:  p.read,
 		"POST " + wire.Cancel:   p.cancel,
+		"GET " + wire.EventKeys: p.eventKeys,
 	} {
 		calls.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
@@ -332,6 +368,7 @@ func (p *Ping) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			seen(r, body, status, raw)
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(status)
 			_, _ = w.Write(raw)
 		})
@@ -346,6 +383,14 @@ func no(status int) (int, any) {
 		f.Error.Code = "not_found"
 	}
 	return status, f
+}
+
+func (p *Ping) eventKeys(*http.Request, []byte) (int, any) {
+	said := wire.KeySet{EndpointID: p.Endpoint, Keys: []string{}}
+	for _, pair := range p.pairs {
+		said.Keys = append(said.Keys, "whpk_"+base64.StdEncoding.EncodeToString(pair.Public().(ed25519.PublicKey)))
+	}
+	return http.StatusOK, said
 }
 
 func (p *Ping) create(r *http.Request, body []byte) (int, any) {

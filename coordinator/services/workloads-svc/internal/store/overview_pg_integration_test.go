@@ -1,0 +1,105 @@
+//go:build integration
+
+package store
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestPostgres_WhatAnOperatorSees(t *testing.T) {
+	pool, done := newPostgresPool(t)
+	defer done()
+	wipeAndMigrate(t, pool)
+	ctx := t.Context()
+	s := NewPostgres(pool).(*pgStore)
+	const anna, ben = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	mac, mini := uuid.NewString(), uuid.NewString()
+	order := func(customer, kind, status, began, ended string, machines ...string) string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := pool.Exec(ctx, `INSERT INTO workloads (id, workspace_id, type, status, submitted_at, started_at, finished_at)
+			VALUES ($1, $2, $3, $4, now() - $5::interval, now() - $5::interval, now() - NULLIF($6, '')::interval)`, id, customer, kind, status, began, ended); err != nil {
+			t.Fatal(err)
+		}
+		for i, m := range machines {
+			if _, err := pool.Exec(ctx, `INSERT INTO workload_assignments (id, workload_id, provider_id, created_at, latest_status)
+				VALUES ($1, $2, $3, now() - $4::interval + make_interval(secs => $5), $6)`, uuid.New(), id, m, began, i, status); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	old := order(anna, "ios_build", "succeeded", "40 days", "39 days", mac)
+	two := order(anna, "ios_build", "succeeded", "3 hours", "2 hours", mini, mac)
+	bad := order(ben, "android_build", "failed", "90 minutes", "80 minutes", mac)
+	now := order(ben, "program", "running", "1 minute", "", mini)
+	waits := order(anna, "ios_build", "queued", "10 seconds", "")
+	if _, err := pool.Exec(ctx, `INSERT INTO build_macs (provider_id, last_poll_at, platforms, cannot_build) VALUES
+		($1, now(), '{ios,android}', 'it is busy'), ($2, now() - interval '1 day', '{}', 'old news')`, mac, mini); err != nil {
+		t.Fatal(err)
+	}
+
+	offers, err := s.Offers(ctx, time.Now().Add(-5*time.Minute))
+	if err != nil || len(offers) != 2 {
+		t.Fatalf("%+v, %v", offers, err)
+	}
+	for _, o := range offers {
+		switch o.ID {
+		case mac:
+			if !slices.Equal(o.Platforms, []string{"ios", "android"}) || o.CannotBuild != "it is busy" || o.Open != 0 || o.Month != 2 || o.Seconds != 3600+600 {
+				t.Errorf("the Mac: %+v", o)
+			}
+		case mini:
+			if len(o.Platforms) != 0 || o.CannotBuild != "" || o.Open != 1 || o.Month != 2 {
+				t.Errorf("the mini, silent since yesterday: %+v", o)
+			}
+		}
+	}
+
+	hour := time.Now().Add(-time.Hour)
+	for name, c := range map[string]struct {
+		which WhichOrders
+		want  []string
+	}{
+		"all":             {WhichOrders{Limit: 9}, []string{waits, now, bad, two, old}},
+		"the first two":   {WhichOrders{Limit: 2}, []string{waits, now}},
+		"open":            {WhichOrders{Limit: 9, OnlyOpen: true}, []string{waits, now}},
+		"of anna":         {WhichOrders{Limit: 9, Customer: anna}, []string{waits, two, old}},
+		"on the mini":     {WhichOrders{Limit: 9, Machine: mini}, []string{now, two}},
+		"before the hour": {WhichOrders{Limit: 9, Before: &hour}, []string{bad, two, old}},
+	} {
+		all, err := s.Orders(ctx, c.which)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, o := range all {
+			got = append(got, o.ID)
+			if o.ID == two && (o.Machine != mac || o.Computers != 2 || o.Customer != anna || o.Kind != "ios_build") {
+				t.Errorf("%s: %+v", name, o)
+			}
+			if o.ID == waits && (o.Machine != "" || o.Computers != 0 || o.Ended != nil) {
+				t.Errorf("%s: %+v", name, o)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+
+	days, err := s.OrderDays(ctx, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders, failed, seconds := 0, 0, int64(0)
+	for _, d := range days {
+		orders, failed, seconds = orders+d.Orders, failed+d.Failed, seconds+d.Seconds
+	}
+	if orders != 4 || failed != 1 || seconds != 3600+600 {
+		t.Errorf("three days: %+v", days)
+	}
+}

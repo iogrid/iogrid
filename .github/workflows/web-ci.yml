@@ -101,6 +101,9 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+        env:
+          # For what the website forgets of somebody who is gone (forget-gone.test.ts), skipped without it.
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
       - name: Test how the tests below get their ports
         run: node ../scripts/test-free-port.mjs

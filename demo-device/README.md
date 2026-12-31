@@ -205,6 +205,14 @@ What keeps an app from the machine (adb, its services, the sockets) is the same 
 - **An Android phone has a size** (`DEMO_SIZE`, `internal/android/size.go`), and may come back in another one. A phone has 4 by 4 icons on its home screen in each size. As a tablet
   it has 6 by 5, and the launcher keeps a list of its own for that, which has none of their apps at first (measured on 27 December 2026 with `SHORT=sizes`, `try/stay/sizes.go`). So the division goes with the data beside the names of the apps that have got their icon, and in another one they get it again (`icons.go`).
   The launcher of a phone that was a tablet would take a third list, with Android's own icons in it, so before Android starts it gets the word that it had before.
+- **An iPhone has a size**, too (`iphone_size.go`): each word is another simulated one, small an iPhone SE, normal the plain iPhone, large a Pro Max and tablet an iPad. Xcode has
+  no small one ready, so the program makes it, in a moment. A Mac whose Xcode cannot make it opens the usual one, and the page says so. What is kept are folders, and the next
+  opening lays them into the other model. An iPad arranges its home screen in another way, so the two lists go side by side (`home-screen`, `home-screen-tablet`), and whoever
+  has got an app while the phone was the other kind finds it on both.
+- **An iPad has windows** (iPadOS 26.5, measured with `SHORT=sizes`). An app that is made for the iPhone alone opens in one, about as wide as four fifths of the glass. The first press of Home
+  moves it aside, where it goes on, and the second one takes it off the glass; that is how Apple has it, and its owner can choose full screens in the settings. Somebody who
+  opens the home screen by its name only ever moves it aside. So at the end of a visit the program presses the button until every app is at rest (`allLeave`): many write
+  only then what was done last.
 - **A phone that was locked** in its last opening has programs of Android switched off in its data. Our own app in it is the sign for that: then all that we have switched off is
   switched on again, and our app goes last, so a phone that is cut off in the middle does the same at its next opening. What its owner switches off himself stays so.
 - **How an Android looks** is `android/look`: round icons of one kind, a wallpaper that `Wallpaper.java` draws, the time and the date where a bar for searching was, full

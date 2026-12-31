@@ -135,7 +135,7 @@ func TestThePortOfTheMailServer(t *testing.T) {
 func TestTheLimitsOfTheCredit(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
 	want := ledger.Limits{
-		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20, OpenPrograms: 50, ProgramsPerHour: 500,
+		MinutesPerDay: 1200, OpenBuilds: 10, BuildsPerHour: 100, WorkspaceOpenBuilds: 20, OpenPrograms: 50, ProgramsPerHour: 500, AIPerDay: 500 * ledger.Grid,
 		GrantMax: 1000 * ledger.Grid, GrantsPerDay: 10_000 * ledger.Grid, BookedPerDay: 10_000 * ledger.Grid,
 		EarningAge: 7 * 24 * time.Hour, WalletWait: 7 * 24 * time.Hour, SendAge: 7 * 24 * time.Hour, Site: "app.iogrid.org",
 		PayoutEvery: 24 * time.Hour,
@@ -160,6 +160,17 @@ func TestTheLimitsOfTheCredit(t *testing.T) {
 }
 
 // The checks against the chain are optional, so wrong settings must not stop the service.
+// A month of the VPN is sold only where somebody has said so.
+func TestTheMonthOfTheVPN(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x")
+	for value, sold := range map[string]bool{"": false, "false": false, "yes": false, "true": true} {
+		t.Setenv("IOGRID_VPN_MONTH_SOLD", value)
+		if cfg, err := Load(); err != nil || cfg.VPNMonths != sold {
+			t.Errorf("%q: sold %v, %v", value, cfg != nil && cfg.VPNMonths, err)
+		}
+	}
+}
+
 func TestTheConnectionToTheChain(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/billing")
 	const mint, wallet = "So11111111111111111111111111111111111111112", "11111111111111111111111111111111"

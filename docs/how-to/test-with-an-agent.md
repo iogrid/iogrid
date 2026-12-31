@@ -69,7 +69,7 @@ A text that begins with a dash goes behind two dashes: `type PHONE -- "-5"`.
 
 | | |
 |---|---|
-| `new [--platform android\|ios] [--size SIZE] [--name NAME] [--app FILE]...` | makes a phone, with or without apps. It starts nothing and costs nothing yet. `SIZE` is `small`, `normal`, `large` or `tablet`, for Android; without it a phone is `normal` |
+| `new [--platform android\|ios] [--size SIZE] [--name NAME] [--app FILE]...` | makes a phone, with or without apps. It starts nothing and costs nothing yet. `SIZE` is `small`, `normal`, `large` or `tablet`, which for `ios` is an iPad; without it a phone is `normal` |
 | `list` | the phones of your workspace that were made with a key: open or paused, the size, the apps with their package names, what a minute costs now, and what the phone has cost today |
 | `open PHONE [--idle 30m]` | starts it, or comes back to it |
 | `look PHONE [--out FILE]` | the texts, and the picture as `.jpg` or `.png` |
@@ -83,8 +83,8 @@ A text that begins with a dash goes behind two dashes: `type PHONE -- "-5"`.
 
 `PHONE` is its name or its id.
 
-**Does your app fit every screen?** Make one phone of each size and give all of them the same app. For the app they are 360 by 640, 411 by 914, 448 by 996
-and 800 by 1280 points.
+**Does your app fit every screen?** Make one phone of each size and give all of them the same app. For the app an Android phone is 360 by 640, 411 by 914, 448 by 996
+or 800 by 1280 points, and an iPhone 375 by 667, 402 by 874, 440 by 956 or, as an iPad, 820 by 1180.
 
 **Exit codes:** 0 done · 2 wrong use · 3 no such phone · 4 the phone is not open · 5 the text is not on the screen, or
 twice, or no field has the cursor, and nothing was touched · 6 the service says no, for example without credit · 7 the phone cannot do it, or not all of a text

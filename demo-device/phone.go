@@ -36,6 +36,7 @@ type phone struct {
 	udid, name string
 	runs       bool      // before we have switched it on
 	isNew      bool      // it never ran
+	model      model     // which one the order wants, and then which one it is
 	root       string    // where the files of its iOS are
 	system     string    // the version of that: 26.5
 	data       string    // where its own files are
@@ -69,9 +70,9 @@ type simulated struct {
 
 var number = regexp.MustCompile(`\d+`)
 
-// choose takes a phone from the list of simctl: the newest iOS, there the plain iPhone with the
+// choose takes a phone from the list of simctl: the newest iOS, there the one with this name. Without a name it is the plain iPhone with the
 // highest number, else any iPhone. A Pro has no other screen for an app, and it is larger to draw.
-func choose(list string) (simulated, error) {
+func choose(list, name string) (simulated, error) {
 	var all struct {
 		Devices map[string][]simulated `json:"devices"`
 	}
@@ -98,7 +99,7 @@ func choose(list string) (simulated, error) {
 		}
 		for _, p := range phones {
 			rest, is := strings.CutPrefix(p.Name, "iPhone ")
-			if !is {
+			if !is && name == "" || name != "" && p.Name != name {
 				continue
 			}
 			rank := [3]int{version(runtime)}
@@ -123,7 +124,7 @@ func (p *phone) find(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	chosen, err := choose(list)
+	chosen, err := p.takes(ctx, list)
 	if err != nil {
 		return err
 	}

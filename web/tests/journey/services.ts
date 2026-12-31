@@ -263,7 +263,6 @@ export async function startInstallation(administrators: string[]) {
       admin: app("admin", {
         IOGRID_ADMIN_HOST: "localhost",
         IOGRID_ADMIN_EMAILS: administrators.join(","),
-        IOGRID_PROVIDERS_RPC_URL: at("providers-svc"),
       }),
     };
     const all = Object.values(services);

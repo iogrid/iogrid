@@ -2,7 +2,7 @@
 
 import type { RegionRow } from '@/lib/coordinator';
 import type { TunnelState } from '@/lib/connection-gate';
-import { connectionNotice, homesOnline, noHomeFree, problemNotice } from '@/lib/connection-notice';
+import { connectionNotice, couldNotConnect, homesOnline, noHomeFree } from '@/lib/connection-notice';
 
 const region = (name: string, healthyProviders: number, totalProviders = 3): RegionRow => ({
   region: name,
@@ -65,7 +65,21 @@ it('names the region only when the person chose one', () => {
   expect(noHomeFree('eu-1').text).toContain('region you chose');
 });
 
-it('tells the person whether the VPN is off or on after a problem', () => {
-  expect(problemNotice('could-not-connect').text).toContain('it is off');
-  expect(problemNotice('could-not-switch-off').title).toBe('The VPN is still on');
+describe('a VPN that did not start', () => {
+  it('blames the place only when that one was silent', () => {
+    const silent = { domain: 'io.iogrid.tunnel', code: 4, text: 'no handshake' };
+    expect(couldNotConnect(silent).text).toContain('place does not answer');
+    const ownFault = { domain: 'io.iogrid.tunnel', code: 2, text: 'invalid inner CIDR' };
+    expect(couldNotConnect(ownFault).text).not.toContain('answer');
+    expect(couldNotConnect(ownFault).text).toContain('invalid inner CIDR (io.iogrid.tunnel 2)');
+    // The number 4 of iOS means something else.
+    const ofIOS = { domain: 'NEVPNConnectionErrorDomain', code: 4, text: 'No network' };
+    expect(couldNotConnect(ofIOS).text).toContain('No network');
+  });
+
+  it('says that it is off, also without a reason', () => {
+    expect(couldNotConnect(null).text).toBe(
+      'The VPN did not start, and it is off. Please try again.',
+    );
+  });
 });

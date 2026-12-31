@@ -1,0 +1,99 @@
+import CryptoKit
+import Foundation
+import Security
+
+/// Who this iPhone is for our server: a number that it has made up itself. No name, no mail, no phone number.
+struct Identity {
+    /// 16 digits.
+    let number: String
+    /// Follows from the number, so whoever knows it can be the same customer on another device.
+    let customer: String
+    let privateKey: String
+    let publicKey: String
+
+    var shown: String { stride(from: 0, to: number.count, by: 4).map { String(number.dropFirst($0).prefix(4)) }.joined(separator: " ") }
+
+    @MainActor private static var known: Identity?
+
+    /// The one of this iPhone. The first version of the app has left its number and its key at the same places, so
+    /// nobody becomes a new customer with this one. It fails while the phone is locked and the number is still kept as
+    /// that version kept it: then nobody may make up a new one.
+    @MainActor
+    static func mine() throws -> Identity {
+        if let known { return known }
+        let number: String
+        if let kept = try Keychain.read("iogrid.account.number") {
+            number = kept
+            Keychain.open("iogrid.account.number")
+        } else {
+            number = Self.number(from: (0..<8).map { _ in UInt8.random(in: .min ... .max) })
+            Keychain.keep(number, as: "iogrid.account.number")
+        }
+        let place = "io.iogrid.device.wg.privateKey"
+        let key: Curve25519.KeyAgreement.PrivateKey
+        if let kept = UserDefaults.standard.string(forKey: place).flatMap({ Data(base64Encoded: $0) }),
+           let old = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: kept) {
+            key = old
+        } else {
+            key = .init()
+            UserDefaults.standard.set(key.rawRepresentation.base64EncodedString(), forKey: place)
+        }
+        let me = Identity(
+            number: number, customer: customer(of: number), privateKey: key.rawRepresentation.base64EncodedString(),
+            publicKey: key.publicKey.rawRepresentation.base64EncodedString())
+        known = me
+        return me
+    }
+
+    static func number(from bytes: [UInt8]) -> String {
+        let whole = bytes.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        let digits = String(whole % 10_000_000_000_000_000)
+        return String(repeating: "0", count: 16 - digits.count) + digits
+    }
+
+    /// The first 16 bytes of the SHA-256 of the number, in the form of a random UUID (RFC 4122, version 4).
+    static func customer(of number: String) -> String {
+        var b = Array(SHA256.hash(data: Data(number.utf8)).prefix(16))
+        b[6] = b[6] & 0x0F | 0x40
+        b[8] = b[8] & 0x3F | 0x80
+        let hex = b.map { String(format: "%02x", $0) }.joined()
+        return [(0, 8), (8, 4), (12, 4), (16, 4), (20, 12)].map { String(hex.dropFirst($0.0).prefix($0.1)) }.joined(separator: "-")
+    }
+}
+
+/// The keychain of the iPhone, never copied to iCloud.
+enum Keychain {
+    private static func query(_ name: String) -> [CFString: Any] {
+        // As the first version of the app wrote them.
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "app:no-auth", kSecAttrAccount: Data(name.utf8), kSecAttrGeneric: Data(name.utf8)]
+    }
+
+    /// nil: there is none. An error: the iPhone does not give it now.
+    static func read(_ name: String) throws -> String? {
+        var found: CFTypeRef?
+        let ask = query(name).merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 }
+        switch SecItemCopyMatching(ask as CFDictionary, &found) {
+        case errSecSuccess: return (found as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        case errSecItemNotFound: return nil
+        default: throw Problem.locked
+        }
+    }
+
+    static func text(_ name: String) -> String? { (try? read(name)) ?? nil }
+
+    /// Lets it be read behind the lock too, for the buttons on the Lock Screen.
+    static func open(_ name: String) {
+        let how: [CFString: Any] = [kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        SecItemUpdate(query(name) as CFDictionary, how as CFDictionary)
+    }
+
+    static func keep(_ text: String, as name: String) {
+        let add = query(name).merging([
+            kSecValueData: Data(text.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]) { $1 }
+        SecItemDelete(query(name) as CFDictionary)
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func remove(_ name: String) { SecItemDelete(query(name) as CFDictionary) }
+}

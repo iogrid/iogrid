@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -78,6 +79,10 @@ func pretendWhisper(port string) {
 		if r.FormValue("prompt") == "end" {
 			os.Exit(3)
 		}
+		if r.FormValue("prompt") == "wait" {
+			<-r.Context().Done()
+			return
+		}
 		if r.FormValue("language") == "xx" {
 			w.WriteHeader(http.StatusUnprocessableEntity) // transcribe-server alone says this
 			return
@@ -102,8 +107,9 @@ func serve(port string) {
 	log.Fatal(http.Serve(l, nil)) //nolint:gosec // it is a test
 }
 
-// pretendSpeaker speaks as audio.cpp does: a loud second at once, and another one after the call /more. Any
-// field that it does not know is an error.
+// pretendSpeaker speaks as audio.cpp does: a loud second at once, and another one after the call /more. For "Pause" there
+// is a second and a half of silence between them, for "Fade" there is only the silence. Any field that it does not know
+// is an error.
 func pretendSpeaker(port string) {
 	more := make(chan bool)
 	http.HandleFunc("/health", func(http.ResponseWriter, *http.Request) {})
@@ -134,6 +140,11 @@ func pretendSpeaker(port string) {
 		case strings.HasPrefix(q.Input, "Wait"):
 			<-more
 			event(second)
+		case strings.HasPrefix(q.Input, "Pause"), strings.HasPrefix(q.Input, "Fade"):
+			event(`{"type":"speech.audio.delta","audio":"` + base64.StdEncoding.EncodeToString(make([]byte, 3*24000)) + `"}`)
+			if q.Input[0] == 'P' {
+				event(second)
+			}
 		case strings.HasPrefix(q.Input, "Fail"):
 			event(`{"type":"error","error":{"message":"Fail"}}`)
 			return
@@ -166,19 +177,15 @@ func pretendPiper() {
 	}
 }
 
-// pretendFfmpeg passes on a plain sound as it is.
+// pretendFfmpeg passes on a plain sound as it is. The sound of a customer is a WAV, and that of a voice has no head.
 func pretendFfmpeg() {
-	in := io.Reader(os.Stdin)
-	for i, a := range os.Args {
-		if a == "-i" && os.Args[i+1] != "pipe:0" {
-			b, _ := os.ReadFile(strings.TrimPrefix(os.Args[i+1], "file:"))
-			if !bytes.HasPrefix(b, []byte("RIFF")) {
-				os.Exit(1)
-			}
-			in = bytes.NewReader(b[44:])
+	if slices.Contains(os.Args, "-format_whitelist") {
+		head := make([]byte, 44)
+		if _, err := io.ReadFull(os.Stdin, head); err != nil || !bytes.HasPrefix(head, []byte("RIFF")) {
+			os.Exit(1)
 		}
 	}
-	_, _ = io.Copy(os.Stdout, in)
+	_, _ = io.Copy(os.Stdout, os.Stdin)
 }
 
 func tone(rate int, seconds float64) []byte {
@@ -214,22 +221,8 @@ func opened(t *testing.T, start func(context.Context, options) (engine, error), 
 	return s.URL, e
 }
 
-// clean says that no sound of a call has stayed.
-func clean(t *testing.T, dir string) {
-	t.Helper()
-	left, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range left {
-		if strings.HasPrefix(f.Name(), "sound-") {
-			t.Errorf("%s has stayed", f.Name())
-		}
-	}
-}
-
-func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string) {
-	t.Helper()
+// asForm is the body of a call, and its type.
+func asForm(sound []byte, fields ...string) (io.Reader, string) {
 	var b bytes.Buffer
 	f := multipart.NewWriter(&b)
 	for i := 0; i < len(fields); i += 2 {
@@ -238,7 +231,13 @@ func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string
 	part, _ := f.CreateFormFile("file", "sound")
 	_, _ = part.Write(sound)
 	_ = f.Close()
-	resp, err := http.Post(url+"/v1/audio/transcriptions", f.FormDataContentType(), &b)
+	return &b, f.FormDataContentType()
+}
+
+func hear(t *testing.T, url string, sound []byte, fields ...string) (int, string) {
+	t.Helper()
+	form, kind := asForm(sound, fields...)
+	resp, err := http.Post(url+"/v1/audio/transcriptions", kind, form)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,11 +292,21 @@ func TestTranscribe(t *testing.T) {
 	for seconds, want := range map[int]int{60: http.StatusOK, 61: http.StatusBadRequest} {
 		long := make([]byte, seconds*perSec)
 		status, body := hear(t, url, append(wavHead(16000, len(long)), long...))
-		if status != want || (want != http.StatusOK && !strings.Contains(body, "may be 1 minutes long")) {
+		if status != want || (want != http.StatusOK && !strings.Contains(body, `"A sound may be 1 minutes long. Please send it in parts."`)) { // iogridd reads its beginning
 			t.Errorf("%d seconds of 60: %d %s", seconds, status, body)
 		}
 	}
-	clean(t, o.scratch)
+
+	// Too slow is no fault of the program, and the next call goes on.
+	hurried := o
+	hurried.timeout = 2 * time.Second
+	inTime, _ := opened(t, startTranscribe, hurried)
+	if status, body := hear(t, inTime, whole, "prompt", "wait"); status != http.StatusGatewayTimeout || !strings.Contains(body, "It took too long.") {
+		t.Errorf("a call without an end: %d %s", status, body)
+	}
+	if status, body := hear(t, inTime, whole); status != http.StatusOK {
+		t.Errorf("the next one: %d %s", status, body)
+	}
 
 	if status, _ := hear(t, url, append(wavHead(16000, len(sound)), sound...), "prompt", "end"); status != http.StatusInternalServerError {
 		t.Errorf("a whisper that ends: %d", status)
@@ -318,6 +327,45 @@ func speak(t *testing.T, url, body string) (int, []byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	sound, err := io.ReadAll(resp.Body)
 	return resp.StatusCode, sound, err
+}
+
+// The keeper of a Mac allows no byte in a file, to none of its programs. A call is answered all the same, and an
+// engine that tries to write lives on.
+func TestNothingIsWrittenIntoAFile(t *testing.T) {
+	scratch, me := t.TempDir(), pretended(t)
+	socket, engine := filepath.Join(scratch, "ai.sock"), `echo a word > "$1/left"; shift; exec "$@"`
+	ai := exec.CommandContext(t.Context(), "/bin/sh", "-c", `ulimit -f 0 && exec "$@"`, "sh", os.Args[0], "ai-sound", "transcribe", "-listen", "unix:"+socket,
+		"-at-once", "1", "-scratch", scratch, "-ffmpeg", me.ffmpeg, "--", "/bin/sh", "-c", engine, "sh", scratch, os.Args[0], "pretend-whisper", "{socket}")
+	if err := ai.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- ai.Wait() }()
+	defer func() { _ = ai.Process.Signal(syscall.SIGTERM); <-ended }()
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}, Timeout: 20 * time.Second}
+	for began := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		if resp, err := client.Get("http://ai/health"); err == nil {
+			_ = resp.Body.Close()
+			break
+		} else if time.Since(began) > 20*time.Second {
+			t.Fatal(err)
+		}
+	}
+	sound := tone(16000, 1)
+	form, kind := asForm(append(wavHead(16000, len(sound)), sound...))
+	resp, err := client.Post("http://ai/v1/audio/transcriptions", kind, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "waterfall") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	if left, err := os.ReadFile(filepath.Join(scratch, "left")); err != nil || len(left) > 0 {
+		t.Errorf("the engine has not tried, or could write: %q, %v", left, err)
+	}
 }
 
 // The keeper was killed before ai-sound could look who its parent is.
@@ -477,6 +525,13 @@ func TestSpeakWhileItIsMade(t *testing.T) {
 	if whole := append(first, rest...); err != nil || !bytes.HasSuffix(whole, append(said, end...)) || len(whole) > len(said)+len(end)+4096 {
 		t.Errorf("%d bytes, %v", len(whole), err)
 	}
+	loud := bytes.Repeat([]byte{0x40, 0x1f}, 24000)
+	if _, sound, err := speak(t, url, `{"input":"Pause for a second and a half.","voice":"a","response_format":"wav"}`); err != nil || !bytes.HasSuffix(sound, slices.Concat(loud, make([]byte, 24000), loud, end)) {
+		t.Errorf("a long pause: %d bytes, %v", len(sound), err)
+	}
+	if _, sound, err := speak(t, url, `{"input":"Fade away.","voice":"a","response_format":"wav"}`); err != nil || !bytes.HasSuffix(sound, append(loud, make([]byte, 2*24000*275/1000)...)) {
+		t.Errorf("a long silence at the end: %d bytes, %v", len(sound), err)
+	}
 	for _, text := range []string{"Fail please.", "Break off."} {
 		if status, _, err := speak(t, url, `{"input":"`+text+`","voice":"a","response_format":"wav"}`); status == http.StatusOK && err == nil {
 			t.Errorf("%s: half a sound is taken for a whole one", text)
@@ -488,6 +543,167 @@ func TestSpeakWhileItIsMade(t *testing.T) {
 	o.voices["c"] = "/c.exe"
 	if _, err := startSpeak(t.Context(), o); err == nil {
 		t.Error("it is ready with a voice that does not speak")
+	}
+}
+
+// Louder by the same factor from its first sample to its last, never above the ceiling, and not one sample more or less.
+func TestLouder(t *testing.T) {
+	const rate, decibels = 44100, 13
+	// Quiet words, one that is much too loud when it is raised, and quiet ones again.
+	var said []byte
+	for i := range rate {
+		high := 1500.0
+		if i > rate/3 && i < rate/2 {
+			high = 20000
+		}
+		said = binary.LittleEndian.AppendUint16(said, uint16(int16(high*math.Sin(float64(i)*2*math.Pi*220/rate))))
+	}
+	at := func(sound []byte, i int) float64 { return float64(int16(binary.LittleEndian.Uint16(sound[2*i:]))) }
+	whole := newLouder(rate, decibels)
+	first := whole.hear(said)
+	if late := (len(said) - len(first)) / 2; late > rate/200 {
+		t.Errorf("%d samples are held back", late)
+	}
+	loud := append(first, whole.rest()...)
+	if len(loud) != len(said) {
+		t.Fatalf("%d bytes came out of %d", len(loud), len(said))
+	}
+	factor, high := math.Pow(10, decibels/20.0), 0.0
+	for i := range len(said) / 2 {
+		v, usual := at(loud, i), at(said, i)*factor
+		high = max(high, math.Abs(v))
+		// The loud word begins after a third of a second and ends after half of one: five milliseconds before it the
+		// voice begins to give way, and 0.4 s after it nothing is left of that.
+		if far := i < rate/3-rate/200 || i > rate*9/10; far && math.Abs(v-usual) > 2 || math.Abs(v) > math.Abs(usual)+1 || v*usual < 0 {
+			t.Fatalf("sample %d is %g, and louder alone it is %g", i, v, usual)
+		}
+	}
+	if high > ceiling*(1<<15)+1 || high < ceiling*(1<<15)*0.97 {
+		t.Errorf("the loudest sample is %g, the ceiling %g", high, ceiling*(1<<15))
+	}
+	// The pieces come as they come, also with half a sample at the end.
+	pieces, together := newLouder(rate, decibels), []byte(nil)
+	for from, n := 0, 1; from < len(said); from, n = from+n, n*2+1 {
+		n = min(n, len(said)-from)
+		together = append(together, pieces.hear(said[from:from+n])...)
+	}
+	if together = append(together, pieces.rest()...); !bytes.Equal(together, loud) {
+		t.Error("in pieces it is another sound")
+	}
+	// A voice that nobody makes louder is given on byte for byte.
+	if same := newLouder(rate, 0); !bytes.Equal(append(same.hear(said[:7]), same.rest()...), said[:7]) {
+		t.Error("another voice is changed too")
+	}
+}
+
+// Louder in the stream too: the customer hears the beginning while the engine still speaks, and the end is not lost.
+func TestSpeakLouderWhileItIsMade(t *testing.T) {
+	o := pretended(t)
+	o.engine, o.voices = append(o.engine, "pretend-speaker", "{socket}"), map[string]string{"a": "/a.npy", "b": "/b.npy"}
+	o.atOnce, o.voiceAs, o.rate, o.louder = 1, "voice_file", 24000, map[string]float64{"b": 6}
+	url, _ := opened(t, startSpeak, o)
+	resp, err := http.Post(url+"/v1/audio/speech", "application/json", strings.NewReader(`{"input":"Wait for me.","voice":"b","response_format":"wav"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	first := make([]byte, 40000)
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(o.scratch, "engine-0.sock"))
+	}}}
+	if _, err := server.Get("http://engine/more"); err != nil {
+		t.Fatal(err)
+	}
+	rest, err := io.ReadAll(resp.Body)
+	alone := newLouder(24000, 6)
+	want := append(alone.hear(append(bytes.Repeat([]byte{0x40, 0x1f}, 2*24000), tail(24000, 8000)...)), alone.rest()...)
+	if whole := append(first, rest...); err != nil || !bytes.HasSuffix(whole, want) || len(whole) > len(want)+4096 {
+		t.Errorf("%d bytes, want %d and a head; %v", len(whole), len(want), err)
+	}
+	// The other voice stays as it is.
+	_, sound, err := speak(t, url, `{"input":"And again.","voice":"a","response_format":"wav"}`)
+	if want := append(bytes.Repeat([]byte{0x40, 0x1f}, 24000), tail(24000, 8000)...); err != nil || !bytes.HasSuffix(sound, want) {
+		t.Errorf("the other voice: %d bytes, %v", len(sound), err)
+	}
+	o.louder = map[string]float64{"c": 6}
+	if _, err := startSpeak(t.Context(), o); err == nil {
+		t.Error("it is ready with a louder voice that is not there")
+	}
+	for by, right := range map[string]bool{"b=13": true, "b=6.5": true, "b": false, "b=": false, "b=x": false, "b=0": false, "b=-3": false, "b=21": false, "b=NaN": false, "b=Inf": false} {
+		if err := o.raise(by); (err == nil) != right {
+			t.Errorf("-louder %s: %v", by, err)
+		}
+	}
+}
+
+// A long silence becomes a natural one, and every word stays, also a quiet one between two silences.
+func TestShorter(t *testing.T) {
+	const rate = 44100
+	hum := func(seconds, high float64) (b []byte) {
+		for i := range int(math.Round(rate * seconds)) {
+			b = binary.LittleEndian.AppendUint16(b, uint16(int16(high*math.Sin((float64(i)+0.5)*2*math.Pi*233/rate))))
+		}
+		return b
+	}
+	// The silence of a loud voice is as loud as a quiet word of a soft one: only the voice itself tells them apart.
+	for _, high := range []float64{16000, 400} {
+		word, quietWord, silence := hum(0.5, high), hum(0.2, high/30), func(seconds float64) []byte { return hum(seconds, high/1000) }
+		said := slices.Concat(word, silence(1.2), quietWord, silence(1), word, silence(0.6), word, silence(1))
+		// words are the samples of a sound that are no silence, silences the lengths of what is between them, in seconds.
+		split := func(sound []byte) (words []int16, silences []float64) {
+			last, before := 0, 0
+			for i := range len(sound)/2 + 1 {
+				v := 32767
+				if i < len(sound)/2 {
+					v = int(int16(binary.LittleEndian.Uint16(sound[2*i:])))
+				}
+				if float64(max(v, -v)) > high/900 {
+					if i-last > rate/50 {
+						silences = append(silences, math.Round(float64(i-last)/rate*100)/100)
+					}
+					words, last = append(words, int16(v)), i
+				} else if step := v - before; float64(max(step, -step)) > high/900 && i-last > rate/500 {
+					t.Errorf("voice %g: sample %d is a click of %d", high, i, step)
+				}
+				before = v
+			}
+			return words, silences
+		}
+		whole := newShorter(rate)
+		// As long as somebody speaks, and in a quarter of a second after it, nothing is held back.
+		first := whole.hear(said[:3*rate/2])
+		if len(first) != 3*rate/2 {
+			t.Errorf("voice %g: %d bytes of the beginning wait", high, 3*rate/2-len(first))
+		}
+		heard := slices.Concat(first, whole.hear(said[3*rate/2:]), whole.rest())
+		wanted, _ := split(said)
+		words, silences := split(heard)
+		if !slices.Equal(words, wanted) {
+			t.Errorf("voice %g: %d samples of the words are left of %d, or they are others", high, len(words), len(wanted))
+		}
+		if want := []float64{0.5, 0.5, 0.6, 0.28}; !slices.Equal(silences, want) {
+			t.Errorf("voice %g: silences of %v seconds, want %v", high, silences, want)
+		}
+		// The pieces come as they come, also with half a sample at the end.
+		pieces, together := newShorter(rate), []byte(nil)
+		for from, n := 0, 1; from < len(said); from, n = from+n, n*2+1 {
+			n = min(n, len(said)-from)
+			together = append(together, pieces.hear(said[from:from+n])...)
+		}
+		if together = append(together, pieces.rest()...); !bytes.Equal(together, heard) {
+			t.Errorf("voice %g: in pieces it is another sound", high)
+		}
+		// A voice may end in the middle of a piece, and right after a word.
+		for _, all := range [][]byte{said[:2*rate/2+2*100], said[:3*rate/2+2*rate/5+2*7]} {
+			end := newShorter(rate)
+			got := append(end.hear(all), end.rest()...)
+			if want := min(len(all), 2*(rate/2+rate*3/10)); len(got) > want || len(got) < want-2*rate/30 {
+				t.Errorf("voice %g: %d bytes of %d when it ends there", high, len(got), len(all))
+			}
+		}
 	}
 }
 
@@ -508,12 +724,27 @@ func TestTail(t *testing.T) {
 	}
 }
 
+// At the usual speed no filter may hold back the first sound and lose the last one.
+func TestTempo(t *testing.T) {
+	for speed, want := range map[float64]string{1: "anull", 1.5: "atempo=1.5", 4: "atempo=4", 0.5: "atempo=0.5", 0.25: "atempo=0.5,atempo=0.5"} {
+		if got := tempo(speed); got != want {
+			t.Errorf("%g: %s, want %s", speed, got, want)
+		}
+	}
+}
+
 func TestSentences(t *testing.T) {
 	for text, want := range map[string][]string{
 		"Hello.": {"Hello."},
 		"The value is 3.5 here, or more. Is it?\nYes":   {"The value is 3.5 here, or more.", "Is it?", "Yes"},
 		"Dr. Who is a man of time and space.  Next one": {"Dr. Who is a man of time and space.", "Next one"},
 		" \n ... ": nil,
+		// No breath where the sentence goes on.
+		"I have asked our good friend Dr. Smith for it. He is in.": {"I have asked our good friend Dr. Smith for it.", "He is in."},
+		"There are other ways to do it, e.g. The Hague way. So?":   {"There are other ways to do it, e.g. The Hague way.", "So?"},
+		"It was written by the good J. R. Miller from The Hague.":  {"It was written by the good J. R. Miller from The Hague."},
+		"We have pears, apples, nuts etc. on the table. And tea.":  {"We have pears, apples, nuts etc. on the table.", "And tea."},
+		"Agent 7 built version 0.1.16 at 15:13. It costs $3.75.":   {"Agent 7 built version 0.1.16 at 15:13.", "It costs $3.75."},
 	} {
 		if got := sentences(text); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)

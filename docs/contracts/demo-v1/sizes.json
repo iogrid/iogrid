@@ -4,5 +4,11 @@
     {"size": "normal", "width": 720, "height": 1600, "density": 280},
     {"size": "large", "width": 784, "height": 1744, "density": 280},
     {"size": "tablet", "width": 1000, "height": 1600, "density": 200}
+  ],
+  "ios": [
+    {"size": "small", "points_wide": 375, "points_high": 667},
+    {"size": "normal", "points_wide": 402, "points_high": 874},
+    {"size": "large", "points_wide": 440, "points_high": 956},
+    {"size": "tablet", "points_wide": 820, "points_high": 1180}
   ]
 }

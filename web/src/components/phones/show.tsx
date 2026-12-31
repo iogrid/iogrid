@@ -235,7 +235,7 @@ function Form({ workspace, app, all, ready, onMade, onOther }: { workspace: stri
                 </Button>
               </div>
             ) : null}
-            {sizes ? <Sizes all={sizes} now={size} label="On how large a phone?" disabled={busy} onPick={setSize} /> : null}
+            {sizes ? <Sizes kind={app.platform} all={sizes} now={size} label="On how large a phone?" disabled={busy} onPick={setSize} /> : null}
             <Choices label="How much can they use it?">
               <Choice name={names} value="all" title="As long as they like" more="The link works until you end it." checked={!limits} disabled={busy} onChange={() => setLimits(false)} />
               <Choice name={names} value="limit" title="With a limit" more="So many times, so many minutes, until a day." checked={limits} disabled={busy} onChange={() => setLimits(true)} />

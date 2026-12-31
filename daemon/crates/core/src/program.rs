@@ -12,6 +12,8 @@
 //!   new version in the place of this one.
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -44,6 +46,11 @@ const DAY: Duration = Duration::from_secs(24 * 3600);
 /// Root is never at the change for so long: then its last word was lost, on a full disk for
 /// example.
 const CHANGE: Duration = Duration::from_secs(3600);
+/// A MacBook with a closed lid wakes for seconds, a few times in an hour. No version comes in so short a time, so it
+/// then stays awake for one try: the download, the change and the proof of the new one.
+const AWAKE: Duration = Duration::from_secs(15 * 60);
+/// From the beginning of one such try to the next.
+const AWAKE_AGAIN: Duration = Duration::from_secs(3600);
 
 /// The two files between this program and root.
 #[derive(Debug, Clone)]
@@ -210,6 +217,8 @@ struct Now {
     state: State,
     why: String,
     held_since: Option<Instant>,
+    /// When this machine began to stay awake for a new version. The clock of an [`Instant`] stands while a Mac sleeps.
+    awake_since: Option<SystemTime>,
     /// Root could read then that it should make the change.
     begun: Option<Instant>,
     reached: bool,
@@ -300,6 +309,29 @@ fn next(
     }
 }
 
+/// Whether so much time is over since then, sleep counted. Also when somebody has set the clock back.
+fn over(since: SystemTime, time: Duration) -> bool {
+    since.elapsed().map_or(true, |it| it >= time)
+}
+
+/// Keep a Mac awake so long. On its battery it only does not fall asleep by itself, and closing the lid still ends that;
+/// on mains power nothing sends it to sleep. With a group of its own it outlives this program, whose place the new one
+/// takes in the middle of it.
+fn stay_awake(time: Duration) {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = tokio::process::Command::new("/usr/bin/caffeinate");
+        command.args(["-i", "-s", "-t", &time.as_secs().to_string()]);
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        match command.stderr(Stdio::null()).process_group(0).spawn() {
+            Ok(_) => tracing::info!(?time, "this Mac stays awake for the new version"),
+            Err(e) => tracing::warn!(error = %e, "this Mac may sleep before the new version"),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = time;
+}
+
 /// Whether root changes the program now, or may have begun: `begun` is how long ago it could read
 /// that wish for the last time. It says `Installing` first of all.
 fn is_root_at_it(word: Option<&(Said, Duration)>, begun: Option<Duration>) -> bool {
@@ -342,17 +374,18 @@ impl Program {
     {
         let base = base.trim_end_matches('/');
         let url = format!("{base}/api/v1/providers/{provider_id}/program");
-        let mut last: Option<(Instant, Report)> = None;
+        // By the clock on the wall: after a sleep it asks at once, and not when it was awake for a minute.
+        let mut last: Option<(SystemTime, Report)> = None;
         // Root may be at work.
         self.go_on();
         loop {
             let traffic = traffic().await;
             self.now.lock().traffic = traffic;
             let report = self.report();
-            let told = |(at, what): &(Instant, Report)| at.elapsed() < ASK && *what == report;
+            let told = |(at, what): &(SystemTime, Report)| !over(*at, ASK) && *what == report;
             if !last.as_ref().is_some_and(told) {
                 self.ask(http, &url, &report).await;
-                last = Some((Instant::now(), report));
+                last = Some((SystemTime::now(), report));
             }
             self.go_on();
             tell(self.words());
@@ -449,12 +482,21 @@ impl Program {
         if next.hold == Hold::No && is_root_at_it(word.as_ref(), begun) {
             // Whatever we want by now. And this may be the new program: root can still take it
             // away, so nobody comes before it has proved itself.
-            let new = word.is_some_and(|(it, _)| it.version > self.own);
+            let new = word.as_ref().is_some_and(|(it, _)| it.version > self.own);
             let state = if new { State::Installing } else { next.state };
             next = Next::new(state, Hold::New, None);
         }
         if matches!(next.wish, Some(Wish::Install(_))) {
             now.begun = Some(Instant::now());
+        }
+        let comes = go
+            && (next.wish.is_some()
+                || said.is_some_and(|(it, _)| {
+                    matches!(it.step, Step::Fetching | Step::Ready | Step::Installing)
+                }));
+        if comes && now.awake_since.is_none_or(|it| over(it, AWAKE_AGAIN)) {
+            now.awake_since = Some(SystemTime::now());
+            stay_awake(AWAKE);
         }
         if now.offer.as_ref().is_some_and(|it| it.now) {
             // The service takes all away in a few minutes, however far the new version is.
@@ -815,6 +857,37 @@ mod tests {
         );
         mac.hears(200, offer).await;
         assert_eq!(mac.told()["why"], "it does not start");
+    }
+
+    /// Its lid is closed, so it sleeps again after some seconds.
+    #[tokio::test]
+    async fn a_mac_stays_awake_for_a_version_that_comes() {
+        let mac = Machine::new(true).await;
+        let since = |mac: &Machine| mac.program.now.lock().awake_since;
+        mac.hears(200, serde_json::json!({"version": "9.0.1", "way": "offer"}))
+            .await;
+        assert_eq!(since(&mac), None, "nobody has said yes to it");
+        mac.hears(200, serde_json::json!({"version": "9.0.1", "go": true}))
+            .await;
+        let first = since(&mac).unwrap();
+        mac.root_says(Step::Fetching, "");
+        mac.root_says(Step::Ready, "");
+        assert_eq!(since(&mac), Some(first), "one try, not one for each step");
+
+        // The download has broken off. It does not stay awake for the pause, only for the next try.
+        let before = SystemTime::now() - AWAKE_AGAIN;
+        mac.program.now.lock().awake_since = Some(before);
+        mac.root_says(Step::Later, "the line was cut");
+        assert_eq!(since(&mac), Some(before));
+        mac.root_says(Step::Fetching, "");
+        assert!(since(&mac).unwrap() > before);
+
+        let hour = Duration::from_secs(3600);
+        assert!(over(SystemTime::now() - ASK, ASK) && !over(SystemTime::now(), ASK));
+        assert!(
+            over(SystemTime::now() + hour, ASK),
+            "the clock was set back"
+        );
     }
 
     #[tokio::test]

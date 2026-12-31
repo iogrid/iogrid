@@ -5,15 +5,20 @@
 # the graphics chip there cannot do all that a real one can. That one is measured by the Mac itself.
 #
 #   try.sh [part ...]     in the folder of the repository; parts: tools pack list program models all listens voices tests
+#
+# With next in place of pack it takes the last pack out of its release and changes only ai-sound (new-sound.sh). That
+# saves the hour of building, and it tries the very files that are published.
 set -uo pipefail
 [ $# -gt 0 ] || set -- tools pack list program models all listens voices tests
 R=$(pwd -P)
 B=/private/var/tmp/iogrid-ai
-NAME=ai-mac-1
+NAME=ai-mac-3
+# The release that has the models, as PACK.models says it.
+MODELS=ai-mac-1
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 CARGO_TERM_COLOR=never
 # iogridd reads whole files again and again: a program without any optimization is too slow for that.
 export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0 VERGEN_GIT_SHA=${VERGEN_GIT_SHA:-try}
-mkdir -p out "$B/files/$NAME"
+mkdir -p out "$B/files/$NAME" "$B/files/$MODELS"
 
 # quiet <name> <command ...>: a long log stays in a file, and its end is shown when the step fails.
 quiet() {
@@ -37,6 +42,17 @@ pack() {
         bash images/ai-mac/build.sh "${NAME##*-}" images/ai-sound "$part" || return 1
     done
     wait
+}
+
+next() {
+    local last=ai-mac-$((${NAME##*-} - 1))
+    quiet go brew install go || return 1
+    curl -sSfL --retry 9 --retry-all-errors -o "out/$last.tar.gz" "https://releases.iogrid.org/$last/$last.tar.gz" || return 1
+    quiet next bash images/ai-mac/new-sound.sh "out/$last.tar.gz" "${NAME##*-}" out || return 1
+    tail -n 1 out/next.log
+    mkdir -p work && mv "out/work/$NAME" work/ || return 1
+    grep -q "files_sha256: \"$(shasum -a 256 "work/$NAME/files.sha256" | cut -c1-64)\"" daemon/crates/workload-ai/src/list.rs &&
+        echo "every file is the one that list.rs names" || echo "list.rs names other files"
 }
 
 # What list.rs has to say about this pack.
@@ -89,14 +105,14 @@ in_time() {
 }
 
 # get <file>: iogridd compares it with its list, so nothing is compared here.
-get() { curl -sSfL --retry 9 --retry-all-errors -C - -o "$B/files/$NAME/$1" "https://huggingface.co/$(sed -n "s|^$1 ||p" images/ai-mac/models.txt)"; }
+get() { curl -sSfL --retry 9 --retry-all-errors -C - -o "$B/files/$MODELS/$1" "https://huggingface.co/$(sed -n "s|^$1 ||p" images/ai-mac/models.txt)"; }
 models() {
     local one
     for one in cohere-transcribe-2.0-Q8_0.gguf ggml-small.en.bin ggml-small.en-encoder.mlmodelc.zip backbone-ptq.gguf zac-keep2.gguf spk-encoder.gguf \
         zonos3-savannah.codes.npy zonos3-wyatt.codes.npy; do
         get $one || return 1
     done
-    ls -l "$B/files/$NAME"
+    ls -l "$B/files/$MODELS"
 }
 
 # What the service would hear, and one answer of each model that works.
@@ -117,6 +133,7 @@ boxed() {
     local scratch=$1 model=$2
     shift 2
     mkdir -p "$scratch"
+    ulimit -f 0 -c 0
     cd "$scratch" && exec env -i PATH="$scratch" HOME="$scratch" TMPDIR="$scratch" /usr/bin/sandbox-exec \
         -D PACK="$R/work/$NAME" -D MODEL="$model" -D SCRATCH="$scratch" -f "$R/daemon/crates/workload-ai/src/native.sb" "$@"
 }
@@ -131,7 +148,7 @@ ready() { # <socket> <process>
 # The virtual machine has 8 GB of memory, so iogridd would not take the largest listener there. It is started by hand, first
 # on the virtual graphics chip and then on the processor.
 listens() {
-    local P=$R/work/$NAME M=$B/files/$NAME way w it
+    local P=$R/work/$NAME M=$B/files/$MODELS way w it
     for way in "" --processor; do
         w=$B/listens$way
         boxed "$w" "$M" "$P/bin/ai-sound" transcribe -longest 15m -listen "unix:$w/ai.sock" -at-once 1 -scratch "$w" -ffmpeg "$P/bin/ffmpeg" -warm "$P/sample.wav" -- \
@@ -155,9 +172,10 @@ listens() {
 
 # The virtual graphics chip lacks an operation that ZONOS3 needs (NORM). So here it speaks on the processor, and whisper writes it down.
 voices() {
-    local P=$R/work/$NAME M=$B/files/$NAME s=$B/speaks w=$B/hears one text
+    local P=$R/work/$NAME M=$B/files/$MODELS s=$B/speaks w=$B/hears one text
     boxed "$s" "$M" "$P/bin/ai-sound" speak -listen "unix:$s/ai.sock" -at-once 1 -scratch "$s" -ffmpeg "$P/bin/ffmpeg" \
-        -voice-as reference_codes_file -rate 44100 -voice "savannah=$M/zonos3-savannah.codes.npy" -voice "wyatt=$M/zonos3-wyatt.codes.npy" -- \
+        -voice-as reference_codes_file -rate 44100 -voice "savannah=$M/zonos3-savannah.codes.npy" -voice "wyatt=$M/zonos3-wyatt.codes.npy" \
+        -louder savannah=13 -louder wyatt=3.7 -- \
         "$P/bin/audiocpp_server" --model "$M/backbone-ptq.gguf" --family zonos3 --model-id voice --mode streaming --backend cpu --no-ui --host "unix:{socket}" &
     local speaks=$!
     boxed "$w" "$M" "$P/bin/ai-sound" transcribe -listen "unix:$w/ai.sock" -at-once 1 -scratch "$w" -ffmpeg "$P/bin/ffmpeg" -fit -- \
@@ -192,7 +210,7 @@ for part in "$@"; do
     [ "$part" != tools ] || PATH="$(brew --prefix rustup)/bin:$PATH"
     echo "== $part: exit $rc after $((SECONDS - began)) s"
     [ $rc = 0 ] || bad=1
-    case "$part-$rc" in tools-0 | pack-0 | list-0 | program-0 | models-0 | all-* | listens-* | voices-* | tests-*) ;; *) exit 1 ;; esac
+    case "$part-$rc" in tools-0 | pack-0 | next-0 | list-0 | program-0 | models-0 | all-* | listens-* | voices-* | tests-*) ;; *) exit 1 ;; esac
 done
 rm -rf "$B"
 exit $bad

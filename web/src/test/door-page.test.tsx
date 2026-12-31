@@ -104,6 +104,7 @@ describe("the page that was wanted", () => {
     // Somebody who typed /pc: nobody knows yet which one it is.
     expect(after("/macs/new/get")).toBe("Then you get ioGrid for your computer.");
     expect(after("/connect")).toBe("Then we connect this Mac.");
+    expect(after("/use/vpn")).toBe("Then your iPhone gets its way through your own home.");
     expect(after("/home")).toBe("");
   });
 

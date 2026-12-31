@@ -22,8 +22,8 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
 use tokio_tungstenite::{client_async_with_config, WebSocketStream};
 use url::{Host, Url};
 
-use crate::serve::{serve, Line};
-use crate::{Key, Message, Why, MAX_BINARY, MOVE_WITHIN, PATH, PROTOCOL};
+use crate::serve::{serve, Line, Within};
+use crate::{Helping, Helps, Key, Message, Why, MAX_BINARY, MOVE_WITHIN, PATH, PROTOCOL};
 
 /// What a computer waits before it comes again: twice as long each time, from the first to the second.
 const FIRST_WAIT: Duration = Duration::from_millis(500);
@@ -41,41 +41,44 @@ const OPEN_WITHIN: Duration = Duration::from_secs(20);
 /// One WebSocket, over TLS or not.
 pub(crate) type Socket = WebSocketStream<Box<dyn Stream>>;
 
-/// Keeps the line to ioGrid open and lets its requests in at the door. It returns when `end` is true, and when
-/// another program with the same credential has the line (`replaced`): then it is for the owner to say which of
-/// the two is right, by starting this one anew. No request is under way any more when it has returned.
+/// Keeps the line to ioGrid open and lets its requests in at the door, and those of the person's own iPhone to
+/// `help`. Without a door it is open only while that has a place. It returns when `end` is true, and with `true`
+/// when another program with the same credential has the line (`replaced`): then it is for the owner to say which
+/// of the two is right, by starting this one anew. No request is under way any more when it has returned.
 ///
 /// `base_url` is the address of the service for the other calls of this computer, `authorization` the whole
 /// header as they send it. `up` says whether the line stands. Only then the poll may ask for a program.
 pub async fn keep_open(
     base_url: String,
     authorization: HeaderValue,
-    door: Arc<dyn Door>,
+    door: Option<Arc<dyn Door>>,
+    help: Option<Arc<dyn Helps>>,
     up: watch::Sender<bool>,
     mut end: watch::Receiver<bool>,
-) {
+) -> bool {
     let mut lines = JoinSet::new();
-    let keeper = match Keeper::new(&base_url, authorization, door, up) {
+    let keeper = match Keeper::new(&base_url, authorization, Within { door, help }, up) {
         Ok(keeper) => keeper,
         Err(e) => {
             tracing::error!(error = %e, "the address for the line is none");
             let _ = end.wait_for(|end| *end).await;
-            return;
+            return false;
         }
     };
-    tokio::select! {
+    let replaced = tokio::select! {
         // An error: whoever could have said it is gone.
-        _ = end.wait_for(|end| *end) => {}
-        () = keeper.keep(&mut lines) => {}
-    }
+        _ = end.wait_for(|end| *end) => false,
+        () = keeper.keep(&mut lines) => true,
+    };
     lines.shutdown().await;
+    replaced
 }
 
 pub(crate) struct Keeper {
     url: Url,
     ws: String,
     authorization: HeaderValue,
-    door: Arc<dyn Door>,
+    within: Within,
     up: Arc<Up>,
     tls: Arc<ClientConfig>,
     /// How long a second is. Shorter in tests.
@@ -132,7 +135,7 @@ impl Keeper {
     pub(crate) fn new(
         base_url: &str,
         mut authorization: HeaderValue,
-        door: Arc<dyn Door>,
+        within: Within,
         up: watch::Sender<bool>,
     ) -> Result<Self, String> {
         authorization.set_sensitive(true); // it stands in no log
@@ -153,7 +156,7 @@ impl Keeper {
             url,
             ws,
             authorization,
-            door,
+            within,
             up: Arc::new(Up(Mutex::new(0), up)),
             tls: tls(roots),
             second: 1.0,
@@ -164,22 +167,53 @@ impl Keeper {
         time.mul_f64(self.second)
     }
 
+    /// Returns once there is something here that needs a line, with the place for its hello.
+    async fn needed(&self, place: &mut watch::Receiver<Option<Helping>>) -> Option<Helping> {
+        if self.within.door.is_some() {
+            return place.borrow_and_update().clone();
+        }
+        let there = place.wait_for(Option::is_some).await.map(|p| p.clone());
+        match there {
+            Ok(place) => place,
+            Err(_) => std::future::pending().await, // it will never help
+        }
+    }
+
     /// Returns when another program has the line.
     pub(crate) async fn keep(&self, lines: &mut JoinSet<Option<Why>>) {
         let mut key = None;
         let mut tries = 0;
         let mut next_pod = None; // until when it hurries, because the service is about to be renewed
+        let mut place = match &self.within.help {
+            Some(help) => help.place(),
+            None => watch::channel(None).1,
+        };
         loop {
-            let opened = timeout(self.of(OPEN_WITHIN), self.open(&mut key)).await;
+            let now = self.needed(&mut place).await;
+            let opened = timeout(self.of(OPEN_WITHIN), self.open(&mut key, now.clone())).await;
             let wait = match opened.unwrap_or_else(|_| Err(No::Later("no answer".into()))) {
                 Ok(line) => {
                     let (number, since) = (line.number, Instant::now());
                     let (tell, told) = oneshot::channel();
-                    let task = lines.spawn(serve(line, self.door.clone(), tell, self.second));
-                    match over(lines, task.id(), told).await {
+                    let task = lines.spawn(serve(line, self.within.clone(), tell, self.second));
+                    match over(lines, task.id(), told, &now, &mut place).await {
                         Over::Move => {
                             tracing::info!(line = number, "ioGrid is renewed, a second line opens");
                             (tries, next_pod) = (0, Some(Instant::now() + self.of(MOVE_WITHIN)));
+                            continue;
+                        }
+                        Over::Changed => {
+                            // The older one ends when the service has the new one, or here and now.
+                            if self.within.door.is_none() && place.borrow().is_none() {
+                                tracing::info!(line = number, "nothing needs the line any more");
+                                lines.abort_all();
+                            } else {
+                                tracing::info!(
+                                    line = number,
+                                    "help with signing in has changed, a second line opens"
+                                );
+                            }
+                            tries = 0;
                             continue;
                         }
                         Over::End(Some(Why::Replaced)) => {
@@ -233,7 +267,7 @@ impl Keeper {
 
     /// Opens a line. The key stays until there is a new one: nobody knows whether it was spent when the answer
     /// to it is lost.
-    async fn open(&self, key: &mut Option<Key>) -> Result<Line, No> {
+    async fn open(&self, key: &mut Option<Key>, help: Option<Helping>) -> Result<Line, No> {
         let later = |e: &dyn std::fmt::Display| No::Later(e.to_string());
         let mut request = self
             .ws
@@ -258,6 +292,8 @@ impl Keeper {
         let hello = Message::Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             key: key.clone(),
+            help_others: help.as_ref().is_some_and(|help| help.others),
+            help: help.map(|help| help.place),
         };
         ws.send(WsMessage::text(hello.write()))
             .await
@@ -356,23 +392,34 @@ fn tls(roots: RootCertStore) -> Arc<ClientConfig> {
 
 enum Over {
     Move,
+    /// Where this computer helps with signing in, or whether it does.
+    Changed,
     End(Option<Why>),
 }
 
-/// Returns when the newest line is over or is to move. An older one may end meanwhile; that means nothing.
+/// Returns when the newest line is over, or when there has to be another one: `said` is the place in its hello, and
+/// with the same one there is no reason for another line. An older one may end meanwhile; that means nothing.
 async fn over(
     lines: &mut JoinSet<Option<Why>>,
     newest: tokio::task::Id,
     told: oneshot::Receiver<()>,
+    said: &Option<Helping>,
+    place: &mut watch::Receiver<Option<Helping>>,
 ) -> Over {
     let mut told = std::pin::pin!(async {
         if told.await.is_err() {
             std::future::pending::<()>().await; // it ends without a move
         }
     });
+    let mut changed = std::pin::pin!(async {
+        if place.wait_for(|now| now != said).await.is_err() {
+            std::future::pending::<()>().await; // it cannot any more
+        }
+    });
     loop {
         let done = tokio::select! {
             () = &mut told => return Over::Move,
+            () = &mut changed => return Over::Changed,
             done = lines.join_next_with_id() => done,
         };
         match done {
@@ -439,10 +486,14 @@ mod tests {
             place,
             port: Box::new(|_| None),
         });
+        let within = Within {
+            door: Some(door),
+            help: None,
+        };
         let mut keeper = Keeper::new(
             &url,
             HeaderValue::from_static("x"),
-            door,
+            within,
             watch::Sender::new(true),
         )
         .unwrap();

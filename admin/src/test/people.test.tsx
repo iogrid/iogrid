@@ -44,7 +44,7 @@ beforeEach(() => {
   };
   get.mockImplementation(async (path: string) => answers[path]);
   post.mockImplementation(async (path: string) => {
-    if (path === "/api/v1/providers/list") {
+    if (path === "/api/v1/admin/providers/list") {
       return { providers: [{ id: { value: id(1) }, ownerUserId: { value: id(9) }, displayName: "Mac mini" }, { id: { value: id(2) }, displayName: "<b>Studio</b>" }] };
     }
     if (path === "/api/v1/admin/people/find") {

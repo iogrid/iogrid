@@ -14,7 +14,8 @@ overlay is judged as the one that it stands for. It holds for HTTPRoutes too,
 and one that leads to build-gateway must publish all of its list. Every rule that leads to a coordinator service, on whatever host, must
 have the middleware `from-outside`; that must be there once, set exactly OUTSIDE, and no
 other may touch those headers. An HTTPRoute has a filter for it. No other kind of route
-may lead to a service.
+may lead to a service. A rule that leads to a customer's own program has no access log and
+no trace: the path is the customer's (docs/adr/0015-the-line.md).
 Also checks that every workload takes IOGRID_SERVICE_TOKEN from the one
 Secret that has it: a caller with another value is refused. That no workload
 names the Secret with the key of the test chain's payer, which can also mint, and that
@@ -54,6 +55,18 @@ COORDINATOR = {f"{s}-svc" for s in ("antiabuse", "billing", "identity", "provide
 
 # They cannot carry the headers.
 OTHER_ROUTES = {"Ingress", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute", "IngressRouteTCP", "IngressRouteUDP"}
+
+# Save this one, name and port (docs/adr/0020). TLS ends in the pod, and behind the port is only the door for
+# a person's own devices, which takes nothing from such a header.
+PASSED_ON = {("home.iogrid.org", "program-gateway", 8443)}
+
+
+def passed_on(spec):
+    """Whether an IngressRouteTCP leads to nothing but what is in PASSED_ON."""
+    ways = [(re.fullmatch(r"HostSNI\(`([^`]+)`\)", str(r.get("match"))), s) for r in spec.get("routes") or [{}] for s in r.get("services") or [{}]]
+    return (spec.get("tls") or {}).get("passthrough") is True and all(
+        name and set(s) == {"name", "port"} and (name[1], s["name"], s["port"]) in PASSED_ON for name, s in ways)
+
 
 # What stands for a part of a path in PUBLISHED: the regular expression, and an example.
 PARTS = {
@@ -97,16 +110,20 @@ PUBLISHED = {
             "confirm", "refresh", "terminate", "failover", "heartbeat", "bind-provider", "bind-customer-wg-key")),
         "/v1/vpn/customers/{id}/sessions",
         "/v1/vpn/customers/{id}/sessions/terminate-all",
+        "/v1/vpn/customers/{id}/plan", "/v1/vpn/months", # a month that is paid (ADR 0004, section 10)
         *(f"/v1/vpn/providers/{{id}}/{m}" for m in (
-            "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions")),
+            "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions", "traffic")),
+        "/v1/vpn/way", "/v1/vpn/devices", # the direct way to one's own computer (ADR 0024)
     ],
     (API, "identity-svc"): [
         "/v1/auth/magic-link/request", "/v1/auth/magic-link/complete", "/v1/auth/refresh", "/v1/auth/sign-out",
+        "/v1/auth/code", "/v1/auth/code/use", # the app on an iPhone (ADR 0010)
     ],
     (API, "gateway-bff"): [
         "/healthz", "/api/v1", "/api/v1/{...}", "/api/v1/me", "/api/v1/provide/pairing-tokens/{id}", "/api/v1/webhooks/ping", "/api/v1/wallet-proofs",
         "/status", "/status/{...}", "/status/transparency/2026/4"],
     (BUILD, "build-gateway"): [
+        "/v1/device/code", "/v1/device/token", # a program that wants a key (ADR 0023)
         "/v1/xcode-versions", "/v1/builds", "/v1/builds/{id}", "/v1/builds/{id}/logs", "/v1/builds/{id}/source",
         "/v1/builds/credit", # what the key's workspace has left (ADR 0004)
         "/v1/installs/current", "/v1/installs/events",
@@ -126,9 +143,12 @@ PUBLISHED = {
     ],
     (BUILD, "demo-gateway"): ["/v1/demos/{id}/view", "/v1/demos/{id}/device"],
     (API, "program-gateway"): ["/v1/line"], # of a computer, with its credential (ADR 0015)
-    (BUILD, "program-gateway"): [ # with a customer's key (ADR 0014)
+    (BUILD, "program-gateway"): [
+        "/v1/sign-in-help/{link}/join", "/v1/sign-in-help/{link}/ask", # of an iPhone, to the Mac that helps it
+        "/v1/sign-in-help/find", # of one that has none: for a Mac it needs a ticket
+        # with a customer's key (ADR 0014)
         "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
-        "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
+        "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.
@@ -327,6 +347,15 @@ def too_open(rule, service):
     named = {h.lower() for name, given in functions if name == "Host" for h in given}
     found = ((h, beyond(lambda takes: matches(rule, h, takes), paths_in(rule), list_of(h, service))) for h in sorted(named | {"any.other.host"}))
     return [f"at {h}{path}" for h, path in found if path]
+
+
+def of_a_customer(rule):
+    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN. An example of each for each host."""
+    named = {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
+    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan"):
+        for h in sorted(named | {"any.other.host"}):
+            if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
+                yield h + path
 
 
 def other_tokens(node):
@@ -547,6 +576,10 @@ def main(files):
                         ways += [(f"{kind} {name}", m) for m in through]
                         if ("from-outside", "iogrid") not in through:
                             wrong(f"has no middleware from-outside at {r['match']}")
+                    kept = r.get("observability") or {}
+                    if {"program-gateway", "vpn-svc"} & set(to) and any(kept.get(k) is not False for k in ("accessLogs", "tracing")):
+                        for path in of_a_customer(r["match"]):
+                            wrong(f"lets the edge write down {path}, which is a customer's own (observability)")
                     # The mark helps only where a service looks at it, so no service is
                     # let out as a whole.
                     for svc in sorted(set(to) - SITES):
@@ -566,7 +599,8 @@ def main(files):
                             found = [f"has a rule that may let anything through: this check cannot read {e}"]
                         for what in found:
                             wrong(what)
-            if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR):
+            if kind in OTHER_ROUTES and any(is_name(s, c) for s in strings(spec) for c in COORDINATOR) and not (
+                    kind == "IngressRouteTCP" and passed_on(spec)):
                 wrong("leads to a service past the headers of from-outside")
             if kind == "Middleware":
                 sets = (spec.get("headers") or {}).get("customRequestHeaders") or {}

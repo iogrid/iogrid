@@ -204,14 +204,14 @@ describe("the page with the line", () => {
       /Apps of people whom you do not know/,
       /closed virtual machine/,
       /You are asked first, and a no leaves all of it off/,
-      /macOS 15 or newer and 16 GB of memory; with 8 GB it runs Android phones alone\. Free space: 48 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
+      /macOS 15 or newer and 16 GB of memory; with 8 GB it runs Android phones alone\. Free space: 45 GB for Android, 90 GB for the iPhone, or 125 GB if Xcode is not on it/,
       /An app that is built brings you 0\.425 GRID a minute\. A phone brings you 0\.425 GRID a minute for the first 20 minutes of its day, then 0\.0085 GRID a minute; when others open it by a link, always 0\.425 GRID a minute\. That is 85% of what is paid for the minutes/,
       /A phone counts from the moment that somebody sees it: its start, a minute or two, earns nothing/,
       /test network and has no value today/,
       /gets ready, for an hour or more/,
       /Private apps and phones come only after ioGrid has looked at your Mac/,
       /A Mac that sleeps gets no work.*FileVault/,
-      /It keeps 50 GB of the disk for good for the iPhone, up to 85 GB if Xcode is not on the Mac, and 8 GB for Android/,
+      /It keeps 50 GB of the disk for good for the iPhone, up to 85 GB if Xcode is not on the Mac, and 5 GB for Android/,
       /Apple's Rosetta is installed too, under Apple's licence/,
       /Apart from the builds and phones that you allow, your internet connection carries nobody's traffic unless you switch that on, and that is not open yet/,
     ]) {
@@ -491,7 +491,7 @@ describe("before there is a line", () => {
     expect(document.body).toHaveTextContent("One person who stays all day brings 20.57 a day");
     fireEvent.click(screen.getByRole("button", { name: "More people a day" }));
     expect(screen.getByTestId("a-month")).toHaveTextContent(/^530$/);
-    expect(document.body).toHaveTextContent("Android phones take 8 GB of the disk, iPhones 50 to 85. To begin, 48 GB have to be free for Android, and 90 to 125 for iPhones.");
+    expect(document.body).toHaveTextContent("Android phones take 5 GB of the disk, iPhones 50 to 85. To begin, 45 GB have to be free for Android, and 90 to 125 for iPhones.");
     expect(document.body).not.toHaveTextContent(/battery|rests|while you work it stops/);
     expect(screen.getByRole("link", { name: "Connect my Mac" })).toHaveAttribute("href", "/macs/new/get");
   });
@@ -508,7 +508,7 @@ describe("before there is a line", () => {
     expect(document.body).toHaveTextContent(
       "With 8 GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need 16.",
     );
-    expect(document.body).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors.*8 GB of the disk\. To begin, 48 GB have to be free/);
+    expect(document.body).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors.*5 GB of the disk\. To begin, 45 GB have to be free/);
     expect(document.body).not.toHaveTextContent(/VPN|earns nothing|not open/);
     expect(screen.getByRole("link", { name: "Connect my Mac" })).toHaveAttribute("href", "/macs/new/get");
     cleanup();

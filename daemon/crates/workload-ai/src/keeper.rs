@@ -1,7 +1,7 @@
 //! `iogridd ai-host`: one process for each program, between iogridd and the program.
 //!
 //! iogridd starts it with the name of a model and holds its standard input. The keeper checks the files of the
-//! pack, starts the program of the model in the sandbox `native.sb` as a process group of its own, and ends the
+//! pack and of the model, starts its program in the sandbox `native.sb` as a process group of its own, and ends the
 //! whole group when the program ends, when it takes too much memory, when iogridd closes the input, or when
 //! iogridd is gone, however that happened: macOS has no word for "end with my parent".
 //!
@@ -21,9 +21,10 @@ use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::signal::unix::{signal, SignalKind};
+use tokio::task::JoinHandle;
 
 use crate::files::{check_pack, Files};
-use crate::list::{self, Model, PACK};
+use crate::list::{self, How, Model, LONGEST_SOUND, PACK};
 
 /// The rules of the sandbox.
 pub const PROFILE: &str = include_str!("native.sb");
@@ -35,16 +36,17 @@ const SANDBOX: &str = "/usr/bin/sandbox-exec";
 const GRACE: Duration = Duration::from_secs(3);
 /// How often its memory is looked at.
 const LOOK: Duration = Duration::from_secs(2);
-/// The largest file that it may write: an hour of sound is 115 MB.
-const LARGEST_FILE: u64 = 256 << 20;
 /// The exit code of a program that was killed.
 pub(crate) const KILLED: i32 = 137;
 /// What the keeper says on its standard output when it was for memory.
 const MEMORY: &str = "too much memory";
 
 /// What stands behind `iogridd ai-host`. Returns the exit code of the program.
-pub async fn host(folder: &Path, model: &str, neural: bool, run: &str) -> Result<i32, String> {
+pub async fn host(folder: &Path, model: &str, how: How, run: &str) -> Result<i32, String> {
     let model = list::find(model).ok_or("there is no such model")?;
+    if how.longest_sound > LONGEST_SOUND || how.longest_sound.is_zero() {
+        return Err("no Mac takes a sound of that length".into());
+    }
     let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
     if run.is_empty() || !run.bytes().all(plain) {
         return Err("this is no name of a run".into());
@@ -52,14 +54,28 @@ pub async fn host(folder: &Path, model: &str, neural: bool, run: &str) -> Result
     // The rules compare real names: /var is /private/var on a Mac.
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
     let files = Files::new(&folder, reqwest::Client::new());
-    check_pack(&PACK, &files.pack()).map_err(|e| e.to_string())?;
-    let mut own = files.model(model, neural);
+    let life = life().map_err(|e| format!("it cannot hear when it has to end: {e}"))?;
+    tokio::pin!(life);
+    let here = files.clone();
+    let check = tokio::task::spawn_blocking(move || {
+        check_pack(&PACK, &here.pack())?;
+        here.check_model(model, how.neural)
+    });
+    // Some seconds with a large model, and a build does not wait for that.
+    tokio::select! {
+        checked = check => {
+            let checked = checked.map_err(|e| e.to_string())?;
+            checked.map_err(|e| format!("{e}, so it comes again"))?;
+        }
+        () = &mut life => return Ok(KILLED),
+    }
+    let mut own = files.model(model, how.neural);
     if model.files.is_empty() {
         own = files.pack(); // everything of it is there
     }
     let scratch = files.scratch(run);
     let command = in_sandbox(
-        &model.command(&files.pack(), &own, &scratch, neural),
+        &model.command(&files.pack(), &own, &scratch, how),
         |name| match name {
             "PACK" => files.pack(),
             "MODEL" => own.clone(),
@@ -67,7 +83,6 @@ pub async fn host(folder: &Path, model: &str, neural: bool, run: &str) -> Result
         },
     );
     limit()?;
-    let life = life().map_err(|e| format!("it cannot hear when it has to end: {e}"))?;
     let program = start(command, &scratch, model.speaks)?;
     let exit = hold(program, life, model.memory_limit_mib()).await;
     if exit.memory {
@@ -91,11 +106,13 @@ pub(crate) fn in_sandbox(
     (SANDBOX.into(), args)
 }
 
-/// What this process and all that it starts may use. A crash writes nothing of a customer on the disk.
+/// What this process and all that it starts may use. Nothing of a customer comes on the disk: no crash writes the
+/// memory of a program there, and a file gets no byte, whatever a program has in mind. They need none: a socket has
+/// a name in the folder of the run, and nothing in it.
 fn limit() -> Result<(), String> {
     for (what, most) in [
         (Resource::RLIMIT_CORE, 0),
-        (Resource::RLIMIT_FSIZE, LARGEST_FILE),
+        (Resource::RLIMIT_FSIZE, 0),
         (Resource::RLIMIT_NOFILE, 1024),
     ] {
         setrlimit(what, most, most).map_err(|e| format!("a limit cannot be set: {e}"))?;
@@ -235,6 +252,8 @@ async fn group_mib(group: Pid) -> u64 {
 pub(crate) struct Kept {
     keeper: Child,
     life: Option<ChildStdin>,
+    /// Passes on what it says, until its last word.
+    words: Option<JoinHandle<()>>,
     memory: bool,
 }
 
@@ -244,14 +263,16 @@ impl Kept {
         iogridd: &Path,
         files: &Files,
         model: &Model,
-        neural: bool,
+        how: How,
         run: &str,
         words: impl Fn(&str) + Send + 'static,
     ) -> Result<Self, String> {
         let mut command = Command::new(iogridd);
         command.arg("ai-host").arg("--folder").arg(files.folder());
         command.args(["--model", model.name, "--run", run]);
-        if neural {
+        let longest = how.longest_sound.as_secs().to_string();
+        command.args(["--longest-sound", &longest]);
+        if how.neural {
             command.arg("--neural");
         }
         command
@@ -263,17 +284,18 @@ impl Kept {
             .spawn()
             .map_err(|e| format!("iogridd cannot start the keeper of a program: {e}"))?;
         let life = keeper.stdin.take();
-        if let Some(err) = keeper.stderr.take() {
+        let words = keeper.stderr.take().map(|err| {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(err).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     words(&line);
                 }
-            });
-        }
+            })
+        });
         Ok(Self {
             keeper,
             life,
+            words,
             memory: false,
         })
     }
@@ -291,6 +313,11 @@ impl Kept {
             self.memory |= said.contains(MEMORY);
         }
         let code = self.keeper.wait().await.ok().and_then(|s| s.code());
+        // Its last word says why it has ended.
+        if let Some(words) = &mut self.words {
+            let _ = tokio::time::timeout(LOOK, words).await;
+            self.words = None;
+        }
         Exit {
             code: code.unwrap_or(KILLED),
             memory: self.memory,
@@ -384,19 +411,51 @@ mod tests {
         }
     }
 
+    /// Not a test: a program behind the limits of a keeper, which hold for this process too.
+    #[tokio::test]
+    #[ignore = "no_program_writes_into_a_file starts it"]
+    async fn a_limited_program() {
+        limit().unwrap();
+        // It hears no, and goes on: images/ai-sound sees to that for the programs that it starts.
+        let (folder, program) = sh("trap '' XFSZ; echo words > left; [ -f left ] && exit 7");
+        let exit = hold(program, std::future::pending(), 1 << 20).await;
+        assert_eq!(exit.code, 7);
+        let left = std::fs::read(folder.path().join("left")).unwrap();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[tokio::test]
+    async fn no_program_writes_into_a_file() {
+        let limited = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "keeper::tests::a_limited_program", "--ignored"])
+            .output();
+        let limited = limited.await.unwrap();
+        let said = String::from_utf8_lossy(&limited.stdout);
+        assert!(
+            limited.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+    }
+
     /// What launchd kills with iogridd is the group of iogridd.
     #[tokio::test]
     async fn a_keeper_is_not_in_the_group_of_iogridd() {
         let folder = tempfile::tempdir().unwrap();
         let iogridd = folder.path().join("iogridd");
-        std::fs::write(&iogridd, "#!/bin/sh\nps -o pgid= -p $$ >&2\necho $$ >&2\n").unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&iogridd, mode).unwrap();
+        // A shell writes it, not we: a program that another test starts in that moment would hold it open
+        // for writing too, and such a file cannot be started ("Text file busy").
+        let text = "#!/bin/sh\nps -o pgid= -p $$ >&2\necho $$ >&2\n";
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+            .args([iogridd.as_os_str(), text.as_ref()])
+            .status();
+        assert!(written.unwrap().success());
         let files = Files::new(folder.path(), reqwest::Client::new());
         let (says, mut said) = tokio::sync::mpsc::unbounded_channel();
         let words = move |line: &str| says.send(line.trim().to_string()).unwrap();
         let model = list::find("whisper-small.en").unwrap();
-        let mut kept = Kept::start(&iogridd, &files, model, false, "a", words).unwrap();
+        let how = How::default();
+        let mut kept = Kept::start(&iogridd, &files, model, how, "a", words).unwrap();
         kept.ended().await;
         assert_eq!(said.recv().await.unwrap(), said.recv().await.unwrap());
     }
@@ -484,7 +543,16 @@ mod tests {
             ("piper", "../a"),
             ("piper", "a b"),
         ] {
-            assert!(host(here.path(), model, false, run).await.is_err());
+            let begun = host(here.path(), model, How::default(), run).await;
+            assert!(begun.is_err());
+        }
+        for secs in [0, 901] {
+            let how = How {
+                neural: false,
+                longest_sound: Duration::from_secs(secs),
+            };
+            let why = host(here.path(), "zonos3-mini", how, "a").await;
+            assert_eq!(why.unwrap_err(), "no Mac takes a sound of that length");
         }
     }
 }

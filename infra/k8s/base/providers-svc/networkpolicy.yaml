@@ -16,7 +16,6 @@ spec:
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
           podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
-        - podSelector: {matchLabels: {app.kubernetes.io/name: admin}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: workloads-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
@@ -35,6 +34,9 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: nats}}
       ports: [{protocol: TCP, port: 4222}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: identity-svc}}
+      ports: [{protocol: TCP, port: 8080}]
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -24,6 +24,7 @@ STUB
 cat >"$WORK/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
+"get ns iogrid -o jsonpath="*) [ "${HOLD:-}" != unreadable ] || exit 1; printf %s "${HOLD:-}" ;;
 *"get deploy -o jsonpath="*)
   [ "${READ:-ok}" = ok ] || exit 1
   for d in ${HAVE-gateway-bff}; do echo "deploy/$d c harbor.openova.io/iogrid/$d@sha256:${LIVE:-bbbb}"; done ;;
@@ -87,6 +88,13 @@ expect rolls red "the new pods never get ready" LIVE=aaaa READY=no
 expect keeps red "the pods of an earlier run never got ready" READY=no
 for i in $(seq 200); do git -C "$WORK/src" commit -q --allow-empty -m "c$i"; done
 expect rolls green "the newest image is 200 commits old" LIVE=aaaa
+in_minutes() { date -u -d "$1 minutes" +%Y-%m-%dT%H:%M:%SZ; }
+expect keeps red "somebody holds it for half an hour" LIVE=aaaa HOLD="$(in_minutes 30)"
+grep -q "^HELD until" "$LOG" || { echo "FAIL  the log does not say that it is held"; fail=1; }
+expect rolls green "the hold is over" LIVE=aaaa HOLD="$(in_minutes -1)"
+expect rolls green "a hold of three hours is a slip" LIVE=aaaa HOLD="$(in_minutes 180)"
+expect rolls green "a hold that is no time" LIVE=aaaa HOLD=yes
+expect rolls green "a hold that cannot be read" LIVE=aaaa HOLD=unreadable
 exec 8>"$WORK/lock"
 flock 8
 expect keeps red "an earlier run hangs" LIVE=aaaa

@@ -56,7 +56,7 @@ A phone of "My phones" has a second, low price after the first minutes of its da
   takes from it, also below zero. Once per build each: `reserve` moves credit to `reserved`, `close` moves it back less the charge,
   `refund` gives the whole charge back (of a phone only what its owner was not paid yet, [ADR 0009](./0009-providers-earn.md));
   on an open hold, `refund` is a `close` with nothing. An id with other content: `409`.
-  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold. `earned` (once per payout id) adds what the Macs of the owner earned ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)).
+  `freeze` and `unfreeze` move nothing and keep who and why. `storage` (once per phone and date) takes from `available` what a kept phone costs for a day; it needs no hold. `earned` (once per payout id) adds what the Macs of the owner earned ([ADR 0009, section 11](./0009-providers-earn.md#11-earnings-go-into-the-balance)). `vpn` (once per fingerprint) takes the price of a month of the VPN (section 10).
 - **Two builds, one last credit.** Each posting locks the row of the workspace, checks, and writes entry and balance in one
   transaction; the second build waits a moment and gets "not enough credit".
 - *Rejected:* double entry (its other side would always be ioGrid); the balance on the chain; a sum over the usage events.
@@ -281,6 +281,19 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
 3. The signed event arrives at `POST /api/v1/webhooks/ping` of `gateway-bff`, which passes on its bytes and the three headers
    of the signature and nothing else. `billing-svc` checks signature and time on these bytes, **then reads the payment at Ping
    with its own key.** Only that answer makes credit, so nothing is kept about handled events: to read once more is always right.
+   **One good signature is enough, of either kind** that the Standard Webhooks specification has. `v1` is made with a secret that
+   Ping and we share, the file `events`: whoever reads it, here or there, can write such an event. `v2a` is made with a key that
+   only Ping has, so nobody here can write one: Ed25519 over the 32 bytes of the SHA-256 of our name at Ping, id, time and body.
+   The public keys and that name are read at `GET /v1/event-keys` with our own token: at the start, once an hour, and when a
+   `v2a` fits no key that we have, at most once a minute for each shop, whatever arrives. All shops at Ping may have the same
+   key, and only the name tells an event for us from one for another shop, so it is never taken from the event. A key that the
+   last good answer does not name counts no more. An answer that failed takes nothing away; one of another form has an alarm, and
+   so has a key for which everybody could sign (a point of small order). The keys are in the memory of each replica and in no table:
+   they are public, and each replica asks for itself.
+   **Without a way to check an event nothing is sold**: a shop without `events` waits for the first answer with keys,
+   and after an hour an alarm says so.
+   *Rejected:* to trust the event because the payment is read anyway: then everybody decides how often we ask Ping. To take the secret
+   away in the same release: Ping signs with it until the new token is there.
 4. **The buyer comes back, and that says nothing about his payment.** The address names the workspace and the order, and whatever
    else is in it is not looked at. The page shows that order of ours, if it is one of this workspace, else nothing at all. While it
    is open, the server reads its payment, at most every four seconds for all who look, so the page changes by itself also when the
@@ -340,11 +353,13 @@ draft and may change, so `B:internal/ping` is the only place that knows its word
    gone. The usual reasons for that, a lost record or a wrong key, are no fault of the buyer.
 9. **Each payment keeps the shop at Ping where it was opened**, an address and a wallet, and is asked for there until it has
    ended. Settings that name another shop while payments are open: an alarm, and the old ones stay readable with files of their own.
+   An older shop reads its own keys with its own token, at its own address. Whose event it is, its signature says.
 
 **Patterns.** Across the two systems no common commit: an order that is repeated until it is known (reservation, at least once with a
 key), an event that is only a sign, and a reconciliation once a day for what no event told us. Credit is effectively once, by the
 unique key of the entry. In CAP terms consistency: without the ledger nothing is credited, and Ping sends its event again.
-`B:internal/ping` is the anti-corruption layer: the ledger knows receipts and orders of ours, and no message of Ping.
+`B:internal/ping` is the anti-corruption layer: the ledger knows receipts and orders of ours, and no message of Ping. The keys of
+Ping are a copy with a time to live, one for each replica: at most an hour old, and older only while Ping does not answer.
 
 **The balance** on the customer's page: tokens now, what is held for what runs, and the 50 newest lines of what came in and went
 out, in plain words, each purchase once and orders that are open first. It warns when a phone or build that runs has little time left,
@@ -355,13 +370,15 @@ the ledger: money that comes from such a wallet is a line like the others, once 
 as they are, for a build must be sure of its credit before it starts. Until then the balance at ioGrid is the only place, and the
 page offers nothing else.
 
-The connection is five things: `IOGRID_PING_URL`, `IOGRID_PING_WALLET`, `WEB_BASE_URL` to come back to, and two mounted files,
-`token` and `events`. The files and what stands in them are read at each use and once a minute, so a key is replaced without a
-restart, and two event secrets count while one is replaced. Without address and wallet this installation is not connected: nothing
-is sold, the page of the customer shows nothing about it, and grants go on. That is a missing connection and no switch. **With both
-of them, and a file that is missing or wrong, the connection is broken:** nothing is sold either, the page says so, and there is an
-alarm every day until it is whole again, and one more as long as a payment is open that we cannot ask about. A setting of a wrong
-form stops the start.
+The connection is four things: `IOGRID_PING_URL`, `IOGRID_PING_WALLET`, `WEB_BASE_URL` to come back to, and a mounted file,
+`token`. A second one, `events`, is there for as long as Ping and we share a secret (rule 3). The files and what stands in them
+are read at each use and once a minute, so a key is replaced without a restart, and two event secrets count while one is
+replaced. Without address and wallet this installation is not connected: nothing is sold, the page of the customer shows nothing
+about it, and grants go on. That is a missing connection and no switch. **With both of them, and no good `token`, or no way to
+check an event, the connection is broken:** nothing is sold either, the page says so, and there is an alarm every day until it is
+whole again, and one more as long as a payment is open that we cannot ask about. That Ping has not told its keys yet, because it
+is away, is no alarm: nobody here can bring them, and it is asked again every minute. A file `events` that is there and wrong is
+one, also while the keys do its work. A setting of a wrong form stops the start.
 
 ASSUMED: test credit is not paid back in dollars. The wallet that receives cannot mint, and its key lies in no service.
 
@@ -388,6 +405,8 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | whether a mail with a sign-in link may leave, at `identity-svc` | the website and the admin site |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
 | making, listing and taking back the links that install an app ([ADR 0005](./0005-install-links.md)), at `build-gateway` | `gateway-bff` |
+| paying a month of the VPN at `billing-svc` | `gateway-bff` |
+| using a paid month there (it moves no credit, and needs the secret) | `vpn-svc`, which shows only the token of the services today |
 | the older calls of `billing-svc`, which move no credit | network policy: `gateway-bff`, `build-gateway`, `proxy-gateway`, `vpn-svc`; the metrics port from the cluster |
 
 - The pod of `billing-svc` holds no key that can pay. The workspace always comes from the checked key or login. Before real
@@ -466,6 +485,47 @@ test network they cost nobody anything.
 - Limits of a day of their own for sends, and a least amount that is worth the fee of a first transfer to a wallet.
 - The approval of a send by something that `billing-svc` does not write, as for an earning.
 
+### 10. A month of the VPN
+
+The balance also pays for the VPN: a month without a limit, 60 GRID (row `vpn_month` of `price`). The app makes a customer
+of the VPN by itself and asks for no name, and that stays so for whoever pays. So the payment and the VPN are kept apart:
+
+1. The app makes a secret of 32 random bytes and keeps it on the phone until the month is there.
+2. It makes a fingerprint of the secret, `open`, and pays with a fingerprint of that, `paid`, through `gateway-bff`, signed in. The ledger writes `vpn` with that
+   reference, and a row of `vpn_month`. The same fingerprint again is the same month, and the buyer never pays more than the
+   price that he has seen (`most`).
+3. It shows the secret to `vpn-svc`, with the key of the VPN and without the login. `vpn-svc` makes `open` of it and another
+   fingerprint, `claim`, of the secret and the customer together, and asks `billing-svc` to use the month that `open` opens. So
+   whoever has read `paid`, in the ledger or on its way, can take no month with it. The first claim wins, the same one again gets
+   the same yes, and any other one is refused.
+4. `vpn-svc` writes the month down under one more fingerprint, `used`, so it counts once. A month begins at the end of the last one.
+
+Each step can be repeated, so an answer that is lost costs nobody anything: a saga that only goes forward. What was paid and
+never used can still be used, also when none is sold any more.
+
+**What the databases say.** `billing-svc` knows who paid, and not which customer of the VPN it was; `vpn-svc` knows the
+customer, and not who paid. `claim` and `used` cannot be made from what the
+other one keeps without the secret, which neither keeps. A time would say it too, so `vpn_months` has the last day and no time,
+`vpn_month` has none, and the key of a customer of the VPN has the day on which he came and not when he was last there.
+PostgreSQL also keeps the number of the transaction with each row, one count for all databases of a cluster, and the order in
+which the rows came. So `vpn-svc` writes its months anew every day, and `billing-svc` the keys of those customers, each table at
+once and in the order of the fingerprints.
+
+What is left, for somebody who can read both databases:
+- the rows of the current day, until they are written anew;
+- the backups: they keep every change for 30 days, in its order;
+- a day on which one person paid and one customer began;
+- the time at which a connection began (`vpn_sessions`), where somebody connects at once after he has paid.
+
+The two calls come from the same phone within seconds. The edge writes nothing down of the ones of the VPN, they have no trace,
+and PostgreSQL writes no values beside a slow statement (`scripts/check-public-routes.py` keeps the first).
+
+*Rejected:* the id of the customer in the entry, which is simple and makes a list of who uses the VPN; blind signatures, with
+which not even our services at work could put the two together: that needs cryptography that no library of ours has, and can
+come later without a change in the app's buttons.
+
+A month is sold only where `IOGRID_VPN_MONTH_SOLD` is `true`: while nobody measures the free share, it would buy nothing.
+
 ## Before payouts are switched on: a record of its own
 
 Payouts stay off until every line, a lesson from the readings of this record, has an answer. The old code is in the history.
@@ -506,7 +566,7 @@ credit; the customer's part of 8 works once an installation has a key of Ping. `
 | 5 | **Built. The saga**, still with the keys from the settings. `G:internal/builds`, `G:internal/store`, new `G:internal/credit`; `gridsettle`, the wallet lookups and `/v1/grid/build-end` go. The usage event keeps the minutes only, without the Mac's id and without a cost: today the owner's page adds it up as "Pending payout" (READ `B:internal/store/earnings.go:138-187`) and the usage page shows it as "Cost". The usage page shows minutes, the charge stands on the billing page | each row of the tables in 4 and 5, among them slow results, a lost connection, a Mac silent just before its time is over, a Mac that never begins; frozen while it waits: never handed out; after a charged build the page of the Mac's owner is unchanged. **F** `billing-svc` stopped at submission, hand-over and end; `build-gateway` killed after each step |
 | 6 | **Customers' keys work for builds**, with the mark and the limits per key. Migration, `proto/iogrid/billing/v1/api_keys.proto`, `B:internal/server/api_keys.go` (mark, id and maker of the key are missing), `gateway-bff` (owner or admin for the mark), `web/src/app/customer/api-keys`, `G:internal/auth`, `docs/operator/public-api.md`, the statement for a restore in `docs/RUNBOOKS.md`; keys in settings go | a marked key orders a build; revoked: its waiting builds never start; a key from before the release, a `vpn:` key and the number of a VPN account: `403`; a member without the role: no marked key, but a VPN key as before; the statement revokes marked keys only. **F** `billing-svc` stopped: log and cancelling work, an unknown key gets `503` |
 | 7 | **The customer's side.** `cmd/iogrid`, `.github/actions/ios-build`, the how-to, daily check and report | exit code 126 with a clear text; four jobs with credit for three: the fourth waits and runs; a changed balance raises the alarm |
-| 8 | **Money for credit.** Built. *The operator's part:* migration, `B:internal/ledger/operator.go`, `gateway-bff`, the page in `admin/`: money from our wallet, and credit that is taken back. *Through Ping:* New `B:internal/ping`, its token and secret as mounted files; `B:internal/ledger/topup.go` with the migration; webhook path in `gateway-bff`, `scripts/check-public-routes.py`, the page, the operator's page, daily comparison | *Operator:* one transaction written down by many at once: one entry; booked by twenty at once into two workspaces: once; booked and sent back at the same moment: one of both; no more taken back than was given; below zero no build is accepted; random steps with cut connections: the balance is the sum of the entries. **F** killed before and after the commit, then repeated: once. *Ping,* against a stand-in of our own. Wrong signature, old time, other amount, not confirmed by Ping, a test payment where that is not allowed, a restricted payer: no credit; did not work and paid afterwards: one payment, credit once; back with the id of somebody else's order: nothing is shown and nobody is asked; a payer who is checked, then clear: credit once; checked, then restricted: none; twice, late, double: once per receipt, also when two operators book one whose order is lost; one transaction in two payments at the same moment: once; another wallet: cancelled; an order without an answer, repeated: one payment; a key replaced in between; given back after it was credit and spent: taken back once, below zero, with an alarm; failed and given back again: an alarm for each; approved and long over: never "expired"; corrected, gone or not found after it was credit: it stays, with an alarm; orders that Ping does not know any more: each repeated once, and no credit twice; two replicas and a thousand messages: one pace; thousands of small transfers: one line, and the next buyer's receipt on the first page; another shop while payments are open: both are asked; a file with something else in it: nothing sold, an alarm; random steps with cut connections: the balance is the sum of the entries. **F** event never sent: the comparison credits; killed before the commit: Ping's next try credits |
+| 8 | **Money for credit.** Built. *The operator's part:* migration, `B:internal/ledger/operator.go`, `gateway-bff`, the page in `admin/`: money from our wallet, and credit that is taken back. *Through Ping:* New `B:internal/ping`, its token and secret as mounted files; `B:internal/ledger/topup.go` with the migration; webhook path in `gateway-bff`, `scripts/check-public-routes.py`, the page, the operator's page, daily comparison | *Operator:* one transaction written down by many at once: one entry; booked by twenty at once into two workspaces: once; booked and sent back at the same moment: one of both; no more taken back than was given; below zero no build is accepted; random steps with cut connections: the balance is the sum of the entries. **F** killed before and after the commit, then repeated: once. *Ping,* against a stand-in of our own. Wrong signature, of another key or to another shop with the same key, old time, other amount, not confirmed by Ping, a test payment where that is not allowed, a restricted payer: no credit; did not work and paid afterwards: one payment, credit once; back with the id of somebody else's order: nothing is shown and nobody is asked; a payer who is checked, then clear: credit once; checked, then restricted: none; twice, late, double: once per receipt, also when two operators book one whose order is lost; one transaction in two payments at the same moment: once; another wallet: cancelled; an order without an answer, repeated: one payment; a key replaced in between, ours or Ping's; wrong events without end: one question for the keys a minute; given back after it was credit and spent: taken back once, below zero, with an alarm; failed and given back again: an alarm for each; approved and long over: never "expired"; corrected, gone or not found after it was credit: it stays, with an alarm; orders that Ping does not know any more: each repeated once, and no credit twice; two replicas and a thousand messages: one pace; thousands of small transfers: one line, and the next buyer's receipt on the first page; another shop while payments are open: both are asked; a file with something else in it: nothing sold, an alarm; random steps with cut connections: the balance is the sum of the entries. **F** event never sent: the comparison credits; killed before the commit: Ping's next try credits |
 
 ## Consequences
 

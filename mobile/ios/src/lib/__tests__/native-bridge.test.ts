@@ -14,6 +14,9 @@ const bridge = read('modules/TunnelControl/src/index.ts');
 const extension = read('native/ios/PacketTunnelProvider/PacketTunnelProvider.swift');
 const stats = read('native/ios/PacketTunnelProvider/Stats.swift');
 const tunnel = read('native/ios/PacketTunnelProvider/WGTunnel.swift');
+const settings = read(
+  'vendor/wireguard-apple-swift6/Sources/WireGuardKit/PacketTunnelSettingsGenerator.swift',
+);
 const question = read('modules/TunnelControl/ios/TunnelQuestion.swift');
 const withoutComments = (code: string) => code.replace(/\/\/.*/g, '');
 
@@ -71,11 +74,19 @@ it('says connected to iOS only after a handshake (#701)', () => {
 });
 
 it('takes both families of addresses into the tunnel and keeps it alive', () => {
-  expect(tunnel).toContain('ipv4.includedRoutes = [NEIPv4Route.default()]');
-  expect(tunnel).toContain('settings.ipv4Settings = ipv4');
-  expect(tunnel).toContain('ipv6.includedRoutes = [NEIPv6Route.default()]');
-  expect(tunnel).toContain('settings.ipv6Settings = ipv6');
+  // The routes follow from the addresses the peer may have; WireGuardKit sets them.
+  expect(tunnel).toContain('peer.allowedIPs = cfg.allowedIPs.compactMap');
+  expect(settings).toContain('ipv4Settings.includedRoutes = ipv4IncludedRoutes');
+  expect(settings).toContain('ipv6Settings.includedRoutes = ipv6IncludedRoutes');
+  // And nobody else sets any: two that read the same values may disagree (#1119).
+  expect(extension).not.toContain('setTunnelNetworkSettings(');
   expect(tunnel).toContain('peer.persistentKeepAlive = 25');
+});
+
+it('knows the error of a home that does not answer by its number', () => {
+  const [, number] = read('src/lib/connection-notice.ts').match(/HOME_DOES_NOT_ANSWER = (\d+)/) ?? [];
+  expect(extension).toContain(`case .homeDoesNotAnswer: return ${number}`);
+  expect(extension).toContain('static let errorDomain = "io.iogrid.tunnel"');
 });
 
 it('needs no App Group, which neither target has', () => {

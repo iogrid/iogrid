@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/go-chi/chi/v5"
@@ -74,10 +75,14 @@ func macFromQuery(providerID string, q url.Values) store.Mac {
 	m.Program = store.Offer{
 		CPUs: min(mebibytes(q.Get("program_cpus")), 4096), MemoryMiB: mebibytes(q.Get("program_memory_mib")),
 		CardMemoryMiB: mebibytes(q.Get("program_card_memory_mib")), DiskMiB: min(max(atoi(q.Get("program_disk_mib")), 0), maxDiskMiB),
-		Internet: q.Get("program_internet") == "true", AI: models(q.Get("ai")),
+		Internet: q.Get("program_internet") == "true", Guard: min(max(atoi(q.Get("program_guard")), 0), 1000), AI: models(q.Get("ai")),
 	}
 	if p := q.Get("processor"); p == "amd64" || p == "arm64" {
 		m.Program.Processor = p
+	}
+	if q.Has("runs") {
+		// More than it can have here, and what is no attempt of its own means nothing.
+		m.Runs = append([]string{}, strings.SplitN(q.Get("runs"), ",", maxRuns)...)
 	}
 	return m
 }
@@ -99,6 +104,9 @@ const (
 
 // maxImages is more than fit on a Mac.
 const maxImages = 50
+
+// maxRuns is more than a computer has at a time.
+const maxRuns = 1000
 
 var aModel = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 
@@ -285,6 +293,8 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		Measured json.RawMessage `json:"measured"`
 		// Stage comes with "running" for a customer's program: fetching, starting, ready.
 		Stage string `json:"stage"`
+		// EndedSecsAgo comes with the end of a customer's program, which may be heard late.
+		EndedSecsAgo int64 `json:"ended_secs_ago"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in statusReq
@@ -315,6 +325,7 @@ func assignedWorkloadStatusHandler(deps Deps) http.HandlerFunc {
 		if wl.Type == store.TypeProgram {
 			programStatus(deps, w, r, a, dispatcher.ProgramReport{
 				Status: st, Stage: in.Stage, ExitCode: in.ExitCode, Failure: in.Failure, Note: note, Retry: in.Retry,
+				Ago: time.Duration(min(max(in.EndedSecsAgo, 0), longAgo)) * time.Second,
 			})
 			return
 		}

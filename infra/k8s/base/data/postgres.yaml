@@ -50,6 +50,8 @@ spec:
       # Back to the default together with `instances: 2`.
       wal_keep_size: 64MB
       log_min_duration_statement: "250"
+      # Without the values: they name people, and a payment beside the month of the VPN that it bought.
+      log_parameter_max_length: "0"
       log_checkpoints: "on"
       log_connections: "off"
       log_disconnections: "off"

@@ -39,6 +39,10 @@ pub struct Order {
     /// The same for Android.
     #[serde(default)]
     pub android: Option<bool>,
+    /// Whether the person's own phone may go into the internet through this machine (ADR 0020).
+    /// The page sends it only to a program that has named it.
+    #[serde(default)]
+    pub own: Option<bool>,
 }
 
 impl Order {
@@ -54,6 +58,7 @@ impl std::fmt::Debug for Order {
         f.debug_struct("Order")
             .field("iphone", &self.iphone)
             .field("android", &self.android)
+            .field("own", &self.own)
             .finish_non_exhaustive()
     }
 }
@@ -112,18 +117,25 @@ impl Here {
     }
 }
 
-fn is(headers: &HeaderMap, name: header::HeaderName, value: &str) -> bool {
+/// Whether a page of this program has sent it: `address` is the one on which it listens.
+pub(crate) fn is_from(headers: &HeaderMap, address: &str) -> bool {
+    let own = format!("http://{address}");
+    is(headers, header::HOST, address) && is(headers, header::ORIGIN, &own)
+}
+
+/// Whether there is one header of that name, and it says that.
+pub(crate) fn is(headers: &HeaderMap, name: header::HeaderName, value: &str) -> bool {
     let mut all = headers.get_all(name).iter();
     let first = all.next().is_some_and(|v| v.as_bytes() == value.as_bytes());
     first && all.next().is_none()
 }
 
 /// Nobody hears more than that.
-fn nothing() -> Response {
+pub(crate) fn nothing() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-fn answer(status: StatusCode, kind: &'static str, body: impl IntoResponse) -> Response {
+pub(crate) fn answer(status: StatusCode, kind: &'static str, body: impl IntoResponse) -> Response {
     let headers = [
         (header::CONTENT_TYPE, kind),
         (header::CACHE_CONTROL, "no-store"),
@@ -159,8 +171,7 @@ async fn style(State(here): State<Here>, headers: HeaderMap) -> Response {
 }
 
 async fn order(State(here): State<Here>, headers: HeaderMap, Json(order): Json<Order>) -> Response {
-    let own = format!("http://{}", here.address);
-    if !here.is_asked(&headers) || !is(&headers, header::ORIGIN, &own) {
+    if !is_from(&headers, &here.address) {
         return nothing();
     }
     let done = here.door.connect(order).await;
@@ -256,8 +267,11 @@ mod tests {
         assert!(heard[0].wants_something());
         assert_eq!(
             format!("{:?}", heard[0]),
-            "Order { iphone: Some(true), android: None, .. }"
+            "Order { iphone: Some(true), android: None, own: None, .. }"
         );
+        let own = r#"{"secret":"s","own":false}"#;
+        let own: Order = serde_json::from_str(own).unwrap();
+        assert!(own.own == Some(false) && !own.wants_something());
     }
 
     #[tokio::test]

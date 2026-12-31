@@ -31,7 +31,8 @@ type Order struct {
 
 	// Internet: only at an owner who has said yes to the use of his line. Without it there is no network.
 	Internet bool `json:"internet,omitempty"`
-	// Checked: only on a computer that ioGrid has checked. With settings it is always so.
+	// Checked: only on a computer that ioGrid has checked. With settings or arguments it is always so: these are not
+	// public as the image is, and the owner of a computer can read them.
 	Checked bool `json:"checked,omitempty"`
 	// Copies in different homes; 0: 1.
 	Copies int `json:"copies,omitempty"`
@@ -66,7 +67,8 @@ var (
 	// A host with a port or none, folders, a tag, a digest.
 	imageForm = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}(:[0-9]{1,5}/[a-z0-9._-]{1,100})?(/[a-z0-9][a-z0-9._-]{0,99}){0,8}(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[0-9a-f]{64})?$`)
 	nameForm  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$`)
-	readyForm = regexp.MustCompile(`^/[A-Za-z0-9._~/?&=%-]{0,200}$`)
+	// Without "?": what comes after that may be a password, and this one stands in the tables as it is.
+	readyForm = regexp.MustCompile(`^/[A-Za-z0-9._~/%-]{0,200}$`)
 	envForm   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	country   = regexp.MustCompile(`^[A-Z]{2}$`)
 )
@@ -85,7 +87,7 @@ func (o *Order) Complete() error {
 	if o.Copies == 0 {
 		o.Copies = 1
 	}
-	o.Checked = o.Checked || len(o.Settings) > 0
+	o.Checked = o.Checked || len(o.Settings) > 0 || len(o.Arguments) > 0
 	o.SettingNames = slices.Sorted(maps.Keys(o.Settings))
 
 	for _, c := range []struct {
@@ -101,7 +103,7 @@ func (o *Order) Complete() error {
 		{o.Stays == (o.EndsAfterSecs != 0), "stays", "or ends_after_secs must be there, and not both"},
 		{o.EndsAfterSecs < 0 || o.EndsAfterSecs > MaxEndsAfterSecs, "ends_after_secs", "must be 1 to 21600"},
 		{o.Port < 0 || o.Port > 65535, "port", "must be 1 to 65535, or be left out"},
-		{o.Ready != "" && (o.Port == 0 || !readyForm.MatchString(o.Ready)), "ready", "must be a path like /health, and needs a port"},
+		{o.Ready != "" && (o.Port == 0 || !readyForm.MatchString(o.Ready)), "ready", "must be a path like /health, without a ?, and needs a port"},
 		{o.Copies < 1 || o.Copies > MaxCopies, "copies", "must be 1 to 10"},
 		{o.Copies > 1 && !o.Stays, "copies", "are for a program that stays"},
 		{o.Country != "" && !country.MatchString(o.Country), "country", "must be two capital letters"},

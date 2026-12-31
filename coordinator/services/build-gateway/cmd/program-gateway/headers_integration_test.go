@@ -20,6 +20,7 @@ func TestHeadersThatAreTooLargeEndOneRequest(t *testing.T) {
 		atLeast   = 8 * time.Second // so long is the other request open
 	)
 	h := build(t)
+	h.daemon()
 	pod, addr := h.pod()
 	h.way, h.customer = newCable(t, addr), newCable(t, addr)
 	h.exec(`DELETE FROM programs WHERE id IN ($1, $2)`, program, second)

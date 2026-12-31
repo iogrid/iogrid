@@ -29,7 +29,7 @@ import (
 // Computer is what the door has to know of a computer before a customer's words go there.
 type Computer struct {
 	Owner string // he earns 85 % of what is charged
-	// Checked by ioGrid. No other computer gets a call, whatever the queue has put there.
+	// Checked by ioGrid, and its owner has agreed. No other computer gets a call, whatever the queue has put there.
 	Checked bool
 }
 
@@ -45,18 +45,22 @@ type Options struct {
 	Workspace string
 	// Programs has the programs of each model that is offered.
 	Programs map[string][]string
-	// OnlyOn has, for a workspace, the only computers that its calls may go to. One that is not in it uses every
-	// computer that ioGrid has checked.
+	// OnlyOn has, for a workspace, the only computers that its calls may go to. The calls of one that is not in it go
+	// to none: nobody's words reach somebody's computer because a setting was forgotten.
 	OnlyOn map[string][]string
 }
 
 // Door answers the calls.
 type Door struct {
 	Options
+	whole     time.Duration // a test has less time
 	mu        sync.Mutex
-	open      map[string]int // calls that a run has now
-	bytes     int64          // of the bodies in memory
+	seats     map[string]seat // by run
+	bytes     int64           // of the bodies in memory (room.go)
+	site      int64           // those of them with a key from the website
+	shares    map[string]int64
 	computers map[string]known
+	longest   map[string]takes // by computer and model
 }
 
 type known struct {
@@ -64,23 +68,28 @@ type known struct {
 	at time.Time
 }
 
-func New(o Options) *Door {
-	return &Door{Options: o, open: map[string]int{}, computers: map[string]known{}}
+// takes is how long a sound may be for a computer that takes no longer ones.
+type takes struct {
+	most time.Duration
+	at   time.Time
 }
 
-// Mount attaches the three routes. Whoever sends or takes nothing for idle is not waited for.
+func New(o Options) *Door {
+	return &Door{Options: o, whole: whole, seats: map[string]seat{}, shares: map[string]int64{}, computers: map[string]known{}, longest: map[string]takes{}}
+}
+
+// Mount attaches the routes. Whoever sends or takes nothing for idle is not waited for.
 func (d *Door) Mount(r chi.Router) {
 	r = r.With(sharedserver.IdleLimit(idle))
 	r.Post("/v1/ai/chat/completions", d.chat)
 	r.Post("/v1/ai/audio/transcriptions", d.transcribe)
 	r.Post("/v1/ai/audio/speech", d.speak)
+	r.Get("/v1/ai/models", d.models)
 }
 
 const (
 	maxQuestion = 8 << 20  // of a question, and of an answer
 	maxSound    = 25 << 20 // of a sound to write down
-	// maxBodies is what all bodies together may take of the memory of this process.
-	maxBodies = 160 << 20
 
 	// attempts at another copy, when the first one goes away before it answers. A question changes nothing
 	// anywhere, so it may be asked twice; a request to a customer's own program may not.
@@ -95,12 +104,35 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 		return who, noKey
 	}
 	if err != nil {
+		d.Logger.WarnContext(r.Context(), "a key cannot be judged now, so its call is refused", "error", err.Error())
 		return who, noLedger
 	}
 	return who, nil
 }
 
+// caller is the customer of a call for an answer. Nothing of a call is read, or kept in memory, for one whom no
+// computer is named for.
+func (d *Door) caller(r *http.Request) (auth.Identity, *failure) {
+	who, no := d.customer(r)
+	if no == nil {
+		no = d.nobodyFor(r.Context(), who)
+	}
+	return who, no
+}
+
+func (d *Door) nobodyFor(ctx context.Context, who auth.Identity) *failure {
+	if len(d.OnlyOn[strings.ToLower(who.WorkspaceID)]) > 0 {
+		return nil
+	}
+	d.Logger.ErrorContext(ctx, "a workspace gets no answers for AI: no computers are named for it", "workspace_id", who.WorkspaceID)
+	return noComputers
+}
+
 func (d *Door) model(name string, kind Kind) (Model, *failure) {
+	// A client asks with an empty body whether somebody is here, and takes a 404 for "nobody".
+	if name == "" {
+		return Model{}, bad("model is missing.")
+	}
 	m, ok := find(name)
 	if ok && m.Kind != kind && len(d.Programs[name]) > 0 {
 		return m, bad("The model " + name + " is not for this address: it is for " + string(m.Kind) + ".")
@@ -111,25 +143,10 @@ func (d *Door) model(name string, kind Kind) (Model, *failure) {
 	return m, nil
 }
 
-// room keeps memory for a body of this length, or of the most it may have when nobody says it.
-func (d *Door) room(length, most int64) (free func(), no *failure) {
-	if length < 0 || length > most {
-		length = most
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.bytes+length > maxBodies {
-		return nil, full
-	}
-	d.bytes += length
-	return func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		d.bytes -= length
-	}, nil
-}
-
 func unread(err error) *failure {
+	if errors.Is(err, errNoRoom) {
+		return full
+	}
 	switch status := sharedserver.BodyStatus(err); status {
 	case http.StatusRequestEntityTooLarge:
 		return &failure{status: status, code: "too_large", message: "The request is too large. A question may have 8 MB, a sound 25 MB."}
@@ -148,6 +165,7 @@ type call struct {
 	contentType string
 	body        []byte
 	within      time.Duration
+	atLeast     time.Duration // so long is the sound; 0: nobody knows before it is read
 }
 
 // answer is what a copy says. end has to be called, with what is charged: 0 for a call that failed.
@@ -156,25 +174,40 @@ type answer struct {
 	end func(units int)
 }
 
-// ask sends the call to the copy with the fewest open ones.
+// ask sends the call to the copy that suits the workspace best, see seat.
 func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 	tried := map[string]bool{}
 	var last *failure
-	for range attempts {
+	for left := attempts; left > 0; {
 		run, owner, no := d.pick(ctx, c, tried)
 		if no != nil {
-			if last != nil {
+			// One that could do it is at work, so it is worth to come again, also when another one has just broken
+			// off. Or those that are left take a longer sound than the last.
+			better := last != nil && (no == full || last.longest > 0 && no.longest > last.longest)
+			if last != nil && !better {
 				no = last
 			}
 			return nil, no
 		}
 		tried[run.ID] = true
 		a, no, again := d.try(ctx, c, run, owner)
-		if no == nil {
+		switch {
+		case no == nil:
 			return a, nil
+		case no.longest > 0:
+			// It has not worked on it, so this is no attempt. Whoever takes no more than that is not asked.
+			c.atLeast = max(c.atLeast, no.longest+1)
+			if last == nil || last.longest > 0 && last.longest < no.longest {
+				last = no
+			}
+			continue
 		}
-		if last = no; !again || ctx.Err() != nil {
+		left--
+		if !again || ctx.Err() != nil {
 			return nil, no
+		}
+		if last != full { // that one could do it, also when another one breaks off after it
+			last = no
 		}
 	}
 	return nil, last
@@ -182,17 +215,10 @@ func (d *Door) ask(ctx context.Context, c call) (*answer, *failure) {
 
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
 	m := c.model
-	var runs []programs.Run
-	for _, program := range d.Programs[m.Name] {
-		some, err := d.Directory.Ready(ctx, d.Workspace, program)
-		if err != nil {
-			d.Logger.ErrorContext(ctx, "the copies of a model are not known", "model", m.Name, "error", err.Error())
-		}
-		runs = append(runs, some...)
+	if no := d.nobodyFor(ctx, c.who); no != nil {
+		return programs.Run{}, "", no
 	}
-	if only, bound := d.OnlyOn[strings.ToLower(c.who.WorkspaceID)]; bound {
-		runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return !slices.Contains(only, strings.ToLower(r.ProviderID)) })
-	}
+	runs := d.readyRuns(ctx, c.who.WorkspaceID, m)
 	var left []string
 	for _, run := range runs {
 		if !tried[run.ID] {
@@ -202,6 +228,7 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 	d.Lines.Await(ctx, left...)
 	mathrand.Shuffle(len(runs), func(i, j int) { runs[i], runs[j] = runs[j], runs[i] })
 	owners := map[string]string{}
+	var longest time.Duration // of those for which it is too long
 	for _, run := range runs {
 		if tried[run.ID] || !d.Lines.Alive(run.ProviderID) {
 			continue
@@ -210,35 +237,55 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 		case err != nil:
 			d.Logger.WarnContext(ctx, "a computer with a model gets no calls: it is not known", "provider_id", run.ProviderID, "error", err.Error())
 		case !pc.Checked || pc.Owner == "":
-			d.Logger.ErrorContext(ctx, "a computer with a model gets no calls: ioGrid has not checked it", "provider_id", run.ProviderID)
+			d.Logger.ErrorContext(ctx, "a computer with a model gets no calls: ioGrid has not checked it, or its owner has not agreed to the terms", "provider_id", run.ProviderID)
 		default:
+			if most := d.takes(run.ProviderID, m); most > 0 && most < c.atLeast {
+				longest = max(longest, most)
+				continue
+			}
 			owners[run.ID] = pc.Owner
 		}
 	}
 	if len(owners) == 0 {
+		if longest > 0 {
+			return programs.Run{}, "", tooLong(longest)
+		}
 		return programs.Run{}, "", nobody
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	best := programs.Run{}
-	for _, run := range runs {
-		if owners[run.ID] != "" && d.open[run.ID] < m.AtOnce && (best.ID == "" || d.open[run.ID] < d.open[best.ID]) {
-			best = run
-		}
-	}
-	if best.ID == "" {
+	runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return owners[r.ID] == "" })
+	best, ok := d.sit(c.who.WorkspaceID, m.AtOnce, runs)
+	if !ok {
 		return best, "", full
 	}
-	d.open[best.ID]++
 	return best, owners[best.ID], nil
 }
 
-func (d *Door) release(run string) {
+// says keeps what a computer says about the longest sound that it takes, and returns it. A computer that takes
+// as long ones as any says nothing: 0.
+func (d *Door) says(provider string, m Model, h http.Header) time.Duration {
+	if m.Kind != Transcript {
+		return 0
+	}
+	n, err := strconv.ParseUint(h.Get(longestSound), 10, 12)
+	most := time.Duration(n) * time.Second
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.open[run]--; d.open[run] <= 0 {
-		delete(d.open, run)
+	if err != nil || most == 0 {
+		delete(d.longest, provider+"/"+m.Name)
+		return 0
 	}
+	d.longest[provider+"/"+m.Name] = takes{most, time.Now()}
+	return most
+}
+
+// takes is what says has kept, for an hour: a computer may have measured itself anew.
+func (d *Door) takes(provider string, m Model) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t, ok := d.longest[provider+"/"+m.Name]; ok && time.Since(t.at) < time.Hour {
+		return t.most
+	}
+	return 0
 }
 
 // computer asks once a minute. While nobody answers, the last answer counts for ten.
@@ -270,7 +317,7 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		Run: run.ID, Provider: run.ProviderID, Owner: owner, Units: c.units,
 	})
 	if err != nil {
-		d.release(run.ID)
+		d.leave(run.ID, c.who.WorkspaceID, false)
 		if no := (*credit.Refusal)(nil); !errors.As(err, &no) {
 			d.Logger.ErrorContext(ctx, "the ledger does not answer, so there is no answer either", "call", id, "error", err.Error())
 			// It may have heard the question. Then this gives the credit back.
@@ -280,11 +327,13 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	}
 	began := time.Now()
 	within, cancel := context.WithTimeout(ctx, c.within)
+	var resp *http.Response
 	var once sync.Once
 	finish := func(units int, how string) {
 		once.Do(func() {
 			cancel()
-			d.release(run.ID)
+			// A customer who has gone is no fault of the copy.
+			d.leave(run.ID, c.who.WorkspaceID, ctx.Err() == nil && (resp == nil || resp.StatusCode >= http.StatusInternalServerError))
 			if !free {
 				d.charge(ctx, id, c.who.WorkspaceID, units)
 			}
@@ -298,7 +347,8 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		return nil, broken, false
 	}
 	req.Header.Set("Content-Type", c.contentType)
-	resp, err := d.Lines.Do(within, run.ProviderID, run.ID, req)
+	req.Header.Set(forWhom, mark(run.ID, c.who.WorkspaceID))
+	resp, err = d.Lines.Do(within, run.ProviderID, run.ID, req)
 	if err != nil {
 		finish(0, "gone")
 		switch {
@@ -312,6 +362,7 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 		return nil, broken, true
 	}
 	if resp.StatusCode < 300 {
+		d.says(run.ProviderID, c.model, resp.Header)
 		return &answer{resp, func(units int) {
 			_ = resp.Body.Close()
 			finish(units, "answered")
@@ -323,7 +374,14 @@ func (d *Door) try(ctx context.Context, c call, run programs.Run, owner string) 
 	switch {
 	case resp.StatusCode == http.StatusServiceUnavailable, resp.StatusCode == http.StatusTooManyRequests:
 		return nil, full, true
+	case resp.StatusCode == http.StatusGatewayTimeout: // it has worked on it for as long as we wait
+		return nil, late, false
 	case resp.StatusCode == http.StatusBadRequest && said != "":
+		if resp.Header.Get(longestSound) != "" {
+			if most := d.says(run.ProviderID, c.model, resp.Header); most > 0 {
+				return nil, tooLong(most), true
+			}
+		}
 		return nil, bad(said), false
 	}
 	return nil, broken, true

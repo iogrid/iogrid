@@ -8,7 +8,8 @@
 //!    identity bundle, then exit. The code comes from `IOGRID_PAIR_CODE` or
 //!    the standard input.
 //!  * `iogridd status`            — is it up and paired? The exit code says it.
-//!  * `iogridd [options] configure` — store the options in config.toml.
+//!  * `iogridd [options] configure` — store the options in config.toml, and with
+//!    `--own-devices yes` let the owner's own iPhone out through this computer.
 //!  * `iogridd ios-image`         — make, fetch, list and delete the images for
 //!    iOS builds on this Mac.
 //!  * `iogridd signing-key`       — print the public key for the results of iOS
@@ -17,12 +18,14 @@
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
+//!  * `iogridd services`          — open the page on which the owner of a Mac lets it run ioGrid's
+//!    AI models and help his iPhone with signing in.
 //!  * `iogridd update`            — take the new version that is there.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
 //!
 //! On macOS the daemon is a service with an account of its own. `status`, `signing-key`,
-//! `pause`, `resume`, `stop`, `update` and `ios-image` reach it through its socket ([`ask_service`]),
+//! `pause`, `resume`, `stop`, `connect`, `services`, `update` and `ios-image` reach it through its socket ([`ask_service`]),
 //! and what writes into its state folder needs sudo ([`as_the_service`]).
 
 use std::path::{Path, PathBuf};
@@ -35,11 +38,16 @@ use iogrid_core::ios_image::{self, ImageCmd};
 use iogrid_core::pair::{refusal, run_pair};
 use iogrid_core::status::{self, Health};
 use iogrid_core::{init_tracing, DaemonConfig, Supervisor};
+use iogrid_line::own_devices;
 use iogrid_workload_ios::RunnerChoice;
 use tokio::sync::Notify;
 
 #[cfg(windows)]
 mod windows_service;
+
+/// What customers send and get goes through the memory of this process, and none of it stays there.
+#[global_allocator]
+static MEMORY: iogrid_wipe::Wiping = iogrid_wipe::Wiping(std::alloc::System);
 
 #[derive(Parser)]
 #[command(name = "iogridd", version, about = "iogrid provider daemon")]
@@ -127,7 +135,7 @@ struct Cli {
     ios_max_builds: Option<u8>,
 
     /// How many images with macOS and Xcode to keep, 50 to 85 GB each. The one for Android,
-    /// 8 GB, does not count.
+    /// 5 GB, does not count.
     #[arg(long, env = "IOGRID_IOS_KEEP_IMAGES")]
     ios_keep_images: Option<usize>,
 
@@ -137,7 +145,8 @@ struct Cli {
     #[arg(long, env = "IOGRID_IOS_WITHOUT_HOME_ADDRESS", value_parser = BoolishValueParser::new())]
     ios_without_home_address: Option<bool>,
 
-    /// Start no build with less free disk space than this, in GB.
+    /// Start no build with less free disk space than this, in GB. ioGrid's AI models leave as much free when they
+    /// are fetched, and 15 at least.
     #[arg(long, env = "IOGRID_IOS_MIN_FREE_GB")]
     ios_min_free_gb: Option<u64>,
 
@@ -188,6 +197,11 @@ enum Cmd {
         /// the install command with IOGRID_PROGRAMS=1. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
         programs: Option<bool>,
+        /// Whether your own iPhone, iPad or Mac goes into the internet through this computer (true
+        /// or false). Normally not. No customer gets in with it. Only here and in the browser on
+        /// this computer, so that no website can switch it on. Both count at once.
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        own_devices: Option<bool>,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -226,6 +240,23 @@ enum Cmd {
         #[arg(long)]
         print: bool,
     },
+    /// Open the page "What this Mac does" in your browser: ioGrid's AI models, and help with
+    /// signing in to Apple. Both are off until you switch them on there. The page counts for as
+    /// long as this runs. Only on a Mac.
+    Services {
+        /// Open it at the switch for help with signing in.
+        #[arg(long)]
+        sign_in: bool,
+    },
+    /// What launchd starts in the session of the person who installed iogridd, while help with
+    /// signing in is on: it asks macOS for the service.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    SignInReader,
+    /// What that starts for each question.
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    SignInValues,
     /// What launchd starts for each virtual machine.
     #[cfg(unix)]
     #[command(hide = true)]
@@ -249,6 +280,9 @@ enum Cmd {
         /// With its half for the Neural Engine.
         #[arg(long)]
         neural: bool,
+        /// The longest sound that it takes, in seconds.
+        #[arg(long)]
+        longest_sound: u64,
         /// The run, which has a folder of its own.
         #[arg(long)]
         run: String,
@@ -330,11 +364,21 @@ fn main() -> Result<()> {
         folder,
         model,
         neural,
+        longest_sound,
         run,
     }) = &cli.command
     {
-        let host = iogrid_workload_ai::keeper::host(folder, model, *neural, run);
-        let code = runtime()?.block_on(host).map_err(anyhow::Error::msg)?;
+        let how = iogrid_workload_ai::list::How {
+            neural: *neural,
+            longest_sound: std::time::Duration::from_secs(*longest_sound),
+        };
+        let host = iogrid_workload_ai::keeper::host(folder, model, how, run);
+        // It is not dropped: that would wait for the end of what it still reads, the files or its input.
+        let runtime = runtime()?;
+        let code = runtime.block_on(host).unwrap_or_else(|why| {
+            eprintln!("{why}");
+            1
+        });
         std::process::exit(code);
     }
     #[cfg(unix)]
@@ -342,9 +386,31 @@ fn main() -> Result<()> {
         let state_dir = cli.state_dir.unwrap_or_else(default_state_dir);
         return Ok(iogrid_platform_mac::update_host::host(&state_dir)?);
     }
+    // Before there is a log: nothing of what they carry gets into one.
+    #[cfg(target_os = "macos")]
+    if matches!(cli.command, Some(Cmd::SignInValues)) {
+        use std::io::Write;
+        std::process::exit(match iogrid_sign_in_help::this_mac::values() {
+            Ok(values) => i32::from(std::io::stdout().write_all(&values).is_err()),
+            Err(iogrid_sign_in_help::No::Macos) => iogrid_core::reader::NOT_THIS_MACOS,
+            Err(_) => 1,
+        });
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(cli.command, Some(Cmd::SignInReader)) {
+        return runtime()?.block_on(sign_in_reader());
+    }
     if matches!(cli.command, Some(Cmd::Installer)) {
         use std::io::Write;
         return Ok(std::io::stdout().write_all(INSTALLER.as_bytes())?);
+    }
+    // Before the service of Windows, which runs all of its life in the next lines.
+    if !goes_on_after_a_fault(cli.command.as_ref()) {
+        let say = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |fault| {
+            say(fault);
+            std::process::abort();
+        }));
     }
     #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
@@ -355,6 +421,18 @@ fn main() -> Result<()> {
     runtime()?.block_on(dispatch(cli))
 }
 
+/// Half of a daemon is worse than none: its service manager starts it again, whole. The place for programs is
+/// the exception, because the programs of all customers on this computer end with it.
+fn goes_on_after_a_fault(command: Option<&Cmd>) -> bool {
+    #[cfg(target_os = "linux")]
+    return matches!(command, Some(Cmd::PlaceHost { .. }));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = command;
+        false
+    }
+}
+
 fn runtime() -> Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -363,11 +441,19 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 async fn dispatch(cli: Cli) -> Result<()> {
-    let state_dir = cli.state_dir.clone().unwrap_or_else(default_state_dir);
-    if matches!(
-        cli.command,
-        None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Configure { .. } | Cmd::Diag { .. })
-    ) {
+    let configures = matches!(cli.command, Some(Cmd::Configure { .. }));
+    let state_dir = match &cli.state_dir {
+        Some(folder) => folder.clone(),
+        None if configures => folder_of_the_service().unwrap_or_else(default_state_dir),
+        None => default_state_dir(),
+    };
+    if configures
+        || cfg!(target_os = "macos")
+            && matches!(
+                cli.command,
+                None | Some(Cmd::Run | Cmd::Pair { .. } | Cmd::Diag { .. })
+            )
+    {
         as_the_service(&state_dir)?;
     }
     #[cfg(target_os = "macos")]
@@ -404,7 +490,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::Configure {
             share_connection,
             programs,
-        }) => run_configure(&state_dir, &cli, share_connection, programs),
+            own_devices,
+        }) => {
+            if let Some(yes) = own_devices {
+                println!("{}", let_own_devices(&state_dir, yes)?);
+            }
+            run_configure(&state_dir, &cli, share_connection, programs)
+        }
         #[cfg(target_os = "linux")]
         Some(Cmd::PlaceHost {
             account,
@@ -412,11 +504,18 @@ async fn dispatch(cli: Cli) -> Result<()> {
             disk,
             run,
         }) => {
+            // As in the program that asks it. Without them the usual server says which address this home has.
+            let config = DaemonConfig::read(&state_dir).unwrap_or_else(|_| {
+                tracing::warn!("the settings of iogridd cannot be read, the usual ones count");
+                DaemonConfig::default()
+            });
             let host = iogrid_workload_program::host::Host {
                 tools,
                 disk,
                 run,
                 account,
+                server: config.coordinator_url,
+                public_ip: config.vpn.public_ip.trim().parse().ok(),
             };
             host.work().await.map_err(anyhow::Error::msg)
         }
@@ -435,6 +534,9 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Some(Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
+        Some(Cmd::Services { sign_in }) => run_services(&state_dir, sign_in).await,
+        #[cfg(target_os = "macos")]
+        Some(Cmd::SignInReader | Cmd::SignInValues) => unreachable!("main does it"),
         Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
         #[cfg(target_os = "macos")]
         Some(Cmd::CleanUp) => {
@@ -480,6 +582,26 @@ fn default_state_dir() -> PathBuf {
             .unwrap_or_else(|| PathBuf::from("/var/lib/iogrid"))
             .join(".iogrid")
     }
+}
+
+/// The folder of the program that runs here as a service. Whoever configures something means that
+/// one: on Linux it is not always below `HOME`. What a person has written there, root does not follow.
+#[cfg(target_os = "linux")]
+fn folder_of_the_service() -> Option<PathBuf> {
+    use iogrid_platform_linux::{is_mine_alone, systemd_unit_path, SYSTEM_UNIT_PATH};
+    let system = PathBuf::from(SYSTEM_UNIT_PATH);
+    let unit = if system.exists() {
+        system
+    } else {
+        systemd_unit_path()?
+    };
+    is_mine_alone(&unit).then(|| state_dir_in(&unit))?
+}
+
+/// Everywhere else the usual folder is that one.
+#[cfg(not(target_os = "linux"))]
+fn folder_of_the_service() -> Option<PathBuf> {
+    None
 }
 
 /// The socket of the macOS service, if `state_dir` is its folder.
@@ -563,12 +685,12 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
     unreachable!("only macOS has such a service")
 }
 
-/// The state folder of the macOS service belongs to its account. root goes on as that
+/// The state folder of a service of the system belongs to its account. root goes on as that
 /// account, so that what it writes there is not root's, and everybody else reads how to
 /// become root.
-#[cfg_attr(not(target_os = "macos"), allow(clippy::unnecessary_wraps))]
+#[cfg_attr(windows, allow(clippy::unnecessary_wraps))]
 fn as_the_service(state_dir: &Path) -> Result<()> {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         use std::os::unix::process::CommandExt;
@@ -579,8 +701,8 @@ fn as_the_service(state_dir: &Path) -> Result<()> {
         if folder.uid() == me {
             return Ok(());
         }
-        let service = iogrid_platform_mac::service::Mac::default().account();
-        if service != Some(folder.uid()) {
+        #[cfg(target_os = "macos")]
+        if iogrid_platform_mac::service::Mac::default().account() != Some(folder.uid()) {
             return Ok(());
         }
         if me != 0 {
@@ -600,7 +722,7 @@ fn as_the_service(state_dir: &Path) -> Result<()> {
         let failed = again.uid(folder.uid()).gid(folder.gid()).exec();
         Err(failed).with_context(|| format!("go on as the owner of {}", state_dir.display()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     {
         let _ = state_dir;
         Ok(())
@@ -622,7 +744,7 @@ fn not_as_root_in_a_home(state_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn my_uid() -> Result<u32> {
     let out = std::process::Command::new("/usr/bin/id")
         .arg("-u")
@@ -635,6 +757,13 @@ fn my_uid() -> Result<u32> {
 /// `cli.*` (via `#[arg(env = ...)]`), so this is a straightforward
 /// "if Some, overwrite the loaded config" pass.
 fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
+    // A yes or a no by hand is an answer: the Mac does not ask any more by itself.
+    if let Some(Cmd::Configure {
+        programs: Some(_), ..
+    }) = &cli.command
+    {
+        config.asked_about_models = true;
+    }
     if let Some(url) = &cli.web_url {
         config.web_url.clone_from(url);
     }
@@ -680,6 +809,46 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     if let Some(on) = cli.keep_awake {
         config.keep_awake = on;
     }
+}
+
+/// The owner's word about their own devices. Only the program that is connected with an account hears
+/// it: in another folder it would be a yes, or a no, that nobody hears.
+fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
+    let folder = state_dir.display();
+    if let Err(e) = std::fs::read(state_dir.join("key.pem")) {
+        anyhow::ensure!(
+            e.kind() != std::io::ErrorKind::PermissionDenied,
+            "This account may not read {folder}. {}",
+            if cfg!(windows) {
+                "Open PowerShell as administrator, and run it there"
+            } else {
+                "Put sudo in front of this command"
+            }
+        );
+    }
+    let config = DaemonConfig::read(state_dir)?;
+    anyhow::ensure!(
+        status::is_paired(&config),
+        "In {folder} is no computer that is connected with an account, so nobody would hear this. If \
+         ioGrid runs here, run the command as the one who has installed it{}, or name its folder with \
+         --state-dir. If not, connect this computer first: {}/macs/new",
+        if cfg!(target_os = "linux") {
+            ", without sudo"
+        } else {
+            ""
+        },
+        config.web_url
+    );
+    own_devices::choose(state_dir, yes).with_context(|| format!("write into {folder}"))?;
+    Ok(if yes {
+        format!(
+            "Your own devices may go into the internet through this computer. Websites then see the internet \
+             address of this home. ioGrid writes down nowhere where they go. Go on at {}/use/vpn",
+            config.web_url
+        )
+    } else {
+        "None of your devices goes into the internet through this computer any more.".into()
+    })
 }
 
 /// Keep the settings for every later start, so that an update or a restart
@@ -760,7 +929,6 @@ fn is_our_page(address: &str) -> bool {
 
 /// Open the page for this Mac in the browser of the person who runs this.
 async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
-    use std::io::Write;
     let socket = service_socket(state_dir)
         .context("this is for the service of a Mac. Get the command for this machine at https://iogrid.org/onboard")?;
     let mut address = String::new();
@@ -773,8 +941,13 @@ async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
         is_our_page(&address),
         "the service did not answer with a page of https://iogrid.org, so nothing is opened"
     );
-    // Everybody on this Mac can read a command line, and the secret is in the address. So it
-    // goes over the standard input.
+    open_in_browser(&address)
+}
+
+/// Everybody on this Mac can read a command line, and there is a secret in the address. So it
+/// goes over the standard input.
+fn open_in_browser(address: &str) -> Result<()> {
+    use std::io::Write;
     let mut child = std::process::Command::new(OSASCRIPT)
         .arg("-")
         .stdin(std::process::Stdio::piped())
@@ -785,6 +958,96 @@ async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
     drop(to);
     anyhow::ensure!(child.wait()?.success(), "the browser did not open");
     println!("Your browser opens. Go on there.");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn run_services(_: &Path, _: bool) -> Result<()> {
+    anyhow::bail!("only a Mac has such a page")
+}
+
+/// Open the page "What this Mac does", and stay for as long as it counts: it opens anew when the
+/// service has started again, and ends with this program. When the service needs somebody who asks
+/// macOS, that is put into the session of this person. `sign_in`: the page begins at that switch.
+#[cfg(unix)]
+async fn run_services(state_dir: &Path, sign_in: bool) -> Result<()> {
+    use iogrid_core::control::{ask, Answer, Ask};
+    use iogrid_core::services::{is_this_page, Secret, PUT_READER};
+    /// The service starts again when the first switch changes, and launchd may take a while.
+    const STARTS: std::time::Duration = std::time::Duration::from_secs(120);
+    /// A service that ends again and again shall not fill the browser with pages.
+    const PAGES: u32 = 5;
+
+    let socket = service_socket(state_dir).context("only a Mac has such a page")?;
+    let me = my_uid()?;
+    anyhow::ensure!(
+        me != 0,
+        "run this without sudo: the page opens in your own browser"
+    );
+    let put_reader = || -> Result<()> {
+        let home = std::env::var_os("HOME").context("there is no home folder")?;
+        let program = std::env::current_exe()?;
+        let mac = iogrid_platform_mac::service::Mac::default();
+        Ok(mac.put_agent(Path::new(&home), me, &program)?)
+    };
+    let mut pages = 0;
+    let mut answered = std::time::Instant::now();
+    loop {
+        // A new one each time. While the service starts again, a program of another account can listen in its
+        // place, and the page that is open says its secret to whoever does. So that one must be worth nothing
+        // to the service that comes.
+        let secret = Secret::default();
+        let question = Ask::Services {
+            secret: secret.clone(),
+        };
+        let mut opened = false;
+        let hear = |line: &str| {
+            answered = std::time::Instant::now();
+            if line == PUT_READER {
+                if let Err(e) = put_reader() {
+                    eprintln!("The part that asks macOS for this Mac does not start: {e:#}");
+                }
+            } else if !opened {
+                opened = true;
+                pages += 1;
+                let done = if is_this_page(line) {
+                    let at = if sign_in { "&help" } else { "" };
+                    open_in_browser(&format!("{line}#{}{at}", secret.as_str()))
+                } else {
+                    Err(anyhow::anyhow!("the service did not answer with its page"))
+                };
+                if let Err(e) = done {
+                    // Without a page there is nothing to wait for.
+                    eprintln!("Error: {e:#}");
+                    std::process::exit(1);
+                }
+            }
+        };
+        match ask(&socket, &question, hear).await {
+            Answer::Done(_) => return Ok(()),
+            Answer::No(why) => anyhow::bail!(why),
+            Answer::Nobody(why) if pages == 0 || pages == PAGES || answered.elapsed() > STARTS => {
+                println!("iogridd does not run: {why}");
+                std::process::exit(Health::NotRunning(why).exit_code());
+            }
+            Answer::Nobody(_) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+        }
+    }
+}
+
+/// See [`iogrid_core::reader`]. launchd starts it again whenever it ends.
+#[cfg(target_os = "macos")]
+async fn sign_in_reader() -> Result<()> {
+    use iogrid_platform_mac::service;
+    println!("started");
+    let program = std::env::current_exe()?;
+    let ended = iogrid_core::reader::read(&service::socket(), &program).await;
+    println!("ended");
+    // It is switched off, or ioGrid is not on this Mac any more.
+    if matches!(ended, Ok(true)) || !service::installed_by().exists() {
+        let home = std::env::var_os("HOME").context("there is no home folder")?;
+        service::Mac::default().take_agent(Path::new(&home), my_uid()?)?;
+    }
     Ok(())
 }
 
@@ -1401,6 +1664,53 @@ mod cli_tests {
         assert!(matches!(cli.command, Some(Cmd::Run)));
     }
 
+    /// The yes at a computer without an icon: Windows and Linux, and a Mac in its Terminal.
+    #[test]
+    fn the_own_devices_are_let_out_only_where_somebody_hears_it() {
+        let said = |all: &[&str]| match Cli::try_parse_from(all).map(|cli| cli.command) {
+            Ok(Some(Cmd::Configure { own_devices, .. })) => own_devices,
+            _ => panic!("another command"),
+        };
+        for (word, yes) in [("yes", true), ("no", false)] {
+            assert_eq!(
+                said(&["iogridd", "configure", "--own-devices", word]),
+                Some(yes)
+            );
+        }
+        assert_eq!(said(&["iogridd", "configure"]), None);
+        assert!(Cli::try_parse_from(["iogridd", "run", "--own-devices", "yes"]).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        for yes in [true, false] {
+            let why = let_own_devices(&state, yes).unwrap_err().to_string();
+            assert!(why.contains("connect this computer first"), "{why}");
+        }
+        assert!(!state.exists(), "it leaves something in a wrong folder");
+
+        let mut config = DaemonConfig::load_or_init(&state).unwrap();
+        assert!(let_own_devices(&state, true).is_err() && !own_devices::chosen(&state));
+        config.provider_id = "a-machine".into();
+        config.save().unwrap();
+        let pem = |kind| format!("-----BEGIN {kind}-----\nx\n-----END {kind}-----\n");
+        iogrid_transport::identity::IdentityBundle {
+            cert_pem: pem("CERTIFICATE").into_bytes(),
+            key_pem: pem("PRIVATE KEY").into_bytes(),
+        }
+        .save(&state)
+        .unwrap();
+        for yes in [true, true, false, false] {
+            let words = let_own_devices(&state, yes).unwrap();
+            assert_eq!(own_devices::chosen(&state), yes);
+            assert_eq!(words.contains("https://iogrid.org/use/vpn"), yes, "{words}");
+        }
+        // What is stored beside it says nothing about it.
+        let_own_devices(&state, true).unwrap();
+        let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
+        run_configure(&state, &cli, None, None).unwrap();
+        assert!(own_devices::chosen(&state));
+    }
+
     #[test]
     fn configure_keeps_what_was_not_given() {
         let dir = tempfile::tempdir().unwrap();
@@ -1426,6 +1736,7 @@ mod cli_tests {
         let Some(Cmd::Configure {
             share_connection,
             programs,
+            ..
         }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
@@ -1878,14 +2189,58 @@ mod pairing_tests {
         assert_eq!(bodies[2].get("check"), None);
     }
 
+    /// Whoever has answered at the Mac, or in the command that installs it, is not asked by the menu bar app. The
+    /// next owner is.
+    #[tokio::test]
+    async fn only_another_account_is_asked_about_ai_again() {
+        for (words, asked) in [
+            (&["--programs", "false"][..], true),
+            (&["--programs", "true"], true),
+            (&[], false),
+        ] {
+            let all = ["iogridd", "configure"].iter().chain(words);
+            let mut config = DaemonConfig::default();
+            apply_cli_settings(&mut config, &Cli::try_parse_from(all).unwrap());
+            assert_eq!(config.asked_about_models, asked, "{words:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = || DaemonConfig::read(dir.path()).unwrap();
+        let mut before = config();
+        before.asked_about_models = true;
+        before.save().unwrap();
+        // The first one is that of whoever has just installed it.
+        for (id, change_account, asked) in
+            [("p1", false, true), ("p1", true, true), ("p2", true, false)]
+        {
+            let url = server(move |_| accepted(id)).await;
+            run_pair(dir.path(), "c", Some(&url), change_account, false)
+                .await
+                .unwrap();
+            assert_eq!(config().asked_about_models, asked, "{id} {change_account}");
+        }
+        // Its owner took it out of his account, and it joins another one without that word.
+        let mut answered = config();
+        answered.asked_about_models = true;
+        answered.save().unwrap();
+        let url = server(|_| accepted("p3")).await;
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
+        assert!(!config().asked_about_models);
+    }
+
     /// Customers know the key for the results of iOS builds: it changes with the owner of
-    /// the machine, and with nothing else.
+    /// the machine, and with nothing else. The yes to the owner's own devices goes with them.
     #[tokio::test]
     async fn only_another_account_takes_the_signing_key_away() {
         let dir = tempfile::tempdir().unwrap();
         let key = dir.path().join(iogrid_workload_ios::KEY_FILE);
         assert!(own_signing_key(dir.path()).is_err());
         assert!(!key.exists(), "nobody has set this machine up");
+        let url = server(move |_| accepted("p1")).await;
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
         for (id, change_account, known, stays) in [
             ("p1", false, true, true),
             ("p1", true, true, true),
@@ -1893,6 +2248,7 @@ mod pairing_tests {
             // Whose machine it was is not known any more.
             ("p2", true, false, false),
         ] {
+            own_devices::choose(dir.path(), true).unwrap();
             if !known {
                 std::fs::remove_file(dir.path().join("config.toml")).unwrap();
             }
@@ -1902,7 +2258,16 @@ mod pairing_tests {
                 .await
                 .unwrap();
             assert_eq!(key.exists(), stays, "{id}, {change_account}");
+            let own = own_devices::chosen(dir.path());
+            assert_eq!(own, stays, "{id}, {change_account}");
         }
+        // Its owner has taken it out of the account on the website, and then it joins another one.
+        let url = server(move |_| accepted("p3")).await;
+        own_devices::choose(dir.path(), true).unwrap();
+        run_pair(dir.path(), "c", Some(&url), false, false)
+            .await
+            .unwrap();
+        assert!(!own_devices::chosen(dir.path()), "nobody there has said so");
         assert!(own_signing_key(dir.path()).unwrap().contains("PUBLIC KEY"));
     }
 
@@ -1935,5 +2300,25 @@ mod pairing_tests {
             local.key_pem.contains("-----BEGIN"),
             "fresh-mint must produce a real PEM block",
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod memory_tests {
+    use std::os::unix::fs::FileExt;
+
+    /// Looks at a place in the memory of this process after it was given back, as somebody would who reads it.
+    #[test]
+    fn nothing_stays_of_what_went_through_it() {
+        let memory = std::fs::File::open("/proc/self/mem").unwrap();
+        let mut left = vec![0; 4000];
+        let words = std::hint::black_box(vec![0xA5_u8; 4000]);
+        let at = words.as_ptr() as u64;
+        memory.read_exact_at(&mut left, at).unwrap();
+        assert_eq!(left, words);
+        drop(words);
+        memory.read_exact_at(&mut left, at).unwrap();
+        let stay = left.iter().filter(|b| **b == 0xA5).count();
+        assert!(stay < 100, "{stay} bytes of 4000 are still there");
     }
 }

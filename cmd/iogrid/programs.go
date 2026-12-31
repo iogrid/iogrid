@@ -27,7 +27,7 @@ import (
 const programUsage = `iogrid up, run, ls, logs, stop — your own program on somebody's computer
 
 Usage:
-  iogrid up IMAGE [--port 8080] [options] [-- ARGUMENTS]   it stays until you stop it
+  iogrid up IMAGE [--port 8080] [options] [-- ARGUMENTS]   it stays until you stop it: when it ends, it begins again
   iogrid run IMAGE [--for 1h] [options] [-- ARGUMENTS]     it ends by itself
   iogrid ls [--all]                     what you have, --all also what is over
   iogrid logs PROGRAM [-f] [--copy N]   what it has written, -f goes on until it is over
@@ -47,7 +47,9 @@ Options of "up" and "run":
   --processor NAME      amd64 (default) or arm64
   --country CC          only in this country, two letters: DE
   --internet            it needs the internet. Without this it has no network at all
-  --checked             only on a computer that ioGrid has looked at. With --set it is always so
+  --checked             only on a computer that ioGrid has looked at. With --set or ARGUMENTS it is always so.
+                        Without --port nobody but its computer sees that the program runs, and you
+                        pay on its word: take this to be sure
   --set NAME            a setting for the program. Its value comes from your environment, or you
                         are asked for it: never on the command line. Can be repeated
   --name NAME           what you call it

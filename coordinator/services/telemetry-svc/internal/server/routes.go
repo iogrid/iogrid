@@ -10,6 +10,8 @@
 //   - Exposes /admin/reload to regenerate the collector config on the
 //     fly (e.g. after a ConfigMap update lands but the otelcol watcher
 //     hasn't fired). /admin takes the service token only.
+//   - Forgets the addresses of a person who deletes the account:
+//     POST /internal/v1/people/forget, for gateway-bff, with the service token
 package server
 
 import (
@@ -75,6 +77,8 @@ func MountFunc(d Deps) func(chi.Router) {
 			r.Get("/slos", slosHandler(d.Cat))
 		})
 
+		r.With(serviceOnly(d.ServiceToken)).Post("/internal/v1/people/forget", forget(d.Store))
+
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(serviceOnly(d.ServiceToken))
 			r.Post("/reload", reloadHandler(d.Cfg))
@@ -93,6 +97,28 @@ func serviceOnly(token string) func(http.Handler) http.Handler {
 			}
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+// forget deletes what this service has under the addresses of a person who deletes the account:
+//
+//	POST /internal/v1/people/forget {"mails":["…"]} -> 204
+//
+// It can be repeated, and an address that nobody has written down is none the worse.
+func forget(store incidents.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Mails []string `json:"mails"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil || len(in.Mails) == 0 {
+			svcauth.Error(w, http.StatusBadRequest, "bad_request", `the body is {"mails":["…"]}`)
+			return
+		}
+		if err := store.Forget(r.Context(), in.Mails); err != nil {
+			fault.Text(w, r, http.StatusServiceUnavailable, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

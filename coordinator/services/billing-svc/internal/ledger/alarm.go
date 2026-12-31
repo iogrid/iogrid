@@ -87,15 +87,15 @@ func (l *Ledger) CloseAlarm(ctx context.Context, id int64, who string) error {
 type Mail func(ctx context.Context, subject, text string) error
 
 // Watch looks at the holds and top-ups and mails the new alarms, now and once a minute, and
-// checks the books, now and once a day. Every replica does it: what one has done, the others
+// checks the books and mixes the customers of the VPN, now and once a day. Every replica does it: what one has done, the others
 // find done. It also puts what the owners of the Macs earned into their balances, approves the
 // payouts and mails them. A nil mail sends none.
 func (l *Ledger) Watch(ctx context.Context, mail Mail, owners MailTo, log *slog.Logger) {
 	var checked time.Time
 	for tick := time.NewTicker(time.Minute); ; {
 		if time.Since(checked) >= 24*time.Hour {
-			if err := l.checkBooks(ctx); err != nil {
-				log.Error("the books could not be checked", slog.String("error", err.Error()))
+			if err := errors.Join(l.checkBooks(ctx), l.mixVPNCustomers(ctx)); err != nil {
+				log.Error("the books could not be checked, or the customers of the VPN not be mixed", slog.String("error", err.Error()))
 			} else {
 				checked = time.Now()
 			}

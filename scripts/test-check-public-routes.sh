@@ -45,15 +45,17 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifest>...
 }
 
 its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
+without_identity="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
+its_callers+=$'\n'"$(deployment identity-svc identity-svc)"
 billing="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 pods='{matchLabels: {app.kubernetes.io/name: billing-svc}}'
-callers="$(peers gateway-bff build-gateway program-gateway proxy-gateway vpn-svc)"
+callers="$(peers gateway-bff build-gateway identity-svc program-gateway proxy-gateway vpn-svc)"
 api='ports: [{protocol: TCP, port: 8080}]'
 metrics='{from: [{namespaceSelector: {}}], ports: [{port: 9090}]}'
 good="$(policy "$pods" "{from: [$callers], $api}, $metrics")"
-must='must let in build-gateway, gateway-bff, program-gateway, proxy-gateway, vpn-svc'
+must='must let in build-gateway, gateway-bff, identity-svc, program-gateway, proxy-gateway, vpn-svc'
 
-expect pass "the five callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
+expect pass "the six callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
 expect pass "the same in the chart, for all ports" ", 0 wrong" \
   "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$callers]}")"
 expect pass "a policy that says nothing about who comes in" ", 0 wrong" \
@@ -63,9 +65,9 @@ expect pass "a policy for other pods" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(
 closed() { # <service> <value of the switch>
   deployment "$1" "$1" | sed "s/containers: \[{/&env: [{name: IOGRID_PRIVATE_BETA, value: '$2'}], /"
 }
-expect pass "web and identity-svc both closed" ", 0 wrong" "$billing"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc true)"
-expect fail "web closed, identity-svc open" "IOGRID_PRIVATE_BETA is not the same" "$billing"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc false)"
-expect fail "web closed, identity-svc without a word" "IOGRID_PRIVATE_BETA is not the same" "$billing"$'\n'"$good"$'\n'"$(closed web true; deployment identity-svc identity-svc)"
+expect pass "web and identity-svc both closed" ", 0 wrong" "$without_identity"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc true)"
+expect fail "web closed, identity-svc open" "IOGRID_PRIVATE_BETA is not the same" "$without_identity"$'\n'"$good"$'\n'"$(closed web true; closed identity-svc false)"
+expect fail "web closed, identity-svc without a word" "IOGRID_PRIVATE_BETA is not the same" "$without_identity"$'\n'"$good"$'\n'"$(closed web true; deployment identity-svc identity-svc)"
 
 expect fail "no billing-svc" "has workloads and no billing-svc" "$(deployment web web)"
 
@@ -144,7 +146,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/device/(code|token)$"}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -237,6 +239,29 @@ late() { # <what it does>
 for change in 'stripPrefix: {prefixes: [/v1]}' 'stripPrefixRegex: {regex: [/v1]}' 'replacePath: {path: /metrics}' 'replacePathRegex: {regex: ., replacement: /}' 'addPrefix: {prefix: /internal}' 'chain: {middlewares: [{name: x}]}' 'plugin: {x: {}}' 'somethingNew: {}' 'headers: {}, stripPrefix: {prefixes: [/v1]}'; do
   written fail "a middleware with ${change%%:*}" "leads to a service through late, which may change the path" "$built"' && Path(`/v1/builds`)' '' late "$(late "$change")"
 done
+# What the edge writes down of a request to a customer's own program.
+kept() { # <pass|fail> <name> <text> <rule for program-gateway> [<more in the route>]
+  expect "$1" "$2" "$3" "$(printf -- "---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{%s match: '%s', priority: 1, services: [{name: program-gateway}], middlewares: [{name: from-outside}]}]}\n" "${5:-}" "$4")"
+}
+theirs='PathRegexp(`^/v1/programs/[^/]+/http(/.*)?$`)' ai='PathRegexp(`^/v1/ai/(chat/completions|audio/speech)$`)' down='lets the edge write down build.iogrid.org/v1/programs/a/http,'
+kept pass "a program of a customer that the edge does not write down" ", 0 wrong" "$built && $theirs" 'observability: {accessLogs: false, tracing: false},'
+kept fail "one that it writes down" "$down" "$built && $theirs"
+kept fail "one that it writes down in a trace" "$down" "$built && $theirs" 'observability: {accessLogs: false},'
+kept fail "one that it writes down in its log" "$down" "$built && $theirs" 'observability: {accessLogs: true, tracing: false},'
+kept fail "one beside the door for AI" "$down" "$built && ($ai || $theirs)"
+kept pass "the door for AI alone" ", 0 wrong" "$built && $ai"
+place='PathRegexp(`^/v1/sign-in-help/(find|[0-9a-f]{32}/(join|ask))$`)' down='lets the edge write down build.iogrid.org/v1/sign-in-help/'
+kept pass "the way to somebody's own Mac that the edge does not write down" ", 0 wrong" "$built && $place" 'observability: {accessLogs: false, tracing: false},'
+kept fail "one that it writes down in its log" "$down" "$built && $place" 'observability: {tracing: false},'
+kept fail "one to somebody's own Mac beside the door for AI" "$down" "$built && ($ai || $place)"
+of_vpn() { # <pass|fail> <name> <text> <rule for vpn-svc> [<more in the route>]
+  expect "$1" "$2" "$3" "$(printf -- "---\nkind: IngressRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {routes: [{%s match: '%s', priority: 1, services: [{name: vpn-svc}], middlewares: [{name: from-outside}]}]}\n" "${5:-}" "$4")"
+}
+api='Host(`api.iogrid.org`)' silent='observability: {accessLogs: false, tracing: false},'
+of_vpn pass "a paid month that the edge does not write down" ", 0 wrong" "$api"' && (Path(`/v1/vpn/months`) || PathRegexp(`^/v1/vpn/customers/[^/]+/plan$`))' "$silent"
+of_vpn fail "a paid month that it writes down" 'lets the edge write down api.iogrid.org/v1/vpn/months' "$api"' && Path(`/v1/vpn/months`)'
+of_vpn fail "what a customer has, beside his connections" 'lets the edge write down api.iogrid.org/v1/vpn/customers/a/plan' "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/(plan|sessions)$`)'
+of_vpn pass "his connections alone" ", 0 wrong" "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/sessions$`)'
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
 for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
   written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \
@@ -364,6 +389,15 @@ expect fail "an Ingress" "Ingress extra leads to a service" \
   '{kind: Ingress, metadata: {name: extra}, spec: {rules: [{http: {paths: [{backend: {service: {name: gateway-bff}}}]}}]}}'
 expect fail "an IngressRouteTCP" "IngressRouteTCP extra leads to a service" \
   '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {routes: [{services: [{name: vpn-svc}]}]}}'
+expect pass "the door for a person's own devices" ", 0 wrong" "$(cat "$TRAEFIK/ingressroutetcp-own-home-vpn.yaml")"
+own_devices() { # <name> <service> <port> <passthrough>
+  printf '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {tls: {passthrough: %s}, routes: [{match: "HostSNI(`%s`)", services: [{name: %s, port: %s}]}]}}' "$4" "$1" "$2" "$3"
+}
+for other in "home.iogrid.org program-gateway 8080 true" "home.iogrid.org vpn-svc 8443 true" \
+  "api.iogrid.org program-gateway 8443 true" "home.iogrid.org program-gateway 8443 false"; do
+  # shellcheck disable=SC2086 # four words
+  expect fail "not the door for own devices: $other" "IngressRouteTCP extra leads to a service" "$(own_devices $other)"
+done
 expect pass "the one of proxy-gateway" ", 0 wrong" \
   '{kind: IngressRouteTCP, metadata: {name: extra}, spec: {routes: [{services: [{name: proxy-gateway}]}]}}'
 

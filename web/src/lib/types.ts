@@ -529,8 +529,16 @@ export interface ProviderDashboard {
   macs?: Record<string, MacSays> | null;
   /** Which version of the program each machine has, by its id. null: not known now. */
   programs?: Record<string, MachineProgram> | null;
+  /** What this person has answered to the terms for owners. null or nothing: not known now. */
+  terms?: OwnerTerms | null;
   /** What runs on all of his machines now. null: not known now. */
   running?: RunningNow[] | null;
+}
+
+/** The newest versions of the terms for owners with a yes, and with an answer at all: dates, or empty. */
+export interface OwnerTerms {
+  accepted: string;
+  answered: string;
 }
 
 /** A build or a phone that runs, counted as its customer pays it. */
@@ -616,6 +624,8 @@ export interface APIKey {
   label: string;
   /** Its beginning and its last four characters. */
   prefix: string;
+  /** What alone it is good for. Without it: the VPN and the AI. */
+  scope?: "ai" | "programs";
   created_at: string;
   /** Plaintext is only returned on create. */
   plaintext?: string;
@@ -661,7 +671,7 @@ export interface CheckoutSessionResponse {
 export interface BalanceLine {
   id: number;
   at: string;
-  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "storage" | "send" | "send_back" | (string & {});
+  kind: "grant" | "topup" | "takeback" | "close" | "refund" | "storage" | "vpn" | "send" | "send_back" | (string & {});
   /** With its sign. */
   amount: string;
   /** What was used, for a build. */

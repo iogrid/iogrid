@@ -38,6 +38,11 @@ data:
   # workspace. build-gateway refuses an order long before: this holds when it has a fault.
   IOGRID_CREDIT_OPEN_PROGRAMS: "50"
   IOGRID_CREDIT_PROGRAMS_PER_HOUR: "500"
+  # GRID that the calls for AI of a workspace may cost in 24 hours.
+  IOGRID_CREDIT_AI_PER_DAY: "500"
+  # "true" sells a month of the VPN without a limit from the balance. Only once the computers
+  # measure what goes through them (daemon 0.1.17): before that the free share never ends.
+  IOGRID_VPN_MONTH_SOLD: "false"
   IOGRID_CREDIT_GRANT_MAX: "1000"
   IOGRID_CREDIT_GRANTS_PER_DAY: "10000"
   IOGRID_CREDIT_BOOKED_PER_DAY: "10000"
@@ -80,7 +85,7 @@ data:
 
   # ---- Buying tokens through Ping, the payment service (the same record, section 7) ----
   # FILL IN per installation, in its overlay: the address of Ping, and the public address of
-  # the wallet that the payments of this shop go to. With WEB_BASE_URL and the two files of
+  # the wallet that the payments of this shop go to. With WEB_BASE_URL and the file "token" of
   # the Secret iogrid-ping they are the connection. Without these two nobody can buy, the page
   # says nothing about it, and operators grant credit as before. With them, and something else
   # missing, the page says that tokens cannot be bought right now.

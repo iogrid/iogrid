@@ -89,7 +89,11 @@ elif name == "notarytool":
     if key.stat().st_mode & 0o777 != 0o600 or key.read_text() != tale["key"]:
         sys.exit("the key is not there, or not for us alone")
     id = "11111111-2222-3333-4444-555555555555"
-    if words[0] == "submit":
+    if words[0] == "history":
+        if not tale["takes"]:
+            sys.exit("403 A required agreement is missing or has expired")
+        print(json.dumps({"history": [{"id": id}]}))
+    elif words[0] == "submit":
         shutil.copy(words[1], stage / "sent")
         if not tale["takes"]:
             sys.exit("401 Unauthorized")
@@ -257,13 +261,14 @@ class Release:
             env["SHA256"] = self.sum
         if step == "publish":
             env["SHA256"] = given.read_text().removeprefix("sha256=").strip()
-        if step == "notarize":
+        if step in ("notarize", "look"):
             given.write_text("")
             env["GITHUB_OUTPUT"] = given
             env.update(APP_STORE_CONNECT_KEY_ID="KEYID", APP_STORE_CONNECT_ISSUER_ID="issuer", APP_STORE_CONNECT_PRIVATE_KEY=SECRET)
         # The Mac that makes the package has nothing but its order.
         where, script = (self.out, "macos/signed.sh") if step == "package" else (self.main, "installer/macos/signed.sh")
-        done = subprocess.run([where / script, step, "0.1.7"], cwd=where, env={**env, **other}, capture_output=True, text=True)
+        words = [where / script, step, other.get("VERSION", "0.1.7")]
+        done = subprocess.run(words, cwd=where, env={**env, **other}, capture_output=True, text=True)
         said = done.stdout + done.stderr
         calls = (self.stage / "calls").read_text()
         for secret in (SECRET, KEY, KEY.splitlines()[1]):
@@ -277,7 +282,7 @@ class Release:
 def refused(release, step, why, **env):
     code, said, calls = release.run(step, **env)
     assert code != 0 and why in said, f"expected {why!r}, got {code}: {said}"
-    kept = {"order": "macos", "package": "iogrid-unsigned.pkg", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": ""}[step]
+    kept = {"order": "macos", "package": "iogrid-unsigned.pkg", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": "", "look": ""}[step]
     assert not kept or not (release.out / kept).exists(), f"{why}: and yet {kept} goes on"
     assert step != "notarize" or not (release.stage / "given").read_text()
     assert not (release.stage / "published").exists()
@@ -321,6 +326,9 @@ def makes(new):
         assert one.get(name.replace("iogrid", "iogrid-unsigned", 1)).decode() == f"{name} around {size}"
 
     one = ready()
+    # What the signing service says comes from outside.
+    for version in ("0.1.7\nTEAM=Z9Z9Z9Z9Z9", "../0.1.7", "0.1", "-x"):
+        assert "gh" not in refused(one, "order", "is no version", VERSION=version)
     git(one.source, "checkout", "-q", "-f", "origin/other")
     assert "gh" not in refused(one, "order", "is not on main")
     one = ordered()
@@ -442,6 +450,16 @@ def notarizes(new):
     print("passed: only what Apple has accepted gets out, the same with a ticket behind it, and the key is gone")
 
 
+def looks(new):
+    code, said, calls = new().run("look")
+    assert code == 0 and "Packages that it knows of us: 1" in said, said
+    assert "submit" not in calls and "stapler" not in calls, calls
+    one = new()
+    one.tale(takes=False)
+    refused(one, "look", "A required agreement is missing")
+    print("passed: whether Apple answers us, without a package")
+
+
 def publishes(new):
     def ready(**tale):
         one = new()
@@ -472,54 +490,104 @@ def publishes(new):
     print("passed: everybody gets this package, once it runs on a Mac")
 
 
+def starts(says, **known):
+    """What the condition of a job comes to."""
+    says = says.removeprefix("${{").removesuffix("}}").strip()
+    says = re.sub(r"needs\.\*\.result", "list(needs.values())", says)
+    says = re.sub(r"needs\.([a-z0-9-]+)\.result", r"needs['\1']", says)
+    says = re.sub(r"!(?=[a-z(])", " not ", says.replace("||", " or ").replace("&&", " and "))
+    return eval(" ".join(says.split()), {"contains": lambda many, one: one in many, **known})
+
+
+def states(job, file, gives):
+    """The job makes GitHub sign that it has made this file, and only then gives it on."""
+    steps = job["steps"]
+    said = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/attest@")]
+    assert len(said) == 1 and steps[said[0]]["with"] == {"subject-path": file}
+    assert re.fullmatch("actions/attest@[0-9a-f]{40}", steps[said[0]]["uses"])
+    given = [i for i, step in enumerate(steps) if gives in step.get("run", "")]
+    assert given and said[0] < given[0], "it is given on before that"
+    assert job["permissions"] == {"contents": "write", "id-token": "write", "attestations": "write"}
+
+
 def workflow():
     text = (ROOT / ".github/workflows/mac-release.yml").read_text()
     whole = yaml.safe_load(text)
     # YAML reads "on" as a yes.
-    assert list(whole[True]) == ["workflow_dispatch"], "a run that nobody has started by hand"
+    assert list(whole[True]) == ["workflow_dispatch", "repository_dispatch"], "started by something else"
+    assert whole[True]["repository_dispatch"] == {"types": ["mac-programs-signed", "mac-package-signed"]}
     assert whole["permissions"] == {"contents": "read"}
     jobs = whole["jobs"]
+    # Only machines of GitHub, by their names: GitHub refuses a run with another word.
+    mac = whole[True]["workflow_dispatch"]["inputs"]["mac"]
+    assert mac["type"] == "choice" and mac["options"] == ["macos-latest", "macos-15-intel"], "a key on another machine"
+    assert mac["default"] == "macos-latest"
+    on = {name: job["runs-on"] for name, job in jobs.items()}
+    assert on.pop("add") == "ubuntu-latest" and set(on.values()) == {"${{ inputs.mac || 'macos-latest' }}"}, on
     asks = jobs["notarize"]
     assert "permissions" not in asks and "concurrency" not in asks
-    for name in ("package", "notarize"):
+
+    def start(name, step="", says="", ref="refs/heads/main"):
+        """Whether this job runs, when a person starts a step, or the signing service says something."""
+        return starts(jobs[name]["if"], inputs=SimpleNamespace(step=step), github=SimpleNamespace(event=SimpleNamespace(action=says), ref=ref))
+
+    for ways, runs in (
+        ({"step": "look"}, {"look"}),
+        ({"step": "package"}, {"package", "add"}),
+        ({"step": "try"}, {"notarize"}),
+        ({"step": "publish"}, {"notarize", "publish"}),
+        ({"says": "mac-programs-signed"}, {"package", "add"}),
+        ({"says": "mac-package-signed"}, {"notarize", "publish"}),
+        ({"says": "anything"}, set()),
+    ):
+        assert {name for name in jobs if start(name, **ways)} == runs, ways
+    for name in ("look", "package", "add", "notarize"):
         assert jobs[name]["if"].endswith(" && github.ref == 'refs/heads/main'"), "started somewhere else"
     for name, job in jobs.items():
         # What runs is main, the commit of the run. The tag has a folder of its own, and nothing in it is started.
         out = [step["with"] for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
         assert job["steps"][0]["with"] == out[0] and not {"ref", "path", "repository"} & set(out[0]), name
-        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name == "publish" else 2), name
+        assert all(one["path"] == "release" for one in out[1:]) and len(out) == (1 if name in ("look", "add", "publish") else 2), name
         assert all(not one["persist-credentials"] for one in out)
-        assert name == "publish" or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
+        assert name in ("look", "add", "publish") or out[0]["fetch-depth"] == 0, "it cannot see whether the release is on main"
         for step in job["steps"]:
             assert "release" not in step.get("run", "") and "working-directory" not in step
             assert step.get("env", {}).get("SOURCE", "${{ github.workspace }}/release") == "${{ github.workspace }}/release"
     with_key = [(name, step) for name, job in jobs.items() for step in job["steps"] if "secrets." in json.dumps(step)]
-    assert [name for name, _ in with_key] == ["package", "notarize"], "each key is in one step alone"
-    (_, order), (_, step) = with_key
-    assert order["uses"] == "./.github/actions/ios-build" and "env" not in order
-    assert "secrets.IOGRID_API_KEY" in order["with"]["api-key"] and order["with"]["signed-by"] == ".github/our-macs.pub"
+    assert [name for name, _ in with_key] == ["look", "notarize"], "the key is in one step alone"
+    (_, look), (_, step) = with_key
+    assert set(look) == {"run", "env"} and look["run"] == 'exec installer/macos/signed.sh look "$VERSION"'
+    assert look["env"] == {name: value for name, value in step["env"].items() if name != "OUT"}
     assert set(step) == {"name", "id", "run", "env"} and step["run"] == 'exec installer/macos/signed.sh notarize "$VERSION"'
     assert "GH_TOKEN" not in step["env"]
-    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 4
-    for step in (step for job in jobs.values() for step in job["steps"] if step != order):
+    assert len([name for name in step["env"] if name.startswith("APP_STORE")]) == 3 and text.count("secrets.") == 6
+    for step in (step for job in jobs.values() for step in job["steps"]):
         assert re.fullmatch("actions/[a-z-]+@[0-9a-f]{40}", step.get("uses", f"actions/none@{0:040}")), step
         assert "${{" not in step.get("run", ""), "an input in a script"
     last = jobs["publish"]
-    assert last["needs"] == "notarize" and last["if"] == "inputs.step == 'publish'", "a trial ends before that"
+    assert last["needs"] == "notarize"
+    # The signing service gets a file only with a statement about it.
+    states(jobs["add"], "made/iogrid-unsigned.pkg", "signed.sh add")
+    # What builds may not write, and what writes builds nothing: it takes the files of the job before it.
+    assert {name for name, job in jobs.items() if "permissions" in job} == {"add", "publish"} and jobs["add"]["needs"] == "package"
+    assert [step["run"] for step in jobs["add"]["steps"] if "run" in step] == ['installer/macos/signed.sh add "$VERSION"']
+    made, taken = jobs["package"]["steps"][-1]["with"], jobs["add"]["steps"][1]["with"]
+    assert made["name"] == taken["name"] and taken["path"] == "made" and jobs["add"]["steps"][-1]["env"]["OUT"].endswith("/made")
+    assert {Path(line).name for line in made["path"].split("\n") if line} == {"iogrid-unsigned.pkg", "iogrid-unsigned.pkg.order"}
     assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[1][1]["id"] == "apple"
     assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
 
 
 def builders():
-    """installer-ci.yml: the Macs of GitHub for a pull request and for main, one order to ioGrid for a release."""
+    """installer-ci.yml: the Macs of GitHub, or for a release one order to ioGrid when the repository says so."""
     jobs = yaml.safe_load((ROOT / ".github/workflows/installer-ci.yml").read_text())["jobs"]
 
-    def runs(name, event, ref):
-        says = jobs[name]["if"].removeprefix("${{").removesuffix("}}").strip()
-        says = says.replace("||", "or").replace("&&", "and").replace("!(", "not (")
+    def runs(name, event, ref, given="", **needs):
         kind = "tag" if ref.startswith("refs/tags/") else "branch"
-        return eval(says, {"github": SimpleNamespace(event_name=event, ref=ref, ref_type=kind)})
+        return starts(jobs[name]["if"], github=SimpleNamespace(event_name=event, ref=ref, ref_type=kind),
+                      vars=SimpleNamespace(MAC_FILES_FROM=given), needs=needs,
+                      failure=lambda: "failure" in needs.values(), cancelled=lambda: False)  # fmt: skip
 
     for event, ref, release in (
         ("push", "refs/tags/provider-v0.1.7", True),
@@ -528,12 +596,36 @@ def builders():
         ("push", "refs/heads/main", False),
         ("pull_request", "refs/pull/1/merge", False),
     ):
-        assert runs("mac", event, ref) == release, f"{event} of {ref} and the key"
-        assert runs("build-mac", event, ref) != release
-        assert runs("publish", event, ref) == ref.startswith("refs/tags/")
+        assert runs("mac", event, ref, "iogrid") == release, f"{event} of {ref} and the key"
+        assert runs("build-mac", event, ref, "iogrid") != release
+        assert runs("build-mac", event, ref) and not runs("mac", event, ref)
+        # Of the two ways one is enough, and it has to be whole. What is red or cancelled stops it, wherever it is.
+        others = {name: "success" for name in jobs["publish"]["needs"]}
+        github, order = {"build-mac", "e2e-mac", "macos-package"}, {"mac"}
+        assert github | order < set(others)
+        for way, other in ((github, order), (order, github)):
+            well = others | {name: "skipped" for name in other}
+            assert runs("publish", event, ref, **well) == ref.startswith("refs/tags/")
+            for name in others:
+                for end in ("failure", "cancelled"):
+                    assert not runs("publish", event, ref, **well | {name: end}), f"{name}: {end}"
+            for name in way - {"build-mac"}:
+                assert not runs("publish", event, ref, **well | {name: "skipped"}), f"published without {name}"
     assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
-    # With a job that did not run, nothing would be published; and what is red stops it.
-    assert "mac" in jobs["publish"]["needs"] and not {"build-mac", "e2e-mac", "macos-package"} & set(jobs["publish"]["needs"])
+    states(jobs["publish"], "mac/Mac.tar.gz", 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
+    assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
+    assert jobs["e2e-mac"]["needs"] == "build-mac" and "build-mac" in jobs["macos-package"]["needs"]
+    # What a release is built from comes with its checksum from Cargo.lock, and not out of a cache that other jobs have written.
+    for name, job in jobs.items():
+        kept = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache")]
+        assert all(step.get("if") == "github.ref_type != 'tag'" for step in kept), f"{name} takes a cache for a release"
+    assert any(step.get("uses", "").startswith("actions/cache") for step in jobs["build-mac"]["steps"])
+    for step in (step for name in ("phone", "build", "build-mac") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
+        assert step["uses"].startswith("actions/setup-java@") and "cache" not in step["with"] or step["with"].get("cache") == "${{ github.ref_type != 'tag' }}", step
+    # A tag on a commit that is not on main stops in the first job, before anything could be published.
+    first = jobs["version"]["steps"]
+    assert first[0]["with"]["fetch-depth"] == 0 and first[1]["if"] == "github.ref_type == 'tag'"
+    assert first[1]["run"] == 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main' and "version" in jobs["publish"]["needs"]
     steps = jobs["mac"]["steps"]
     order = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/ios-build")
     assert any("--is-ancestor" in step.get("run", "") for step in steps[:order]), "what is not on main gets the key"
@@ -552,7 +644,7 @@ def builders():
     assert given == programs | gives(jobs["macos-package"]["steps"])
     back = {Path(line).name for line in steps[order]["with"]["results"].split()}
     assert back == set().union(*given.values())
-    print("passed: installer-ci.yml orders the files of a release, and none for a pull request")
+    print("passed: installer-ci.yml has the files of a release from one of two ways, and orders none for a pull request")
 
 
 def main():
@@ -572,6 +664,7 @@ def main():
         checks(new)
         notarizes(new)
         publishes(new)
+        looks(new)
     workflow()
     builders()
 

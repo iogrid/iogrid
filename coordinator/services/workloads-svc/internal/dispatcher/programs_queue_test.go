@@ -35,7 +35,7 @@ func (e *buildEnv) computer(id, owner string) store.Mac {
 	defer e.mu.Unlock()
 	e.trusted[id] = Trust{OwnerUserID: owner, Country: "DE"}
 	return store.Mac{ProviderID: id, Protocol: 2, Platforms: []string{store.PlatformProgram}, Address: "home of " + id,
-		Program: store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000}}
+		Program: store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}}
 }
 
 // run orders a copy of a program that stays.
@@ -109,6 +109,7 @@ func TestPrograms_OnlyAComputerThatCanGiveAllOfIt(t *testing.T) {
 		{"its owner has paused it", nil, func(_ *store.Mac, t *Trust) { t.Paused = true }, notOffered},
 		{"it needs a new version first", nil, func(_ *store.Mac, t *Trust) { t.MustHave = "0.2.0" }, notOffered},
 		{"it does not understand protocol 2", nil, func(m *store.Mac, _ *Trust) { m.Protocol = 1 }, oldProgram},
+		{"it is from before the protections for a customer's program", nil, func(m *store.Mac, _ *Trust) { m.Program.Guard = 0 }, oldProgram},
 		{"another processor", order(func(p *store.ProgramSpec) { p.Processor = "arm64" }), nil, wrongProcessor},
 		{"too few processors", order(func(p *store.ProgramSpec) { p.CPUs = 5 }), nil, noMemory},
 		{"as many as it has", order(func(p *store.ProgramSpec) { p.CPUs, p.MemoryMiB = 4, 8192 }), nil, fits},
@@ -185,6 +186,7 @@ func TestPrograms_CopiesLiveInDifferentHomes(t *testing.T) {
 	// The first computer goes away. Its copy gets a new run, which finds a third home, or the first one again.
 	e.sweep(d)
 	e.elapsed += ProgramSilentLimit
+	e.hands(d, e.computer("b", "owner b"))
 	e.stage(d, b, store.StageReady)
 	e.sweep(d)
 	if w := e.now(first); w.Status != store.StatusFailed || w.Result.Failure != failureGone {
@@ -243,6 +245,32 @@ func TestPrograms_CopiesStayApartWhileNobodySaysWhoseComputersTheyAre(t *testing
 	e.hands(d, b, second)
 }
 
+// Two people live in one home, and one of their computers comes over IPv4, the other over IPv6. Nobody can see from
+// these addresses whether it is one home, so the second copy waits for one of which it can be seen.
+func TestPrograms_AHomeHasTwoKindsOfAddresses(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	at := func(id, address string) store.Mac {
+		m := e.computer(id, "owner "+id)
+		m.Address = address
+		return m
+	}
+	first, second := e.run(d, "p", 1, 2, nil), e.run(d, "p", 2, 2, nil)
+	e.elapsed = betterFirst
+	a := e.hands(d, at("a", "2001:db8:1:2::/64"), first)
+	e.stage(d, a, store.StageReady)
+	for id, address := range map[string]string{"b": "192.0.2.7", "c": "2001:db8:1:3::/64"} {
+		m := at(id, address)
+		e.hands(d, m)
+		claim := &store.Assignment{ID: uuid.NewString(), WorkloadID: second.ID, ProviderID: id, LatestStatus: store.StatusDispatched, CreatedAt: d.now()}
+		if err := e.st.ClaimProgram(bg, claim); !errors.Is(err, store.ErrInvalidState) {
+			t.Errorf("the store gives the other copy to %s: %v", address, err)
+		}
+	}
+	e.waits(d, second, 1, waitingForProgram[sameHome])
+	e.hands(d, at("d", "2001:db8:2::/64"), second)
+}
+
 // Both copies wait, and both computers of one owner ask two replicas at the same moment.
 func TestPrograms_TwoReplicasKeepTheCopiesApart(t *testing.T) {
 	e := newBuildEnv(t)
@@ -299,7 +327,7 @@ func TestPrograms_OneForEachAnswer(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	live, err := e.st.DeliverAssignments(bg, "a", store.PartAll)
+	live, err := e.st.DeliverAssignments(bg, "a", store.PartAll, nil)
 	if err != nil || len(live) != 1 {
 		t.Fatalf("it has %d (%v), want 1", len(live), err)
 	}
@@ -370,7 +398,7 @@ func TestPrograms_ThatStayGoToAComputerThatIsThereMostOfTheTime(t *testing.T) {
 // now2 returns the only attempt of a computer.
 func (e *buildEnv) now2(id string) *store.Assignment {
 	e.t.Helper()
-	live, err := e.st.DeliverAssignments(bg, id, store.PartAll)
+	live, err := e.st.DeliverAssignments(bg, id, store.PartAll, nil)
 	if err != nil || len(live) != 1 {
 		e.t.Fatalf("%s has %d runs (%v)", id, len(live), err)
 	}
@@ -416,6 +444,226 @@ func TestPrograms_ReportsOfAComputer(t *testing.T) {
 	}
 	if want := w.Labels["build_id"]; len(told) != 6 || slices.ContainsFunc(told, func(s string) bool { return s != want }) {
 		t.Errorf("build-gateway hears %v", told)
+	}
+}
+
+// Nothing is ever deleted in the queue. So what a customer has said of a program goes with its end, whoever ends it.
+func TestPrograms_TheQueueForgetsWhatWasSaidOfOne(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	for name, end := range map[string]func(*store.Workload, *store.Assignment){
+		"it ends": func(_ *store.Workload, a *store.Assignment) {
+			e.tells(d, a, ProgramReport{Status: store.StatusSucceeded})
+		},
+		"its customer stops it": func(w *store.Workload, _ *store.Assignment) {
+			if err := e.st.CancelWorkload(bg, w.ID, "stopped"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		w := e.run(d, name, 1, 1, func(w *store.Workload) {
+			w.Program.Port, w.Program.Ready, w.Program.EnvNames = 80, "/theirs", []string{"*"}
+		})
+		a := e.hands(d, e.computer(name, "owner of "+name), w)
+		e.stage(d, a, store.StageReady)
+		if p := e.now(w).Program; p.Image != programImage || p.Ready != "/theirs" || len(p.EnvNames) != 1 {
+			t.Errorf("%s: while it runs %+v", name, p)
+		}
+		end(w, a)
+		if p := e.now(w).Program; p.Image+p.Ready != "" || p.EnvNames != nil || p.ProgramID != name || p.MemoryMiB != 1024 {
+			t.Errorf("%s: after it %+v", name, p)
+		}
+		if a, err := e.st.GetAssignment(bg, a.ID); err != nil || a.Image != "" {
+			t.Errorf("%s: its attempt still has %+v, %v", name, a, err)
+		}
+	}
+}
+
+// The program has ended three minutes after it was ready, and the computer can say so only an hour later. The customer
+// pays for three minutes: the question of a computer is no sign of life of a program that it does not name any more.
+func TestPrograms_AnEndThatIsHeardLate(t *testing.T) {
+	for name, c := range map[string]struct{ ago, ran time.Duration }{
+		"57 minutes later":       {57 * time.Minute, 3 * time.Minute},
+		"at once":                {0, time.Hour},
+		"before it was ready":    {5 * time.Hour, 0},
+		"it ends in the future?": {-time.Hour, time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			d := e.programs()
+			w := e.run(d, "p", 1, 1, func(w *store.Workload) { w.Program.EndsAfterSecs = 7200 })
+			m := e.computer("a", "owner a")
+			a := e.hands(d, m, w)
+			seen := func() time.Time {
+				got, err := e.st.GetAssignment(bg, a.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got.LastSeenAt
+			}
+			// The answer with the order was lost: the computer asks again and gets it again.
+			last := seen()
+			m.Runs = []string{}
+			e.hands(d, m, w)
+			if got := seen(); !got.After(last) {
+				t.Errorf("it is given the program again, and has no sign of life after %v", last)
+			}
+			e.stage(d, a, store.StageReady)
+			ready := e.now(w).StartedAt
+			last = seen()
+			e.elapsed = time.Hour
+			e.poll(d, m)
+			if got := seen(); !got.Equal(last) {
+				t.Errorf("it does not run any more, and has a sign of life at %v after %v", got, last)
+			}
+			m.Runs = []string{"another", a.ID}
+			e.poll(d, m)
+			if got := seen(); !got.After(last) {
+				t.Errorf("it runs, and has no sign of life after %v", last)
+			}
+			e.tells(d, a, ProgramReport{Status: store.StatusSucceeded, Ago: c.ago})
+			got := e.now(w)
+			if ran := got.FinishedAt.Sub(ready).Round(time.Minute); got.Status != store.StatusSucceeded || ran != c.ran {
+				t.Errorf("%s, it ran for %v, want %v", got.Status, ran, c.ran)
+			}
+		})
+	}
+}
+
+// Our own entry is away for an hour. Nobody is heard, so no other computer could take a program either: each stays where
+// it runs. When they are heard again, the one that has really gone loses its program after the usual time.
+func TestPrograms_AllFallSilentTogether(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	var all []*store.Workload
+	var has []*store.Assignment
+	for i := range 4 {
+		w := e.run(d, "p"+strconv.Itoa(i), 1, 1, nil)
+		e.elapsed += betterFirst
+		id := strconv.Itoa(i)
+		all, has = append(all, w), append(has, e.hands(d, e.computer(id, "owner "+id), w))
+	}
+	heard := func(ids ...int) {
+		t.Helper()
+		for _, i := range ids {
+			id := strconv.Itoa(i)
+			e.poll(d, e.computer(id, "owner "+id))
+			e.stage(d, has[i], store.StageReady)
+		}
+	}
+	runs := func(want ...int) {
+		t.Helper()
+		for i, w := range all {
+			if got := e.now(w).Status; (got == store.StatusRunning) != slices.Contains(want, i) {
+				t.Errorf("after %v: program %d is %s, want these to run: %v", e.elapsed, i, got, want)
+			}
+		}
+	}
+	pass := func(whole time.Duration, heardAgain ...int) {
+		t.Helper()
+		for until := e.elapsed + whole; e.elapsed < until; {
+			heard(heardAgain...)
+			e.elapsed += SweepInterval
+			e.sweep(d)
+		}
+	}
+	e.sweep(d)
+	heard(0, 1, 2, 3)
+	pass(time.Hour)
+	runs(0, 1, 2, 3)
+	pass(ProgramSilentLimit-SweepInterval, 0, 1, 2)
+	runs(0, 1, 2, 3)
+	pass(SweepInterval, 0, 1, 2)
+	runs(0, 1, 2)
+
+	// Two of three homes are cut off, and one is heard all the time: the way to us is broken for most. But not for ever.
+	pass(cutOffFor, 2)
+	runs(0, 1, 2)
+	pass(ProgramSilentLimit+SweepInterval, 2)
+	runs(2)
+}
+
+// Our entry is away for a quarter of an hour, and all computers have one owner. Each program goes on where it runs.
+func TestPrograms_AllComputersOfOneOwnerAreCutOff(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	var all []*store.Workload
+	var has []*store.Assignment
+	for i := range 2 {
+		w := e.run(d, "p"+strconv.Itoa(i), 1, 1, nil)
+		e.elapsed += betterFirst
+		all, has = append(all, w), append(has, e.hands(d, e.computer(strconv.Itoa(i), "ioGrid"), w))
+	}
+	pass := func(whole time.Duration, heard ...int) {
+		t.Helper()
+		for until := e.elapsed + whole; e.elapsed < until; {
+			for _, i := range heard {
+				e.poll(d, e.computer(strconv.Itoa(i), "ioGrid"))
+				e.stage(d, has[i], store.StageReady)
+			}
+			e.elapsed += SweepInterval
+			e.sweep(d)
+		}
+	}
+	e.sweep(d)
+	pass(RestartGrace, 0, 1)
+	pass(15 * time.Minute)
+	for _, w := range all {
+		e.want(w, store.StatusRunning)
+	}
+	pass(ProgramSilentLimit+SweepInterval, 1) // the other one has really gone
+	e.want(all[0], store.StatusFailed)
+	e.want(all[1], store.StatusRunning)
+}
+
+// Two homes were without power for an hour. The ioGrid of the first one begins anew: it says that the program was
+// interrupted, and when it has begun itself. Paid is until the last sign of life, for nobody knows more.
+func TestPrograms_AComputerThatWasOff(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	w := e.run(d, "p", 1, 1, nil)
+	a := e.hands(d, e.computer("a", "owner a"), w)
+	e.poll(d, e.computer("b", "owner b"))
+	e.sweep(d)
+	e.stage(d, a, store.StageReady)
+	for until := e.elapsed + time.Hour; e.elapsed < until; {
+		e.elapsed += SweepInterval
+		e.sweep(d)
+	}
+	e.want(w, store.StatusRunning)
+	e.tells(d, a, ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: "owner", Ago: 5 * time.Second})
+	got := e.want(w, store.StatusFailed)
+	if ran := got.FinishedAt.Sub(got.StartedAt); ran > time.Minute {
+		t.Errorf("it was off since it was ready, and its customer pays for %v", ran)
+	}
+}
+
+// Two computers of one owner go away together while others are heard: the line of that home is off.
+func TestPrograms_OneOwnerIsNoProofAgainstUs(t *testing.T) {
+	now := time.Now()
+	mac := func(owner string, ago time.Duration) store.Mac {
+		return store.Mac{ProviderID: uuid.NewString(), OwnerUserID: owner, LastPollAt: now.Add(-ago)}
+	}
+	for name, c := range map[string]struct {
+		macs []store.Mac
+		want bool
+	}{
+		"nobody was there":                 {nil, false},
+		"one owner, and another is heard":  {[]store.Mac{mac("a", 2*time.Minute), mac("a", 2*time.Minute), mac("b", 0)}, false},
+		"one owner, and nobody is heard":   {[]store.Mac{mac("a", 2*time.Minute), mac("a", 2*time.Minute)}, true},
+		"one computer":                     {[]store.Mac{mac("a", 2*time.Minute)}, false},
+		"nobody knows whose they are":      {[]store.Mac{mac("", 2*time.Minute), mac("", 2*time.Minute), mac("b", 0)}, false},
+		"two owners":                       {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute)}, true},
+		"one after the other":              {[]store.Mac{mac("a", 2*time.Minute), mac("b", 3*time.Minute), mac("c", 0)}, false},
+		"one of the two is heard":          {[]store.Mac{mac("a", 2*time.Minute), mac("a", time.Second), mac("b", 2*time.Minute)}, false},
+		"as many are heard":                {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute), mac("c", 0), mac("d", 0)}, false},
+		"more fell silent":                 {[]store.Mac{mac("a", 2*time.Minute), mac("b", 2*time.Minute), mac("c", 0)}, true},
+		"more fell silent, but hours ago":  {[]store.Mac{mac("a", 2*time.Hour), mac("b", 2*time.Hour), mac("c", 0)}, false},
+		"hours ago, and nobody came since": {[]store.Mac{mac("a", 2*time.Hour), mac("b", 2*time.Hour)}, true},
+	} {
+		if got := cutOff(c.macs, now); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
 
@@ -501,6 +749,25 @@ func TestPrograms_AComputerThatGivesItBack(t *testing.T) {
 	e.hands(d, broken)
 	e.elapsed += programRest + time.Minute
 	e.hands(d, broken, last)
+}
+
+// Three customers may be three accounts of one person, who has a computer that says ready of everything. Whatever they
+// say of the other computers, a program waits for one of these no longer than betterFirst.
+func TestPrograms_ThreeCustomersTakeNoComputerAway(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	m := e.computer("a", "owner a")
+	for _, c := range []string{"1", "2", "3"} {
+		of := func(w *store.Workload) { w.WorkspaceID = c }
+		e.stage(d, e.hands(d, e.computer("own", "customer"), e.run(d, "p"+c, 1, 1, of)), store.StageReady)
+		e.elapsed += betterFirst
+		again := e.run(d, "p"+c, 1, 1, of)
+		e.tells(d, e.hands(d, m, again), ProgramReport{Status: store.StatusFailed, ExitCode: -1, Failure: failureOwner, Retry: true})
+	}
+	good := e.run(d, "good", 1, 1, nil)
+	e.hands(d, m)
+	e.elapsed += betterFirst
+	e.hands(d, m, good)
 }
 
 // Customers order programs that no computer can take, and pay more for them than the others. Each computer hands
@@ -661,6 +928,69 @@ func TestPrograms_AComputerThatLosesItsMark(t *testing.T) {
 	}
 }
 
+// Without the yes of its owner to the terms that name them a computer gets no programs of others, and with a no it
+// loses them. Builds, and programs of this owner, have nothing to do with it.
+func TestPrograms_OnlyWithTheYesOfTheOwner(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	m := e.androidMac("a", 1, 32<<10)
+	m.Platforms = append(m.Platforms, store.PlatformProgram)
+	m.Address, m.Program = "home", store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}
+	says := func(yes *bool) {
+		e.oldTrust = yes == nil
+		e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "owner a", Programs: yes}
+	}
+	of := func(id string) store.Offer {
+		t.Helper()
+		known, err := e.st.Mac(bg, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return known.Program
+	}
+	theirs := e.run(d, "p", 1, 1, nil)
+	own := e.run(d, "q", 1, 1, func(w *store.Workload) { w.SubmittedByUserID = "owner a" })
+	says(new(false))
+	e.stage(d, e.hands(d, m, own), store.StageReady)
+	e.hands(d, m)
+	e.waits(d, theirs, 1, waitingForProgram[notOffered])
+	if o := of("a"); o.Processor != "" {
+		t.Errorf("the others see it as a computer for programs: %+v", o)
+	}
+	build := e.submit(d)
+	e.report(d, e.hands(d, m, build), store.StatusRunning)
+
+	says(new(true))
+	e.stage(d, e.hands(d, m, theirs), store.StageReady)
+	begun := e.run(d, "r", 1, 1, nil)
+	e.hands(d, m, begun) // handed over, and not begun
+	later := e.run(d, "s", 1, 1, nil)
+	// A providers-svc that does not answer, or that does not know the question, takes nothing away.
+	e.trustErr = errors.New("away")
+	e.hands(d, m, begun)
+	e.trustErr = nil
+	says(nil)
+	e.hands(d, m, begun)
+	if got := e.now(theirs); got.Status != store.StatusRunning {
+		t.Errorf("without an answer: %s", got.Status)
+	}
+
+	says(new(false))
+	e.hands(d, m)
+	for _, w := range []*store.Workload{theirs, begun} {
+		if got := e.now(w); got.Status != store.StatusFailed || got.Result.Failure != failureGone {
+			t.Errorf("%s: %s, %+v", w.Program.ProgramID, got.Status, got.Result)
+		}
+	}
+	for w, want := range map[*store.Workload]store.Status{own: store.StatusRunning, build: store.StatusRunning, later: store.StatusQueued} {
+		if got := e.now(w); got.Status != want {
+			t.Errorf("%s: %s, want %s", w.ID, got.Status, want)
+		}
+	}
+	says(new(true))
+	e.hands(d, m, later)
+}
+
 // Its owner takes it out of ioGrid.
 func TestPrograms_AComputerIsRemoved(t *testing.T) {
 	e := newBuildEnv(t)
@@ -684,7 +1014,7 @@ func TestPrograms_TakeNoPlaceOfABuild(t *testing.T) {
 	m := e.androidMac("mac", 1, 32<<10)
 	e.trusted["mac"] = Trust{Trusted: true, OwnerUserID: "owner a"}
 	m.Platforms = append(m.Platforms, store.PlatformProgram)
-	m.Address, m.Program = "home", store.Offer{Processor: "arm64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000}
+	m.Address, m.Program = "home", store.Offer{Processor: "arm64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}
 	arm := func(w *store.Workload) { w.Program.Processor = "arm64" }
 	first := e.run(d, "p", 1, 1, arm)
 	e.stage(d, e.hands(d, m, first), store.StageReady)
@@ -796,4 +1126,33 @@ func TestPrograms_AModelOfOursComesBackAfterABuild(t *testing.T) {
 		e.tells(d, e.hands(d, mac, again), back)
 		e.elapsed += modelRest + time.Second
 	}
+}
+
+// A build pushes a model out of a Mac that has not room for both. So it goes to a Mac that serves nothing, also when
+// the one with the model asks first, and also when the other one is busy: the build waits there, the voice goes on.
+func TestPrograms_ABuildLeavesAServingMacAlone(t *testing.T) {
+	e := newBuildEnv(t)
+	d := e.programs()
+	d.BuildsPerMac = 1
+	model := func(w *store.Workload) { w.Program.Image, w.Program.Processor = store.OwnAI+"zonos3-mini", "arm64" }
+	speaker := e.computer("speaker", "owner a")
+	speaker.Program = store.Offer{Processor: "arm64", AI: []string{"zonos3-mini"}}
+	voice := e.hands(d, speaker, e.run(d, "speaks", 1, 1, model))
+	e.stage(d, voice, store.StageReady)
+
+	serving, other := e.mac16("speaker", 12<<10), e.mac16("other", 12<<10)
+	serving.Platforms, other.Platforms = []string{store.PlatformIOS}, []string{store.PlatformIOS}
+	e.gets(d, other)
+	first, second := e.submit(d), e.submit(d)
+	e.gets(d, serving)
+	got := e.gets(d, other, first)
+	e.report(d, got[0], store.StatusRunning)
+	other.MemoryMiB -= first.BuildMemoryMiB()
+	other.Runs = []string{got[0].ID}
+	e.gets(d, serving)
+	e.gets(d, other)
+
+	// Without the other one there is nobody else for it.
+	e.elapsed += connectedFor + time.Second
+	e.gets(d, serving, second)
 }

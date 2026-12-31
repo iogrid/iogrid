@@ -14,6 +14,8 @@ path = "src/lib.rs"
 
 [features]
 default = []
+# A world in memory around the guard, for the tests of other crates. Never in a release.
+made-up = []
 # `routing-real` pulls in the real WireGuard userspace stack (boringtun)
 # + per-peer state + UDP packet pump. Without this feature the crate
 # compiles `NoopTunnel` only — the scaffold path tests + cargo check use.
@@ -36,6 +38,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+uuid = { workspace = true }
 bytes = { workspace = true }
 rand = "0.8"
 iogrid-anti-abuse = { workspace = true }

@@ -69,6 +69,8 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		"POST /v1/credit/money/{id}/close":                  workload.GatewayBFF,
 		"POST /v1/credit/takebacks":                         workload.GatewayBFF,
 		"POST /v1/alarms":                                   "", // not in the table
+		"POST /v1/credit/vpn-months/claim":                  "", // vpn-svc
+		"POST /v1/credit/vpn-months":                        workload.GatewayBFF,
 		"POST /v1/credit/ping/events":                       workload.GatewayBFF,
 		"GET /v1/credit/accounts/{workspaceID}/balance":     workload.GatewayBFF,
 		"GET /v1/credit/accounts/{workspaceID}/topups":      workload.GatewayBFF,
@@ -107,13 +109,9 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	}
 
 	// These take no service token yet, so there is no wrong one either.
-	for _, c := range [][3]string{
-		{"POST", "/iogrid.billing.v1.ApiKeyService/CreateApiKey", workload.GatewayBFF},
-		{"POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys", workload.GatewayBFF},
-		{"POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey", workload.GatewayBFF},
-	} {
-		cluster.Door(t, workload.BillingSvc, r, call(c[0], c[1]), "", c[2])
-	}
+	cluster.Door(t, workload.BillingSvc, r, call("POST", "/iogrid.billing.v1.ApiKeyService/CreateApiKey"), "", workload.GatewayBFF, workload.BuildGateway)
+	cluster.Door(t, workload.BillingSvc, r, call("POST", "/iogrid.billing.v1.ApiKeyService/RevokeApiKey"), "", workload.GatewayBFF, workload.BuildGateway)
+	cluster.Door(t, workload.BillingSvc, r, call("POST", "/iogrid.billing.v1.ApiKeyService/ListApiKeys"), "", workload.GatewayBFF)
 	// The older ones have other callers too, which show nothing.
 	for _, c := range [][2]string{
 		{"POST", "/iogrid.billing.v1.ApiKeyService/ValidateApiKey"}, {"POST", "/iogrid.billing.v1.ApiKeyService/RegisterConsumerAccount"},

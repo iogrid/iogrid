@@ -28,12 +28,17 @@ pub mod ios_image;
 mod log_file;
 pub mod pair;
 pub mod program;
+#[cfg(unix)]
+pub mod reader;
 pub mod renewal;
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod run_ai;
 pub mod run_programs;
+#[cfg(unix)]
+pub mod services;
 pub mod status;
+mod the_line;
 pub mod tunnel;
 pub mod vpn_wiring;
 pub mod workloads;
@@ -123,7 +128,7 @@ pub struct DaemonConfig {
     pub bandwidth_cap_gb: u64,
     /// CPU cap, percent of total system CPU.
     pub cpu_cap_pct: u8,
-    /// Memory cap, percent of total system RAM.
+    /// Percent of the memory that iogridd itself may have; what other programs use does not count.
     pub memory_cap_pct: u8,
     /// Only accept work when user has been idle for at least this many seconds.
     pub idle_threshold_secs: u64,
@@ -152,19 +157,24 @@ pub struct DaemonConfig {
     /// The owner has switched something off, and the next start gives him its space back.
     #[serde(default)]
     pub give_space_back: bool,
+    /// The owner has moved the switch of `programs`, or has answered the question about it that comes by itself on a
+    /// Mac: it does not come again. Another account is asked anew.
+    #[serde(default)]
+    pub asked_about_models: bool,
     /// Builds at the same time, for iOS and Android together: 1, or 2, which is Apple's
     /// limit for VMs with macOS. The Mac's memory says which two run beside each other.
     #[serde(default = "default_ios_max_builds")]
     pub ios_max_builds: usize,
     /// How many VM images with macOS the daemon keeps, 50 to 85 GB each. For Android there is
-    /// one, 8 GB.
+    /// one, 5 GB.
     #[serde(default = "default_ios_keep_images")]
     pub ios_keep_images: usize,
     /// Builds also run while nobody has told the address of this home, which they could
     /// reach then. For an owner who knows whose apps his Mac builds.
     #[serde(default)]
     pub ios_without_home_address: bool,
-    /// No build starts with less free disk space than this, in GB.
+    /// No build starts with less free disk space than this, in GB. Our AI models leave as much free when they are
+    /// fetched, and 15 at least.
     #[serde(default = "default_ios_min_free_gb")]
     pub ios_min_free_gb: u64,
     /// Keep the machine awake while the daemon runs. macOS only, and only on
@@ -278,6 +288,7 @@ impl Default for DaemonConfig {
             programs: false,
             last_switch_off: 0,
             give_space_back: false,
+            asked_about_models: false,
             ios_max_builds: default_ios_max_builds(),
             ios_keep_images: default_ios_keep_images(),
             ios_without_home_address: false,
@@ -350,6 +361,8 @@ impl DaemonConfig {
             };
             (cfg, false)
         };
+        // Whoever has it on needs no question, also when he switches it off with the next word.
+        cfg.asked_about_models |= cfg.programs;
         // The folder the config lies in is the state folder, whatever an
         // older config.toml says: a copied or moved folder must keep working.
         cfg.state_dir = state_dir.to_path_buf();
@@ -656,6 +669,25 @@ impl Supervisor {
         Ok(())
     }
 
+    /// The page of that name, and what helps with signing in.
+    #[cfg(unix)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn what_this_mac_does(&self) -> Arc<services::Services> {
+        let reader = Arc::new(reader::Reader::default());
+        let scheduler = self.scheduler.clone();
+        let paused = move || why_paused(&scheduler).is_some();
+        let state_dir = &self.config.state_dir;
+        let help = iogrid_sign_in_help::Help::open(state_dir, reader.clone(), paused);
+        Arc::new(services::Services::new(
+            &self.config,
+            self.connector.clone(),
+            self.renewal.clone(),
+            self.bridge.view.clone(),
+            Arc::new(help),
+            reader,
+        ))
+    }
+
     /// Drive the supervisor to completion. Returns when shutdown is
     /// requested (SIGINT / SIGTERM on Unix, Ctrl+C on Windows, or `quit` on
     /// the control socket of the macOS service).
@@ -683,6 +715,9 @@ impl Supervisor {
             keep_awake();
         }
 
+        // Help with signing in, which only the service of a Mac has.
+        #[cfg(target_os = "macos")]
+        let mut help: Option<Arc<dyn iogrid_line::Helps>> = None;
         // Only the service of macOS may write into the folder of this socket.
         #[cfg(target_os = "macos")]
         {
@@ -692,7 +727,16 @@ impl Supervisor {
                     self.close_the_local_port()?;
                     let files = program::Files::of_the_service(&self.config.state_dir);
                     self.program.use_files(files);
+                    let services = self.what_this_mac_does();
+                    help = Some(services.help.clone());
+                    let tries = services.help.clone();
+                    tasks.spawn(async move {
+                        tries.try_again().await;
+                        Ok(())
+                    });
+                    self.bridge.services = Some(services.clone());
                     let control = control::Control {
+                        services,
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
@@ -996,6 +1040,24 @@ impl Supervisor {
                 // runs them. Only spawned on a host that can actually build
                 // iOS (advertises the type); this branch has a provider id.
                 let runner = self.ios.take().map(Arc::new);
+                // The owner's own devices, customers' programs and help with signing in share the one line of this computer.
+                #[cfg(not(target_os = "macos"))]
+                let help = None;
+                let (line, keeps) = the_line::of_this_computer(
+                    &self.config,
+                    guard.clone(),
+                    self.scheduler.clone(),
+                    help,
+                );
+                tasks.spawn(async move {
+                    keeps.await;
+                    Ok(())
+                });
+                let (config, own) = (self.config.clone(), guard.clone());
+                tasks.spawn(async move {
+                    the_line::direct_way(config, own).await;
+                    Ok(())
+                });
                 #[cfg(target_os = "macos")]
                 if run_programs::is_on(&self.config) {
                     let view = self.bridge.view.clone();
@@ -1005,6 +1067,7 @@ impl Supervisor {
                         runner.clone(),
                         self.scheduler.clone(),
                         self.renewal.clone(),
+                        line.clone(),
                         move |words| view.lock().programs = words,
                     ));
                 } else {
@@ -1042,6 +1105,7 @@ impl Supervisor {
                         coordinator_http(&self.config),
                         self.scheduler.clone(),
                         self.renewal.clone(),
+                        line.clone(),
                         move |words| view.lock().programs = words,
                     ));
                 }
@@ -1167,6 +1231,8 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
+        // Their devices hear at once that this computer is gone.
+        self.guard.let_own_devices(false);
         for (cancel, _) in self.build_poller.iter().chain(&self.programs) {
             let _ = cancel.send(true);
         }
@@ -1490,12 +1556,25 @@ fn keep_awake() {
     tracing::warn!("keep_awake only works on macOS; set the sleep mode in this system's settings");
 }
 
-/// Initialise structured logging from `RUST_LOG` (defaults to `info`). `to_stderr` is for a
-/// command whose standard output is saved to a file: no line of the log may be in it.
-pub fn init_tracing(to_stderr: bool) {
+/// What gets into the log: `RUST_LOG`, or `info`. The library of the line writes down at `trace` all that goes over
+/// it, with the key of the next line and the place of [help with signing in](iogrid_sign_in_help), so it says
+/// nothing below `info`, whatever `RUST_LOG` wants.
+pub fn log_filter() -> tracing_subscriber::EnvFilter {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    let log = tracing_subscriber::fmt().with_env_filter(filter).json();
+    let never =
+        ["tungstenite=info", "tokio_tungstenite=info"].map(|d| d.parse().expect("a directive"));
+    never
+        .into_iter()
+        .fold(filter, tracing_subscriber::EnvFilter::add_directive)
+}
+
+/// Initialise structured logging, see [`log_filter`]. `to_stderr` is for a
+/// command whose standard output is saved to a file: no line of the log may be in it.
+pub fn init_tracing(to_stderr: bool) {
+    let log = tracing_subscriber::fmt()
+        .with_env_filter(log_filter())
+        .json();
     let _ = if to_stderr {
         log.with_writer(std::io::stderr).try_init()
     } else {

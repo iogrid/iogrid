@@ -52,8 +52,9 @@ type Hold struct {
 	// Renewable holds grow, Slice is the last step.
 	Renewable bool
 	Slice     int
-	// Refused is the code of a "no".
+	// Refused is the code of a "no", and reason what is used up with credit.TryLater.
 	Refused string
+	reason  string
 	// Changes counts what moved credit: 1 for the reservation, 2 with its end.
 	Changes int
 	// Earned is who gets what of the charge, in the order it was written.
@@ -242,6 +243,16 @@ func (l *Ledger) has(workspace string, a credit.Amount) bool {
 	return !limited || have >= a
 }
 
+// held is what the open holds of a workspace may give back.
+func (l *Ledger) held(workspace string) (sum credit.Amount) {
+	for _, h := range l.holds {
+		if h.Open && h.WorkspaceID == workspace {
+			sum += h.Reserved - cost(h, h.EarnedMinutes, h.EarnedLow)
+		}
+	}
+	return sum
+}
+
 func (l *Ledger) move(workspace string, a credit.Amount) {
 	if _, limited := l.credit[workspace]; limited {
 		l.credit[workspace] += a
@@ -257,7 +268,7 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			case h.WorkspaceID != o.WorkspaceID:
 				return &credit.Refusal{Code: credit.OtherContent, Message: "this build belongs to another workspace"}
 			case h.Refused != "":
-				no := &credit.Refusal{Code: h.Refused, Message: "refused before"}
+				no := &credit.Refusal{Code: h.Refused, Reason: h.reason, Message: "refused before"}
 				if h.Refused == credit.Insufficient {
 					no.Needed, no.Available = priceOf(o)*credit.Amount(minutes), l.credit[o.WorkspaceID]
 				}
@@ -288,11 +299,13 @@ func (l *Ledger) Reserve(ctx context.Context, o credit.Order) (out *credit.Hold,
 			no = &credit.Refusal{Code: credit.Frozen, Message: "an operator has frozen this workspace"}
 		case l.refuse[o.WorkspaceID] != nil:
 			no = l.refuse[o.WorkspaceID]
-		case !l.has(o.WorkspaceID, h.Reserved):
+		case !l.has(o.WorkspaceID, h.Reserved-l.held(o.WorkspaceID)):
 			no = &credit.Refusal{Code: credit.Insufficient, Message: "not enough credit", Needed: h.Reserved, Available: l.credit[o.WorkspaceID]}
+		case !l.has(o.WorkspaceID, h.Reserved):
+			no = &credit.Refusal{Code: credit.TryLater, Reason: "credit", Message: "the open builds hold the credit"}
 		}
 		if no != nil {
-			h.Refused, h.Reserved, h.ReservedMinutes = no.Code, 0, 0
+			h.Refused, h.Reserved, h.ReservedMinutes, h.reason = no.Code, 0, 0, no.Reason
 			l.holds[o.BuildID] = h
 			return no
 		}

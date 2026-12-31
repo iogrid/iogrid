@@ -3,13 +3,19 @@
 //! Traffic of a customer (proxy or VPN) that leaves through this machine
 //! reaches the public internet only: never this machine, never the network it
 //! stands in, never another private or special address. Every path that opens
-//! a connection or forwards a packet for a customer asks [`EgressGuard`]. What
-//! this machine fetches itself because a customer has named it, the image of a
-//! program, goes to [`public_addresses`] only.
+//! a connection or forwards a packet for a customer asks [`EgressGuard`]. So
+//! does what this machine fetches itself because a customer has named it, the
+//! image of a program: with a guard of its own, for that needs no yes to the
+//! sharing of the connection ([`EgressGuard::public_addresses`]).
 //!
 //! - **Only when the owner shares his connection.** That is off until
 //!   [`EgressGuard::share`] says otherwise, and off again at once: what is open
 //!   then ends ([`EgressGuard::unshared`]).
+//! - **The owner's own devices** (`iogrid_line::own_devices`) are no customers and have a
+//!   yes of their own, [`EgressGuard::let_own_devices`]: neither yes stands for
+//!   the other. All that is refused to customers is refused to them, and every
+//!   port for mail as well. Those that come through our server do not get back
+//!   to it: they reach it without this home.
 //! - **Refused unless public.** Every range of [`NOT_PUBLIC`].
 //! - **IPv4 only.** A home router also has IPv6 addresses of its own on the
 //!   line, often from another block than the home's, and answers on them from
@@ -27,7 +33,9 @@
 //!   seen under. Where a gateway in front of it hides that, public STUN servers
 //!   tell it (`stun.rs`). Until the address is known, nothing leaves. The answer
 //!   holds for [`VALID_FOR`], for [`VALID_FOR_SILENT`] when our server is
-//!   silent, and until this machine's interfaces change.
+//!   silent, and until this machine's interfaces change. The owner's own
+//!   devices also come here without our server: while they may, the STUN
+//!   servers are asked when it is silent.
 //!   [`EgressGuard::keep_current`] says when it is asked again.
 //! - **Only the way to the internet.** A target that this machine reaches
 //!   through another interface than our server (the VPN of an employer, a
@@ -90,7 +98,7 @@ const VALID_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// How long it holds when nothing at all comes from our server: the line may
 /// have a new address. An outage of our server that takes longer closes the
-/// home until the server is back.
+/// home until the server is back, unless the STUN servers are asked instead.
 const VALID_FOR_SILENT: Duration = Duration::from_secs(60);
 
 /// How many addresses the home was seen under are remembered (a home with two
@@ -177,6 +185,11 @@ const REFUSED_PORTS: [u16; 19] = [
 /// lists of the others, and this one is the home's. The gateways refuse it too.
 const MAIL_PORT: u16 = 25;
 
+/// Ports over which a mail program hands in its mail. Refused to the owner's own
+/// devices as well: a program on a phone that sends mail behind its owner's
+/// back would bring the home onto the block lists.
+const HAND_IN_MAIL_PORTS: [u16; 3] = [465, 587, 2525];
+
 fn refused_port(port: u16) -> bool {
     port == MAIL_PORT || REFUSED_PORTS.contains(&port)
 }
@@ -206,48 +219,12 @@ fn interfaces() -> io::Result<Vec<Range>> {
         .collect())
 }
 
-/// Why this machine does not go to `ip` when it fetches something itself that a
-/// customer has named, such as the image of a program; `None` when it does.
-///
-/// No traffic of customers leaves through the home then, so the connection need
-/// not be shared and the home's address not be known: no [`EgressGuard`] is
-/// asked. The rest is as there: IPv4 only, so also no form of IPv6 that carries
-/// an IPv4 address; no range of [`NOT_PUBLIC`]; no network of this machine.
+/// Why no home reaches `ip` for a customer, whichever home it is; `None` when
+/// that depends on the home, and then its [`EgressGuard`] says it.
 pub fn not_public(ip: IpAddr) -> Option<&'static str> {
-    let IpAddr::V4(ip) = ip else {
-        return Some("ipv6");
-    };
-    if let Some(range) = special(ip) {
-        return Some(range);
-    }
-    let Ok(own) = interfaces() else {
-        return Some("own_address_unknown");
-    };
-    // Length 0 must not stand for the whole internet.
-    let is_in = |(own, len): Range| within(ip, (own, if len == 0 { 32 } else { len }));
-    own.into_iter().any(is_in).then_some("own_network")
-}
-
-/// Looks `target` (`host:port`) up, once, and returns the addresses that
-/// [`not_public`] has nothing against. Whoever calls this connects to these and
-/// does not look the name up again.
-pub async fn public_addresses(target: &str) -> Result<Vec<SocketAddr>, EgressError> {
-    if only_known_at_home(target) {
-        return Err(EgressError::Blocked("local_name"));
-    }
-    let answers = tokio::net::lookup_host(target).await;
-    let mut refused = None;
-    let mut public = Vec::new();
-    for addr in answers.map_err(EgressError::Resolve)? {
-        match not_public(addr.ip()) {
-            None => public.push(addr),
-            reason => refused = reason,
-        }
-    }
-    match refused {
-        _ if !public.is_empty() => Ok(public),
-        Some(reason) => Err(EgressError::Blocked(reason)),
-        None => Err(EgressError::Resolve(io::Error::other("no addresses"))),
+    match ip {
+        IpAddr::V4(ip) => special(ip),
+        IpAddr::V6(_) => Some("ipv6"),
     }
 }
 
@@ -259,6 +236,22 @@ fn is_outside(address: Ipv4Addr, server: Ipv4Addr) -> bool {
 
 /// The reason while the owner does not share his connection.
 pub const NOT_SHARED: &str = "not_shared";
+
+/// The reason before it is known what belongs to this home.
+pub const ADDRESS_UNKNOWN: &str = "own_address_unknown";
+
+/// The reason while the owner's own devices may not use it.
+pub const NOT_FOR_OWN_DEVICES: &str = "not_for_own_devices";
+
+/// For whom a connection is opened. The owner says yes to each of them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum For {
+    Customers,
+    /// `directly`: not through our server.
+    OwnDevices {
+        directly: bool,
+    },
+}
 
 /// How this home is seen from outside.
 #[derive(Debug, Clone)]
@@ -289,6 +282,10 @@ pub trait Network: Send + Sync {
     /// Ask which address this home is seen under: our server, and others when it
     /// cannot see that.
     async fn ask_outside(&self) -> io::Result<Seen>;
+    /// The same without our server, for packets that leave from `way`.
+    async fn ask_others(&self, _way: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 struct SystemNetwork {
@@ -385,6 +382,10 @@ impl Network for SystemNetwork {
             way,
         })
     }
+
+    async fn ask_others(&self, way: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>> {
+        stun::seen(&self.stun, way).await
+    }
 }
 
 /// Why a customer got no connection.
@@ -405,7 +406,10 @@ pub enum EgressError {
 /// and [`EgressGuard::dial`] takes nothing else, so an unchecked address or a
 /// second lookup cannot get in between.
 #[derive(Debug)]
-pub struct PublicAddrs(Vec<SocketAddr>);
+pub struct PublicAddrs {
+    checked: Vec<SocketAddr>,
+    whose: For,
+}
 
 /// What is known about this home.
 #[derive(Default)]
@@ -421,6 +425,8 @@ struct Home {
     outside: Vec<Ipv4Addr>,
     /// `None` = the home's address is not known.
     answered: Option<Answered>,
+    /// The address of our server when it was asked last.
+    server: Option<Ipv4Addr>,
     /// How often what was known has been dropped. An answer to a question from
     /// before that does not count.
     dropped: u64,
@@ -457,6 +463,8 @@ pub struct EgressGuard {
     network: Arc<dyn Network>,
     /// Whether the owner shares this connection with customers.
     shared: watch::Sender<bool>,
+    /// Whether the owner's own devices use it.
+    own_devices: watch::Sender<bool>,
     /// An address of the home that the operator has set. It is refused too,
     /// but it does not stand for the answer of our server: a line changes.
     by_hand: Option<Ipv4Addr>,
@@ -486,6 +494,7 @@ impl EgressGuard {
         let guard = Self {
             network,
             shared: watch::Sender::new(false),
+            own_devices: watch::Sender::new(false),
             by_hand,
             home: RwLock::default(),
             ways: RwLock::default(),
@@ -513,25 +522,61 @@ impl EgressGuard {
         let _ = self.shared().wait_for(|shared| !shared).await;
     }
 
+    /// Let the owner's own devices use this connection, or no longer.
+    pub fn let_own_devices(&self, yes: bool) {
+        self.own_devices.send_replace(yes);
+    }
+
+    /// Whether they may, now and later.
+    pub fn own_devices(&self) -> watch::Receiver<bool> {
+        self.own_devices.subscribe()
+    }
+
+    /// Whether they may now.
+    pub fn lets_own_devices(&self) -> bool {
+        *self.own_devices.borrow()
+    }
+
+    /// Comes back when they may not. What is open for one ends then.
+    pub async fn no_own_devices(&self) {
+        let _ = self.own_devices.subscribe().wait_for(|yes| !yes).await;
+    }
+
+    /// Why nobody of this kind may use the connection now.
+    fn no_yes(&self, whose: For) -> Option<&'static str> {
+        let (yes, reason) = match whose {
+            For::Customers => (&self.shared, NOT_SHARED),
+            For::OwnDevices { .. } => (&self.own_devices, NOT_FOR_OWN_DEVICES),
+        };
+        (!*yes.borrow()).then_some(reason)
+    }
+
     /// Why customers may not reach `ip`; `None` when they may. The VPN asks
     /// this for every packet.
     pub fn refusal(&self, ip: IpAddr) -> Option<&'static str> {
-        if !*self.shared.borrow() {
-            return Some(NOT_SHARED);
+        self.refusal_for(For::Customers, ip)
+    }
+
+    fn refusal_for(&self, whose: For, ip: IpAddr) -> Option<&'static str> {
+        if let Some(reason) = self.no_yes(whose) {
+            return Some(reason);
+        }
+        if let Some(range) = not_public(ip) {
+            return Some(range);
         }
         let IpAddr::V4(ip) = ip else {
             return Some("ipv6");
         };
-        if let Some(range) = special(ip) {
-            return Some(range);
-        }
         let way = {
             let home = self.home.read().unwrap_or_else(PoisonError::into_inner);
-            let (Some(interfaces), Some(_), Some(Answered { way, .. })) =
+            let (Some(interfaces), Some(_), Some(Answered { server, way, .. })) =
                 (&home.interfaces, home.address(), home.answered)
             else {
-                return Some("own_address_unknown");
+                return Some(ADDRESS_UNKNOWN);
             };
+            if whose == (For::OwnDevices { directly: false }) && ip == server {
+                return Some("our_server");
+            }
             if interfaces.iter().any(|range| within(ip, *range)) {
                 return Some("own_network");
             }
@@ -563,9 +608,13 @@ impl EgressGuard {
     /// Look `target` (`host:port`) up, once, and keep the answers customers
     /// may reach.
     pub async fn resolve(&self, target: &str) -> Result<PublicAddrs, EgressError> {
+        self.resolve_for(For::Customers, target).await
+    }
+
+    async fn resolve_for(&self, whose: For, target: &str) -> Result<PublicAddrs, EgressError> {
         // Before a name is looked up, which is traffic too.
-        if !*self.shared.borrow() {
-            return Err(EgressError::Blocked(NOT_SHARED));
+        if let Some(reason) = self.no_yes(whose) {
+            return Err(EgressError::Blocked(reason));
         }
         if only_known_at_home(target) {
             return Err(EgressError::Blocked("local_name"));
@@ -582,10 +631,11 @@ impl EgressGuard {
         let mut refused = None;
         let mut public = Vec::with_capacity(answers.len());
         for addr in answers {
-            let reason = if refused_port(addr.port()) {
+            let mail = whose != For::Customers && HAND_IN_MAIL_PORTS.contains(&addr.port());
+            let reason = if refused_port(addr.port()) || mail {
                 Some("refused_port")
             } else {
-                self.refusal(addr.ip())
+                self.refusal_for(whose, addr.ip())
             };
             match reason {
                 None => public.push(addr),
@@ -593,7 +643,10 @@ impl EgressGuard {
             }
         }
         if !public.is_empty() {
-            return Ok(PublicAddrs(public));
+            return Ok(PublicAddrs {
+                checked: public,
+                whose,
+            });
         }
         Err(match refused {
             Some(reason) => EgressError::Blocked(reason),
@@ -601,12 +654,18 @@ impl EgressGuard {
         })
     }
 
+    /// [`EgressGuard::resolve`] for a client that connects by itself: to these
+    /// addresses, at once, and without looking the name up again.
+    pub async fn public_addresses(&self, target: &str) -> Result<Vec<SocketAddr>, EgressError> {
+        Ok(self.resolve(target).await?.checked)
+    }
+
     /// Connect to the first checked address that answers. Those before it may
     /// have taken long, so each is checked again.
     pub async fn dial(&self, addrs: &PublicAddrs) -> Result<TcpStream, EgressError> {
         let mut failure = EgressError::Dial(io::Error::other("no addresses"));
-        for addr in &addrs.0 {
-            if let Some(reason) = self.refusal(addr.ip()) {
+        for addr in &addrs.checked {
+            if let Some(reason) = self.refusal_for(addrs.whose, addr.ip()) {
                 failure = EgressError::Blocked(reason);
                 continue;
             }
@@ -621,6 +680,30 @@ impl EgressGuard {
     /// [`EgressGuard::resolve`] and [`EgressGuard::dial`] in one step.
     pub async fn connect(&self, target: &str) -> Result<TcpStream, EgressError> {
         self.dial(&self.resolve(target).await?).await
+    }
+
+    /// What a name means, for one of the owner's own devices that has come
+    /// directly. The system of this machine is asked, as by every program on it,
+    /// so nobody hears of the name who does not hear of those anyway.
+    pub async fn addresses_for_own_device(&self, name: &str) -> Result<Vec<Ipv4Addr>, EgressError> {
+        let whose = For::OwnDevices { directly: true };
+        let found = self.resolve_for(whose, &format!("{name}:443")).await?;
+        let v4 = |addr: &SocketAddr| match addr.ip() {
+            IpAddr::V4(ip) => Some(ip),
+            IpAddr::V6(_) => None,
+        };
+        Ok(found.checked.iter().filter_map(v4).collect())
+    }
+
+    /// The same for one of the owner's own devices. `directly`: it has not come
+    /// through our server.
+    pub async fn connect_own_device(
+        &self,
+        target: &str,
+        directly: bool,
+    ) -> Result<TcpStream, EgressError> {
+        let whose = For::OwnDevices { directly };
+        self.dial(&self.resolve_for(whose, target).await?).await
     }
 
     /// Whether a packet out of a customer's tunnel may go on. `tunnel` is this
@@ -638,6 +721,24 @@ impl EgressGuard {
     /// The kernel applies an ICMP error to the connection of the packet it
     /// quotes. So that packet must have been one to this sender.
     pub fn check_outgoing(&self, packet: &[u8], tunnel: Range) -> Result<(), &'static str> {
+        self.check_outgoing_for(For::Customers, packet, tunnel)
+    }
+
+    /// The same for one of the owner's own devices that has come directly.
+    pub fn check_outgoing_own_device(
+        &self,
+        packet: &[u8],
+        tunnel: Range,
+    ) -> Result<(), &'static str> {
+        self.check_outgoing_for(For::OwnDevices { directly: true }, packet, tunnel)
+    }
+
+    fn check_outgoing_for(
+        &self,
+        whose: For,
+        packet: &[u8],
+        tunnel: Range,
+    ) -> Result<(), &'static str> {
         let (sender, destination) = ipv4_addresses(packet).ok_or("not_plain_ipv4")?;
         if !within(sender, tunnel) || sender == tunnel.0 {
             return Err("foreign_sender");
@@ -651,7 +752,8 @@ impl EgressGuard {
         if to_refused_port(packet) {
             return Err("refused_port");
         }
-        self.refusal(destination.into()).map_or(Ok(()), Err)
+        self.refusal_for(whose, destination.into())
+            .map_or(Ok(()), Err)
     }
 
     /// Whether a packet from the network may go into a customer's tunnel: from
@@ -811,7 +913,10 @@ impl EgressGuard {
         let dropped = self.with_home(|home| home.dropped);
         let answer = match self.network.ask_outside().await {
             Ok(seen) => self.remember(seen, dropped),
-            Err(e) => Err(with_causes(&e)),
+            Err(e) => match self.seen_by_others().await {
+                Some(seen) => self.remember(seen, dropped),
+                None => Err(with_causes(&e)),
+            },
         };
         if let Err(reason) = &answer {
             tracing::debug!(reason, "asking for this home's address failed");
@@ -837,6 +942,22 @@ impl EgressGuard {
         answer
     }
 
+    /// Our server is silent. A tunnel of the owner's own device goes on without
+    /// it for a while (docs/contracts/vpn-way-v1.md), so others are asked then.
+    async fn seen_by_others(&self) -> Option<Seen> {
+        if !self.lets_own_devices() {
+            return None;
+        }
+        let server = self.with_home(|home| home.server)?;
+        let way = self.network.source(server).ok()?;
+        let addresses = self.network.ask_others(way).await;
+        Some(Seen {
+            addresses: addresses.ok()?,
+            server,
+            way,
+        })
+    }
+
     fn remember(&self, seen: Seen, dropped: u64) -> Result<(), String> {
         let Seen {
             addresses,
@@ -846,6 +967,7 @@ impl EgressGuard {
         let now = self.network.source(server);
         let now = now.map_err(|e| format!("no way to {server}: {e}"))?;
         let mut home = self.home.write().unwrap_or_else(PoisonError::into_inner);
+        home.server = Some(server);
         let (own, wrong): (Vec<_>, Vec<_>) =
             addresses.into_iter().partition(|a| is_outside(*a, server));
         home.outside.retain(|known| !own.contains(known));
@@ -976,12 +1098,13 @@ fn ipv4_addresses(packet: &[u8]) -> Option<(Ipv4Addr, Ipv4Addr)> {
 }
 
 /// A world in memory for tests.
-#[cfg(test)]
-pub(crate) mod fake {
+#[cfg(any(test, feature = "made-up"))]
+#[allow(missing_docs)]
+pub mod fake {
     use super::*;
 
     #[derive(Default)]
-    pub(crate) struct FakeNetwork {
+    pub struct FakeNetwork {
         /// Per name the answers of each lookup in turn; the last one stays.
         pub names: std::sync::Mutex<HashMap<String, Vec<Vec<IpAddr>>>>,
         /// Public addresses, and the listener of the test that plays them.
@@ -993,6 +1116,8 @@ pub(crate) mod fake {
         pub other_ways: std::sync::Mutex<HashMap<Ipv4Addr, Ipv4Addr>>,
         /// What our server answers; `None` = it is silent.
         pub outside: std::sync::Mutex<Option<Ipv4Addr>>,
+        /// What the others answer.
+        pub others: std::sync::Mutex<Option<Ipv4Addr>>,
         /// How often our server was asked.
         pub asked: std::sync::Mutex<usize>,
         /// How long our server takes to answer, and a target that is not there
@@ -1067,6 +1192,11 @@ pub(crate) mod fake {
                 way,
             })
         }
+
+        async fn ask_others(&self, _: Ipv4Addr) -> io::Result<Vec<Ipv4Addr>> {
+            let address = *self.others.lock().unwrap();
+            Ok(vec![address.ok_or(io::ErrorKind::TimedOut)?])
+        }
     }
 
     impl FakeNetwork {
@@ -1078,26 +1208,26 @@ pub(crate) mod fake {
         }
     }
 
-    pub(crate) fn ip(s: &str) -> IpAddr {
+    pub fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
     }
 
     /// This machine in the home's network, and our server.
-    pub(crate) const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
-    pub(crate) const SERVER: Ipv4Addr = Ipv4Addr::new(93, 184, 220, 1);
+    pub const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 9);
+    pub const SERVER: Ipv4Addr = Ipv4Addr::new(93, 184, 220, 1);
 
     /// The outside address of the home in these tests.
-    pub(crate) const OUTSIDE: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
+    pub const OUTSIDE: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
 
     /// The guard of a home whose owner shares his connection.
-    pub(crate) fn sharing(network: &Arc<FakeNetwork>, by_hand: Option<Ipv4Addr>) -> EgressGuard {
+    pub fn sharing(network: &Arc<FakeNetwork>, by_hand: Option<Ipv4Addr>) -> EgressGuard {
         let guard = EgressGuard::with_network(network.clone(), by_hand);
         guard.share(true);
         guard
     }
 
     /// One that also knows the home's address.
-    pub(crate) fn guard(network: &Arc<FakeNetwork>) -> EgressGuard {
+    pub fn guard(network: &Arc<FakeNetwork>) -> EgressGuard {
         *network.outside.lock().unwrap() = Some(OUTSIDE);
         let guard = sharing(network, None);
         let seen = Seen {
@@ -1209,10 +1339,10 @@ mod tests {
         }
     }
 
-    /// What this machine fetches itself for a customer: the same ranges, and this
-    /// machine's own networks.
+    /// What this machine fetches itself for a customer, by a client of its own.
     #[tokio::test]
     async fn what_a_customer_names_is_fetched_from_public_addresses_only() {
+        let (_, guard) = home();
         for (address, reason) in [
             ("127.0.0.1", "loopback"),
             ("10.0.0.7", "private"),
@@ -1226,18 +1356,21 @@ mod tests {
         ] {
             assert_eq!(not_public(ip(address)), Some(reason), "{address}");
             let target = SocketAddr::new(ip(address), 443).to_string();
-            let found = public_addresses(&target).await;
+            let found = guard.public_addresses(&target).await;
             let refused = matches!(found, Err(EgressError::Blocked(r)) if r == reason);
             assert!(refused, "{address}: {found:?}");
         }
-        for (own, len) in interfaces().unwrap() {
-            assert!(not_public(own.into()).is_some(), "{own}/{len}");
-        }
-        assert_eq!(not_public(ip(PUBLIC)), None);
-        let found = public_addresses(&format!("{PUBLIC}:443")).await.unwrap();
-        assert_eq!(found, [format!("{PUBLIC}:443").parse().unwrap()]);
+        // Only this home does not go to its router, seen from outside.
+        assert_eq!(not_public(OUTSIDE.into()), None);
+        let found = guard.public_addresses(&format!("{OUTSIDE}:443")).await;
+        assert!(
+            matches!(found, Err(EgressError::Blocked("own_address"))),
+            "{found:?}"
+        );
+        let found = guard.public_addresses(&format!("{PUBLIC}:443")).await;
+        assert_eq!(found.unwrap(), [format!("{PUBLIC}:443").parse().unwrap()]);
         for name in ["localhost:443", "router:443", "printer.local:443"] {
-            let found = public_addresses(name).await;
+            let found = guard.public_addresses(name).await;
             let refused = matches!(found, Err(EgressError::Blocked("local_name")));
             assert!(refused, "{name}: {found:?}");
         }
@@ -1596,6 +1729,52 @@ mod tests {
         assert_eq!(guard.refusal(ip(PUBLIC)), Some("own_address_unknown"));
         guard.refresh().await;
         assert_eq!(*guard.known().borrow(), None);
+    }
+
+    /// The direct way of the VPN goes on without our server, and its address may
+    /// change meanwhile.
+    #[tokio::test(start_paused = true)]
+    async fn for_own_devices_others_tell_the_address_when_our_server_is_silent() {
+        let (network, guard) = home();
+        *network.outside.lock().unwrap() = None;
+        let elsewhere: Ipv4Addr = "93.184.217.5".parse().unwrap();
+        *network.others.lock().unwrap() = Some(elsewhere);
+        let own_device = |to: &str| {
+            let packet = packet("10.66.42.3", to);
+            guard.check_outgoing_own_device(&packet, TUNNEL)
+        };
+        for own_devices in [false, true] {
+            guard.let_own_devices(own_devices);
+            tokio::time::advance(VALID_FOR_SILENT).await;
+            assert_eq!(guard.refresh().await, own_devices);
+        }
+        assert_eq!(own_device(PUBLIC), Ok(()));
+        for own in ["93.184.217.7", "93.184.215.7"] {
+            assert_eq!(own_device(own), Err("own_address"), "now and before");
+        }
+        // This machine gets another network, too.
+        *network.interfaces.lock().unwrap() = vec![(Ipv4Addr::new(192, 168, 7, 2), 24)];
+        assert!(guard.refresh().await);
+        assert_eq!(own_device(PUBLIC), Ok(()));
+        *network.others.lock().unwrap() = None;
+        tokio::time::advance(VALID_FOR_SILENT).await;
+        assert!(!guard.refresh().await);
+        assert_eq!(own_device(PUBLIC), Err("own_address_unknown"));
+    }
+
+    /// Who comes through our server would go round in a circle.
+    #[tokio::test]
+    async fn own_devices_reach_our_server_on_the_direct_way_only() {
+        let (_, guard) = home();
+        guard.let_own_devices(true);
+        let ours = format!("{SERVER}:443");
+        for directly in [false, true] {
+            let refused = guard.connect_own_device(&ours, directly).await;
+            let refused = matches!(refused, Err(EgressError::Blocked("our_server")));
+            assert_eq!(refused, !directly);
+        }
+        let packet = packet("10.66.42.3", &SERVER.to_string());
+        assert_eq!(guard.check_outgoing_own_device(&packet, TUNNEL), Ok(()));
     }
 
     #[tokio::test(start_paused = true)]
@@ -2146,6 +2325,29 @@ mod tests {
         p[12..16].copy_from_slice(&sender.octets());
         p[16..20].copy_from_slice(&destination.octets());
         p
+    }
+
+    #[test]
+    fn packets_of_own_devices_have_a_yes_of_their_own() {
+        let (_, guard) = home();
+        let public = packet("10.66.42.3", "1.1.1.1");
+        for (customers, own) in [(true, false), (false, true), (true, true), (false, false)] {
+            guard.share(customers);
+            guard.let_own_devices(own);
+            assert_eq!(guard.check_outgoing(&public, TUNNEL).is_ok(), customers);
+            assert_eq!(
+                guard.check_outgoing_own_device(&public, TUNNEL).is_ok(),
+                own
+            );
+        }
+        guard.let_own_devices(true);
+        for home in ["192.168.1.1", "10.66.42.4", "127.0.0.1", "169.254.169.254"] {
+            let packet = packet("10.66.42.3", home);
+            assert!(
+                guard.check_outgoing_own_device(&packet, TUNNEL).is_err(),
+                "{home}"
+            );
+        }
     }
 
     #[test]

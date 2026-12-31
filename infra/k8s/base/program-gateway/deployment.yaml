@@ -36,7 +36,7 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-27T19:36:38Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-31T01:46:34Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -56,12 +56,16 @@ spec:
         - name: program-gateway
           # The image of build-gateway, which has both programs (docs/adr/0015-the-line.md): a new one is
           # written into both files by .github/workflows/coordinator-ci.yml.
-          image: harbor.openova.io/iogrid/build-gateway@sha256:14502cb8a39b19cb413dd01a90c9332b179f91a3f2dd940efb776093608ec3e9
+          image: harbor.openova.io/iogrid/build-gateway@sha256:6a201f5d383d614337f85cd67c0cc2f392d8a0662396c00cf83a1a23deb0722c
           command: ["/usr/local/bin/program-gateway"]
           imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8080
+              protocol: TCP
+            # The owner's own devices, with their own TLS. Closed while PROGRAM_GATEWAY_VPN is off.
+            - name: own-devices
+              containerPort: 8443
               protocol: TCP
           env:
             - name: LOG_LEVEL
@@ -105,8 +109,9 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: BUILD_GATEWAY_STATIC_PLAN, optional: true}
             - name: PROGRAM_GATEWAY_LINE
               value: "off"
-            # Answers, transcripts and speech (docs/operator/ai-models.md). The two after it say whose the
-            # programs with the models are, and which model is which program.
+            # Answers, transcripts and speech (docs/operator/ai-models.md). The three after it say whose the
+            # programs with the models are, which model is which program, and to which computers the calls of
+            # each customer may go. Without the last one nobody gets an answer.
             - name: PROGRAM_GATEWAY_AI
               value: "off"
             - name: PROGRAM_GATEWAY_AI_WORKSPACE
@@ -120,6 +125,26 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
             - name: BILLING_SVC_URL
               value: http://billing-svc.iogrid.svc.cluster.local:8080
+            # The VPN through a person's own computer (docs/contracts/vpn-v1.md, section 7).
+            # It needs the line.
+            - name: PROGRAM_GATEWAY_VPN
+              value: "off"
+            - name: VPN_ADDRESS
+              value: home.iogrid.org
+            - name: VPN_CERT_PATH
+              value: /etc/iogrid/home-tls/tls.crt
+            - name: VPN_KEY_PATH
+              value: /etc/iogrid/home-tls/tls.key
+            - name: VPN_OUR_DOMAINS
+              value: iogrid.org
+            # The way of an iPhone to the Mac of its own person (docs/contracts/sign-in-help-v1.md). It needs the line.
+            - name: PROGRAM_GATEWAY_SIGN_IN_HELP
+              value: "off"
+            # Which iPhones may find a Mac of somebody else by themselves (docs/contracts/sign-in-help-find-v1.md,
+            # section 3): `<SHA-256 of a ticket in hex>=<how many iPhones>,<until>`. Empty: none. Wrong: none, and an error in the log.
+            - name: SIGN_IN_HELP_FIND_TICKETS
+              valueFrom:
+                configMapKeyRef: {name: build-gateway-config, key: SIGN_IN_HELP_FIND_TICKETS, optional: true}
           resources:
             requests:
               cpu: 50m
@@ -155,7 +180,13 @@ spec:
             - name: workload
               mountPath: /var/run/secrets/iogrid-workload
               readOnly: true
+            - name: home-tls
+              mountPath: /etc/iogrid/home-tls
+              readOnly: true
       volumes:
+        # The certificate of home.iogrid.org. Not there while the VPN is off.
+        - name: home-tls
+          secret: {secretName: iogrid-home-tls, optional: true}
         # Signed by the cluster: shows billing-svc who calls (docs/adr/0004-paying-for-builds.md, section 8).
         - name: workload
           projected:

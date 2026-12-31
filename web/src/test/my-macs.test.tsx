@@ -14,7 +14,7 @@ import { ownerTermsVersion } from "@/content/owner-terms";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import { CHANGES, machineName, PAUSED_HERE, UPDATES } from "@/lib/machine";
-import type { EarningBuild, MachineProgram, ProviderRef } from "@/lib/types";
+import type { EarningBuild, MachineProgram, OwnerTerms, ProviderRef } from "@/lib/types";
 import { withHome } from "./home-answer";
 import { settles } from "./settles";
 
@@ -70,12 +70,15 @@ let macs: Record<string, object>;
 let programs: Record<string, MachineProgram> | undefined;
 let builds: EarningBuild[];
 let states: Record<string, object>;
+let vpn: object;
+let terms: OwnerTerms | undefined;
 const get = vi.fn(async (path: string) => {
   const [at, asked] = path.split("?");
   if (at === "/api/v1/provide/dashboard") {
     const id = new URLSearchParams(asked).get("provider_id") ?? providers[0]?.id?.value ?? "";
-    return { has_provider: providers.length > 0, providers, running, macs, programs, state: states[id] ?? null };
+    return { has_provider: providers.length > 0, providers, running, macs, programs, terms, state: states[id] ?? null };
   }
+  if (at === "/api/v1/vpn/home") return vpn;
   if (at === "/api/v1/provide/earnings/builds") return { builds, more: false };
   if (at === "/api/v1/provide/earnings") {
     return { network: "devnet", share: 85, earned: sum(78), held: sum(0), waiting: sum(8), payable: sum(70), in_payout: sum(0), paid: sum(0), stopped: false, payouts: [] };
@@ -94,6 +97,8 @@ beforeEach(() => {
   programs = undefined;
   builds = [];
   states = {};
+  vpn = { on: false };
+  terms = undefined;
   post.mockResolvedValue({});
   del.mockResolvedValue(undefined);
   vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, del } as unknown as ApiClient);
@@ -278,7 +283,7 @@ describe("what a Mac says of itself", () => {
     macs = { [MAC]: { cannot_build: "", hears: true } };
     await open();
     expect(names()).toEqual(["Android phones", "iPhones and builds"]);
-    expect(page()).toHaveTextContent("On. Uses 8 GB of the disk, and 4 GB of memory while a phone runs.");
+    expect(page()).toHaveTextContent("On. Uses 5 GB of the disk, and 4 GB of memory while a phone runs.");
     expect(page()).not.toHaveTextContent("How to switch it on");
   });
 
@@ -558,6 +563,15 @@ describe("what it may do", () => {
     expect(box()).toHaveTextContent(`curl -fsSL ${window.location.origin}/install/mac | IOGRID_IOS_RUNNER=tart sh`);
   });
 
+  it("has a line for the owner's own iPhone, once that is open", async () => {
+    await open();
+    expect(box()).not.toHaveTextContent("Your own iPhone");
+    vpn = { on: true, computers: [{ id: MAC, there: true, yes: true, offered: true }], devices: [] };
+    await open();
+    expect(box()).toHaveTextContent("Your own iPhone, through this internetOn. No device uses it yet. It brings nothing and costs nothing.");
+    expect(within(box()).getByRole("link", { name: "My devices" })).toHaveAttribute("href", "/use/vpn");
+  });
+
   it("names the internet connection, which only the Mac itself changes", async () => {
     await open();
     const line = () => screen.getByTestId("line");
@@ -567,6 +581,89 @@ describe("what it may do", () => {
     providers = [mac({ capabilities: { ...does(true, true), supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } })];
     await open();
     expect(line()).toHaveTextContent("On, and it brings nothing yet. To stop that, run on it: sudo iogridd configure --share-connection no");
+  });
+});
+
+describe("the new terms for owners", () => {
+  const card = () => screen.queryByTestId("new-terms");
+  const NOW = ownerTermsVersion(true);
+  const AT_TERMS = "/api/v1/provide/terms";
+
+  it("are asked about once, and a yes switches nothing on", async () => {
+    terms = { accepted: "2026-12-26", answered: "2026-12-26" };
+    await open();
+    const switches = within(page()).getAllByRole("switch").length;
+    expect(card()).toHaveTextContent(/ioGrid’s own AI, which writes down what people say and reads texts aloud, and later for programs of other people/);
+    expect(card()).toHaveTextContent("Your answer here switches nothing on.");
+    expect(within(card()!).queryByRole("switch")).toBeNull();
+    expect(within(card()!).getByRole("link", { name: "terms for owners" })).toHaveAttribute("href", "/terms#owners");
+    for (const word of [/provider/i, /customer/i, /machine/i, /tokens/i]) expect(page()).not.toHaveTextContent(word);
+    await press("I agree");
+    expect(post.mock.calls).toEqual([[AT_TERMS, { version: NOW, yes: true }]]);
+    expect(said()).toContain("Thank you. That counts for all of your computers.");
+    expect(card()).toBeNull();
+    terms = { accepted: NOW, answered: NOW };
+    await open();
+    expect(card()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agree to the new terms" })).toBeNull();
+    expect(within(page()).getAllByRole("switch")).toHaveLength(switches);
+  });
+
+  it("change nothing with a no, which can be taken back later", async () => {
+    terms = { accepted: "", answered: "" };
+    await open();
+    await press("No, leave it as it is");
+    expect(post.mock.calls).toEqual([[AT_TERMS, { version: NOW, yes: false }]]);
+    expect(card()).toBeNull();
+    terms = { accepted: "", answered: NOW };
+    await open();
+    expect(card()).toBeNull();
+    expect(page()).toHaveTextContent("You have not agreed to the new ones, so no AI of ioGrid and no programs of other people come to your computers.");
+    terms = { accepted: NOW, answered: NOW };
+    await press("Agree to the new terms");
+    expect(post).toHaveBeenLastCalledWith(AT_TERMS, { version: NOW, yes: true });
+    await passes();
+    expect(page()).not.toHaveTextContent("You have not agreed to the new ones");
+  });
+
+  it("stay there when the answer could not be kept", async () => {
+    post.mockRejectedValueOnce(new ApiError(503, "busy", ""));
+    terms = { accepted: "", answered: "" };
+    await open();
+    await press("I agree");
+    expect(within(card()!).getByRole("alert")).toHaveTextContent("Try again in a moment");
+    await press("I agree");
+    expect(card()).toBeNull();
+  });
+
+  it("stand above the list of several computers", async () => {
+    providers = [mac(), mac({ id: { value: OTHER }, displayName: "MacBook" })];
+    terms = { accepted: "", answered: "" };
+    await open();
+    expect(card()).toBeInTheDocument();
+  });
+
+  it.each<[string, () => void, boolean]>([
+    ["the website has the older text", () => {}, false],
+    ["nobody knows what was answered before", () => (terms = undefined), true],
+    ["it is no Mac with an Apple chip", () => (providers = [mac(intel)]), true],
+    ["our look can be asked for, and that accepts them too", () => (providers = [mac({ buildCheck: {} })]), true],
+  ])("are not asked about when %s", async (_, is, switches) => {
+    terms = { accepted: "", answered: "" };
+    is();
+    await open({ switches });
+    expect(headline()).toMatch(/Mac mini/);
+    expect(card()).toBeNull();
+  });
+
+  it("can be agreed to at another computer than a Mac", async () => {
+    providers = [mac({ hostInfo: { platform: "PLATFORM_LINUX" }, capabilities: {}, buildCheck: undefined })];
+    macs = {};
+    terms = { accepted: "", answered: "" };
+    await open();
+    expect(card()).toBeNull();
+    await press("Agree to the new terms");
+    expect(post).toHaveBeenLastCalledWith(AT_TERMS, { version: NOW, yes: true });
   });
 });
 

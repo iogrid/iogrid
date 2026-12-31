@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
@@ -19,6 +18,7 @@ import { AskUs, canAsk } from "./look";
 import { May } from "./may";
 import { Headline, Picture, Question } from "./parts";
 import { InternetLine, ShareSwitch } from "./share";
+import { Agreed, NewTerms } from "./terms";
 import { ByItself, NewVersion } from "./update";
 
 /** What is done stands before what it does now. */
@@ -61,6 +61,8 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
 
       {mac.state === "silent" ? <WhatToDo mac={mac} /> : null}
       <NewVersion mac={mac} switches={switches} again={again} />
+      {/* Whoever asks us to look at it accepts them with that. */}
+      {ask ? null : <NewTerms macs={[mac]} switches={switches} />}
       {ask && mac.state !== "checked" ? (
         <Section>
           <div className="card">
@@ -88,7 +90,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
           {never(mac) ? null : <WhenNot mac={mac} />}
         </div>
       </Section>
-      <ThisMac mac={mac} again={again} others={others} />
+      <ThisMac mac={mac} switches={switches} again={again} others={others} />
       <Foot />
     </main>
   );
@@ -212,7 +214,7 @@ function WhenNot({ mac }: { mac: HomeMac }) {
 }
 
 /** What it is, its versions, what it reports, and the way to take it out. */
-function ThisMac({ mac, again, others }: { mac: HomeMac; again: () => void; others: boolean }) {
+function ThisMac({ mac, switches, again, others }: { mac: HomeMac; switches: boolean; again: () => void; others: boolean }) {
   const say = useSay();
   const router = useRouter();
   const [out, setOut] = React.useState(false);
@@ -279,9 +281,7 @@ function ThisMac({ mac, again, others }: { mac: HomeMac; again: () => void; othe
         }}
         onClose={() => setOut(false)}
       />
-      <p className="small soft mt-4">
-        What you agreed to stands in the <Link href="/terms#owners">terms for owners</Link>.
-      </p>
+      <Agreed mac={mac} switches={switches} />
     </Section>
   );
 }

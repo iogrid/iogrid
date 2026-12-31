@@ -467,19 +467,20 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Whether ioGrid is closed | `IOGRID_PRIVATE_BETA` | `identity-svc` (the lock), `web` | `true`: only invited addresses sign in ([Closed website](#closed-website)). The same in both. `identity-svc` does not start with a word that is neither true nor false; `web` takes such a word for closed. |
 | The login of the website at the mail server | `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD` | `web` | From the Secret `iogrid-smtp`, optional. `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT` and `EMAIL_FROM` stand in `web-config`. Without a login a mail server that asks for one takes no sign-in link; [ready links](#closed-website) need no mail. |
 | The service that mails sign-in codes | `IOGRID_NOTICE_URL`, `IOGRID_NOTICE_TOKEN_PATH` | `identity-svc` | [Sign-in codes](#sign-in-codes). `http(s)://<host>` of the platform's notification service; empty: there are no codes. The second is the file with the token of the pod for that service, by default `/var/run/secrets/notice/token`. |
+| identity-svc base URL, in the coordinator | `IDENTITY_SVC_URL` | `gateway-bff`, `billing-svc`; `providers-svc` and `build-gateway`: where they tell what somebody [gets a mail about](#mails-that-people-need) | In the ConfigMap of each. Empty at the last two, or at `billing-svc`: the log says so and nothing is told. |
+| Whether people get mails about what they need to know | `IOGRID_MAILS` | `identity-svc` | [Mails that people need](#mails-that-people-need). `true`: they leave over `SMTP_HOST`. Everything else that is a word for false, or nothing: none is written and none is kept. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
-| Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page | Default `https://iogrid.org`. |
+| Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page; `identity-svc`: the button in its mails | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
 | Public address of the builds | `IOGRID_BUILD_URL` | `web`: where the page `/demo` starts a demo and connects to, and where `/install/b` and `/install/i` ask about their link; the only other address that the content policy of these pages allows | Default `https://build.iogrid.org`. The address of the website has to be in `DEMO_GATEWAY_ORIGINS` and `BUILD_GATEWAY_DEMO_PAGE_URL` (7.6). |
 | Public address of the proxy | `PROXY_ENDPOINT` | `gateway-bff`: host and port in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy. |
-| providers-svc base URL (server-side dial) | `IOGRID_PROVIDERS_RPC_URL` | `admin`: `/api/v1/providers/list` only | Default in-cluster value: `http://providers-svc.iogrid.svc.cluster.local:8080`. |
 | Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY`, `IOGRID_CREDIT_BOOKED_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
 | Our token and our wallet on the chain | `GRID_TOKEN_MINT_ADDRESS`, `IOGRID_GRID_WALLET`, `SOLANA_RPC_URL` | `billing-svc` | With the first two, what an operator writes down is checked against the chain ([section 8.1](#81-money-that-came-to-our-wallet)). Neither: it is not. Only one, or a wrong one: it is not either, and the log says so at the start. The third is the node, by default the public one of the test network; `billing-svc` may leave the cluster only on port 443. |
 | Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `billing-svc` | Empty: no mail, the alarm stands on `Today` of `admin` alone. |
 | Address of Ping, the payment service | `IOGRID_PING_URL` | `billing-svc` | Empty: tokens cannot be bought here ([section 8.2](#82-buying-credit-through-ping)). |
 | Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
-| Folder with the two files of Ping, `token` and `events` | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
+| Folder with the files of Ping: `token`, and `events` where there still is one | `IOGRID_PING_DIR` | `billing-svc` | Default `/var/run/secrets/iogrid-ping`, from the Secret `iogrid-ping`. Only ever files, read at each use: they have no `X_FILE`. |
 | Folder with what Google and Apple gave us for the sign-in | `IOGRID_SIGN_IN_DIR` | `web` | Default `/var/run/secrets/iogrid-sign-in`, from the Secrets `iogrid-google-sign-in` and `iogrid-apple-sign-in` ([below](#sign-in-with-google-and-apple)). Only ever files, read at each use: they have no `X_FILE`. |
 | Who may type in what Google and Apple gave us | `IOGRID_SIGN_IN_SETUP_BY` | `web` | The user id of one person. Without it there is no such page ([below](#sign-in-with-google-and-apple)). |
 | Folder with the tokens that show who this service is, one file per receiver, named like it | `IOGRID_WORKLOAD_DIR` | `web`, `admin`, `gateway-bff`, `build-gateway`, `workloads-svc`, antiabuse-svc transparency-report | Default `/var/run/secrets/iogrid-workload`. No secret to seal: a projected volume of the pod ([section 6.1](#61-which-service-calls)). Read for every call. Without a file the call goes on without, and one line an hour says so. |
@@ -655,6 +656,61 @@ and in its network policy the way out to the pods of that service. The compariso
 - **A person says that no code comes.** The page tells everybody the same. Look at `invited list`, then in the log for `a sign-in code was not sent`, which has the number of the mail and the word of the service. The spam folder is hers to look at. Five questions an hour for one mailbox are answered, without those whose code signed her in (twenty with them), a hundred codes an hour leave in all, and 30 questions an hour come from one internet address; whoever is over a limit reads that, and can use a ready link. For the last limit the log has the warning `a sign-in code is refused`. When a new code is no longer good after one wrong try, there were 25 wrong ones for that mailbox within a day: somebody else may be guessing. The next code works, typed right.
 - **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. The table `sign_in_codes` may stay; its rows are gone after a day.
 
+### A team, and deleting an account
+
+What it does and why stands in [ADR 0016](adr/0016-a-team-and-leaving.md). It has no switch: it is there with the images.
+
+**The order.** One release has both migrations of `identity-svc`, `0013` (team, leaving) and `0014` (mails), and they run in this order when it starts. They only add, and a program from before runs on a database that has them.
+
+1. The network policies, the ConfigMaps and the token volume of `build-gateway`. `providers-svc` and `build-gateway` get `IDENTITY_SVC_URL`; `billing-svc` has it.
+2. `identity-svc`. In its database `SELECT max(version_id) FROM goose_db_version WHERE is_applied;` says 14.
+3. `billing-svc`, `providers-svc`, `workloads-svc`, `build-gateway`, `telemetry-svc`, `vpn-svc`: each gets the calls by which it forgets somebody. `program-gateway` has the image of `build-gateway` and follows it, before or after: it refuses the keys of a closed workspace, and makes the table for that itself. `gateway-bff` looks only whether they are ready, not whether they know these calls, and an older one would stop a deletion in the middle until it is replaced. With the first release nothing is due for seven days, so there these may also come after `gateway-bff`.
+4. `gateway-bff`. From here on whoever only looks changes nothing any more, `DELETE /api/v1/me` answers 410, and every two minutes it looks for accounts whose seven days are over.
+5. `web` and `admin`.
+
+**Before it:** the login of the website may delete in its own tables, or the row of somebody who is gone stays there and the log of `web` says so each hour:
+
+```sql
+SELECT has_table_privilege('<login of the website>', '"user"', 'DELETE'), has_table_privilege('<login of the website>', '"verificationToken"', 'DELETE');
+```
+
+And the accounts that were deleted with the call of before were only marked. This counts them; what they had is still there until somebody has looked at each:
+
+```sql
+SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
+   AND EXISTS (SELECT 1 FROM identifiers i WHERE i.user_id = u.id)
+   AND NOT EXISTS (SELECT 1 FROM leavings l WHERE l.user_id = u.id);
+```
+
+**What becomes of a deletion:** `SELECT user_id, ends_at, held, begun_at, erased_at, next_at FROM leavings ORDER BY next_at;` in the database of `identity-svc`. `held` is what stands in the way, and the person reads it on the page. A row with `begun_at` and no `erased_at` for longer than some minutes: the log of `gateway-bff` names the service that does not answer. It goes on by itself when that service is back. In the log of `build-gateway`, `runs are not over yet, or not charged` means that `workloads-svc`, `providers-svc` or `billing-svc` does not answer it; and `Programs have to be switched on for that` means that programs were switched off while some still ran: set `BUILD_GATEWAY_PROGRAMS=on` again until the row is gone. A row with `erased_at` goes ten minutes later.
+
+**After a restore of the databases** the accounts that were deleted since that copy are there again, with name and address, and nothing notices it by itself. So, before people come in again:
+
+1. Who were they? Their numbers stay in `identity-svc` for ever. Ask the database from before the restore, and when it cannot be read any more the newest copy that can: `SELECT id FROM users WHERE deleted_at > '<time of the restored copy>';`. For the hours after that newest copy, the log of `gateway-bff` has the line `an account that its owner deletes` with the `user_id`.
+2. In the restored database of `identity-svc`, with these numbers:
+
+```sql
+INSERT INTO leavings (user_id, ends_at, next_at, gives_up)
+SELECT id, now(), now(), 9223372036854775807 FROM users
+ WHERE deleted_at IS NULL AND id = ANY ('{<id>,<id>}'::uuid[])
+ON CONFLICT (user_id) DO UPDATE SET ends_at = now(), next_at = now(), gives_up = EXCLUDED.gives_up, held = ''
+ WHERE leavings.begun_at IS NULL;
+```
+
+`gateway-bff` deletes them in its next round, within minutes, as on their last day. Look at the table as above: `held` says what stands in the way of one of them, and here nobody else will end it.
+
+**Way back,** the last one first: `web` and `admin`, `gateway-bff`, then the others in any order. The images before are enough: leave the tables. While an account is on its way out (`begun_at` is set) keep `gateway-bff` until the row is gone, or nobody goes on with it. An account whose row has `erased_at` cannot be brought back by any image, only by a backup. Never run `0013` backwards: it takes the names of who made which key, and the wishes to go.
+
+### Mails that people need
+
+`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, a payment took longer, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
+
+- **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
+- **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.
+- **What became of them:** `kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc mails list`. It counts them, and names those that did not arrive, or perhaps not. `unsure` is a mail whose server was silent at the end: it is never sent again by itself. `refused` is an answer for good from the mail server, `late` a mail that was no news any more before it could leave.
+- **Something opens:** `identity-svc mails opened vpn` counts who waits for it, and the same with `--send` tells them, each once and for ever. With `--page /vpn` the button opens that page. `--everybody` adds the addresses that nobody has proven: mails to strangers harm the sender of the sign-in codes, so look at the number first.
+- **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_MAILS-`. What waits then stays in the table `mails` and is too old after a while.
+
 ### Closed website
 
 With `IOGRID_PRIVATE_BETA=true` at `identity-svc` and `web` only the addresses on a list can sign in, on every way ([ADR 0010](adr/0010-invited-only.md)). Everybody else sees the public pages, and can ask for an invitation at `/ask`.
@@ -666,7 +722,7 @@ invited list
 invited remove person@example.org       # her open session at the website ends within a minute, one at the API within 15
 ```
 
-- **Who has asked.** `Today` of the console (`admin`) shows who waits for an invitation, and the page `Who asked` (under `People`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. Neither mails anything: write to the person. Anybody can type any address, so a row says nothing about who wrote it. The newest stand on top, and 500 are shown. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays. The privacy page promises it, so press it too when somebody wants his account deleted. A row that says `Has an account, but may not sign in now` is no newcomer: `Invite` there would undo an `invited remove`.
+- **Who has asked.** `Today` of the console (`admin`) shows who waits for an invitation, and the page `Who asked` (under `People`) lists who left an address at `/ask` or wants to hear when something opens. `Invite` there does what `invited add` does. While [the mails](#mails-that-people-need) are off neither writes to the person, and the page says so: write to them. While they are on, `Invite` does; `invited add` never does. Anybody can type any address, so a row says nothing about who wrote it. The newest stand on top, and 500 are shown. `Delete` takes away all that was left with an address, for a person who wants that; the invitation stays. The privacy page promises it, so press it when somebody asks for it who has no account. Whoever has one [deletes it himself](#a-team-and-deleting-an-account), and this goes with it. A row that says `Has an account, but may not sign in now` is no newcomer: `Invite` there would undo an `invited remove`.
 - **Too many addresses at once,** left by a program: see in which hours, then delete those hours. Whoever really asked meanwhile is gone too, so look at the page first and write down whom you know.
   ```bash
   wishes() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres identity -c "$1"; }
@@ -1150,7 +1206,7 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 |---|---|---|
 | `OBJECT_STORAGE_BINDING_DIR` | build-gateway | A folder with the files `endpoint`, `region`, `bucket`, `path-style`, `access-key-id`, `secret-access-key`, and `ca.crt` when the certificate is not publicly trusted (the platform's object-storage contract v1). |
 | `BUILD_GATEWAY_S3_ENDPOINT` (with `http://` or `https://`), `_REGION`, `_BUCKET`, `_PATH_STYLE` (default `true`), `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY`, `_CA_FILE` | build-gateway | The same, one by one, instead of the folder. The two keys also as `…_FILE`. |
-| `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. |
+| `BUILD_GATEWAY_SECRETS_KEY` | build-gateway | At least 32 random characters; customers' secrets are encrypted with it. All replicas have the same. After a change, builds with secrets that still wait end as `failed`, uncharged. **Do not change it while a customer's program is on; stop all of them first:** what they need for their next start, and what they have written, is encrypted with it. |
 | `BUILD_GATEWAY_PHONES_KEY` | build-gateway | At least 32 random characters, and not those of `BUILD_GATEWAY_SECRETS_KEY`. The key of the data of each phone is encrypted with it (7.6). **It never changes, and a copy lies outside the cluster:** without it nobody can ever read again what was saved, we neither. Without the setting phones stay, but their data is not kept. |
 | `BUILD_GATEWAY_RETENTION_DAYS` | build-gateway | How long results and logs are kept (3). |
 | `BUILD_GATEWAY_MAX_…` | build-gateway | The limits in section 7.5. |
@@ -1637,7 +1693,7 @@ Somebody has sent test GRID to the wallet of this installation. It becomes credi
 
 An owner or admin of a workspace buys tokens on `/balance`: any number from 10 to 1,000 GRID at once, as often as he wants. He pays on the page of Ping, the payment service, and the tokens are in the balance of his workspace ([ADR 0004, section 7](./adr/0004-paying-for-builds.md#7-filling-the-balance)). Nobody has to let him in first, and how he pays is not ours to know.
 
-**The connection** is five things, and one decision.
+**The connection** is four things, and one decision.
 
 | What | Where |
 |---|---|
@@ -1645,12 +1701,14 @@ An owner or admin of a workspace buys tokens on `/balance`: any number from 10 t
 | Our wallet, its public address | `IOGRID_PING_WALLET`, the same one that our shop has at Ping |
 | Our website, where the buyer comes back | `WEB_BASE_URL`, only https. Without it, or with a wrong one, nothing is sold |
 | Key for calls to Ping | key `token` of the Secret `iogrid-ping` |
-| Secret that Ping signs its messages with | key `events` of the same Secret |
+| Secret that Ping signs its messages with, only where Ping has given us one | key `events` of the same Secret. Without it `billing-svc` checks the messages with Ping's public keys, and it asks for these itself |
 | Whether a **test payment**, which nobody was charged for, gives tokens | `IOGRID_PING_SIMULATED` in the ConfigMap. `true` only on the test network: the entry in the ledger is then marked as test credit that nobody paid. Anything else is no, and a test payment waits on `Today` of `admin` instead. `billing-svc` does not start with `true` and a main network in `SOLANA_RPC_URL` |
 
-Without address or wallet nothing is sold, the page of the customer shows nothing about it, and operators give credit as before. With both, and one of the others missing or wrong, nothing is sold either, and the page says that we know about it. `billing-svc` looks once a minute, also at what stands in the two files. An address or a wallet of a wrong form stops the start, and the pod before it goes on.
+Without address or wallet nothing is sold, the page of the customer shows nothing about it, and operators give credit as before. With both, and one of the others missing or wrong, nothing is sold either, and the page says that we know about it. `billing-svc` looks once a minute, also at what stands in the files. An address or a wallet of a wrong form stops the start, and the pod before it goes on.
 
 Tell Ping where its messages go, `https://<our API>/api/v1/webhooks/ping`, and the host of `WEB_BASE_URL`.
+
+**Whose message is it?** Ping signs each one in two ways, and one good signature is enough: with the secret in `events`, for as long as we have one, and with a key that only Ping has. `billing-svc` reads the public half of that key at Ping with our `token`: at its start, once an hour, and when a message fits none of the keys it has, at most once a minute. There is nothing to bring and nothing to replace. A shop without `events` sells nothing until Ping has told its keys once: until then nobody could tell a message of Ping from one of somebody else. When that takes an hour there is an alarm. A file `events` that is there and wrong is a fault that has an alarm, also while the keys do its work: put the right secret into it, or take it away.
 
 **Order of a roll-out.** All from one release: `billing-svc` first, then `gateway-bff`, then `web` and `admin`. Then the Secret, the ConfigMap, and the Deployment with the volume. `billing-svc` reads the ConfigMap at its start only: when nothing else changes, restart it with `kubectl -n iogrid rollout restart deploy/billing-svc`. The network policy already lets it reach public addresses on port 443. When the Secret comes later, no restart is needed: the kubelet brings the files within a minute or two. Until then an alarm says that nobody can buy, and the page of the customers says it too.
 
@@ -1669,7 +1727,8 @@ kubectl -n iogrid logs deploy/billing-svc | grep "connected to Ping" | tail -n 1
 ```
 
 - `connected to Ping: tokens can be bought`: `/balance` now has the button "Buy tokens".
-- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them.
+- `not connected to Ping: no tokens can be bought, everything else goes on`: `missing` in the same line names the settings and files that are missing or cannot be used, never what stands in them. `the keys that Ping signs its messages with, which it has not told us yet` is nothing to bring: Ping did not answer, a line `the keys of Ping's messages were not read` says why, and it is tried again once a minute. After an hour an alarm says it too.
+- `connected to Ping: tokens can be bought, but something of it is wrong`: the file `events` is there and cannot be used. Ping's public keys do its work.
 - `connected to Ping, and it does not answer as it should`: everything is there, but Ping cannot be reached or does not take our key. `error` in the same line has its answer, and when it is a refusal there is an alarm too. It is tried again once a minute.
 
 It is one line at the start and one at each change. For the first of them `billing-svc` asks Ping once what has changed, so a wrong key shows here and not with the first buyer. A key that stops working later shows with the next order, or with the list that is read once a day: the buyer reads that nothing was charged, and an alarm has the reason.
@@ -1678,13 +1737,15 @@ It is one line at the start and one at each change. For the first of them `billi
 
 **The price** of a token is a row: `price` with the unit `grid`, in whole cents: of 8.5 the database makes 9 without a word. A migration changes it. An order keeps the price that it was made with. `most` in the same row is the highest number of GRID in one order, 1,000 today. Agree on a higher one with Ping first: Ping has a highest number of its own, and refuses what is above it. The least, 10, is `MinUnits` in the code.
 
-**Replacing a key.** `token` holds exactly one key: put the new one there while both count, and let Ping drop the old one a few minutes later. `events` may hold two, one per line: write the new one beside the old one first, then let Ping sign with it, then take the old one out. No restart.
+**Replacing a key.** `token` holds exactly one key: put the new one there while both count, and let Ping drop the old one a few minutes later. `events` may hold two, one per line: write the new one beside the old one first, then let Ping sign with it, then take the old one out. No restart. Ping's own keys change without us.
 
-**Another wallet or another address** is another shop, with another `token` and `events`. Orders that are open stay at the old shop, and `billing-svc` asks for them there until they have ended, with files of their own:
+**Without the secret `events`.** Whoever makes his `token` himself at Ping gets no secret any more, and Ping signs with its own key alone. The log must have said `Ping has told us the keys that it signs its messages with` before that, and Ping must have offered these keys. Then put the new `token` into the Secret and take `events` out of it, also in one step. **After that no older image can come back:** one that does not know Ping's public keys, and never writes that line, needs the file `events` with a secret that Ping still signs with. Without the file it sells nothing, refuses every message and raises an alarm every day. With a secret that Ping has dropped it sells, and refuses every message all the same.
 
-1. Add the old key and the old secret to the Secret `iogrid-ping` once more, under the names `token-<old wallet>` and `events-<old wallet>`. Nothing changes by that.
-2. Write the new ones to `token` and `events`, and right after it the new settings to the ConfigMap, then restart `billing-svc`. In the minutes between, nothing can be bought and one alarm may rise. Nothing is lost.
-3. An alarm every day says how many payments of the old shop are not finished. Leave the two old files there for a month: money can arrive late. Then take them out.
+**Another wallet or another address** is another shop, with another `token`, and another `events` where there is one. Orders that are open stay at the old shop, and `billing-svc` asks for them there until they have ended, with files of their own:
+
+1. Add the old key to the Secret `iogrid-ping` once more, under the name `token-<old wallet>`, and the old secret, if there is one, under the name `events-<old wallet>`. Nothing changes by that. The old shop is asked for its own keys with its own token.
+2. Write the new ones to `token` and `events`, or take `events` out when the new shop has no secret, and right after it the new settings to the ConfigMap, then restart `billing-svc`. In the minutes between, nothing can be bought and one alarm may rise. Nothing is lost.
+3. An alarm every day says how many payments of the old shop are not finished. Leave the old files there for a month: money can arrive late. Then take them out.
 
 Only the address is another one, and wallet, key and secret stay: that is the same shop. Right before the restart write the new address to it as well, `UPDATE ping_shop SET address = '<new address>' WHERE address = '<old address>' AND wallet = '<wallet>';`.
 
@@ -1734,18 +1795,19 @@ An old shop is gone for good: compare its open payments with the balances by han
 | Payments at Ping that are open … and that cannot be asked about | The alarm says what the connection lacks: bring it back. The payments are then read by themselves, and what was paid becomes credit |
 | The settings name another shop at Ping now | See "Another wallet" above. Nothing to do when you have changed it and the old files are there |
 | Ping's payment … names a wallet that is not the one in our settings | It is cancelled, and nobody got its address. Compare `IOGRID_PING_WALLET` with our shop at Ping before anything else |
-| Payment … was paid, and no message of Ping told us in time | The credit is there, but late. Ping has a wrong address for its messages, or `events` is not its secret. The log counts messages that were refused |
+| Payment … was paid, and no message of Ping told us in time | The credit is there, but late. Ping has a wrong address for its messages, or we refuse them: the log counts those. Then our clock is wrong, or Ping signs with a key that it does not tell us |
 | Ping has checked the payer of … for more than two days | Ask Ping. The credit comes by itself once the payer is clear |
 | Payment … was approved by its buyer, and Ping has not known for two days what became of it | Ask Ping. The buyer reads that his payment is being confirmed. The credit comes by itself, or the payment ends as expired |
-| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then |
+| Nobody can buy tokens, for the connection to Ping lacks … | Bring what it names. The alarm comes again every day until then. The keys that Ping signs its messages with are nothing to bring: Ping has not told them for an hour. The log says why, ask Ping |
+| Something is wrong, and nobody waits for it: the connection to the shop at … lacks: a good file `events` … | Tokens are sold and messages are checked with Ping's public keys. Put the right secret into the file, or take the file away |
 | The list of changed payments at Ping was last read until … | `billing-svc` could not read it for two days, or one payment on it. The log says why. Nothing is lost: the next good list begins where the last one ended |
-| Something is wrong between us and Ping … | The key, the address or what Ping sends has changed. The alarm has the code of its answer, and its words |
+| Something is wrong between us and Ping … | The key, the address or what Ping sends has changed. The alarm has the code of its answer, and its words. When it is about the keys of its messages: those from before go on counting, and without any, and without `events`, nothing is sold. Ask Ping |
 | Ping did not take an order of ours … | Its words say why. When it is the amount, only that buyer is stopped: he read that nothing was charged, and can try another amount. Else nobody can buy: ask Ping. As soon as it is right the next buyer can pay, nothing has to be done here |
 | … arrived for payment …, which does not pay for it | One alarm for each buyer and day. See the line on the page |
 | Ping names …, which belongs to payment …, in payment … too, or gave back what we have sent back by hand | Ask Ping before anything else is done with it |
-| Ping sent us a message about payment … and does not know it when we ask | Somebody else's secret, or a payment of another shop. No credit came of it |
+| Ping sent us a message about payment … and does not know it when we ask | It has a good signature: a payment of another shop, or somebody else has the secret in `events`. No credit came of it |
 
-**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. Never run the migration backwards on a system with credit.
+**The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. An image that does not know Ping's public keys can come back only while the file `events` is there and Ping still signs with it (see "Without the secret `events`"). Never run the migration backwards on a system with credit.
 
 ---
 

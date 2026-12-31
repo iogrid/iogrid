@@ -108,6 +108,8 @@ func Mount(deps Deps) func(chi.Router) {
 	}
 	// Ten install commands per user and hour, on each replica.
 	pairingLimiter := ratelimit.NewPer(10, time.Hour)
+	// Whoever guesses the code of a program that waits has so many tries. One yes takes two calls.
+	connectLimiter := ratelimit.NewPer(20, 10*time.Minute)
 	// The proofs of Ping, on each replica: many phones may share the address of one carrier, and
 	// one ask needs one proof, or a few when an answer was lost.
 	proofsOfCaller, proofsOfAsk := ratelimit.NewPer(60, 10*time.Minute), ratelimit.NewPer(10, time.Minute)
@@ -157,17 +159,21 @@ func Mount(deps Deps) func(chi.Router) {
 				limit := ratelimit.Middleware(deps.AuthedLimiter, deps.AnonLimiter, unknown, deps.Logger)
 				r.Use(exceptOurServices(limit, deps.Config.ServiceToken, deps.TransparencyPublishToken))
 			}
+			r.Use(api.StillHere)
 
 			// /me ---------------------------------------------------------
 			r.Get("/me", api.GetMe)
-			// DELETE /me triggers identity-svc soft-delete + cascade
-			// (closes #197). DELETE /me/identifiers/{id} unbinds one
-			// identifier without orphaning the account (closes #196).
+			// DELETE /me only points to /me/leaving. DELETE
+			// /me/identifiers/{id} unbinds one identifier without
+			// orphaning the account (closes #196).
 			r.Delete("/me", api.DeleteMyAccount)
 			// EnsureMyIdentifier takes the e-mail or wallet it stores as
 			// verified from the body, so only the web's server may call it.
 			r.With(serviceTokenOnly(deps.Config.ServiceToken)).Post("/me/identifiers", api.EnsureMyIdentifier)
 			r.Delete("/me/identifiers/{id}", api.RemoveMyIdentifier)
+			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+				r.Method(method, "/me/leaving", http.HandlerFunc(api.Leaving))
+			}
 			// PUT /me/preferred-landing-role — EPIC #422 /welcome
 			// picker. JSON forward to identity-svc's chi route via the
 			// service-token shim. Identity-svc owns the enum-cast
@@ -262,6 +268,8 @@ func Mount(deps Deps) func(chi.Router) {
 				// daemons. PUT body: {"provider_id":"<UUID>"} —
 				// providers-svc validates ownership in SQL.
 				r.Put("/primary-provider", api.SetPrimaryProvider)
+				// Yes or no to a version of the terms for owners.
+				r.Post("/terms", api.AnswerTerms)
 				// What an owner does with one of his machines; providers-svc
 				// checks that it is his.
 				r.Post("/machines/{id}/build-check", api.AskForBuildCheck)
@@ -282,6 +290,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/api-keys", api.CreateAPIKey)
 				r.Get("/api-keys", api.ListAPIKeys)
 				r.Delete("/api-keys/{id}", api.DeleteAPIKey)
+				// A program asks for a key, and a person answers (ADR 0023).
+				r.With(ratelimit.PerUser(connectLimiter)).Post("/connect/look", api.LookAtProgram)
+				r.With(ratelimit.PerUser(connectLimiter)).Post("/connect", api.AnswerProgram)
 				r.Get("/usage", api.GetCustomerUsage)
 				r.Post("/workloads", api.SubmitWorkload)
 				r.Get("/workloads", api.ListWorkloads)
@@ -299,6 +310,8 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/billing/topups", api.TopUps)
 				r.Post("/billing/topups", api.BuyTopUp)
 				r.Post("/billing/topups/{id}/cancel", api.CancelTopUp)
+				// A month of the VPN without a limit, paid from the balance (ADR 0004, section 10).
+				r.Post("/billing/vpn-months", api.BuyVPNMonth)
 				// Tokens to the wallet of the owner or admin who asks (ADR 0004, section 9).
 				r.Get("/billing/sends", api.Sends)
 				r.Post("/billing/sends", api.SendToWallet)
@@ -337,7 +350,17 @@ func Mount(deps Deps) func(chi.Router) {
 
 			// /admin ------------------------------------------------------
 			r.Route("/admin", func(r chi.Router) {
-				r.Use(auth.RequireRole("ADMIN"))
+				r.Use(auth.RequireRole("ADMIN"), api.Acts())
+				// What administrators have done and whom they have looked at.
+				r.Get("/acts", api.OfIdentity("/internal/v1/acts"))
+				// The VPN: its computers, its customers, which goes over which, and how much.
+				r.Get("/network", api.Network("network"))
+				r.Get("/network/connections", api.Network("connections"))
+				r.Get("/network/traffic", api.Network("traffic"))
+				// The rest of the work: what each computer does, who has ordered what, how much.
+				r.Get("/work/offers", api.Work("offers"))
+				r.Get("/work/orders", api.Work("orders"))
+				r.Get("/work/days", api.Work("days"))
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
@@ -348,6 +371,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// billing-svc.GetEarningsSummary.
 				r.Get("/providers/{id}/earnings", api.GetAdminProviderEarnings)
 				r.Get("/providers/{id}/audit/stream", api.StreamAdminProviderAudit)
+				r.Post("/providers/list", api.Computers)
 				// Whether a Mac may get builds with private code or secrets
 				// (ADR 0003). Only here: its owner cannot change it.
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
@@ -380,6 +404,8 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/wishes/forget", api.Wishes("/forget"))
 				// Who is behind an address.
 				r.Post("/people/find", api.FindPerson)
+				// The customers.
+				r.Get("/people/accounts", api.OfIdentity("/internal/v1/people/accounts"))
 			})
 
 			// /transparency ----------------------------------------------
@@ -405,7 +431,13 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/{id}/members", api.AddMember)
 				r.Patch("/{id}/members/{userID}", api.UpdateMemberRole)
 				r.Delete("/{id}/members/{userID}", api.RemoveMember)
+				r.Get("/{id}/invitations", api.Invitations)
+				r.Post("/{id}/invitations", api.Invitations)
+				r.Delete("/{id}/invitations/{invitation}", api.Invitations)
 			})
+			r.Get("/invitations", api.Invitations)
+			r.Post("/invitations/{invitation}", api.Invitations)
+			r.Delete("/invitations/{invitation}", api.Invitations)
 
 			// /offramp ----------------------------------------------------
 			// Off-ramp adapter surface (issue #167 / #169 / #170).
@@ -439,6 +471,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// the per-platform artefact (.conf | .mobileconfig | QR
 				// payload) straight to the browser.
 				r.Get("/config-for-platform", api.GetVPNConfigForPlatform)
+				api.MountVPNHome(r)
 			})
 		})
 	}

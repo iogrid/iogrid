@@ -65,8 +65,8 @@ use std::net::Ipv4Addr;
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -85,14 +85,14 @@ use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
-use tart::{Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
+use tart::{lock, Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
 pub use tools_job::Order as ToolsOrder;
 use vm_host::Starter;
 pub use whole::{Whole, WholeMac};
 
 /// A build or the making of an image is stopped when it leaves less free space on the
 /// disk of this Mac, in GB.
-const RESERVE_GB: u64 = 15;
+pub const RESERVE_GB: u64 = 15;
 
 /// The customer's secrets. Their values never show in a debug line.
 #[derive(Clone, Default, Deserialize)]
@@ -561,6 +561,10 @@ pub fn tools_host() {
     tools_job::serve(&mut std::process::Command::new("/bin/sh"));
 }
 
+/// What the owner reads while [`mac::only_dozes`].
+const DOZES: &str = "it runs on its battery and its lid is closed, so macOS lets it sleep; \
+                     builds go on when it is plugged in or open";
+
 /// Says why the owner wants no builds now, if he does.
 type Pause = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
@@ -625,6 +629,8 @@ pub struct Runner {
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
     paused: Pause,
+    /// See [`mac::only_dozes`], and when that was seen.
+    dozes: Mutex<(Option<SystemTime>, bool)>,
     changes: Arc<dyn Changes>,
     tart: Tart,
     native: Native,
@@ -708,6 +714,7 @@ impl Runner {
             // Below what a build may start with, whatever the owner has set.
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             paused: Box::new(|| None),
+            dozes: Mutex::default(),
             changes: Arc::new(Never),
             tart: Tart::new(settings),
             native: Native::new(settings),
@@ -752,7 +759,25 @@ impl Runner {
     fn why_none(&self) -> Option<NotReady> {
         let paused = (self.paused)().map(NotReady::Trouble);
         // The customers read that this Mac is being prepared: it goes on by itself.
-        paused.or_else(|| self.changes.why_none().map(NotReady::Preparing))
+        paused
+            .or_else(|| self.changes.why_none().map(NotReady::Preparing))
+            .or_else(|| {
+                lock(&self.dozes)
+                    .1
+                    .then(|| NotReady::Preparing(DOZES.into()))
+            })
+    }
+
+    /// Look at the cable and the lid, now and then. This asks the clock: [`tokio::time::Instant`]
+    /// does not count the time that a Mac has slept.
+    async fn look_at_power(&self) {
+        let last = lock(&self.dozes).0;
+        let is_new = |at: SystemTime| at.elapsed().is_ok_and(|past| past < self.limits.power);
+        if last.is_some_and(is_new) {
+            return;
+        }
+        let dozes = mac::only_dozes(&self.tart.images.tools).await;
+        *lock(&self.dozes) = (Some(SystemTime::now()), dozes);
     }
 
     /// What this Mac can take. An error says why it cannot build now.

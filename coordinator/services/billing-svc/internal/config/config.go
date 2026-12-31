@@ -71,6 +71,9 @@ type Config struct {
 	// What a key, a workspace and the operators may do with credit
 	// (docs/adr/0004-paying-for-builds.md, sections 6 and 7).
 	CreditLimits ledger.Limits
+	// VPNMonths: a month of the VPN without a limit is sold from the balance. Only where the computers measure what
+	// goes through them, for otherwise the free share never ends and the month would buy nothing.
+	VPNMonths bool
 	// Chain confirms money that an operator found in our wallet; nil confirms none.
 	Chain *chain.Chain
 	// ChainError is what is wrong with its settings. It ends the checks, not the service.
@@ -119,6 +122,8 @@ func Load() (*Config, error) {
 
 		IdentityURL:  os.Getenv("IDENTITY_SVC_URL"),
 		ProvidersURL: os.Getenv("PROVIDERS_SVC_URL"),
+
+		VPNMonths: os.Getenv("IOGRID_VPN_MONTH_SOLD") == "true",
 	}
 
 	// Required for any real Stripe operation. Skipped silently if the
@@ -147,6 +152,7 @@ func Load() (*Config, error) {
 		WorkspaceOpenBuilds: number("IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS", 20),
 		OpenPrograms:        number("IOGRID_CREDIT_OPEN_PROGRAMS", 50),
 		ProgramsPerHour:     number("IOGRID_CREDIT_PROGRAMS_PER_HOUR", 500),
+		AIPerDay:            int64(number("IOGRID_CREDIT_AI_PER_DAY", 500)) * ledger.Grid,
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
 		BookedPerDay:        int64(number("IOGRID_CREDIT_BOOKED_PER_DAY", 10000)) * ledger.Grid,

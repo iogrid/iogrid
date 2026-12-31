@@ -56,8 +56,9 @@ func (s *Store) Wishes(ctx context.Context, most int) (wishes []Wish, all int, e
 	return wishes, all, err
 }
 
-// ForgetWishes deletes all that was left with an address, and reports whether there was something.
+// ForgetWishes deletes all that was left with an address, also the mails about it (package mails), and
+// reports whether there was something.
 func (s *Store) ForgetWishes(ctx context.Context, address string) (bool, error) {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM wishes WHERE address = $1`, address)
+	tag, err := s.Pool.Exec(ctx, `WITH m AS (DELETE FROM mails WHERE address = $1 AND kind = 'opened') DELETE FROM wishes WHERE address = $1`, address)
 	return tag.RowsAffected() > 0, err
 }

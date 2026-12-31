@@ -1,17 +1,25 @@
 //! The line that this computer opens outwards to ioGrid, so that requests reach the programs on it without an
 //! open port at home (docs/adr/0015, docs/contracts/line-v1.md). Here are its words; the tests of the service
 //! read the same `vectors.json`.
+//!
+//! Over the same line this computer helps its own person with signing in ([`Helps`],
+//! docs/contracts/sign-in-help-v1.md).
 
 #[cfg(test)]
 mod far;
+mod help;
 mod keep;
+pub mod own_devices;
 mod serve;
+mod share;
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+pub use help::{Helping, Helps, Said, Wish};
 pub use keep::keep_open;
+pub use share::Share;
 
 /// Where the line goes to, at the host that this program knows for its other calls.
 pub const PATH: &str = "/v1/line";
@@ -57,6 +65,39 @@ impl From<Key> for String {
     }
 }
 
+/// Where help with signing in is to be found (docs/contracts/sign-in-help-v1.md): it says which computer, and
+/// nothing about it. Who knows it can knock there, so it stands in no log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Place(String);
+
+impl Place {
+    /// Its 32 letters.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Place(hidden)")
+    }
+}
+
+impl TryFrom<String> for Place {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let good = s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        good.then_some(Self(s)).ok_or("a place has 32 hex digits")
+    }
+}
+
+impl From<Place> for String {
+    fn from(place: Place) -> Self {
+        place.0
+    }
+}
+
 /// One text message. Binary messages are the bytes of one HTTP/2 connection and no matter of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
@@ -68,6 +109,20 @@ pub enum Message {
         /// From the last [`Message::Welcome`] of this run of the program, once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<Key>,
+        /// Only while this computer helps with signing in. What is no place is as if it were not there.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "a_place_or_none"
+        )]
+        help: Option<Place>,
+        /// Whether it helps other people too (docs/contracts/sign-in-help-find-v1.md). What is no yes is a no.
+        #[serde(
+            default,
+            skip_serializing_if = "std::ops::Not::not",
+            deserialize_with = "a_yes_or_none"
+        )]
+        help_others: bool,
     },
     /// The answer.
     Welcome {
@@ -85,6 +140,15 @@ pub enum Message {
         /// Why.
         why: Why,
     },
+}
+
+fn a_place_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Place>, D::Error> {
+    let place = serde_json::Value::deserialize(from)?;
+    Ok(place.as_str().and_then(|p| p.to_owned().try_into().ok()))
+}
+
+fn a_yes_or_none<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(from)? == true)
 }
 
 /// Why the service ends a line.
@@ -150,10 +214,21 @@ mod tests {
             let got = Message::read(text).unwrap();
             let key = |k: &Key| k.0.clone();
             let said = match &got {
-                Message::Hello { version, key: k } => {
+                Message::Hello {
+                    version,
+                    key: k,
+                    help,
+                    help_others,
+                } => {
                     let mut said = serde_json::json!({"kind": "hello", "version": version});
                     if let Some(k) = k {
                         said["key"] = key(k).into();
+                    }
+                    if let Some(place) = help {
+                        said["help"] = place.as_str().into();
+                    }
+                    if *help_others {
+                        said["help_others"] = true.into();
                     }
                     said
                 }
@@ -168,7 +243,8 @@ mod tests {
             want.as_object_mut().unwrap().remove("text");
             assert_eq!(said, want);
             assert_eq!(Message::read(&got.write()).unwrap(), got);
-            assert!(!format!("{got:?}").contains("AAAA"));
+            let hidden = format!("{got:?}");
+            assert!(!hidden.contains("AAAA") && !hidden.contains("0123"));
         }
         for text in v["wrong"].as_array().unwrap() {
             let text = text.as_str().unwrap();

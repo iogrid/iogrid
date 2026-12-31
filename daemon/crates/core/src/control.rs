@@ -1,11 +1,12 @@
 //! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
-//! `resume`, `stop`, `connect`, `update` and `ios-image`, and the menu bar app. The job of root
+//! `resume`, `stop`, `connect`, `services`, `update` and `ios-image`, and the menu bar app. The job of root
 //! that puts new versions in asks `status` too (`iogrid_platform_mac::update_host`).
 //!
 //! On macOS iogridd is a service with an account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
 //! Unix socket that all may open, and the kernel says who asks. Everybody may see how it
-//! is. The rest is for the administrators and for the person who installed it.
+//! is. The rest is for the administrators and for the person who installed it, and one thing for
+//! him alone: only his account asks macOS for this service ([`crate::reader`]).
 //!
 //! One question for each connection, a line of JSON: `{"cmd":"pause"}`. The answer is any
 //! number of lines `{"say":"..."}` for the person and a last one, `{"ok":true}` or
@@ -26,17 +27,19 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
+use iogrid_sign_in_help::Seen;
 use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
 use crate::program::{Itself, Program};
+use crate::services::{Secret, Services, Window, PUT_READER};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
 /// A question is never longer than this.
 const LONGEST: u64 = 8 * 1024;
 /// How long somebody may take to ask, or to read a line.
-const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+pub(crate) const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 /// So many questions of one account are answered at the same time. The others have places
 /// of their own, so nobody can keep the owner from a pause.
 const MOST: usize = 8;
@@ -58,6 +61,24 @@ pub enum Ask {
     /// Where does the browser of this person connect this Mac, or change what it does? The
     /// address holds a secret that counts once, see [`crate::connect`].
     Connect,
+    /// Where does the browser of this person choose what this Mac does? The page opens only with
+    /// this secret, see [`crate::services`].
+    Services {
+        /// From whoever asks: only he and the page that he opens have it. A new one for each start of this service.
+        secret: Secret,
+    },
+    /// Is there something that the menu bar app asks this person by itself? And his answer. A yes is the one of
+    /// the page of `Services`.
+    Question {
+        /// What he has pressed.
+        #[serde(default)]
+        yes: Option<bool>,
+    },
+    /// Not a question: this one asks macOS for the service, see [`crate::reader`].
+    SignInReader {
+        /// Of its iogridd.
+        version: String,
+    },
     /// Take the new version that is there.
     Update,
     /// See [`ImageCmd`].
@@ -69,11 +90,11 @@ pub enum Ask {
 
 /// A line of the answer.
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Line {
+pub(crate) struct Line {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    say: Option<String>,
+    pub(crate) say: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    ok: Option<bool>,
+    pub(crate) ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     /// How `iogridd` ends that has asked, if not with 0.
@@ -82,29 +103,43 @@ struct Line {
     /// With the last line of `status`, for the menu bar app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     machine: Option<Machine>,
+    /// With `question`: what the menu bar app shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<Window>,
 }
 
 /// Whose this machine is, what it does for others and which version it has. The menu bar app
-/// shows it, and says when the first two are not what the person has seen there the last time:
-/// any program in his account can have changed them with [`Ask::Connect`].
+/// shows it, and says when that is not what the person has seen there the last time: any program
+/// in his account can have changed it with [`Ask::Connect`] or [`Ask::Services`].
 #[derive(Debug, Serialize, Deserialize)]
 struct Machine {
     account: String,
     iphone: bool,
     android: bool,
     connection: bool,
+    /// ioGrid's AI models.
+    #[serde(default)]
+    programs: bool,
+    /// Help with signing in, and whether for other people too.
+    #[serde(default)]
+    help: bool,
+    #[serde(default)]
+    help_others: bool,
     #[serde(flatten)]
     program: Itself,
 }
 
 impl Machine {
-    fn new(config: &DaemonConfig, program: Itself) -> Self {
+    fn new(config: &DaemonConfig, help: &Seen, program: Itself) -> Self {
         Self {
             program,
             account: config.account.clone(),
             iphone: config.ios_runner != RunnerChoice::Off,
             android: config.android_builds,
             connection: config.share_connection,
+            programs: config.programs,
+            help: help.on,
+            help_others: help.others,
         }
     }
 }
@@ -118,10 +153,18 @@ pub struct People {
     pub admins: u32,
 }
 
+fn is(text: &str, number: u32) -> bool {
+    text.trim().parse() == Ok(number)
+}
+
 impl People {
+    /// Whether this is the person who installed iogridd, and nobody else.
+    fn installed(&self, uid: u32) -> bool {
+        std::fs::read_to_string(&self.installed_by).is_ok_and(|text| is(&text, uid))
+    }
+
     async fn may_change(&self, uid: u32) -> bool {
-        let is = |text: &str, number: u32| text.trim().parse() == Ok(number);
-        if uid == 0 || std::fs::read_to_string(&self.installed_by).is_ok_and(|t| is(&t, uid)) {
+        if uid == 0 || self.installed(uid) {
             return true;
         }
         let mut id = tokio::process::Command::new("/usr/bin/id");
@@ -147,6 +190,8 @@ pub struct Control {
     pub shutdown: Arc<Notify>,
     /// Waits for the browser.
     pub connector: Arc<Connector>,
+    /// The page on this Mac.
+    pub services: Arc<Services>,
     /// Knows whether there is a new version.
     pub program: Arc<Program>,
     /// Who may do more than look.
@@ -216,23 +261,43 @@ impl Control {
             Ok(ask) => ask,
             Err(_) => return refuse(&mut to, "this iogridd does not know that").await,
         };
+        if let Ask::SignInReader { version } = &ask {
+            // What macOS says to the account of somebody else is not for him who installed this.
+            if !self.people.installed(who) {
+                return end(&mut to).await;
+            }
+            if version != env!("CARGO_PKG_VERSION") {
+                return refuse(&mut to, "this is another version").await;
+            }
+            let place = self.services.help.place();
+            let reader = &self.services.reader;
+            return reader.serve(question.into_inner(), to, place).await;
+        }
         if !matches!(ask, Ask::Status | Ask::SigningKey) {
             if !self.people.may_change(who).await {
                 let why = "only an administrator of this Mac, or the person who installed \
                            iogridd, may do that";
                 return refuse(&mut to, why).await;
             }
-            tracing::info!(?ask, who, "asked on the control socket");
+            // The app looks for this all day.
+            if !matches!(ask, Ask::Question { yes: None }) {
+                tracing::info!(?ask, who, "asked on the control socket");
+            }
         }
         let mut code = 0;
         let mut machine = None;
+        let mut window = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
                     let (words, exit) = status::report(&config).await;
                     say(&mut to, &words).await?;
+                    if let Some(words) = self.services.words() {
+                        say(&mut to, &words).await?;
+                    }
                     code = exit;
-                    machine = Some(Machine::new(&config, self.program.itself()));
+                    let help = self.services.help.see();
+                    machine = Some(Machine::new(&config, &help, self.program.itself()));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -255,6 +320,37 @@ impl Control {
                 Ok(address) => say(&mut to, &address).await?,
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
+            // Nor does this.
+            Ask::Services { secret } => {
+                let installed = self.people.installed(who);
+                let (address, open) = match self.services.open(secret, installed).await {
+                    Ok(opened) => opened,
+                    Err(why) => return refuse(&mut to, &why).await,
+                };
+                say(&mut to, &address).await?;
+                let mut asked = None;
+                let mut more = [0];
+                loop {
+                    let needs = tokio::select! {
+                        needs = open.needs_reader(&mut asked) => needs,
+                        // Whoever asked is gone, and the page with him.
+                        _ = question.read(&mut more) => return Ok(()),
+                    };
+                    if !needs {
+                        break;
+                    }
+                    say(&mut to, PUT_READER).await?;
+                }
+            }
+            Ask::Question { yes: None } => window = self.services.question().await,
+            Ask::Question { yes: Some(yes) } => {
+                let installed = self.people.installed(who);
+                match self.services.answer(yes, installed).await {
+                    Ok(next) => window = next,
+                    Err(why) => return refuse(&mut to, &why).await,
+                }
+            }
+            Ask::SignInReader { .. } => {}
             Ask::IosImage { what } => {
                 let config = match DaemonConfig::read(&self.state_dir) {
                     Ok(config) => config,
@@ -287,13 +383,23 @@ impl Control {
             ok: Some(true),
             code: (code != 0).then_some(code),
             machine,
+            window,
             ..Line::default()
         };
         write(&mut to, &end).await
     }
 }
 
-async fn say(to: &mut OwnedWriteHalf, words: &str) -> io::Result<()> {
+/// The answer ends well, and has no more to say.
+pub(crate) async fn end(to: &mut OwnedWriteHalf) -> io::Result<()> {
+    let line = Line {
+        ok: Some(true),
+        ..Line::default()
+    };
+    write(to, &line).await
+}
+
+pub(crate) async fn say(to: &mut OwnedWriteHalf, words: &str) -> io::Result<()> {
     let line = Line {
         say: Some(words.into()),
         ..Line::default()
@@ -357,20 +463,36 @@ pub async fn ask(socket: &Path, what: &Ask, mut hear: impl FnMut(&str)) -> Answe
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::reader::Reader;
     use iogrid_scheduler::{PauseReason, State};
+    use iogrid_sign_in_help::Help;
 
-    struct Service {
-        dir: tempfile::TempDir,
+    pub(crate) struct Service {
+        pub(crate) dir: tempfile::TempDir,
         scheduler: SchedulerHandle,
         shutdown: Arc<Notify>,
+        pub(crate) services: Arc<Services>,
     }
 
     impl Service {
         /// `installed_by` this user, or by another one.
-        fn new(by_me: bool) -> Self {
-            let dir = tempfile::tempdir().unwrap();
+        pub(crate) fn new(by_me: bool) -> Self {
+            // Nobody is in this group.
+            Self::with(by_me, 4_000_000_000)
+        }
+
+        pub(crate) fn with(by_me: bool, admins: u32) -> Self {
+            Self::in_folder(tempfile::tempdir().unwrap(), by_me, admins)
+        }
+
+        /// Another one with this folder.
+        pub(crate) fn starts_again(self) -> Self {
+            Self::in_folder(self.dir, true, 4_000_000_000)
+        }
+
+        fn in_folder(dir: tempfile::TempDir, by_me: bool, admins: u32) -> Self {
             let me = std::os::unix::fs::MetadataExt::uid(&dir.path().metadata().unwrap());
             let person = if by_me { me } else { me + 1 };
             std::fs::write(dir.path().join("installed-by"), format!("{person}\n")).unwrap();
@@ -380,25 +502,39 @@ mod tests {
                 ui_listen: "127.0.0.1:9".parse().unwrap(),
                 account: "al…@example.com".into(),
                 android_builds: true,
-                ..DaemonConfig::default()
+                // As the start before has left it.
+                ..DaemonConfig::read(dir.path()).unwrap()
             };
             config.save().unwrap();
+            let shutdown = Arc::new(Notify::new());
+            let renewal = Arc::new(crate::renewal::Renewal::new(shutdown.clone()));
+            let connector = Arc::new(Connector::new(&config, renewal.clone()));
+            let reader = Arc::new(Reader::default());
+            let help = Help::open(dir.path(), reader.clone(), || false);
+            let services = Arc::new(Services::new(
+                &config,
+                connector.clone(),
+                renewal.clone(),
+                Arc::default(),
+                Arc::new(help),
+                reader,
+            ));
             let service = Self {
                 scheduler: SchedulerHandle::new(config.scheduler()),
-                shutdown: Arc::new(Notify::new()),
+                shutdown,
                 dir,
+                services,
             };
-            let renewal = Arc::new(crate::renewal::Renewal::new(service.shutdown.clone()));
             let control = Control {
                 state_dir: service.dir.path().into(),
                 scheduler: service.scheduler.clone(),
                 shutdown: Arc::clone(&service.shutdown),
-                connector: Arc::new(Connector::new(&config, renewal.clone())),
+                connector,
+                services: service.services.clone(),
                 program: Arc::new(Program::new(renewal)),
                 people: People {
                     installed_by: service.dir.path().join("installed-by"),
-                    // Nobody is in it.
-                    admins: 4_000_000_000,
+                    admins,
                 },
             };
             let listener = listen(&service.socket()).unwrap();
@@ -406,11 +542,11 @@ mod tests {
             service
         }
 
-        fn socket(&self) -> PathBuf {
+        pub(crate) fn socket(&self) -> PathBuf {
             self.dir.path().join("iogridd.sock")
         }
 
-        async fn ask(&self, what: Ask) -> (Answer, Vec<String>) {
+        pub(crate) async fn ask(&self, what: Ask) -> (Answer, Vec<String>) {
             let mut said = Vec::new();
             let hear = |line: &str| said.push(line.to_string());
             let answer = ask(&self.socket(), &what, hear).await;
@@ -421,7 +557,7 @@ mod tests {
             self.scheduler.current() == State::Paused(PauseReason::ManuallyPaused)
         }
 
-        async fn raw(&self, question: &str) -> String {
+        pub(crate) async fn raw(&self, question: &str) -> String {
             let mut connection = UnixStream::connect(self.socket()).await.unwrap();
             connection.write_all(question.as_bytes()).await.unwrap();
             let mut answer = String::new();
@@ -471,6 +607,11 @@ mod tests {
             Ask::Resume,
             Ask::Quit,
             Ask::Connect,
+            Ask::Services {
+                secret: Secret::default(),
+            },
+            Ask::Question { yes: None },
+            Ask::Question { yes: Some(true) },
             Ask::Update,
             Ask::IosImage { what: image },
         ] {
@@ -488,7 +629,7 @@ mod tests {
         assert!(said[0].contains("does not run"), "{said:?}");
         // The menu bar app reads this too.
         let answer = service.raw("{\"cmd\":\"status\"}\n").await;
-        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"#;
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"help":false,"help_others":false,"#;
         assert!(answer.contains(machine), "{answer}");
         // So does the job of root that has put this version here, and it may be an older one: these
         // names stay for ever (docs/adr/0012).

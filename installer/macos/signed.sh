@@ -22,7 +22,7 @@
 # "order" takes it from there, and "check" compares with it. A tag can be put on any commit and moved,
 # so both refuse one that is not on main, before they touch anything in there.
 #
-# The package around the programs takes three calls, because a Mac of ioGrid makes it:
+# The package around the programs takes three calls, because the Mac that makes it may not write into the release:
 #
 #   signed.sh order <version>      puts all that the Mac needs into the folder OUT: the programs, the
 #                                  source of the release, and this script. Needs gh
@@ -40,6 +40,11 @@
 #                                  workflow as sha256
 #   signed.sh publish <version>    installs it here, and gives it to everybody. SHA256 is the
 #                                  sum that "notarize" gave. Needs gh
+#
+# And one that needs no version of its own and changes nothing:
+#
+#   signed.sh look <version>       does Apple's look at packages answer us at all? Needs the same three
+#                                  as "notarize"
 #
 # gh needs GH_TOKEN and GITHUB_REPOSITORY. Whatever is not signed as macOS wants it stops here,
 # and nobody gets it.
@@ -111,8 +116,9 @@ make_package() {
     # Whoever releases the order for the package compares these with the programs in it.
     (cd "$work/mac" && shasum -a 256 iogridd iogridd.app/Contents/MacOS/iogridd-statusbar)
     "$work/mac/iogridd" version | grep -F "iogridd $version " || fail "the program is of another version"
-    # Else no Mac that has this version ever gets the next one by itself.
-    grep -aqF "$TEAM" <(strings -a "$work/sent/iogridd") || fail "the program was built without our number at Apple"
+    # Else no Mac that has this version ever gets the next one by itself. The whole file: strings looks only at the half
+    # for the Mac that it runs on, and in the one for Intel the compiler has put the number into an instruction.
+    LC_ALL=C grep -aqF "$TEAM" "$work/sent/iogridd" || fail "the program was built without our number at Apple"
     mkdir -p "$its/dist"
     cp "$order/Mac-signed.tar.gz" "$its/dist/Mac.tar.gz"
     make -C "$its" package VERSION="$version" COMMIT="$(cat "$order/commit")"
@@ -168,13 +174,27 @@ staple() {
 
 notary() { xcrun notarytool "$@" --key "$work/key.p8" --key-id "$APP_STORE_CONNECT_KEY_ID" --issuer "$APP_STORE_CONNECT_ISSUER_ID"; }
 
-ask_apple() {
-    local said id status
+lay_key() {
     # A program that prints takes no argument here: printf belongs to the shell.
     (umask 077 && printf '%s' "$secret" | base64 --decode >"$work/key.p8" 2>/dev/null) || true
     secret=
     grep -q '^-----BEGIN PRIVATE KEY-----' "$work/key.p8" ||
         fail "the secret APP_STORE_CONNECT_PRIVATE_KEY is not the .p8 file as base64. Nothing was sent"
+}
+
+# An agreement that waits for the owner of the account, or a key without the right, shows here and not
+# on the day of the first package.
+look_at_apple() {
+    local said
+    lay_key
+    said=$(notary history --output-format json) || fail "Apple does not answer us. Its words stand above"
+    rm -f "$work/key.p8"
+    echo "signed.sh: Apple answers us. Packages that it knows of us: $(jq '.history | length' <<<"$said")"
+}
+
+ask_apple() {
+    local said id status
+    lay_key
     said=$(notary submit "$OUT/iogrid-signed.pkg" --output-format json) || fail "Apple has not taken the package: $said"
     id=$(jq -r '.id // empty' <<<"$said")
     [[ "$id" =~ ^[0-9A-Fa-f-]{36}$ ]] || fail "Apple gives no number for it: $said"
@@ -237,6 +257,7 @@ publish_package() {
 }
 
 [ -n "$version" ] || step=
+[[ -z "$step" || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "'$version' is no version"
 [[ -z "$step" || "${TEAM:-}" =~ ^[A-Z0-9]{10}$ ]] || fail "the variable APPLE_TEAM_ID of the repository does not say whose the signature has to be"
 case "$step" in
     order) make_order ;;
@@ -244,9 +265,10 @@ case "$step" in
     add) add_package ;;
     check) check_package ;;
     notarize) notarize_package ;;
+    look) look_at_apple ;;
     publish) publish_package ;;
     *)
-        echo "usage: signed.sh order|package|add|check|notarize|publish <version>" >&2
+        echo "usage: signed.sh order|package|add|check|notarize|publish|look <version>" >&2
         exit 2
         ;;
 esac

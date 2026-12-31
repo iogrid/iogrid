@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -23,6 +25,7 @@ type call struct {
 // and the last one again and again. An answer of 0 is none: the connection breaks.
 type service struct {
 	*Client
+	mu        sync.Mutex
 	calls     []call
 	tokenFile string
 }
@@ -38,6 +41,8 @@ func newService(t *testing.T, answers ...says) *service {
 	s.token(t, "first.pod-token\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.calls = append(s.calls, call{r.Method, r.URL.Path, string(body), r.Header})
 		next := answers[min(len(s.calls), len(answers))-1]
 		if next.status == 0 {
@@ -54,6 +59,14 @@ func newService(t *testing.T, answers ...says) *service {
 	}
 	s.again = time.Millisecond
 	return s
+}
+
+// seen gives the calls until now. A call that was cut off ends without a word, so nothing but the lock puts
+// what comes next after it.
+func (s *service) seen() []call {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.calls)
 }
 
 func (s *service) token(t *testing.T, text string) {
@@ -83,10 +96,10 @@ func TestReady(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newService(t, c.answers...)
 			err := s.Ready(context.Background())
-			if (err == nil) != c.good || len(s.calls) != c.calls {
-				t.Fatalf("after %d calls: %v; want %v after %d", len(s.calls), err, c.good, c.calls)
+			if (err == nil) != c.good || len(s.seen()) != c.calls {
+				t.Fatalf("after %d calls: %v; want %v after %d", len(s.seen()), err, c.good, c.calls)
 			}
-			for _, got := range s.calls {
+			for _, got := range s.seen() {
 				if got.method != "GET" || got.path != "/v1/notices/00000000000000000000000000" || got.body != "" ||
 					got.header.Get("Authorization") != "Bearer first.pod-token" {
 					t.Errorf("the call was %+v", got)
@@ -122,14 +135,14 @@ func TestSendCode(t *testing.T) {
 	if err := s.SendCode(context.Background(), to, code, 10*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.calls) != 2 || s.calls[0].body != s.calls[1].body {
-		t.Fatalf("the second try is not the same: %+v", s.calls)
+	if len(s.seen()) != 2 || s.seen()[0].body != s.seen()[1].body {
+		t.Fatalf("the second try is not the same: %+v", s.seen())
 	}
-	key := s.calls[0].header.Get("Idempotency-Key")
-	if !regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`).MatchString(key) || s.calls[1].header.Get("Idempotency-Key") != key {
-		t.Errorf("the names of the two tries: %q and %q", key, s.calls[1].header.Get("Idempotency-Key"))
+	key := s.seen()[0].header.Get("Idempotency-Key")
+	if !regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`).MatchString(key) || s.seen()[1].header.Get("Idempotency-Key") != key {
+		t.Errorf("the names of the two tries: %q and %q", key, s.seen()[1].header.Get("Idempotency-Key"))
 	}
-	if got := s.calls[1]; got.method != "POST" || got.path != "/v1/notices" || got.header.Get("Content-Type") != "application/json" ||
+	if got := s.seen()[1]; got.method != "POST" || got.path != "/v1/notices" || got.header.Get("Content-Type") != "application/json" ||
 		got.header.Get("Prefer") != "wait=10" || got.header.Get("Authorization") != "Bearer first.pod-token" {
 		t.Errorf("the call was %+v", got)
 	}
@@ -140,14 +153,14 @@ func TestSendCode(t *testing.T) {
 		Values    map[string]any
 		ExpiresAt time.Time
 	}
-	d := json.NewDecoder(strings.NewReader(s.calls[1].body))
+	d := json.NewDecoder(strings.NewReader(s.seen()[1].body))
 	d.DisallowUnknownFields() // so does the service
 	if err := d.Decode(&sent); err != nil {
 		t.Fatal(err)
 	}
 	if sent.Notice != "sign-in-code" || len(sent.To) != 1 || sent.To["mail"] != to || sent.Language != "en" ||
 		len(sent.Values) != 2 || sent.Values["code"] != code || sent.Values["validMinutes"] != 10.0 {
-		t.Errorf("sent: %s", s.calls[1].body)
+		t.Errorf("sent: %s", s.seen()[1].body)
 	}
 	if left := time.Until(sent.ExpiresAt); left < 9*time.Minute || left > 10*time.Minute {
 		t.Errorf("it ends in %s", left)
@@ -156,7 +169,7 @@ func TestSendCode(t *testing.T) {
 	// Kubernetes puts a new token there every few minutes.
 	s.token(t, "second.token")
 	_ = s.SendCode(context.Background(), to, code, 10*time.Minute)
-	last := s.calls[len(s.calls)-1]
+	last := s.seen()[len(s.seen())-1]
 	if last.header.Get("Authorization") != "Bearer second.token" || last.header.Get("Idempotency-Key") == key {
 		t.Errorf("the next mail has the token %q and the name of the first: %v", last.header.Get("Authorization"), last.header.Get("Idempotency-Key") == key)
 	}
@@ -200,7 +213,7 @@ func TestSendCodeToADomainWithLetters(t *testing.T) {
 	if err := s.SendCode(context.Background(), "ann@b\u00fccher.example", "012345", 10*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if body := s.calls[0].body; !strings.Contains(body, `"ann@xn--bcher-kva.example"`) {
+	if body := s.seen()[0].body; !strings.Contains(body, `"ann@xn--bcher-kva.example"`) {
 		t.Errorf("sent: %s", body)
 	}
 }

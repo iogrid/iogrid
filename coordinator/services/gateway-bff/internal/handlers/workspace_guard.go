@@ -46,6 +46,17 @@ func (a *API) workspaceRole(w http.ResponseWriter, r *http.Request, wsID uuid.UU
 	return role, true
 }
 
+// mayChange lets only an owner or admin of a workspace change what is in it, and spend its balance. The
+// other members look.
+func (a *API) mayChange(w http.ResponseWriter, r *http.Request, workspace uuid.UUID) bool {
+	role, ok := a.workspaceRole(w, r, workspace)
+	if ok && !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace may do that")
+		return false
+	}
+	return ok
+}
+
 var errNoGuard = errors.New("no client for the workspaces")
 
 // roleIn asks identity-svc for the role of the caller. An error says that there is none, or that nobody could tell.

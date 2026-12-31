@@ -91,8 +91,13 @@ for such words in the answers.
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
+| `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, and what he has used of the free share |
+| `POST /months` | iOS app | API key in the body, and the secret of a month that is paid. billing-svc says whether it is; it counts once and for one customer ([ADR 0004, section 10](../adr/0004-paying-for-builds.md)) |
+| WebSocket `GET /way` | daemon `home-vpn/src/server.rs`, the program on a person's own device `vpn/way` | provider credential, or the credential of the device. Then the line brings the two ends of one account together, never of two ([the contract](../contracts/vpn-way-v1.md)). 404 while `VPN_DIRECT` is off |
+| `POST /devices` | `vpn/way` | a code from the owner's page: 10 minutes, one device. The answer is its credential, once. The same 404 |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
+| `/v1/auth/code`, `/code/use` | the app on an iPhone | open; the limits and the equal answers of the codes of the website ([ADR 0010](../adr/0010-invited-only.md#signing-in-with-a-code)); a code of six digits, good once, for ten minutes and with the secret that asked for it. 404 where no codes are mailed. The end is a session, as after a link |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
 | **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
@@ -149,11 +154,13 @@ else. Handlers are in
 | `GET`, `POST /customer/phones`, `GET`, `POST …/apps`, `GET`, `PATCH`, `DELETE …/{id}`, `POST …/{id}/open`, `…/pause`, `…/bring-back`, `…/apps`, `DELETE …/{id}/apps/{app}` | workspace id | member of the workspace to see them; its owner or an admin for everything else, because the workspace pays for the minutes. For anybody else the workspace is not there (404) |
 | `GET`, `POST /customer/links`, `DELETE …/{id}`, `DELETE …/{id}/visits/{visit}` | workspace id | member of the workspace to see them; its owner or an admin to make and end one, because the workspace pays for its visitors. For anybody else the workspace is not there (404). Only the answer to `POST` has the address of a link |
 | `GET`, `POST /customer/programs`, `GET`, `DELETE …/{id}`, `GET …/{id}/logs` | workspace id | member of the workspace to see them; its owner or an admin to start and stop one, because the workspace pays. For anybody else the workspace is not there (404). 503 `programs_off` while programs are off |
+| `POST /customer/connect/look` | the code that a program shows | any person who is signed in and has the code, 20 calls in ten minutes. It says what the program calls itself and what it asks for ([ADR 0023](../adr/0023-a-program-asks-for-its-key.md)) |
+| `POST /customer/connect` | the code, yes or no, workspace id with a yes | the same; a yes only by the owner or an admin of the workspace, because it pays. The key goes to the program, never to this caller |
 | | who orders | ignored, set by us |
 | `GET /customer/builds` | workspace id | member of the workspace; for anybody else it is not there (404). Without the address of the code, the command and the settings of an order |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
-| `GET`, `POST /customer/api-keys` | workspace id | member of the workspace |
-| `DELETE /customer/api-keys/{id}` | workspace id, key id | member of the workspace, and the key is one of its newest 200 |
+| `GET`, `POST /customer/api-keys` | workspace id | member of the workspace to see them; its owner or an admin to make one. identity-svc writes down who makes it before anybody gets it |
+| `DELETE /customer/api-keys/{id}` | workspace id, key id | owner or admin of the workspace, and the key is one of its newest 200 |
 | `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace; to which wallet something was sent, with which transfer and why it came back only its owner or admin |
 | `GET /customer/billing/topups` | workspace id | member of the workspace; who is not its owner or admin gets an answer that nothing is sold |
 | | `returned`, the id of an order | only an order of that workspace is read again; any other id changes nothing and shows nothing |
@@ -163,6 +170,9 @@ else. Handlers are in
 | | `units` | whole GRID, 10 to 1,000 for one payment; the price and the amount are ours |
 | `POST /customer/billing/topups/{id}/cancel` | workspace id | owner or admin of the workspace |
 | | id of an order | only an order of that workspace that nobody has paid ends; any other id changes nothing and gets the same answer as an order that is paid |
+| `POST /customer/billing/vpn-months` | workspace id | owner or admin of the workspace. 404 while no month is sold |
+| | `paid`, a fingerprint made by the app | the same one is the same month; of another workspace 409 |
+| | `most` | what the buyer has seen as the price: when a month costs more, 409 and nothing is taken |
 | `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
 | `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
@@ -170,6 +180,10 @@ else. Handlers are in
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
 | `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
+| `GET /vpn/home` | nothing | the user from the login: his computers, as providers-svc knows them, and his devices at program-gateway. `{"on": false}` while it is switched off |
+| `POST /vpn/home/devices` | `computer`, a provider id | one of the user's own providers, else 404. program-gateway asks providers-svc again whose it is and in which country, and the computer itself whether its owner has said yes. The answer is the settings file with the pass, once |
+| | `name` | one line of at most 64 letters, shown to the user alone |
+| `DELETE /vpn/home/devices/{id}` | id of a device | program-gateway ends it only for its owner, anybody else gets 404 |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
 | `GET /provide/earnings`, `/earnings/builds` | state, payout id, build id to go on from | the owner is the user from the login; billing-svc answers only with his earnings |
 | `GET`, `POST /provide/earnings/wallet`, `POST /provide/earnings/wallet/ask`, `/undo` | wallet, number, signature; id of the change | the owner is the user from the login, and the mail about a change goes to his address. Asking needs a sign-in of the last five minutes; setting needs the signature of the wallet over the text of billing-svc |
@@ -178,21 +192,26 @@ else. Handlers are in
 | `POST /provide/pairing-tokens` | nothing, or `account_id`, the one that the page has shown | the owner is the user from the login, and another `account_id` gets 409 `another_account`; ten per user and hour; the token works once, for 30 minutes |
 | `GET /provide/pairing-tokens/{id}` | id of a token, not the token | providers-svc answers only its owner (`GetPairing`), anybody else gets 404 |
 | `PUT /provide/primary-provider` | provider id | providers-svc changes it only for its owner (`SetPrimaryProvider`) |
+| `POST /provide/terms` | a version of the terms for owners, `yes` true or false | providers-svc keeps it for the person who is signed in, and for nobody else (`AnswerTerms`). Without a yes to the version of 2026-12-28 or a later one the machines of this person get no programs of others and no calls for AI; a no takes those away that run there |
 | `POST /provide/machines/{id}/build-check` | provider id, version of the terms | providers-svc stores the question only for the owner of the machine (`AskForCheck`), anybody else gets 404. It changes nothing about what the machine may get: only an administrator answers |
 | `POST /provide/machines/{id}/pause` | provider id, `on` true or false | providers-svc keeps it only for the owner of the machine (`SetPaused`), anybody else gets 404. The machine gets nothing new until he takes it back; what runs goes to its end. It ends no pause that somebody has made at the machine itself, and no stop by ioGrid |
 | `POST /provide/machines/{id}/program` | provider id, a version or `always` | providers-svc keeps it only for the owner of the machine (`ProgramWanted`), anybody else gets 404. The machine takes only a version that ioGrid wants there, signed and newer than its own |
 | `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
 | `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
+| `GET`, `POST /workspaces/{id}/invitations`, `DELETE …/{invitation}` | workspace id, mail address, role | identity-svc `team.go`: its owner or an admin, and only for a role below their own. The answer never says whether the address has an account |
+| `GET /invitations`, `POST`, `DELETE /invitations/{id}` | id of an invitation | identity-svc: it was sent to an address that the user has proven |
+| `GET`, `POST`, `DELETE /me/leaving` | amount that is given up | only about the user from the login. `DELETE /me` answers 410 and names it |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |
 | `POST /account/wallets`, `/wallets/challenge`, `DELETE /wallets/{address}` | wallet address | the wallet's signature; to remove one, bound to the user |
-| `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him, no service reads its keys |
-| `POST /onboard/customer` | workspace handle | not taken by another user |
+| `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him. identity-svc reads `email` of the four kinds of mail that can be switched off, and nothing else |
+| `POST /onboard/customer` | workspace handle | not taken by another user. identity-svc makes the workspace, for the user from the login |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |
+| `POST /admin/providers/list` | page | ADMIN role. All computers with their owners' ids. It changes nothing; the look is in the log of what administrators do |
 | `POST /admin/credit/money`, `…/{id}/book`, `…/{id}/close` | signature of a transaction, amount, sender; number of an entry, workspace id; `reason` | ADMIN role. billing-svc takes a transaction once and one decision about it; the workspace must have had credit before |
 | `GET /admin/credit/accounts/{id}/balance` | any workspace id | ADMIN role. What its members see of it, without the wallets. The log of gateway-bff says who has opened whose, and when |
 | `POST /admin/people/find` | an address, whole, in the body | ADMIN role. Who has an account with it, that person's own workspace, and whether it is invited; nothing for a part of one. No log has the address |
@@ -226,9 +245,12 @@ else. Handlers are in
 | | `POST /v1/demos/{id}/state` | the key that the start gave to this visitor |
 | | WebSocket `/v1/demos/{id}/view` (demo-gateway) | the same key in the first message, within 5 s, and the `Origin` of the website |
 | | WebSocket `/v1/demos/{id}/device` (demo-gateway) | the key of the device, once; no `Origin` |
-| | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off |
-| | any method on `/v1/programs/{id}/http` and below (program-gateway) | the same API key, which does not go on to the program. The rest of the path is the customer's own: **whatever writes down requests at the edge must leave it out** |
-| | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech` (program-gateway) | the same API key. 503 `programs_off` while `PROGRAM_GATEWAY_AI` is off ([the models](ai-models.md)). Questions, sounds and answers are in no log and no table: **nothing at the edge may keep bodies** |
+| | `POST /v1/device/code`, `POST /v1/device/token` | nobody has a key here: this is how a program gets one, after a person has said yes on the website ([the contract](../contracts/device-v1.md)). 404 while `BUILD_GATEWAY_DEVICE` is off |
+| | `POST`, `GET /v1/programs`, `GET`, `DELETE /v1/programs/{id}`, `GET …/logs` | the same API key, or one from the website that is good for `programs`; the programs of its workspace only ([the contract](../contracts/programs-v1.md)). 503 `programs_off` while `BUILD_GATEWAY_PROGRAMS` is off, and for every workspace that is neither in `BUILD_GATEWAY_PROGRAMS_OURS` nor in `BUILD_GATEWAY_PROGRAMS_FOR` |
+| | any method on `/v1/programs/{id}/http` and below (program-gateway) | the same key as in the line before, which does not go on to the program. The rest of the path is the customer's own: **whatever writes down requests at the edge must leave it out** |
+| | `POST /v1/ai/chat/completions`, `…/audio/transcriptions`, `…/audio/speech`, `GET …/models` (program-gateway) | the same API key. 503 `programs_off` while `PROGRAM_GATEWAY_AI` is off ([the models](ai-models.md)); `GET /v1/ai/models` is free and names each model's `ready`. Questions, sounds and answers are in no log and no table: **nothing at the edge may keep bodies** |
+| | `POST /v1/sign-in-help/{place}/join`, `…/ask` (program-gateway) | no key: the Mac at the end of the line that has this place checks a signature, and lets an iPhone in only with the code on its own screen ([the contract](../contracts/sign-in-help-v1.md)). 503 `mac_gone` while `PROGRAM_GATEWAY_SIGN_IN_HELP` is off. A minute: 60 questions for a place, 120 from an address, 6000 in all; those for a place that nobody has count apart. A question has 1 KB and 3 s to arrive. The place says which Mac and is in no log and no trace of ours. **Do not switch on an access log at the edge for these paths** |
+| | `POST /v1/sign-in-help/find` (program-gateway) | no key: an iPhone that has no Mac signs its question, and gets one whose owner has switched on that other people may come ([the contract](../contracts/sign-in-help-find-v1.md)). It needs a ticket that is in `SIGN_IN_HELP_FIND_TICKETS` of `build-gateway-config`, `<SHA-256 of its 32 bytes in hex>=<how many iPhones>,<until, as 2027-01-31T18:00:00Z>`, several with spaces between them. Empty, the default, or wrong: 503 `none_free` for everybody, and for a wrong value one line at error level at the start, without the value. An iPhone that came with one is in the table `sign_in_help_phones`, by its SHA-256, and stays let in when the ticket is over: to shut it out, delete its row. A minute: 120 questions from an address, 6000 in all, and those without such a ticket count apart. An iPhone with one may ask 3 times in 30 seconds, and 30 times in an hour a Mac is asked for it; then 429 with `Retry-After` |
 | | `/v1/phones`, `/v1/phones/apps`, `/v1/phones/{phone}`, `…/apps`, `…/open`, `…/pause` | the API key of a workspace, as for a build. It reaches only phones that were made with a key of the same workspace, never one that a person has made ([ADR 0013](../adr/0013-an-agent-uses-a-phone.md)) |
 | | `PUT /v1/phones/apps/{id}` | a permit that gateway-bff gave to somebody who is signed in, or this service to a program with an API key: for one file of this size, in his workspace, good for 15 minutes. From a web page only the website's own, by its `Origin` ([ADR 0008](../adr/0008-phones-that-stay.md)) |
 | | `/v1/phones/{phone}/openings/{number}/begin`, `…/data`, `…/apps`, `…/done` | the key that the order of this one opening brings to its machine, good for `begin` once; then a key that the machine has made itself. Both end with the opening ([the contract](../contracts/phones-v1/README.md)) |
@@ -244,6 +266,7 @@ else. Handlers are in
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
 | | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
+| `home.iogrid.org:443` | HTTP CONNECT inside TLS, which ends in program-gateway | the pass of one device. It gets into the internet through its owner's own computer only, and the owner has said yes there ([the contract](../contracts/vpn-v1.md)). Closed while `PROGRAM_GATEWAY_VPN` is off. **No access log at the edge or in the pod may keep where a device goes** |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |
 | `admin.iogrid.org` | everything but the sign-in page | session of an address in `IOGRID_ADMIN_EMAILS` (`admin/src/middleware.ts`) |
 | `releases.iogrid.org` | installer downloads | open: redirects to the GitHub releases, no server behind it |

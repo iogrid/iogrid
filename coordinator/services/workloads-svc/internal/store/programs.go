@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +25,9 @@ type Offer struct {
 	DiskMiB       int
 	// Internet: its owner has said yes to the use of his line.
 	Internet bool
+	// Guard is how far the program there protects its owner and the customer from each other, 0 if it does not say
+	// (docs/contracts/programs-v1.md, 3).
+	Guard int
 	// AI are the models that it could begin with now, by our own programs outside of any place for customers'
 	// code (docs/adr/0019). What such an order needs beside the name the computer knows itself.
 	AI []string
@@ -52,15 +57,53 @@ type ProgramRun struct {
 	EndedAt    time.Time
 }
 
-// MaybeSame reports whether two owners, or two addresses, may be the same one: what is not known counts as the same.
+// MaybeSame reports whether two owners may be the same one: what is not known counts as the same.
 func MaybeSame(a, b string) bool { return a == "" || b == "" || a == b }
+
+// oneHome is what a provider of internet gives one customer at most of IPv6 (RIPE-690). Two networks of one home, that
+// for guests for example, have two /64 of it.
+const oneHome = 48
+
+// MaybeOneHome reports whether two addresses, as shared/server.Caller writes them, may be those of one home. What is
+// not known counts as the same, and that is also so for one address of IPv4 and one of IPv6: a home may have both.
+func MaybeOneHome(a, b string) bool {
+	if MaybeSame(a, b) {
+		return true
+	}
+	one, err := homeOf(a)
+	if err != nil {
+		return false
+	}
+	other, err := homeOf(b)
+	return err == nil && (one == other || one.Addr().Is4() != other.Addr().Is4())
+}
+
+func homeOf(address string) (netip.Prefix, error) {
+	net, err := netip.ParsePrefix(address)
+	if err != nil {
+		ip, err := netip.ParseAddr(address)
+		if err != nil {
+			return net, err
+		}
+		net = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	if net.Addr().Is4() {
+		return net, nil
+	}
+	return netip.PrefixFrom(net.Addr(), min(net.Bits(), oneHome)).Masked(), nil
+}
+
+// mayHave reports whether the computer m of ClaimProgram may have a run beside one that is on the computer has.
+func mayHave(providerID, owner, address string, has ProgramRun) bool {
+	return has.ProviderID != providerID && !MaybeSame(has.OwnerUserID, owner) && !MaybeOneHome(has.Address, address)
+}
 
 // ProgramStore is the part of Store for programs.
 type ProgramStore interface {
 	// ClaimProgram writes a, the attempt with which a computer gets the queued run a.WorkloadID. It returns
 	// ErrInvalidState, and changes nothing, if the run is not in the queue any more, if the computer has a
-	// run that it has not begun, or if a copy of the same program is at the same owner or behind the same
-	// address, or may be (MaybeSame). Any number of replicas may try at the same time.
+	// run that it has not begun, or if a copy of the same program is at the same owner or in the same home, or
+	// may be (MaybeSame, MaybeOneHome). Any number of replicas may try at the same time.
 	ClaimProgram(ctx context.Context, a *Assignment) error
 	// ProgramRuns returns the runs of a program that a computer has or had since then.
 	ProgramRuns(ctx context.Context, programID string, since time.Time) ([]ProgramRun, error)
@@ -97,25 +140,38 @@ func (p *pgStore) ClaimProgram(ctx context.Context, a *Assignment) error {
 		if err := tx.QueryRow(ctx, `SELECT status = 'queued' FROM workloads WHERE id = $1 FOR UPDATE`, a.WorkloadID).Scan(&queued); err != nil {
 			return fmt.Errorf("lock the run: %w", err)
 		}
-		var inTheWay bool
+		var begins bool
+		var owner, address string
 		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS (
 			       SELECT 1 FROM workload_assignments a JOIN workloads w ON w.id = a.workload_id
 			        WHERE w.type = 'program' AND a.provider_id = $1
-			          AND a.latest_status = 'dispatched' AND w.status = 'dispatched')
-			    OR EXISTS (
-			       SELECT 1 FROM workloads w JOIN workload_assignments a ON a.workload_id = w.id
-			         LEFT JOIN build_macs has ON has.provider_id = a.provider_id
-			         LEFT JOIN build_macs gets ON gets.provider_id = $1
-			        WHERE w.type = 'program' AND w.program_spec->>'ProgramID' = $2 AND w.id <> $3
-			          AND w.status IN ('dispatched', 'running') AND a.latest_status IN ('dispatched', 'running')
-			          AND (a.provider_id = $1
-			               OR COALESCE(has.owner_user_id, '') IN ('', gets.owner_user_id) OR COALESCE(gets.owner_user_id, '') = ''
-			               OR COALESCE(has.address, '') IN ('', gets.address) OR COALESCE(gets.address, '') = ''))`,
-			a.ProviderID, programID, a.WorkloadID).Scan(&inTheWay); err != nil {
+			          AND a.latest_status = 'dispatched' AND w.status = 'dispatched'),
+			       COALESCE((SELECT owner_user_id FROM build_macs WHERE provider_id = $1), ''),
+			       COALESCE((SELECT address FROM build_macs WHERE provider_id = $1), '')`,
+			a.ProviderID).Scan(&begins, &owner, &address); err != nil {
+			return fmt.Errorf("read the computer: %w", err)
+		}
+		if !queued || begins {
+			return ErrInvalidState
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT a.provider_id, COALESCE(has.owner_user_id, ''), COALESCE(has.address, '')
+			  FROM workloads w JOIN workload_assignments a ON a.workload_id = w.id
+			  LEFT JOIN build_macs has ON has.provider_id = a.provider_id
+			 WHERE w.type = 'program' AND w.program_spec->>'ProgramID' = $1 AND w.id <> $2
+			   AND w.status IN ('dispatched', 'running') AND a.latest_status IN ('dispatched', 'running')`,
+			programID, a.WorkloadID)
+		if err != nil {
+			return fmt.Errorf("query the other copies: %w", err)
+		}
+		others, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (r ProgramRun, err error) {
+			return r, row.Scan(&r.ProviderID, &r.OwnerUserID, &r.Address)
+		})
+		if err != nil {
 			return fmt.Errorf("read the other copies: %w", err)
 		}
-		if !queued || inTheWay {
+		if slices.ContainsFunc(others, func(r ProgramRun) bool { return !mayHave(a.ProviderID, owner, address, r) }) {
 			return ErrInvalidState
 		}
 		if _, err := tx.Exec(ctx, `UPDATE workloads SET status = $2 WHERE id = $1`, a.WorkloadID, string(a.LatestStatus)); err != nil {
@@ -193,7 +249,27 @@ func (p *pgStore) saveHour(ctx context.Context, m *Mac) error {
 	return nil
 }
 
+func (p *pgStore) ForgetPlace(ctx context.Context, providerID string) error {
+	if _, err := p.pool.Exec(ctx, `
+		WITH hours AS (DELETE FROM computer_hours WHERE provider_id = $1)
+		UPDATE build_macs SET address = '', country = '' WHERE provider_id = $1 AND (address <> '' OR country <> '')`, providerID); err != nil {
+		return fmt.Errorf("forget where a computer was: %w", err)
+	}
+	return nil
+}
+
 // --- in memory ----------------------------------------------------------------
+
+func (m *memStore) ForgetPlace(_ context.Context, providerID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mac, ok := m.macs[providerID]; ok {
+		mac.Address, mac.Country = "", ""
+		m.macs[providerID] = mac
+	}
+	delete(m.hours, providerID)
+	return nil
+}
 
 func (m *memStore) ClaimProgram(_ context.Context, a *Assignment) error {
 	m.mu.Lock()
@@ -212,8 +288,8 @@ func (m *memStore) ClaimProgram(_ context.Context, a *Assignment) error {
 		if other.ProviderID == a.ProviderID && other.LatestStatus == StatusDispatched {
 			return ErrInvalidState
 		}
-		if ow.Program.ProgramID == w.Program.ProgramID &&
-			(other.ProviderID == a.ProviderID || MaybeSame(has.OwnerUserID, gets.OwnerUserID) || MaybeSame(has.Address, gets.Address)) {
+		if ow.Program.ProgramID == w.Program.ProgramID && !mayHave(a.ProviderID, gets.OwnerUserID, gets.Address,
+			ProgramRun{ProviderID: other.ProviderID, OwnerUserID: has.OwnerUserID, Address: has.Address}) {
 			return ErrInvalidState
 		}
 	}

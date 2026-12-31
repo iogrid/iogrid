@@ -5,7 +5,7 @@
 
 import type { RegionRow } from '@/lib/coordinator';
 import type { TunnelState } from '@/lib/connection-gate';
-import type { TunnelProblem } from '@/lib/tunnel-monitor';
+import type { EndReason } from 'iogrid-tunnel-control';
 
 export type HomesOnline = 'unknown' | 'some' | 'none' | 'none-in-region';
 
@@ -27,7 +27,7 @@ export function connectionNotice(state: TunnelState, homes: HomesOnline): Notice
     return {
       title: 'No connection through the VPN at the moment',
       text:
-        'iogrid keeps trying, and this page says Connected again when it works. Until then ' +
+        'ioGrid keeps trying, and this page says Connected again when it works. Until then ' +
         'your apps have no internet. Switching the VPN off and connecting again may bring ' +
         'another home. While it is off, your apps use your own connection, without its ' +
         'protection.',
@@ -37,7 +37,7 @@ export function connectionNotice(state: TunnelState, homes: HomesOnline): Notice
     return {
       title: 'The iPhone does not say whether the VPN is on',
       text:
-        'iogrid keeps asking. You can see it in the iPhone settings: General, then VPN & ' +
+        'ioGrid keeps asking. You can see it in the iPhone settings: General, then VPN & ' +
         'Device Management.',
     };
   }
@@ -72,21 +72,24 @@ export function noHomeFree(chosen: string | null): Notice {
   };
 }
 
-export function problemNotice(problem: TunnelProblem): Notice {
-  return problem === 'could-not-connect'
-    ? {
-        title: 'Could not connect',
-        text:
-          'The VPN did not start, and it is off. Most often the chosen home does not ' +
-          'answer. Please try again.',
-      }
-    : {
-        title: 'The VPN is still on',
-        text:
-          'iogrid could not switch it off. You can do it in the iPhone settings: ' +
-          'General, then VPN & Device Management.',
-      };
+/** PacketTunnelError.homeDoesNotAnswer in the extension. */
+const HOME_DOES_NOT_ANSWER = 4;
+
+/** The VPN did not start. `why` is what iOS says about it, if it says anything. */
+export function couldNotConnect(why: EndReason | null): Notice {
+  const homeIsSilent = why?.domain === 'io.iogrid.tunnel' && why.code === HOME_DOES_NOT_ANSWER;
+  let more = 'Please try again.';
+  if (homeIsSilent) more = 'The chosen place does not answer. Try again, or choose another one.';
+  else if (why) more = `The reason, for ioGrid: ${why.text} (${why.domain} ${why.code})`;
+  return { title: 'Could not connect', text: `The VPN did not start, and it is off. ${more}` };
 }
+
+export const COULD_NOT_SWITCH_OFF: Notice = {
+  title: 'The VPN is still on',
+  text:
+    'ioGrid could not switch it off. You can do it in the iPhone settings: ' +
+    'General, then VPN & Device Management.',
+};
 
 /**
  * What VoiceOver says when the state changes. Nothing for the states whose notice says it,

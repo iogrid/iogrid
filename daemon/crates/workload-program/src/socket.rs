@@ -453,6 +453,22 @@ mod tests {
             .contains("does not answer"));
     }
 
+    /// What a stranger has written can find one. In the program itself it needs `panic = "unwind"`, which
+    /// [`crate::host`] insists on.
+    #[tokio::test]
+    async fn a_fault_in_the_work_for_one_program_ends_no_other() {
+        let (remote, _, _folder) = behind(vec![own().0]);
+        let good = order("web");
+        remote.prepare(&good).await.unwrap();
+        remote.start(&good).await.unwrap();
+        let mut bad = order("fault");
+        bad.run_id = "b".repeat(32).try_into().unwrap();
+        let why = remote.prepare(&bad).await.unwrap_err();
+        assert!(matches!(why, Trouble::Here(_)), "{why}");
+        assert!(is_ready(&remote, &good).await.unwrap());
+        assert_eq!(remote.leftovers().await.unwrap(), [good.run_id]);
+    }
+
     #[tokio::test]
     async fn another_account_hears_nothing() {
         let (remote, _, _folder) = behind(vec![own().0 + 1]);

@@ -102,7 +102,8 @@ func Programs(setting string) (map[string][]string, error) {
 var id = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // OnlyOn reads the setting "<workspace>=<computer>,<computer> <workspace>=<computer>": the calls of such a workspace go
-// to no other computer. Anything that is not right in it is an error, so that nobody believes in a rule that is not there.
+// to no other computer, and those of any other workspace to none at all. Anything that is not right in it is an error, so
+// that nobody believes in a rule that is not there.
 func OnlyOn(setting string) (map[string][]string, error) {
 	only := map[string][]string{}
 	for _, one := range strings.Fields(setting) {
