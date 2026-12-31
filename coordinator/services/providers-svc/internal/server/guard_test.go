@@ -345,7 +345,7 @@ func TestAddressOfManyHomesIsNotTold(t *testing.T) {
 			t.Error("the daemon has to see that the edge hides its home")
 		}
 		third.Status = store.StatusSuspended
-		if err := st.UpdateProvider(ctx, third); err != nil {
+		if err := put(ctx, st, third); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(10 * time.Second)
@@ -458,4 +458,10 @@ func TestGuard_HeartbeatStream(t *testing.T) {
 	if err := beat(credA, idA); err != nil {
 		t.Errorf("own heartbeat: %v", err)
 	}
+}
+
+// put makes the entry of p like p.
+func put(ctx context.Context, s store.Store, p *store.Provider) error {
+	_, err := s.UpdateProvider(ctx, p.ID, func(q *store.Provider) { *q = *p })
+	return err
 }

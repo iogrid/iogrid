@@ -851,6 +851,7 @@ if [ "$state" = /var/lib/iogrid ]; then
     systemctl is-active --quiet iogridd || fail "it removed a half"
     sudo "$program" uninstall
     if systemctl is-active --quiet iogridd; then fail "the service still runs"; fi
+    if systemctl cat iogrid-update.service iogrid-update.path iogrid-update.timer 2>/dev/null; then fail "the job of root is still there"; fi
     for table in mangle filter nat; do
         if sudo iptables -t $table -S | grep IOGRID-VPN; then fail "firewall rules are still there"; fi
     done

@@ -9,14 +9,18 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
-// The two kinds that begin here and not in another service.
+// The kinds that begin here and not in another service.
 const (
 	Invited = "invited"
 	Opened  = "opened"
+	Leaves  = "leaves" // somebody who looks after ioGrid has set an account to be deleted. store.KeepFor has the word too
 )
 
 // kind is what is the same for all mails of a kind.
@@ -27,7 +31,7 @@ type kind struct {
 	// rest is how long nothing more of this kind is written about the same computer or workspace.
 	rest time.Duration
 	// key is the name in users.notification_prefs that stops it. Without one it cannot be stopped,
-	// because it is about money or about access.
+	// because it is about money or about access, or somebody has asked for this very one.
 	key   string
 	words func(facts) letter
 }
@@ -35,8 +39,38 @@ type kind struct {
 // facts are those that another service tells, and those of the mails that begin here.
 type facts struct {
 	news.Facts
-	What string `json:"what,omitempty"` // that opened
-	Page string `json:"page,omitempty"` // of the website, where it is
+	What string  `json:"what,omitempty"` // that opened
+	Page string  `json:"page,omitempty"` // of the website, where it is
+	In   balance `json:"-"`              // that a payment went into
+
+	At time.Time `json:"at,omitzero"` // when the account is deleted
+}
+
+// balance is one that whoever gets the mail can open, or none.
+type balance struct {
+	Workspace uuid.UUID
+	Name      string // somebody has typed it
+	Own       bool   // the first one of the person: the page calls it so, and shows no name
+}
+
+// where says it in a sentence.
+func (b balance) where() string {
+	switch {
+	case b.Workspace == uuid.Nil:
+		return "The receipt is in your balance."
+	case b.Own:
+		return "They are in your own balance, and so is the receipt."
+	}
+	name := strings.Join(strings.FieldsFunc(b.Name, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) }), " ")
+	return "They are in the balance of \"" + name + "\", and so is the receipt."
+}
+
+// button opens it. "My" would be wrong for the one of a team.
+func (b balance) button() string {
+	if b.Workspace == uuid.Nil || b.Own {
+		return "Open my balance"
+	}
+	return "Open this balance"
 }
 
 // letter is one mail: one thing to know, and at most one button.
@@ -46,6 +80,7 @@ type letter struct {
 	Text    []string
 	Button  string
 	Page    string
+	In      uuid.UUID // the workspace that the page shows, where somebody can have several
 	Note    string
 }
 
@@ -81,7 +116,7 @@ var kinds = map[string]kind{
 		return letter{
 			Subject: "Your GRID last for " + left, Head: "Your GRID last for " + left + ".",
 			Text:   []string{"A phone is open. When your GRID are used up it pauses, and everything on it is kept."},
-			Button: "Open my balance", Page: "/balance", Note: "We write this at most once a day.",
+			Button: f.In.button(), Page: "/balance", In: f.In.Workspace, Note: "We write this at most once a day.",
 		}
 	}},
 	// "At least": nothing is deleted on that day by itself.
@@ -90,11 +125,11 @@ var kinds = map[string]kind{
 		return letter{
 			Subject: title, Head: title + ".",
 			Text:   []string{"Your GRID are used up, so nothing is taken for what the phone keeps. With new GRID it goes on where it was."},
-			Button: "Open my balance", Page: "/balance",
+			Button: f.In.button(), Page: "/balance", In: f.In.Workspace,
 		}
 	}},
 	news.Paid: {news: 24 * time.Hour, words: func(f facts) letter {
-		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: "Open my balance", Page: "/balance"}
+		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: f.In.button(), Page: "/balance", In: f.In.Workspace}
 		if f.Minutes >= long {
 			took := count(f.Minutes, "minute")
 			if f.Minutes >= 120 {
@@ -109,14 +144,36 @@ var kinds = map[string]kind{
 		if f.Test {
 			l.Text = append(l.Text, "It was a test payment: nobody was charged.")
 		}
-		l.Text = append(l.Text, "The receipt is in your balance.")
+		l.Text = append(l.Text, f.In.where())
 		return l
+	}},
+	// It pauses after 15 minutes when nobody comes (build-gateway, demos.comesWithin). After that nothing opens any more.
+	news.Opens: {news: 15 * time.Minute, words: func(facts) letter {
+		return letter{
+			Subject: "Your phone is opening", Head: "Your phone is opening.",
+			Text: []string{
+				"A computer that can run it is here. If you do not come within 15 minutes it closes, and only these minutes cost GRID.",
+				"You asked us to tell you. This was the one mail about it.",
+			},
+			Button: "Open my phones", Page: "/phones",
+		}
 	}},
 	Invited: {news: 7 * 24 * time.Hour, words: func(facts) letter {
 		return letter{
 			Subject: "You are invited", Head: "You are invited.",
 			Text:   []string{"Sign in to ioGrid with this address. We send you a code, there is no password."},
 			Button: "Come in", Page: "/in", Note: "You did not ask? Then do nothing.",
+		}
+	}},
+	// Its news is over when the account is.
+	Leaves: {words: func(f facts) letter {
+		return letter{
+			Subject: "Your account will be deleted", Head: "Your account will be deleted.",
+			Text: []string{
+				"We were asked to erase what we have about you, and will do it on " + f.At.UTC().Format("2 January 2006 at 15:04") + " UTC. Nothing changes before.",
+				"If you did not ask for it, or want to stay, sign in before that moment and keep your account. After it nobody can bring it back.",
+			},
+			Button: "Keep my account", Page: "/you/leave", Note: "When that page names no day any more, your account stays.",
 		}
 	}},
 	Opened: {news: 3 * 24 * time.Hour, key: "opened", words: func(f facts) letter {
@@ -153,6 +210,8 @@ func (f facts) complete(k string) bool {
 		return err == nil
 	case Opened:
 		return opens[f.What] != "" && page.MatchString(f.Page)
+	case Leaves:
+		return !f.At.IsZero()
 	}
 	return true
 }
@@ -187,6 +246,9 @@ func write(name string, f facts, site string) (written, error) {
 	link, err := url.JoinPath(site, l.Page)
 	if err != nil {
 		return written{}, err
+	}
+	if l.In != uuid.Nil {
+		link += "?workspace=" + l.In.String()
 	}
 	in := struct {
 		letter

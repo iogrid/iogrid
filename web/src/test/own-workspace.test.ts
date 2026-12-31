@@ -53,6 +53,30 @@ it("is the one that is made for him, and nobody hears who owns what", async () =
   expect(await (await init()).text()).not.toContain("owner_user_id");
 });
 
+it("a page never shows what our own services say to each other, and the log has it", async () => {
+  list = [];
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const no = (status: number) => new Response('{"code":"internal","message":"table of identity-svc"}', { status });
+  const upstream: Record<string, (method: string) => Promise<Response>> = {
+    "502 list_failed": async () => no(500),
+    "502 create_failed": async (method) => (method === "GET" ? Response.json({ workspaces: [] }) : no(500)),
+    "502 identity_unreachable": async () => Promise.reject(new Error("connect to identity-svc:8080")),
+    "401 unauthenticated": async () => no(401),
+  };
+  for (const [want, does] of Object.entries(upstream)) {
+    log.mockClear();
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => does(init.method!));
+    const answer = await init();
+    const { code, message } = await answer.json();
+    expect(`${answer.status} ${code}`).toBe(want);
+    expect(message, want).toMatch(/^(This did not work just now\. Please try again in a few minutes\.|Please sign in again\.)$/);
+    expect(log.mock.calls.join(), want).toContain("identity-svc");
+  }
+  vi.stubEnv("IOGRID_SERVICE_TOKEN", "");
+  expect((await (await init()).json()).message).not.toContain("IOGRID_SERVICE_TOKEN");
+  log.mockRestore();
+});
+
 it("the earnings come only to a page that is about whoever is signed in now", async () => {
   list = [];
   expect((await (await init()).json()).person).toBe(HIM);

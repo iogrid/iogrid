@@ -19,7 +19,8 @@ import (
 )
 
 // The owner pauses his machine from any device, and only he: the machine hears it with the answer
-// to its next heartbeat, and the services that give work read it.
+// to its next heartbeat, and the services that give work and connections read it at once. A pause that
+// he makes at the machine itself holds for new connections in the same way.
 func TestOwnerPausesAMachine(t *testing.T) {
 	base, st := startGuarded(t, svcToken)
 	id, cred := pair(t, base, st, "mac")
@@ -43,6 +44,13 @@ func TestOwnerPausesAMachine(t *testing.T) {
 	stream := client.StreamHeartbeats(ctx)
 	defer func() { _ = stream.CloseRequest() }()
 	stream.RequestHeader().Set("Authorization", "Bearer "+cred)
+	// given is whether vpn-svc may give it a new connection.
+	given := func(when string, want bool) {
+		t.Helper()
+		if _, body := call(t, http.MethodGet, url+"/public-key", svcToken, ""); strings.Contains(body, `"held":true`) == want {
+			t.Errorf("%s: vpn-svc reads %s, want new connections %v", when, body, want)
+		}
+	}
 	// says is one heartbeat of the program with its state, and what it is told.
 	says := func(when string, state providersv1.SchedulerState, want bool) {
 		t.Helper()
@@ -62,6 +70,7 @@ func TestOwnerPausesAMachine(t *testing.T) {
 		if _, body := call(t, http.MethodGet, base+"/internal/v1/programs?owner="+owner, svcToken, ""); strings.Contains(body, `"paused_at"`) != want {
 			t.Errorf("%s: its owner reads %s, want paused %v", when, body, want)
 		}
+		given(when, !want && state == providersv1.SchedulerState_SCHEDULER_STATE_ACTIVE)
 	}
 	const active = providersv1.SchedulerState_SCHEDULER_STATE_ACTIVE
 	says("at first", active, false)
@@ -74,6 +83,7 @@ func TestOwnerPausesAMachine(t *testing.T) {
 	says("still", active, false)
 
 	pause("the owner", svcToken, by(owner, "true"), http.StatusNoContent)
+	given("before the machine has heard of it", false)
 	says("paused", active, true)
 	says("and it goes on", providersv1.SchedulerState_SCHEDULER_STATE_PAUSED_OPERATIONS, true)
 	pause("somebody else takes it back", svcToken, by(stranger, "false"), http.StatusNotFound)
@@ -97,11 +107,13 @@ func TestOwnerPausesAMachine(t *testing.T) {
 	// and has no word that would end the other one: see handle_operations_pause_leaves_the_manual_one
 	// in daemon/crates/scheduler.
 	pause("he takes it back", svcToken, by(owner, "false"), http.StatusNoContent)
+	given("from that moment on", true)
 	says("it goes on", providersv1.SchedulerState_SCHEDULER_STATE_UNSPECIFIED, false)
 	state, err := client.GetCurrentState(ctx, service(&providersv1.GetCurrentStateRequest{ProviderId: &commonv1.UUID{Value: id}}))
 	if err != nil || state.Msg.GetState() != providersv1.SchedulerState_SCHEDULER_STATE_UNSPECIFIED {
 		t.Errorf("the pause at the machine: %v, %v", state, err)
 	}
+	says("that one is over too", active, false)
 
 	// ioGrid stops it: that is above both.
 	if err := st.DeactivateProvider(context.Background(), id, "test"); err != nil {

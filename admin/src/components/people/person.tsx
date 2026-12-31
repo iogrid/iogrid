@@ -18,6 +18,7 @@ import { Give, Stop, TakeBack } from "../money/give";
 import { Happened, type History } from "../money/happened";
 import { RefundSheet } from "../money/refund";
 import { pageOfMac, recall } from "./find";
+import { TheirData } from "./their-data";
 
 /** Whose history somebody opens is written down, so this looks once and after each step, and not every half a minute. */
 const NEVER = 2 ** 31 - 1;
@@ -49,7 +50,10 @@ export function Person({ user, balance }: { user?: string; balance?: string }) {
           </a>
         ) : null}
       </Head>
-      <div className="sec end">{balance ? <Balance key={balance} balance={balance} user={user} /> : <Macs user={user!} alone />}</div>
+      <div className="sec end">
+        {balance ? <Balance key={balance} balance={balance} user={user} /> : <Macs user={user!} alone />}
+        {user ? <TheirData key={user} user={user} /> : null}
+      </div>
     </>
   );
 }

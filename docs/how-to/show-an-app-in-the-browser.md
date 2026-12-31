@@ -50,7 +50,7 @@ Where we do not keep the data of phones, the page says so, and the app starts fr
    version that a build gets when it [names none](./submit-ios-build.md), also when you built with another one: the app must
    not need a newer iOS.
 
-2. Ask for a link, with the id of the build and your API key for builds:
+2. Ask for a link, with the id of the build and the API key that you have from us (one that you have made for builds orders builds only):
 
    ```bash
    curl -sS -X POST -H "Authorization: Bearer $IOGRID_API_KEY" \

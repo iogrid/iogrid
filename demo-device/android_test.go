@@ -51,9 +51,7 @@ func greenWith(t *testing.T, phone *madeup.Phone, app madeup.APK) *green {
 		work: t.TempDir(), reports: t.TempDir(), first: 2 * time.Second, whole: ofOwner, size: ofSize})
 	ofOwner, ofSize = nil, ""
 	must(t, g.demo.forAndroid())
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	go func() { g.ended <- g.demo.run(ctx) }()
+	g.runs(context.Background())
 	return g
 }
 
@@ -249,7 +247,7 @@ func TestAndroidWaitsForHello(t *testing.T) {
 	w.demo = newDemo(settings{url: "ws" + strings.TrimPrefix(w.relay.URL, "http"), key: key, app: phone.File(theApp), sources: phone.Programs(),
 		work: t.TempDir(), reports: t.TempDir(), first: 20 * time.Second})
 	must(t, w.demo.forAndroid())
-	go func() { w.ended <- w.demo.run(t.Context()) }()
+	w.runs(context.Background())
 	phone.Has("adb shell dumpsys statusbar")
 	time.Sleep(300 * time.Millisecond)
 	if n := strings.Count(phone.Asks("calls"), "adb install"); n != 1 {

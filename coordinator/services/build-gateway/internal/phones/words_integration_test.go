@@ -9,6 +9,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/device"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/vpn"
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
 )
 
@@ -16,9 +19,13 @@ import (
 // that build-gateway and program-gateway have in their database.
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	pool := newEnv(t).pool
-	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context()), device.NewTables(pool).EnsureSchema(t.Context())); err != nil {
+	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context()), device.NewTables(pool).EnsureSchema(t.Context()),
+		vpn.NewTable(pool).EnsureSchema(t.Context()), signinhelp.NewStore(pool).EnsureSchema(t.Context())); err != nil {
 		t.Fatal(err)
 	}
+	erasetest.Shows(t, pool, store.Kept, store.NotKept,
+		// The fingerprint of a certificate that is in every copy of an app, whether a key has made a phone, and the name of a key.
+		"build_gateway_app_certificates.sha256 build_gateway_phones.with_key programs.key_name")
 	erasetest.Words(t, pool, map[string]string{
 		"goes: a round deletes the row of a closed workspace, or the row that it hangs on": `
 			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
@@ -26,7 +33,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_demo_link_apps.id build_gateway_demo_link_apps.link_id build_gateway_demo_link_apps.why build_gateway_demo_links.app build_gateway_demo_links.artifact
 			build_gateway_demo_links.build_id build_gateway_demo_links.ended_why build_gateway_demo_links.id
 			build_gateway_demo_links.made_with build_gateway_demo_links.platform build_gateway_demo_links.reference_sha256 build_gateway_demo_links.size build_gateway_demo_links.workspace_id
-			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
+			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.could_run build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
 			build_gateway_demos.device_key_sha256 build_gateway_demos.ends_why build_gateway_demos.id build_gateway_demos.link_id build_gateway_demos.order_id
 			build_gateway_demos.phone_id build_gateway_demos.reason build_gateway_demos.relay build_gateway_demos.size build_gateway_demos.status
 			build_gateway_demos.viewer_key_sha256 build_gateway_demos.workspace_id build_gateway_files.build_id build_gateway_files.key build_gateway_files.place
@@ -64,7 +71,17 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			program_lines.key_hash program_lines.provider_id
 		`,
 		"goes with its workspace, or 90 days after it has ended. In the workspace of somebody else it is until then the id of a person who is gone, and leads to nobody": `
-			build_gateway_demo_links.made_by build_gateway_demos.person
+			build_gateway_demo_links.made_by build_gateway_demos.person build_gateway_demos.tell
+		`,
+		"goes: vpn.EndAll deletes the devices of the person, and what they have used": `
+			vpn_amounts.device_id vpn_amounts.id vpn_amounts.owner_id vpn_devices.computer_name vpn_devices.id vpn_devices.name vpn_devices.owner_id
+			vpn_devices.pass_hash vpn_devices.provider_id
+		`,
+		"stays: only hashes, and nobody can say whose they are": `
+			sign_in_help_locked_seats.seat_hash sign_in_help_phones.phone_hash sign_in_help_phones.place_hash sign_in_help_phones.ticket_hash
+		`,
+		"goes: signinhelp.Keep deletes the row after 30 days, whoever it is. Only hashes until then, and nobody can say whose they are": `
+			sign_in_help_seats.phone_hash sign_in_help_seats.seat_hash
 		`,
 		"goes: Build.forget empties what the customer wrote; the times, the computer, the payment and the id of whoever ordered it stay, which leads to nobody": `
 			build_gateway_builds.record

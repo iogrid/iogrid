@@ -685,6 +685,14 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
 
 **What becomes of a deletion:** `SELECT user_id, ends_at, held, begun_at, erased_at, next_at FROM leavings ORDER BY next_at;` in the database of `identity-svc`. `held` is what stands in the way, and the person reads it on the page. A row with `begun_at` and no `erased_at` for longer than some minutes: the log of `gateway-bff` names the service that does not answer. It goes on by itself when that service is back. In the log of `build-gateway`, `runs are not over yet, or not charged` means that `workloads-svc`, `providers-svc` or `billing-svc` does not answer it; and `Programs have to be switched on for that` means that programs were switched off while some still ran: set `BUILD_GATEWAY_PROGRAMS=on` again until the row is gone. A row with `erased_at` goes ten minutes later.
 
+**Somebody writes that they want to see their data, or that we erase it.** There is one month for the answer (GDPR, article 12). In the console look for their address under `People`, open their page, and write it down under "Requests about their data" with the day on which it came and how you know that it is them: only somebody who writes from the address of the account, or who has signed in, is that person. All requests stand under `People`, then `Requests about personal data`; one that waits is also on `Today`.
+
+- **To see it:** "Make the file" asks every service. When one does not answer there is no file, and not half of one: try again. Save it to read, or as JSON, send it to the address of the account, and delete it from your computer. Then "It has ended", "They have their answer". The file is stored nowhere, and that it was made stands in the log.
+- **To erase it:** "Delete the account" does what the person can do on the website: seven days, then the round above. It says what stands in the way, and asks when there is a balance. The person gets a mail at every address that they have proven, with the day and the page on which they keep the account. While the [mails](#mails-that-people-need) are off none leaves, and the console says so: write to them yourself. The request ends by itself when everything is erased, or when the person keeps the account.
+- **It was the wrong account, or they want to stay:** "Keep the account", at the request, takes the deletion back within the seven days, and stands in the log. The request is open again: end it with a reason. What a person has set on the website only they take back.
+- **A deletion on the website** is a request as well and stands in the same list, without a hand of ours.
+- **An address without an account** has no page there. Under `People`, `Who asked` its wish can be deleted; news of the status page end with the link in each of these mails.
+
 **After a restore of the databases** the accounts that were deleted since that copy are there again, with name and address, and nothing notices it by itself. So, before people come in again:
 
 1. Who were they? Their numbers stay in `identity-svc` for ever. Ask the database from before the restore, and when it cannot be read any more the newest copy that can: `SELECT id FROM users WHERE deleted_at > '<time of the restored copy>';`. For the hours after that newest copy, the log of `gateway-bff` has the line `an account that its owner deletes` with the `user_id`.
@@ -704,7 +712,7 @@ ON CONFLICT (user_id) DO UPDATE SET ends_at = now(), next_at = now(), gives_up =
 
 ### Mails that people need
 
-`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, GRID that somebody bought are here, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
+`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, GRID that somebody bought are here, an address was invited, something has opened, one of us has set an account to be deleted ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
 
 - **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
 - **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.
@@ -1241,7 +1249,7 @@ The access key needs read, write, list and delete in this one bucket, nothing el
 
 The network policy of `build-gateway` (section 6) lets it reach `iogrid-minio:9000` and addresses on the internet on 443. A store at another place inside the cluster needs a row in `infra/k8s/connections.yaml` and a rule first; until then it counts as away (7.5).
 
-**A customer's API key for builds** is made by hand until billing-svc does it: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `workspace` is the UUID of his workspace, which pays: any other text gets no order, and the log says so at the start. `user` is the customer's user id. The workspace needs credit before its first build ([section 8](#8-credit-for-ios-builds-and-alarms)). The key goes to the customer on a private way, never into Git or an issue. A key of the VPN page is unknown there and gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
+**A customer's API key for builds** he makes himself on the website, with the scope `builds` and, if he wants, a limit of GRID for 24 hours. `billing-svc` says whether it is good: while that is away such a key gets `503`, and the tool asks again. One from the operator also opens phones, links and programs. It is made by hand: a long random text (`openssl rand -hex 32`) as one more line `key=workspace:user:plan` in `BUILD_GATEWAY_STATIC_API_KEYS` of build-gateway, then a restart. `workspace` is the UUID of his workspace, which pays: any other text gets no order, and the log says so at the start. `user` is the customer's user id. The workspace needs credit before its first build ([section 8](#8-credit-for-ios-builds-and-alarms)). The key goes to the customer on a private way, never into Git or an issue. A key from the website that is not for builds gets `401 invalid_api_key`. The keys lie there in clear text. One is taken back by deleting its line and a restart. One with fewer than 24 characters is reported in the log at the start, by its workspace: replace it.
 
 ### 7.2 The edge
 
@@ -1319,6 +1327,8 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
 
 **That is no way around a stop by ioGrid.** A suspended machine that its owner removes stays suspended, and cannot be added again until an administrator has lifted that.
 
+**An administrator stops a computer** with "Stop this computer" on its page in the console (`Network`, then `Computers`), with a reason that its owner reads. From then on it gets no new build, phone or program, no new VPN connection, and within about a minute no iPhone of somebody else comes to it for help with signing in. What runs there goes to its end; a customer's program without an end moves to another computer. "Let it work again" lifts it. The stop lies on the key of the computer: taking it out and adding it again, also under another account, changes nothing. A computer whose owner has deleted the folder of the program makes a new key, and then it is a new computer that is not stopped: look at what an owner adds after a stop. It is not the suspension above, which voids the key and cuts off everything that runs at once.
+
 The program stays on the Mac until somebody runs `iogridd uninstall` there. That does not tell the server: the machine then stands in the owner's list as not reachable until he removes it.
 
 ### 7.5 Limits
@@ -1339,7 +1349,7 @@ One customer must not be able to fill the store or the memory for all others. Th
 | `BUILD_GATEWAY_PHONES_MAX_STORED_MB` | 1000 | the saved data of all phones together, each with the version before. **A share of its own:** it is not in `_MAX_STORED_MB` and takes no room from the builds, nor they from it. A phone is not opened when there is no room for its next save | to the Mac `507 store_full`; to the owner `store_full` |
 | `BUILD_GATEWAY_PHONES_MAX_CUSTOMER_MB` | 500, and at most half of `_PHONES_MAX_STORED_MB` | of that, the share of one workspace. With more it opens no phone until it has deleted one. One save may have half of a share, for a phone keeps two. With what its open phones save a workspace can get above it: by a share for each phone that it may have open at a time (`BUILD_GATEWAY_DEMO_ORDERS` less one). So `_PHONES_MAX_STORED_MB` should be eight shares | to the owner `too_much_kept`; to the Mac `413 too_large` |
 | `BUILD_GATEWAY_MAX_OPEN_BUILDS` | 20 | builds of one customer that have not ended | `429 too_many_builds` |
-| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log, on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
+| `BUILD_GATEWAY_MAX_LOG_READERS` | 20 | connections of one customer that follow a log or wait for a build (`?wait=`), on each replica; all together have 100 there | `429 too_many_log_readers`, for all together `503 busy` |
 | `BUILD_GATEWAY_MAX_LIST` | 100 | builds in one answer of `GET /v1/builds` | a shorter list |
 
 `build-gateway` counts in its database (table `build_gateway_files`) what the store holds and what is on its way there, and decides before a transfer begins. A file that is sent again counts once. A replica that is stopped takes its unfinished files out of the count before it ends; what a killed one leaves, another one deletes after five to seven minutes. The quota of the bucket is only the last fence: MinIO measures it now and then, so several files can pass it at once. `BUILD_GATEWAY_MAX_STORED_MB` and `BUILD_GATEWAY_PHONES_MAX_STORED_MB` together have to be below that quota, and the quota below the free space of the disk, above all where the database's backups are on the same disk. The disk itself needs an alarm of its own; nothing here watches it.
@@ -1395,7 +1405,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_OPEN` | build-gateway | 20 | demos in all, with those that wait: `503 busy` |
 | `BUILD_GATEWAY_DEMO_PER_WORKSPACE` | build-gateway | 2 | of one workspace at a time, and of one person in all his workspaces: `429 too_many_for_workspace` |
 | `BUILD_GATEWAY_DEMO_LINKS_PER_BUILD` | build-gateway | 5 | links of one build that live. The results of a build are kept as long as one of them does |
-| `BUILD_GATEWAY_DEMO_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 15, 30 | from the begin on the Mac to the picture; in the line. A phone that shows its picture has no time limit. `_MINUTES`, `_IDLE_SECONDS`, `_LINK_DAYS`, `_LINK_STARTS` and `_PER_WORKSPACE_DAY` are not read any more: the maker of a link may set such a limit for himself, nobody else does |
+| `BUILD_GATEWAY_DEMO_START_MINUTES`, `_WAIT_MINUTES` | build-gateway | 15, 30 | from the begin on the Mac to the picture; in the line, which there is only while a connected Mac could run it. A phone that shows its picture has no time limit. `_MINUTES`, `_IDLE_SECONDS`, `_LINK_DAYS`, `_LINK_STARTS` and `_PER_WORKSPACE_DAY` are not read any more: the maker of a link may set such a limit for himself, nobody else does |
 | `BUILD_GATEWAY_DEMO_FREE_START_MINUTES` | build-gateway | 60 | a phone costs from its first picture on. In 24 hours the starts of a workspace, and of a person, may take so many minutes longer than they had phones; then `429 too_many_starts`. The phones that somebody owns and those of his links count each by themselves. A start that failed after our program was there counts for 5 minutes at most, so 12 of them in a day are allowed. After a fault of ours that made more of them fail, raise it for a day |
 | `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
 | `BUILD_GATEWAY_DEMO_KIT_ANDROID` | build-gateway | | the program for the machines that show Android apps (7.7). Without it there are no demos of those |
@@ -2034,7 +2044,7 @@ RETURNING owner_user_id;
 
 ## 11. New versions of the provider program
 
-A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). Publishing a release gives it to nobody who has the program already.
+A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). So does a computer with Linux where the install command has put a program that knows our key ([ADR 0029](adr/0029-a-linux-computer-updates-itself.md)); what this section says of Macs holds there too. Publishing a release gives it to nobody who has the program already.
 
 The page "Versions" of the admin console (in its foot, and from `Today`) shows and does what this section says. The same without a browser:
 
@@ -2080,7 +2090,7 @@ versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start 
 
 More than three Macs by name count as a share. The log keeps who has insisted. To stop is never refused.
 
-After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows, where the owner reads the command: nothing comes by itself there.
+After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows; without it a share is one of Macs. Look first that the release has `iogridd.json.sig`: without it Linux says "fetching" with a reason, and with `must` it gets no orders. Windows, Alpine, the .deb and the .rpm get nothing by themselves: `versions` says "offered", and the owner reads what to do.
 
 ### 11.2 To stop it
 
@@ -2097,26 +2107,28 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
 | `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
-| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
+| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed, on Linux 600), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
 | `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
 | `not there` | It has said nothing for five minutes |
 
 The version is what the program says of itself. Nothing proves what runs on somebody else's computer.
 
-On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did.
+On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did. On Linux that is `journalctl -u iogrid-update`.
 
 ### 11.4 Settings
 
-`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, which is built into the program.
+`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, and Linux what `iogridd.json` beside it names. That address is built into the program.
 
 ---
 
 ## 12. Macs that their owners have paused on the website
 
-An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it.
+An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it: `says_paused` is what its program said of that with its last heartbeat.
 
-While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first.
+Either pause also ends new VPN connections: `vpn-svc` asks `providers-svc` before it gives a customer a computer, writes a paused one down as `stopped` in `vpn_providers`, and takes another. Connections that are open go to their end. The computer gets new ones again with its first report after the pause, within half a minute.
+
+While `providers-svc` does not answer, `workloads-svc` goes by its last answer for each machine: one that was paused, or must have a new version, gets nothing new until there is an answer again. If `workloads-svc` starts again in that time, it has had none, and then only what the program itself knows of its pause counts. So start `providers-svc` first. `vpn-svc` does the same: it goes by its last answer, and without one it takes the computer for not paused.
 
 ### 12.1 The way back to an older website
 

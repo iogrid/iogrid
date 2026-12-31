@@ -96,15 +96,17 @@ export const kind = (m: HomeMac) => (m.mac ? "Mac" : "computer");
 
 const AT_THE_MAC = "It goes on only there: “iogridd resume” in its Terminal.";
 
+/** A pause closes no connection of a customer. Which are open is not known here, only that there may be some. */
+export const openLines = (m: HomeMac) => (m.about.does.connection ? " Internet connections that others still have open there go to their end." : "");
+
 /** The two pauses are two: the website ends only its own. */
 function paused(m: HomeMac): Says {
-  const it = { is: "is paused.", short: "is paused" };
+  const says = (text: string): Says => ({ is: "is paused.", short: "is paused", text: text + openLines(m) });
   const { here, at, there } = m.paused ?? { here: false, there: true };
-  if (!here) return { ...it, text: `It was paused at the ${kind(m)} itself. ${AT_THE_MAC}` };
+  if (!here) return says(`It was paused at the ${kind(m)} itself. ${AT_THE_MAC}`);
   const you = `You paused it${at ? ` ${when(at)}` : ""}`;
-  if (there) return { ...it, text: `${you}, and it was paused at the ${kind(m)} itself too: that one ends only there, with “iogridd resume” in its Terminal.` };
-  const rest = m.now.length > 0 ? "What runs on it goes to its end, then it takes no work until you say so." : "It takes no work until you say so.";
-  return { ...it, text: `${you}. ${rest}` };
+  if (there) return says(`${you}, and it was paused at the ${kind(m)} itself too: that one ends only there, with “iogridd resume” in its Terminal.`);
+  return says(`${you}. ${m.now.length > 0 ? "What runs on it goes to its end, then it takes no work until you say so." : "It takes no work until you say so."}`);
 }
 
 /** "Phones and app builds need 8 GB of memory, and this Mac has 4." */
@@ -197,7 +199,13 @@ export function macSays(m: HomeMac): Says {
       return { is: "cannot work right now.", text, short: "not now" };
     }
     case "stopped":
-      return { is: "takes no work.", text: "ioGrid has stopped it. Write to us at support@iogrid.org.", short: "is stopped" };
+      return {
+        is: "takes no work.",
+        text: m.why
+          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new, and what runs there goes to its end. Questions? Write to us at support@iogrid.org.`
+          : "ioGrid has stopped it. Write to us at support@iogrid.org.",
+        short: "is stopped",
+      };
     case "small":
       return { is: "is connected.", text: tooSmall(m), short: "is connected" };
     default:

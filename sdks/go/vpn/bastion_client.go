@@ -379,6 +379,12 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 	return nil
 }
 
+// Session returns the coordinator's ID of the open session and the interface it runs on. Both are empty before
+// Connect and after Disconnect.
+func (c *BastionClient) Session() (id, interfaceName string) {
+	return c.sessionID, c.ifName
+}
+
 // Disconnect closes the VPN tunnel.
 func (c *BastionClient) Disconnect(ctx context.Context) error {
 	if c.ifName == "" {

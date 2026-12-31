@@ -17,8 +17,8 @@ name = "iogridd"
 path = "src/main.rs"
 
 [features]
-# For the trial of updates on a Mac that is thrown away, see iogrid-platform-mac.
-update-kit = ["iogrid-platform-mac/update-kit"]
+# For the trial of updates, see iogrid-platform-mac and iogrid-platform-linux.
+update-kit = ["iogrid-platform-mac/update-kit", "iogrid-platform-linux/update-kit"]
 # For coordinator/tests/builds: a stand-in for the Mac, and a certificate
 # authority of the test (IOGRID_TEST_CA). It does not compile into a release.
 # With IOGRID_TEST_PLACE customers' programs run in a place that is made up.
@@ -72,8 +72,8 @@ iogrid-routing = { workspace = true, features = ["routing-real", "routing-tun-fo
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 boringtun = { git = "https://github.com/cloudflare/boringtun", rev = "253f7afb2b", default-features = false }
 iogrid-anti-abuse = { workspace = true }
-# Which version is wanted, and what the service of root says about it. Linux and Windows have
-# no such service, and the same words.
+# Which version is wanted, and what the job of root says about it.
+iogrid-update = { workspace = true }
 iogrid-platform-mac = { workspace = true }
 iogrid-scheduler = { workspace = true }
 iogrid-ui-bridge = { workspace = true }

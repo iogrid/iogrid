@@ -119,5 +119,6 @@ func MountFunc(cfg MountConfig) func(r chi.Router) {
 		cfg.API.MountLeaving(r, cfg.ServiceToken, cfg.Callers)
 		cfg.API.MountKeys(r, cfg.ServiceToken, cfg.Callers)
 		cfg.API.MountActs(r, cfg.ServiceToken, cfg.Callers)
+		cfg.API.MountRequests(r, cfg.ServiceToken, cfg.Callers)
 	}
 }

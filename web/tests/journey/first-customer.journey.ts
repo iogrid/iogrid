@@ -11,6 +11,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   expect,
   type Locator,
   type Page,
@@ -46,8 +47,8 @@ let second: Person;
 
 type Person = { page: Page; id: string; workspace: string; key: string };
 
-const newContext = async () => {
-  const context = await browser.newContext();
+const newContext = async (options?: BrowserContextOptions) => {
+  const context = await browser.newContext(options);
   await followsTheDevice(context);
   return context;
 };
@@ -832,8 +833,8 @@ test("an owner buys tokens through Ping, and a build uses them", async () => {
   await expect.poll(() => arrivals(FIRST).length, { timeout: 30_000 }).toBe(1);
   const { text } = arrivals(FIRST)[0]!;
   expect(text).toContain("It was a test payment: nobody was charged.");
-  expect(text).toContain("The receipt is in your balance.");
-  expect(text).toContain(`${grid.webUrl}/balance\n`);
+  expect(text).toContain("They are in your own balance, and so is the receipt.");
+  expect(text).toContain(`${grid.webUrl}/balance?workspace=${first.workspace}\n`);
   expect(text).not.toMatch(/\b200\b|16\.00/);
 });
 
@@ -1229,7 +1230,9 @@ async function newMac(owner: string) {
 
 test("whoever earns with his Mac and buys tokens too has one wallet, the same on every page", async () => {
   test.setTimeout(300_000); // the ledger looks once a minute
-  const context = await newContext();
+  // His page counts since the first of the month, by his clock. Where he is it is noon: all of his work today is in this month.
+  const behind = new Date().getUTCHours() - 12;
+  const context = await newContext({ timezoneId: `Etc/GMT${behind < 0 ? behind : `+${behind}`}` });
   const page = await signIn(context, HAS_A_MAC);
   const [id, ws] = [await userId(page), await workspace(page)];
   const bar = page.getByTestId("bar-balance");

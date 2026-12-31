@@ -92,6 +92,9 @@ jobs:
       - name: What install.sh does on Linux, and in which account, with stand-ins
         run: installer/test/linux-service.sh
 
+      - name: The list of the programs of a release is right
+        run: installer/test/list.sh
+
       - name: Only the programs that were sent come back with a signature
         run: installer/test/same.py
 
@@ -122,6 +125,9 @@ jobs:
           mkdir unit
           sh installer/install.sh user-unit >unit/iogridd.service
           XDG_RUNTIME_DIR="$PWD/unit" systemd-analyze --user verify unit/iogridd.service
+          sudo install -m 755 /bin/true /usr/local/bin/iogrid-update
+          for kind in service path timer; do sh installer/install.sh "update-$kind" >"unit/iogrid-update.$kind"; done
+          systemd-analyze verify "$PWD"/unit/iogrid-update.*
 
   # The files that are tested, packed and published below are the ones of this job.
   # What a Mac puts into its image for Android orders. The program of a release names this file by its checksum; one that no tag
@@ -208,6 +214,10 @@ jobs:
           # Whose the packages have to be that this program takes as its own new version. Without
           # it, it takes none (docs/adr/0012).
           IOGRID_APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
+          # The public halves of the keys that sign a version for the others, the second one for the
+          # day when the key changes. Without any it takes none (docs/adr/0029).
+          IOGRID_UPDATE_KEY: ${{ vars.UPDATE_KEY }}
+          IOGRID_UPDATE_KEY_NEXT: ${{ vars.UPDATE_KEY_NEXT }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test -n "$PHONE_SHA256"
@@ -616,7 +626,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
-      # For the statement about the programs for a Mac.
+      # For the statement about the programs for a Mac and the list of the others.
       id-token: write
       attestations: write
     steps:
@@ -626,6 +636,11 @@ jobs:
           pattern: "{iogridd-*,packages-*,iogrid-phone}"
           path: files
           merge-multiple: true
+      # Our signature over it lets a computer take this version by itself (docs/adr/0029).
+      - name: The list of the programs
+        run: |
+          installer/list.sh "${{ needs.version.outputs.version }}" files >iogridd.json
+          mv iogridd.json files/
       - name: Checksums
         working-directory: files
         run: |
@@ -644,7 +659,9 @@ jobs:
       # GitHub signs that this workflow has made it, of the commit of this tag, so that the signing service can ask for it.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: mac/Mac.tar.gz
+          subject-path: |
+            mac/Mac.tar.gz
+            files/iogridd.json
       - name: The Mac programs, for the signing service
         working-directory: mac
         env:

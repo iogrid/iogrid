@@ -7,11 +7,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
 const site = "https://site.example"
+
+// somewhere is the workspace of a payment, and opens what the button to it adds to the address of the page.
+var somewhere = uuid.MustParse("0b0f8a3e-5d7c-4a51-9f63-2f2f6f1f0a11")
+
+const itself = "?workspace=0b0f8a3e-5d7c-4a51-9f63-2f2f6f1f0a11"
 
 // examples are one mail of each kind, and the ones with other words.
 var examples = []struct {
@@ -25,13 +33,19 @@ var examples = []struct {
 	{"low", news.Low, facts{Facts: news.Facts{Minutes: 4}}, "Your GRID last for 4 minutes"},
 	{"low-one", news.Low, facts{Facts: news.Facts{Minutes: 1}}, "Your GRID last for 1 minute"},
 	{"kept", news.Kept, facts{Facts: news.Facts{Day: "2027-01-25"}}, "Your phone is kept until at least 25 January"},
+	{"low-team", news.Low, facts{Facts: news.Facts{Minutes: 4}, In: balance{Workspace: somewhere, Name: "Rocket"}}, "Your GRID last for 4 minutes"},
+	{"kept-own", news.Kept, facts{Facts: news.Facts{Day: "2027-01-25"}, In: balance{Workspace: somewhere, Name: "Ann", Own: true}}, "Your phone is kept until at least 25 January"},
 	{"paid", news.Paid, facts{}, "Your GRID are here"},
 	{"paid-slow", news.Paid, facts{Facts: news.Facts{Minutes: 26}}, "Your GRID are here"},
 	{"paid-hours", news.Paid, facts{Facts: news.Facts{Minutes: 200}}, "Your GRID are here"},
 	{"paid-late", news.Paid, facts{Facts: news.Facts{Late: true}}, "Your GRID are here"},
 	{"paid-test", news.Paid, facts{Facts: news.Facts{Test: true}}, "Your GRID are here"},
+	{"paid-own", news.Paid, facts{In: balance{Workspace: somewhere, Name: "Ann", Own: true}}, "Your GRID are here"},
+	{"paid-team", news.Paid, facts{In: balance{Workspace: somewhere, Name: "Rocket <b>& Co"}}, "Your GRID are here"},
+	{"opens", news.Opens, facts{}, "Your phone is opening"},
 	{"invited", Invited, facts{}, "You are invited"},
 	{"opened", Opened, facts{What: "vpn", Page: "/vpn"}, "The VPN is open"},
+	{"leaves", Leaves, facts{At: time.Date(2027, 1, 8, 1, 20, 0, 0, time.FixedZone("", 4*3600))}, "Your account will be deleted"},
 }
 
 // advertising are words that a filter of spam counts. The sign-in codes leave from the same sender:
@@ -55,6 +69,13 @@ func TestWords(t *testing.T) {
 		shown := words(w.HTML)
 		if plain := strings.Join(strings.Fields(w.Text), " "); strings.Replace(plain, ": "+site, " "+site, 1) != withLink(shown, w.HTML) {
 			t.Errorf("%s: the two forms do not say the same:\n%s\n%s", x.name, plain, withLink(shown, w.HTML))
+		}
+		// The only thing that a link says is which balance the page shows. Whoever is not in it does not see it.
+		if x.facts.In.Workspace != uuid.Nil {
+			if !strings.Contains(w.Text, "\n"+site+"/balance"+itself+"\n") {
+				t.Errorf("%s does not open its balance:\n%s", x.name, w.Text)
+			}
+			w.Text, w.HTML = strings.Replace(w.Text, itself, "", 1), strings.Replace(w.HTML, itself, "", 1)
 		}
 		if bad := advertising.FindAllString(w.Subject+" "+w.Text, -1); bad != nil {
 			t.Errorf("%s has words that harm the sender: %q", x.name, bad)
@@ -92,6 +113,16 @@ func TestPaid(t *testing.T) {
 		test    = "It was a test payment: nobody was charged."
 		receipt = "The receipt is in your balance."
 	)
+	in := func(name string, own bool) string {
+		return kinds[news.Paid].words(facts{In: balance{Workspace: somewhere, Name: name, Own: own}}).Text[0]
+	}
+	if got, want := in("Ann — Personal", true), "They are in your own balance, and so is the receipt."; got != want {
+		t.Errorf("in the own one: %q, want %q", got, want)
+	}
+	// Nothing in a name begins a line of its own or turns the rest of the mail around.
+	if got, want := in(" Rocket\r\n\u202e& Co\x00 ", false), `They are in the balance of "Rocket & Co", and so is the receipt.`; got != want {
+		t.Errorf("in that of a team: %q, want %q", got, want)
+	}
 	for _, x := range []struct {
 		facts news.Facts
 		want  []string
@@ -134,6 +165,7 @@ func TestWrite_NothingIsMissing(t *testing.T) {
 		"no minutes":       {news.Low, facts{}},
 		"no day":           {news.Kept, facts{Facts: news.Facts{Day: "soon"}}},
 		"nothing opens":    {Opened, facts{Page: "/"}},
+		"no moment":        {Leaves, facts{}},
 		"a page elsewhere": {Opened, facts{What: "vpn", Page: "//evil.example"}},
 	} {
 		if w, err := write(c.kind, c.facts, site); err == nil && !strings.Contains(w.Text, site) {

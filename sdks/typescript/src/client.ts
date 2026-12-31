@@ -243,7 +243,7 @@ export class IogridClient {
    *
    * Distinct from the legacy daemon-driven flow at POST
    * /v1/vpn/sessions. On 503 the SDK surfaces an IogridError whose
-   * `metadata['retry-after']` carries the server's Retry-After hint —
+   * `metadata['retry_after_seconds']` carries the server's Retry-After hint —
    * use {@link retryAfterSeconds} to read it.
    *
    * ```ts

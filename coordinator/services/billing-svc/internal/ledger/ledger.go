@@ -71,10 +71,14 @@ var waitFor = map[string]string{
 	"minutes":     "the open builds hold the minutes of this key for 24 hours",
 	"open_builds": "too many open builds",
 	"submissions": "too many builds in one hour",
+	"key_limit":   "the open builds hold what this key may spend in 24 hours",
 
 	"open_programs":     "too many programs at once",
 	"programs_per_hour": "too many programs in one hour",
 }
+
+// keyLimitReached is the reason DailyLimitReached of a key that has a limit of its own.
+const keyLimitReached = "key_limit_reached"
 
 // Refusal is a "no" that stays a "no" when the same call is repeated. Any other
 // error of this package means that nobody knows: repeat the call.
@@ -376,18 +380,25 @@ const buildGateway = "build-gateway"
 // a limit for builds with a fixed time: one without is limited by the credit alone. Only what is
 // of its kind counts against an order, but for the credit.
 func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a account, needed int64) (string, error) {
+	limit, err := limitOf(ctx, tx, o.APIKey)
+	if err != nil {
+		return "", err
+	}
 	var all, allInHour, open, inHour, held, charged int
+	var spent, promised int64
 	if err := tx.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE closed_at IS NULL),
 		       count(*) FILTER (WHERE created_at > now() - interval '1 hour'),
 		       count(*) FILTER (WHERE closed_at IS NULL AND api_key = $2),
 		       count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND api_key = $2),
 		       coalesce(sum(reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2 AND first_minutes IS NULL), 0),
-		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2 AND first_minutes IS NULL), 0)
+		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2 AND first_minutes IS NULL), 0),
+		       coalesce(sum(price * charged_minutes) FILTER (WHERE api_key = $2), 0)::bigint,
+		       coalesce(sum(price * reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2), 0)::bigint
 		  FROM credit_hold
 		 WHERE workspace_id = $1 AND reserved_minutes > 0 AND kind = $3
 		   AND (closed_at IS NULL OR closed_at > now() - interval '24 hours')`,
-		o.WorkspaceID, o.APIKey, o.kind()).Scan(&all, &allInHour, &open, &inHour, &held, &charged); err != nil {
+		o.WorkspaceID, o.APIKey, o.kind()).Scan(&all, &allInHour, &open, &inHour, &held, &charged, &spent, &promised); err != nil {
 		return "", err
 	}
 	switch {
@@ -405,16 +416,34 @@ func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a accoun
 		return "", nil
 	case !o.Renewable && charged+o.Minutes > l.limits.MinutesPerDay:
 		return DailyLimitReached, nil
+	case limit != nil && spent+needed > *limit:
+		return keyLimitReached, nil
 	case inHour >= l.limits.BuildsPerHour:
 		return "submissions", nil
 	case open >= l.limits.OpenBuilds || all >= l.limits.WorkspaceOpenBuilds:
 		return "open_builds", nil
 	case !o.Renewable && charged+held+o.Minutes > l.limits.MinutesPerDay:
 		return "minutes", nil
+	case limit != nil && spent+promised+needed > *limit:
+		return "key_limit", nil
 	case a.available < needed:
 		return "credit", nil
 	}
 	return "", nil
+}
+
+// limitOf returns what the builds of the key may cost in 24 hours, nil when it has no limit of its own.
+func limitOf(ctx context.Context, q querier, key string) (*int64, error) {
+	id, err := uuid.Parse(key)
+	if err != nil { // a key from the settings of build-gateway
+		return nil, nil
+	}
+	var limit *int64
+	err = q.QueryRow(ctx, `SELECT daily_limit FROM api_key WHERE id = $1`, id).Scan(&limit)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return limit, err
 }
 
 func refuse(reason string, needed, available int64) *Refusal {
@@ -425,6 +454,9 @@ func refuse(reason string, needed, available int64) *Refusal {
 		return &Refusal{Code: reason, Message: "an operator has frozen this workspace"}
 	case DailyLimitReached:
 		return &Refusal{Code: reason, Message: "this key has used up its minutes for 24 hours"}
+	case keyLimitReached:
+		return &Refusal{Code: DailyLimitReached, Message: "this build could cost more than what is left of the limit of this key for 24 hours: " +
+			"a build with less time needs less"}
 	}
 	return &Refusal{Code: TryAgainLater, Reason: reason, Message: waitFor[reason]}
 }

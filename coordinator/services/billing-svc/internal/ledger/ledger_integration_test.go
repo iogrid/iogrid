@@ -625,6 +625,35 @@ func TestLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	try(ws, "a", 1, "", "")
+
+	// The GRID of a key with a limit of its own, here for 40 minutes: the same way as the minutes.
+	ws = l.funded(t, 1000)
+	mine, other := uuid.New(), uuid.New()
+	limit := int64(40 * minutePrice)
+	for id, most := range map[uuid.UUID]*int64{mine: &limit, other: nil} {
+		if err := store.New(l.pool).InsertApiKey(t.Context(), store.ApiKey{ID: id, WorkspaceID: ws, KeyHash: id.String(), Scope: "builds", DailyLimit: most}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first = try(ws, mine.String(), 30, "", "")
+	waits := try(ws, mine.String(), 11, TryAgainLater, "key_limit")
+	never := try(ws, mine.String(), 41, DailyLimitReached, "")
+	try(ws, other.String(), 41, "", "")
+	end(first, ws, 25)
+	try(ws, mine.String(), 16, DailyLimitReached, "")
+	try(ws, mine.String(), 15, "", "")
+	for build, code := range map[string]string{waits: TryAgainLater, never: DailyLimitReached} { // the same call gets the same answer
+		o := order(ws, 1)
+		o.BuildID, o.APIKey = build, mine.String()
+		_, err := l.Reserve(t.Context(), o)
+		refused(t, err, code, map[string]string{TryAgainLater: "key_limit"}[code])
+	}
+	if _, err := l.pool.Exec(t.Context(),
+		`UPDATE credit_hold SET created_at = now() - interval '26 hours', closed_at = now() - interval '25 hours' WHERE build_id = $1`, first); err != nil {
+		t.Fatal(err)
+	}
+	try(ws, mine.String(), 26, TryAgainLater, "key_limit")
+	try(ws, mine.String(), 25, "", "")
 }
 
 func TestAFreezeSaysWhoAndWhy(t *testing.T) {

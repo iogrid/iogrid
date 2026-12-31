@@ -19,11 +19,14 @@ type Ordered struct {
 	GitRef string `json:"git_ref,omitempty"`
 	Status Status `json:"status"`
 	// QueuePosition is 1 for the build that is next.
-	QueuePosition int        `json:"queue_position,omitempty"`
-	Failure       Failure    `json:"failure,omitempty"`
-	SubmittedAt   time.Time  `json:"submitted_at"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	QueuePosition int `json:"queue_position,omitempty"`
+	// NoneCan and CouldRun are those of View.
+	NoneCan     bool       `json:"none_can,omitempty"`
+	CouldRun    string     `json:"could_run,omitempty"`
+	Failure     Failure    `json:"failure,omitempty"`
+	SubmittedAt time.Time  `json:"submitted_at"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 	// Results are the names of what it has made and what is still here, until ExpiresAt if that is known.
 	Results   []string   `json:"results"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -37,7 +40,7 @@ func (s *Service) Ordered(ctx context.Context, workspaceID string) ([]Ordered, e
 	}
 	out := make([]Ordered, 0, len(all))
 	for _, v := range s.Views(ctx, all...) {
-		o := Ordered{ID: v.ID, Platform: v.Platform, Name: repository(v.GitURL), GitRef: v.GitRef, Status: v.Status, QueuePosition: v.QueuePosition,
+		o := Ordered{ID: v.ID, Platform: v.Platform, Name: repository(v.GitURL), GitRef: v.GitRef, Status: v.Status, QueuePosition: v.QueuePosition, NoneCan: v.NoneCan, CouldRun: v.CouldRun,
 			Failure: v.Failure, SubmittedAt: v.SubmittedAt, StartedAt: v.StartedAt, FinishedAt: v.FinishedAt, Results: []string{}}
 		if v.Status == StatusSucceeded && !v.Purging && v.PurgedAt == nil {
 			for _, a := range v.Artifacts {

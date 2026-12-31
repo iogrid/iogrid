@@ -1227,6 +1227,24 @@ func TestEnds(t *testing.T) {
 	})
 }
 
+// Whether a connected Mac can run his phone at all he reads at once, and then what kind of computer could.
+func TestStateSaysThatNoneCan(t *testing.T) {
+	e := newEnv(t)
+	v := e.visitor(e.pod())
+	e.eventually("place 1", v.has(`"place":1`))
+	if v.has("none_can")() {
+		t.Error("one can")
+	}
+	now := time.Now()
+	e.gate.do(func() {
+		e.gate.answer.State.NoneCan, e.gate.answer.State.CouldRun = true, "a Mac with macOS 26 or newer"
+	})
+	e.eventually("none can", v.has(`"none_can":true,"could_run":"a Mac with macOS 26 or newer"`))
+	if took := time.Since(now); took > 5*second {
+		t.Errorf("he reads it after %s", took)
+	}
+}
+
 // The place in the line comes with the renewal of the lease, and only when it is new.
 func TestStateGoesToTheVisitor(t *testing.T) {
 	e := newEnv(t)

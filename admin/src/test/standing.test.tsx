@@ -53,6 +53,7 @@ beforeEach(() => {
     if (path.endsWith("/receipts")) return { receipts, all: next ? 150 : receipts.length, next };
     if (path.endsWith("/money")) return { money: [], all: 0 };
     if (path.endsWith("/programs")) return { machines: [] };
+    if (path.endsWith("/requests")) return { requests: [] };
     return { accounts: [], open_holds: [] };
   });
   post.mockImplementation(async (path: string, body: { mail: string }) => {

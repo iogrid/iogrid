@@ -28,9 +28,10 @@ daemon/
     ├── workload-ios/          iOS builds, each in its own Tart VM; used on macOS only
     ├── anti-abuse/            local pre-flight filters mirroring antiabuse-svc
     ├── scheduler/             caps + calendar + idle state machine
+    ├── update/                how a new version comes by itself: what is the same on every system
     ├── ui-bridge/             axum HTTP+SSE on 127.0.0.1:7777 (`/state`, `/audit`, `/config`; `/connect`, the way back from the browser; `/services`, the page "What this Mac does")
     ├── platform-mac/          IOKit idle, the service of macOS and its account
-    ├── platform-linux/        systemd user unit paths, XScreenSaver idle (cfg-gated)
+    ├── platform-linux/        systemd user unit paths, XScreenSaver idle, the job of root for new versions (cfg-gated)
     └── platform-windows/      Windows Service paths, GetLastInputInfo idle (cfg-gated)
 ```
 

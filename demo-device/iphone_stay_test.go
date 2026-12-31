@@ -79,9 +79,7 @@ func opensIPhone(t *testing.T, service *depot.Service, before ...func(*visitOnMa
 	s.kept, err = newStay(address, phoneKey, s.work, stopped.Done())
 	must(t, err)
 	o.demo, o.stop = newDemo(s), stop
-	ctx, cancel := context.WithTimeout(stopped, time.Minute)
-	t.Cleanup(cancel)
-	go func() { o.ended <- o.demo.run(ctx) }()
+	o.runs(stopped)
 	return o
 }
 

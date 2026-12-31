@@ -52,12 +52,12 @@ func TestBuildTrust(t *testing.T) {
 
 	// What the daemon and the owner do does not change the mark.
 	got.DisplayName, got.Status = "renamed", StatusOffline
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
 	trusted(true, "after an update")
 	got.Status = StatusSuspended
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
 	trusted(false, "suspended")
@@ -67,7 +67,7 @@ func TestBuildTrust(t *testing.T) {
 
 	// Another machine of the same owner takes the row over.
 	got.Status, got.PublicKey = StatusActive, []byte("key-2")
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
 	trusted(false, "with another key")

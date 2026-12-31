@@ -193,6 +193,9 @@ func TestMoneyRoundTrip_ApiKey(t *testing.T) {
 		CreatedAt:         now,
 		LastUsedAt:        ptr(now.Add(-time.Minute)),
 		RevokedAt:         ptr(now.Add(time.Hour)),
+		Scope:             "builds",
+		UserID:            ptr(uuid.New()),
+		DailyLimit:        ptr(int64(30_000_000_000)),
 	}
 	if err := st.InsertApiKey(ctx, want); err != nil {
 		t.Fatalf("InsertApiKey: %v", err)

@@ -228,6 +228,9 @@ type MachineProgram struct {
 	Refused bool           `json:"refused"`
 	// PausedAt: since then its owner has paused it on the website.
 	PausedAt *time.Time `json:"paused_at,omitempty"`
+	// StoppedAt: since then an administrator has stopped it (store.Provider.Held), and why, for its owner.
+	StoppedAt  *time.Time `json:"stopped_at,omitempty"`
+	StoppedWhy string     `json:"stopped_why,omitempty"`
 }
 
 func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) MachineProgram {
@@ -241,6 +244,9 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 	out.Silent = now.Sub(out.SeenAt) > silentAfter
 	if !p.PausedAt.IsZero() {
 		out.PausedAt = &p.PausedAt
+	}
+	if !p.HeldAt.IsZero() {
+		out.StoppedAt, out.StoppedWhy = &p.HeldAt, p.HeldWhy
 	}
 	if p.SaidAt.IsZero() {
 		out.State = "old"

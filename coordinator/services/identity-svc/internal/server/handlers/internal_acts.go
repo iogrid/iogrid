@@ -21,9 +21,11 @@ const (
 
 // MountActs adds the log of what the people who look after ioGrid do. gateway-bff writes it, for every act and before it.
 //
-//	POST /internal/v1/acts {"by":"<user id>", "act":"POST /credit/grants", "said":{…}}    201 {"id":7}
-//	POST /internal/v1/acts/{id}/end {"status":200}                                        204
-//	GET  /internal/v1/acts?before=<id>                                                    200 {"acts":[…], "more":true}
+//	POST /internal/v1/acts {"by":"<user id>", "act":"POST /credit/grants", "said":{…}, "before":{…}}    201 {"id":7}
+//	POST /internal/v1/acts/{id}/end {"status":200, "after":{…}}                                         204
+//	GET  /internal/v1/acts?before=<id>                                                                  200 {"acts":[…], "more":true}
+//
+// "before" and "after" are how the thing stood that the act changes. They are left out where nothing changes.
 func (a *API) MountActs(r chi.Router, serviceToken string, callers *workload.Receiver) {
 	r.Group(func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
@@ -44,9 +46,10 @@ func (a *API) MountActs(r chi.Router, serviceToken string, callers *workload.Rec
 
 func (a *API) beginAct(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		By   uuid.UUID       `json:"by"`
-		Act  string          `json:"act"`
-		Said json.RawMessage `json:"said"`
+		By     uuid.UUID       `json:"by"`
+		Act    string          `json:"act"`
+		Said   json.RawMessage `json:"said"`
+		Before json.RawMessage `json:"before"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, longestAct)).Decode(&in) != nil || in.By == uuid.Nil || in.Act == "" || len(in.Act) > 300 {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "by and act are needed")
@@ -55,7 +58,7 @@ func (a *API) beginAct(w http.ResponseWriter, r *http.Request) {
 	if len(in.Said) == 0 {
 		in.Said = json.RawMessage("{}")
 	}
-	id, err := a.Store.BeginAct(r.Context(), in.By, in.Act, in.Said)
+	id, err := a.Store.BeginAct(r.Context(), in.By, in.Act, in.Said, in.Before)
 	if err != nil {
 		writeFault(w, r, err)
 		return
@@ -66,13 +69,14 @@ func (a *API) beginAct(w http.ResponseWriter, r *http.Request) {
 func (a *API) endAct(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	var in struct {
-		Status int `json:"status"`
+		Status int             `json:"status"`
+		After  json.RawMessage `json:"after"`
 	}
 	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, longestAct)).Decode(&in) != nil || in.Status < 100 || in.Status > 599 {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "id and status are needed")
 		return
 	}
-	if err := a.Store.EndAct(r.Context(), id, in.Status); err != nil {
+	if err := a.Store.EndAct(r.Context(), id, in.Status, in.After); err != nil {
 		writeFault(w, r, err)
 		return
 	}

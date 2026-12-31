@@ -120,6 +120,9 @@ func TestLooks(t *testing.T) {
 			} else if e.Workspace != uuid.Nil {
 				t.Errorf("%s names a person and a workspace: identity-svc does not take that", e.Name)
 			}
+			if e.Kind == news.Paid && e.About != team.String() {
+				t.Errorf("%s is about %s, want the workspace %s: the mail names it and opens it", e.Name, e.About, team)
+			}
 			says := fmt.Sprintf("%s %s of %s: %d minutes", e.Kind, e.Name, whose, e.Facts.Minutes)
 			if e.Facts.Late {
 				says += ", late"

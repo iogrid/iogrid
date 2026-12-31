@@ -103,10 +103,29 @@ func newWorld(t *testing.T, others ...func(*settings)) *world {
 		change(&s)
 	}
 	w.demo = newDemo(s)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	go func() { w.ended <- w.demo.run(ctx) }()
+	w.runs(context.Background())
 	return w
+}
+
+// runs starts the program. The test waits for its end before its folders are removed: until then the program writes into them.
+func (w *world) runs(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		w.ended <- w.demo.run(ctx)
+	}()
+	w.t.Cleanup(func() {
+		cancel()
+		if w.conn != nil {
+			_ = w.conn.CloseNow() // nobody reads any more, see wait
+		}
+		select {
+		case <-over:
+		case <-time.After(20 * time.Second):
+			w.t.Error("the program does not end after the test")
+		}
+	})
 }
 
 // standInsFor puts the stand-ins into the way of this test. They write what they are asked into the folder.
@@ -253,6 +272,20 @@ func (w *world) has(want ...string) {
 		}
 	}
 	w.t.Fatalf("not done, or not in this order, from %q on", left[0])
+}
+
+func TestNothingRunsOnAfterATest(t *testing.T) {
+	var w *world
+	t.Run("it leaves an open phone", func(t *testing.T) {
+		w = newWorld(t)
+		w.connected()
+		w.until("a picture", func(g got) bool { return g.picture != nil })
+	})
+	select {
+	case <-w.ended:
+	default:
+		t.Error("the program runs on")
+	}
 }
 
 func TestDemo(t *testing.T) {

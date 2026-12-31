@@ -22,9 +22,11 @@ type APIKey struct {
 	// show "iog_abcd...xyz" so the user can identify the key after
 	// creation without re-fetching the plaintext.
 	Prefix     string     `json:"prefix"`
-	Scope      string     `json:"scope,omitempty"` // "ai" or "programs": what alone it is good for
+	Scope      string     `json:"scope,omitempty"` // "ai", "programs" or "builds": what alone it is good for
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// DailyLimit is what its builds may cost in 24 hours, in nano-GRID. Zero: no limit of its own.
+	DailyLimit int64 `json:"daily_limit,omitempty,string"`
 	// Plaintext is set ONLY in the immediate response to Create. The
 	// store NEVER returns it on subsequent Get/List.
 	Plaintext string `json:"plaintext,omitempty"`
@@ -32,12 +34,19 @@ type APIKey struct {
 	NoMaker bool `json:"no_maker,omitempty"`
 }
 
+// NewKey is what a person asks for. Scope is empty or "builds"; only the latter can have a DailyLimit.
+type NewKey struct {
+	Label      string
+	Scope      string
+	DailyLimit int64
+}
+
 // APIKeyStore is the persistence interface. Phase 0 ships the in-memory
 // implementation; a Postgres-backed store will land when the
 // corresponding proto is defined.
 type APIKeyStore interface {
 	// Create makes a key for a workspace; maker is the person who does it.
-	Create(ctx context.Context, workspaceID, maker uuid.UUID, label string) (APIKey, error)
+	Create(ctx context.Context, workspaceID, maker uuid.UUID, k NewKey) (APIKey, error)
 	List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error)
 	Delete(ctx context.Context, workspaceID, id uuid.UUID) error
 	// End ends a key by its id alone, for this service itself and not for a person who names one.
@@ -63,7 +72,7 @@ func NewMemoryAPIKeyStore() *MemoryAPIKeyStore {
 
 // Create generates a fresh API key with a random 32-byte secret encoded
 // as URL-safe base64. The plaintext is returned ONCE in the result.
-func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID, _ uuid.UUID, label string) (APIKey, error) {
+func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID, _ uuid.UUID, wanted NewKey) (APIKey, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return APIKey{}, err
@@ -76,8 +85,10 @@ func (s *MemoryAPIKeyStore) Create(_ context.Context, workspaceID, _ uuid.UUID, 
 	k := APIKey{
 		ID:          uuid.New(),
 		WorkspaceID: workspaceID,
-		Label:       label,
+		Label:       wanted.Label,
 		Prefix:      prefix,
+		Scope:       wanted.Scope,
+		DailyLimit:  wanted.DailyLimit,
 		CreatedAt:   time.Now().UTC(),
 		Plaintext:   secret,
 	}

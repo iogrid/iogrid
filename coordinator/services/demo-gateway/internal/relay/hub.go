@@ -36,6 +36,7 @@ import (
 // somebody may be away who waits) comes with its answers.
 const (
 	renewEvery  = 5
+	lineEvery   = 2 // the same while he waits: with it comes whether a Mac can run his phone at all
 	warnBefore  = 30
 	firstWithin = 5  // the first message of a visitor
 	helloWithin = 10 // the first message of a device

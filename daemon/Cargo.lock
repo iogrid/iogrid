@@ -1640,6 +1640,7 @@ dependencies = [
  "iogrid-sign-in-help",
  "iogrid-transport",
  "iogrid-ui-bridge",
+ "iogrid-update",
  "iogrid-wipe",
  "iogrid-workload-ai",
  "iogrid-workload-ios",
@@ -1757,7 +1758,12 @@ name = "iogrid-platform-linux"
 version = "0.1.20"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "iogrid-update",
+ "ring",
+ "rustix",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tracing",
@@ -1768,7 +1774,7 @@ name = "iogrid-platform-mac"
 version = "0.1.20"
 dependencies = [
  "anyhow",
- "libc",
+ "iogrid-update",
  "serde",
  "serde_json",
  "tempfile",
@@ -1908,6 +1914,18 @@ dependencies = [
  "tower-http",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "iogrid-update"
+version = "0.1.20"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

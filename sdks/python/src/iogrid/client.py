@@ -132,7 +132,7 @@ class IogridClient:
                     ErrorEnvelope,
                     {"code": "INTERNAL", "message": f"HTTP {resp.status_code}"},
                 )
-            raise IogridError(resp.status_code, envelope)
+            raise IogridError(resp.status_code, _with_hint(envelope, resp))
         return resp.json()
 
     async def _stream_sse(
@@ -159,7 +159,7 @@ class IogridClient:
                         ErrorEnvelope,
                         {"code": "INTERNAL", "message": f"HTTP {resp.status_code}"},
                     )
-                raise IogridError(resp.status_code, envelope)
+                raise IogridError(resp.status_code, _with_hint(envelope, resp))
 
             buffer = ""
             async for chunk in resp.aiter_text():
@@ -330,6 +330,17 @@ class IogridClient:
                 "POST", "/v1/vpn/sessions/mobile", json=body
             ),
         )
+
+
+def _with_hint(envelope: ErrorEnvelope, resp: httpx.Response) -> ErrorEnvelope:
+    """The server says in a header how long to wait, and ``retry_after_seconds``
+    looks for it in the metadata.
+    """
+    wait = resp.headers.get("Retry-After")
+    if not wait:
+        return envelope
+    metadata = {"retry_after_seconds": wait, **(envelope.get("metadata") or {})}
+    return cast(ErrorEnvelope, {**envelope, "metadata": metadata})
 
 
 def _parse_sse_event(raw: str) -> str | None:

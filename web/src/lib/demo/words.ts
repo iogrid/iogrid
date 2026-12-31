@@ -126,13 +126,19 @@ export const NOT_THERE: Record<string, string> = {
 /** Beside the field for text, which takes nothing while the phone cannot be reached. */
 export const LOCKED = "You can type again when the phone is back.";
 
+/** "A Mac with macOS 26 or newer can". Undefined: nobody knows which. */
+export const whichCan = ({ could_run: kind }: { could_run?: string }): string | undefined => (kind ? `${kind[0]!.toUpperCase()}${kind.slice(1)} can` : undefined);
+
 /** What happens now, before the first picture. */
 export function waitingFor(s: DemoState, device?: string): string {
   if (s.state !== "waiting") {
     if (device === "booting") return `The simulated ${phoneOf(s)} is starting up.`;
     return (device && DEVICE[device]) || "A fresh machine is being prepared for you.";
   }
-  if (s.none_can) return "No machine that is connected can run this right now. It starts by itself when one is back.";
+  if (s.none_can) {
+    const which = whichCan(s);
+    return `No connected computer can run this right now.${which ? ` ${which}.` : ""} It starts by itself when one is there.`;
+  }
   // What the others wait with is nothing to him: a phone, or a build. Who stands in line before him and has
   // an order already is in both numbers, so their sum would count him twice.
   const others = Math.max(s.machine ? 0 : (s.place ?? 1) - 1, s.builds_before ?? 0);

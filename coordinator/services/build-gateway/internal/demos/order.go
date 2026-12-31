@@ -181,6 +181,10 @@ const turn = `LATERAL (SELECT
     (SELECT COALESCE(max(COALESCE(o.ordered_at, o.claimed_until)), '-infinity') FROM build_gateway_demos o WHERE (o.workspace_id = d.workspace_id OR o.person = d.person)
         AND o.order_id IS NOT NULL AND o.created_at > now() - interval '1 day') AS served) t`
 
+// stuck holds for a demo whose order waits for a Mac that is not connected. It is before nobody in the line: it takes no place on
+// a Mac that is there. When its Mac comes, more phones than Limits.Orders may run for a while; no other one begins then.
+const stuck = `none_can AND status = 'waiting'`
+
 // claim takes the next demo that may have an order and has none, or whose order never
 // got its source because a pod was stopped. One whose order was refused, because its maker
 // has too many builds, goes behind all that were not: it must not hold up the
@@ -192,7 +196,7 @@ func (s *Service) claim(ctx context.Context) (c claimed, ok bool, err error) {
 		var owned bool
 		if err := tx.QueryRow(ctx, `
 SELECT count(*) FROM build_gateway_demos
- WHERE status <> 'ended' AND (order_id IS NOT NULL OR claimed_until > now())
+ WHERE status <> 'ended' AND NOT (`+stuck+`) AND (order_id IS NOT NULL OR claimed_until > now())
     OR status = 'ended' AND NOT order_done AND order_id IS NOT NULL`).Scan(&busy); err != nil {
 			return err
 		}

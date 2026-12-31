@@ -110,6 +110,7 @@ func printUsage() {
 
 Usage:
   iogrid build --command CMD      # build the app in this folder ("iogrid build --help")
+  iogrid build --test SCHEME      # run its tests on a simulated iPhone, with a film
   iogrid phone new|open|look|tap  # use a phone in the cloud ("iogrid phone --help")
   iogrid up IMAGE --port 8080     # your program on somebody's computer, it stays ("iogrid up --help")
   iogrid run IMAGE -- ARGUMENTS   # the same, and it ends by itself
@@ -232,6 +233,10 @@ func cmdVPNConnect(args []string) {
 		coordinator = *coordinatorOverride
 	}
 
+	if state, err := openSession(); err == nil {
+		die("the VPN is on already (region %s). `iogrid vpn disconnect` ends it.", state.Region)
+	}
+
 	// Sanity-check the coordinator is reachable before starting tunnel setup
 	if err := pingCoordinator(coordinator); err != nil {
 		die("coordinator unreachable at %s: %v", coordinator, err)
@@ -267,59 +272,24 @@ func cmdVPNConnect(args []string) {
 		}
 	}
 
-	// For `iogrid vpn status`. The session's ID is not in it: the SDK does not give it out.
-	_ = writeSessionState(sessionState{Region: region, ConnectedAt: time.Now()})
-
 	fmt.Println()
-	fmt.Println("✓ VPN tunnel established. It stays open until you press Ctrl-C here.")
+	fmt.Println("✓ VPN tunnel established. It stays open until you press Ctrl-C here, or run `iogrid vpn disconnect` in another terminal.")
 	fmt.Println("  To see your new address, in another terminal: curl ifconfig.me")
 
-	ticker := time.NewTicker(*refreshInterval)
-	defer ticker.Stop()
-	var bytesIn, bytesOut uint64
-	for {
-		select {
-		case <-ctx.Done():
-			fmt.Println("\nDisconnecting...")
-			if err := client.Disconnect(context.Background()); err != nil {
-				fmt.Fprintf(os.Stderr, "disconnect: %v\n", err)
-			}
-			_ = os.Remove(sessionStatePath())
-			fmt.Println("✓ Tunnel closed.")
-			return
-		case <-ticker.C:
-			if err := client.RefreshMetrics(ctx, bytesIn, bytesOut); err != nil {
-				fmt.Fprintf(os.Stderr, "refresh: %v (will retry next tick)\n", err)
-			}
-		}
-	}
+	id, ifName := client.Session()
+	holdTunnel(ctx, client, sessionState{SessionID: id, Region: region, InterfaceName: ifName, ConnectedAt: time.Now()}, *refreshInterval)
 }
 
 func cmdVPNDisconnect(args []string) {
-	state, err := readSessionState()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "no active VPN session — `iogrid vpn status` shows nothing.")
-		os.Exit(0)
-	}
-
-	creds, err := readCredentials()
-	if err != nil {
-		die("not logged in")
-	}
-
-	fmt.Printf("Disconnecting VPN session (region=%s)...\n", state.Region)
-
-	client := vpn.NewBastionClient(creds.Coordinator, creds.CustomerID, creds.APIKey)
-	ctx, cancel := signalContext()
-	defer cancel()
-
-	if err := client.Disconnect(ctx); err != nil {
-		// Even on failure, remove the local state so we don't get stuck
-		_ = os.Remove(sessionStatePath())
+	// Longer than the coordinator may take to hear of it, which comes after the tunnel is closed.
+	switch err := endSession(40 * time.Second); {
+	case errors.Is(err, errNoSession):
+		fmt.Println("no active VPN session")
+	case err != nil:
 		die("disconnect: %v", err)
+	default:
+		fmt.Println("✓ VPN tunnel closed.")
 	}
-	_ = os.Remove(sessionStatePath())
-	fmt.Println("✓ VPN tunnel closed.")
 }
 
 // vpnRegion is a region with its machines, as GET /v1/vpn/regions lists them.
@@ -435,7 +405,7 @@ func cmdVPNDoctor(args []string) {
 		"outbound UDP or DNS may be blocked by your firewall")
 
 	// 5. existing session state
-	if state, err := readSessionState(); err == nil && state.SessionID != "" {
+	if state, err := openSession(); err == nil {
 		fmt.Printf("  ⓘ  local session_id: %s (region=%s)\n", state.SessionID, state.Region)
 	}
 
@@ -444,25 +414,20 @@ func cmdVPNDoctor(args []string) {
 }
 
 func cmdVPNStatus(args []string) {
-	state, err := readSessionState()
-	if err != nil {
+	state, err := openSession()
+	if errors.Is(err, errNoSession) {
 		fmt.Println("status: no active VPN session")
 		return
+	}
+	if err != nil {
+		die("status: %v", err)
 	}
 	creds, err := readCredentials()
 	if err != nil {
 		die("not logged in")
 	}
 
-	// Hit the coordinator for the authoritative view (#538). Falls back to
-	// local-file view if the server returns 404 (session terminated) or any
-	// network error; that way the user can still see the local state when
-	// disconnected from the internet.
-	if state.SessionID == "" {
-		fmt.Println("status: local session has no session_id (stale state)")
-		_ = os.Remove(sessionStatePath())
-		return
-	}
+	// The coordinator has the traffic and the provider (#538). Without its answer there is still what is known here.
 	c := &http.Client{Timeout: 5 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, creds.Coordinator+"/v1/vpn/sessions/"+state.SessionID, nil)
 	if err != nil {
@@ -477,8 +442,8 @@ func cmdVPNStatus(args []string) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		fmt.Println("status: session no longer exists on coordinator — cleaning local state")
-		_ = os.Remove(sessionStatePath())
+		fmt.Println("status: the coordinator has ended this session, and the tunnel is still open here. `iogrid vpn disconnect` closes it.")
+		printLocalStatus(state)
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
