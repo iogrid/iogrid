@@ -1,9 +1,9 @@
 //! How the job of the system asks the iogridd that runs how it is, and what it wants: iogridd says it
 //! to whoever opens its named pipe.
 //!
-//! Every account can make a pipe with any name. The job believes only the process that Windows has
-//! started as the service iogridd, and Windows says whose the pipe is. So the job opens nothing in
-//! the state folder, which the account of iogridd can change.
+//! The job believes only the process that Windows has started as the service iogridd, and Windows
+//! says whose the pipe is. So the job opens nothing in the state folder, which the account of
+//! iogridd can change.
 
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read};
@@ -19,16 +19,23 @@ const LIMIT: Duration = Duration::from_secs(5);
 /// Whoever has the pipe, he does not hear who calls, and can do nothing in the name of the system.
 const SECURITY_ANONYMOUS: u32 = 0;
 
-/// The pipe of the iogridd that is this process.
+/// The pipe of the iogridd that is this process. Every account can make a pipe, but one with this
+/// beginning only the account `LocalService`: so nobody else takes the name before iogridd. Microsoft
+/// describes that nowhere, so `installer/test/updates.ps1` looks whether it is so.
 pub fn pipe_of(process: u32) -> String {
-    format!(r"\\.\pipe\iogridd-{process}")
+    format!(r"\\.\pipe\ProtectedPrefix\LocalService\iogridd-{process}")
 }
 
-/// The line that this process says there. The job writes nothing: whatever listens, it gets no word.
+/// The line that this process says there.
 pub fn ask(process: u32) -> Option<String> {
+    ask_at(&pipe_of(process), process)
+}
+
+/// The same at any pipe. The job writes nothing: whatever listens, it gets no word.
+pub fn ask_at(pipe: &str, process: u32) -> Option<String> {
     let mut how = OpenOptions::new();
     how.read(true).security_qos_flags(SECURITY_ANONYMOUS);
-    let call = how.open(pipe_of(process)).ok()?;
+    let call = how.open(pipe).ok()?;
     let mut whose = 0;
     // SAFETY: the pipe is open, and the call writes one number.
     let ok = unsafe { GetNamedPipeServerProcessId(call.as_raw_handle(), &mut whose) };
