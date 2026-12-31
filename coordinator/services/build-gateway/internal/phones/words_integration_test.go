@@ -23,7 +23,9 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		vpn.NewTable(pool).EnsureSchema(t.Context()), signinhelp.NewStore(pool).EnsureSchema(t.Context())); err != nil {
 		t.Fatal(err)
 	}
-	erasetest.Shows(t, pool, store.Kept, store.NotKept, "")
+	erasetest.Shows(t, pool, store.Kept, store.NotKept,
+		// The fingerprint of a certificate that is in every copy of an app, whether a key has made a phone, and the name of a key.
+		"build_gateway_app_certificates.sha256 build_gateway_phones.with_key programs.key_name")
 	erasetest.Words(t, pool, map[string]string{
 		"goes: a round deletes the row of a closed workspace, or the row that it hangs on": `
 			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
@@ -76,7 +78,10 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_devices.pass_hash vpn_devices.provider_id
 		`,
 		"stays: only hashes, and nobody can say whose they are": `
-			sign_in_help_phones.phone_hash sign_in_help_phones.place_hash sign_in_help_phones.ticket_hash
+			sign_in_help_locked_seats.seat_hash sign_in_help_phones.phone_hash sign_in_help_phones.place_hash sign_in_help_phones.ticket_hash
+		`,
+		"goes: signinhelp.Keep deletes the row after 30 days, whoever it is. Only hashes until then, and nobody can say whose they are": `
+			sign_in_help_seats.phone_hash sign_in_help_seats.seat_hash
 		`,
 		"goes: Build.forget empties what the customer wrote; the times, the computer, the payment and the id of whoever ordered it stay, which leads to nobody": `
 			build_gateway_builds.record

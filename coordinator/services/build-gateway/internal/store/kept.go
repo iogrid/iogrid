@@ -57,6 +57,8 @@ var NotKept = map[string]string{
 	"program_logs":                    "the text of a program: as with a build",
 	"program_lines":                   "the number of a computer and a hash; providers-svc names the computers of a person",
 	"sign_in_help_phones":             "only hashes, and nobody can say whose they are",
+	"sign_in_help_seats":              "only hashes, each for 30 days, and nobody can say whose they are",
+	"sign_in_help_locked_seats":       "only hashes, and nobody can say whose they are",
 }
 
 // KeptBy answers POST /internal/v1/people/kept.
