@@ -1336,8 +1336,8 @@ offer 0.1.5
 printf '%s\n' "an iOS build since 14:05, a phone since 14:10" "a phone since 14:10" >"$MAC/here"
 go me
 same "$rc" 0 "it waits for the end"
-says "This Mac works for customers right now: an iOS build since 14:05, a phone since 14:10. A new program ends that"
-says "waits for the end, up to 60 minutes. Nothing new begins here meanwhile."
+says "This Mac works for customers right now: an iOS build since 14:05, a phone since 14:10. This waits until nothing of it runs, for up to 60 minutes. Nothing new begins here meanwhile. A phone tells its user and closes within some minutes, and everything else goes on to its end."
+says "IOGRID_WAIT=0 in front of 'sh'. That cuts all of that, and what is not saved or finished is lost for them."
 says "Still running for customers: a phone since 14:10."
 says "Nothing runs for a customer any more. The installation goes on."
 same "$(cat "$MAC/here")" "" "what still ran when it stopped the old program"
@@ -1359,7 +1359,9 @@ same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.5 (test)" "the pr
 its_program=$work/www/latest/iogridd-darwin-arm64
 chmod 755 "$its_program"
 for_person=me by_root customers
-same "$rc $(cat "$work/out")" "0 a phone since 14:10" "what the package hears"
+same "$rc $(sed -n 1p "$work/out")" "0 This Mac works for customers right now: a phone since 14:10." "what the package hears"
+says "goes on by itself when nothing of it runs any more. Nothing new begins here meanwhile. A phone tells its user and closes within some minutes"
+says "Not to wait cuts all of that, and what is not saved or finished is lost for them."
 rm "$MAC/here"
 for_person=me by_root customers
 same "$rc $(cat "$work/out")" "0 " "what the package hears when nobody is here"
@@ -1368,12 +1370,14 @@ same "$rc $(cat "$work/out")" "0 " "what the package hears when nobody is here"
 touch "$MAC/older"
 printf '%s\n' "iOS builds: building (2 at the moment); no more now" >"$MAC/here"
 for_person=me by_root customers
-same "$rc $(cat "$work/out")" "0 builds or phones (2)" "what the package hears from an older program"
+same "$rc $(sed -n 1p "$work/out")" "0 This Mac works for customers right now: builds or phones (2)." "what the package hears from an older program"
+says "The program that runs can still take something new meanwhile."
+! grep -q "tells its user" "$work/out" || fail "an older program tells nobody, and it says so"
 its_program=
 echo "Android phones: in use (1 at the moment)" >"$MAC/here"
 go me IOGRID_WAIT=0
 same "$rc" 0 "it does not wait"
-says "This ends what runs on this Mac for customers: phones (1)."
+says "This cuts what runs on this Mac for customers: phones (1)."
 same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.6 (test)" "the program that does not wait"
 echo "passed: nobody cuts a customer without a word"
 }
