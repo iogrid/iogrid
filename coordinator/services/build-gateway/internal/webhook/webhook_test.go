@@ -9,6 +9,19 @@ import (
 	"time"
 )
 
+// A name can lead to a host inside of the cluster, and nobody has looked at that before.
+func TestDeliver_ToThePublicInternetOnly(t *testing.T) {
+	inside := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a host inside was called")
+	}))
+	defer inside.Close()
+	d := NewAsyncDispatcher(t.Context(), nil, 1, 1)
+	d.maxAttempts, d.baseBackoff = 2, time.Millisecond
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		d.deliver(t.Context(), pending{url: strings.Replace(inside.URL, "127.0.0.1", host, 1), secret: "s", body: []byte("{}"), id: "1"})
+	}
+}
+
 // Only the address that the customer registered was checked. One that sends us on could
 // name a host inside of the cluster.
 func TestDeliver_DoesNotFollowRedirects(t *testing.T) {
@@ -25,6 +38,7 @@ func TestDeliver_DoesNotFollowRedirects(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	d := NewAsyncDispatcher(ctx, nil, 1, 1)
+	d.httpClient = client(nil) // the customer of this test is on this machine
 	d.maxAttempts, d.baseBackoff = 2, time.Millisecond
 	d.deliver(ctx, pending{url: customer.URL, secret: "s", body: []byte("{}"), id: "1"})
 	if len(asked) != 2 {
@@ -44,8 +58,10 @@ func TestDeliver_DoesNotReadWithoutEnd(t *testing.T) {
 	defer customer.Close()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	d := NewAsyncDispatcher(ctx, nil, 1, 1)
+	d.httpClient = client(nil)
 	begin := time.Now()
-	NewAsyncDispatcher(ctx, nil, 1, 1).deliver(ctx, pending{url: customer.URL, secret: "s", body: []byte("{}"), id: "1"})
+	d.deliver(ctx, pending{url: customer.URL, secret: "s", body: []byte("{}"), id: "1"})
 	if took := time.Since(begin); took > 5*time.Second {
 		t.Errorf("it took %s", took)
 	}
