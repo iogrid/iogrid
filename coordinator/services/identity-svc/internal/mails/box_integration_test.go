@@ -399,6 +399,17 @@ func TestTheMailOfAPaymentOpensItsBalance(t *testing.T) {
 	pays("for herself", hers, "ann@example.org", own, at(hers))
 	pays("for the team", team, "ann@example.org", `They are in the balance of "Rocket & Co", and so is the receipt.`, at(team))
 
+	// What runs out and what is kept opens the balance that it is about, too.
+	for _, in := range []uuid.UUID{hers, team} {
+		for kind, facts := range map[string]news.Facts{news.Low: {Minutes: 4}, news.Kept: {Day: "2027-01-25"}} {
+			e.tell(b, news.Event{Kind: kind, Name: kind + in.String(), About: in.String(), User: ann, At: time.Now(), Facts: facts}, news.Taken)
+			e.all(b)
+			if _, text := e.office.newest(); !strings.Contains(text, "\n"+site+at(in)+"\n") {
+				t.Errorf("%s: the mail does not open %s\n%s", kind, at(in), text)
+			}
+		}
+	}
+
 	// She has left that team: the page would refuse her, and how it is called now is not hers to know.
 	e.sql(`DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, team, ann)
 	pays("for a team that she has left", team, "ann@example.org", nobody, "/balance")

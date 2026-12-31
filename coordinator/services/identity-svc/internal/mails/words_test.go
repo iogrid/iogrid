@@ -33,6 +33,8 @@ var examples = []struct {
 	{"low", news.Low, facts{Facts: news.Facts{Minutes: 4}}, "Your GRID last for 4 minutes"},
 	{"low-one", news.Low, facts{Facts: news.Facts{Minutes: 1}}, "Your GRID last for 1 minute"},
 	{"kept", news.Kept, facts{Facts: news.Facts{Day: "2027-01-25"}}, "Your phone is kept until at least 25 January"},
+	{"low-team", news.Low, facts{Facts: news.Facts{Minutes: 4}, In: balance{Workspace: somewhere, Name: "Rocket"}}, "Your GRID last for 4 minutes"},
+	{"kept-own", news.Kept, facts{Facts: news.Facts{Day: "2027-01-25"}, In: balance{Workspace: somewhere, Name: "Ann", Own: true}}, "Your phone is kept until at least 25 January"},
 	{"paid", news.Paid, facts{}, "Your GRID are here"},
 	{"paid-slow", news.Paid, facts{Facts: news.Facts{Minutes: 26}}, "Your GRID are here"},
 	{"paid-hours", news.Paid, facts{Facts: news.Facts{Minutes: 200}}, "Your GRID are here"},

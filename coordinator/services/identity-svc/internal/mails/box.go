@@ -241,7 +241,7 @@ func (b *Box) One(ctx context.Context) (bool, error) {
 	}
 	var f facts
 	w, err := written{}, json.Unmarshal(m.facts, &f)
-	if err == nil && m.kind == news.Paid {
+	if err == nil && ofABalance[m.kind] {
 		var bad error
 		if f.In, bad = b.whereIs(ctx, m); bad != nil {
 			return true, bad // nothing has left, so it is tried again
@@ -327,6 +327,9 @@ func (b *Box) whereIs(ctx context.Context, m one) (in balance, err error) {
 	}
 	return in, err
 }
+
+// ofABalance are the kinds about the GRID of a workspace: their button opens that balance, not the one that was open last.
+var ofABalance = map[string]bool{news.Paid: true, news.Low: true, news.Kept: true}
 
 // stopped reports whether a person has switched a key off. The prefs are as the website writes them:
 // {"computer_silent":{"email":false}}.

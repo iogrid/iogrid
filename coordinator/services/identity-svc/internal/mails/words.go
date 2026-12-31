@@ -65,6 +65,14 @@ func (b balance) where() string {
 	return "They are in the balance of \"" + name + "\", and so is the receipt."
 }
 
+// button opens it. "My" would be wrong for the one of a team.
+func (b balance) button() string {
+	if b.Workspace == uuid.Nil || b.Own {
+		return "Open my balance"
+	}
+	return "Open this balance"
+}
+
 // letter is one mail: one thing to know, and at most one button.
 type letter struct {
 	Subject string
@@ -108,7 +116,7 @@ var kinds = map[string]kind{
 		return letter{
 			Subject: "Your GRID last for " + left, Head: "Your GRID last for " + left + ".",
 			Text:   []string{"A phone is open. When your GRID are used up it pauses, and everything on it is kept."},
-			Button: "Open my balance", Page: "/balance", Note: "We write this at most once a day.",
+			Button: f.In.button(), Page: "/balance", In: f.In.Workspace, Note: "We write this at most once a day.",
 		}
 	}},
 	// "At least": nothing is deleted on that day by itself.
@@ -117,14 +125,11 @@ var kinds = map[string]kind{
 		return letter{
 			Subject: title, Head: title + ".",
 			Text:   []string{"Your GRID are used up, so nothing is taken for what the phone keeps. With new GRID it goes on where it was."},
-			Button: "Open my balance", Page: "/balance",
+			Button: f.In.button(), Page: "/balance", In: f.In.Workspace,
 		}
 	}},
 	news.Paid: {news: 24 * time.Hour, words: func(f facts) letter {
-		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: "Open my balance", Page: "/balance", In: f.In.Workspace}
-		if l.In != uuid.Nil && !f.In.Own {
-			l.Button = "Open this balance"
-		}
+		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: f.In.button(), Page: "/balance", In: f.In.Workspace}
 		if f.Minutes >= long {
 			took := count(f.Minutes, "minute")
 			if f.Minutes >= 120 {
