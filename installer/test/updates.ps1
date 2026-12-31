@@ -168,7 +168,11 @@ $parts = $old.Split('.')
 $foreign, $crashes, $silent, $next = 1..4 | ForEach-Object { "$($parts[0]).$($parts[1]).$([int]$parts[2] + $_)" }
 Same $new $next 'the second version'
 
-Copy-Item (Join-Path $PSScriptRoot '..\install.ps1') (Join-Path $www 'install')
+# The installer of this test does not know where the real programs are: nothing answers at port 9.
+$real = "'https://releases.iogrid.org'"
+$text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\install.ps1'))
+if (-not $text.Contains($real)) { throw "install.ps1 does not name $real any more; change this test" }
+[IO.File]::WriteAllText((Join-Path $www 'install'), $text.Replace($real, "'http://127.0.0.1:9'"))
 Copy-Item $First (Join-Path $www "latest\$file")
 Set-Content (Join-Path $www "latest\$file.sha256") "$((Get-FileHash $First).Hash.ToLower())  $file" -Encoding ascii
 # Git may have given it the line ends of Windows, which bash does not read.
@@ -211,10 +215,12 @@ try {
 
     Step "A new computer, and the one command: $old"
     $code = (Invoke-Service '/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken' @{ owner_user_id = @{ value = $owner } }).pairingToken
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command (@(
-        "`$env:IOGRID_RELEASE_URL='$downloads'", "`$env:IOGRID_COORDINATOR_URL='$coordinator'", "`$env:IOGRID_PAIR_CODE='$code'",
-        "iwr -useb $downloads/install | iex") -join '; ') | Tee-Object -Variable words | Write-Host
+    # In its environment and not in the text of the command, see Install-With in e2e.ps1.
+    $given = @{ IOGRID_RELEASE_URL = $downloads; IOGRID_COORDINATOR_URL = $coordinator; IOGRID_PAIR_CODE = $code }
+    foreach ($name in $given.Keys) { if (-not $given[$name]) { Fail "$name is empty" }; Set-Item "Env:$name" $given[$name] }
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb $downloads/install | iex" | Tee-Object -Variable words | Write-Host
     Same $LASTEXITCODE 0 'exit code of the command'
+    foreach ($name in $given.Keys) { Remove-Item "Env:$name" }
     if ("$words" -notmatch 'new versions come by themselves') { Fail 'the installer does not say that new versions come by themselves' }
     $id = Get-ProviderId
     # Where the versions of this test are, for the job.
