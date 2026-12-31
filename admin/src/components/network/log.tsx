@@ -55,14 +55,19 @@ const ACTS: [call: RegExp, words: string][] = [
 export const actWords = (act: string) => ACTS.find(([is]) => is.test(act))?.[1] ?? act;
 
 /** The computer or the customer that it was about, when the call names one. */
-function About({ act, said }: Act) {
+export function whom({ act, said }: Pick<Act, "act" | "said">): { name: string; page: string } | null {
   const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/credit/accounts/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
   const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/providers/(${ID})`))?.[1];
-  if (customer) return <Link href={pageOfCustomer(customer) as Route}>Customer {customer.slice(0, 8)}</Link>;
+  if (customer) return { name: `Customer ${customer.slice(0, 8)}`, page: pageOfCustomer(customer) };
   const person = act.match(new RegExp(`/people/(${ID})`))?.[1];
-  if (person) return <Link href={pageOf({ user: person }) as Route}>Person {person.slice(0, 8)}</Link>;
-  if (machine) return <Link href={pageOfComputer(machine) as Route}>Computer {machine.slice(0, 8)}</Link>;
-  return <span className="soft">–</span>;
+  if (person) return { name: `Person ${person.slice(0, 8)}`, page: pageOf({ user: person }) };
+  if (machine) return { name: `Computer ${machine.slice(0, 8)}`, page: pageOfComputer(machine) };
+  return null;
+}
+
+function About(a: Act) {
+  const it = whom(a);
+  return it ? <Link href={it.page as Route}>{it.name}</Link> : <span className="soft">–</span>;
 }
 
 const word = (name: string, value: unknown) =>
