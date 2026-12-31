@@ -1,6 +1,6 @@
 import * as React from "react";
 
-import { OsInside, type Os } from "@/design";
+import { DeviceInside, OsInside, type Os } from "@/design";
 import type { ServiceKey } from "@/lib/services";
 
 /** One picture for each service: what somebody gets. The things in it have the same colours by day and by night. */
@@ -130,12 +130,8 @@ const builds = (
         <Bar x={110} y={y - 5} w={y === 252 ? 30 : 42} h={9} fill={INK} />
       </React.Fragment>
     ))}
-    <g color={WHITE}>
-      <OsInside os="ios" x={224} y={250} size={62} />
-    </g>
-    <g color={ROBOT}>
-      <OsInside os="android" x={306} y={252} size={62} />
-    </g>
+    <DeviceInside os="ios" x={204} y={192} height={120} />
+    <DeviceInside os="android" x={280} y={192} height={120} />
   </>
 );
 

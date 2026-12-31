@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Button, ButtonLink, Details, Facts, Head, Input, Section, Trouble } from "@/design";
+import { Button, ButtonLink, Details, Facts, Head, Input, Machine, Section, Trouble } from "@/design";
 import { formatBytes } from "@/lib/format";
 import { useNow } from "@/lib/look";
 import { ago, count } from "@/lib/words";
@@ -184,7 +184,10 @@ function Computers({ all, now }: { all: Computer[] | null; now: number }) {
           {rows.map((c) => (
             <tr key={c.id} data-testid="computer">
               <th scope="row">
-                <Link href={pageOfComputer(c.id) as Route}>{c.name}</Link>
+                <span className="withos">
+                  <Machine platform={c.platform} name={c.name} />
+                  <Link href={pageOfComputer(c.id) as Route}>{c.name}</Link>
+                </span>
               </th>
               <td>{c.place || <span className="soft">not known</span>}</td>
               <td>{c.there ? "Yes" : <span className="soft">No, seen {ago(c.seen, now)}</span>}</td>

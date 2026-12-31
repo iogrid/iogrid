@@ -142,15 +142,15 @@
   }
   .field.bad {
     --bg: var(--bad-pale);
-    --fg: #0E1A1E;
-    --soft: #653A33;
-    --line: #E4B9B0;
-    --edge: #95655D;
+    --fg: #FBEBE8;
+    --soft: #E2B5AD;
+    --line: #5E302A;
+    --edge: #A9776F;
   }
   .field.ink {
-    --bg: #0E1A1E;
+    --bg: #111D46;
     --fg: #FFFFFF;
-    --soft: #B7C8CC;
+    --soft: #B7C3E0;
     --line: rgba(255, 255, 255, 0.24);
     --edge: rgba(255, 255, 255, 0.7);
   }
@@ -441,11 +441,9 @@
     width: auto;
     height: 1em;
   }
-  .os.win > svg {
-    height: 0.84em;
-  }
-  .os.linux > img {
-    height: 1.06em;
+  /* A device is as wide as its box. In a list all of them take the same room, so that the names begin in one line. */
+  .os.dev {
+    width: 1.25em;
   }
   .withos {
     display: flex;
@@ -453,11 +451,10 @@
     gap: 0.4em;
   }
   .withos > .os {
-    font-size: 1.15em;
+    font-size: 1.4em;
   }
-  /* The head is dark in light mode too, and Tux is black. */
-  .field.ink .os.linux > img {
-    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  th > .withos > .os {
+    font-size: 1.9em;
   }
   .w {
     flex: 1 1 200px;
@@ -852,24 +849,6 @@
   }
 }
 
-/* In the dark: only what the values do not already say. */
-@media (prefers-color-scheme: dark) {
-  :where(.io) {
-    /* Tux is black: a light line around him */
-    .os.linux > img {
-      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
-    }
-    .field.bad {
-      --fg: #FBEBE8;
-      --soft: #E2B5AD;
-      --line: #5E302A;
-      --edge: #A9776F;
-    }
-    .field.ink {
-      --bg: #1B2C31;
-    }
-  }
-}
 
 /* ---------- What only this app has. ---------- */
 :where(.io) {

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { OWNER_PERCENT, TEST_MONEY } from "@/content/products";
-import { ButtonLink, Details, Field, Flow, OsSign, Section } from "@/design";
+import { ButtonLink, Details, Field, Flow, Device, Section } from "@/design";
 import { isClosed } from "@/lib/closed";
 import { ask, door, MY } from "@/lib/door";
 import { ComeIn } from "@/outside/come-in";
@@ -58,7 +58,7 @@ export default function PhonePage() {
             </ButtonLink>
           </div>
           <div className="macp">
-            <OsSign os="mac" />
+            <Device os="mac" />
           </div>
         </Field>
         <div className="lk a field night on">

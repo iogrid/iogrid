@@ -11,7 +11,7 @@ import { Globe, HowMany, LivePlaces } from "@/outside/world/world";
 import { useAdmin, useInSight, useMe } from "@/components/layout/frame";
 import { title, whenLine } from "@/components/balance/lines";
 import {
-  atMost, Button, ButtonLink, Foot, Ledger, Name, News, OsSign, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, TopLine, useSay,
+  atMost, Button, ButtonLink, Foot, Ledger, Name, News, Device, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, TopLine, useSay,
   type LedgerLine,
 } from "@/design";
 import { PlusSign } from "@/design/icons";
@@ -302,7 +302,7 @@ function Computers({ macs }: { macs: HomeMac[] }) {
           <li key={name}>
             <Link href={href as Route}>
               <span className="pic">
-                <OsSign os={system} />
+                <Device os={system} />
               </span>
               <b>{name}</b> <small>{says}</small>
             </Link>
@@ -329,7 +329,7 @@ function Computers({ macs }: { macs: HomeMac[] }) {
         <Link href={NEW_MAC as Route}>
           <span className="pic">
             {KINDS.map(({ system }) => (
-              <OsSign key={system} os={system} />
+              <Device key={system} os={system} />
             ))}
             <PlusSign />
           </span>
@@ -536,7 +536,7 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
               <li key={kind}>
                 <div className="c">
                   <span className="pic">
-                    <OsSign os={kind} />
+                    <Device os={kind} />
                   </span>
                   <b>{KIND[kind]}</b> <small>in my browser</small>
                 </div>
@@ -629,7 +629,7 @@ function OnePhone({ phone, children }: { phone: MyPhone; children: React.ReactNo
     <PhoneCard
       name={name}
       says={phoneSays(phone)}
-      picture={<OsSign os={platform === "android" ? "android" : "ios"} mark={isOpen(phone) ? undefined : "paused"} />}
+      picture={<Device os={platform === "android" ? "android" : "ios"} mark={isOpen(phone) ? undefined : "paused"} />}
     >
       {children}
     </PhoneCard>
