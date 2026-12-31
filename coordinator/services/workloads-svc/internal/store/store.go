@@ -301,6 +301,8 @@ type Mac struct {
 	// ProgramPollAt is when it asked for programs alone, see Part. LastPollAt is then that of its other
 	// question, and in what the store returns the later one of both.
 	ProgramPollAt time.Time
+	// BackAt is since when it is back after it had not asked for a while, zero if it never was away.
+	BackAt time.Time
 }
 
 // Part is what a question of a computer is about, and so is the answer. A computer may have two that ask: one
@@ -997,6 +999,7 @@ func (m *memStore) SaveMac(_ context.Context, mac *Mac) error {
 	case PartPrograms:
 		next = known
 		next.ProviderID, next.Protocol, next.Trusted, next.OwnerUserID = mac.ProviderID, mac.Protocol, mac.Trusted, mac.OwnerUserID
+		next.BackAt = mac.BackAt
 		next.Program, next.Country, next.Address, next.ProgramPollAt = mac.Program, mac.Country, mac.Address, mac.LastPollAt
 		if known.LastPollAt.IsZero() {
 			next.Platforms, next.OffDone = []string{}, -1
