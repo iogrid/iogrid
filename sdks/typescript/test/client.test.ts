@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { IogridClient, IogridError } from '../src/index.js';
+import { IogridClient, IogridError, retryAfterSeconds } from '../src/index.js';
 
 /**
  * Tests use a synthetic `fetch` injected into the client. They cover the
@@ -210,15 +210,14 @@ describe('IogridClient', () => {
       })
     );
     const c = new IogridClient({ apiKey: 'iog_test', fetch: fetchFn });
-    await expect(
-      c.requestMobileSession({
+    const err = await c
+      .requestMobileSession({
         customer_id: '11111111-2222-3333-4444-555555555555',
         client_public_key: 'wg-pubkey-b64',
       })
-    ).rejects.toMatchObject({
-      name: 'IogridError',
-      status: 503,
-    });
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({ name: 'IogridError', status: 503 });
+    expect(retryAfterSeconds(err)).toBe(15);
   });
 
   it('requestMobileSession validates required fields client-side', async () => {
