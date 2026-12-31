@@ -79,7 +79,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
             <InternetLine mac={mac} />
             {!mac.mac && never(mac) ? null : (
               <div className="mt-6">
-                <Details title="Never do a kind of work" open={mac.state === "off" || !!mac.space || never(mac)}>
+                <Details title="Never do a kind of work" open={mac.state === "off" || !!mac.space || never(mac) || !!mac.about.only}>
                   <div style={{ color: "var(--fg)" }}>
                     <May mac={mac} again={again} />
                   </div>

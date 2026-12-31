@@ -29,6 +29,7 @@ import (
 
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -69,6 +70,9 @@ type pairingRESTResponse struct {
 	CertPEM     string `json:"cert_pem"`
 	ProviderID  string `json:"provider_id"`
 	ServerCAPem string `json:"server_ca_pem"`
+	// OnlyKinds is what the machine may do from now on. Without it there is no limit. A program that
+	// does not know the field leaves it out.
+	OnlyKinds providerauth.Limit `json:"only_kinds,omitzero"`
 }
 
 // PairDaemonREST exposes the Connect PairDaemon RPC over a flat JSON
@@ -159,6 +163,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		CertPEM:     string(resp.Msg.GetDaemonCertificate()),
 		ProviderID:  resp.Msg.GetProvider().GetId().GetValue(),
 		ServerCAPem: string(resp.Msg.GetServerCaBundle()),
+		OnlyKinds:   limitOf(resp.Msg.GetProvider().GetOnlyKinds()),
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

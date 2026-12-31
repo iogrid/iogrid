@@ -2173,6 +2173,15 @@ curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<the code> sh
 
 **A Mac that is there already** gets the limit when the same command runs on it with such a code. That starts its program again, so its open connections end. After two minutes at the latest it gets no new traffic of the proxy and no new build that it may not have, and customers' programs are taken from it. The VPN chooses it no more after six minutes. A build that runs goes to its end.
 
+**What its owner sees.** His page says it in one sentence: "This Mac was added for iPhone builds and nothing else. No switch here or on the Mac changes that. To use it for more, write to us at support@iogrid.org." What the limit leaves out stands there as "Not on this one", without a word about a switch. The answer to the pairing names the limit too (`only_kinds`). The program of the Mac hears `403 kind_not_allowed` at the services that it may not use, and never that it should be paired again.
+
+**To lift it**, when its owner has written to us and it is to do more. Nobody can do this but whoever may write to the database. It counts within two minutes, and then its owner switches on at the Mac what he wants:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "UPDATE providers SET only_kinds = NULL WHERE public_key = (SELECT public_key FROM providers WHERE id = '$PROVIDER_ID') RETURNING id"
+```
+
 **Where the limit ends.** A computer that is wiped, or whose program makes a new key, is a new computer to us. Pair it with a new code from here, never with one from the website.
 
 Look at the limits, and at the codes that were made here:

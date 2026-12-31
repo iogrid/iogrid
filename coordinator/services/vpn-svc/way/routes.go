@@ -111,6 +111,9 @@ func hash(secret string) []byte {
 func (h *Hub) way(w http.ResponseWriter, r *http.Request) {
 	l, err := h.who(r)
 	if err != nil {
+		if providerauth.RefuseKind(w, err) {
+			return
+		}
 		if errors.Is(err, ErrNoDevice) || errors.Is(err, providerauth.ErrInvalid) {
 			svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "this computer or device is not known here")
 			return
@@ -443,7 +446,8 @@ func answer(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// Homes says which computer shows a credential: providers-svc knows the keys.
+// Homes says which computer shows a credential: providers-svc knows the keys, and which of them may give their
+// internet away at all.
 func Homes(providersURL, serviceToken string) func(ctx context.Context, credential string) (id string, err error) {
 	keys := providerauth.RemoteKeys(providersURL, serviceToken, providerauth.KindBandwidth)
 	return func(ctx context.Context, credential string) (string, error) {

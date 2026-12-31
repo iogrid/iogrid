@@ -51,6 +51,29 @@ func (*RemovedError) Error() string { return "providerauth: its owner has remove
 // Is makes everybody refuse it who does not ask for more.
 func (*RemovedError) Is(target error) bool { return target == ErrInvalid }
 
+// KindError is the ErrInvalid of a provider whose limit leaves out the work of the service that it calls. Key says
+// whose call it was: Verify returns this error only to whoever has that key, so nobody else learns of the limit.
+type KindError struct{ Key []byte }
+
+func (*KindError) Error() string {
+	return "providerauth: the limit of the provider leaves this kind of work out"
+}
+
+// Is is as for a RemovedError.
+func (*KindError) Is(target error) bool { return target == ErrInvalid }
+
+// RefuseKind answers a KindError: 403, with words that send nobody to pair his computer again, because that changes
+// nothing. It returns false for every other error, and then it has answered nothing.
+func RefuseKind(w http.ResponseWriter, err error) bool {
+	var limited *KindError
+	if !errors.As(err, &limited) {
+		return false
+	}
+	svcauth.Error(w, http.StatusForbidden, "kind_not_allowed",
+		"this computer was added for other work only; no switch on it and no other pairing changes that")
+	return true
+}
+
 var idRe = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // KeyFunc returns the public key (SubjectPublicKeyInfo, DER) stored for a
@@ -88,7 +111,10 @@ func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
 		return "", ErrInvalid
 	}
 	der, err := keys(ctx, id)
-	if err != nil {
+	var limited *KindError
+	if errors.As(err, &limited) {
+		der = limited.Key
+	} else if err != nil {
 		return "", err
 	}
 	pub, err := x509.ParsePKIXPublicKey(der)
@@ -99,17 +125,22 @@ func Verify(ctx context.Context, token string, keys KeyFunc) (string, error) {
 	if !ok || !ecdsa.VerifyASN1(ec, digest(id), sig) {
 		return "", ErrInvalid
 	}
+	if limited != nil {
+		return "", limited
+	}
 	return id, nil
 }
 
 // Authenticate returns the provider that sent the request. If the credential
-// is not valid it answers the request itself (401, or 503 when the key could
-// not be looked up, so that the daemon tries again) and returns false.
+// is not valid it answers the request itself (401, 403 when the provider may not
+// do this kind of work, or 503 when the key could not be looked up, so that the
+// daemon tries again) and returns false.
 func Authenticate(w http.ResponseWriter, r *http.Request, keys KeyFunc) (string, bool) {
 	id, err := Verify(r.Context(), svcauth.Bearer(r.Header), keys)
 	switch {
 	case err == nil:
 		return id, true
+	case RefuseKind(w, err):
 	case errors.Is(err, ErrInvalid):
 		svcauth.Error(w, http.StatusUnauthorized, "unauthenticated",
 			"a valid provider credential is required; upgrade iogridd and pair this host")
@@ -183,7 +214,7 @@ type entry struct {
 }
 
 // NewRemote asks the providers-svc at this address, for a service that is there for one kind of work:
-// a provider whose limit does not allow this kind is not known there.
+// a provider whose limit does not allow this kind does not get in there, and hears why.
 func NewRemote(providersURL, serviceToken, kind string) *Remote {
 	return &Remote{
 		url: providersURL, kind: kind, now: time.Now, cache: map[string]entry{},
@@ -195,7 +226,7 @@ func NewRemote(providersURL, serviceToken, kind string) *Remote {
 func (r *Remote) Key(ctx context.Context, id string) ([]byte, error) {
 	p, err := r.find(ctx, id)
 	if err == nil && r.leavesOut(p) {
-		return nil, ErrInvalid
+		return nil, &KindError{Key: p.PublicKey}
 	}
 	return p.PublicKey, err
 }

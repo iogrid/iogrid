@@ -47,6 +47,12 @@ func TestHomes_OnlyThoseThatMay(t *testing.T) {
 			if c.may && (got != id || err != nil) || !c.may && !errors.Is(err, providerauth.ErrInvalid) {
 				t.Errorf("%q, %v", got, err)
 			}
+			// One that may not hears that, and not that nobody knows it.
+			w := newWorld(t, &Memory{}, func(cfg *Config) { cfg.Home = Homes(providers.URL, "a token") })
+			w.stands(id, "ann", "DE")
+			if code, said := w.call(http.MethodGet, "/v1/vpn/way", credential, nil); (code == http.StatusForbidden && said["code"] == "kind_not_allowed") == c.may {
+				t.Errorf("%d %v", code, said)
+			}
 		})
 	}
 }

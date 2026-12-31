@@ -6,8 +6,9 @@ import Link from "next/link";
 import { Details, Row, Rows, Switch, Tag, useSay } from "@/design";
 import { MAC_NEEDS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
-import { needs, never } from "@/lib/home/macs";
+import { limitOf, needs, never } from "@/lib/home/macs";
 import { onMachine } from "@/lib/home/use-pauses";
+import { leaves } from "@/lib/machine";
 import { COUNTS_DOWN, makeRoom } from "@/lib/space";
 import { OwnDevicesRow } from "@/components/vpn/at-computer";
 import { CopyLine, Question } from "./parts";
@@ -46,6 +47,9 @@ type Service = (typeof SERVICES)[number] | typeof PHONES_ALONE;
 const servicesOf = ({ about: { phonesAlone, does } }: HomeMac): readonly Service[] =>
   phonesAlone ? [PHONES_ALONE, ...SERVICES.filter((s) => s.does === "iphone" && does.iphone)] : SERVICES;
 
+/** Whether the limit of this Mac leaves it that. */
+const mayDo = (mac: HomeMac, s: Service) => leaves(mac.about.only, s.platform === "ios" ? "IOS_BUILD" : "ANDROID_BUILD");
+
 /**
  * What a Mac does for others, and the way to switch it off from any device. Switching on needs the Mac itself
  * (docs/adr/0011): whoever has only the account cannot let programs of strangers run in the home of its owner.
@@ -54,6 +58,9 @@ const servicesOf = ({ about: { phonesAlone, does } }: HomeMac): readonly Service
 export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
   const say = useSay();
   const { does, hears } = mac.about;
+  const limit = limitOf(mac);
+  const services = servicesOf(mac);
+  const could = services.filter((s) => mayDo(mac, s));
   const [asked, setAsked] = React.useState<Service | null>(null);
   // What was switched off here, until the Mac reports in without it.
   const [sent, setSent] = React.useState<string[]>([]);
@@ -73,14 +80,22 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
       <h2 ref={title} tabIndex={-1} className="outline-none">
         What it may do
       </h2>
+      {limit ? <p className="mt-2">{limit}</p> : null}
       <Rows>
         {never(mac) && mac.lacks ? (
           <Row title="Phones and app builds" more={needs(mac, mac.lacks)}>
             <Tag>Not on this one</Tag>
           </Row>
         ) : (
-          servicesOf(mac).map((s) => {
+          services.map((s) => {
             const on = does[s.does];
+            if (!on && !mayDo(mac, s)) {
+              return (
+                <Row key={s.platform} title={s.name}>
+                  <Tag>Not on this one</Tag>
+                </Row>
+              );
+            }
             const goes = on && sent.includes(s.does);
             const newer = mac.about.phonesAlone === "newer";
             const more = goes ? "Goes off when the last one on it has ended." : on ? `On. ${s.takes}` : `Off. ${newer ? `It needs version ${MAC_NEEDS.phones.since} of the program first.` : "You can switch it on at the Mac itself."}`;
@@ -98,13 +113,13 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
           <b>The iPhone has no room yet.</b> {makeRoom(mac.space)} {COUNTS_DOWN}
         </p>
       ) : null}
-      {never(mac) ? null : (
+      {never(mac) || could.length === 0 ? null : (
         <>
           {/* An older program hears no switch: there is none beside it, and no word about one. */}
           <p className="small soft mt-3">
             {hears ? "You can switch it off from anywhere. Switching it on works only at the Mac, so nobody else can do it." : "Switching it on works only at the Mac, so nobody else can do it."}
           </p>
-          {(does.iphone || mac.about.phonesAlone) && does.android ? null : <SwitchOn mac={mac} />}
+          {could.every((s) => does[s.does]) ? null : <SwitchOn mac={mac} />}
         </>
       )}
       <Question

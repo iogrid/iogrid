@@ -35,7 +35,7 @@ Sec-WebSocket-Protocol: iogrid-vpn-1
 Authorization: Bearer <the computer's credential as for its other calls, or that of the device>
 ```
 
-`401`: not known here. A device then stops and says so; a home tries again. After every other end: again after 0.5 s, then 1, 2, 4 … 30 s, with a random half. We ask every 15 s whether the end is there (a ping); 40 s without a word end the line. An end that comes again takes the place of its older line.
+`401`: not known here. A device then stops and says so; a home tries again. `403`, `kind_not_allowed`: this computer was added for other work only, so it is no home; pairing it again changes nothing. After every other end: again after 0.5 s, then 1, 2, 4 … 30 s, with a random half. We ask every 15 s whether the end is there (a ping); 40 s without a word end the line. An end that comes again takes the place of its older line.
 
 **Text** is one JSON object with its kind in `t`. An end leaves out what it does not know.
 

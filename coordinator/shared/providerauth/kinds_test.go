@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,7 +40,16 @@ func TestLimit(t *testing.T) {
 // The limit comes with the key, also in an outage, and a service for another kind of work does not
 // know the provider.
 func TestRemote_Limit(t *testing.T) {
-	_, der := newKey(t)
+	mac, der := newKey(t)
+	credential, err := Token(provA, mac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, _ := newKey(t)
+	forged, err := Token(provA, stranger)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var limit atomic.Value
 	var down atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -83,6 +93,23 @@ func TestRemote_Limit(t *testing.T) {
 			key, err := RemoteKeys(srv.URL, "s3cret", kind)(ctx, provA)
 			if allowed && (err != nil || string(key) != string(der)) || !allowed && (!errors.Is(err, ErrInvalid) || key != nil) {
 				t.Errorf("%s, a service for %s: key %v, %v", name, kind, key != nil, err)
+			}
+			// It hears that it is known and may not, and nothing that sends it to pair again. Whoever has not its
+			// key hears nothing of the limit.
+			for who, c := range map[string]struct {
+				token string
+				want  int
+			}{"the provider": {credential, http.StatusForbidden}, "a stranger": {forged, http.StatusUnauthorized}} {
+				w, r := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)
+				r.Header.Set("Authorization", "Bearer "+c.token)
+				_, in := Authenticate(w, r, RemoteKeys(srv.URL, "s3cret", kind))
+				if in != (allowed && who == "the provider") {
+					t.Errorf("%s, %s at a service for %s: in %v", name, who, kind, in)
+				}
+				if !allowed && (w.Code != c.want || strings.Contains(w.Body.String(), "kind_not_allowed") != (who == "the provider") ||
+					who == "the provider" && strings.Contains(w.Body.String(), "pair this host")) {
+					t.Errorf("%s, %s at a service for %s: %d %s", name, who, kind, w.Code, w.Body)
+				}
 			}
 		}
 		down.Store(true)

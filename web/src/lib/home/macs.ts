@@ -2,7 +2,7 @@ import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/pro
 import type { Os, OsMark } from "@/design";
 import { boxNamed } from "@/design/device";
 import type { HomeMac } from "@/lib/home/answer";
-import type { Lacks } from "@/lib/machine";
+import { listed, type Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
 import type { EarningBuild, RunningNow } from "@/lib/types";
 
@@ -120,6 +120,25 @@ function tooSmall(m: HomeMac): string {
   return `${why}Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.`;
 }
 
+/** What a computer can be added for, as its owner reads it. */
+const WORK: Record<string, string> = {
+  WORKLOAD_TYPE_IOS_BUILD: "iPhone builds",
+  WORKLOAD_TYPE_ANDROID_BUILD: "Android builds",
+  WORKLOAD_TYPE_PROGRAM: "programs",
+  WORKLOAD_TYPE_BANDWIDTH: "sharing its internet",
+  WORKLOAD_TYPE_DOCKER: "containers",
+  WORKLOAD_TYPE_GPU: "work for its graphics card",
+};
+
+/** What ioGrid holds it to, and what lifts that. Undefined: there is no such limit. */
+export function limitOf(m: HomeMac): string | undefined {
+  const { only } = m.about;
+  if (!only) return undefined;
+  const it = kind(m);
+  const what = only.length > 0 ? `was added for ${listed(only.map((k) => WORK[k] ?? "other work"))} and nothing else` : "may do nothing for others";
+  return `This ${it} ${what}. No switch here or on the ${it} changes that. To use it for more, write to us at support@iogrid.org.`;
+}
+
 /** Whether ioGrid has looked at it, before phones and private apps come. */
 function look(m: HomeMac): Says {
   const { askedAt, answeredAt, reason } = m.about.check ?? {};
@@ -207,7 +226,7 @@ export function macSays(m: HomeMac): Says {
         short: "is stopped",
       };
     case "small":
-      return { is: "is connected.", text: tooSmall(m), short: "is connected" };
+      return { is: "is connected.", text: limitOf(m) ?? tooSmall(m), short: "is connected" };
     default:
       return { is: "is connected.", text: m.why ?? "", short: "is connected" };
   }

@@ -15,6 +15,23 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
+// Each kind that a limit can name has its word on the owner's page, and no limit is another thing than one that allows
+// nothing.
+func TestLimitToProto(t *testing.T) {
+	if limitToProto(nil) != nil || limitOf(nil) != nil {
+		t.Error("no limit became one")
+	}
+	for name, limit := range map[string]providerauth.Limit{"nothing": {}, "all": providerauth.AllKinds} {
+		l := limitToProto(limit)
+		if l == nil || slices.Contains(l.GetKinds(), commonv1.WorkloadType_WORKLOAD_TYPE_UNSPECIFIED) {
+			t.Errorf("%s: %v", name, l)
+		}
+		if back := limitOf(l); back == nil || !slices.Equal(back, limit) {
+			t.Errorf("%s came back as %q", name, back)
+		}
+	}
+}
+
 // A Mac that was paired for builds for the iPhone says over each way there is that it can do everything.
 func TestOnlyKinds_WhateverTheMacReports(t *testing.T) {
 	const owner = "11111111-1111-4111-8111-111111111111"

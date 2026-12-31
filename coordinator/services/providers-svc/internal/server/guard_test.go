@@ -271,6 +271,51 @@ func TestGuard_DaemonREST(t *testing.T) {
 	}
 }
 
+// The owner of a limited computer sees the limit, and the computer hears it where it may not work. One without a limit has
+// no word about it anywhere.
+func TestGuard_ALimitIsSaid(t *testing.T) {
+	base, st := startGuarded(t, svcToken)
+	key, public := newKey(t)
+	const owner = "99999999-9999-4999-8999-999999999999"
+	for _, only := range [][]string{nil, {providerauth.KindIOSBuild}} {
+		tok, err := st.IssuePairingToken(t.Context(), owner, "", time.Minute, only...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, answer := call(t, http.MethodPost, base+"/api/v1/providers/pair", "", `{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+public+`"}`)
+		var paired struct {
+			ProviderID string   `json:"provider_id"`
+			OnlyKinds  []string `json:"only_kinds"`
+		}
+		if json.Unmarshal([]byte(answer), &paired) != nil || !slices.Equal(paired.OnlyKinds, only) {
+			t.Errorf("paired with the limit %q: %s", only, answer)
+		}
+		_, one := call(t, http.MethodPost, base+providersv1connect.ProviderRegistrationServiceGetProviderProcedure, svcToken, `{"providerId":{"value":"`+paired.ProviderID+`"}}`)
+		_, list := call(t, http.MethodPost, base+providersv1connect.ProviderRegistrationServiceListProvidersProcedure, svcToken, `{"ownerUserId":{"value":"`+owner+`"}}`)
+		for name, body := range map[string]string{"one": one, "the list": list} {
+			body = strings.ReplaceAll(body, " ", "")
+			if !strings.Contains(body, paired.ProviderID) || strings.Contains(body, `"onlyKinds":{"kinds":["WORKLOAD_TYPE_IOS_BUILD"]}`) != (only != nil) ||
+				strings.Contains(body, "onlyKinds") != (only != nil) {
+				t.Errorf("%s, with the limit %q: %s", name, only, body)
+			}
+		}
+
+		cred, err := providerauth.Token(paired.ProviderID, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{providerauth.KindProgram, providerauth.KindBandwidth, providerauth.EveryKind} {
+			w, r := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("Authorization", "Bearer "+cred)
+			_, in := providerauth.Authenticate(w, r, providerauth.RemoteKeys(base, svcToken, kind))
+			if may := only == nil || kind == providerauth.EveryKind; in != may || !may && (w.Code != http.StatusForbidden ||
+				!strings.Contains(w.Body.String(), "kind_not_allowed") || strings.Contains(w.Body.String(), "pair this host")) {
+				t.Errorf("a service for %q, with the limit %q: %d %s", kind, only, w.Code, w.Body)
+			}
+		}
+	}
+}
+
 // A daemon asks which address its home has. The edge puts it into the header.
 func TestGuard_AddressIsOpenAndTheCallersOwn(t *testing.T) {
 	base, _ := startGuarded(t, svcToken)

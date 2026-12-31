@@ -424,7 +424,7 @@ func (h *house) exec(sql string, args ...any) {
 func TestAMacForBuildsGetsNoLine(t *testing.T) {
 	h := build(t)
 	_, addr := h.pod()
-	for credential, want := range map[string]int{h.credential: http.StatusSwitchingProtocols, h.builders: http.StatusUnauthorized} {
+	for credential, want := range map[string]int{h.credential: http.StatusSwitchingProtocols, h.builders: http.StatusForbidden} {
 		ctx, cancel := context.WithTimeout(t.Context(), soon)
 		ws, resp, err := websocket.Dial(ctx, "http://"+addr+line.Path, &websocket.DialOptions{
 			Subprotocols: []string{line.Protocol}, HTTPHeader: http.Header{"Authorization": {"Bearer " + credential}},

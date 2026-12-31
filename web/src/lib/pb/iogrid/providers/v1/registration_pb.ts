@@ -578,6 +578,13 @@ export class Provider extends Message<Provider> {
    */
   removedAt?: Timestamp;
 
+  /**
+   * What the machine was added for, whatever its program reports (#863). Unset: there is no limit.
+   *
+   * @generated from field: iogrid.providers.v1.Limit only_kinds = 13;
+   */
+  onlyKinds?: Limit;
+
   constructor(data?: PartialMessage<Provider>) {
     super();
     proto3.util.initPartial(data, this);
@@ -598,6 +605,7 @@ export class Provider extends Message<Provider> {
     { no: 10, name: "is_primary", kind: "scalar", T: 8 /* ScalarType.BOOL */ },
     { no: 11, name: "build_check", kind: "message", T: BuildCheck },
     { no: 12, name: "removed_at", kind: "message", T: Timestamp },
+    { no: 13, name: "only_kinds", kind: "message", T: Limit },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Provider {
@@ -614,6 +622,46 @@ export class Provider extends Message<Provider> {
 
   static equals(a: Provider | PlainMessage<Provider> | undefined, b: Provider | PlainMessage<Provider> | undefined): boolean {
     return proto3.util.equals(Provider, a, b);
+  }
+}
+
+/**
+ * Limit is the kinds of work that a machine may do. Without a kind it may do nothing for others.
+ * Its owner sees it and cannot change it.
+ *
+ * @generated from message iogrid.providers.v1.Limit
+ */
+export class Limit extends Message<Limit> {
+  /**
+   * @generated from field: repeated iogrid.common.v1.WorkloadType kinds = 1;
+   */
+  kinds: WorkloadType[] = [];
+
+  constructor(data?: PartialMessage<Limit>) {
+    super();
+    proto3.util.initPartial(data, this);
+  }
+
+  static readonly runtime: typeof proto3 = proto3;
+  static readonly typeName = "iogrid.providers.v1.Limit";
+  static readonly fields: FieldList = proto3.util.newFieldList(() => [
+    { no: 1, name: "kinds", kind: "enum", T: proto3.getEnumType(WorkloadType), repeated: true },
+  ]);
+
+  static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): Limit {
+    return new Limit().fromBinary(bytes, options);
+  }
+
+  static fromJson(jsonValue: JsonValue, options?: Partial<JsonReadOptions>): Limit {
+    return new Limit().fromJson(jsonValue, options);
+  }
+
+  static fromJsonString(jsonString: string, options?: Partial<JsonReadOptions>): Limit {
+    return new Limit().fromJsonString(jsonString, options);
+  }
+
+  static equals(a: Limit | PlainMessage<Limit> | undefined, b: Limit | PlainMessage<Limit> | undefined): boolean {
+    return proto3.util.equals(Limit, a, b);
   }
 }
 
