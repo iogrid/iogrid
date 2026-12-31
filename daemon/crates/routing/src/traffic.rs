@@ -104,20 +104,9 @@ impl Ledger {
             .insert(key.to_owned(), Stretch { session, before });
     }
 
-    /// A tunnel that has begun anew with somebody counts from zero.
-    pub fn began_anew(&mut self, counts: &[PeerCount]) {
-        for count in counts {
-            if let Some(stretch) = self.open.get_mut(&count.public_key) {
-                stretch.before.0 = stretch.before.0.min(count.bytes_in);
-                stretch.before.1 = stretch.before.1.min(count.bytes_out);
-            }
-        }
-    }
-
     /// Everything there is to tell. `stays` says whether the connection of a key goes on; one that does not is told
     /// about for the last time. Ask before the tunnel forgets the key.
     pub fn report(&mut self, counts: &[PeerCount], stays: impl Fn(&str) -> bool) -> Report {
-        self.began_anew(counts);
         let counts: HashMap<&str, &PeerCount> =
             counts.iter().map(|c| (c.public_key.as_str(), c)).collect();
         let mut sessions = Vec::new();
@@ -150,22 +139,6 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_tunnel_that_begins_anew_with_a_phone_counts_from_zero() {
-        let mut ledger = Ledger::default();
-        ledger.begins("ann", "first", None);
-        ledger.begins("ann", "second", Some(&count("ann", 500, 5000)));
-        ledger.began_anew(&[count("ann", 0, 0)]);
-        let report = ledger.report(&[count("ann", 600, 6000)], |_| true);
-        let of = |id: &str| {
-            (report.sessions.iter().find(|t| t.session_id == id)).map(|t| (t.bytes_in, t.bytes_out))
-        };
-        assert_eq!(
-            (of("first"), of("second")),
-            (Some((500, 5000)), Some((600, 6000)))
-        );
-    }
 
     fn count(key: &str, bytes_in: u64, bytes_out: u64) -> PeerCount {
         PeerCount {

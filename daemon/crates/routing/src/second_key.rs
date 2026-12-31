@@ -68,10 +68,13 @@ impl SecondKeys {
     /// What WireGuard needs for a connection that is there already. An `Err` says that it has a second key, or is about
     /// to get one, and that we do not know it: nobody can be let in without it.
     pub(crate) fn of(&self, session: &AssignedSession) -> Result<Option<SecondKey>, Unknown> {
-        if !session.mlkem768 && session.mlkem768_key.trim().is_empty() {
+        let known = self.by_session.get(&session.session_id);
+        // A server from before the second key says nothing. Then it is as it was.
+        let has = session.mlkem768.unwrap_or(known.is_some());
+        if !has && session.mlkem768_key.trim().is_empty() {
             return Ok(None);
         }
-        match self.by_session.get(&session.session_id) {
+        match known {
             Some(answer) => Ok(Some(answer.key.clone())),
             None => Err(Unknown),
         }
@@ -186,8 +189,15 @@ pub(crate) mod tests {
         let key = keys.answer(&session, &end(1)).unwrap().key.clone();
         assert_eq!(keys.of(&session).unwrap(), Some(key.clone()));
         session.mlkem768_key.clear();
+        assert_eq!(
+            keys.of(&session).unwrap(),
+            Some(key.clone()),
+            "a server of before says nothing"
+        );
+        assert_eq!(SecondKeys::default().of(&session).unwrap(), None);
+        session.mlkem768 = Some(false);
         assert_eq!(keys.of(&session).unwrap(), None, "the answer came too late");
-        session.mlkem768 = true;
+        session.mlkem768 = Some(true);
         assert_eq!(keys.of(&session).unwrap(), Some(key));
         assert!(SecondKeys::default().of(&session).is_err(), "after a start");
         keys.retain(|id| id != "s");

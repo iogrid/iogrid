@@ -133,9 +133,9 @@ pub struct AssignedSession {
     /// The question of the phone for a second key, base64, as long as it waits for the answer.
     #[serde(default)]
     pub mlkem768_key: String,
-    /// Both ends use a second key.
+    /// Both ends use a second key. `None` from a server that does not know what that is.
     #[serde(default)]
-    pub mlkem768: bool,
+    pub mlkem768: Option<bool>,
 }
 
 /// Full body of `GET /v1/vpn/providers/{provider_id}/assigned-sessions`.
@@ -215,6 +215,7 @@ async fn run_binder_loop(
     );
     let mut ledger = Ledger::default();
     let mut second_keys = SecondKeys::default();
+    let mut last_seen = HashSet::new();
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Reconcile ticker (#788). `interval` fires immediately on its first
@@ -271,24 +272,27 @@ async fn run_binder_loop(
                         continue;
                     }
                 };
+                // Somebody new was there. The server lets a phone wait for its answer only as long as we ask, and
+                // this one may have gone on without a second key and wait for us to do the same: ask again at once.
+                let seen: HashSet<String> =
+                    resp.sessions.iter().map(|s| s.session_id.clone()).collect();
+                if !seen.is_subset(&last_seen) {
+                    ticker.reset_immediately();
+                }
+                last_seen = seen;
                 for session in sessions_to_bind(resp.sessions) {
                     let session_id = session.session_id.clone();
                     let key = peer_key(&session).to_owned();
                     // From here on the bytes of this key belong to this connection.
                     let counts = tunnel.counts();
                     ledger.begins(&key, &session_id, counts.iter().find(|c| c.public_key == key));
-                    let is_new = second_keys.of(&session).is_err();
                     let answer = second_keys.answer(&session, &provider_public_key_for_bind(tunnel.as_ref()));
-                    if let Err(e) = bind_session(&config, &http, tunnel.as_ref(), &mut ledger, answer, session).await {
+                    if let Err(e) = bind_session(&config, &http, tunnel.as_ref(), answer, session).await {
                         tracing::warn!(
                             session_id = %session_id,
                             error = %e,
                             "bind session failed; will retry next tick"
                         );
-                        if is_new && answer.is_some() {
-                            // The phone may have gone on without a second key, and waits for us to do the same.
-                            ticker.reset_immediately();
-                        }
                     }
                 }
             }
@@ -493,15 +497,11 @@ pub async fn bind_session(
     config: &PeerBinderConfig,
     http: &reqwest::Client,
     tunnel: &dyn Tunnel,
-    ledger: &mut Ledger,
     answer: Option<&Answer>,
     session: AssignedSession,
 ) -> Result<(), BinderError> {
     // 1. Register the customer's WG public key as a peer on our tunnel.
     upsert_customer_peer(tunnel, &session, answer.map(|a| a.key.clone())).await?;
-    if answer.is_some() {
-        ledger.began_anew(&tunnel.counts());
-    }
 
     // 2. POST our daemon's WG public key back to the Coordinator.
     let our_pubkey = provider_public_key_for_bind(tunnel);
@@ -564,10 +564,6 @@ mod tests {
     ///     verify the provider_wg_public_key shape.
     struct FakeVpnSvc {
         addr: SocketAddr,
-        // `get_hits` exists so a future test can assert tick-cadence —
-        // unused on the current tests, allowed-dead to keep clippy
-        // green without losing the slot.
-        #[allow(dead_code)]
         get_hits: Arc<AtomicUsize>,
         bound_hits: Arc<AtomicUsize>,
         bind_hits: Arc<AtomicUsize>,
@@ -612,6 +608,7 @@ mod tests {
             let bound_json =
                 serde_json::to_string(&AssignedSessionsResponseRef(&bound_body)).unwrap();
 
+            let nobody = r#"{"provider_id":"provider-uuid","count":0,"sessions":[]}"#.to_owned();
             let g = get_hits.clone();
             let bo = bound_hits.clone();
             let b = bind_hits.clone();
@@ -627,6 +624,7 @@ mod tests {
                     let b = b.clone();
                     let bb = bb.clone();
                     let assigned_json = assigned_json.clone();
+                    let nobody = nobody.clone();
                     let bound_json = bound_json.clone();
                     tokio::spawn(async move {
                         let mut buf = vec![0u8; 8192];
@@ -644,6 +642,9 @@ mod tests {
                             let _ = sock.write_all(resp.as_bytes()).await;
                         } else if req.starts_with("GET ") && req.contains("/assigned-sessions") {
                             g.fetch_add(1, AtomicOrdering::Relaxed);
+                            // Who is bound is not on the list any more.
+                            let is_bound = b.load(AtomicOrdering::Relaxed) > 0;
+                            let assigned_json = if is_bound { nobody } else { assigned_json };
                             let resp = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
                                 assigned_json.len(), assigned_json
@@ -775,7 +776,7 @@ mod tests {
         current_provider_id: &'a str,
         customer_wg_public_key: &'a str,
         mlkem768_key: &'a str,
-        mlkem768: bool,
+        mlkem768: Option<bool>,
     }
 
     fn test_config(base: String) -> PeerBinderConfig {
@@ -794,7 +795,7 @@ mod tests {
             customer_wg_public_key: customer_key_b64.into(),
             customer_inner_cidr: String::new(),
             mlkem768_key: String::new(),
-            mlkem768: false,
+            mlkem768: Some(false),
         }
     }
 
@@ -851,7 +852,7 @@ mod tests {
         let http = reqwest::Client::new();
         let tunnel = NoopTunnel;
 
-        bind_session(&cfg, &http, &tunnel, &mut Ledger::default(), None, session)
+        bind_session(&cfg, &http, &tunnel, None, session)
             .await
             .unwrap();
 
@@ -1341,6 +1342,24 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
     }
 
+    /// Our server lets a phone wait for its answer only while somebody asks for it.
+    #[tokio::test]
+    async fn after_a_phone_the_next_one_need_not_wait() {
+        let srv = FakeVpnSvc::spawn(vec![sample_session("s1", THEIR_KEY)]).await;
+        let (tx, rx) = watch::channel(false);
+        let config = test_config(format!("http://{}", srv.addr));
+        let tunnel = Arc::new(RecordingTunnel::default());
+        let handle = spawn_binder(config, reqwest::Client::new(), tunnel, rx);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let asked = srv.get_hits.load(AtomicOrdering::Relaxed);
+        assert_eq!(
+            asked, 2,
+            "at once after the first, and then at the usual pace: s1 is not new any more"
+        );
+        tx.send(true).unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+    }
+
     #[tokio::test]
     async fn an_answer_that_comes_too_late_gives_way_at_once() {
         let phone = crate::second_key::tests::Phone::new(3);
@@ -1372,7 +1391,7 @@ mod tests {
     #[tokio::test]
     async fn after_a_start_nobody_is_let_in_without_the_second_key_of_before() {
         let mut row = sample_session("s1", THEIR_KEY);
-        row.mlkem768 = true;
+        row.mlkem768 = Some(true);
         let srv =
             FakeVpnSvc::spawn_with_bound(vec![], vec![row, sample_session("s2", OUR_KEY)]).await;
         let url = format!("http://{}/v1/vpn/providers/p/bound-sessions", srv.addr);
