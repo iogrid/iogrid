@@ -3501,13 +3501,16 @@ async fn a_pause_ends_the_question_that_waits() {
     service.more_polls(2).await;
     service.seen().poll_takes = Duration::from_secs(12);
     service.more_polls(1).await;
-    assert!(!service.last_poll().contains("cannot_build"));
+    let moves = || service.last_poll().contains("&renews=true");
+    assert!(!service.last_poll().contains("cannot_build") && !moves());
     let begun = Instant::now();
     mac.write("paused", "");
     let says = || service.last_poll().contains("&cannot_build=");
     wait_for("the pause", says).await;
+    assert!(moves(), "a phone here is not told of the pause");
     std::fs::remove_file(mac.path("paused")).unwrap();
     wait_for("the end of the pause", || !says()).await;
+    assert!(!moves());
     let took = begun.elapsed();
     assert!(took < Duration::from_secs(8), "{took:?}");
     // And while nothing changes the question stays open.

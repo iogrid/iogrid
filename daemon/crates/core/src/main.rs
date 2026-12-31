@@ -241,8 +241,8 @@ enum Cmd {
     /// Print the public key with which customers check what this Mac has built, and its
     /// fingerprint. Give them this on a way that is not the server.
     SigningKey,
-    /// Take nothing new, until `resume`. A build, a phone or a connection that is open now goes
-    /// on to its end; programs of customers end.
+    /// Take nothing new, until `resume`. A build or a connection that is open now goes on to its
+    /// end; a phone closes within some minutes, and programs of customers end.
     Pause,
     /// Work again after `pause`.
     Resume,
@@ -351,8 +351,8 @@ enum Cmd {
     RemoveService,
     /// Print version + target.
     Version,
-    /// Take the new version that is there. Nobody is cut off: it takes over when no customer
-    /// uses this machine any more.
+    /// Take the new version that is there. It takes over when nobody uses this machine any more: a
+    /// build goes to its end first, and a phone closes within some minutes.
     Update,
     /// What the installer asks before it changes this program: take nothing new for some minutes, and
     /// say what still runs for a customer. It ends with 0 when that is nothing and with 5 as long as somebody

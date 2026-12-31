@@ -12,10 +12,11 @@ use iogrid_workload_ios::RunnerChoice;
 use crate::{DaemonConfig, DaemonStateView};
 
 /// What a person reads after `iogridd pause`.
-pub const PAUSED: &str = "Paused: this machine takes nothing new, also after a restart. What is \
-                          open for customers goes on to its end: a build, a phone, a \
-                          connection. Their programs end now, and so does the way out for your \
-                          own iPhone. To go on: iogridd resume";
+pub const PAUSED: &str = "Paused: this machine takes nothing new, also after a restart. A build \
+                          or a connection that is open for a customer goes on to its end. A \
+                          phone closes within some minutes, and whoever is at it reads that \
+                          before. Programs of customers end now, and so does the way out for \
+                          your own iPhone. To go on: iogridd resume";
 /// What a person reads after `iogridd resume`.
 pub const RESUMED: &str = "This machine works again.";
 
@@ -129,13 +130,15 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
 fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
     let why = match reason {
         "manually_paused" => {
-            let paused = "You have paused this machine: it takes nothing new, and what is open \
-                          goes on to its end. To go on: iogridd resume";
+            let paused = "You have paused this machine: it takes nothing new. A build or a \
+                          connection goes on to its end, a phone closes within some minutes. \
+                          To go on: iogridd resume";
             return Some(paused.into());
         }
         "operations_pause" => {
-            let paused = "iogrid has paused this machine: it takes nothing new now, and what is \
-                          open goes on to its end";
+            let paused = "This machine is paused on the website: it takes nothing new. A build \
+                          or a connection goes on to its end, a phone closes within some \
+                          minutes";
             return Some(paused.into());
         }
         "user_active" => "somebody uses this machine (idle_only)",
@@ -361,7 +364,10 @@ mod tests {
                 "Traffic waits now: this is not",
             ),
             (Reason::ManuallyPaused, "You have paused this machine"),
-            (Reason::OperationsPause, "iogrid has paused this machine"),
+            (
+                Reason::OperationsPause,
+                "This machine is paused on the website",
+            ),
         ] {
             let view = DaemonStateView {
                 provider_id: ID.into(),
@@ -389,11 +395,9 @@ mod tests {
             assert_eq!(code, 0);
             // What is open is not cut, so no sentence says that there is no traffic any more.
             for says in [second, PAUSED] {
-                assert_eq!(
-                    says.contains("goes on to its end"),
-                    !says.starts_with("Traffic"),
-                    "{says}"
-                );
+                for word in ["goes on to its end", "phone closes within some minutes"] {
+                    assert_eq!(says.contains(word), !says.starts_with("Traffic"), "{says}");
+                }
             }
         }
     }

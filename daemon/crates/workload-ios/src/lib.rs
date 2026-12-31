@@ -807,7 +807,7 @@ impl Runner {
         }
     }
 
-    /// Take no build while `paused` gives a reason. One that runs goes on to its end.
+    /// Take no build while `paused` gives a reason. One that runs goes on to its end; a phone moves to another Mac.
     #[must_use]
     pub fn pause_when(
         mut self,
@@ -815,6 +815,11 @@ impl Runner {
     ) -> Self {
         self.paused = Box::new(paused);
         self
+    }
+
+    /// The phones here are to go on on another Mac: its owner has paused it, or changes something.
+    fn moves(&self) -> bool {
+        (self.paused)().is_some() || self.changes.moves()
     }
 
     /// Do not hold the Mac awake between two orders while `may_sleep` says so: its owner wants that. One that
