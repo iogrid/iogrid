@@ -115,8 +115,8 @@ export function usersOf(c: Pick<ExitComputer, "connections" | "orders">, account
     if (ended && !(Date.parse(so.last ?? "") >= Date.parse(ended))) so.last = ended;
   };
   for (const v of c.connections) add("vpn", v.customer, false, v.began, v.ended, v.open);
-  // Nobody writes down when a connection of the proxy ends, so it is not said to be open.
-  for (const o of c.orders) add(o.kind, o.customer, true, o.began ?? o.ordered, o.ended, o.kind !== "bandwidth" && !o.ended);
+  // Of a proxy connection that nobody saw begin, nobody saw the end either, so it is not said to be open.
+  for (const o of c.orders) add(o.kind, o.customer, true, o.began ?? o.ordered, o.ended, !o.ended && (o.kind !== "bandwidth" || o.began !== undefined));
   return [...users.values()];
 }
 

@@ -95,6 +95,13 @@ describe("who used the computer, and what that says", () => {
     expect(users[0]).toMatchObject({ workspaces: [HOME, WORK], used: [{ what: "vpn", times: 2, first: at(12, 2), last: at(12, 20), open: false }, { what: "ios_build", times: 1 }] });
   });
 
+  it("says of a proxy connection that it is open only when it was seen to begin", () => {
+    const open = (o: WorkOrder) => usersOf({ connections: [], orders: [o] })[0]!.used[0]!.open;
+    expect(open(order(WORK, "bandwidth", 3))).toBe(true);
+    expect(open(order(WORK, "bandwidth", 3, 8))).toBe(false);
+    expect(open({ ...order(WORK, "bandwidth", 3), began: undefined })).toBe(false);
+  });
+
   const said = (e: Exit) => canSay(e, usersOf({ connections: e.computers.flatMap((c) => c.connections), orders: e.computers.flatMap((c) => c.orders) }, [SAMS])).join(" ");
   it("never names one of several", () => {
     expect(said(exit(computer({ connections: [vpn(SAM, 1, 2), vpn(PHONE, 1, 2)] })))).toContain("2 customers used it at that time. Nobody can say which of them it was.");

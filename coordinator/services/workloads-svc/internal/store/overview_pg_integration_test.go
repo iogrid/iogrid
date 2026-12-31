@@ -106,12 +106,20 @@ func TestPostgres_WhatAnOperatorSees(t *testing.T) {
 		t.Errorf("three days: %+v", days)
 	}
 
-	// Nobody says when a proxy connection ended. One of last week was not there an hour ago.
+	// Of the first two connections nobody has written down that they began: one of last week was not there an hour ago.
+	// Of the others it is known, however long ago they began.
 	home := uuid.NewString()
 	order(ben, TypeBandwidth, "dispatched", "7 days", "", home)
 	proxy := order(ben, TypeBandwidth, "dispatched", "100 minutes", "", home)
+	order(ben, TypeBandwidth, "succeeded", "90 minutes", "80 minutes", home)
+	open := order(ben, TypeBandwidth, "running", "8 days", "", home)
+	ended := order(ben, TypeBandwidth, "succeeded", "9 days", "30 minutes", home)
 	all, err := s.Orders(ctx, WhichOrders{Limit: 9, Machine: home, Since: &hour})
-	if err != nil || len(all) != 1 || all[0].ID != proxy {
-		t.Errorf("the proxy connections: %+v, %v", all, err)
+	var got []string
+	for _, o := range all {
+		got = append(got, o.ID)
+	}
+	if err != nil || !slices.Equal(got, []string{proxy, open, ended}) {
+		t.Errorf("the proxy connections: %v, want %v, %v", got, []string{proxy, open, ended}, err)
 	}
 }

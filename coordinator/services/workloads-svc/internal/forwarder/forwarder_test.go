@@ -3,6 +3,7 @@ package forwarder
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -224,6 +225,101 @@ func TestForwarder_CloseDoesNotWaitForOpenTunnels(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close waits for the tunnel")
+	}
+}
+
+// book is what the forwarder writes down, one line each.
+type book struct {
+	lines chan string
+	err   error
+}
+
+func (b book) ConnectionsAreOpen(_ context.Context, attempts []string) error {
+	b.lines <- fmt.Sprint("open ", attempts)
+	return b.err
+}
+
+func (b book) ConnectionEnded(_ context.Context, attempt string) error {
+	b.lines <- "ended " + attempt
+	return b.err
+}
+
+func (b book) EndLostConnections(context.Context, time.Duration) error {
+	b.lines <- "the lost ones"
+	return b.err
+}
+
+func (b book) says(t *testing.T, want string) {
+	t.Helper()
+	select {
+	case got := <-b.lines:
+		if got != want {
+			t.Fatalf("the book has %q, want %q", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the book has nothing, want %q", want)
+	}
+}
+
+func forwarderWithBook(t *testing.T, err error, sayEvery time.Duration) (*Forwarder, *fakeDaemon, book, string) {
+	t.Helper()
+	s := store.NewInMemory()
+	d := dispatcher.New(s, nil)
+	b := book{make(chan string, 99), err}
+	f := New(Options{ListenAddr: "127.0.0.1:0", Dispatcher: d, Book: b})
+	f.sayEvery, f.drainLimit = sayEvery, 50*time.Millisecond
+	addr, failed := f.Start(context.Background())
+	if failed != nil {
+		t.Fatal(failed)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	seedAssignment(t, s, "att-book", "w-book", "p-book")
+	return f, newFakeDaemon(d, "p-book"), b, addr.String()
+}
+
+// Also when the book cannot be written: the connection of a customer does not depend on it.
+func TestForwarder_WritesDownWhenAConnectionBeganAndEnded(t *testing.T) {
+	for _, failed := range []error{nil, errors.New("the database is away")} {
+		_, daemon, b, addr := forwarderWithBook(t, failed, time.Hour)
+		c := dialAndPreamble(t, addr, "att-book", "example.com:443")
+		<-daemon.openCh
+		b.says(t, "open [att-book]")
+		if _, err := c.Write([]byte("hello")); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-daemon.dataCh; string(got) != "hello" {
+			t.Errorf("the computer got %q", got)
+		}
+		_ = c.Close()
+		b.says(t, "ended att-book")
+	}
+}
+
+// Its order would stand there as one that waits for its computer for ever.
+func TestForwarder_AConnectionThatNeverBeganHasEnded(t *testing.T) {
+	_, daemon, b, addr := forwarderWithBook(t, nil, time.Hour)
+	daemon.connRef.SendTunnelOpen = func(string, string) error { return errors.New("gone") }
+	c := dialAndPreamble(t, addr, "att-book", "example.com:443")
+	defer func() { _ = c.Close() }()
+	b.says(t, "ended att-book")
+}
+
+func TestForwarder_SaysAgainAndAgainWhichConnectionsAreOpen(t *testing.T) {
+	f, daemon, b, addr := forwarderWithBook(t, nil, 200*time.Millisecond)
+	b.says(t, "the lost ones") // with none of its own it still ends those of a pod that is gone
+	c := dialAndPreamble(t, addr, "att-book", "example.com:443")
+	defer func() { _ = c.Close() }()
+	<-daemon.openCh
+	b.says(t, "open [att-book]") // it began
+	b.says(t, "open [att-book]")
+	b.says(t, "the lost ones")
+	_ = f.Close()
+	for len(b.lines) > 0 {
+		<-b.lines
+	}
+	time.Sleep(500 * time.Millisecond)
+	if len(b.lines) > 0 {
+		t.Errorf("after the end of the service: %q", <-b.lines)
 	}
 }
 

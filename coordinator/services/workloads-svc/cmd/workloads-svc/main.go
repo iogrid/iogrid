@@ -184,9 +184,11 @@ func main() {
 	if forwarderAddr == "" {
 		forwarderAddr = ":9091"
 	}
+	book, _ := st.(forwarder.Book) // the store in memory has none
 	fwd := forwarder.New(forwarder.Options{
 		ListenAddr: forwarderAddr,
 		Dispatcher: disp,
+		Book:       book,
 		Log:        logger,
 	})
 	untilStop, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

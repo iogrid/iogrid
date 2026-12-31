@@ -69,8 +69,9 @@ type WhichOrders struct {
 	Customer, Machine string
 	// Order is one by its number.
 	Order string
-	// Before is when an order was given at the latest, Since leaves out those that had ended by then. When a proxy
-	// connection ended is written down nowhere, so with Since it counts as gone an hour after it began.
+	// Before is when an order was given at the latest, Since leaves out those that had ended by then. Of a proxy
+	// connection that is still "dispatched" nobody has said that it began: it is from before that was written down
+	// (connections.go), or it never came. With Since it counts as gone an hour after it was ordered.
 	Before, Since *time.Time
 	Limit         int
 }
@@ -102,7 +103,7 @@ func (p *pgStore) Orders(ctx context.Context, w WhichOrders) ([]Order, error) {
 		   AND ($5::timestamptz IS NULL OR w.submitted_at < $5)
 		   AND ($7 = '' OR w.id = NULLIF($7, '')::uuid)
 		   AND ($8::timestamptz IS NULL OR w.finished_at >= $8
-		        OR w.finished_at IS NULL AND (w.type <> '`+TypeBandwidth+`' OR w.submitted_at >= $8 - interval '1 hour'))
+		        OR w.finished_at IS NULL AND (w.type <> '`+TypeBandwidth+`' OR w.status = 'running' OR w.submitted_at >= $8 - interval '1 hour'))
 		 ORDER BY w.submitted_at DESC, w.id LIMIT $6`, w.OnlyOpen, stillLive, w.Customer, w.Machine, w.Before, w.Limit, w.Order, w.Since)
 	if err != nil {
 		return nil, err

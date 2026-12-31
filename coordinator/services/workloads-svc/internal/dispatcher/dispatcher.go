@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -205,6 +206,13 @@ func (d *D) UnregisterTunnel(attemptID string) {
 	if ok && t.home.leaving != nil && len(d.tunnelsOf(t.home)) == 0 {
 		close(t.home.leaving)
 	}
+}
+
+// OpenTunnels are the attempts that this pod carries a tunnel for.
+func (d *D) OpenTunnels() []string {
+	d.tunMu.RLock()
+	defer d.tunMu.RUnlock()
+	return slices.Collect(maps.Keys(d.tunnels))
 }
 
 // tunnelsOf returns the tunnels that go through a home. The caller has tunMu.

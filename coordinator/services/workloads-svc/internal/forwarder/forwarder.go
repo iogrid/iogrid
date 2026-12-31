@@ -53,6 +53,22 @@ const MaxPreambleLen = 512
 // line before tearing the connection down.
 const PreambleTimeout = 5 * time.Second
 
+// Book is where it stands when each connection began and ended.
+type Book interface {
+	ConnectionsAreOpen(ctx context.Context, attempts []string) error
+	ConnectionEnded(ctx context.Context, attempt string) error
+	EndLostConnections(ctx context.Context, silent time.Duration) error
+}
+
+const (
+	// sayEvery is how often a pod says which connections it carries, and lostAfter is when those that no pod names have
+	// ended: a pod may miss it twice.
+	sayEvery  = time.Minute
+	lostAfter = 3*time.Minute + 30*time.Second
+	// bookTimeout is how long a connection waits at most for its line in the book. It goes on without one.
+	bookTimeout = 3 * time.Second
+)
+
 // Options configures a Forwarder.
 type Options struct {
 	// ListenAddr is the host:port the forwarder binds. Defaults to
@@ -63,6 +79,8 @@ type Options struct {
 	// Dispatcher is the live dispatcher; the forwarder uses it to look
 	// up the daemon Connection for each attempt id.
 	Dispatcher *dispatcher.D
+	// Book, when it is nil, keeps nothing.
+	Book Book
 	// Log is the structured logger; nil falls back to slog.Default().
 	Log *slog.Logger
 }
@@ -75,6 +93,8 @@ type Forwarder struct {
 	closed   atomic.Bool
 
 	drainLimit time.Duration // for the tunnels that are open at Close
+	sayEvery   time.Duration
+	stopSaying context.CancelFunc
 }
 
 // New builds a Forwarder. The listener is NOT bound yet — call Start.
@@ -85,7 +105,7 @@ func New(opts Options) *Forwarder {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Forwarder{opts: opts, drainLimit: 10 * time.Second}
+	return &Forwarder{opts: opts, drainLimit: 10 * time.Second, sayEvery: sayEvery, stopSaying: func() {}}
 }
 
 // Start binds the TCP listener and spawns the accept loop. Returns the
@@ -107,6 +127,11 @@ func (f *Forwarder) Start(ctx context.Context) (net.Addr, error) {
 		slog.String("addr", ln.Addr().String()))
 
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
+	if f.opts.Book != nil {
+		var saying context.Context
+		saying, f.stopSaying = context.WithCancel(context.WithoutCancel(ctx)) // the open tunnels outlive ctx
+		go f.say(saying)
+	}
 	f.wg.Add(1)
 	go f.acceptLoop(context.WithoutCancel(ctx))
 	return ln.Addr(), nil
@@ -118,6 +143,7 @@ func (f *Forwarder) Close() error {
 	if !f.closed.CompareAndSwap(false, true) {
 		return nil
 	}
+	defer f.stopSaying()
 	var err error
 	if f.listener != nil {
 		if err = f.listener.Close(); errors.Is(err, net.ErrClosed) {
@@ -159,6 +185,39 @@ func (f *Forwarder) acceptLoop(ctx context.Context) {
 	}
 }
 
+// say tells the book each minute which connections are open here, and has those ended that no pod names any more.
+func (f *Forwarder) say(ctx context.Context) {
+	each := time.NewTicker(f.sayEvery)
+	defer each.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-each.C:
+		}
+		f.note(ctx, "which are open", func(ctx context.Context) error {
+			if open := f.opts.Dispatcher.OpenTunnels(); len(open) > 0 {
+				if err := f.opts.Book.ConnectionsAreOpen(ctx, open); err != nil {
+					return err
+				}
+			}
+			return f.opts.Book.EndLostConnections(ctx, lostAfter)
+		})
+	}
+}
+
+// note writes into the book. No connection is refused because of it: whatever it misses is put right by the next say.
+func (f *Forwarder) note(ctx context.Context, what string, write func(context.Context) error) {
+	if f.opts.Book == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, bookTimeout)
+	defer cancel()
+	if err := write(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		f.opts.Log.Warn("forwarder: not written down", slog.String("what", what), slog.String("error", err.Error()))
+	}
+}
+
 // handleConn is the per-connection driver: read preamble → resolve
 // attempt → open daemon tunnel → pump bytes → close.
 func (f *Forwarder) handleConn(ctx context.Context, c net.Conn) {
@@ -179,6 +238,8 @@ func (f *Forwarder) handleConn(ctx context.Context, c net.Conn) {
 			slog.String("attempt_id", attemptID))
 		return
 	}
+	// Also when it does not even begin: then nobody has used the computer.
+	defer f.note(ctx, "an end", func(ctx context.Context) error { return f.opts.Book.ConnectionEnded(ctx, attemptID) })
 	conn := f.opts.Dispatcher.ConnectionByProviderID(providerID)
 	if conn == nil || conn.SendTunnelOpen == nil || conn.SendTunnelData == nil || conn.SendTunnelClose == nil {
 		f.opts.Log.Warn("forwarder daemon connection not ready",
@@ -202,6 +263,8 @@ func (f *Forwarder) handleConn(ctx context.Context, c net.Conn) {
 			slog.String("error", err.Error()))
 		return
 	}
+
+	f.note(ctx, "a beginning", func(ctx context.Context) error { return f.opts.Book.ConnectionsAreOpen(ctx, []string{attemptID}) })
 
 	pipe.pumpInbound()
 	pipe.waitClose()
