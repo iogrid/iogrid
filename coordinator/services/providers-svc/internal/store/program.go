@@ -97,9 +97,14 @@ type Program struct {
 	Always  bool
 	// PausedAt is zero when its owner has not paused it on the website, see Provider.Paused.
 	PausedAt time.Time
-	// HeldAt and HeldWhy: an administrator has stopped it, see Provider.Held.
-	HeldAt  time.Time
-	HeldWhy string
+	// HeldAt and HeldWhy: an administrator has stopped it, see Provider.Held. HeldHere: in this account, so
+	// the reason is about this owner and not about one before.
+	HeldAt   time.Time
+	HeldWhy  string
+	HeldHere bool
+	// AddedAt is when its key came into this account for the first time, and Address where it is seen.
+	AddedAt time.Time
+	Address string
 }
 
 // changes reports whether a word is more than a sign of life.
@@ -126,7 +131,9 @@ func (m *memStore) program(p *Provider) Program {
 	out := m.programs[p.ID]
 	out.ProviderID, out.Name, out.OwnerUserID = p.ID, p.DisplayName, p.OwnerUserID
 	out.Platform, out.Status, out.SeenAt, out.PausedAt = p.HostInfo.Platform, p.Status, p.LastSeenAt, p.PausedAt
-	out.HeldAt, out.HeldWhy = p.HeldAt, m.held[string(p.PublicKey)].reason
+	held := m.held[string(p.PublicKey)]
+	out.HeldAt, out.HeldWhy, out.HeldHere = p.HeldAt, held.reason, held.as == p.ID
+	out.AddedAt, out.Address = p.RegisteredAt, p.NetworkInfo.PublicIP
 	if out.SaidAt.IsZero() {
 		out.Word.Version = p.HostInfo.DaemonVersion
 	}
@@ -183,16 +190,24 @@ func (m *memStore) Program(_ context.Context, id string) (Program, error) {
 }
 
 func (m *memStore) Programs(_ context.Context, owner string) ([]Program, error) {
+	return m.those(func(p *Provider) bool { return !p.Removed() && (owner == "" || p.OwnerUserID == owner) }), nil
+}
+
+func (m *memStore) StoppedPrograms(context.Context) ([]Program, error) {
+	return m.those((*Provider).Held), nil
+}
+
+func (m *memStore) those(which func(*Provider) bool) []Program {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var out []Program
 	for _, p := range m.providers {
-		if !p.Removed() && (owner == "" || p.OwnerUserID == owner) {
+		if which(p) {
 			out = append(out, m.program(p))
 		}
 	}
 	slices.SortFunc(out, func(a, b Program) int { return cmp.Compare(a.ProviderID, b.ProviderID) })
-	return out, nil
+	return out
 }
 
 func (p *pgStore) AddProgramOrder(ctx context.Context, o ProgramOrder) error {
@@ -273,7 +288,7 @@ const selectPrograms = `
 	       CASE WHEN g.said_at IS NULL THEN COALESCE(p.daemon_version, '') ELSE g.version END,
 	       COALESCE(g.can, FALSE), COALESCE(g.state, ''), COALESCE(g.wanted, ''), COALESCE(g.customers, 0), COALESCE(g.why, ''),
 	       g.said_at, g.changed_at, COALESCE(g.pressed, ''), COALESCE(g.always, FALSE), p.paused_at,
-	       h.held_at, COALESCE(h.reason, '')
+	       h.held_at, COALESCE(h.reason, ''), h.provider_id IS NOT DISTINCT FROM p.id, p.registered_at, COALESCE(host(p.public_ip), '')
 	  FROM providers p LEFT JOIN programs g ON g.provider_id = p.id LEFT JOIN held_computers h ON h.public_key = p.public_key `
 
 func (p *pgStore) Program(ctx context.Context, idStr string) (Program, error) {
@@ -302,6 +317,10 @@ func (p *pgStore) Programs(ctx context.Context, owner string) ([]Program, error)
 	return p.selectPrograms(ctx, `WHERE p.removed_at IS NULL AND p.owner_user_id = $1 ORDER BY p.id`, id)
 }
 
+func (p *pgStore) StoppedPrograms(ctx context.Context) ([]Program, error) {
+	return p.selectPrograms(ctx, `WHERE h.held_at IS NOT NULL ORDER BY p.id`)
+}
+
 func (p *pgStore) selectPrograms(ctx context.Context, which string, args ...any) ([]Program, error) {
 	rows, err := p.pool.Query(ctx, selectPrograms+which, args...)
 	if err != nil {
@@ -315,10 +334,10 @@ func (p *pgStore) selectPrograms(ctx context.Context, which string, args ...any)
 		var seen, said, changed, paused, held *time.Time
 		if err := rows.Scan(&it.ProviderID, &it.Name, &it.OwnerUserID, &platform, &status, &seen,
 			&it.Word.Version, &it.Word.Can, &it.Word.State, &it.Word.Wanted, &it.Word.Customers, &it.Word.Why,
-			&said, &changed, &it.Pressed, &it.Always, &paused, &held, &it.HeldWhy); err != nil {
+			&said, &changed, &it.Pressed, &it.Always, &paused, &held, &it.HeldWhy, &it.HeldHere, &it.AddedAt, &it.Address); err != nil {
 			return nil, fmt.Errorf("read the version of a machine: %w", err)
 		}
-		it.Platform, it.Status = Platform(platform), Status(status)
+		it.Platform, it.Status, it.AddedAt = Platform(platform), Status(status), it.AddedAt.UTC()
 		for at, to := range map[*time.Time]*time.Time{seen: &it.SeenAt, said: &it.SaidAt, changed: &it.ChangedAt, paused: &it.PausedAt, held: &it.HeldAt} {
 			if at != nil {
 				*to = at.UTC()

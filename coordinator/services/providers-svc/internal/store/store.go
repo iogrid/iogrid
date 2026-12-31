@@ -250,7 +250,7 @@ type Store interface {
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
 	// Hold is for Provider.Held, with an audit entry for each word. by is the administrator's user id,
-	// and the owner reads the reason. was: it was held before. ErrNotTrustable: it has no key, so it
+	// and the owner of this entry reads the reason. was: it was held before. ErrNotTrustable: it has no key, so it
 	// cannot connect at all.
 	Hold(ctx context.Context, id string, on bool, by, reason string) (was bool, err error)
 	// CountOwnersAt returns how many owners have an active provider that is
@@ -329,6 +329,8 @@ type Store interface {
 	Program(ctx context.Context, id string) (Program, error)
 	// Programs returns the machines of one owner, or of all: those that nobody has removed.
 	Programs(ctx context.Context, owner string) ([]Program, error)
+	// StoppedPrograms returns every entry of a machine that is Held, also a removed one.
+	StoppedPrograms(ctx context.Context) ([]Program, error)
 
 	// OwnerTerms is what a person has answered to the terms for owners. Nobody there: no answer.
 	OwnerTerms(ctx context.Context, owner string) (OwnerTerms, error)

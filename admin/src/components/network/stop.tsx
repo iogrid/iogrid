@@ -65,9 +65,15 @@ function Ask({ name, program, onClose, onDone }: { name: string; program: Progra
       </p>
       <p className="soft">
         {stop
-          ? "It gets no new work and no new VPN connection. What runs there goes to its end. It stays stopped when its owner takes it out and adds it again. But when they first delete all that ioGrid has on it, it comes back as a new computer, and that one is not stopped."
+          ? "It gets no new work and no new VPN connection. A build that runs there is finished, a phone in the browser stays until its user closes it, and a program without an end leaves at once."
           : "It gets work and VPN connections again, as before."}
       </p>
+      {stop ? (
+        <p className="soft">
+          It stays stopped when its owner takes it out and adds it again. But when they first delete all that ioGrid has on it, it comes back as a new computer, and that one is not
+          stopped. If it has the same name or the same internet address as this one, the page Network says so.
+        </p>
+      ) : null}
       <form className="form" noValidate onSubmit={submit}>
         <Sentence
           ref={field}

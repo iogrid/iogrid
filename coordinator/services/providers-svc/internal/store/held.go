@@ -11,9 +11,11 @@ import (
 )
 
 // Held reports whether an administrator has stopped the machine by hand: it gets no new work and no
-// new connection, and what runs there goes to its end. Stopped is harder: that takes its key too, so
-// what runs there is lost. The word stands for the machine and not for its entry in an account, so
-// its owner cannot end it by removing the machine and adding it again.
+// new connection. A build there goes to its end and an open phone stays until its user closes it; a
+// program without an end leaves (workloads-svc, mustLeave). Stopped is harder: that takes its key too,
+// so what runs there is lost. The word stands for the machine and not for its entry in an account, so
+// its owner cannot end it by removing the machine and adding it again. But a machine is its key: one
+// whose owner has deleted that is a new machine, see StoppedPrograms.
 func (p *Provider) Held() bool { return !p.HeldAt.IsZero() }
 
 // hold is one word of an administrator about a machine.
@@ -21,6 +23,7 @@ type hold struct {
 	at     time.Time
 	by     string
 	reason string
+	as     string // the id of the entry on which it was said: the reason is for its owner
 }
 
 func heldEvent(p *Provider, on bool, w hold) AuditEvent {
@@ -46,7 +49,7 @@ func (m *memStore) Hold(ctx context.Context, id string, on bool, by, reason stri
 	}
 	key := string(p.PublicKey)
 	before, was := m.held[key]
-	w := hold{at: time.Now().UTC(), by: by, reason: reason}
+	w := hold{at: time.Now().UTC(), by: by, reason: reason, as: id}
 	event := heldEvent(p, on, w)
 	if was {
 		w.at = before.at
@@ -84,9 +87,9 @@ func (p *pgStore) Hold(ctx context.Context, idStr string, on bool, by, reason st
 		was, event = it.Held(), heldEvent(it, on, w)
 		if on {
 			_, err = tx.Exec(ctx, `
-				INSERT INTO held_computers (public_key, held_at, held_by, reason) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (public_key) DO UPDATE SET held_by = EXCLUDED.held_by, reason = EXCLUDED.reason`,
-				it.PublicKey, w.at, w.by, w.reason)
+				INSERT INTO held_computers (public_key, held_at, held_by, reason, provider_id) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (public_key) DO UPDATE SET held_by = EXCLUDED.held_by, reason = EXCLUDED.reason, provider_id = EXCLUDED.provider_id`,
+				it.PublicKey, w.at, w.by, w.reason, id)
 		} else {
 			_, err = tx.Exec(ctx, `DELETE FROM held_computers WHERE public_key = $1`, it.PublicKey)
 		}
