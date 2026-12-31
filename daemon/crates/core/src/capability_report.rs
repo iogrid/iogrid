@@ -171,7 +171,12 @@ pub async fn report_capabilities(
     // goes first.
     while let Err(e) = send(http, &url, &body).await {
         let refused = matches!(e, CapabilityReportError::BadStatus(400));
-        if refused && body.program_enabled {
+        let model = body.host.as_mut().map(|host| &mut host.model);
+        let model = model.filter(|model| !model.is_empty());
+        if let (true, Some(model)) = (refused, model) {
+            tracing::info!("the service does not know models yet");
+            model.clear();
+        } else if refused && body.program_enabled {
             tracing::info!("the service does not know programs yet");
             (body.program_enabled, body.internet_enabled) = (false, false);
             body.cards.clear();
@@ -331,13 +336,16 @@ mod tests {
         types: &[&str],
         programs: Option<Programs>,
     ) -> Value {
+        // The machine of the test may or may not know its model.
+        let mut host = HostFacts::read();
+        host.model = "Mac16,10".into();
         let (url, answers) = service(known);
         let report = CapabilityReport {
             coordinator_base_url: url,
             provider_id: "p".into(),
             supported_types: types.iter().map(|t| (*t).into()).collect(),
             host_macos_version: 26,
-            host: HostFacts::read(),
+            host,
             programs,
         };
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -362,6 +370,25 @@ mod tests {
         let body = report_to(OLD, &["BANDWIDTH"]).await;
         assert_eq!(body["host_macos_version"], 26);
         assert_eq!(body.as_object().unwrap().len(), OLD.len());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_learns_the_model_when_it_can() {
+        let programs = || Some(Programs::default());
+        let known: Vec<&str> = [NEW, &["model", "program_enabled"]].concat();
+        let known: &'static [&'static str] = known.leak();
+        let body = report_with(known, &["BANDWIDTH"], programs()).await;
+        assert_eq!(body["model"], "Mac16,10");
+        // An older one refuses the word. It still learns the rest, the programs too.
+        let older: Vec<&str> = [NEW, &["program_enabled"]].concat();
+        let body = report_with(older.leak(), &["BANDWIDTH"], programs()).await;
+        assert_eq!(body.as_object().unwrap().len(), NEW.len() + 1);
+        assert_eq!(body["program_enabled"], true);
+        // A computer that does not know its model says nothing about it.
+        let mut host = HostFacts::read();
+        host.model.clear();
+        let said = serde_json::to_value(&host).unwrap();
+        assert!(said.get("model").is_none(), "{said}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

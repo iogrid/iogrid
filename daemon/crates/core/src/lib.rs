@@ -27,6 +27,7 @@ pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
 mod log_file;
+mod model;
 pub mod pair;
 pub mod program;
 #[cfg(unix)]
