@@ -65,7 +65,7 @@ function Ask({ name, program, onClose, onDone }: { name: string; program: Progra
       </p>
       <p className="soft">
         {stop
-          ? "It gets no new work and no new VPN connection. What runs there goes to its end. Its owner cannot get round it by taking the computer out and adding it again."
+          ? "It gets no new work and no new VPN connection. What runs there goes to its end. It stays stopped when its owner takes it out and adds it again. But when they first delete all that ioGrid has on it, it comes back as a new computer, and that one is not stopped."
           : "It gets work and VPN connections again, as before."}
       </p>
       <form className="form" noValidate onSubmit={submit}>

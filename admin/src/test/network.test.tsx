@@ -196,6 +196,8 @@ describe("a computer that we stop", () => {
     render(<OneComputer id={STUDIO} />);
     await screen.findByRole("button", { name: "Stop this computer" });
     press("Stop this computer");
+    // The stop lies on the key of the computer, and whoever deletes the folder of the program gets a new one.
+    expect(screen.getByRole("dialog")).toHaveTextContent("It stays stopped when its owner takes it out and adds it again. But when they first delete all that ioGrid has on it, it comes back as a new computer, and that one is not stopped.");
     inSheet("Stop it");
     expect(screen.getByRole("alert")).toHaveTextContent("Write a reason first.");
     expect(put).toEqual([]);
