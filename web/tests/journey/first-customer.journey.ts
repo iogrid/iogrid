@@ -11,6 +11,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   expect,
   type Locator,
   type Page,
@@ -46,8 +47,8 @@ let second: Person;
 
 type Person = { page: Page; id: string; workspace: string; key: string };
 
-const newContext = async () => {
-  const context = await browser.newContext();
+const newContext = async (options?: BrowserContextOptions) => {
+  const context = await browser.newContext(options);
   await followsTheDevice(context);
   return context;
 };
@@ -1229,7 +1230,9 @@ async function newMac(owner: string) {
 
 test("whoever earns with his Mac and buys tokens too has one wallet, the same on every page", async () => {
   test.setTimeout(300_000); // the ledger looks once a minute
-  const context = await newContext();
+  // His page counts since the first of the month, by his clock. Where he is it is noon: all of his work today is in this month.
+  const behind = new Date().getUTCHours() - 12;
+  const context = await newContext({ timezoneId: `Etc/GMT${behind < 0 ? behind : `+${behind}`}` });
   const page = await signIn(context, HAS_A_MAC);
   const [id, ws] = [await userId(page), await workspace(page)];
   const bar = page.getByTestId("bar-balance");
