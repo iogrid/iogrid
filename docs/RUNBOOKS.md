@@ -1657,6 +1657,8 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
 | The AI misses its goal for … | From `program-gateway`, once a day at most for each kind of call. The text says why the others got no answer, or that the answers came too late: [when the AI misses its goal](operator/ai-models.md#when-the-ai-misses-its-goal) |
 | The VPN misses its goal | From `vpn-svc`, once a day at most: [the VPN misses its goal](#83-the-vpn-misses-its-goal) |
+| The VPN has no exit | From `vpn-svc`: no computer gives the VPN, and nobody can connect: [the VPN has no exit](#85-the-vpn-has-no-exit) |
+| Exits of the VPN carry nothing | From `vpn-svc`: phones send through them, and nothing comes back: [the same section](#85-the-vpn-has-no-exit) |
 | The builds for … miss their goal | From `workloads-svc`, once a day at most for iPhones and for Android: [the builds miss their goal](#84-the-builds-miss-their-goal) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
@@ -1871,6 +1873,15 @@ The goal stands in `coordinator/services/workloads-svc/internal/store/goal.go`: 
 
 - **A computer or ioGrid failed:** the log of `workloads-svc` names the build and its Mac. When it is always the same Mac, pause it on its page.
 - **They wait longer for a computer than the goal, or nine of ten began too late:** `Network` shows whether a Mac for such builds is there, and what waits. One Mac takes one build at a time.
+
+### 8.5 The VPN has no exit
+
+`vpn-svc` looks every five minutes and says each of the two once a day at most. After you have closed an alarm it comes no more on the same day (UTC), so look at `Network` whether it is good again.
+
+- **No computer gives it:** none that is switched on for the VPN was heard of in the last five minutes. The text says when the last one was. When all went at the same moment, the way to us is broken and not the computers: look at `vpn-svc`, then at `providers-svc`, which checks their keys. When it is a few, look at the machines themselves. A computer that you have stopped by hand does not count as one that is there.
+- **Exits carry nothing:** in this hour or the one before, phones have sent something through these computers, and less than a thousandth of it came back. The computer is there, but it has no internet, or its system passes nothing on. Stop its VPN on its page, then nobody gets it any more, and look at its network. An exit that nobody uses is not noticed this way, and neither is one that answers with errors.
+
+When `vpn-svc` itself stands still, nothing of this is said.
 
 ## 9. Dead letters
 

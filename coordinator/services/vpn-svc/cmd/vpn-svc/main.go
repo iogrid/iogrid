@@ -14,6 +14,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -140,6 +141,10 @@ func main() {
 		if billingURL != "" {
 			raise := goal.Billing(billingURL, serviceToken)
 			go traffic.Goal().Watch(ctx, logger, raise)
+			// The first look comes after five minutes: by then every computer has spoken to this new pod.
+			go goal.Every(ctx, 5*time.Minute, logger, "nobody hears whether the VPN has an exit", func(ctx context.Context) error {
+				return traffic.TellOfExits(ctx, raise)
+			})
 		}
 	}
 	var validator server.APIKeyValidator
