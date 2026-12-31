@@ -92,6 +92,12 @@ function Remove-States {
         if ((Get-Item $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($path) } else { Remove-Item $path -Recurse -Force }
     }
 }
+function New-Program([string]$path, [string]$text) {
+    $source = Join-Path $work 'program.cs'
+    Set-Content $source $text
+    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$path" $source
+    Same $LASTEXITCODE 0 "$path is built"
+}
 # Starts a program in an account of Windows itself that has few rights, LOCALSERVICE or NETWORKSERVICE.
 # It is at work when this file is there.
 function Start-As([string]$account, [string]$file, [string]$arguments, [string]$ready) {
@@ -277,8 +283,7 @@ try {
     Step 'The first installation fails: nothing stays, and the code is still good'
     # The server takes its code, but it does not come up.
     $broken = Join-Path $work 'broken.exe'
-    $source = Join-Path $work 'broken.cs'
-    Set-Content $source @"
+    New-Program $broken @"
 using System.Diagnostics;
 class P {
     static int Main(string[] a) {
@@ -289,7 +294,6 @@ class P {
     }
 }
 "@
-    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$broken" $source
     Offer $broken
     $code = Get-Code
     Install-With @{ IOGRID_PAIR_CODE = $code }
@@ -506,6 +510,20 @@ Start-Sleep 600
     Wait-Up 'after going back beside a reader'
     Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
     Same (Get-ProviderId) $id 'provider id'
+    Stop-As
+
+    Step 'Another account runs a program with this name: nobody asks it, and it is not started again'
+    $stranger = Join-Path $victims 'stranger\iogridd.exe'
+    New-Item -ItemType Directory (Split-Path $stranger) | Out-Null
+    New-Program $stranger 'class P { static void Main() { System.Threading.Thread.Sleep(-1); } }'
+    Start-As 'NETWORKSERVICE' $stranger '--vpn-svc=http://127.0.0.1:9 run'
+    function Get-Stranger { Get-CimInstance Win32_Process -Filter "Name='iogridd.exe'" | Where-Object ExecutablePath -eq $stranger }
+    for ($i = 0; -not (Get-Stranger); $i++) { if ($i -ge 60) { throw 'FAIL: the program of the other account does not start' }; Start-Sleep 1 }
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    if ($out -notmatch 'Going back') { throw 'FAIL: a program of another account holds the update back' }
+    Wait-Up 'after going back'
+    Same (@(Get-Stranger).Count) 0 'programs of the other account'
     Stop-As
 
     Step 'Started by hand, and the new program does not come up: it runs again'

@@ -307,6 +307,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     if (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Say 'Windows asks for your permission now, because this installs a service.'
         $env:IOGRID_PROFILE_STATE = $profileState
+        $env:IOGRID_PERSON = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $lines = @(Get-ChildItem Env:IOGRID_* | Where-Object Name -ne 'IOGRID_PAIR_CODE' |
             ForEach-Object { "`$env:$($_.Name)='$($_.Value -replace "'", "''")'" })
         # Other programs can read a command line, so the code goes into a file that only
@@ -356,9 +357,16 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     }
 
     # The machine must stay the provider that it is. So each program that somebody
-    # started by hand is asked for its state folder before the code is used.
+    # started by hand is asked for its state folder before the code is used. Only those of this person,
+    # of the system and of the account of the service: any other account could give the machine its own identity.
     $before = Get-ServiceEntry
-    $byHand = @(if (-not $from) { Get-Running | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId } })
+    $asked = $env:IOGRID_PERSON, $user.Identity.User.Value, 'S-1-5-18', 'S-1-5-19'
+    $byHand = @(if (-not $from) {
+        Get-Running | Where-Object { -not $before -or $_.ProcessId -ne $before.ProcessId } | ForEach-Object {
+            $owner = (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid
+            if ($owner -and $asked -contains $owner) { Add-Member -InputObject $_ -NotePropertyName Owner -NotePropertyValue $owner -PassThru }
+        }
+    })
     foreach ($process in $byHand) {
         $number = $process.ProcessId
         if (Get-Option $process '--vpn-svc') { throw "Process $number runs as a VPN exit, which needs Linux. Stop it, then run this again." }
@@ -584,7 +592,8 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
             } else {
                 & sc.exe delete $service | Out-Null
             }
-            foreach ($process in $byHand) {
+            # They get the rights of an administrator here, so no program of the account of the service.
+            foreach ($process in $byHand | Where-Object Owner -ne 'S-1-5-19') {
                 if (Get-Running) { break }
                 # The command line may name the program without its folder.
                 $arguments = $process.CommandLine -replace '^\s*("[^"]*"|\S+)\s*', ''
