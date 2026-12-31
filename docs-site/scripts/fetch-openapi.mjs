@@ -4,8 +4,7 @@
 // docs.iogrid.org/openapi.yaml.
 //
 // If the spec doesn't exist yet (SDK pipeline hasn't shipped, fresh clone),
-// emit a tiny stub spec so the API reference page still renders something
-// instead of breaking the build.
+// emit a tiny stub spec instead of breaking the build.
 
 import { existsSync, mkdirSync, copyFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

@@ -50,10 +50,15 @@ class IogridClient:
     .. code-block:: python
 
         async with IogridClient(api_key="iog_…") as iogrid:
-            w = await iogrid.create_workload(
-                type="BANDWIDTH",
-                bandwidth={"targetUrl": "https://example.com"},
-            )
+            s = await iogrid.request_mobile_session({
+                "customer_id": customer_id,
+                "region": "auto",
+                "client_public_key": public_key,
+                "api_key": "iog_…",
+            })
+
+    This is the one call that works today: the server answers all others
+    with 404.
     """
 
     def __init__(
