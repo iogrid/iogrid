@@ -92,8 +92,9 @@ function Remove-States {
         if ((Get-Item $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($path) } else { Remove-Item $path -Recurse -Force }
     }
 }
-# Starts a program in an account of Windows itself that has few rights: LOCALSERVICE or NETWORKSERVICE.
-function Start-As([string]$account, [string]$file, [string]$arguments) {
+# Starts a program in an account of Windows itself that has few rights, LOCALSERVICE or NETWORKSERVICE.
+# It is at work when this file is there.
+function Start-As([string]$account, [string]$file, [string]$arguments, [string]$ready) {
     $what = @{
         TaskName  = $task
         Action    = New-ScheduledTaskAction -Execute $file -Argument $arguments
@@ -102,6 +103,7 @@ function Start-As([string]$account, [string]$file, [string]$arguments) {
     }
     Register-ScheduledTask @what -Force | Out-Null
     Start-ScheduledTask $task
+    for ($i = 0; $ready -and -not (Test-Path $ready); $i++) { if ($i -ge 60) { throw "FAIL: $file does not start in the account $account" }; Start-Sleep 1 }
 }
 function Stop-As {
     if (-not (Get-ScheduledTask $task -ErrorAction SilentlyContinue)) { return }
@@ -333,8 +335,7 @@ for ($i = 1; ; $i++) {
         }
         foreach ($name in 'config.toml', 'cert.pem', 'key.pem') { Set-Content (Join-Path $state $name) 'of this machine' -Encoding ascii }
         if ($moment -eq 'new') { & icacls.exe $state /setowner '*S-1-5-19' /T /Q | Out-Null }
-        Start-As 'LOCALSERVICE' 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$attack`" $moment `"$state`" `"$program`" `"$victim`" `"$place`""
-        for ($i = 0; -not (Test-Path (Join-Path $place 'said.txt')); $i++) { if ($i -ge 60) { throw 'FAIL: the attack of this test does not start' }; Start-Sleep 1 }
+        Start-As 'LOCALSERVICE' 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$attack`" $moment `"$state`" `"$program`" `"$victim`" `"$place`"" (Join-Path $place 'said.txt')
         Install-With
         if ($rc -eq 0) { $faults += "${moment}: it says that all is well" }
         Start-Sleep 2
@@ -484,6 +485,28 @@ for ($i = 1; ; $i++) {
 
     Test-NothingBeside 'after going back'
 
+    Step 'Somebody holds the old program open, and the new one does not come up: the old one is back'
+    $reader = Join-Path $victims 'reader.ps1'
+    $said = Join-Path $room 'reader.txt'
+    Set-Content $reader -Encoding ascii @'
+param([string]$old, [string]$said)
+$ErrorActionPreference = 'Stop'
+Set-Content $said 'ready'
+while (-not ($found = Get-Item $old -ErrorAction SilentlyContinue)) { }
+# Others may read it too, but nobody can give it another name.
+$held = [IO.File]::Open($found.FullName, 'Open', 'Read', 'Read')
+Add-Content $said 'holds it'
+Start-Sleep 600
+'@
+    Start-As 'LOCALSERVICE' 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$reader`" `"$folder.*\iogridd.old.exe`" `"$said`"" $said
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Same (@(Get-Content $said)[-1]) 'holds it' 'what the reader did'
+    Wait-Up 'after going back beside a reader'
+    Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
+    Same (Get-ProviderId) $id 'provider id'
+    Stop-As
+
     Step 'Started by hand, and the new program does not come up: it runs again'
     Start-ByHand 'run'
     Install-With
@@ -497,6 +520,8 @@ for ($i = 1; ; $i++) {
     Same $rc 0 'exit code'
     Wait-Up 'after a start by hand'
     Test-OnlyTheService 'after a start by hand'
+    # Also what the reader has kept there.
+    Test-NothingBeside 'after an update'
 
     Step 'Started by hand with another state folder: the machine stays the same'
     Stop-Service iogridd

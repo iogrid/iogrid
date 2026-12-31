@@ -403,6 +403,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $done = $false
     $paused = $false    # the job is stopped
     $shut = $null       # where the open folder of the program is now
+    $kept = $false      # the old program is still in $beside
     $refused = $false   # the code was not taken
     $made = $false      # the state folder is a new one
     $aside = $null      # where the one that was there is now
@@ -537,8 +538,18 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                     Say "$folder could not be put back: $_ What was in it is in $shut now."
                 }
             } elseif ($swapped) {
-                if (Test-Path $program) { Move-Item $program $new -Force -ErrorAction SilentlyContinue }
-                if (Test-Path $old) { Move-Item $old $program -Force }
+                try {
+                    Retry {
+                        if ((Test-Path $program) -and -not (Test-Path $new)) { [IO.File]::Move($program, $new) }
+                        if (Test-Path $old) { [IO.File]::Move($old, $program) }
+                    }
+                } catch {
+                    # Everybody may read it, and can keep its name with that. Then a copy of it goes there.
+                    try { if (Test-Path $old) { [IO.File]::Copy($old, $program, $true) } } catch {
+                        $kept = $true
+                        Say "The old program could not be put back: $_ It is $old now."
+                    }
+                }
             }
         }
         if (-not $done -and ($saved -or $made -or $aside)) {
@@ -589,9 +600,10 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                 foreach ($process in $byHand) { Say "It ran as: $($process.CommandLine)" }
             }
         }
-        try { Remove-Soon $beside } catch { }
-        # And what a run has left that was cut off.
-        Get-Item "$folder.*" | Where-Object Name -match '^iogrid\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' | ForEach-Object {
+        if (-not $kept) { try { Remove-Soon $beside } catch { } }
+        # And what a run has left that was cut off. The only old program may be in there, so not before a
+        # new one runs.
+        Get-Item "$folder.*" | Where-Object { $done -and $_.Name -match '^iogrid\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' } | ForEach-Object {
             try { [IO.Directory]::Delete($_.FullName, $true) } catch { }
         }
         if ($paused -and -not $done) { Start-Service $job }
