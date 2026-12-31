@@ -149,7 +149,8 @@ function Wait-Read([string]$word, [string]$version) {
     for ($i = 0; ; $i++) {
         $it = (Invoke-Service "/internal/v1/programs?owner=$owner").machines | Where-Object provider_id -eq $id
         if ($it.state -eq $word -and $it.version -eq $version -and $it.can) { return }
-        if ($i -ge 40) { Fail "we do not read '$word' and $version but: $($it | ConvertTo-Json -Compress)" }
+        # It looks once a minute whether the job is there, and speaks to us once a minute.
+        if ($i -ge 80) { Fail "we do not read '$word' and $version but: $($it | ConvertTo-Json -Compress)" }
         Start-Sleep 3
     }
 }

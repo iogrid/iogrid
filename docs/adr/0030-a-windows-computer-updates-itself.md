@@ -33,7 +33,8 @@ account `LocalSystem`, started with Windows. It stays there and does nothing mos
 **The wish and the proof come over one named pipe,** `\\.\pipe\iogridd-<number of the process>`. `iogridd`
 says there its version, whether it has reached our service, since when, and what it wants. The job asks the
 service manager for the process of the service `iogridd`, and Windows for the process behind the pipe.
-Only when both are the same it believes the answer. Of the wish it takes one line with a version.
+Only when both are the same it believes the answer. Of the wish it takes one line with a version. Whoever
+found a way to answer there all the same could do what `LocalService` can, below, and no more.
 
 **What it says** stands in `%ProgramFiles%\iogrid\update`: `update.json` for the page of the owner, and
 `update.log`. Everybody on the computer can read both, and there is no secret in them. The folder `job` beside
