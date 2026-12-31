@@ -18,7 +18,8 @@
   .sky {
     position: relative;
     display: grid;
-    align-items: center;
+    /* From the top, not in the middle: a line more below the buttons moves nothing above it. */
+    align-content: start;
     min-height: 620px;
     padding: 7rem var(--pad) 6.5rem;
     overflow: clip;

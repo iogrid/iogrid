@@ -691,6 +691,8 @@ async function forCustomers(page: Page, include: string[]) {
 }
 
 test("an owner buys tokens through Ping, and a build uses them", async () => {
+  // It waits for a minute of the build to pass, beside all it looks at: 50 to 60 seconds on a machine of the round.
+  test.setTimeout(150_000);
   const { page, workspace: ws } = first;
   await page.goto(billingPage());
   const balance = page.getByTestId("available");
