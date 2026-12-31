@@ -36,7 +36,8 @@ export type Network = { at: string; machines: VpnMachine[]; customers: VpnCustom
 
 export type Connection = {
   id: string;
-  customer: string;
+  /** Missing from a month after the end on: it is forgotten whose it was. */
+  customer?: string;
   machine: string;
   region: string;
   began: string;

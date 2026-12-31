@@ -235,7 +235,6 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			h.logger.Warn("no healthy provider across regions",
-				slog.String("client_ip_hint", ipHint),
 				slog.String("error", err.Error()))
 			respondError(w, http.StatusServiceUnavailable,
 				"no healthy provider available")
@@ -1504,8 +1503,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(pickErr, peer.ErrNoPeer) {
 			MobileSessionRequests.WithLabelValues("no_peer").Inc()
 			h.logger.Warn("mobile session: no peer available",
-				slog.String("region", req.Region),
-				slog.String("ip_hint", ipHint))
+				slog.String("region", req.Region))
 			retryAfter := int(h.defaults.RetryAfter.Seconds())
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			w.Header().Set("Content-Type", "application/json")
