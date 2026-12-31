@@ -194,8 +194,8 @@ export function machineNow(
   if (iphone || android) return atWork(p, says);
   const lack = lacks(p);
   const only = onlyOf(p);
-  // Its owner can switch on what its limit leaves, and nothing else.
-  const could = leaves(only, "ANDROID_BUILD") || (leaves(only, "IOS_BUILD") && !phonesAlone(p));
+  // Its owner can switch on the builds that its limit leaves, and nothing else: one for phones alone has none.
+  const could = !only || (!phonesAlone(p) && (leaves(only, "ANDROID_BUILD") || leaves(only, "IOS_BUILD")));
   return { state: could && (!lack || lack.soon) ? "off" : "small", lacks: lack };
 }
 

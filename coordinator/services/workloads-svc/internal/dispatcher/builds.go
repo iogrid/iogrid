@@ -216,6 +216,9 @@ const takenByPhones = "all places are taken by phones in use"
 
 // waitingFor is what the customer reads about a build that waits.
 func waitingFor(w *store.Workload, f fit) string {
+	if f == notOffered && w.Demo() && w.Type == store.TypeIOSBuild {
+		return "the connected Macs take no iPhones that somebody opens"
+	}
 	switch w.Type {
 	case store.TypeAndroidBuild:
 		return waitingForAndroid[f]
@@ -259,7 +262,7 @@ var waitingForAndroid = map[fit]string{
 // take an Android build for one of its own.
 func entrusted(m store.Mac, w *store.Workload) fit {
 	switch {
-	case !m.Takes(w.Platform()):
+	case !m.Takes(w.Platform()), m.NoPhones && w.Demo():
 		return notOffered
 	case w.NeedsTrustedMac() && !m.Trusted:
 		return notTrusted
@@ -390,6 +393,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 	}
 	for i, m := range macs {
 		l := loads[m.ProviderID]
+		macs[i].NoPhones = d.noPhones(ctx, m.ProviderID)
 		macs[i].MemoryMiB += l.memory
 		if !strings.HasPrefix(m.CannotBuild, fullWord) {
 			continue
@@ -633,16 +637,24 @@ var kindOf = map[string]string{
 	store.PlatformIOS: providerauth.KindIOSBuild, store.PlatformAndroid: providerauth.KindAndroidBuild, store.PlatformProgram: providerauth.KindProgram,
 }
 
-// within is a Mac that takes of what it says only what its limit allows.
+// within is a Mac that takes of what it says only what its limit allows. A limit names builds, and a phone that
+// somebody opens is none: it runs a stranger's app until he ends it.
 func within(limit providerauth.Limit, m store.Mac) store.Mac {
 	if limit == nil {
 		return m
 	}
+	m.NoPhones = true
 	if m.Platforms == nil {
 		m.Platforms = []string{store.PlatformIOS}
 	}
 	m.Platforms = slices.DeleteFunc(slices.Clone(m.Platforms), func(p string) bool { return !limit.Allows(kindOf[p]) })
 	return m
+}
+
+// noPhones is what within says of a Mac that is not asking now. If nobody can say it, no phone waits for that Mac.
+func (d *D) noPhones(ctx context.Context, providerID string) bool {
+	limit, err := d.limit(ctx, providerID)
+	return err != nil || limit != nil
 }
 
 // withoutPrograms takes all customers' programs from a machine that may have none, and returns the rest of what it has.

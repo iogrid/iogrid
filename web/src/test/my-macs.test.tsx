@@ -299,7 +299,7 @@ describe("what a Mac says of itself", () => {
 
   describe("that was added for some work only", () => {
     const only = (...kinds: string[]) => ({ onlyKinds: { kinds: kinds.map((kind) => `WORKLOAD_TYPE_${kind}`) } });
-    const BUILDS = "This Mac was added for iPhone builds and nothing else. No switch here or on the Mac changes that. To use it for more, write to us at support@iogrid.org.";
+    const BUILDS = "This Mac was added for iPhone builds and nothing else, so nobody opens a phone on it. No switch here or on the Mac changes that. To use it for more, write to us at support@iogrid.org.";
     /** Nothing here sends its owner to the Mac for what a switch there does not change. */
     const vain = () => {
       expect(page()).not.toHaveTextContent(/You can switch it on|How to switch it on|Only you can switch|until you switch it on yourself|iogridd connect/);
@@ -312,23 +312,28 @@ describe("what a Mac says of itself", () => {
       expect(headline()).toBe("Mac mini is ready.");
       const may = screen.getByTestId("may");
       expect(may).toHaveTextContent(`What it may do${BUILDS}`);
-      expect(within(may).getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual(["iPhones and builds"]);
-      expect(may).toHaveTextContent("Android phones and buildsNot on this one");
+      expect(within(may).getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual(["iPhone builds"]);
+      expect(may).toHaveTextContent("Android buildsNot on this one");
       vain();
+      fireEvent.click(within(may).getByRole("switch"));
+      const question = screen.getByRole("dialog", { name: "Switch off iPhone builds on Mac mini?" });
+      expect(question).toHaveTextContent("It builds no more iPhone apps.An app that it builds is finished first.Then the Mac deletes");
     });
 
     it("still shows how to switch on what is left", async () => {
       providers = [mac({ ...only("IOS_BUILD"), capabilities: {} })];
       await open();
       expect(headline()).toBe("Mac mini is switched off.");
-      expect(screen.getByTestId("may")).toHaveTextContent(/Android phones and buildsNot on this one.*Off\. You can switch it on at the Mac itself\..*How to switch it on/);
+      expect(page()).toHaveTextContent("It builds no apps, so it earns nothing. Only you can switch that on, at the Mac itself.");
+      expect(screen.getByTestId("may")).toHaveTextContent(/Android buildsNot on this one.*Off\. You can switch it on at the Mac itself\..*How to switch it on/);
     });
 
     it.each<[string, Partial<ProviderRef>, string]>([
       ["with nothing left that it could do", { ...small, ...only("IOS_BUILD") }, BUILDS],
+      ["with room for phones alone", { ...small, ...only("ANDROID_BUILD") }, "This Mac was added for Android builds and nothing else, so nobody opens a phone on it."],
       ["with nothing at all", { ...only(), capabilities: {} }, "This Mac may do nothing for others. No switch here or on the Mac changes that. To use it for more, write to us at support@iogrid.org."],
       ["as an older server says it", { onlyKinds: {}, capabilities: {} }, "This Mac may do nothing for others."],
-      ["for its internet and programs", { ...only("BANDWIDTH", "PROGRAM"), capabilities: {} }, "This Mac was added for sharing its internet and programs and nothing else."],
+      ["for its internet and programs", { ...only("BANDWIDTH", "PROGRAM"), capabilities: {} }, "This Mac was added for sharing its internet and programs and nothing else, so nobody opens a phone on it."],
     ])("%s", async (_, more, words) => {
       providers = [mac(more)];
       await open();

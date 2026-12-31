@@ -41,14 +41,30 @@ const PHONES_ALONE = {
   takes: `Uses ${MAC_NEEDS.android.taken} GB of the disk, and ${MAC_NEEDS.phones.memoryInUse} GB of memory while a phone runs.`,
 } as const;
 
-type Service = (typeof SERVICES)[number] | typeof PHONES_ALONE;
+/** Of a Mac that was added for some work only: nobody opens a phone on it. */
+const BUILDS_ALONE = {
+  android: { name: "Android builds", gone: "It builds no more Android apps." },
+  ios: { name: "iPhone builds", gone: "It builds no more iPhone apps." },
+} as const;
+
+interface Service {
+  platform: "android" | "ios";
+  does: "android" | "iphone";
+  name: string;
+  gone: string;
+  gb: number;
+  takes: string;
+}
 
 /** What it can do, and what is on all the same: that can be switched off. */
-const servicesOf = ({ about: { phonesAlone, does } }: HomeMac): readonly Service[] =>
-  phonesAlone ? [PHONES_ALONE, ...SERVICES.filter((s) => s.does === "iphone" && does.iphone)] : SERVICES;
+const servicesOf = ({ about: { phonesAlone, does, only } }: HomeMac): readonly Service[] => {
+  if (phonesAlone) return [PHONES_ALONE, ...SERVICES.filter((s) => s.does === "iphone" && does.iphone)];
+  return only ? SERVICES.map((s) => ({ ...s, ...BUILDS_ALONE[s.platform] })) : SERVICES;
+};
 
 /** Whether the limit of this Mac leaves it that. */
-const mayDo = (mac: HomeMac, s: Service) => leaves(mac.about.only, s.platform === "ios" ? "IOS_BUILD" : "ANDROID_BUILD");
+const mayDo = ({ about: { only, phonesAlone } }: HomeMac, s: Service) =>
+  !only || (!phonesAlone && leaves(only, s.platform === "ios" ? "IOS_BUILD" : "ANDROID_BUILD"));
 
 /**
  * What a Mac does for others, and the way to switch it off from any device. Switching on needs the Mac itself
@@ -127,7 +143,7 @@ export function May({ mac, again }: { mac: HomeMac; again: () => void }) {
         title={`Switch off ${asked?.name} on ${mac.name}?`}
         points={[
           asked?.gone,
-          "An app that it builds is finished first. An open phone is saved, and who uses it can open it again on another Mac.",
+          `An app that it builds is finished first.${mac.about.only ? "" : " An open phone is saved, and who uses it can open it again on another Mac."}`,
           `Then the Mac deletes what it has loaded for it, up to ${asked?.gb} GB.`,
           "You can switch it on again only at the Mac itself, and it then gets ready anew.",
         ]}

@@ -135,23 +135,24 @@ export function limitOf(m: HomeMac): string | undefined {
   const { only } = m.about;
   if (!only) return undefined;
   const it = kind(m);
-  const what = only.length > 0 ? `was added for ${listed(only.map((k) => WORK[k] ?? "other work"))} and nothing else` : "may do nothing for others";
+  const what = only.length > 0 ? `was added for ${listed(only.map((k) => WORK[k] ?? "other work"))} and nothing else, so nobody opens a phone on it` : "may do nothing for others";
   return `This ${it} ${what}. No switch here or on the ${it} changes that. To use it for more, write to us at support@iogrid.org.`;
 }
 
 /** Whether ioGrid has looked at it, before phones and private apps come. */
 function look(m: HomeMac): Says {
   const { askedAt, answeredAt, reason } = m.about.check ?? {};
+  const phones = !m.about.only;
   const until = m.about.phonesAlone && !m.about.does.iphone ? "Until then nothing runs on it." : "Until then it builds only apps whose code is public.";
   if (askedAt && !answeredAt) {
     return { before: "We look at", text: `You asked ${when(askedAt)}, and the answer comes here within a day. ${until}`, short: "we look at it" };
   }
   if (answeredAt) {
-    return { is: "is not ready for phones.", text: `We looked at it and said no: ${sentence(reason ?? "ask us why.")}`, step: "Ask again", short: "not yet" };
+    return { is: phones ? "is not ready for phones." : "is not ready for private apps.", text: `We looked at it and said no: ${sentence(reason ?? "ask us why.")}`, step: "Ask again", short: "not yet" };
   }
   return {
     is: "waits for our look.",
-    text: `Phones and private apps come only to a Mac that ioGrid has looked at. Ask us, the answer comes within a day. ${until}`,
+    text: `${phones ? "Phones and private" : "Private"} apps come only to a Mac that ioGrid has looked at. Ask us, the answer comes within a day. ${until}`,
     step: "Ask us to look",
     short: "ask us to look",
   };
@@ -205,7 +206,7 @@ export function macSays(m: HomeMac): Says {
           ? `${needs(m, m.lacks)} Bring macOS up to date, then switch it on at the Mac itself.`
           : m.about.phonesAlone
             ? `${onlyPhones(m.about.memory ?? MAC_NEEDS.phones.memory)} ${m.about.phonesAlone === "newer" ? `First it needs version ${MAC_NEEDS.phones.since} of the program. Then only you can switch the phones on, at the Mac itself.` : "They are off, so it earns nothing. Only you can switch them on, at the Mac itself."}`
-            : "It builds no apps and runs no phones, so it earns nothing. Only you can switch that on, at the Mac itself.",
+            : `It builds no apps${m.about.only ? "" : " and runs no phones"}, so it earns nothing. Only you can switch that on, at the Mac itself.`,
         step: "How to switch it on",
         short: "is off",
       };

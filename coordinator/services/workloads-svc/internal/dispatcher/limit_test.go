@@ -22,12 +22,12 @@ func (l *limits) on(d *D) *D {
 	return d
 }
 
-var phonesOnly = providerauth.Limit{providerauth.KindIOSBuild}
+var buildsOnly = providerauth.Limit{providerauth.KindIOSBuild}
 
 // A Mac that offers everything gets of the queue only what its limit allows.
 func TestLimit_OfTheQueue(t *testing.T) {
 	e := newBuildEnv(t)
-	l := &limits{of: map[string]providerauth.Limit{"a": phonesOnly}}
+	l := &limits{of: map[string]providerauth.Limit{"a": buildsOnly}}
 	d := l.on(e.programs())
 	m := e.androidMac("a", 3, 32<<10)
 	m.Platforms = []string{store.PlatformIOS, store.PlatformAndroid, store.PlatformProgram}
@@ -88,7 +88,7 @@ func TestLimit_OfAMacThatHasWork(t *testing.T) {
 	begins := e.android(d, 4096, nil)
 	e.hands(d, m, begins) // handed over, and not begun
 
-	l.of["a"] = phonesOnly
+	l.of["a"] = buildsOnly
 	e.hands(d, m)
 	for _, w := range []*store.Workload{theirs, own} {
 		if got := e.now(w); got.Status != store.StatusFailed || got.Result.Failure != failureGone {
@@ -100,13 +100,50 @@ func TestLimit_OfAMacThatHasWork(t *testing.T) {
 	e.hands(d, m, e.submit(d))
 }
 
+// "Builds and nothing else": a phone that a person opens is no build, for the iPhone and for Android. It goes to
+// another Mac, and nobody waits for one that never gets it.
+func TestLimit_OfPhonesForPeople(t *testing.T) {
+	e := newBuildEnv(t)
+	l := &limits{of: map[string]providerauth.Limit{"a": {providerauth.KindIOSBuild, providerauth.KindAndroidBuild}}}
+	d := l.on(e.programs())
+	d.BuildsPerMac = 4
+	mac := func(id string) store.Mac {
+		m := e.androidMac(id, 4, 64<<10)
+		m.Platforms = []string{store.PlatformIOS, store.PlatformAndroid}
+		e.trusted[id] = Trust{Trusted: true, OwnerUserID: "owner " + id}
+		return m
+	}
+	a, b := mac("a"), mac("b")
+	iphone, android := e.submit(d, "demo=true"), e.android(d, 4096, demo)
+	if !iphone.Demo() || !android.Demo() {
+		t.Fatal("they are no phones")
+	}
+	e.hands(d, a)
+	for _, w := range []*store.Workload{iphone, android} {
+		if none, err := d.NoneCan(bg, w); err != nil || !none {
+			t.Errorf("with that Mac alone: %v, %v", none, err)
+		}
+		if kind, err := d.KindThatCould(bg, w); err != nil || kind != "" {
+			t.Errorf("%q could run it, %v", kind, err)
+		}
+	}
+	if _, why, err := d.Waiting(bg, iphone); err != nil || why != "the connected Macs take no iPhones that somebody opens" {
+		t.Errorf("it waits because %q, %v", why, err)
+	}
+	build := e.submit(d)
+	e.hands(d, a, build)
+	if _, got, err := d.Poll(bg, b); err != nil || len(got) != 2 || !got[0].Build.Demo() || !got[1].Build.Demo() {
+		t.Errorf("another Mac gets %+v, %v", got, err)
+	}
+}
+
 // The proxy picks among the machines that are connected. What a limited one says when it connects, says once
 // more, or says over a second stream does not make it one of them.
 func TestLimit_OfTheProxy(t *testing.T) {
 	everything := func(id string) scheduler.ProviderSnapshot {
 		return scheduler.ProviderSnapshot{ID: id, Status: "active", Platform: "macos", SupportedTypes: slices.Clone(providerauth.AllKinds), GPUEnabled: true}
 	}
-	l := &limits{of: map[string]providerauth.Limit{"mac": phonesOnly}}
+	l := &limits{of: map[string]providerauth.Limit{"mac": buildsOnly}}
 	d := l.on(New(store.NewInMemory(), nil))
 	join := func(id string) *Connection {
 		c := &Connection{ProviderID: id, Snapshot: everything(id), Limit: d.LimitNow(bg, id), Send: func(*Assignment) error { return nil }}
@@ -157,7 +194,7 @@ func TestLimit_OfTheProxy(t *testing.T) {
 // after that what its limit allows. The stop does not end the limit, and the limit does not get around the stop.
 func TestLimit_OfAMacThatIsStopped(t *testing.T) {
 	e := newBuildEnv(t)
-	l := &limits{of: map[string]providerauth.Limit{"a": phonesOnly}}
+	l := &limits{of: map[string]providerauth.Limit{"a": buildsOnly}}
 	d := l.on(e.programs())
 	m := e.androidMac("a", 3, 32<<10)
 	m.Platforms = []string{store.PlatformIOS, store.PlatformAndroid, store.PlatformProgram}

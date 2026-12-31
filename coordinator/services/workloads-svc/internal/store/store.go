@@ -298,6 +298,9 @@ type Mac struct {
 	Country, Address string
 	// Runs are the attempts that still run there, as it says; nil if it does not say. Nobody keeps them.
 	Runs []string
+	// NoPhones: its limit leaves it builds, and no phone that somebody opens (Demo). Nobody keeps it either: the
+	// dispatcher asks each time.
+	NoPhones bool
 	// ProgramPollAt is when it asked for programs alone, see Part. LastPollAt is then that of its other
 	// question, and in what the store returns the later one of both.
 	ProgramPollAt time.Time
