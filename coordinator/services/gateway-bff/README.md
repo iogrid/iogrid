@@ -65,6 +65,9 @@ in `Authorization: Bearer <jwt>`.
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
 | GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
 | GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
+| GET, POST | `/admin/misuse`                  | Who has told us of a misuse, the open ones with `?open=yes`; a new report. |
+| GET    | `/admin/misuse/{id}`, `/exit`       | One report; which computer had the exit then, and who used it. |
+| POST   | `/admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/end`, `/forget` | What is done about it; who told us is taken out. |
 | POST   | `/admin/people/{id}/requests/{request}/file`, `/erase`, `/end` | What we keep about them; the account is deleted in seven days; how it ended. |
 
 ### Consumer VPN (`/vpn`)

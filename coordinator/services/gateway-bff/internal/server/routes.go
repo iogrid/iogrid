@@ -421,6 +421,15 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/people/{id}/requests/{request}/erase", api.ErasePerson)
 				r.Post("/people/{id}/requests/{request}/keep", api.KeepPerson)
 				r.Post("/people/{id}/requests/{request}/end", api.EndRequest)
+				// Who has told us that ioGrid was misused, over which computer, and what was done.
+				r.Get("/misuse", api.OfIdentity("/internal/v1/misuse"))
+				r.Post("/misuse", api.NoteMisuse)
+				r.Get("/misuse/{id}", api.OneMisuse)
+				r.Get("/misuse/{id}/exit", api.MisuseExit)
+				r.Post("/misuse/{id}/computers/{machine}/stop", api.StopComputerFor())
+				r.Post("/misuse/{id}/customers/{workspace}/stop", api.StopCustomerFor())
+				r.Post("/misuse/{id}/end", api.EndMisuse)
+				r.Post("/misuse/{id}/forget", api.ForgetWhoTold)
 			})
 
 			// /transparency ----------------------------------------------
