@@ -54,8 +54,10 @@ programs:
 	shasum -a 256 $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
 	# Nothing but the files: no name of who has built it, and none of the extra files in
 	# which a Mac keeps what an archive has no place for.
-	COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
+	# ustar: the other format stores a program with holes as a sparse file, which the signing service refuses.
+	COPYFILE_DISABLE=1 tar --format ustar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
 		-czf $(PROGRAMS) -C $(MAC) iogridd iogridd.app
+	python3 plain-tar.py $(PROGRAMS) 7
 
 package:
 	test -n "$(VERSION)"
