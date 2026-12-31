@@ -37,6 +37,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/credit\/money/, "Settled money that waited"],
   [/^POST \/alarms/, "Closed an alarm"],
   [/build-trust$/, "Said whether a computer may work"],
+  [/^POST \/providers\/.*removal$/, "Took a computer out"],
   [/^GET \/providers/, "Looked at a computer"],
   [/^POST \/programs/, "Ordered a version of the program"],
   [/^POST \/earnings/, "Stopped payouts, or let them go on"],

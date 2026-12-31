@@ -33,9 +33,14 @@ export function Network() {
   return (
     <>
       <Head title="Network" lead="Who provides, who uses it, and what goes through.">
-        <ButtonLink href="/network/log" look="line">
-          What administrators did
-        </ButtonLink>
+        <div className="row">
+          <ButtonLink href="/network/reports" look="line">
+            Reports
+          </ButtonLink>
+          <ButtonLink href="/network/log" look="line">
+            What administrators did
+          </ButtonLink>
+        </div>
       </Head>
       <div className="sec end">
         {failed ? <Trouble>Not all of it could be loaded: {failed}</Trouble> : null}
