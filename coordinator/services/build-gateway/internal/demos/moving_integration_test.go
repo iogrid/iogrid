@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit/credittest"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/workloadclient"
 	"github.com/jackc/pgx/v5"
 )
@@ -151,19 +153,87 @@ func TestMoving_TheOwnerOfTheMacChangesSomething(t *testing.T) {
 	e.round()
 	order := e.order(d.ID)
 	e.mac(order, builds.StatusRunning)
-	e.running(d)
+	epoch := e.running(d)
 	at := func(renews bool) {
-		e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusRunning), MacRenews: renews})
+		e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusRunning), MacRenews: renews, BuildsBefore: new(int)})
 		e.round()
 	}
-	at(false)
-	if st := e.state(d); st.State == Ended {
-		t.Fatalf("it ended: %+v", st)
+	// reads is what whoever is at the phone hears of its end.
+	reads := func(why Reason, from, to int) {
+		t.Helper()
+		a := e.hold(d.ID, HoldRequest{Relay: "a:1", Epoch: epoch, Device: true, Picture: true})
+		if a.State.State == Ended {
+			t.Fatalf("it ended: %+v", a.State)
+		}
+		if why == "" && a.EndsInSeconds == nil && a.EndsWhy == "" {
+			return
+		}
+		if a.EndsInSeconds == nil || a.EndsWhy != why || *a.EndsInSeconds < from || *a.EndsInSeconds > to {
+			t.Fatalf("it reads %v %q, want %q in %d to %d seconds", a.EndsInSeconds, a.EndsWhy, why, from, to)
+		}
 	}
+	at(false)
+	reads("", 0, 0)
+	at(true)
+	reads(Moving, 60, 70)
+	// The time runs on, and does not begin again with each round.
+	e.sql(`UPDATE build_gateway_demos SET moves_at = moves_at - interval '40 seconds' WHERE id = $1`, d.ID)
+	at(true)
+	reads(Moving, 20, 30)
+	// What ends sooner is said.
+	e.sql(`UPDATE build_gateway_demos SET ends_at = now() + interval '9 seconds', ends_why = 'no_credit' WHERE id = $1`, d.ID)
+	reads(NoCredit, 5, 9)
+	e.sql(`UPDATE build_gateway_demos SET ends_at = now() + interval '1 hour' WHERE id = $1`, d.ID)
+	reads(Moving, 20, 30)
+	e.sql(`UPDATE build_gateway_demos SET ends_at = NULL, ends_why = '' WHERE id = $1`, d.ID)
+	// He changes his mind.
+	at(false)
+	reads("", 0, 0)
+	at(true)
+	reads(Moving, 60, 70)
+	// While nobody answers, nothing is taken back.
+	e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusRunning)})
+	e.round()
+	reads(Moving, 60, 70)
+	if got := e.macs.Cancels(); len(got) != 0 {
+		t.Fatalf("cancelled %v before its time", got)
+	}
+	e.sql(`UPDATE build_gateway_demos SET moves_at = now() WHERE id = $1`, d.ID)
 	at(true)
 	e.ended(d, Moving)
 	e.round()
 	if got := e.macs.Cancels(); len(got) != 1 || got[0] != order {
 		t.Errorf("cancelled %v, want its order %s", got, order)
+	}
+}
+
+// Before its first picture nobody uses a phone and nobody pays for it: there is nothing to wait for.
+func TestMoving_APhoneThatOnlyStarts(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.linkBy("maker-1", "ws-1")
+	d := e.start(reference)
+	_, order := e.starts(d)
+	e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusRunning), MacRenews: true, BuildsBefore: new(int)})
+	e.round()
+	e.ended(d, Moving)
+}
+
+// Its machine goes on for as long as it saves the phone. That is not the time of whoever pays.
+func TestMoving_NobodyPaysForTheSaving(t *testing.T) {
+	e := newEnv(t)
+	_, reference := e.link(maker)
+	e.settle()
+	e.credit.Grant(maker, 100*credittest.Price)
+	d := e.start(reference)
+	e.running(d)
+	order := e.order(d.ID)
+	e.since(order, 8*time.Minute)
+	e.sql(`UPDATE build_gateway_demos SET moves_at = now() WHERE id = $1`, d.ID)
+	e.macs.SetState(order, workloadclient.State{Status: string(builds.StatusRunning), MacRenews: true, BuildsBefore: new(int)})
+	e.round()
+	e.ended(d, Moving)
+	e.sql(`UPDATE build_gateway_demos SET ended_at = ended_at - interval '390 seconds' WHERE id = $1`, d.ID)
+	if h := e.stops(order); h.ChargedMinutes != 2 || h.Charged != 2*credittest.Price {
+		t.Errorf("it was there for 90 seconds, and its machine for eight minutes: %+v", h)
 	}
 }
