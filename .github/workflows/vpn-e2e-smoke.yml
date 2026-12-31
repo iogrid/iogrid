@@ -1,47 +1,29 @@
 name: vpn-e2e-smoke
 
-# Customer-perspective end-to-end smoke for the live VPN service.
+# Uses the live VPN as a customer does, with the released program:
+#   1. installs it from https://iogrid.org/install-cli.sh
+#   2. looks for a region with a machine online (Frankfurt, or else the first of the
+#      list), and `iogrid vpn regions` must show it
+#   3. logs in and connects to that region
+#   4. asks a website for its address: it must not be the one from before
 #
-# Mirrors the README quickstart literally:
-#   1. curl -fsSL https://iogrid.org/install-cli.sh | sh
-#   2. iogrid login --api-key=$IOGRID_API_KEY --customer-id=$IOGRID_CUSTOMER_ID
-#   3. iogrid vpn regions      (expect us-east-1 when a machine is online there)
-#   4. iogrid vpn connect --region us-east-1
-#   5. curl -sf ifconfig.me    (expect exit IP != runner's original IP)
-#   6. iogrid vpn disconnect
-#   7. iogrid logout
+# 1 and 2 need no credentials: they are a job of their own and always run.
 #
-# Steps 1 and 3 need no machine: they are a job of their own and always run.
-#
-# The exit-IP assertion (step 5) is the data-plane proof for #532. It
-# will surface as the visible CI signal the moment the provider daemon
-# can actually forward customer traffic (worker's #529 path c TUN +
-# iptables MASQUERADE). Until then this workflow fails on step 5 with
-# a clear "exit IP unchanged" message — that's the intended progress
-# indicator, not noise.
-#
-# Refs #532. Closes #532 the first time exit-IP changes successfully
-# (a maintainer flips the issue manually after watching the workflow
-# go green — automating closure is too easy to get wrong on a
-# data-plane outage).
-#
-# Secrets required (set at repo level):
-#   - VPN_SMOKE_API_KEY      raw API key (iog_…) from a long-lived
-#                            customer the test re-uses
-#   - VPN_SMOKE_CUSTOMER_ID  matching customer UUID
-#
-# Both are mintable from https://iogrid.org/customer/vpn — keep one
-# pinned in repo secrets so the workflow doesn't have to mint on
-# every run (which would race the free-tier quota gate).
+# Secrets of the repository, for 3 and 4:
+#   - VPN_SMOKE_API_KEY      an API key (iog_…) of an account that only this test uses.
+#                            Any key that is good for the VPN will do, it needs no
+#                            special right
+#   - VPN_SMOKE_CUSTOMER_ID  the customer ID of the same account
+# Both are on https://iogrid.org/builds once the account is signed in.
 #
 # By the clock and by hand only, never for a push: it tests what is deployed, which
 # is not what was pushed, and it needs a provider's machine that is online.
 #
-# When nothing can be tested (no machine online, no credentials, the control plane
-# deliberately off), the run says so and ends as cancelled: not green, because
-# nothing was tested, and not red, because nothing is broken
-# (e2e/scripts/live-vpn.sh). Each step has a time limit of its own: a step that
-# runs into it is red, a job that runs into its limit is only cancelled.
+# No machine online in any region is red: then nobody can connect. When we have not
+# given the run what it needs (no credentials, or the control plane deliberately off),
+# it says so and ends as cancelled: not green, because nothing was tested, and not red,
+# because nothing is broken (e2e/scripts/live-vpn.sh). Each step has a time limit of its
+# own: a step that runs into it is red, a job that runs into its limit is only cancelled.
 #
 # Nobody looks at the runs of a timer. While they are red, or could test nothing for
 # 7 days, one open issue says so (e2e/scripts/timer-issue.sh).
@@ -74,6 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      region: ${{ steps.look.outputs.region }}
       missing: ${{ steps.look.outputs.missing }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -109,12 +92,12 @@ jobs:
           # before paying for a key.
           OUT=$(iogrid vpn regions)
           echo "$OUT"
-          if [ "$COUNT" -gt 0 ] && ! grep -q us-east-1 <<<"$OUT"; then
-            echo "::error::us-east-1 is not in the list, with $COUNT machines online there"
+          if ! grep -q "^$REGION " <<<"$OUT"; then
+            echo "::error::$REGION is not in the list, with a machine online there"
             exit 1
           fi
         env:
-          COUNT: ${{ steps.look.outputs.count }}
+          REGION: ${{ steps.look.outputs.region }}
 
   smoke:
     name: customer-perspective live smoke
@@ -123,6 +106,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      REGION: ${{ needs.ready.outputs.region }}
       IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
       IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
     steps:
@@ -155,24 +139,21 @@ jobs:
           # Userspace WireGuard via wireguard-go still needs
           # CAP_NET_ADMIN to create the TUN. The runner has sudo.
           sudo setcap cap_net_admin+eip "$(command -v iogrid)"
-          # Use `vpn run` (persistent) not `vpn connect` (one-shot that
-          # exits after handshake and lets the kernel GC the TUN). The
-          # `run` form holds the file descriptor open + heartbeats every
-          # 30s. We background it and tail the log to spot the
-          # "tunnel established" line before the data-plane assertion.
-          IOGRID_VERBOSE=1 nohup iogrid vpn run --region us-east-1 \
+          # The tunnel ends with the program, so it stays in the background.
+          # `vpn run`, because `vpn connect` came back at once until v0.1.9-cli.
+          IOGRID_VERBOSE=1 nohup iogrid vpn run --region "$REGION" \
             > /tmp/vpn-run.log 2>&1 &
           echo $! > /tmp/iogrid.pid
-          # Wait up to 30s for "tunnel established" — control plane
-          # typically completes in ~5s; padding for slow runners.
-          for i in $(seq 1 30); do
+          # It takes about 5 s. When a machine does not answer, the program gives up
+          # after 42 s at the latest and says why: that has to be in the log.
+          for i in $(seq 1 45); do
             if grep -q "VPN tunnel established successfully" /tmp/vpn-run.log 2>/dev/null; then
               break
             fi
             sleep 1
           done
           if ! grep -q "VPN tunnel established successfully" /tmp/vpn-run.log; then
-            echo "::error::tunnel did not establish in 30s, with a machine online in us-east-1"
+            echo "::error::tunnel did not establish in 45s, with a machine online in $REGION"
             cat /tmp/vpn-run.log
             exit 1
           fi
@@ -202,10 +183,10 @@ jobs:
             exit 1
           fi
           if [ "$NEW_IP" = "$BASELINE_IP" ]; then
-            echo "::error::Exit IP unchanged ($NEW_IP). Tunnel handshake may have completed but provider isn't forwarding traffic — gated on #529 path c (Linux TUN + iptables MASQUERADE in the daemon)."
+            echo "::error::Exit IP unchanged ($NEW_IP). The machine in $REGION answered, but the traffic does not go out through it."
             exit 1
           fi
-          echo "::notice::EXIT IP CHANGED: $BASELINE_IP → $NEW_IP via iogrid VPN"
+          echo "::notice::EXIT IP CHANGED: $BASELINE_IP → $NEW_IP via iogrid VPN in $REGION"
 
       - name: Graceful cleanup
         timeout-minutes: 1

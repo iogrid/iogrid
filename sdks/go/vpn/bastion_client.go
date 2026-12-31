@@ -43,6 +43,7 @@ type BastionClient struct {
 	providerEndpoint string // last-known provider endpoint (host:port)
 	providerWgPubKey string
 	providerID       string // the provider that providerWgPubKey belongs to
+	handshakeWait    time.Duration // how long Connect waits for the provider's first answer
 	// Verbose enables progress logging during Connect()/Disconnect().
 	// Default = terse (only errors). Customer CLI sets true on --verbose,
 	// quiet otherwise so users see a clean "Connecting…" → "Connected via
@@ -141,8 +142,9 @@ func NewBastionClientWith(coordinatorAddr, customerID, apiKey string, tunnelMgr 
 			Timeout:   30 * time.Second,
 			Transport: withAPIKey(apiKey),
 		},
-		tunnelMgr:  tunnelMgr,
-		iceChecker: NewICEChecker(2 * time.Second),
+		tunnelMgr:     tunnelMgr,
+		iceChecker:    NewICEChecker(2 * time.Second),
+		handshakeWait: 12 * time.Second,
 	}
 }
 
@@ -315,7 +317,7 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 			_ = conn.Close()
 		}
 	}()
-	hsDeadline := time.Now().Add(12 * time.Second)
+	hsDeadline := time.Now().Add(c.handshakeWait)
 	for {
 		stats, serr := c.tunnelMgr.PeerStats(ctx, ifName, providerWgPubKey)
 		if errors.Is(serr, ErrNotImplemented) {
@@ -328,9 +330,9 @@ func (c *BastionClient) Connect(ctx context.Context, region string) error {
 		}
 		if time.Now().After(hsDeadline) {
 			return fmt.Errorf(
-				"no WireGuard handshake from provider %s within 12s (endpoint %s) — "+
+				"no WireGuard handshake from provider %s within %s (endpoint %s) — "+
 					"the provider's WG port is unreachable or it is not forwarding; tunnel NOT established",
-				providerID, endpoint)
+				providerID, c.handshakeWait, endpoint)
 		}
 		select {
 		case <-ctx.Done():
