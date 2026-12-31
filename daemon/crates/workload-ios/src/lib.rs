@@ -629,6 +629,8 @@ pub struct Runner {
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
     paused: Pause,
+    /// See [`Runner::sleeps_when`].
+    may_sleep: Box<dyn Fn() -> bool + Send + Sync>,
     /// See [`mac::only_dozes`], and when that was seen.
     dozes: Mutex<(Option<SystemTime>, bool)>,
     changes: Arc<dyn Changes>,
@@ -714,6 +716,7 @@ impl Runner {
             // Below what a build may start with, whatever the owner has set.
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             paused: Box::new(|| None),
+            may_sleep: Box::new(|| false),
             dozes: Mutex::default(),
             changes: Arc::new(Never),
             tart: Tart::new(settings),
@@ -728,6 +731,14 @@ impl Runner {
         paused: impl Fn() -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.paused = Box::new(paused);
+        self
+    }
+
+    /// Do not hold the Mac awake between two orders while `may_sleep` says so: its owner wants that. One that
+    /// builds is held until the end of the build.
+    #[must_use]
+    pub fn sleeps_when(mut self, may_sleep: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.may_sleep = Box::new(may_sleep);
         self
     }
 

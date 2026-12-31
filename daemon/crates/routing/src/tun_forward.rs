@@ -134,6 +134,7 @@ mod imp {
     const IFF_TUN: libc::c_short = 0x0001;
     const IFF_NO_PI: libc::c_short = 0x1000;
     // _IOW('T', 202, int) — TUNSETIFF, from <linux/if_tun.h>.
+    // glibc and musl take this number in different types, so the call converts it.
     const TUNSETIFF: libc::c_ulong = 0x4004_54ca;
 
     #[repr(C)]
@@ -450,7 +451,7 @@ mod imp {
         let name_bytes = ifname.as_bytes();
         req.ifr_name[..name_bytes.len()].copy_from_slice(name_bytes);
         req.ifr_flags = IFF_TUN | IFF_NO_PI;
-        let r = unsafe { libc::ioctl(fd, TUNSETIFF, &mut req) };
+        let r = unsafe { libc::ioctl(fd, TUNSETIFF as _, &mut req) };
         if r < 0 {
             let e = io::Error::last_os_error();
             unsafe {
