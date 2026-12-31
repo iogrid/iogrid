@@ -61,20 +61,31 @@ does not see the keyboard and the mouse of the person in front of it.
 ### Before the job gets there
 
 What lies in that folder runs with all rights. So the installer gives the folder back to the system and
-to administrators, and looks then whether anybody else can change it or the one above it. If so, there is no
-job, and the owner reads that new versions do not come by themselves.
+to administrators, and looks then whether anybody else can change it, the files in it, or the folder above it. If
+so, there is no job, and the owner reads that new versions do not come by themselves.
 
 A new program is checked and run in a new folder beside it. When others could change the folder of the program before, or
 it was a link, the installer moves it away and makes a new one: whoever has something open in the old one keeps his
-rights on it.
+rights on it. The old program waits beside it too, and is deleted there only when it is back in its place or a new
+one runs.
 
 The state folder is different, because every account may make a folder in `%ProgramData%`, and `LocalService` writes in this
 one. The installer sets its rights only in the moment it makes it, and never on one that is there. A link is
 refused, one of another account is moved away and not used, and one with other rights becomes a new one with
 the same identity.
 
+`LocalService` may also give this folder another name at any moment and put a link in its place, while the installer
+writes there as an administrator. So a file stays open in the folder as long as a person's installer works: Windows
+gives such a folder no other name. The installer asks Windows where that file really lies, because the link may have
+been there first. It writes only new files. In `installer/test/e2e.ps1` a program in that account tries the
+exchange, once while files are copied and once while the installer goes back.
+
+To fill the folder where only administrators write, and then to give it its rights and its name, was not chosen.
+Windows hands the new rights down to the files one by one, and in that moment `LocalService` can already come in.
+
 For a version that comes by itself only the installed program counts as `iogridd`. Everybody can give that name to a
-program of his own, and could hold back each new version with it.
+program of his own, and could hold back each new version with it. The command that a person runs stops every program with
+that name. It asks only those of this person, of the system and of `LocalService` which identity they have.
 
 | Nothing comes by itself where | What the owner reads |
 |---|---|
@@ -119,11 +130,10 @@ that needs other settings has to work with the ones of today until the install c
 
 ## Known, and for later
 
-The first can give somebody rights that he should not have. The others can hold a version back, or undo one.
+The first gives a program more rights than it had. The others can hold a version back, or undo one.
 
-- **Files that others may change, in a folder that they may not.** Where an administrator has given others such a right
-  for all of `%ProgramFiles%`, it reaches the files of the program too. The installer looks only at rights on the folder
-  itself, does not see it, and sets the job up.
+- **A program that the person has started by hand** runs with the rights of an administrator when the command has gone
+  back, because the installer starts it again. An update that comes by itself starts no such program.
 - A newer .msi that is run in the middle of a change is undone: the job puts back the version from before the change.
 - The job calls the new program for its installer with its own whole environment. All its other calls get a short one.
 - An `iogridd` that takes a question and says nothing leaves a waiting thread in the job for each one.
