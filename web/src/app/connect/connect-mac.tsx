@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 
 import { OwnDevicesSwitch } from "@/components/vpn/at-computer";
-import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES, STAY_AWAKE, STAYS_AWAKE } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
   MAC_NEEDS,
@@ -295,6 +295,7 @@ function Choose({
       ? "this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way"
       : null);
   const some = (choice.iphone && mac.iphone !== "own") || choice.android;
+  const awake = choice.awake ?? mac.awake !== "off";
   const androidFits =
     !androidNever && mac.android !== "on" && mac.free !== null && mac.free >= MAC_NEEDS.android.free;
   // Too small for both, and neither is on: one line says it, and no switch.
@@ -375,6 +376,11 @@ function Choose({
                   )}
                 </>
               )}
+              {some && mac.awake ? (
+                <Row title={STAY_AWAKE} more={awake ? `A Mac that sleeps hears of no order. ${STAYS_AWAKE}` : "This Mac may sleep, and hears of no order then."}>
+                  <Switch on={awake} label={STAY_AWAKE} onSwitch={(awake) => setChoice((c) => ({ ...c, awake }))} />
+                </Row>
+              ) : null}
               <Row title="Your internet, for others" more="Not open yet. It stays off until you switch it on yourself." />
               {asksOwn ? <OwnDevicesSwitch on={own} onSwitch={(own) => setChoice((c) => ({ ...c, own }))} /> : null}
             </Rows>
@@ -394,6 +400,11 @@ function Choose({
                 {(small ? OWNER_YES_PHONES : OWNER_YES).map((line) => (
                   <li key={line}>{line}</li>
                 ))}
+                {mac.awake ? null : (
+                  <li>
+                    {STAYS_AWAKE} To let it sleep, run this in its Terminal: <code>iogridd services</code>
+                  </li>
+                )}
               </ul>
             </section>
           ) : null}
@@ -542,7 +553,8 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
             <>
               <Steps steps={STEPS} now={1} />
               <p className="what">
-                The Mac gets ready by itself. That takes an hour or more: leave it on, awake and with internet. Its page shows how far it is. Ask there for our
+                The Mac gets ready by itself. That takes an hour or more: leave it on, awake and with internet.{" "}
+                {sent?.choice.awake === false ? "It may sleep now, as you have said, and hears of no order then. " : null}Its page shows how far it is. Ask there for our
                 look at it, which phones and private apps wait for: the answer comes within a day.
               </p>
             </>

@@ -942,7 +942,8 @@ and has no value today. Before you say yes:
   - $room
   - While a build or a phone runs, it takes 8 GB of memory and most of the processors.
   - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake.
+    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
+    before. You can say no to that.
   - Private apps and phones come only after ioGrid has checked this Mac.
   - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
@@ -955,6 +956,7 @@ Build iPhone apps for others on this Mac? [y/N] "
         [yY] | [yY][eE][sS])
             IOGRID_IOS_RUNNER=tart
             IOS_HINT=
+            ask_about_sleep
             ;;
     esac
 }
@@ -982,7 +984,8 @@ for it, in GRID. GRID is on a test network and has no value today. Before you sa
   - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
     and no new one begins while macOS is short of memory.
   - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake.
+    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
+    before. You can say no to that.
   - Phones come only after ioGrid has checked this Mac.
   - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
@@ -995,8 +998,35 @@ Run Android phones for others on this Mac? [y/N] "
         [yY] | [yY][eE][sS])
             ANDROID=true
             IOS_HINT=
+            ask_about_sleep
             ;;
     esac
+}
+
+# After his yes to builds or phones: may this Mac stay awake for them? What he has said before counts, and his
+# yes changes nothing: it stays awake when it takes them, and only then.
+ask_about_sleep() {
+    if may_sleep; then
+        say "This Mac may sleep, as you have said, and hears of no order then. To change that: iogridd services"
+        return 0
+    fi
+    [ -z "${IOGRID_KEEP_AWAKE:-}" ] || return 0
+    if printf '%s\n' "$said" | grep -qx 'keep_awake = true'; then return 0; fi
+    answer_to "
+May this Mac stay awake while it is plugged in? With a no it sleeps as before, and hears of
+no order then. [Y/n] "
+    case "$reply" in
+        [nN] | [nN][oO]) IOGRID_KEEP_AWAKE=0 ;;
+    esac
+}
+
+# Whether its owner lets a Mac sleep that takes builds. $said is its config.toml.
+may_sleep() {
+    case "${IOGRID_KEEP_AWAKE:-}" in
+        0) return 0 ;;
+        1) return 1 ;;
+    esac
+    printf '%s\n' "$said" | grep -qx 'may_sleep = true'
 }
 
 # The line for a Mac that builds nothing for others: why that is so, or how to switch it on.
@@ -3291,7 +3321,10 @@ the_end() {
         none=$(printf '%s\n' "$STATUS" | sed -n -e '/^[a-zA-Z]* builds: none/p' -e '/^Android phones: none/p')
         what="builds and phones"
         if only_phones; then what="Android phones"; fi
-        tell "${none:-It now gets ready for $what by itself, for an hour or more. Leave it switched on and awake.}"
+        read_config "$STATE"
+        awake="Plugged in it stays awake; to let it sleep: iogridd services"
+        if may_sleep; then awake="When it sleeps it hears of no order."; fi
+        tell "${none:-It now gets ready for $what by itself, for an hour or more. Leave it switched on and awake. $awake}"
     fi
     tell "$(ios_hint)"
     if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then

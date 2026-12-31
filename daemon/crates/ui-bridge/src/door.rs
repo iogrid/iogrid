@@ -43,6 +43,10 @@ pub struct Order {
     /// The page sends it only to a program that has named it.
     #[serde(default)]
     pub own: Option<bool>,
+    /// Whether this Mac stays awake on its charger. The page sends it only to a program that has named it,
+    /// and only when the person has changed it.
+    #[serde(default)]
+    pub awake: Option<bool>,
 }
 
 impl Order {
@@ -59,6 +63,7 @@ impl std::fmt::Debug for Order {
             .field("iphone", &self.iphone)
             .field("android", &self.android)
             .field("own", &self.own)
+            .field("awake", &self.awake)
             .finish_non_exhaustive()
     }
 }
@@ -267,11 +272,12 @@ mod tests {
         assert!(heard[0].wants_something());
         assert_eq!(
             format!("{:?}", heard[0]),
-            "Order { iphone: Some(true), android: None, own: None, .. }"
+            "Order { iphone: Some(true), android: None, own: None, awake: None, .. }"
         );
-        let own = r#"{"secret":"s","own":false}"#;
-        let own: Order = serde_json::from_str(own).unwrap();
-        assert!(own.own == Some(false) && !own.wants_something());
+        let more = r#"{"secret":"s","own":false,"awake":false}"#;
+        let more: Order = serde_json::from_str(more).unwrap();
+        assert!(!more.wants_something());
+        assert_eq!((more.own, more.awake), (Some(false), Some(false)));
     }
 
     #[tokio::test]

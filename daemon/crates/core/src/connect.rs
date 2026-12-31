@@ -142,7 +142,10 @@ impl Connector {
             return Err("Your browser has brought no permission of your account.".into());
         }
         let changes = choose(&mut config, order.iphone, order.android)?;
-        if changes {
+        if let Some(on) = order.awake {
+            config.stay_awake(on);
+        }
+        if changes || order.awake.is_some() {
             config.save().map_err(|e| {
                 let but = if connects {
                     "This Mac is in your account now, but it"
@@ -151,9 +154,10 @@ impl Connector {
                 };
                 format!("{but} could not store what you have chosen: {e:#}")
             })?;
-            *again = true;
+            *again |= changes;
         }
-        // Last, because it counts at once and needs no new start.
+        // These two count at once and need no new start.
+        self.awake.says(config.stays_awake());
         if let Some(yes) = order.own {
             own_devices::choose(&self.state_dir, yes)
                 .map_err(|e| format!("This Mac could not store what you have chosen: {e}"))?;
@@ -456,6 +460,8 @@ fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result
         // must not send a word about it: a program of before refuses the whole order then.
         let own = own_devices::chosen(&config.state_dir);
         part.append_pair("own", on_off(own));
+        // The same with this one. Whoever has said nothing has a Mac that stays awake when it takes builds.
+        part.append_pair("awake", on_off(config.stays_awake() != Some(false)));
     }
     page.set_fragment(part.query());
     Ok(page.into())
@@ -485,6 +491,7 @@ mod tests {
             iphone: None,
             android: None,
             own: None,
+            awake: None,
         }
     }
 
@@ -521,7 +528,7 @@ mod tests {
         assert!(part.starts_with("v=1&s=abc&name="), "{part}");
         assert!(
             part.ends_with(
-                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212&own=off"
+                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212&own=off&awake=on"
             ),
             "{part}"
         );
@@ -536,7 +543,7 @@ mod tests {
         };
         let text = address(&config, &small, "abc").unwrap();
         assert!(text.contains("&memory=8&"), "{text}");
-        assert!(text.ends_with("&free=212&only=phones&own=off"), "{text}");
+        assert!(text.contains("&free=212&only=phones&own=off&"), "{text}");
 
         config.ios_runner = RunnerChoice::Native;
         config.android_builds = true;
@@ -665,19 +672,50 @@ mod tests {
         assert!(connector.take(&third) && !renewal.is_due());
     }
 
-    #[tokio::test]
-    async fn the_own_phone_goes_out_from_the_click_on() {
-        let dir = tempfile::tempdir().unwrap();
-        let (connector, renewal) = connector(&DaemonConfig {
-            provider_id: "a-machine".into(),
-            ..config(&dir)
-        });
+    /// A Mac that is in an account already.
+    fn connected(dir: &tempfile::TempDir) -> (Connector, Arc<Renewal>) {
         let pem = |kind| format!("-----BEGIN {kind}-----\nx\n-----END {kind}-----\n");
         let paired = IdentityBundle {
             cert_pem: pem("CERTIFICATE").into_bytes(),
             key_pem: pem("PRIVATE KEY").into_bytes(),
         };
         paired.save(dir.path()).unwrap();
+        connector(&DaemonConfig {
+            provider_id: "a-machine".into(),
+            ..config(dir)
+        })
+    }
+
+    #[tokio::test]
+    async fn he_says_no_to_staying_awake_where_he_switches_builds_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connected(&dir);
+        let says = || DaemonConfig::read(dir.path()).unwrap().stays_awake();
+        for (word, now, page) in [
+            // Not said is no "no", and the page leaves it so.
+            (None, None, "&awake=on"),
+            (Some(false), Some(false), "&awake=off"),
+            (None, Some(false), "&awake=off"),
+            (Some(true), Some(true), "&awake=on"),
+        ] {
+            let secret = secret_in(&connector.address().await.unwrap());
+            let answer = connector.connect(Order {
+                awake: word,
+                ..order(&secret, "")
+            });
+            let answer = answer.await;
+            assert!(answer.ok, "{answer:?}");
+            assert_eq!(says(), now, "{word:?}");
+            assert_eq!(connector.awake().may_sleep(), now == Some(false));
+            assert!(connector.address().await.unwrap().ends_with(page));
+        }
+        assert!(!renewal.is_due(), "nothing has to start again");
+    }
+
+    #[tokio::test]
+    async fn the_own_phone_goes_out_from_the_click_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connected(&dir);
         for yes in [true, false] {
             let secret = secret_in(&connector.address().await.unwrap());
             let answer = connector.connect(Order {
@@ -688,7 +726,7 @@ mod tests {
             assert!(answer.ok, "{answer:?}");
             assert_eq!(own_devices::chosen(dir.path()), yes);
             let page = connector.address().await.unwrap();
-            assert!(page.ends_with(if yes { "&own=on" } else { "&own=off" }));
+            assert!(page.contains(if yes { "&own=on&" } else { "&own=off&" }));
             // Whoever says nothing about it changes nothing.
             let answer = connector.connect(order(&secret_in(&page), "")).await;
             assert!(answer.ok && own_devices::chosen(dir.path()) == yes);
