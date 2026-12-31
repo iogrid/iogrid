@@ -29,7 +29,7 @@ jobs:
     runs-on: macos-26
     steps:
       - name: Select Xcode (26.3 by default, matching mobile-ios-ci)
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: ${{ inputs.xcode_version || '26.3' }}
 
@@ -79,7 +79,7 @@ jobs:
       # provider Mac WITHOUT a ghcr read:packages token can still get it
       # (operator relays it). ~3 GB compressed — well under the artifact cap.
       - name: Upload Xcode tarball as an Actions artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: xcode-slim
           path: out/

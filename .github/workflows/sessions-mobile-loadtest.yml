@@ -81,7 +81,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Echo run parameters
         run: |
@@ -201,7 +201,7 @@ jobs:
         # Always upload — even on threshold failure, the JSON + stdout
         # is exactly what the on-call needs to diagnose what went wrong.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: k6-sessions-mobile-${{ github.run_id }}
           path: loadtest-output/

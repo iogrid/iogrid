@@ -62,7 +62,7 @@ jobs:
       # surface as empty strings.
       HAS_APPLE_SECRETS: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY != '' && 'true' || 'false' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # SHARED-CERT HARD INVARIANT — this workflow never creates and never
       # revokes a certificate.
@@ -160,7 +160,7 @@ jobs:
             cp "$FILE.mobileprovision" "$INSTALLED/$UUID.mobileprovision"
           done
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: 'npm'
@@ -169,7 +169,7 @@ jobs:
       # Apple requires iOS 26 SDK (Xcode 26+) for App Store uploads as of
       # 2026-04. The macos-26 image defaults to Xcode 26.6.
       - name: Select Xcode 26.3
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: '26.3'
 
@@ -360,7 +360,7 @@ jobs:
       # broken build never reaches Apple.
       # ───────────────────────────────────────────────────────────
       - name: Set up Go (for WireGuardKitGo static lib)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.23'
           cache: false
@@ -656,7 +656,7 @@ jobs:
 
       - name: Upload Maestro artifacts (always)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: maestro-results
           path: |
@@ -824,9 +824,9 @@ jobs:
       run:
         working-directory: mobile/ios
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: 'npm'
@@ -842,7 +842,7 @@ jobs:
 
       # Apple requires iOS 26 SDK (Xcode 26+); match the main job's Xcode.
       - name: Select Xcode 26.3
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: '26.3'
 
@@ -943,7 +943,7 @@ jobs:
           echo "scheme=$APP_SCHEME" >> $GITHUB_OUTPUT
 
       - name: Set up Go (for WireGuardKitGo static lib)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: '1.23'
           cache: false
