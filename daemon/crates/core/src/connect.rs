@@ -27,6 +27,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::awake::Awake;
 use crate::pair::run_pair;
 use crate::renewal::Renewal;
 use crate::{status, DaemonConfig};
@@ -57,6 +58,7 @@ pub struct Connector {
     one: tokio::sync::Mutex<()>,
     /// See [`DaemonConfig::last_switch_off`].
     last_order: AtomicU64,
+    awake: Arc<Awake>,
 }
 
 /// The secret of the newest address. It is in a file, so that a new start of the program
@@ -82,6 +84,7 @@ impl Connector {
             waiting: Mutex::new(()),
             one: tokio::sync::Mutex::new(()),
             last_order: AtomicU64::new(config.last_switch_off),
+            awake: Arc::new(Awake::new(config.stays_awake())),
         }
     }
 
@@ -199,6 +202,26 @@ impl Connector {
             self.start_again();
         }
         Ok(())
+    }
+
+    /// Whether this Mac stays awake on its charger. It counts at once: nothing has to start again for that.
+    pub(crate) async fn switch_awake(&self, on: bool) -> Result<(), String> {
+        let _one = self.one.lock().await;
+        let change = || {
+            let mut config = DaemonConfig::read(&self.state_dir)?;
+            config.stay_awake(on);
+            config.save()?;
+            anyhow::Ok(config.stays_awake())
+        };
+        let now = change()
+            .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        tracing::info!(on, "the owner has chosen whether this Mac stays awake");
+        self.awake.says(now);
+        Ok(())
+    }
+
+    pub(crate) fn awake(&self) -> &Arc<Awake> {
+        &self.awake
     }
 
     /// The browser hears first how it went.

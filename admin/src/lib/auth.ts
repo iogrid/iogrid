@@ -1,5 +1,6 @@
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import NextAuth from "next-auth";
+import Credentials from "next-auth/providers/credentials";
 import Nodemailer from "next-auth/providers/nodemailer";
 
 import { authConfig } from "@/auth.config";
@@ -12,7 +13,25 @@ import { findByAddress } from "@/lib/find-by-address";
 import { mailLink, withLinks } from "@/lib/link-mail";
 import { mailServer } from "@/lib/mail-server";
 import { organizationProviders } from "@/lib/organization";
+import { CodeRefused, redeemCode } from "@/lib/sign-in-code";
 import { mayMailLink } from "@/lib/sign-in-mail";
+
+/** A code comes by mail as a link does, and proves the same. */
+const asLink = <T extends { provider: string }>(account?: T | null) =>
+  account?.provider === "code" ? { ...account, provider: "nodemailer" } : account;
+
+const adapter = db
+  ? withLinks(
+      findByAddress(
+        DrizzleAdapter(db, {
+          usersTable: users,
+          accountsTable: accounts,
+          sessionsTable: sessions,
+          verificationTokensTable: verificationTokens,
+        }),
+      ),
+    )
+  : undefined;
 
 /**
  * iogrid admin identity — NextAuth.js v5 (node-only configuration).
@@ -28,18 +47,7 @@ import { mayMailLink } from "@/lib/sign-in-mail";
  */
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
-  adapter: db
-    ? withLinks(
-        findByAddress(
-          DrizzleAdapter(db, {
-            usersTable: users,
-            accountsTable: accounts,
-            sessionsTable: sessions,
-            verificationTokensTable: verificationTokens,
-          }),
-        ),
-      )
-    : undefined,
+  adapter,
   providers: [
     ...authConfig.providers,
     ...organizationProviders(),
@@ -49,6 +57,18 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       normalizeIdentifier: plainAddress,
       sendVerificationRequest: mailLink("console", isAdminEmail),
     }),
+    // The code of a mail, typed in the browser that has asked for it (web/src/lib/auth.ts).
+    Credentials({
+      id: "code",
+      credentials: { code: {} },
+      async authorize({ code }) {
+        const used = await redeemCode(String(code ?? ""));
+        if ("problem" in used) throw new CodeRefused(used.problem);
+        const { email } = used;
+        if (!isAdminEmail(email)) throw new CodeRefused("stranger");
+        return (await adapter!.getUserByEmail!(email)) ?? adapter!.createUser!({ id: "", email, emailVerified: new Date() });
+      },
+    }),
   ],
   callbacks: {
     ...authConfig.callbacks,
@@ -57,6 +77,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     signIn: ({ account, profile, email }) =>
       email?.verificationRequest
         ? mayMailLink(account!.providerAccountId, "console")
-        : maySignIn({ account, profile }),
+        : maySignIn({ account: asLink(account), profile }),
+    jwt: (about) => authConfig.callbacks.jwt({ ...about, account: asLink(about.account) }),
   },
 });

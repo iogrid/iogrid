@@ -89,6 +89,26 @@ function renew(where, what, parts) {
   }
 }
 
+/** `125` is "2 hours and 5 minutes". */
+function long(minutes) {
+  const some = (many, one) => (many ? [`${many} ${one}${many === 1 ? "" : "s"}`] : []);
+  return [...some(Math.floor(minutes / 60), "hour"), ...some(minutes % 60, "minute")].join(" and ");
+}
+
+function awake({ on, builds, slept }) {
+  by("awake-on").checked = on;
+  const last = slept && (slept.hours === 1 ? "last hour" : `last ${slept.hours} hours`);
+  say(
+    by("awake-how"),
+    [
+      !on && builds && "This Mac may sleep, and hears of no order then.",
+      slept && (slept.minutes ? `In the ${last} it slept for ${long(slept.minutes)}.` : `In the ${last} it did not sleep.`),
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+
 function models(now) {
   const its = by("models-on");
   its.checked = now.on;
@@ -141,8 +161,13 @@ function help(now) {
 }
 
 function show(now) {
-  say(words, now.wrong ?? "Each of the four is off until you switch it on.");
+  say(
+    words,
+    now.wrong ??
+      "The first switch is on by itself on a Mac that builds apps. Each of the other four is off until you switch it on.",
+  );
   words.classList.toggle("wrong", now.wrong !== null);
+  awake(now.awake);
   models(now.models);
   programs(now);
   help(now);
@@ -180,6 +205,7 @@ function wants(what) {
   });
 }
 
+by("awake-on").addEventListener("change", (e) => wants({ do: "awake", on: e.target.checked }));
 by("models-on").addEventListener("change", (e) => wants({ do: "models", on: e.target.checked }));
 by("programs-on").addEventListener("change", (e) => wants({ do: "programs", on: e.target.checked }));
 by("help-on").addEventListener("change", (e) => wants({ do: "help", on: e.target.checked }));

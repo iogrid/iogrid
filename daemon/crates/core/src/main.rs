@@ -151,7 +151,8 @@ struct Cli {
     ios_min_free_gb: Option<u64>,
 
     /// Keep this Mac awake while the daemon runs and the Mac is on mains
-    /// power (true or false).
+    /// power (true or false). Without it, one that takes builds stays awake.
+    /// With false that one sleeps too, and hears of no order then.
     #[arg(long, env = "IOGRID_KEEP_AWAKE", value_parser = BoolishValueParser::new())]
     keep_awake: Option<bool>,
 
@@ -830,7 +831,7 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
         config.ios_min_free_gb = free;
     }
     if let Some(on) = cli.keep_awake {
-        config.keep_awake = on;
+        config.stay_awake(on);
     }
 }
 
@@ -1808,7 +1809,7 @@ mod cli_tests {
         assert!(cfg.ios_without_home_address && cfg.android_builds);
         assert!(Cli::try_parse_from(["iogridd", "--ios-max-builds", "3", "run"]).is_err());
         assert_eq!(cfg.vpn.wan_iface, "ens3");
-        assert!(cfg.keep_awake);
+        assert_eq!(cfg.stays_awake(), Some(true));
         // Only pairing may set the identity.
         assert!(cfg.provider_id.is_empty());
     }
