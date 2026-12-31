@@ -312,14 +312,17 @@ enum Cmd {
         #[arg(long, default_value = iogrid_workload_program::host::RUN)]
         run: PathBuf,
     },
-    /// What launchd or systemd starts as root to get a new version of iogridd, see docs/adr/0012 and 0029.
-    #[cfg(unix)]
+    /// What the system starts with all rights to get a new version of iogridd, see docs/adr/0012, 0029 and 0030.
     #[command(hide = true)]
     UpdateHost {
         /// Only say, with the exit code, whether this build takes new versions by itself.
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         #[arg(long)]
         can: bool,
+        /// Take this job away. The .msi asks for it, which knows nothing of the job.
+        #[cfg(windows)]
+        #[arg(long)]
+        remove: bool,
     },
     /// Print the installer of this version. The version before starts it for an update.
     #[command(hide = true)]
@@ -344,7 +347,11 @@ enum Cmd {
 }
 
 /// It is in the program, so that a new version puts itself in with its own.
+#[cfg(not(windows))]
 const INSTALLER: &str = include_str!("../../../../installer/install.sh");
+/// It is in the program, so that a new version puts itself in with its own.
+#[cfg(windows)]
+const INSTALLER: &str = include_str!("../../../../installer/install.ps1");
 
 fn main() -> Result<()> {
     // rustls 0.23 no longer auto-selects a CryptoProvider — it requires the
@@ -436,6 +443,18 @@ fn main() -> Result<()> {
             say(fault);
             std::process::abort();
         }));
+    }
+    #[cfg(windows)]
+    if let Some(Cmd::UpdateHost { can, remove }) = cli.command {
+        use iogrid_platform_windows::update_host;
+        if can {
+            return update_host::can().map_err(anyhow::Error::msg);
+        } else if remove {
+            return Ok(update_host::remove_the_job()?);
+        }
+        let is_service = windows_service::run_the_job()?;
+        anyhow::ensure!(is_service, "only Windows starts this, as a service");
+        return Ok(());
     }
     #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
@@ -557,10 +576,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost { .. } | Cmd::AiHost { .. }) => {
-            unreachable!("main does it")
-        }
-        Some(Cmd::Installer) => unreachable!("main does it"),
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::AiHost { .. }) => unreachable!("main does it"),
+        Some(Cmd::UpdateHost { .. } | Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
         Some(Cmd::Services { sign_in }) => run_services(&state_dir, sign_in).await,
         #[cfg(target_os = "macos")]
@@ -1522,7 +1539,12 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
         run_quietly("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
     }
     #[cfg(windows)]
-    iogrid_platform_windows::uninstall_service().context("run this as administrator")?;
+    {
+        use iogrid_platform_windows::{uninstall_service, update_host};
+        // First, because it brings iogridd back when it is in the middle of a change.
+        update_host::remove_the_job().context("run this as administrator")?;
+        uninstall_service().context("run this as administrator")?;
+    }
     for service in &services {
         std::fs::remove_file(service).with_context(|| format!("remove {}", service.display()))?;
     }
@@ -1763,7 +1785,7 @@ mod cli_tests {
     }
 
     /// What the unit and the installer of every version call.
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_job_of_root_has_its_command() {
         for (all, only_asks) in [
@@ -1771,7 +1793,7 @@ mod cli_tests {
             (&["iogridd", "update-host", "--can"], true),
         ] {
             let cli = Cli::try_parse_from(all).unwrap();
-            assert!(matches!(cli.command, Some(Cmd::UpdateHost { can }) if can == only_asks));
+            assert!(matches!(cli.command, Some(Cmd::UpdateHost { can, .. }) if can == only_asks));
         }
     }
 

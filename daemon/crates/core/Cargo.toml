@@ -18,7 +18,11 @@ path = "src/main.rs"
 
 [features]
 # For the trial of updates, see iogrid-platform-mac and iogrid-platform-linux.
-update-kit = ["iogrid-platform-mac/update-kit", "iogrid-platform-linux/update-kit"]
+update-kit = [
+    "iogrid-platform-mac/update-kit",
+    "iogrid-platform-linux/update-kit",
+    "iogrid-platform-windows/update-kit",
+]
 # For coordinator/tests/builds: a stand-in for the Mac, and a certificate
 # authority of the test (IOGRID_TEST_CA). It does not compile into a release.
 # With IOGRID_TEST_PLACE customers' programs run in a place that is made up.
