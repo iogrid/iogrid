@@ -77,18 +77,6 @@
             </Directory>
         </StandardDirectory>
 
-        <!-- The state folder holds the key of the machine: only the service, the
-             system and administrators may read it. It stays after an uninstall. -->
-        <StandardDirectory Id="CommonAppDataFolder">
-            <Directory Id="STATEDIR" Name="iogrid">
-                <Component Id="StateFolder" Guid="6c1f1c58-6a0b-4a8e-9a55-0f0a3b0f7d21" Permanent="yes" KeyPath="yes">
-                    <CreateFolder>
-                        <PermissionEx Sddl="O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)"/>
-                    </CreateFolder>
-                </Component>
-            </Directory>
-        </StandardDirectory>
-
         <StandardDirectory Id="ProgramMenuFolder">
             <Directory Id="ProgramMenuDir" Name="iogrid">
                 <Component Id="OnboardShortcut" Guid="*">
@@ -111,10 +99,22 @@
         <Feature Id="Daemon" Title="iogrid" Level="1">
             <ComponentRef Id="DaemonExe"/>
             <ComponentRef Id="LicenseTxt"/>
-            <ComponentRef Id="StateFolder"/>
             <ComponentRef Id="OnboardShortcut"/>
         </Feature>
 
+        <!-- The state folder holds the key of the machine: only the service, the system and
+             administrators may read it. It stays after an uninstall. Every account may make a
+             folder in ProgramData, and Windows Installer would set the rights of whatever is
+             there, also of a link to a folder of the system. So this sets them only on a new
+             folder, in the moment it is made. A link or a folder of another account gets another
+             name first. One of ours stays as it is; the command that pairs the computer looks
+             at its rights. -->
+        <CustomAction Id="MakeStateFolder"
+                      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference='Stop'; $s='[CommonAppDataFolder]iogrid'; $i=Get-Item $s -Force -ErrorAction SilentlyContinue; if ($i -and ($i.Attributes -match 'ReparsePoint' -or (Get-Acl $s).Sddl -notmatch '^O:(BA|SY|LS)')) { Rename-Item $s ('iogrid.'+(Get-Date -Format yyyyMMddHHmmss)); $i=$null }; if (-not $i) { $r=New-Object Security.AccessControl.DirectorySecurity; $r.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)'); (New-Object IO.DirectoryInfo $s).Create($r) }&quot;"
+                      Directory="INSTALLDIR"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="check"/>
         <!-- After the first installation, open the page with the last step. -->
         <CustomAction Id="OpenOnboardPage"
                       ExeCommand='[SystemFolder]cmd.exe /c start "" "https://iogrid.org/onboard"'
@@ -131,6 +131,9 @@
                       Impersonate="no"
                       Return="ignore"/>
         <InstallExecuteSequence>
+            <Custom Action="MakeStateFolder"
+                    Before="InstallServices"
+                    Condition="REMOVE&lt;&gt;&quot;ALL&quot;"/>
             <Custom Action="RemoveUpdates"
                     Before="StopServices"
                     Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>

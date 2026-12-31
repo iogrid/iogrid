@@ -51,7 +51,9 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $code = $env:IOGRID_PAIR_CODE
 
     function Say([string]$text) { Write-Host "[iogrid] $text" }
+    # What another account has put there is no identity of this machine.
     function Test-Identity([string]$path) {
+        -not ($path -eq $state -and $stateIs -eq 'theirs') -and
         (Test-Path (Join-Path $path 'key.pem')) -and (Test-Path (Join-Path $path 'cert.pem'))
     }
     function Get-ServiceEntry([string]$name = $service) { Get-CimInstance Win32_Service -Filter "Name='$name'" }
@@ -131,6 +133,35 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                 throw "others than administrators can change $path."
             }
         }
+    }
+    # Every account may make a folder in ProgramData, and the account of the service may change the
+    # state folder. So its rights are set in the moment it is made, and never on what is there
+    # already: a link there, or a second name for a file, would lead them to something of the system.
+    # Only the service, the system and administrators may read the key. iogrid.wxs does the same.
+    $sid = [Security.Principal.SecurityIdentifier]
+    $stateRights = New-Object Security.AccessControl.DirectorySecurity
+    $stateRights.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)')
+    function Get-Rights($acl) {
+        @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
+            "$($_.AccessControlType) $($_.IdentityReference) $([int]$_.FileSystemRights) $($_.InheritanceFlags) $($_.PropagationFlags)"
+        } | Sort-Object) -join '; '
+    }
+    # 'none'; 'ours': as it is made here; 'open': ours, but with other rights; 'theirs': another account has made it.
+    function Get-State {
+        $there = Get-Item $state -Force -ErrorAction SilentlyContinue
+        if (-not $there) { return 'none' }
+        if ($there.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "$state is a link to another place. The key of this computer lies there, so iogrid uses no link. Take the link away, then run this again. Nothing was changed."
+        }
+        $acl = Get-Acl $state
+        if ('S-1-5-18', 'S-1-5-32-544', 'S-1-5-19' -notcontains $acl.GetOwner($sid).Value) { return 'theirs' }
+        if ((Get-Rights $acl) -eq (Get-Rights $stateRights)) { 'ours' } else { 'open' }
+    }
+    function New-State {
+        $there = New-Object IO.DirectoryInfo $state
+        if ($PSVersionTable.PSVersion.Major -ge 6) { [IO.FileSystemAclExtensions]::Create($there, $stateRights) } else { $there.Create($stateRights) }
+        # Windows says nothing when somebody else was faster.
+        if ((Get-State) -ne 'ours') { throw "Another program makes the folder $state right now. Nothing was changed." }
     }
     function Test-Updates {
         # Its reason is no error of this script.
@@ -223,6 +254,9 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
 
     if (-not $from -and (Test-Path $journal) -and (Get-ServiceEntry $job).State -eq 'Running') { throw $busy }
 
+    $stateIs = if ($from) { 'ours' } else { Get-State }
+    if ($stateIs -eq 'theirs') { Say "Another account of this computer has made $state. Nothing of it is used." }
+
     # A new version by itself is for the machine that it is: no question about that then.
     $paired = $from -or (Test-Identity $state)
     $adopt = $null
@@ -279,7 +313,8 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     $swapped = $false
     $done = $false
     $paused = $false    # the job is stopped
-    $hadState = $from -or (Test-Path $state)
+    $made = $false      # the state folder is a new one
+    $aside = $null      # where the one that was there is now
     $stateFiles = 'config.toml', 'cert.pem', 'key.pem'
     $saved = $null    # what was in them; in memory, because key.pem is a secret
     try {
@@ -307,11 +342,25 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
         # --- identity
 
         if (-not $from) {
-            # Only the service, the system and administrators may read the key.
-            New-Item -ItemType Directory -Force $state | Out-Null
-            & icacls.exe $state /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
-            & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "The rights of $state could not be set. Nothing was changed." }
+            if ((Get-State) -ne $stateIs) { throw "Another program changes the folder $state right now. Nothing was changed." }
+            if ('open', 'theirs' -contains $stateIs) {
+                $to = "$state.$(Get-Date -Format yyyyMMddHHmmss)"
+                try { [IO.Directory]::Move($state, $to) } catch {
+                    throw "Other accounts can change the folder $state, so it has to be a new one, and the old one could not be moved away: $_ Stop the program that uses it (for the service: Stop-Service $service), then run this again. Nothing was changed."
+                }
+                $aside = $to
+            }
+            if ($stateIs -ne 'ours') {
+                New-State
+                $made = $true
+            }
+            if ($stateIs -eq 'open') {
+                # The same machine: its files are copied, but no link and no second name of a file.
+                Get-ChildItem $aside -Force | Where-Object {
+                    -not $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                    @(& fsutil.exe hardlink list $_.FullName).Count -eq 1
+                } | ForEach-Object { Copy-Item $_.FullName $state }
+            }
             $saved = @{}
             foreach ($name in $stateFiles) {
                 $path = Join-Path $state $name
@@ -375,9 +424,14 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
                 if (Test-Path $old) { Move-Item $old $program -Force } else { Remove-Item $program -Force -ErrorAction SilentlyContinue }
             }
         }
-        if (-not $done -and ($saved -or -not $hadState)) {
-            if (-not $hadState) {
-                Remove-Item $state -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $done -and ($saved -or $made -or $aside)) {
+            if ($made -or $aside) {
+                try {
+                    if ((Get-State) -eq 'ours') { Remove-Item $state -Recurse -Force -ErrorAction SilentlyContinue }
+                    if ($aside) { [IO.Directory]::Move($aside, $state) }
+                } catch {
+                    Say "$state could not be put back: $_$(if ($aside) { " What was in it is in $aside now." })"
+                }
             } else {
                 foreach ($name in $stateFiles) {
                     $path = Join-Path $state $name
@@ -433,6 +487,7 @@ function Install-Iogrid([string]$from, [hashtable]$how = @{}) {
     }
 
     Say $answer
+    if ($aside) { Say "Other accounts could change the folder that was in $state. It is in $aside now, and nothing uses it." }
     Say $(if ($byItself) { 'Done. It starts by itself from now on, and new versions come by themselves.' } else { 'Done. It starts by itself from now on. To update it, run the same command without the code.' })
     Say "State, in an administrator window: & '$program' status    Log: $(Join-Path $state 'iogridd.log')"
 }
