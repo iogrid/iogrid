@@ -168,6 +168,9 @@ jobs:
           # system that built it, or a newer one.
           - { os: linux, arch: amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
           - { os: linux, arch: arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04 }
+          # For Alpine: with its C library inside, so the program needs nothing of the system.
+          - { os: linux-musl, arch: amd64, target: x86_64-unknown-linux-musl, runner: ubuntu-22.04 }
+          - { os: linux-musl, arch: arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-22.04 }
           - { os: windows, arch: amd64, target: x86_64-pc-windows-msvc, runner: windows-latest }
     env: &build-env
       NAME: iogridd-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
@@ -194,6 +197,10 @@ jobs:
         working-directory: daemon
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          CC_x86_64_unknown_linux_musl: clang
+          CC_aarch64_unknown_linux_musl: clang
           VERGEN_GIT_SHA: ${{ github.sha }}    # "iogridd version" says it
           PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
           # Whose the packages have to be that this program takes as its own new version. Without
@@ -286,6 +293,31 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: installer/test/e2e.ps1 -Iogridd (Resolve-Path ${{ matrix.file }}) -ProvidersSvc (Resolve-Path providers-svc.exe)
+
+  # Alpine starts its services with OpenRC and has another C library. A machine of its own, emulated.
+  alpine:
+    name: install.sh on a new Alpine
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iogridd-linux-musl-arm64
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/services/providers-svc/go.mod
+          cache-dependency-path: coordinator/services/providers-svc/go.sum
+      - name: Build providers-svc
+        working-directory: coordinator/services/providers-svc
+        env:
+          GOWORK: "off"
+        run: go build -o ../../../providers-svc ./cmd/providers-svc
+      - name: A machine in software
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64
+      - name: Install, crash, restart, update, uninstall
+        run: installer/test/alpine.sh iogridd-linux-musl-arm64 providers-svc
 
   e2e-mac:
     name: install.sh and install.ps1 on ${{ matrix.runner }}
@@ -573,7 +605,7 @@ jobs:
       ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
       && needs.linux-repositories.result == 'success'
       && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
-    needs: [version, lint, build, e2e, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
+    needs: [version, lint, build, e2e, alpine, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.

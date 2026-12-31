@@ -4,6 +4,7 @@
 #   first time   the command with your code, from https://iogrid.org/onboard:
 #                  curl -fsSL https://iogrid.org/install/mac   | IOGRID_PAIR_CODE=<code> sh
 #                  curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<code> sh
+#                  wget -qO- https://iogrid.org/install/linux  | IOGRID_PAIR_CODE=<code> sh   (Alpine)
 #   update       the same command without the code. On a Mac a new version comes by itself
 #                (docs/adr/0012)
 #
@@ -81,8 +82,14 @@ WANT_VPN="${IOGRID_VPN:-}"
 WANT_PROGRAMS="${IOGRID_PROGRAMS:-}"
 ONBOARD_URL=https://iogrid.org/onboard
 
+# Behind "linux" in the name of the file: empty, or -musl.
+LIBC=
 UNIT=iogridd.service
 SYSTEM_UNIT=/etc/systemd/system/$UNIT
+# systemd, or openrc: Alpine and others have that, with one file for each service. Its name is also in
+# daemon/crates/platform-linux/src/lib.rs.
+INIT=systemd
+OPENRC_SERVICE=/etc/init.d/iogridd
 SERVICE_USER=iogrid
 # Linux: the place for programs of customers, a service of root (docs/adr/0014). Its tools, what it
 # keeps on the disk, and where it answers. The same names are in
@@ -159,14 +166,19 @@ look_around() {
 
     SYSTEM=0
     if [ "$OS" = linux ]; then
-        [ -d /run/systemd/system ] \
-            || die 1 "This system does not run systemd. Take the program from https://iogrid.org/install, pair it with 'iogridd pair', which asks for the code, and let your own service manager start 'iogridd run'."
+        # musl: another C library than the one that the usual program for Linux needs.
+        if [ -e "/lib/ld-musl-$(uname -m).so.1" ] && [ ! -e /etc/ld.so.cache ]; then LIBC=-musl; fi
+        if [ ! -d /run/systemd/system ] && [ -d /run/openrc ] && [ -x /sbin/openrc-run ]; then
+            INIT=openrc SYSTEM_UNIT=$OPENRC_SERVICE
+        fi
+        [ "$INIT" = openrc ] || [ -d /run/systemd/system ] \
+            || die 1 "This system runs neither systemd nor OpenRC. Take the program from https://iogrid.org/install, pair it with 'iogridd pair', which asks for the code, and let your own service manager start 'iogridd run'."
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/bin}/iogridd
         COPIES=/root
         # A link has no rights of its own on Linux.
         # shellcheck disable=SC2016 # expanded by the shell that answers
         WHOSE='{ test -L "$1" && stat -c "%u 0" "$1" || stat -c "%u %a" "$1"; } 2>/dev/null'
-        if [ "$WANT_VPN" = 1 ] || [ "$WANT_PROGRAMS" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
+        if [ "$INIT" = openrc ] || [ "$WANT_VPN" = 1 ] || [ "$WANT_PROGRAMS" = 1 ] || [ "$PERSON" = root ] || [ -d /var/lib/iogrid ] \
             || [ -d /var/lib/iogridd ] || { [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit; }; then
             SYSTEM=1
             OWNER=root
@@ -275,6 +287,7 @@ is_persons() {
 state_in() {
     [ -f "$1" ] || return 0
     sed -n -e 's/^Environment="IOGRID_STATE_DIR=\(.*\)"$/\1/p' \
+        -e 's/^export "IOGRID_STATE_DIR=\(.*\)"$/\1/p' \
         -e 's|.*<key>IOGRID_STATE_DIR</key><string>\(.*\)</string>.*|\1|p' "$1"
 }
 
@@ -367,10 +380,36 @@ ctl() {
     if [ "$SYSTEM" = 0 ]; then
         user_ctl "$@"
         return
+    elif [ "$INIT" = openrc ]; then
+        rc "$@"
+        return
     fi
     case "$1" in
         is-active | is-enabled | show) systemctl "$@" ;;
         *) as_root systemctl "$@" ;;
+    esac
+}
+
+# The words for systemctl that this script uses, said to OpenRC.
+rc() {
+    verb=$1 job=iogridd now=0
+    for word in "$@"; do [ "$word" != --now ] || now=1; done
+    case "$verb" in
+        # It reads the file each time, and runs it.
+        daemon-reload) [ ! -f "$SYSTEM_UNIT" ] || as_root chmod 755 "$SYSTEM_UNIT" ;;
+        is-active) rc-service "$job" status >/dev/null 2>&1 ;;
+        is-enabled) rc-update show default 2>/dev/null | grep -q "^ *$job " ;;
+        # The process of the program. The file has the one that watches over it.
+        show) pgrep -P "$(cat "/run/$job.pid" 2>/dev/null || echo 0)" | sed -n 1p ;;
+        enable)
+            as_root rc-update --quiet add "$job" default || return 1
+            [ "$now" = 0 ] || as_root rc-service --quiet "$job" start
+            ;;
+        disable)
+            [ "$now" = 0 ] || as_root rc-service --quiet --ifstarted "$job" stop || true
+            as_root rc-update --quiet del "$job" default
+            ;;
+        *) as_root rc-service --quiet "$job" "$verb" ;;
     esac
 }
 
@@ -440,10 +479,12 @@ check_machine() {
             PAIRED=1
         fi
     fi
+    small_tools
     # Otherwise a program that runs may know who this machine is.
     [ -n "$(processes)" ] || need_identity
 
     command -v curl >/dev/null || die 1 "curl is missing. Install it and run this again."
+
     if [ "$SYSTEM" = 0 ] && [ -n "$SUDO" ]; then get_sudo "the program goes into $(dirname "$PROGRAM")."; fi
 
     check_service
@@ -587,6 +628,16 @@ same_file() {
     [ "$said" = yes ]
 }
 
+# A new Alpine has no curl, and its ps and pgrep know less than this script asks.
+small_tools() {
+    [ "$INIT" = openrc ] && command -v apk >/dev/null || return 0
+    if command -v curl >/dev/null && pgrep -U 0 -x init >/dev/null 2>&1; then return 0; fi
+    [ "$(id -u)" = 0 ] || get_sudo "the service is one of the system."
+    say "This needs curl and procps-ng. Your system gets them now: apk add curl procps-ng"
+    as_root apk add --quiet --no-progress curl procps-ng </dev/null \
+        || die 1 "They did not come. Nothing was changed. Try it yourself: apk add curl procps-ng"
+}
+
 # The Linuxes of the Red Hat family come without iptables, and small images also without ip. Their
 # own package manager has both. Here it is only looked up; get_tools gets it.
 need_tool() {
@@ -596,6 +647,8 @@ need_tool() {
         GET="dnf -qy install" ip=iproute iptables=iptables-nft
     elif command -v zypper >/dev/null; then
         GET="zypper -qn install" ip=iproute2 iptables=iptables
+    elif command -v apk >/dev/null; then
+        GET="apk add --quiet --no-progress" ip=iproute2 iptables=iptables
     else
         die 1 "A VPN exit needs the command '$1' (package iproute2 or iptables). Install it and run this again."
     fi
@@ -666,7 +719,7 @@ check_service() {
         && [ -z "$WANT_VPN" ]; then
         die 1 "$SYSTEM_UNIT was not written by this installer, and its options would be lost. Say what the machine is: IOGRID_VPN=1 for a VPN exit, IOGRID_VPN=0 for an ordinary provider. Its state folder goes into IOGRID_STATE_DIR."
     fi
-    if [ "$WANT_VPN" = 1 ] || { [ -z "$WANT_VPN" ] && grep -qs CAP_NET_ADMIN "$SYSTEM_UNIT"; }; then
+    if [ "$WANT_VPN" = 1 ] || { [ -z "$WANT_VPN" ] && grep -qsi CAP_NET_ADMIN "$SYSTEM_UNIT"; }; then
         VPN=1
         for tool in ip iptables; do
             command -v "$tool" >/dev/null || need_tool "$tool"
@@ -680,6 +733,8 @@ check_service() {
 # Everything that customers' programs need of this computer and that it may not have.
 check_place() {
     PROGRAMS=1
+    [ "$INIT$LIBC" = systemd ] \
+        || die 1 "Programs of customers need a Linux with systemd and the GNU C library. Nothing was changed. Leave IOGRID_PROGRAMS out."
     for need in ip:iproute2 bzip2:bzip2 tar:tar; do
         command -v "${need%:*}" >/dev/null \
             || die 1 "Programs of customers need the command '${need%:*}' (package ${need#*:}). Install it and run this again. Nothing was changed."
@@ -1508,7 +1563,7 @@ fetch() {
     else
         folder=latest
         [ "$VERSION" = latest ] || folder=v${VERSION#v}
-        url=$RELEASE_URL/$folder/iogridd-$OS-$ARCH
+        url=$RELEASE_URL/$folder/iogridd-$OS$LIBC-$ARCH
         say "Downloading $url"
         # Three times: "latest" may be replaced while this runs, and for a moment
         # the program and its checksum are not from the same version.
@@ -1871,7 +1926,7 @@ unmake_account() {
     [ "$MADE_USER" = 1 ] || return 0
     MADE_USER=0
     if [ "$OS" = linux ]; then
-        as_root userdel "$SERVICE_USER" 2>/dev/null
+        if command -v userdel >/dev/null; then as_root userdel "$SERVICE_USER"; else as_root deluser "$SERVICE_USER"; fi 2>/dev/null
         return 0
     fi
     # Softnet starts for that account only.
@@ -1908,7 +1963,7 @@ WantedBy=default.target
 EOF
 }
 
-system_unit() {
+systemd_unit() {
     cat <<EOF
 [Unit]
 Description=iogrid provider
@@ -1947,6 +2002,60 @@ EOF
 [Install]
 WantedBy=multi-user.target
 EOF
+}
+
+# The same for OpenRC. It cannot close the rest of the disk to the program as systemd does: that has an account
+# of its own, and what it says goes to the log of the system.
+openrc_unit() {
+    cat <<EOF
+#!/sbin/openrc-run
+# Written by the installer of iogrid (https://iogrid.org/onboard).
+export "IOGRID_STATE_DIR=$STATE"
+EOF
+    if [ "$VPN" = 1 ]; then
+        cat <<EOF
+export "XTABLES_LOCKFILE=/run/iogridd/xtables.lock"
+# A VPN exit makes a network device and forwards packets. The program calls ip
+# and iptables for that, so they inherit the two rights.
+capabilities="^cap_net_admin,^cap_net_raw"
+EOF
+    fi
+    cat <<EOF
+
+description="iogrid provider"
+supervisor=supervise-daemon
+command="$PROGRAM"
+command_args=run
+command_user="$SERVICE_USER:$SERVICE_USER"
+pidfile="/run/\$RC_SVCNAME.pid"
+respawn_delay=10
+respawn_max=0
+no_new_privs=yes
+umask=077
+output_logger="logger -t iogridd -p daemon.info"
+error_logger="logger -t iogridd -p daemon.info"
+
+depend() {
+    need net
+    use dns logger
+    after firewall
+}
+
+start_pre() {
+    checkpath --directory --mode 0755 --owner "$SERVICE_USER:$SERVICE_USER" /run/iogridd
+EOF
+    [ "$VPN" = 0 ] || cat <<EOF
+    [ -e /dev/net/tun ] || modprobe tun
+    # Everybody may open it, as on other Linuxes: a device needs the right for the network all the same.
+    chmod 0666 /dev/net/tun
+EOF
+    echo "}"
+}
+
+# Alpine has no useradd.
+small_account() {
+    as_root addgroup -S "$SERVICE_USER" 2>/dev/null || true
+    as_root adduser -S -D -H -h "$STATE" -s /sbin/nologin -G "$SERVICE_USER" "$SERVICE_USER"
 }
 
 # It is root, because only root can lock a program in and hold it to its limits. On the internet it asks
@@ -2132,7 +2241,7 @@ service_files() {
         old_service_files
     elif [ "$SYSTEM" = 1 ]; then
         echo "$SYSTEM_UNIT"
-        echo "$PLACE_UNIT"
+        [ "$INIT" = openrc ] || echo "$PLACE_UNIT"
     else
         echo "$PERSON_HOME/.config/systemd/user/$UNIT"
     fi
@@ -2404,14 +2513,15 @@ start_new() {
     elif [ "$SYSTEM" = 1 ]; then
         if ! id "$SERVICE_USER" >/dev/null 2>&1; then
             MADE_USER=1
-            as_root useradd --system --user-group --no-create-home --home-dir "$STATE" \
+            command -v useradd >/dev/null || small_account
+            id "$SERVICE_USER" >/dev/null 2>&1 || as_root useradd --system --user-group --no-create-home --home-dir "$STATE" \
                 --shell "$(command -v nologin || echo /bin/false)" "$SERVICE_USER"
         fi
         as_root mkdir -p "$STATE"
         as_root chmod 700 "$STATE"
         as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE"
         start_place
-        system_unit | write_file "$service"
+        "${INIT}_unit" | write_file "$service"
         ctl daemon-reload
         ctl enable --quiet "$UNIT"
         ctl restart "$UNIT"
@@ -2509,6 +2619,8 @@ wait_until_up() {
 last_lines() {
     if [ "$OS" = darwin ]; then
         as_root tail -n 20 "$LOG" || true
+    elif [ "$INIT" = openrc ]; then
+        as_root grep iogridd /var/log/messages 2>/dev/null | tail -n 20 || true
     elif [ "$SYSTEM" = 1 ]; then
         as_root journalctl -u "$UNIT" -n 20 --no-pager || true
     else
@@ -2579,7 +2691,7 @@ put_back() {
     else
         ctl daemon-reload
         [ -z "$RUNNING" ] || printf '%s\n' "$RUNNING" | while read -r manager verb; do
-            case "$manager$SYSTEM" in ctl1) by_hand="sudo systemctl" ;; *) by_hand="systemctl --user" ;; esac
+            case "$manager$SYSTEM" in ctl1) if [ "$INIT" = openrc ]; then by_hand="rc-service iogridd"; else by_hand="sudo systemctl"; fi ;; *) by_hand="systemctl --user" ;; esac
             "$manager" "$verb" "$UNIT" </dev/null 2>/dev/null || by_yourself "$by_hand $verb $UNIT"
         done
         if [ "$SYSTEM" = 1 ] && [ -f "$PLACE_UNIT" ]; then
