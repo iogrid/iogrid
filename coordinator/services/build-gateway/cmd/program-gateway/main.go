@@ -60,7 +60,7 @@ type parts struct {
 	// the keys from the website beside them.
 	settings  auth.Validator
 	closed    func(ctx context.Context, id string) (bool, error)
-	computers providerauth.KeyFunc
+	computers *providerauth.Remote
 	tables    *programs.Tables
 }
 
@@ -170,7 +170,7 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 	}
 	return parts{
 		logger: logger, pool: pool, tables: tables, closed: store.Closed(pool), settings: keys.Validator(logger),
-		computers: providerauth.RemoteKeys(providers, token),
+		computers: providerauth.NewRemote(providers, token),
 	}, nil
 }
 
