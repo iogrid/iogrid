@@ -642,6 +642,7 @@ impl Supervisor {
         let renewal = Arc::new(renewal::Renewal::new(shutdown.clone()));
         let paused = scheduler.clone();
         let why = move || why_paused(&paused);
+        let wanted = scheduler.clone();
         let connector = Arc::new(connect::Connector::new(&config, renewal.clone()));
         let changes = connector.clone();
         let awake = connector.awake().clone();
@@ -650,6 +651,7 @@ impl Supervisor {
         let direct = move || DaemonConfig::demo_direct_now(&settings_in);
         let ios = ios.ok().map(|r| {
             r.pause_when(why)
+                .moves_when(move || wanted.wanted_back())
                 .sleeps_when(may_sleep)
                 .direct_when(direct)
                 .with_changes(changes)
@@ -954,8 +956,8 @@ impl Supervisor {
             });
 
             // Consume server-side acks and apply them to the scheduler.
-            // `operations_pause` is the operator override that lets
-            // ops staff pause a misbehaving daemon without a redeploy.
+            // `operations_pause`: the owner has paused this machine on
+            // the website, or ioGrid has stopped it.
             // `config_changed` is logged for now — the SchedulingConfig
             // refresh wire is owned by a separate follow-up; the daemon
             // currently rereads on next boot.
@@ -969,7 +971,8 @@ impl Supervisor {
             let mut ack_rx = ack_rx;
             tasks.spawn(async move {
                 while let Some(ack) = ack_rx.recv().await {
-                    scheduler_for_ack.set_operations_pause(ack.operations_pause);
+                    scheduler_for_ack
+                        .set_operations_pause(ack.operations_pause, ack.paused_by_owner);
                     if ack.config_changed {
                         tracing::info!("coordinator signalled config_changed in heartbeat ack");
                     }
@@ -1840,12 +1843,12 @@ mod tests {
         assert_eq!(why_paused(&scheduler), None);
         scheduler.set_manual_pause(true);
         assert!(why_paused(&scheduler).unwrap().contains("you have paused"));
-        scheduler.set_operations_pause(true);
+        scheduler.set_operations_pause(true, true);
         assert!(why_paused(&scheduler)
             .unwrap()
             .contains("iogrid has paused"));
         scheduler.set_manual_pause(false);
-        scheduler.set_operations_pause(false);
+        scheduler.set_operations_pause(false, false);
         assert_eq!(why_paused(&scheduler), None);
     }
 

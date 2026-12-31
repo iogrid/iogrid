@@ -39,7 +39,7 @@ func testHold(t *testing.T, s Store) {
 		check(err)
 		heard, err := s.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC(), false)
 		check(err)
-		if p.Held() != held || heard != held || it.HeldAt.IsZero() == held || it.HeldWhy != why || !it.HeldAt.Equal(p.HeldAt) {
+		if p.Held() != held || heard != (Hears{Paused: held}) || it.HeldAt.IsZero() == held || it.HeldWhy != why || !it.HeldAt.Equal(p.HeldAt) {
 			t.Errorf("%s: %v, the heartbeat hears %v, its owner reads %v %q; want %v %q", when, p.Held(), heard, it.HeldAt, it.HeldWhy, held, why)
 		}
 		return p.HeldAt
@@ -79,6 +79,9 @@ func testHold(t *testing.T, s Store) {
 	check(put(ctx, s, p))
 	want("after a report", mac.ID, true, "It answers with errors.")
 	check(s.SetPaused(ctx, mac.ID, owner, true))
+	if heard, err := s.UpdateLastSeen(ctx, mac.ID, mac.PublicKey, time.Now().UTC(), false); err != nil || heard != (Hears{Paused: true, ByOwner: true}) {
+		t.Errorf("its owner has paused it too, and the heartbeat hears %+v, %v", heard, err)
+	}
 	check(s.SetPaused(ctx, mac.ID, owner, false))
 	want("after a pause", mac.ID, true, "It answers with errors.")
 	check(s.RemoveProvider(ctx, owner, mac.ID))

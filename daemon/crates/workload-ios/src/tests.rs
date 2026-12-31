@@ -3493,9 +3493,11 @@ async fn an_owner_who_pauses_his_mac_ends_the_first_start_too() {
 #[tokio::test]
 async fn a_pause_ends_the_question_that_waits() {
     let mac = Mac::new();
-    let paused = mac.path("paused");
+    let (paused, wanted) = (mac.path("paused"), mac.path("paused"));
     let why = move || paused.exists().then(|| "the owner has paused it".into());
-    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings())
+        .pause_when(why)
+        .moves_when(move || wanted.exists());
     let service = Service::new(vec![]).await;
     let _program = mac.start_runner(runner, &service);
     service.more_polls(2).await;
@@ -3517,6 +3519,30 @@ async fn a_pause_ends_the_question_that_waits() {
     let polls = service.seen().polls.len();
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(service.seen().polls.len(), polls);
+}
+
+// An administrator can stop a Mac. It takes nothing new then, and whoever has a phone open there keeps it.
+#[tokio::test]
+async fn phones_move_only_when_its_owner_wants_his_mac_back() {
+    let mac = Mac::new();
+    let (stopped, wanted) = (mac.path("stopped"), mac.path("wanted-back"));
+    let why = move || stopped.exists().then(|| "ioGrid has stopped it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings())
+        .pause_when(why)
+        .moves_when(move || wanted.exists());
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_runner(runner, &service);
+    let says = |word: &str| service.last_poll().contains(word);
+    mac.write("stopped", "");
+    wait_for("the stop", || says("&cannot_build=")).await;
+    service.more_polls(3).await;
+    assert!(!says("&renews=true"), "a stop closes the phones here");
+    mac.write("wanted-back", "");
+    wait_for("the word of its owner", || says("&renews=true")).await;
+    assert!(says("&cannot_build="));
+    std::fs::remove_file(mac.path("wanted-back")).unwrap();
+    wait_for("the end of that", || !says("&renews=true")).await;
+    assert!(says("&cannot_build="));
 }
 
 // A MacBook on its battery with the lid closed wakes for a minute now and then and sleeps

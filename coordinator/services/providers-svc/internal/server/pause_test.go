@@ -51,8 +51,8 @@ func TestOwnerPausesAMachine(t *testing.T) {
 			t.Errorf("%s: vpn-svc reads %s, want new connections %v", when, body, want)
 		}
 	}
-	// says is one heartbeat of the program with its state, and what it is told.
-	says := func(when string, state providersv1.SchedulerState, want bool) {
+	// hears is one heartbeat of the program with its state, and what it is told.
+	hears := func(when string, state providersv1.SchedulerState, paused, byOwner bool) {
 		t.Helper()
 		if err := stream.Send(&providersv1.Heartbeat{ProviderId: &commonv1.UUID{Value: id}, State: state}); err != nil {
 			t.Fatal(err)
@@ -61,9 +61,13 @@ func TestOwnerPausesAMachine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ack.GetOperationsPause() != want {
-			t.Errorf("%s: the machine hears %v, want %v", when, ack.GetOperationsPause(), want)
+		if ack.GetOperationsPause() != paused || ack.GetPausedByOwner() != byOwner {
+			t.Errorf("%s: the machine hears %v, want paused %v, by its owner %v", when, ack, paused, byOwner)
 		}
+	}
+	says := func(when string, state providersv1.SchedulerState, want bool) {
+		t.Helper()
+		hears(when, state, want, want)
 		if _, body := call(t, http.MethodGet, url+"/build-trust", svcToken, ""); strings.Contains(body, `"paused":true`) != want {
 			t.Errorf("%s: workloads-svc reads %s, want paused %v", when, body, want)
 		}
@@ -114,6 +118,22 @@ func TestOwnerPausesAMachine(t *testing.T) {
 		t.Errorf("the pause at the machine: %v, %v", state, err)
 	}
 	says("that one is over too", active, false)
+
+	// An administrator stops it. It takes nothing new then either, but what is open there stays: its owner has not asked for it back.
+	stop := func(on string) {
+		t.Helper()
+		if code, body := call(t, http.MethodPut, url+"/stop", svcToken, `{"stopped":`+on+`,"by":"`+stranger+`","reason":"why"}`); code != http.StatusOK {
+			t.Fatalf("the stop: %d %s", code, body)
+		}
+	}
+	stop("true")
+	hears("stopped", active, true, false)
+	pause("its owner too", svcToken, by(owner, "true"), http.StatusNoContent)
+	hears("stopped and paused", active, true, true)
+	pause("he takes that back", svcToken, by(owner, "false"), http.StatusNoContent)
+	hears("still stopped", active, true, false)
+	stop("false")
+	says("it works again", active, false)
 
 	// ioGrid stops it: that is above both.
 	if err := st.DeactivateProvider(context.Background(), id, "test"); err != nil {
