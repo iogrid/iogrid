@@ -394,7 +394,7 @@ func TestGetWorkload_TellsADemoWhatIsBeforeIt(t *testing.T) {
 	for _, c := range []struct {
 		w    *store.Workload
 		want []string
-	}{{build, []string{"", "", ""}}, {demo, []string{"1", "1", "true"}}, {begun, []string{"0", "1", ""}}, {over, []string{"", "", ""}}} {
+	}{{build, []string{"", "", "true"}}, {demo, []string{"1", "1", "true"}}, {begun, []string{"0", "1", ""}}, {over, []string{"", "", ""}}} {
 		resp, err := h.GetWorkload(ctx, connect.NewRequest(&workloadsv1.GetWorkloadRequest{Id: &commonv1.UUID{Value: c.w.ID}}))
 		if err != nil {
 			t.Fatal(err)
