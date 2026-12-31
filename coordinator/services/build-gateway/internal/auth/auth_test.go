@@ -10,6 +10,37 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
+// What stays open ends with the key, and with nothing else.
+func TestEnded(t *testing.T) {
+	var says error
+	h := Middleware(validator(func(string) error { return says }), nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		for _, now := range []struct {
+			says  error
+			ended bool
+		}{{nil, false}, {cannotTell{errors.New("billing-svc is away")}, false}, {ErrInvalidKey, true}} {
+			says = now.says
+			if got := Ended(r.Context()); got != now.ended {
+				t.Errorf("%v: ended is %v", now.says, got)
+			}
+		}
+	}))
+	r := httptest.NewRequest("GET", "/v1/builds/b/logs", nil)
+	r.Header.Set("X-Iogrid-Api-Key", "ada")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if says == nil {
+		t.Error("the key was not let in")
+	}
+	if Ended(t.Context()) {
+		t.Error("ended without a key")
+	}
+}
+
+type validator func(key string) error
+
+func (v validator) Validate(_ context.Context, key string) (Identity, error) {
+	return Identity{WorkspaceID: "ws"}, v(key)
+}
+
 // A key that is remembered ends with its workspace, and while nobody can say whether a workspace
 // is closed, its keys do nothing.
 func TestMiddleware_ClosedWorkspace(t *testing.T) {

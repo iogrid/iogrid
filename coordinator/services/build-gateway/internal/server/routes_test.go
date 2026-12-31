@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,7 +57,7 @@ func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.S
 		Limits:     builds.Limits{Source: 1 << 20, LogReaders: 2, List: 3},
 		Android:    android,
 	})
-	v := auth.NewStaticValidator()
+	v := &endable{StaticValidator: auth.NewStaticValidator()}
 	v.Add("api-key-free", auth.Identity{WorkspaceID: "ws-free", Plan: "free"})
 	v.Add("api-key-pro", auth.Identity{WorkspaceID: "ws-pro", Plan: "pro", KeyName: "settings:ws-pro/me"})
 	v.Add("api-key-pro-2", auth.Identity{WorkspaceID: "ws-pro-2", Plan: "pro"})
@@ -71,10 +73,24 @@ func newTestServerWith(t *testing.T, st builds.Store, android bool) (*httptest.S
 	mount(r)
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
-	return ts, &testHooks{svc: svc, disp: disp, recorder: rec, files: storage, credit: ledger}
+	return ts, &testHooks{svc: svc, disp: disp, recorder: rec, files: storage, credit: ledger, keys: v}
+}
+
+// endable has keys that a customer can end.
+type endable struct {
+	*auth.StaticValidator
+	ended sync.Map
+}
+
+func (e *endable) Validate(ctx context.Context, key string) (auth.Identity, error) {
+	if _, over := e.ended.Load(key); over {
+		return auth.Identity{}, auth.ErrInvalidKey
+	}
+	return e.StaticValidator.Validate(ctx, key)
 }
 
 type testHooks struct {
+	keys     *endable
 	svc      *builds.Service
 	disp     *workloadclient.InMemory
 	files    *s3artifact.InMemory
@@ -493,6 +509,43 @@ func TestWebhookSig_RoundTrip(t *testing.T) {
 	if webhook.VerifySignatureHeader("other", sig, body) {
 		t.Fatal("signature verify should fail with wrong secret")
 	}
+}
+
+// Whoever follows a log reads no more of it once the key is ended, while the build goes on.
+func TestLogs_EndWithTheKey(t *testing.T) {
+	defer server.SetKeyAgain(time.Millisecond)()
+	ts, hooks := newTestServer(t)
+	id, _ := submitted(t, ts, validBody())["build_id"].(string)
+	resp := doReq(t, ts, http.MethodGet, "/v1/builds/"+id+"/logs", "api-key-pro", "", nil)
+	line := func(text string) {
+		t.Helper()
+		if _, err := hooks.svc.AppendLog(t.Context(), id, "stdout", []string{text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line("before")
+	in := bufio.NewReader(resp.Body)
+	for text := ""; !strings.Contains(text, "before"); {
+		var err error
+		if text, err = in.ReadString('\n'); err != nil {
+			t.Fatalf("a good key does not follow the log: %v", err)
+		}
+	}
+	hooks.keys.ended.Store("api-key-pro", true)
+	over := make(chan string)
+	go func() {
+		rest, _ := io.ReadAll(in)
+		over <- string(rest)
+	}()
+	select {
+	case rest := <-over:
+		if strings.Contains(rest, "event: end") {
+			t.Errorf("it says that the build has ended: %s", rest)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the log is still open")
+	}
+	expect(t, ts, http.StatusUnauthorized, "GET", "/v1/builds/"+id+"/logs", "api-key-pro", "", nil)
 }
 
 // ensure no goroutine leak in heartbeat path

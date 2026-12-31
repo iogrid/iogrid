@@ -9,6 +9,13 @@ func SetIdleLimit(d time.Duration) func() {
 	return func() { idleLimit = old }
 }
 
+// SetKeyAgain is the same for keyAgain.
+func SetKeyAgain(d time.Duration) func() {
+	old := keyAgain
+	keyAgain = d
+	return func() { keyAgain = old }
+}
+
 // SetPerSecret is the same for perSecret.
 func SetPerSecret(n int) func() {
 	old := perSecret
