@@ -270,17 +270,24 @@ func newProgramClient(say func(string, ...any)) (*buildClient, error) {
 
 // cmdProgram is one of "up", "run", "ls", "logs" and "stop". It returns the exit code.
 func cmdProgram(word string, args []string) int {
+	return runWord(word, programUsage, func(ctx context.Context, say func(string, ...any)) (int, error) {
+		return runProgram(ctx, word, args, say, os.Stdout)
+	})
+}
+
+// runWord runs one command of the tool until it ends or somebody ends it, and returns the exit code.
+func runWord(word, help string, run func(ctx context.Context, say func(string, ...any)) (int, error)) int {
 	hide()
 	say := speaker(os.Stderr, os.Getenv("GITHUB_ACTIONS") == "true")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	context.AfterFunc(ctx, stop) // the second signal ends the tool at once
-	code, err := runProgram(ctx, word, args, say, os.Stdout)
+	code, err := run(ctx, say)
 	var usage usageError
 	switch {
 	case err == nil:
 	case errors.Is(err, flag.ErrHelp):
-		fmt.Print(programUsage)
+		fmt.Print(help)
 		return 0
 	case errors.As(err, &usage):
 		say("%v\n  \"iogrid %s --help\" shows the options.", err, word)

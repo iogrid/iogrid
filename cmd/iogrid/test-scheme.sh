@@ -50,6 +50,11 @@ done
 kill -KILL "$film" 2> /dev/null || true
 wait "$film" 2> /dev/null || true
 [ -s build/tests.mp4 ] || echo "there is no film of these tests"
+# One result that the service refuses for its size would fail a build whose tests have passed.
+if [ -n "$(find build/tests.mp4 -size +300M 2> /dev/null)" ]; then
+  rm build/tests.mp4
+  echo "the film is larger than 300 MB and does not come back"
+fi
 
 if [ -d build/tests.xcresult ]; then
   shots="$(mktemp -d)"
