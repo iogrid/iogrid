@@ -212,9 +212,13 @@ const (
 	logTail = 2 * time.Second
 )
 
+// keyAgain is how often a log that is followed asks whether its key is still good.
+var keyAgain = 15 * time.Second
+
 // streamLogs sends the log from its first line, or from the one after
 // Last-Event-ID, and goes on until the build has ended. It reads the store, so that
-// it does not matter which replica gets the lines, and an old log can be read too.
+// it does not matter which replica gets the lines, and an old log can be read too. It
+// ends with its key: whoever asks again is refused then.
 func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := sharedserver.UntilStop(r.Context())
 	defer stop()
@@ -245,8 +249,14 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	tick := time.NewTicker(logPoll)
 	defer tick.Stop()
-	quietSince := time.Now()
+	quietSince, asked := time.Now(), time.Now()
 	for {
+		if time.Since(asked) > keyAgain {
+			if auth.Ended(ctx) {
+				return
+			}
+			asked = time.Now()
+		}
 		// b was read before the lines: if it has ended, they are complete but for
 		// those that a Mac sent at the same time as its final status.
 		lines, err := h.deps.Service.Logs(ctx, buildID, after)

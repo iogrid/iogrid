@@ -10,7 +10,7 @@ import { formatGrid } from "@/lib/grid";
 import { useNow } from "@/lib/look";
 import { count, when } from "@/lib/words";
 
-import { Done, sayProblem, useSend } from "../cases";
+import { Done, sayProblem, useReason, useSend } from "../cases";
 import { pageOf } from "./find";
 import { type DataRequest, dayName, pathOf, setByUs, standing, stepWords, today, useRequests, useRequestsOf, WANTS } from "./requests";
 
@@ -196,32 +196,8 @@ interface Asks {
   onClose: () => void;
 }
 
-/** A sentence that has to be there, and is asked for when the button is pressed without it. */
-function useReason() {
-  const [text, setText] = React.useState("");
-  const [missing, setMissing] = React.useState(0);
-  const ref = React.useRef<HTMLTextAreaElement>(null);
-  return {
-    text: text.trim(),
-    there: () => {
-      if (text.trim()) return true;
-      setMissing((n) => n + 1);
-      ref.current?.focus();
-      return false;
-    },
-    field: {
-      ref,
-      maxLength: 300,
-      value: text,
-      onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        setText(e.target.value);
-        setMissing(0);
-      },
-      asked: missing,
-      mistake: missing ? "Write it down first." : undefined,
-    },
-  };
-}
+/** The file about a person has the steps of their requests with it. */
+const THEY_READ_IT = "The person can read this: it is in the file about them.";
 
 const NotNow = ({ onClose }: { onClose: () => void }) => (
   <Button look="line" onClick={onClose}>
@@ -243,7 +219,7 @@ function Came({ user, wants, onDone, onClose }: Asks & { wants: DataRequest["wan
       <p className="soft">Write it down on the day it comes. From that day on we have one month for the answer.</p>
       <form className="form" noValidate onSubmit={submit}>
         <Input label="It came on" type="date" value={arrived} max={today()} onChange={(e) => setArrived(e.target.value)} />
-        <Sentence {...reason.field} label="How we know that it is them" hint="For example: they wrote from the address that they sign in with." />
+        <Sentence {...reason.field} label="How we know that it is them" hint={`For example: they wrote from the address that they sign in with. ${THEY_READ_IT}`} />
         <div className="row">
           <Button type="submit" busy={busy} disabled={!arrived}>
             Write it down
@@ -332,7 +308,7 @@ function End({ user, of, onDone, onClose }: Asks & { of: DataRequest }) {
       <Sentence
         {...reason.field}
         label={how === "refused" ? "Why we refuse it" : "In a few words"}
-        hint={how === "answered" ? "For example: the file went to their address by mail." : how === "refused" ? "They have a right to know why, and may complain about it." : undefined}
+        hint={`${how === "answered" ? "For example: the file went to their address by mail. " : how === "refused" ? "They have a right to know why, and may complain about it. " : ""}${THEY_READ_IT}`}
       />
       <div className="row">
         <Button type="submit" busy={busy} disabled={noFile}>

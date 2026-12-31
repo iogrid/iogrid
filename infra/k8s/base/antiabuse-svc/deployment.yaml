@@ -47,7 +47,7 @@ spec:
       containers:
         - name: antiabuse-svc
           image: harbor.openova.io/iogrid/antiabuse-svc@sha256:66cd8b964e1ea651cb48f097d9c0a78e9d4e9b47eb5741c5b0b776e0a609130d
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

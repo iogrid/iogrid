@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -41,6 +43,9 @@ type Table struct {
 	// Without are the columns that stay out, with blanks between them, because they are a secret, the hash
 	// of one, or somebody else. "column.field" is a field within JSON.
 	Without string
+	// Instead is for columns, or fields within JSON, that not every row shows as they are: what stands in
+	// the file is this expression for a row x, as text. Where it is NULL there is nothing.
+	Instead map[string]string
 	// Newest is the column to sort by where a person may have many rows.
 	Newest string
 }
@@ -109,10 +114,26 @@ func Read(ctx context.Context, db DB, tables []Table, of Person) ([]Part, error)
 	return all, nil
 }
 
+// path is a name of Without or Instead as jsonb wants it.
+func path(name string) string { return "'{" + strings.ReplaceAll(name, ".", ",") + "}'" }
+
+// OnlyTheirs is an Instead for columns with the id of a user, in a workspace that has several people: the
+// file has the id of its person, and of nobody else.
+func OnlyTheirs(columns ...string) map[string]string {
+	out := map[string]string{}
+	for _, name := range columns {
+		out[name] = "CASE WHEN to_jsonb(x) #>> " + path(name) + " = the_person::text THEN the_person END"
+	}
+	return out
+}
+
 func (t Table) query() string {
 	row := "to_jsonb(x)"
 	for _, out := range strings.Fields(t.Without) {
-		row += " #- '{" + strings.ReplaceAll(out, ".", ",") + "}'"
+		row += " #- " + path(out)
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.Instead)) {
+		row = "jsonb_set(" + row + ", " + path(name) + ", COALESCE(to_jsonb((" + t.Instead[name] + ")::text), 'null'))"
 	}
 	sorted := ""
 	if t.Newest != "" {

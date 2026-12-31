@@ -463,7 +463,8 @@ const (
 	setPrograms = `processor = EXCLUDED.processor, program_cpus = EXCLUDED.program_cpus, program_memory_mib = EXCLUDED.program_memory_mib,
 		    program_card_memory_mib = EXCLUDED.program_card_memory_mib, program_disk_mib = EXCLUDED.program_disk_mib,
 		    program_internet = EXCLUDED.program_internet, country = CASE WHEN $26 THEN build_macs.country ELSE EXCLUDED.country END, address = EXCLUDED.address,
-		    program_ai = EXCLUDED.program_ai, program_poll_at = EXCLUDED.program_poll_at, program_guard = EXCLUDED.program_guard`
+		    program_ai = EXCLUDED.program_ai, program_poll_at = EXCLUDED.program_poll_at, program_guard = EXCLUDED.program_guard,
+		    program_only_ends = EXCLUDED.program_only_ends`
 )
 
 // saysNoMemory is the memory_mib of a Mac that did not say it.
@@ -484,6 +485,15 @@ func (p *pgStore) KindsOfBuilds(ctx context.Context, since time.Time) ([]*Worklo
 }
 
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
+	if !m.SetUpAt.IsZero() {
+		if _, err := p.pool.Exec(ctx, `
+			UPDATE build_macs
+			   SET last_poll_at = CASE WHEN last_poll_at >= $2 THEN last_poll_at END,
+			       program_poll_at = CASE WHEN program_poll_at >= $2 THEN program_poll_at END
+			 WHERE provider_id = $1 AND (last_poll_at < $2 OR program_poll_at < $2)`, m.ProviderID, m.SetUpAt); err != nil {
+			return fmt.Errorf("forget what the program from before has said: %w", err)
+		}
+	}
 	mib := m.MemoryMiB
 	if !m.SaysMemory {
 		mib = saysNoMemory
@@ -499,9 +509,9 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 	}
 	err := p.pool.QueryRow(ctx, `
 		INSERT INTO build_macs (provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, platforms, memory_mib, off_done, renews,
-		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at, program_guard, back_at)
+		                        processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address, program_ai, program_poll_at, program_guard, program_only_ends, back_at)
 		VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::text[], '{}'), COALESCE($8::text[], '{}'), $9, $10, $11, COALESCE($12::text[], '{ios}'), $13, $14, $15,
-		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25, $27, $28)
+		        $16, $17, $18, $19, $20, $21, $22, $23, COALESCE($24::text[], '{}'), $25, $27, $28, $29)
 		ON CONFLICT (provider_id) DO UPDATE
 		SET protocol = EXCLUDED.protocol,
 		    back_at = EXCLUDED.back_at,
@@ -511,7 +521,7 @@ func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
 		m.ProviderID, m.Protocol, m.Native, m.MaxBuilds, m.CannotBuild, m.CannotFetch, m.Images, m.CannotStart, builds,
 		m.Trusted, m.OwnerUserID, platforms, mib, m.OffDone, m.Renews,
 		m.Program.Processor, m.Program.CPUs, m.Program.MemoryMiB, m.Program.CardMemoryMiB, m.Program.DiskMiB, m.Program.Internet,
-		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard, nullTime(m.BackAt)).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
+		m.Country, m.Address, m.Program.AI, programs, m.TrustUnknown, m.Program.Guard, m.Program.OnlyEnds, nullTime(m.BackAt)).Scan(&m.MacOS, &m.OffOrder, &m.OffPlatforms, &m.OffDone)
 	if err != nil {
 		return fmt.Errorf("save Mac: %w", err)
 	}
@@ -556,7 +566,7 @@ const selectMacs = `
 		SELECT provider_id, protocol, native, max_builds, cannot_build, cannot_fetch, images, cannot_start, last_poll_at, trusted, owner_user_id, macos, platforms, memory_mib,
 		       off_order, off_platforms, off_done, renews,
 		       processor, program_cpus, program_memory_mib, program_card_memory_mib, program_disk_mib, program_internet, country, address,
-		       program_ai, program_poll_at, program_guard, back_at
+		       program_ai, program_poll_at, program_guard, program_only_ends, back_at
 		  FROM build_macs`
 
 func scanMac(row pgx.CollectableRow) (Mac, error) {
@@ -566,7 +576,7 @@ func scanMac(row pgx.CollectableRow) (Mac, error) {
 		&m.CannotStart, &builds, &m.Trusted, &m.OwnerUserID, &m.MacOS, &m.Platforms, &m.MemoryMiB,
 		&m.OffOrder, &m.OffPlatforms, &m.OffDone, &m.Renews,
 		&m.Program.Processor, &m.Program.CPUs, &m.Program.MemoryMiB, &m.Program.CardMemoryMiB, &m.Program.DiskMiB, &m.Program.Internet,
-		&m.Country, &m.Address, &m.Program.AI, &programs, &m.Program.Guard, &back)
+		&m.Country, &m.Address, &m.Program.AI, &programs, &m.Program.Guard, &m.Program.OnlyEnds, &back)
 	if builds != nil {
 		m.LastPollAt = *builds
 	}

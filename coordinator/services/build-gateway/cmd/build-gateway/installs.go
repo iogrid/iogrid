@@ -31,7 +31,7 @@ func buildInstalls(st builds.Store, storage s3artifact.Storage, svc *builds.Serv
 	}
 	return install.New(install.Options{
 		Store: db, Builds: svc, Storage: storage,
-		TrustedSince: trustedSince(os.Getenv("PROVIDERS_SVC_URL"), os.Getenv(svcauth.EnvVar)),
+		Trust: trustOf(os.Getenv("PROVIDERS_SVC_URL"), os.Getenv(svcauth.EnvVar)),
 		Limits: install.Limits{CustomerBytes: numberEnv(logger, "BUILD_GATEWAY_MAX_INSTALL_MB") << 20, StoredBytes: limits.StoredBytes,
 			KeepSigned: time.Duration(numberEnv(logger, "BUILD_GATEWAY_RETENTION_DAYS")) * 24 * time.Hour},
 		Logger: logger,
@@ -67,22 +67,23 @@ func asOrigin(v string) (string, bool) {
 	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"), true
 }
 
-// trustedSince asks providers-svc each time and keeps nothing: an administrator who takes the
+// trustOf asks providers-svc each time and keeps nothing: an administrator who takes the
 // mark from a Mac expects that nothing it has built goes to an iPhone from then on.
-func trustedSince(providersURL, serviceToken string) func(ctx context.Context, providerID string) (time.Time, error) {
+func trustOf(providersURL, serviceToken string) func(ctx context.Context, providerID string) (install.Trust, error) {
 	mac := askForMacs(providersURL, serviceToken)
-	return func(ctx context.Context, providerID string) (time.Time, error) {
+	return func(ctx context.Context, providerID string) (install.Trust, error) {
 		t, err := mac(ctx, providerID)
 		if err != nil {
-			return time.Time{}, err
+			return install.Trust{}, err
 		}
-		if !t.Trusted {
-			return time.Time{}, nil
+		trust := install.Trust{Before: t.TrustedBefore}
+		if t.Trusted {
+			if t.TrustedAt == nil || t.TrustedAt.IsZero() {
+				return install.Trust{}, errors.New("providers-svc does not say since when the Mac is trusted")
+			}
+			trust.Since = *t.TrustedAt
 		}
-		if t.TrustedAt == nil || t.TrustedAt.IsZero() {
-			return time.Time{}, errors.New("providers-svc does not say since when the Mac is trusted")
-		}
-		return *t.TrustedAt, nil
+		return trust, nil
 	}
 }
 
@@ -109,6 +110,8 @@ type macFacts struct {
 	Trusted     bool       `json:"trusted"`
 	TrustedAt   *time.Time `json:"trusted_at"`
 	OwnerUserID string     `json:"owner_user_id"`
+	// TrustedBefore are the times of the programs that were on it before it was set up again.
+	TrustedBefore []install.Period `json:"trusted_before"`
 }
 
 func askForMacs(providersURL, serviceToken string) func(ctx context.Context, providerID string) (macFacts, error) {

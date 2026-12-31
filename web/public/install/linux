@@ -50,9 +50,9 @@
 #                               Mac with an Apple chip: answer with ioGrid's own AI
 #                               models on its graphics chip, each program in a
 #                               sandbox. They take about 2 GB of the disk, 5 GB on
-#                               a Mac with 16 GB of memory, and only while 40 GB
-#                               stay free. The program fetches them itself; 0 ends
-#                               it and deletes them
+#                               a Mac with 16 GB of memory. The program fetches
+#                               them itself, if 40 GB stay free after that or what
+#                               you have set; 0 ends it and deletes them
 #   IOGRID_STATE_DIR            state folder, normally ~/.iogrid, on a Mac
 #                               /private/var/iogrid; an update finds the one that
 #                               the service uses
@@ -61,6 +61,10 @@
 #   IOGRID_COORDINATOR_URL      other iogrid server to pair with
 #   IOGRID_CHANGE_ACCOUNT=1     the machine is paired, and the code comes from
 #                               another account: move the machine there
+#   IOGRID_WAIT=<minutes>       something runs here for a customer: wait so long for its
+#                               end, normally 60 minutes, and then change nothing. 0
+#                               does not wait and ends it. Without this the installer
+#                               asks where somebody can answer
 #   IOGRID_PROGRAM_FILE         install this file instead of downloading one
 #                               (the macOS package uses it)
 #
@@ -68,7 +72,8 @@
 # 3 the new program did not come up, 4 the code was not accepted, 130 interrupted.
 # Unless it is 0, the code is unused, and program, service, settings and what ran are
 # as they were before. One exception: the pairing is the last step. If only that
-# fails, the new program stays, and the output says how to go on. On a Mac that had the
+# fails, or a machine that is paired already gets a code that is not taken, the new
+# program stays, and the output says how to go on. On a Mac that had the
 # service before, the two tools for IOGRID_IOS_RUNNER=tart stay in any case; 'iogridd
 # uninstall' removes them.
 #
@@ -484,6 +489,10 @@ check_options() {
         0 | 1) ;;
         *) die 1 "IOGRID_CHANGE_ACCOUNT is 0 or 1, not '$IOGRID_CHANGE_ACCOUNT'." ;;
     esac
+    case "${IOGRID_WAIT:-0}" in
+        0 | [1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9]) ;;
+        *) die 1 "IOGRID_WAIT is a number of minutes from 0 to 9999, not '$IOGRID_WAIT'." ;;
+    esac
     for path in "${IOGRID_STATE_DIR:-/}" "${IOGRID_BIN_DIR:-/}" "${PROGRAM_FILE:-/}"; do
         case "$path" in
             /*) ;;
@@ -724,7 +733,7 @@ check_service() {
             || die 1 "ioGrid's AI models need $CANNOT. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
         [ "$WANT_PROGRAMS" != 1 ] \
-            || say "ioGrid's AI models will take about $(ai_gb) GB of this Mac's disk, and only while 40 GB stay free. To install without them: IOGRID_PROGRAMS=0"
+            || say "ioGrid's AI models will take about $(ai_gb) GB of this Mac's disk. They are fetched only if enough stays free after that: 40 GB, or what you have set. To install without them: IOGRID_PROGRAMS=0"
         check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
         for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done
@@ -745,7 +754,9 @@ check_service() {
         /home/* | /root/* | /run/*) die 1 "A system service cannot use the state folder $STATE. Leave IOGRID_STATE_DIR out." ;;
     esac
     check_own
-    is_safe_place \
+    # Some systems let a group write in the usual folder of the program. The service runs from there all the
+    # same, but root puts no new version there by itself (fetch).
+    [ "$(dirname "$PROGRAM")" = /usr/local/bin ] || is_safe_place \
         || die 1 "Others than root can change $foreign, so the program of a system service is not safe in $IOGRID_BIN_DIR. Nothing was changed. Leave IOGRID_BIN_DIR out."
     if [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit && ! grep -q IOGRID_STATE_DIR "$SYSTEM_UNIT" \
         && [ -z "$WANT_VPN" ]; then
@@ -762,13 +773,9 @@ check_service() {
     if [ "$WANT_PROGRAMS" = 1 ] || { [ -z "$WANT_PROGRAMS" ] && [ -f "$PLACE_UNIT" ]; }; then check_place; fi
 }
 
-# Linux: may root start the program where it lies? The usual folder is the same one when somebody
-# names it.
+# Linux: is the program root's alone where it lies? Otherwise $foreign says what others can change.
 is_safe_place() {
-    foreign=
-    if [ -n "${IOGRID_BIN_DIR:-}" ] && [ "${IOGRID_BIN_DIR%/}" != /usr/local/bin ]; then
-        find_foreign "$IOGRID_BIN_DIR"
-    fi
+    find_foreign "$(dirname "$PROGRAM")"
     [ -z "$foreign" ]
 }
 
@@ -934,7 +941,8 @@ and has no value today. Before you say yes:
   - $room
   - While a build or a phone runs, it takes 8 GB of memory and most of the processors.
   - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake.
+    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
+    before. You can say no to that.
   - Private apps and phones come only after ioGrid has checked this Mac.
   - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
@@ -947,6 +955,7 @@ Build iPhone apps for others on this Mac? [y/N] "
         [yY] | [yY][eE][sS])
             IOGRID_IOS_RUNNER=tart
             IOS_HINT=
+            ask_about_sleep
             ;;
     esac
 }
@@ -974,7 +983,8 @@ for it, in GRID. GRID is on a test network and has no value today. Before you sa
   - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
     and no new one begins while macOS is short of memory.
   - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake.
+    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
+    before. You can say no to that.
   - Phones come only after ioGrid has checked this Mac.
   - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
   - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
@@ -987,8 +997,35 @@ Run Android phones for others on this Mac? [y/N] "
         [yY] | [yY][eE][sS])
             ANDROID=true
             IOS_HINT=
+            ask_about_sleep
             ;;
     esac
+}
+
+# After his yes to builds or phones: may this Mac stay awake for them? What he has said before counts, and his
+# yes changes nothing: it stays awake when it takes them, and only then.
+ask_about_sleep() {
+    if may_sleep; then
+        say "This Mac may sleep, as you have said, and hears of no order then. To change that: iogridd services"
+        return 0
+    fi
+    [ -z "${IOGRID_KEEP_AWAKE:-}" ] || return 0
+    if printf '%s\n' "$said" | grep -qx 'keep_awake = true'; then return 0; fi
+    answer_to "
+May this Mac stay awake while it is plugged in? With a no it sleeps as before, and hears of
+no order then. [Y/n] "
+    case "$reply" in
+        [nN] | [nN][oO]) IOGRID_KEEP_AWAKE=0 ;;
+    esac
+}
+
+# Whether its owner lets a Mac sleep that takes builds. $said is its config.toml.
+may_sleep() {
+    case "${IOGRID_KEEP_AWAKE:-}" in
+        0) return 0 ;;
+        1) return 1 ;;
+    esac
+    printf '%s\n' "$said" | grep -qx 'may_sleep = true'
 }
 
 # The line for a Mac that builds nothing for others: why that is so, or how to switch it on.
@@ -1643,9 +1680,9 @@ fetch() {
     fi
     if [ "$OS" = linux ]; then
         # A build without our key says no, and so does an older version.
-        if [ "$INIT$PROGRAM_OF" = systemdroot ] && [ ! -f "$PACKAGE_UNIT" ] && is_safe_place \
+        if [ "$INIT$PROGRAM_OF" = systemdroot ] && [ ! -f "$PACKAGE_UNIT" ] \
             && as_user "$PERSON" "$NEW" update-host --can >/dev/null 2>&1; then
-            KNOWS_UPDATES=1
+            if is_safe_place; then KNOWS_UPDATES=1; else UNSAFE=$foreign; fi
         fi
         return 0
     fi
@@ -1657,6 +1694,98 @@ fetch() {
     if as_user "$PERSON" "$NEW" update-host --help >/dev/null 2>&1; then KNOWS_UPDATES=1; fi
     # Up to 0.1.8 it runs nothing on a Mac below 16 GB.
     case "$version" in "iogridd 0.1."[0-8]" "*) ;; *) KNOWS_PHONES=1 ;; esac
+}
+
+# ---------------------------------------------------------------------------
+# Customers who are here now
+# ---------------------------------------------------------------------------
+
+# ask_program <free or status>: the new program asks the one that runs, because root has just checked
+# the new one, and it always knows the question.
+ask_program() {
+    if [ -n "$ADOPT" ]; then
+        as_reader env "IOGRID_STATE_DIR=$ADOPT" "$NEW" "$1" 2>/dev/null
+    elif [ "$OS" = darwin ]; then
+        # Over a socket. An administrator and whoever has installed it may.
+        as_person "$NEW" "$1" 2>/dev/null
+    else
+        as_owner env "IOGRID_STATE_DIR=$STATE" "$NEW" "$1" 2>/dev/null
+    fi
+}
+
+# Whether something runs here for a customer. $here says what, or nothing when that is not sure yet.
+# Whoever asks a program this way gets the machine for five minutes: nothing new begins, and when
+# nobody asks again it works on by itself (Program::make_free in daemon/crates/core/src/program.rs).
+is_busy() {
+    rc=0
+    here=$(ask_program free) || rc=$?
+    TAKES_NEW=0
+    case "$rc" in
+        0) return 1 ;;
+        5) return 0 ;;
+    esac
+    # Up to 0.1.19 a program does not know the question. It only says how many there are.
+    TAKES_NEW=1
+    here=$(ask_program status | sed -n -e 's/^running for customers: //p' \
+        -e 's/.*building (\([0-9]*\) at the moment).*/builds or phones (\1)/p' \
+        -e 's/.*in use (\([0-9]*\) at the moment).*/phones (\1)/p' \
+        -e 's/^programs: \([0-9]*\) programs* runs*.*/programs (\1)/p' \
+        | paste -s -d , - | sed 's/,/, /g')
+    [ -n "$here" ]
+}
+
+# A new program ends what the old one does for customers. So this waits for their end, unless the
+# owner says that it must not.
+wait_for_customers() {
+    # The job of root has waited before it starts this script.
+    if [ "$BY_ITSELF$PAIRED" != 01 ] || [ -z "$(processes)" ]; then return 0; fi
+    machine=computer
+    [ "$OS" = linux ] || machine=Mac
+    waited=0
+    shown=
+    while is_busy; do
+        if [ "${IOGRID_WAIT:-}" = 0 ]; then
+            [ -z "$here" ] || warn "This ends what runs on this $machine for customers: $here."
+            return 0
+        fi
+        if [ "$here" != "$shown" ] && [ -n "$here" ]; then
+            if [ -n "$shown" ]; then
+                say "Still running for customers: $here."
+            elif ! may_wait; then
+                IOGRID_WAIT=0
+                continue
+            fi
+            shown=$here
+        fi
+        if [ "$waited" -ge "$((${IOGRID_WAIT:-60} * 60))" ]; then
+            die 1 "This has waited for ${IOGRID_WAIT:-60} min, and this $machine still works for customers: $here. Nothing was changed. Run this again later. With IOGRID_WAIT=<minutes> in front of 'sh' it waits longer, and with IOGRID_WAIT=0 it ends what runs."
+        fi
+        # Until its service has heard that this machine takes nothing new, it is only seconds.
+        pause=2
+        [ -z "$here" ] || pause=10
+        sleep "$pause"
+        waited=$((waited + pause))
+        # So that nobody has to type the password again after an hour.
+        [ -z "$SUDO" ] || sudo -n true 2>/dev/null || true
+    done
+    [ -z "$shown" ] || say "Nothing runs for a customer any more. The installation goes on."
+}
+
+# Says what runs, and asks where somebody can answer. No: the owner does not want to wait.
+may_wait() {
+    runs="This $machine works for customers right now: $here. A new program ends that, and what is not finished is lost for them."
+    new="Nothing new begins here meanwhile."
+    [ "$TAKES_NEW" = 0 ] || new="The program that runs can still take something new meanwhile."
+    if [ -z "${IOGRID_WAIT:-}" ] && can_answer; then
+        answer_to "
+$runs
+This can wait until it has ended, for up to 60 minutes. $new
+Wait? [Y/n] "
+        case "$reply" in [nN] | [nN][oO]) return 1 ;; esac
+        say "Waiting. Ctrl-C ends this and changes nothing."
+    else
+        say "$runs So this waits for the end, up to ${IOGRID_WAIT:-60} minutes. $new Not to wait: IOGRID_WAIT=0 in front of 'sh'."
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -2934,6 +3063,11 @@ keep_current() {
             || warn "What got new versions of the program is still there. To remove it: sudo rm $UPDATE_UNIT.*"
         as_root systemctl daemon-reload || true
     fi
+    if [ -n "$UNSAFE" ]; then
+        repair="Leave IOGRID_BIN_DIR out"
+        [ "$(dirname "$PROGRAM")" != /usr/local/bin ] || repair="Repair it: sudo chown root '$UNSAFE'; sudo chmod go-w '$UNSAFE'"
+        warn "New versions of the program do not come by themselves, because others than root can change $UNSAFE. $repair. Then run this command again."
+    fi
     on_signals
 }
 
@@ -3058,6 +3192,15 @@ main() {
         vm_tools "${2:-}"
         exit 0
     fi
+    if [ "${1:-}" = customers ]; then
+        # For the package: it asks the person in a window, before it runs all of this.
+        cd /
+        look_around
+        ADOPT=
+        NEW=$PROGRAM_FILE
+        [ -z "$(processes)" ] || ! is_busy || [ -z "$here" ] || printf '%s\n' "$here"
+        exit 0
+    fi
     if [ "${1:-}" = icon ]; then
         umask 022
         look_around
@@ -3089,6 +3232,7 @@ main() {
     RAN=0        # a program ran before
     KNOWS_TOOLS=0 # the new program has the service that gets the tools
     KNOWS_UPDATES=0 # and the one that gets new versions
+    UNSAFE=         # Linux: why root must not get them, a folder that others can change
     KNOWS_PHONES=0 # it runs Android phones on a Mac that is too small for all else
     HAD_UPDATER=0 # the old one has it
     UPDATES_STOPPED=0 # Linux: what starts it does not run
@@ -3106,6 +3250,7 @@ main() {
 
     check_machine
     fetch
+    wait_for_customers
     make_account
     take_identity
     check_code
@@ -3114,6 +3259,8 @@ main() {
     get_place
     # The password may be asked again now, but not while nothing runs.
     [ -z "$SUDO" ] || sudo true
+    # The tools may have taken a while.
+    [ "${IOGRID_WAIT:-}" = 0 ] || wait_for_customers
 
     note_old
     # The job of root ends all that it has started, so it could not start this one again.
@@ -3143,6 +3290,8 @@ main() {
         [ "$BY_ITSELF" = 0 ] || (put_app "$2") || warn "The icon at the top of the screen is not the new one."
     fi
     [ -z "$CODE" ] || pair
+    # Whoever gave a code counts on what it brings, such as a limit, so this is no success.
+    [ -z "$REFUSED" ] || die 4 "The program is up to date and runs as the machine that it was, but the code was not used, so nothing of it counts. $REFUSED"
 
     the_end
 }
@@ -3158,7 +3307,6 @@ the_end() {
     [ "$OS" = linux ] || machine=Mac
     say "Done. This $machine is connected to ioGrid."
     LEFT=2
-    [ -z "$REFUSED" ] || tell "The code was not used. $REFUSED"
     if waits_for_kernel; then
         tell "Restart this machine once. It came with an older kernel than the VPN needs; the new one is there and starts with it. ioGrid then goes on by itself."
     fi
@@ -3179,7 +3327,10 @@ the_end() {
         none=$(printf '%s\n' "$STATUS" | sed -n -e '/^[a-zA-Z]* builds: none/p' -e '/^Android phones: none/p')
         what="builds and phones"
         if only_phones; then what="Android phones"; fi
-        tell "${none:-It now gets ready for $what by itself, for an hour or more. Leave it switched on and awake.}"
+        read_config "$STATE"
+        awake="Plugged in it stays awake; to let it sleep: iogridd services"
+        if may_sleep; then awake="When it sleeps it hears of no order."; fi
+        tell "${none:-It now gets ready for $what by itself, for an hour or more. Leave it switched on and awake. $awake}"
     fi
     tell "$(ios_hint)"
     if [ "$OS" = darwin ] && fdesetup status 2>/dev/null | grep -q "FileVault is On"; then

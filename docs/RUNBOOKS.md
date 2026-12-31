@@ -373,7 +373,10 @@ SELECT owner_user_id, COUNT(*) AS rows_remaining
   (auto-DELETE on schema-migration could lose evidence of fraud /
   anti-abuse cases), one-off cleanups stay manual.
 - Two machines of one owner with the same host name are two rows; the second
-  is called "name (2)".
+  is called "name (2)". A machine that was set up again keeps its row where the
+  mark of its hardware says that it is the same, and else its owner is asked
+  ([ARCHITECTURE 11.1](ARCHITECTURE.md#111-add-a-machine)). Do not merge two
+  rows by hand.
 
 ---
 
@@ -692,6 +695,13 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
 - **It was the wrong account, or they want to stay:** "Keep the account", at the request, takes the deletion back within the seven days, and stands in the log. The request is open again: end it with a reason. What a person has set on the website only they take back.
 - **A deletion on the website** is a request as well and stands in the same list, without a hand of ours.
 - **An address without an account** has no page there. Under `People`, `Who asked` its wish can be deleted; news of the status page end with the link in each of these mails.
+
+**Somebody writes that ioGrid was misused.** In the console: `Network`, then `Reports of misuse`, then "Write one down", with the day on which it came, about when it happened, and the address of the exit that they saw or the number of an order. An open report is also on `Today`, with its age.
+
+- **Which computer it was, and who used it:** the page of the report shows the computers that had the address from an hour before to an hour after, and who was connected or had something running there. When more than one customer was there, nobody can say which of them it was: ioGrid does not keep what anybody visits, nor which connection had which port. After a month it does not know the customer of a VPN connection any more, nor which computer had an address that it no longer has. Addresses are written down since the version with migration 0019 of `providers-svc`; of the time before only the last one of each computer is known.
+- **What can be done:** the computer gets nothing new, or the balance of the customer is stopped. Both end nothing that runs, and both are let go on where they always are: on the page of the computer, on the page of the customer. A customer of the VPN alone has no such stop. Whoever is stopped can read the reason, so never write there who told us.
+- **An order of a court or of the police** is a matter for a lawyer before anything is answered.
+- **Who told us** is forgotten 90 days after the end of the report, with their words, the exit and our notes. When they ask for it earlier: "Forget who told us" on the page of the report. With an account it also goes with the account.
 
 **After a restore of the databases** the accounts that were deleted since that copy are there again, with name and address, and nothing notices it by itself. So, before people come in again:
 
@@ -1310,7 +1320,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 
 **An owner asks** with "Ask us to look" on the page of the Mac (`/macs`). No mail goes out: look into the console every day: the open questions stand on `Today`, the longest first. Yes and no both need a reason, and the owner reads it there. After a no the owner can ask again. A question alone changes nothing about what the Mac gets.
 
-**Without a question**, for a Mac of our own, with the login of an administrator:
+**Without a question**, for a Mac of our own (one that is to do nothing but builds: [section 13](#13-a-mac-for-builds-and-nothing-else)), with the login of an administrator:
 
 ```bash
 curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/build-trust" \
@@ -1318,7 +1328,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
   --data '{"trusted": true, "reason": "our own machine"}'
 ```
 
-`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now. In the console a yes is taken back on the page of the Mac (`People`, then `Macs`).
+`"trusted": false` takes the mark away: the Mac gets no further build with private code or secrets, and one that it has not begun yet is taken back. A build that already runs there goes on; cancel it if it must stop. Links for iPhones (ADR 0005) to apps that it has built, and that nobody has used yet, stop working at once. That holds for good: when the Mac is marked again, only builds from then on count. The owner of the Mac sees the change with its reason in the audit log. A Mac that is paired again with a new key has to be marked again, also where it keeps its entry: its audit log then says "it was set up again", and its owner asks for the check on its page. Links to apps that it had finished before that go on, and what it had earned by then is paid out. A yes for such a Mac must say what you have looked at, with `"looked_at"`: the `set_up_at` from a `GET` of the same address, read before you look at the Mac. Without it, or when the Mac was set up once more since, the answer is `409 set_up_again` and nothing changes: look again. The console sends the time of the owner's question by itself. So has one that is paired with another account: that takes the mark from every older entry of the same machine, in the same step, and stands in their audit log. The mark goes to the id that the Mac has now. In the console a yes is taken back on the page of the Mac (`People`, then `Macs`).
 
 **An owner removes his machine** on his overview, or `DELETE /api/v1/provide/machines/{id}` does it for him. From that moment nobody lets its key in:
 
@@ -1332,7 +1342,7 @@ curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/buil
 
 **That is no way around a stop by ioGrid.** A suspended machine that its owner removes stays suspended, and cannot be added again until an administrator has lifted that.
 
-**An administrator stops a computer** with "Stop this computer" on its page in the console (`Network`, then `Computers`), with a reason that its owner reads. From then on it gets no new build, phone or program, no new VPN connection, and within about a minute no iPhone of somebody else comes to it for help with signing in. What runs there goes to its end; a customer's program without an end moves to another computer. "Let it work again" lifts it. The stop lies on the key of the computer: taking it out and adding it again, also under another account, changes nothing. A computer whose owner has deleted the folder of the program makes a new key, and then it is a new computer that is not stopped: look at what an owner adds after a stop. It is not the suspension above, which voids the key and cuts off everything that runs at once.
+**An administrator stops a computer** with "Stop this computer" on its page in the console (`Network`, then `Computers`), with a reason that its owner reads. From then on it gets no new build, phone or program, no new VPN connection, and within about a minute no iPhone of somebody else comes to it for help with signing in. A build that runs there is finished, a phone that is open in the browser stays until its user closes it, and a customer's program without an end moves to another computer. "Let it work again" lifts it. The stop lies on the key of the computer: taking it out and adding it again, also under another account, changes nothing; in another account its owner reads that it is stopped, and not the reason, which was about somebody else. A computer whose owner has deleted the folder of the program makes a new key. In the same account it stays the same entry, known by the mark of its hardware, and stays stopped. In another account, or when it says no such mark, it is a new computer that is not stopped. When it has the same owner as a stopped one and the same name or internet address, `Network` says so above the list of computers, and the page of the computer names the stopped one: two computers of one home have one address too, so look at it before you stop the new one as well. It is not the suspension above, which voids the key and cuts off everything that runs at once.
 
 The program stays on the Mac until somebody runs `iogridd uninstall` there. That does not tell the server: the machine then stands in the owner's list as not reachable until he removes it.
 
@@ -1645,6 +1655,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 | In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
+| The AI misses its goal for … | From `program-gateway`, once a day at most for each kind of call. The text says why the others got no answer, or that the answers came too late: [when the AI misses its goal](operator/ai-models.md#when-the-ai-misses-its-goal) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
@@ -2049,7 +2060,7 @@ RETURNING owner_user_id;
 
 ## 11. New versions of the provider program
 
-A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). So does a computer with Linux where the install command has put a program that knows our key ([ADR 0029](adr/0029-a-linux-computer-updates-itself.md)); what this section says of Macs holds there too. Publishing a release gives it to nobody who has the program already.
+A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). So does a computer with Linux or Windows where the install command has put a program that knows our key ([ADR 0029](adr/0029-a-linux-computer-updates-itself.md), [ADR 0030](adr/0030-a-windows-computer-updates-itself.md)); what this section says of Macs holds there too. Publishing a release gives it to nobody who has the program already.
 
 The page "Versions" of the admin console (in its foot, and from `Today`) shows and does what this section says. The same without a browser:
 
@@ -2095,7 +2106,7 @@ versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start 
 
 More than three Macs by name count as a share. The log keeps who has insisted. To stop is never refused.
 
-After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows; without it a share is one of Macs. Look first that the release has `iogridd.json.sig`: without it Linux says "fetching" with a reason, and with `must` it gets no orders. Windows, Alpine, the .deb and the .rpm get nothing by themselves: `versions` says "offered", and the owner reads what to do.
+After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows; without it a share is one of Macs. Look first that the release has `iogridd.json.sig`: without it Linux and Windows say "fetching" with a reason, and with `must` they get no orders. Alpine, the .deb, the .rpm, and a Windows where only the .msi was run get nothing by themselves: `versions` says "offered", and the owner reads what to do.
 
 ### 11.2 To stop it
 
@@ -2112,18 +2123,18 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
 | `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
-| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed, on Linux 600), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
+| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed, on Linux and Windows 600), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
 | `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
 | `not there` | It has said nothing for five minutes |
 
 The version is what the program says of itself. Nothing proves what runs on somebody else's computer.
 
-On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did. On Linux that is `journalctl -u iogrid-update`.
+On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did. On Linux that is `journalctl -u iogrid-update`, and on Windows `C:\Program Files\iogrid\update\update.log`.
 
 ### 11.4 Settings
 
-`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, and Linux what `iogridd.json` beside it names. That address is built into the program.
+`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, and Linux and Windows what `iogridd.json` beside it names. That address is built into the program.
 
 ---
 
@@ -2152,3 +2163,60 @@ Then do one of these two, right after the website:
 | Put `providers-svc` back too. It starts on the newer database and does not know the column | The same | **The pauses are still stored, and count again** |
 
 Either way a Mac works that its owner wanted to rest. Write to the owners in the list: until the newer website is back, `iogridd pause` at the Mac does it.
+
+## 13. A Mac for builds and nothing else
+
+A code from the website lets a computer do everything that its program says it can do. For a Mac that is to build iPhone apps and nothing else, make the code here. The server then holds the Mac to that, whatever its program reports.
+
+```bash
+kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc \
+  pair-code --owner "$OWNER_ID" --only ios_build --minutes 30
+```
+
+The code is the last line. It is good for one computer and for the minutes that you name, 60 at most. Whoever has it can add a computer to this account, so do not put it into a ticket or a chat. On the Mac:
+
+```bash
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<the code> sh
+```
+
+`--only` takes one kind of work or several with commas: `bandwidth`, `docker`, `gpu`, `ios_build`, `android_build`, `program`. `--label` is the name of the account that the Mac shows. For customers' private code the Mac still needs [our mark](#74-check-a-mac-and-mark-it-as-trusted).
+
+**What it does not get.** No traffic of the proxy or the VPN, no containers, no Android builds, no customers' programs, no speech. Also no iPhone that somebody opens in the browser: that runs a stranger's app until he ends it, so it is no build. This holds for every limit, and for Android phones too, also with `android_build`. Nor does it help people with signing in: that comes over the line for programs, which it does not get.
+
+**Nothing takes the limit away**: no later report, no switch of the owner, no mark of an administrator, no other code, and no other account. It belongs to the key of the Mac. A Mac that is set up again has a new key and keeps the limit all the same, as it keeps a stop and its owner's pause: we know it by the mark of its hardware ([ARCHITECTURE 11.1](ARCHITECTURE.md#111-add-a-machine)), or its owner says that it is the one from before. A code without a limit changes nothing. A code with another limit leaves only what both allow, and nothing at all when they have nothing in common.
+
+**Two other things that sound alike** and change nothing here: the stop by an administrator ([§7.4](#74-check-a-mac-and-mark-it-as-trusted)) gives a computer nothing new until he lifts it, whatever its limit, and does not touch the limit; the scope `builds` of a customer's key says what may be ordered with that key, not what a computer does.
+
+**A Mac that is there already** gets the limit when the same command runs on it with such a code. If the code is not taken, because it was used or its time is over, the program is new and the command still ends with an error (exit code 4) and "the code was not used": then the Mac has **no** new limit. Make a new code, and look at `only_kinds` with the lines below before you count on it. The command starts its program again, so its open connections end; also when it does not start again, its line for programs and its place as its owner's own VPN end within two minutes. After two minutes at the latest it gets no new traffic of the proxy and no new build that it may not have, and customers' programs are taken from it. While `providers-svc` does not answer, nothing of that ends. The VPN chooses it no more after six minutes. A build that runs goes to its end. A phone in use has no end of its own, so it ends with the next question of the Mac: who had it pays the minutes until then, and reads why. One that has not begun gets another Mac.
+
+**What its owner sees.** His page says it in one sentence: "This Mac was added for iPhone builds and nothing else, so nobody opens a phone on it. No switch here or on the Mac changes that. To use it for more, write to us at support@iogrid.org." What the limit leaves out stands there as "Not on this one", without a word about a switch. The answer to the pairing names the limit too (`only_kinds`). The program of the Mac hears `403 kind_not_allowed` at the services that it may not use, and never that it should be paired again.
+
+**To lift it**, when its owner has written to us and it is to do more. Nobody can do this but whoever may write to the database. It counts within two minutes, and then its owner switches on at the Mac what he wants:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "UPDATE providers SET only_kinds = NULL WHERE public_key = (SELECT public_key FROM providers WHERE id = '$PROVIDER_ID') OR computer_mark = (SELECT computer_mark FROM providers WHERE id = '$PROVIDER_ID') RETURNING id"
+```
+
+That takes it from every entry of the Mac. One that is left out would give the limit back when the Mac is set up again.
+
+**Where the limit ends.** With a new key a Mac is a new computer to us in two cases: in another account, and where its program sends no mark of the hardware (an older program, a virtual machine) until its owner says that it is the one from before. Pair it with a new code from here, never with one from the website.
+
+Look at the limits, and at the codes that were made here:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "SELECT id, owner_user_id, only_kinds FROM providers WHERE only_kinds IS NOT NULL"
+sql "SELECT occurred_at, metadata FROM audit_events WHERE metadata->>'transition' = 'code_made' ORDER BY occurred_at DESC LIMIT 20"
+```
+
+An entry names the kinds, the end and the `pairing_id` of the code, never the code. The account is not in it: it stands in `pairing_tokens`, whose `token` is this id, while the account exists. The id of a code with a limit begins with `only:`.
+
+**Order of an update.** `providers-svc` first and alone, until the new one is ready and no older one is left. If it does not get ready, put the old one back and do not touch the others. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. When the versions are mixed all the same, a limited Mac gets less, never more:
+
+| Older than the limits | What happens |
+|---|---|
+| `workloads-svc`, `vpn-svc` or `program-gateway` | It does not know a limited Mac, and refuses it. All others work |
+| `providers-svc`, while one of the other three is new | It refuses a code with a limit. The new ones take it for one that does not answer. A pod that has just started has no answer from before, so there **no computer at all gets in from its first minute**, limited or not; one that knows a computer goes by the last answer for 15 minutes. It ends when a new `providers-svc` is there |
+
+**The way back** is the other way round: first remove the limited Macs on the page of their owner, or stop them, because four older services let them do everything. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and `providers-svc` last.

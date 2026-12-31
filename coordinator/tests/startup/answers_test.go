@@ -222,7 +222,7 @@ func startAll(t *testing.T, w *world, as string, before ...func(*all)) *all {
 	_, _ = rand.Read(secret)
 	a.names = map[string]string{"{key}": base64.StdEncoding.EncodeToString(public), "{secret}": base64.RawURLEncoding.EncodeToString(secret),
 		"{name}": "App.ipa", "{...}": "a/b", "{userID}": other, "{requestID}": somebody, "{providerName}": "moonpay",
-		"{request}": other, "{today}": time.Now().UTC().Format(time.DateOnly),
+		"{request}": other, "{machine}": other, "{workspace}": other, "{today}": time.Now().UTC().Format(time.DateOnly),
 		"{link}": "0123456789abcdef0123456789abcdef", "{app}": "0123456789abcdef0123456789abcdef", "{visit}": "0123456789abcdef0123456789abcdef", "{number}": "7", "{address}": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
 	a.settle(t)
 	var made struct{ PlaintextKey string }
@@ -695,14 +695,22 @@ func TestNoAnswerSaysWhatIsInside(t *testing.T) {
 			return asListed(c, status, answer)
 		})
 
-	logs := strings.Builder{}
-	for _, r := range a.runs {
-		logs.WriteString(r.out.String())
-		r.silent(t)
+	// An answer can be here before the line of its fault has come through the pipe of the service.
+	lines, faults := map[string]string{}, regexp.MustCompile(`.*"fault":"([0-9a-f]{8})".*`)
+	for until := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		for _, found := range faults.FindAllStringSubmatch(everyLog(a), -1) {
+			lines[found[1]] = found[0]
+		}
+		missing := 0
+		for number := range numbers {
+			missing += btoi(lines[number] == "")
+		}
+		if missing == 0 || time.Now().After(until) {
+			break
+		}
 	}
-	lines := map[string]string{}
-	for _, found := range regexp.MustCompile(`.*"fault":"([0-9a-f]{8})".*`).FindAllStringSubmatch(logs.String(), -1) {
-		lines[found[1]] = found[0]
+	for _, r := range a.runs {
+		r.silent(t)
 	}
 	for number, of := range numbers {
 		var line struct{ Route, Error string }

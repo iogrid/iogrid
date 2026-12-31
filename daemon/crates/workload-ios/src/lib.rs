@@ -50,6 +50,7 @@ mod measured;
 mod native;
 mod place;
 mod platform;
+mod program;
 mod scripts;
 mod statement;
 mod tart;
@@ -83,6 +84,9 @@ use measured::Measured;
 use native::Native;
 use place::Place;
 use platform::{Platform, IPHONE_MIB, PHONE_MIB};
+pub use program::{forget_programs, why_no_programs};
+#[cfg(unix)]
+pub use program::{sum_of, ProgramDisk, Programs};
 pub use statement::{key_in_use, public_key, KEY_FILE};
 use statement::{Failed, Made};
 use tart::{lock, Limits, NotReady, Offer, Size, Tart, FEWEST_CPUS};
@@ -371,6 +375,8 @@ pub struct Settings {
     linux: android::Linux,
     /// Whether the owner allows Android builds.
     android: bool,
+    /// Whether he allows customers' own programs in machines of their own.
+    programs: bool,
     /// What a [`Runner`] with these settings builds for.
     platforms: Vec<Platform>,
     /// When the file of this program was made: another one is another program, also with
@@ -428,6 +434,7 @@ impl Settings {
             guest: images::Guest::default(),
             linux: android::Linux::default(),
             android: false,
+            programs: false,
             platforms: vec![Platform::Ios],
             program: made_at(std::env::current_exe()).unwrap_or(0),
         }
@@ -455,8 +462,47 @@ impl Settings {
         self
     }
 
-    /// What this Mac does for the choice of its owner, or why nothing.
+    /// Where the launchd service listens that starts the virtual machines, if it is not the one of the installer: a
+    /// trial on a real Mac has its own.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn started_at(mut self, socket: PathBuf) -> Self {
+        // The host of a test has no launchd.
+        if !cfg!(feature = "stand-in-mac") {
+            self.starter = Arc::new(vm_host::Launchd(socket));
+        }
+        self
+    }
+
+    /// Whether customers' own programs run here, each in a machine of its own. Without the owner's word none does.
+    #[must_use]
+    pub fn with_programs(mut self, allowed: bool) -> Self {
+        self.programs = allowed;
+        self
+    }
+
+    /// What this Mac does for the choice of its owner, or why nothing. Programs need what a virtual machine needs
+    /// and no image, so they can be alone.
     fn plan(
+        &self,
+        choice: RunnerChoice,
+        host: HostTools,
+    ) -> Result<(RunnerKind, Vec<Platform>), String> {
+        let builds = self.plan_for_builds(choice, host);
+        if builds.is_ok() || !self.programs || choice == RunnerChoice::Native {
+            return builds;
+        }
+        RunnerChoice::Tart.resolve(host)?;
+        self.host.carries_a_phone()?;
+        Ok((RunnerKind::Tart, Vec::new()))
+    }
+
+    /// Why this Mac takes no builds, whatever else it does.
+    pub fn why_no_builds(&self, choice: RunnerChoice) -> Option<String> {
+        self.plan_for_builds(choice, HostTools::detect()).err()
+    }
+
+    fn plan_for_builds(
         &self,
         choice: RunnerChoice,
         host: HostTools,
@@ -524,6 +570,13 @@ impl Settings {
         (for_vms / self.vms()).max(FEWEST_CPUS)
     }
 
+    /// The most that the machine of a program gets: exactly what was ordered, so that two of this Mac's stay
+    /// free whatever comes beside it.
+    fn cpus_of_a_program(&self) -> u32 {
+        let for_vms = self.host.cpus.saturating_sub(CPUS_FOR_THE_OWNER);
+        u32::try_from(for_vms / self.vms()).unwrap_or(u32::MAX)
+    }
+
     /// For an owner who wants two builds at a time on a Mac that does not carry any two.
     fn fewer_than_wanted(&self) -> Option<&'static str> {
         if self.vms() < self.max_builds {
@@ -540,6 +593,27 @@ impl Settings {
     }
 }
 
+/// So many files may one of our programs have open at once.
+#[cfg(unix)]
+const OPEN_FILES: u64 = 8192;
+
+/// macOS lets a program that it starts open 256 files, and this one has more ways open at once. It asks for itself:
+/// the same in its plist would change the limits of the whole Mac (`SoftResourceLimits` in launchd.plist(5)).
+#[cfg(unix)]
+pub fn open_more_files() {
+    use nix::sys::resource::{getrlimit, setrlimit, Resource::RLIMIT_NOFILE};
+    let done = getrlimit(RLIMIT_NOFILE).and_then(|(now, most)| {
+        let wanted = OPEN_FILES.min(most);
+        match now < wanted {
+            true => setrlimit(RLIMIT_NOFILE, wanted, most),
+            false => Ok(()),
+        }
+    });
+    if let Err(e) = done {
+        tracing::warn!(error = %e, "this program cannot have more files open");
+    }
+}
+
 /// In seconds since 1970.
 fn made_at(file: std::io::Result<PathBuf>) -> Option<u64> {
     let made = file.ok()?.metadata().ok()?.modified().ok()?;
@@ -551,6 +625,8 @@ fn made_at(file: std::io::Result<PathBuf>) -> Option<u64> {
 /// it could not, and whoever asked has got that too.
 #[cfg(unix)]
 pub fn vm_host(state_dir: &Path) -> String {
+    // It takes them along, and needs two for each way into the machine of a program.
+    open_more_files();
     vm_host::serve(&mac::Tools::default(), &images::home(state_dir))
 }
 
@@ -618,7 +694,10 @@ pub struct Runner {
     max_builds: usize,
     /// See [`Settings::memory`]. 0 without VMs: nothing says what such a build needs.
     memory: u64,
-    /// What is in it: builds and phones, or ioGrid's own AI programs.
+    /// See [`Settings::cpus_of_a_program`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    cpus_of_a_program: u32,
+    /// What is in it: builds, phones and customers' programs, or ioGrid's own AI programs.
     room: Arc<Room>,
     /// Why this Mac runs Android phones and nothing else, if that is so.
     only_phones: Option<String>,
@@ -690,7 +769,7 @@ pub async fn give_space_back(choice: RunnerChoice, settings: &Settings) -> Resul
     if !settings.android {
         images.forget(Platform::Android).await?;
     }
-    if choice == RunnerChoice::Off && !settings.android {
+    if choice == RunnerChoice::Off && !settings.android && !settings.programs {
         // A Mac without them has 40 MB more. The next yes gets them again.
         if let Err(why) = tools_job::remove().await {
             tracing::warn!(why, "Tart and Softnet stay here");
@@ -710,6 +789,7 @@ impl Runner {
             kind,
             max_builds,
             memory,
+            cpus_of_a_program: settings.cpus_of_a_program(),
             room: Arc::new(Room::new(max_builds, memory)),
             only_phones: small.then(|| settings.host.only_phones()),
             limits: settings.limits,
@@ -760,7 +840,13 @@ impl Runner {
         self
     }
 
-    /// What this Mac builds for others, in the words of the service.
+    /// Whether customers' programs can have a machine here. Not where builds run straight on this Mac: nobody
+    /// counts what such a build takes.
+    pub fn has_machines(&self) -> bool {
+        self.kind == RunnerKind::Tart
+    }
+
+    /// What this Mac builds for others, in the words of the service. Empty: it is here for programs alone.
     pub fn workload_types(&self) -> Vec<&'static str> {
         let word = |platform: &Platform| match platform {
             Platform::Ios => "IOS_BUILD",

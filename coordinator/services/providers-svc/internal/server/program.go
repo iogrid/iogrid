@@ -228,9 +228,27 @@ type MachineProgram struct {
 	Refused bool           `json:"refused"`
 	// PausedAt: since then its owner has paused it on the website.
 	PausedAt *time.Time `json:"paused_at,omitempty"`
+	// SameAs is there while its owner is asked whether this is a machine from before, set up again. His answers are
+	// removeProvider and otherComputer.
+	SameAs *sameAs `json:"same_as,omitempty"`
+	// OldKeySeenAt is there while another computer says that it is this one, with the key that this one had before it
+	// was set up again: when it said so last. The owner reads what to do.
+	OldKeySeenAt *time.Time `json:"old_key_seen_at,omitempty"`
 	// StoppedAt: since then an administrator has stopped it (store.Provider.Held), and why, for its owner.
 	StoppedAt  *time.Time `json:"stopped_at,omitempty"`
 	StoppedWhy string     `json:"stopped_why,omitempty"`
+	// LikeStopped is for the administrators alone.
+	LikeStopped *LikeStopped `json:"like_stopped,omitempty"`
+}
+
+// tellsOldKey is how long after its last sign the owner reads of a computer with an old key. It says something every
+// minute while it is on, and most are off at night.
+const tellsOldKey = 24 * time.Hour
+
+type sameAs struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	SeenAt time.Time `json:"seen_at"`
 }
 
 func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) MachineProgram {
@@ -244,6 +262,12 @@ func viewOf(orders []store.ProgramOrder, p store.Program, now time.Time) Machine
 	out.Silent = now.Sub(out.SeenAt) > silentAfter
 	if !p.PausedAt.IsZero() {
 		out.PausedAt = &p.PausedAt
+	}
+	if p.SameAs != nil {
+		out.SameAs = &sameAs{ID: p.SameAs.ID, Name: p.SameAs.Name, SeenAt: p.SameAs.SeenAt}
+	}
+	if !p.OldKeySeenAt.IsZero() && now.Sub(p.OldKeySeenAt) < tellsOldKey {
+		out.OldKeySeenAt = &p.OldKeySeenAt
 	}
 	if !p.HeldAt.IsZero() {
 		out.StoppedAt, out.StoppedWhy = &p.HeldAt, p.HeldWhy
@@ -283,9 +307,20 @@ func ViewPrograms(ctx context.Context, st store.Store, owner string) (ProgramsVi
 	if err != nil {
 		return out, err
 	}
+	var stopped []store.Program
+	if owner == "" {
+		if stopped, err = st.StoppedPrograms(ctx); err != nil {
+			return out, err
+		}
+	}
 	versions := map[string]int{}
 	for _, p := range all {
-		out.Machines = append(out.Machines, viewOf(orders, p, time.Now()))
+		if owner != "" && !p.HeldHere {
+			p.HeldWhy = ""
+		}
+		one := viewOf(orders, p, time.Now())
+		one.LikeStopped = likeStopped(p, stopped)
+		out.Machines = append(out.Machines, one)
 		versions[p.Word.Version]++
 	}
 	if owner == "" {

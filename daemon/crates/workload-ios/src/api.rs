@@ -103,6 +103,15 @@ impl Assignment {
     pub(crate) fn is_a_demo(&self) -> bool {
         self.env.contains_key("DEMO_ID")
     }
+
+    /// What it is, for the owner of this Mac. Whose it is he does not hear.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self.platform {
+            _ if self.is_a_demo() => "a phone",
+            Platform::Ios => "an iOS build",
+            Platform::Android => "an Android build",
+        }
+    }
 }
 
 /// How the code comes to the Mac.

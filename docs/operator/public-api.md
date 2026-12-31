@@ -178,7 +178,7 @@ else. Handlers are in
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |
 | | `amount` | at least 1 GRID, at most what is available, within the limits of the day |
 | | `wallet`, the number of the wallet that the page showed | it goes to the wallet of the login. Any other number: 409, and nothing is sent. An address is refused as an unknown field |
-| `GET /vpn/account`, `POST /vpn/upgrade` | workspace id | member of the workspace |
+| `GET /vpn/account` | workspace id | member of the workspace |
 | `GET /vpn/config-for-platform` | customer id | the user himself, or member of that workspace |
 | `GET /vpn/home` | nothing | the user from the login: his computers, as providers-svc knows them, and his devices at program-gateway. `{"on": false}` while it is switched off |
 | `POST /vpn/home/devices` | `computer`, a provider id | one of the user's own providers, else 404. program-gateway asks providers-svc again whose it is and in which country, and the computer itself whether its owner has said yes. The answer is the settings file with the pass, once |
@@ -197,7 +197,8 @@ else. Handlers are in
 | `POST /provide/machines/{id}/pause` | provider id, `on` true or false | providers-svc keeps it only for the owner of the machine (`SetPaused`), anybody else gets 404. The machine gets nothing new until he takes it back; what runs goes to its end. It ends no pause that somebody has made at the machine itself, and no stop by ioGrid |
 | `POST /provide/machines/{id}/program` | provider id, a version or `always` | providers-svc keeps it only for the owner of the machine (`ProgramWanted`), anybody else gets 404. The machine takes only a version that ioGrid wants there, signed and newer than its own |
 | `POST /provide/machines/{id}/switch-off` | provider id, `ios` or `android` | workloads-svc notes it only for the owner of the machine (`SwitchOff`), anybody else gets 404. There is no route that switches something on: only the Mac can |
-| `DELETE /provide/machines/{id}` | provider id | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped |
+| `DELETE /provide/machines/{id}` | provider id, `same_as` the id of another one | providers-svc removes it only for its owner (`RemoveProvider`), anybody else gets 404. A machine that ioGrid has stopped stays stopped. With `same_as` both have to be his, and the page has to ask him whether they are one (`SameComputer`): the other one then gets the name, stays paused if this one was, stays stopped by an administrator if this one was, and gets nothing else of this one |
+| `POST /provide/machines/{id}/other-computer` | provider id | providers-svc keeps it only for the owner of the machine (`OtherComputer`), anybody else gets 404. It ends that question |
 | `/workspaces/{id}`, `/workspaces/{id}/members`, `…/{userID}` | workspace id, user id | identity-svc `workspace.go`: member to read, ADMIN to change, OWNER to delete |
 | `GET`, `POST /workspaces/{id}/invitations`, `DELETE …/{invitation}` | workspace id, mail address, role | identity-svc `team.go`: its owner or an admin, and only for a role below their own. The answer never says whether the address has an account |
 | `GET /invitations`, `POST`, `DELETE /invitations/{id}` | id of an invitation | identity-svc: it was sent to an address that the user has proven |
@@ -218,12 +219,15 @@ else. Handlers are in
 | `GET /admin/requests`, `GET`, `POST /admin/people/{id}/requests` | any user id; `kind`, `arrived`, `reason` | ADMIN role. Who wants to see what we keep about them, or that we erase it, with what was done about it. A request of a person who is erased has only a number |
 | `POST /admin/people/{id}/requests/{request}/file` | user id and number of one of that person's requests | ADMIN role. Everything that the services keep about the person, in the answer and nowhere else. Never where a connection went, never a secret or the hash of one, never who else was in it |
 | `POST /admin/people/{id}/requests/{request}/erase`, `/keep`, `/end` | as above; `gives_up`, `how`, `reason` | ADMIN role. Erasing is the deletion of `POST /me/leaving`: seven days, in which the owner can keep the account. They get a mail about it, and `mailed` says whether one leaves. `/keep` takes back in these days what an administrator has set, never what the person has set alone. All are in the log of what administrators do and among the steps of the request |
+| `GET /admin/misuse`, `/admin/misuse/{id}`, `/{id}/exit` | number of a report | ADMIN role. Who has told us of a misuse, and which computer had the exit at that time, with who used it then. Never what a customer visited, and nothing from longer ago than a month |
+| `POST /admin/misuse` | `arrived`, `happened`, `address` of the exit, `port`, `order`, `mail` of who told us, `says` | ADMIN role. A report that came by mail. The log of what administrators do has neither the address nor the mail nor the words |
+| `POST /admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/end`, `/forget` | number of the report, a computer or a workspace; `how`, `reason` | ADMIN role. The same stops as `PUT /admin/providers/{id}/stop` and `POST /admin/credit/accounts/{id}/freeze`, and each is a step of the report, which is only added to |
 | `POST /admin/credit/takebacks` | `id`, made by the page; workspace id, amount, `reason` | ADMIN role. Once per id, and never more than the workspace was given |
 | `POST /admin/credit/receipts/{id}/book`, `/close` | number of a receipt, workspace id, `reason` | ADMIN role. billing-svc books a receipt once, and refuses what no person may decide |
 | `GET /admin/programs`, `POST /admin/programs/orders` | version, way, share, machine ids | ADMIN role. Each order is stored with the administrator's id, and refused for a version without a signed package |
 | `POST /admin/providers/{id}/removal` | any id | ADMIN role. Takes a computer that is gone out of the list of its owner, who can add it again. The act is in the log of what administrators do |
-| `PUT /admin/providers/{id}/stop` | any id; `stopped`, `reason` | ADMIN role. The computer gets nothing new until it is let go on, also after it was added again with the same key, under whatever account; its owner reads the reason. The act is in the log of what administrators do and in the provider's audit log |
-| `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason` | ADMIN role. The change is in the provider's audit log, with the administrator's id |
+| `PUT /admin/providers/{id}/stop` | any id; `stopped`, `reason` | ADMIN role. The computer gets nothing new until it is let go on, also after it was added again with the same key, under whatever account, or set up again; its owner reads the reason. The act is in the log of what administrators do and in the provider's audit log |
+| `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason`, `looked_at` | ADMIN role. The change is in the provider's audit log, with the administrator's id. A yes for a machine that was set up again must name what was looked at |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 
 ### Not published
@@ -269,7 +273,7 @@ else. Handlers are in
 | | `DELETE /v1/installs/current` | the same key. It forgets that installation. Every key in the right form hears `204`, also one that never was |
 | | `GET /v1/xcode-versions` | open: a static list |
 | | not published: `/internal/v1/builds/*`; `/internal/v1/demos/*` of both services | dispatch token; token of the demos |
-| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*` | service token |
+| | not published: `/internal/v1/workspaces/*`, `/internal/v1/owners/*`, `/internal/v1/ai/health` | service token |
 | `proxy.iogrid.org:443` | SOCKS5 or HTTP CONNECT inside TLS | API key (`proxy-gateway/internal/proxy/proxy.go`) |
 | `home.iogrid.org:443` | HTTP CONNECT inside TLS, which ends in program-gateway | the pass of one device. It gets into the internet through its owner's own computer only, and the owner has said yes there ([the contract](../contracts/vpn-v1.md)). Closed while `PROGRAM_GATEWAY_VPN` is off. **No access log at the edge or in the pod may keep where a device goes** |
 | `iogrid.org`, `www`, `app` | web pages; `/api/*` | `/api/*`: the user's session cookie (`web/src/lib/bff-proxy.ts`) |

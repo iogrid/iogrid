@@ -144,9 +144,9 @@ Tests hold those of the program, the installer and the socket. A change of our t
   ask, and stand in our view as "needs the command once".
 - A release is not over when it is published: we give it to one Mac, to some, to all
   ([RUNBOOKS 11](../RUNBOOKS.md#11-new-versions-of-the-provider-program)).
-- **Linux and Windows** ask and show the same, and the owner gets the command to run. For "by itself"
-  two things are missing there: a signature that needs no second key, because there is no Apple, and a
-  service of root.
+- **Linux and Windows** ask and show the same. There is no Apple there to say whose a program is, and the
+  change needs a job of its own: [ADR 0029](./0029-a-linux-computer-updates-itself.md) and
+  [ADR 0030](./0030-a-windows-computer-updates-itself.md).
 - A version that has failed on a Mac hides a lower one that would run there, as long as it is ordered:
   it has to be stopped.
 - While a service of the old version does not start after a way back, no other version comes to that Mac:

@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,8 +28,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
@@ -45,6 +48,7 @@ const (
 	itsRun    = "fedcba9876543210fedcba9876543210"
 	computer  = "11111111-1111-4111-8111-111111111111"
 	another   = "44444444-4444-4444-8444-444444444444"
+	forBuilds = "55555555-5555-4555-8555-555555555555" // paired for builds for the iPhone alone
 	eight     = 8 << 20
 	soon      = 30 * time.Second
 	mySpace   = "22222222-2222-4222-8222-222222222222"
@@ -232,6 +236,7 @@ type house struct {
 	way, customer *cable
 	credential    string // of computer
 	anothers      string // of another
+	builders      string // of forBuilds
 	example       string
 	db            *pgxpool.Pool
 }
@@ -351,13 +356,20 @@ func build(t *testing.T) *house {
 	if h.anothers, err = providerauth.Token(another, pair); err != nil {
 		t.Fatal(err)
 	}
+	if h.builders, err = providerauth.Token(forBuilds, pair); err != nil {
+		t.Fatal(err)
+	}
 	providers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		known := r.URL.Path == "/internal/v1/providers/"+computer+"/public-key" || r.URL.Path == "/internal/v1/providers/"+another+"/public-key"
+		known := slices.ContainsFunc([]string{computer, another, forBuilds}, func(id string) bool { return r.URL.Path == "/internal/v1/providers/"+id+"/public-key" })
 		if !known || r.Header.Get("Authorization") != "Bearer "+token {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: public})
+		p := providerauth.PublicKey{Limits: true, PublicKey: public}
+		if strings.Contains(r.URL.Path, forBuilds) {
+			p.OnlyKinds = providerauth.Limit{providerauth.KindIOSBuild}
+		}
+		_ = json.NewEncoder(w).Encode(p)
 	}))
 	t.Cleanup(providers.Close)
 	h.env = []string{
@@ -405,6 +417,25 @@ func (h *house) exec(sql string, args ...any) {
 	h.Helper()
 	if _, err := h.db.Exec(context.Background(), sql, args...); err != nil {
 		h.Fatal(err)
+	}
+}
+
+// Without a line a computer gets no request for a program, for speech or for help with signing in.
+func TestAMacForBuildsGetsNoLine(t *testing.T) {
+	h := build(t)
+	_, addr := h.pod()
+	for credential, want := range map[string]int{h.credential: http.StatusSwitchingProtocols, h.builders: http.StatusForbidden} {
+		ctx, cancel := context.WithTimeout(t.Context(), soon)
+		ws, resp, err := websocket.Dial(ctx, "http://"+addr+line.Path, &websocket.DialOptions{
+			Subprotocols: []string{line.Protocol}, HTTPHeader: http.Header{"Authorization": {"Bearer " + credential}},
+		})
+		cancel()
+		if resp == nil || resp.StatusCode != want {
+			t.Errorf("%+v, %v, want %d", resp, err, want)
+		}
+		if err == nil {
+			_ = ws.CloseNow()
+		}
 	}
 }
 

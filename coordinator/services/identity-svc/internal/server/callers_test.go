@@ -68,7 +68,7 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/sign-in-codes"+path, noAddress), "Authorization", workload.Web, workload.Admin)
 	}
 
-	for _, path := range []string{"wishes", "wishes/invite", "wishes/forget", "people/find"} {
+	for _, path := range []string{"wishes", "wishes/invite", "wishes/forget", "people/find", "misuse"} {
 		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/"+path, ""), "Authorization", workload.GatewayBFF)
 	}
 

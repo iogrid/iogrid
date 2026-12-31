@@ -33,6 +33,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/ai"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
@@ -62,6 +63,7 @@ type parts struct {
 	closed    func(ctx context.Context, id string) (bool, error)
 	computers *providerauth.Remote
 	tables    *programs.Tables
+	tally     *ai.Tally
 }
 
 func main() {
@@ -91,7 +93,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the line: %w", err)
 	}
-	ai, err := buildAI(ctx, p, lines)
+	forAI, err := buildAI(ctx, p, lines)
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
 	}
@@ -105,19 +107,28 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("the help with signing in: %w", err)
 	}
 	go keepSeats(ctx, p, passes.NewSeats)
+	go p.tally.Keep(ctx, p.logger, alarms())
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
 	var stay time.Duration
 	if lines != nil {
 		stay = line.MoveWithin
 	}
-	return sharedserver.Run(ctx, sharedserver.Options{
+	err = sharedserver.Run(ctx, sharedserver.Options{
 		ServiceName: serviceName, Logger: logger, LongLivedStreams: true, StayFor: stay, LargerBodies: largerBodies(),
 		// What stands below a program's address is its customer's and in no trace. And nothing says which Mac helps
 		// whom with signing in.
 		SecretPaths: []string{"/v1/programs/", "/v1/sign-in-help/"},
-		Mount:       func(r chi.Router) { door(r); ai(r); vpn(r); help(r); mountKept(r, p.pool) },
+		Mount: func(r chi.Router) {
+			door(r)
+			forAI(r)
+			vpn(r)
+			help(r)
+			mountKept(r, p.pool)
+			mountTally(r, p.tally)
+		},
 	})
+	return errors.Join(err, p.tally.Write(ctx)) // what the last seconds had
 }
 
 // mountKept says what is kept about one person. build-gateway has the same tables and the same door: this one is asked where
@@ -131,6 +142,11 @@ func mountKept(r chi.Router, pool *pgxpool.Pool) {
 		}
 		answer(w, r)
 	})
+}
+
+// mountTally says how the answers of the AI do, also while they are switched off: what was counted before is still there.
+func mountTally(r chi.Router, t *ai.Tally) {
+	r.Get("/internal/v1/ai/health", t.Health(os.Getenv(svcauth.EnvVar)))
 }
 
 // largerBodies are the routes whose body may be larger than a plain one.
@@ -162,15 +178,15 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 	if err != nil {
 		return parts{}, err
 	}
-	tables := programs.NewTables(pool)
+	tables, tally := programs.NewTables(pool), ai.NewTally(pool)
 	if err := errors.Join(tables.EnsureSchema(ctx), line.NewStore(pool).EnsureSchema(ctx),
-		signinhelp.NewStore(pool).EnsureSchema(ctx), store.EnsureClosed(ctx, pool)); err != nil {
+		signinhelp.NewStore(pool).EnsureSchema(ctx), tally.EnsureSchema(ctx), store.EnsureClosed(ctx, pool)); err != nil {
 		pool.Close()
 		return parts{}, err
 	}
 	return parts{
-		logger: logger, pool: pool, tables: tables, closed: store.Closed(pool), settings: keys.Validator(logger),
-		computers: providerauth.NewRemote(providers, token),
+		logger: logger, pool: pool, tables: tables, tally: tally, closed: store.Closed(pool), settings: keys.Validator(logger),
+		computers: providerauth.NewRemote(providers, token, providerauth.KindProgram),
 	}, nil
 }
 

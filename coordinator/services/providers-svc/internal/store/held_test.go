@@ -25,7 +25,7 @@ func testHold(t *testing.T, s Store) {
 		t.Helper()
 		code, err := s.IssuePairingToken(ctx, who, "", time.Minute)
 		check(err)
-		p := &Provider{DisplayName: "mac", PublicKey: []byte("key of the mac")}
+		p := &Provider{DisplayName: "mac", PublicKey: []byte("key of the mac"), NetworkInfo: NetworkInfo{PublicIP: "192.0.2.7"}}
 		check(s.Pair(ctx, code, p))
 		return p
 	}
@@ -37,7 +37,7 @@ func testHold(t *testing.T, s Store) {
 		check(err)
 		it, err := s.Program(ctx, id)
 		check(err)
-		heard, err := s.UpdateLastSeen(ctx, id, time.Now().UTC(), false)
+		heard, err := s.UpdateLastSeen(ctx, id, p.PublicKey, time.Now().UTC(), false)
 		check(err)
 		if p.Held() != held || heard != held || it.HeldAt.IsZero() == held || it.HeldWhy != why || !it.HeldAt.Equal(p.HeldAt) {
 			t.Errorf("%s: %v, the heartbeat hears %v, its owner reads %v %q; want %v %q", when, p.Held(), heard, it.HeldAt, it.HeldWhy, held, why)
@@ -89,9 +89,30 @@ func testHold(t *testing.T, s Store) {
 	elsewhere := pair(other)
 	want("added to another account", elsewhere.ID, true, "It answers with errors.")
 
+	// The reason is about the account in which it was stopped last. Both entries are in the list of the stopped ones.
+	here := func(when, id string) {
+		t.Helper()
+		all, err := s.StoppedPrograms(ctx)
+		check(err)
+		if len(all) != 2 {
+			t.Errorf("%s: %d entries of the stopped computer", when, len(all))
+		}
+		for _, it := range all {
+			if it.HeldHere != (it.ProviderID == id) || it.HeldAt.IsZero() || it.HeldWhy == "" || it.AddedAt.IsZero() || it.Address != "192.0.2.7" {
+				t.Errorf("%s: %+v, want the reason to be about %s", when, it, id)
+			}
+		}
+	}
+	here("stopped in the first account", mac.ID)
+	hold(elsewhere.ID, true, true, "Its new owner has not repaired it.")
+	here("and then in the second", elsewhere.ID)
+
 	hold(elsewhere.ID, false, true, "It is repaired.")
 	want("it works again", mac.ID, false, "")
 	want("there too", elsewhere.ID, false, "")
+	if all, err := s.StoppedPrograms(ctx); err != nil || len(all) != 0 {
+		t.Errorf("still in the list: %+v, %v", all, err)
+	}
 	hold(mac.ID, false, false, "Once more.")
 
 	entries, _, err := s.ListAuditEvents(ctx, mac.ID, AuditQuery{PageSize: 50})

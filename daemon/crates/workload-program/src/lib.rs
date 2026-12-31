@@ -6,12 +6,23 @@
 //! * [`Door`]: how a request comes to a run. The line (`iogrid-line`) asks it.
 //! * `made_up`: a place for tests, with the feature of that name.
 //! * [`poll`] and [`worker`]: ask the service for programs, run them in a place, and say how it is with them.
+//! * `fetch`: brings an image here, for each place that has none that does it.
 //! * `gvisor`, `host` and `socket`: the place on Linux, the service of root that has it, and the way there.
+//! * `mac`: the place on a Mac.
 
+#[cfg(unix)]
+// The place on a Mac uses less of it than the one on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod fetch;
 #[cfg(target_os = "linux")]
 pub mod gvisor;
 #[cfg(target_os = "linux")]
 pub mod host;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod limits;
+#[cfg(unix)]
+pub mod mac;
 #[cfg(any(test, feature = "made-up"))]
 pub mod made_up;
 pub mod order;

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // Default per-attempt timeout from the task brief — if a daemon doesn't ack
@@ -69,6 +71,10 @@ type Connection struct {
 	dropped chan struct{}
 	// NothingNew: the machine is not a candidate, see Allowed. Under the lock once it is registered.
 	NothingNew bool
+	// Limit is what the machine may do, whatever Snapshot says. Under the lock like NothingNew.
+	Limit providerauth.Limit
+	// Counts says whether the credential that has opened the stream still does, see Check. nil: it does.
+	Counts func(ctx context.Context) bool
 }
 
 // Assignment is what we push down the stream. The dispatcher.D registers
@@ -114,6 +120,8 @@ type D struct {
 	DemosWait    DemosWait
 	// Trust says whether an administrator marked a provider as trusted; nil: none is.
 	Trust func(ctx context.Context, providerID string) (Trust, error)
+	// Limit says what a machine may do, whatever its program says; nil: none has a limit.
+	Limit func(ctx context.Context, providerID string) (providerauth.Limit, error)
 	// heldBack has the machines that get nothing new, by the last answer of Trust: see trust.
 	heldBack sync.Map // of Trust, by provider
 	// Job returns what a Mac needs for a build besides the fields of the workload
@@ -301,7 +309,8 @@ func (d *D) LookupAssignmentProvider(ctx context.Context, attemptID string) stri
 // IOS_BUILD-capable provider invisible to the scheduler ("no eligible
 // provider"). To be robust to stream ordering we UNION the capability flags
 // of any existing connection into the incoming one, so a capability
-// advertised on ANY concurrent stream sticks. Each connection is stamped with
+// advertised on ANY concurrent stream sticks. One of the program from before is
+// no such stream: Allowed has dropped it. Each connection is stamped with
 // a monotonically increasing seq so Unregister can tell whether it owns the
 // slot (a stale stream's deferred Unregister must not evict the live one).
 func (d *D) Register(c *Connection) {
@@ -398,15 +407,19 @@ func (d *D) UpdateSnapshot(c *Connection, snap scheduler.ProviderSnapshot) {
 }
 
 // SnapshotAll returns a copy of every connected daemon's snapshot — the
-// scheduler input.
+// scheduler input. Every stream and every hello of a machine has been merged into
+// it, so its limit is applied here.
 func (d *D) SnapshotAll() []scheduler.ProviderSnapshot {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	out := make([]scheduler.ProviderSnapshot, 0, len(d.connections))
 	for _, c := range d.connections {
-		if !c.NothingNew {
-			out = append(out, c.Snapshot)
+		if c.NothingNew {
+			continue
 		}
+		s := c.Snapshot
+		s.SupportedTypes = slices.DeleteFunc(slices.Clone(s.SupportedTypes), func(kind string) bool { return !c.Limit.Allows(kind) })
+		out = append(out, s)
 	}
 	return out
 }

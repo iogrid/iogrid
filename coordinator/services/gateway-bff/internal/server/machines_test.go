@@ -21,6 +21,7 @@ import (
 // providers-svc checks; here is what becomes of each of its answers.
 func TestOwnMachine(t *testing.T) {
 	const owner, mac = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	const again = "33333333-3333-4333-8333-333333333333"
 	var calls []string
 	providersSays, workloadsSays := http.StatusNoContent, http.StatusNoContent
 	stub := func(name string, says *int) clients.IdentityRawForwarder {
@@ -34,9 +35,10 @@ func TestOwnMachine(t *testing.T) {
 				Always    bool     `json:"always"`
 				On        *bool    `json:"on"`
 				Yes       *bool    `json:"yes"`
+				SameAs    string   `json:"same_as"`
 			}
 			_ = json.Unmarshal(raw, &body)
-			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms, body.Version}, body.Platforms...)
+			words := append([]string{name, r.Method, strings.TrimPrefix(r.URL.Path, "/internal/v1/providers/"+mac), body.By, body.Terms, body.Version, body.SameAs}, body.Platforms...)
 			if body.Always {
 				words = append(words, "always")
 			}
@@ -104,6 +106,13 @@ func TestOwnMachine(t *testing.T) {
 		{"he pauses it for somebody", "POST", path + "/pause", "x", `{"on":true,"by":"x"}`, 204, 204, 400, nil},
 		{"he removes it", "DELETE", path, "x", "", 204, 204, 204, []string{removes, "workloads POST /release"}},
 		{"nobody removes it", "DELETE", path, "", "", 204, 204, 401, nil},
+		{"it is another one, set up again", "DELETE", path + "?same_as=" + again, "x", "", 204, 204, 204, []string{removes + " " + again, "workloads POST /release"}},
+		{"it is one that is no id", "DELETE", path + "?same_as=x", "x", "", 204, 204, 400, nil},
+		{"it is nobody", "DELETE", path + "?same_as=", "x", "", 204, 204, 400, nil},
+		{"it has been heard since", "DELETE", path + "?same_as=" + again, "x", "", 409, 204, 409, []string{removes + " " + again}},
+		{"they are two", "POST", path + "/other-computer", "x", "", 204, 204, 204, []string{"providers POST /other-computer " + owner}},
+		{"nobody says they are two", "POST", path + "/other-computer", "", "", 204, 204, 401, nil},
+		{"they are two, and not his", "POST", path + "/other-computer", "x", "", 404, 204, 404, []string{"providers POST /other-computer " + owner}},
 		{"no id", "DELETE", "/api/v1/provide/machines/x", "x", "", 204, 204, 400, nil},
 		{"he removes one that is not his", "DELETE", path, "x", "", 404, 204, 404, []string{removes}},
 		{"providers-svc is in trouble", "DELETE", path, "x", "", 503, 204, 503, []string{removes}},

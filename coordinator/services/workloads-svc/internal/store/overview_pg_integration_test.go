@@ -60,7 +60,7 @@ func TestPostgres_WhatAnOperatorSees(t *testing.T) {
 		}
 	}
 
-	hour := time.Now().Add(-time.Hour)
+	hour, then := time.Now().Add(-time.Hour), time.Now().Add(-150*time.Minute)
 	for name, c := range map[string]struct {
 		which WhichOrders
 		want  []string
@@ -71,6 +71,9 @@ func TestPostgres_WhatAnOperatorSees(t *testing.T) {
 		"of anna":         {WhichOrders{Limit: 9, Customer: anna}, []string{waits, two, old}},
 		"on the mini":     {WhichOrders{Limit: 9, Machine: mini}, []string{now, two}},
 		"before the hour": {WhichOrders{Limit: 9, Before: &hour}, []string{bad, two, old}},
+		"since the hour":  {WhichOrders{Limit: 9, Since: &hour}, []string{waits, now}},
+		"on the Mac then": {WhichOrders{Limit: 9, Machine: mac, Since: &then, Before: &hour}, []string{bad, two}},
+		"by its number":   {WhichOrders{Limit: 9, Order: bad}, []string{bad}},
 	} {
 		all, err := s.Orders(ctx, c.which)
 		if err != nil {
@@ -101,5 +104,14 @@ func TestPostgres_WhatAnOperatorSees(t *testing.T) {
 	}
 	if orders != 4 || failed != 1 || seconds != 3600+600 {
 		t.Errorf("three days: %+v", days)
+	}
+
+	// Nobody says when a proxy connection ended. One of last week was not there an hour ago.
+	home := uuid.NewString()
+	order(ben, TypeBandwidth, "dispatched", "7 days", "", home)
+	proxy := order(ben, TypeBandwidth, "dispatched", "100 minutes", "", home)
+	all, err := s.Orders(ctx, WhichOrders{Limit: 9, Machine: home, Since: &hour})
+	if err != nil || len(all) != 1 || all[0].ID != proxy {
+		t.Errorf("the proxy connections: %+v, %v", all, err)
 	}
 }

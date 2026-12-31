@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -43,6 +45,7 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			case own != nil || path == providersv1connect.SchedulingServiceStreamHeartbeatsProcedure:
 				id, ok := providerauth.Authenticate(w, r, keys)
 				if !ok {
+					heardOldKey(r, deps)
 					return
 				}
 				if own != nil && own[1] != id {
@@ -66,8 +69,12 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Put("/internal/v1/providers/{id}/stop", stopProvider(deps.Store))
 			r.Post("/internal/v1/providers/{id}/build-check", askForCheck(deps.Store))
 			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
+			r.Post("/internal/v1/providers/{id}/other-computer", otherComputer(deps.Store))
 			if leaver, ok := deps.Store.(store.Leaver); ok {
 				r.Delete("/internal/v1/owners/{owner}", EndOwner(leaver))
+			}
+			if book, ok := deps.Store.(store.AddressBook); ok {
+				r.Post("/internal/v1/addresses", hadAddress(book))
 			}
 			if keeper, ok := deps.Store.(kept.Keeper); ok {
 				r.Post(kept.Path, keeper.Kept())
@@ -85,7 +92,9 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Get("/internal/v1/providers/{id}/public-key", func(w http.ResponseWriter, r *http.Request) {
 				p, err := deps.Store.GetProvider(r.Context(), chi.URLParam(r, "id"))
 				switch {
-				case errors.Is(err, store.ErrNotFound) || err == nil && (len(p.PublicKey) == 0 || p.Stopped()):
+				// Whoever does not know that there are limits would let a limited one do everything.
+				case errors.Is(err, store.ErrNotFound) || err == nil && (len(p.PublicKey) == 0 || p.Stopped() ||
+					p.OnlyKinds != nil && r.Header.Get(providerauth.KnowsLimits) == ""):
 					svcauth.Error(w, http.StatusNotFound, "not_found", "no such active provider")
 					return
 				case err != nil:
@@ -97,9 +106,32 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 				if p.Removed() {
 					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
 				}
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests()})
+				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests(), Limits: true, OnlyKinds: p.OnlyKinds})
 			})
 		})
+	}
+}
+
+// heardOldKey is for a credential that was refused. When a program made it that had this machine before it was set up
+// again, there are two computers: the one that was set up has the entry, and this one had it before. Its owner reads
+// that on his page. The program gets nothing for it but the refusal.
+func heardOldKey(r *http.Request, deps Deps) {
+	now := time.Now()
+	if deps.Now != nil {
+		now = deps.Now()
+	}
+	id := providerauth.SignedBy(svcauth.Bearer(r.Header), func(id string) [][]byte {
+		p, err := deps.Store.GetProvider(r.Context(), id)
+		if err != nil || p.Removed() || p.Stopped() {
+			return nil
+		}
+		return p.KeysBefore(now)
+	})
+	if id == "" {
+		return
+	}
+	if err := deps.Store.OldKeySeen(r.Context(), id); err != nil {
+		deps.Log.Warn("a second computer is not written down", slog.String("provider_id", id), slog.String("error", err.Error()))
 	}
 }
 

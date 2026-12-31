@@ -14,7 +14,7 @@
 //!    iOS builds on this Mac.
 //!  * `iogridd signing-key`       — print the public key for the results of iOS
 //!    builds.
-//!  * `iogridd pause`, `resume`   — take no work until told to go on.
+//!  * `iogridd pause`, `resume`   — take no new work until told to go on.
 //!  * `iogridd stop`              — end the running daemon.
 //!  * `iogridd connect`           — open the page that connects this Mac with an account, or
 //!    where the owner of a connected one chooses what it does.
@@ -198,6 +198,16 @@ enum Cmd {
         /// the install command with IOGRID_PROGRAMS=1. Off counts at once, on with the next start.
         #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
         programs: Option<bool>,
+        /// Whether customers' own programs run on this Mac beside ioGrid's AI models, each in a virtual machine
+        /// of its own without internet (true or false). Normally not, and only with `--programs true`. Off
+        /// counts at once, on with the next start.
+        #[arg(long, env = "IOGRID_PROGRAMS_OF_OTHERS", value_parser = BoolishValueParser::new())]
+        programs_of_others: Option<bool>,
+        /// Whether ioGrid's own AI models are among the programs of this Mac (true or false). Normally they are.
+        /// With false it runs customers' programs alone, and what is here of the models is deleted. Both count
+        /// with the next start, which comes by itself after a false.
+        #[arg(long, value_parser = BoolishValueParser::new())]
+        ai_models: Option<bool>,
         /// Whether your own iPhone, iPad or Mac goes into the internet through this computer (true
         /// or false). Normally not. No customer gets in with it. Only here and in the browser on
         /// this computer, so that no website can switch it on. Both count at once.
@@ -231,8 +241,8 @@ enum Cmd {
     /// Print the public key with which customers check what this Mac has built, and its
     /// fingerprint. Give them this on a way that is not the server.
     SigningKey,
-    /// Take no builds and no traffic any more, until `resume`. A build that runs now goes
-    /// on to its end.
+    /// Take nothing new, until `resume`. A build, a phone or a connection that is open now goes
+    /// on to its end; programs of customers end.
     Pause,
     /// Work again after `pause`.
     Resume,
@@ -312,14 +322,17 @@ enum Cmd {
         #[arg(long, default_value = iogrid_workload_program::host::RUN)]
         run: PathBuf,
     },
-    /// What launchd or systemd starts as root to get a new version of iogridd, see docs/adr/0012 and 0029.
-    #[cfg(unix)]
+    /// What the system starts with all rights to get a new version of iogridd, see docs/adr/0012, 0029 and 0030.
     #[command(hide = true)]
     UpdateHost {
         /// Only say, with the exit code, whether this build takes new versions by itself.
-        #[cfg(target_os = "linux")]
+        #[cfg(not(target_os = "macos"))]
         #[arg(long)]
         can: bool,
+        /// Take this job away. The .msi asks for it, which knows nothing of the job.
+        #[cfg(windows)]
+        #[arg(long)]
+        remove: bool,
     },
     /// Print the installer of this version. The version before starts it for an update.
     #[command(hide = true)]
@@ -341,10 +354,19 @@ enum Cmd {
     /// Take the new version that is there. Nobody is cut off: it takes over when no customer
     /// uses this machine any more.
     Update,
+    /// What the installer asks before it changes this program: take nothing new for some minutes, and
+    /// say what still runs for a customer. It ends with 0 when that is nothing and with 5 as long as somebody
+    /// is here.
+    #[command(hide = true)]
+    Free,
 }
 
 /// It is in the program, so that a new version puts itself in with its own.
+#[cfg(not(windows))]
 const INSTALLER: &str = include_str!("../../../../installer/install.sh");
+/// It is in the program, so that a new version puts itself in with its own.
+#[cfg(windows)]
+const INSTALLER: &str = include_str!("../../../../installer/install.ps1");
 
 fn main() -> Result<()> {
     // rustls 0.23 no longer auto-selects a CryptoProvider — it requires the
@@ -438,6 +460,18 @@ fn main() -> Result<()> {
         }));
     }
     #[cfg(windows)]
+    if let Some(Cmd::UpdateHost { can, remove }) = cli.command {
+        use iogrid_platform_windows::update_host;
+        if can {
+            return update_host::can().map_err(anyhow::Error::msg);
+        } else if remove {
+            return Ok(update_host::remove_the_job()?);
+        }
+        let is_service = windows_service::run_the_job()?;
+        anyhow::ensure!(is_service, "only Windows starts this, as a service");
+        return Ok(());
+    }
+    #[cfg(windows)]
     if matches!(cli.command, None | Some(Cmd::Run)) && windows_service::run_as_service()? {
         return Ok(());
     }
@@ -492,7 +526,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
     }
 
     match cli.command {
-        None | Some(Cmd::Run) => run_daemon(&state_dir, &cli, None).await,
+        None | Some(Cmd::Run) => {
+            #[cfg(target_os = "macos")]
+            iogrid_workload_ios::open_more_files();
+            run_daemon(&state_dir, &cli, None).await
+        }
         Some(Cmd::Pair {
             code,
             coordinator_url,
@@ -517,13 +555,23 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::Configure {
             share_connection,
             programs,
+            programs_of_others,
+            ai_models,
             own_devices,
             demo_direct,
         }) => {
             if let Some(yes) = own_devices {
                 println!("{}", let_own_devices(&state_dir, yes)?);
             }
-            run_configure(&state_dir, &cli, share_connection, programs, demo_direct)
+            run_configure(
+                &state_dir,
+                &cli,
+                share_connection,
+                programs,
+                programs_of_others,
+                ai_models,
+                demo_direct,
+            )
         }
         #[cfg(target_os = "linux")]
         Some(Cmd::PlaceHost {
@@ -557,10 +605,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
             None => run_stop().await,
         },
         #[cfg(unix)]
-        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::UpdateHost { .. } | Cmd::AiHost { .. }) => {
-            unreachable!("main does it")
-        }
-        Some(Cmd::Installer) => unreachable!("main does it"),
+        Some(Cmd::VmHost | Cmd::ToolsHost | Cmd::AiHost { .. }) => unreachable!("main does it"),
+        Some(Cmd::UpdateHost { .. } | Cmd::Installer) => unreachable!("main does it"),
         Some(Cmd::Connect { print }) => run_connect(&state_dir, print).await,
         Some(Cmd::Services { sign_in }) => run_services(&state_dir, sign_in).await,
         #[cfg(target_os = "macos")]
@@ -593,6 +639,19 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+        Some(Cmd::Free) => match service_socket(&state_dir) {
+            Some(socket) => ask_service(&socket, Question::Free).await,
+            None => {
+                let free = status::free(&DaemonConfig::read(&state_dir)?).await;
+                let free =
+                    free.map_err(|why| anyhow::anyhow!("iogridd does not say that: {why}"))?;
+                let (words, code) = status::whether_free(&free);
+                if !words.is_empty() {
+                    println!("{words}");
+                }
+                std::process::exit(code)
+            }
+        },
     }
 }
 
@@ -600,7 +659,14 @@ async fn dispatch(cli: Cli) -> Result<()> {
 fn is_about_the_service(command: Option<&Cmd>) -> bool {
     matches!(
         command,
-        Some(Cmd::Configure { .. } | Cmd::Status | Cmd::Pause | Cmd::Resume | Cmd::Update)
+        Some(
+            Cmd::Configure { .. }
+                | Cmd::Status
+                | Cmd::Pause
+                | Cmd::Resume
+                | Cmd::Update
+                | Cmd::Free
+        )
     )
 }
 
@@ -667,6 +733,7 @@ enum Question {
     Quit,
     Connect,
     Update,
+    Free,
     Images(ImageCmd),
 }
 
@@ -697,6 +764,7 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
             Question::Quit => Ask::Quit,
             Question::Connect => Ask::Connect,
             Question::Update => Ask::Update,
+            Question::Free => Ask::Free,
             // The service has another working folder.
             Question::Images(ImageCmd::Make {
                 xcode: Some(app),
@@ -896,12 +964,25 @@ fn run_configure(
     cli: &Cli,
     share_connection: Option<bool>,
     programs: Option<bool>,
+    programs_of_others: Option<bool>,
+    ai_models: Option<bool>,
     demo_direct: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
     apply_cli_settings(&mut config, cli);
     config.share_connection = share_connection.unwrap_or(config.share_connection);
-    config.programs = programs.unwrap_or(config.programs);
+    config.switch_programs(programs.unwrap_or(config.programs));
+    let of_others = programs_of_others.unwrap_or(config.programs_of_others);
+    if of_others && !config.programs {
+        anyhow::bail!("--programs-of-others needs --programs true: nothing was changed");
+    }
+    config.switch_programs_of_others(of_others);
+    if let Some(models) = ai_models {
+        if !models && !of_others {
+            anyhow::bail!("--ai-models false needs --programs-of-others true, or nothing would run here: nothing was changed. To switch all of it off: --programs false");
+        }
+        config.ai_models = models;
+    }
     config.demo_direct = demo_direct.unwrap_or(config.demo_direct);
     config.save()?;
     println!("settings saved in {}", config.config_path().display());
@@ -1522,7 +1603,12 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
         run_quietly("systemctl", &["--user", "disable", "--now", SYSTEMD_UNIT]);
     }
     #[cfg(windows)]
-    iogrid_platform_windows::uninstall_service().context("run this as administrator")?;
+    {
+        use iogrid_platform_windows::{uninstall_service, update_host};
+        // First, because it brings iogridd back when it is in the middle of a change.
+        update_host::remove_the_job().context("run this as administrator")?;
+        uninstall_service().context("run this as administrator")?;
+    }
     for service in &services {
         std::fs::remove_file(service).with_context(|| format!("remove {}", service.display()))?;
     }
@@ -1763,7 +1849,7 @@ mod cli_tests {
     }
 
     /// What the unit and the installer of every version call.
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_job_of_root_has_its_command() {
         for (all, only_asks) in [
@@ -1771,7 +1857,7 @@ mod cli_tests {
             (&["iogridd", "update-host", "--can"], true),
         ] {
             let cli = Cli::try_parse_from(all).unwrap();
-            assert!(matches!(cli.command, Some(Cmd::UpdateHost { can }) if can == only_asks));
+            assert!(matches!(cli.command, Some(Cmd::UpdateHost { can, .. }) if can == only_asks));
         }
     }
 
@@ -1818,7 +1904,7 @@ mod cli_tests {
         // What is stored beside it says nothing about it.
         let_own_devices(&state, true).unwrap();
         let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
-        run_configure(&state, &cli, None, None, None).unwrap();
+        run_configure(&state, &cli, None, None, None, None, None).unwrap();
         assert!(own_devices::chosen(&state));
     }
 
@@ -1838,7 +1924,7 @@ mod cli_tests {
             "configure",
         ];
         let cli = Cli::try_parse_from(args.into_iter().chain(more)).unwrap();
-        run_configure(dir.path(), &cli, None, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
         assert!(!cfg.share_connection && cfg.demo_direct);
         // These belong to `configure`, so nothing that starts the program can bring them.
@@ -1849,19 +1935,41 @@ mod cli_tests {
         let Some(Cmd::Configure {
             share_connection,
             programs,
+            programs_of_others,
             demo_direct,
             ..
         }) = args(&["iogridd", "configure"]).unwrap().command
         else {
             panic!("another command");
         };
-        assert_eq!(programs, None);
-        run_configure(dir.path(), &cli, share_connection, Some(true), demo_direct).unwrap();
+        assert_eq!((programs, programs_of_others), (None, None));
+        let set = |share, programs, others, models, direct| {
+            run_configure(dir.path(), &cli, share, programs, others, models, direct)
+        };
+        // On a Mac this is a yes beside the first one, never without it.
+        assert!(set(None, None, Some(true), None, None).is_err());
+        set(share_connection, Some(true), None, None, demo_direct).unwrap();
+        let of_others = || DaemonConfig::read(dir.path()).unwrap().programs_of_others;
+        assert!(!of_others());
+        // Without ioGrid's models a Mac runs those of customers, or nothing at all.
+        let models = || DaemonConfig::read(dir.path()).unwrap().ai_models;
+        assert!(set(None, None, None, Some(false), None).is_err());
+        assert!(models());
+        set(None, None, Some(true), Some(false), None).unwrap();
+        assert!(of_others() && !models());
+        set(None, None, None, None, None).unwrap();
+        assert!(of_others() && !models());
+        // Whoever switches all of it off and on again has the models, as everybody.
+        set(None, Some(false), None, None, None).unwrap();
+        assert!(!of_others() && models());
+        set(None, Some(true), Some(true), None, None).unwrap();
+        assert!(of_others() && models());
         let args = ["iogridd", "--keep-awake", "1", "--provider-id", "x"];
         let cli = Cli::try_parse_from(args.into_iter().chain(["configure"])).unwrap();
-        run_configure(dir.path(), &cli, None, None, None).unwrap();
+        run_configure(dir.path(), &cli, None, None, None, None, None).unwrap();
         let cfg = DaemonConfig::read(dir.path()).unwrap();
-        assert!(cfg.share_connection && cfg.programs && !cfg.demo_direct);
+        assert!(cfg.share_connection && cfg.programs && cfg.programs_of_others);
+        assert!(!cfg.demo_direct);
         assert_eq!(cfg.ios_runner, RunnerChoice::Native);
         assert_eq!((cfg.ios_max_builds, cfg.ios_min_free_gb), (2, 70));
         assert_eq!(cfg.ios_keep_images, 2);

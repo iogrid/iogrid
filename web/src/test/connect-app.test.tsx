@@ -12,6 +12,9 @@ const CODE = "WDJB-MJHT";
 let mine: { id: string | null; error: string | null; all: { id: string; name: string; own?: boolean }[] };
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => mine }));
 
+// Some of these wait through real seconds, one of them 4.5: on a busy machine that is more than the 5 of a test.
+vi.setConfig({ testTimeout: 20_000 });
+
 let front: boolean;
 let asked: { path: string; body: unknown }[];
 let answers: Record<string, () => Response>;

@@ -160,6 +160,15 @@ func IdentityFrom(ctx context.Context) (Identity, bool) {
 	return id, ok
 }
 
+type askKey struct{}
+
+// Ended reports whether the key of a request that Middleware has let in is good no more. An answer that stays open asks
+// it now and then. While nobody can say it, the key goes on: it was good, and it opens nothing new here.
+func Ended(ctx context.Context) bool {
+	ask, ok := ctx.Value(askKey{}).(func(context.Context) error)
+	return ok && errors.Is(ask(ctx), ErrInvalidKey)
+}
+
 // ExtractAPIKey reads the customer-supplied API key off either the
 // Authorization Bearer header or X-Iogrid-Api-Key. Returns "" when neither
 // is present.
@@ -205,7 +214,11 @@ func Middleware(v Validator, writeErr func(http.ResponseWriter, int, string, str
 				refuse(http.StatusUnauthorized, "invalid_api_key", "API key rejected")
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
+			ask := func(ctx context.Context) error {
+				_, err := v.Validate(From(r.WithContext(ctx)), key)
+				return err
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(WithIdentity(r.Context(), id), askKey{}, ask)))
 		})
 	}
 }

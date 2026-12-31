@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -18,13 +21,57 @@ import (
 // longestReason is one sentence or two for the owner, in characters.
 const longestReason = 300
 
+// LikeStopped is a stopped computer that a newer one of the same owner may be. The stop lies on the key, and who deletes
+// all that ioGrid has on a computer comes back with another one. Only the administrators read it: two computers of one
+// home have one address too, so it is a hint and stops nothing.
+type LikeStopped struct {
+	ProviderID  string    `json:"provider_id"`
+	Name        string    `json:"name"`
+	StoppedAt   time.Time `json:"stopped_at"`
+	StoppedWhy  string    `json:"stopped_why"`
+	SameName    bool      `json:"same_name"`
+	SameAddress bool      `json:"same_address"`
+}
+
+// likeStopped finds the one that was stopped last, or nil.
+func likeStopped(p store.Program, stopped []store.Program) *LikeStopped {
+	var out *LikeStopped
+	for _, s := range stopped {
+		if !p.HeldAt.IsZero() || s.OwnerUserID != p.OwnerUserID || !p.AddedAt.After(s.HeldAt) || out != nil && !s.HeldAt.After(out.StoppedAt) {
+			continue
+		}
+		name, address := bareName(p.Name), home(p.Address)
+		sameName, sameAddress := name != "" && name == bareName(s.Name), address.IsValid() && address == home(s.Address)
+		if sameName || sameAddress {
+			out = &LikeStopped{ProviderID: s.ProviderID, Name: s.Name, StoppedAt: s.HeldAt, StoppedWhy: s.HeldWhy, SameName: sameName, SameAddress: sameAddress}
+		}
+	}
+	return out
+}
+
+// numbered is what a pairing puts behind a name that its owner has already.
+var numbered = regexp.MustCompile(` \(\d+\)$`)
+
+func bareName(s string) string { return strings.ToLower(numbered.ReplaceAllString(s, "")) }
+
+// home is the address of a home: of an IPv6 address the first half, for the rest is one computer's and changes.
+func home(address string) netip.Prefix {
+	a, err := netip.ParseAddr(address)
+	if err != nil {
+		return netip.Prefix{}
+	}
+	a = a.Unmap()
+	p, _ := a.Prefix(min(a.BitLen(), 64))
+	return p
+}
+
 // stopProvider lets a computer get nothing new, or lets it work again. gateway-bff calls it for an
 // administrator:
 //
 //	PUT /internal/v1/providers/{id}/stop {"stopped": true, "by": "<user id>", "reason": "..."}
 //	-> 200 {"stopped": true, "before": false}
 //
-// The owner reads the reason. What runs there goes to its end; see store.Provider.Held.
+// The owner reads the reason. What becomes of what runs there: see store.Provider.Held.
 func stopProvider(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

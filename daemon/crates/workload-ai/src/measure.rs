@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use tokio::time::Instant;
 
 use crate::list::{How, Kind, Model, LONGEST_SOUND, READY, SOCKET};
-use crate::place::{new_folder, AiPlace, Held, Stay};
+use crate::place::{new_folder, AiPlace, Counted, Held, Stay};
 
 /// So many times the same call, after one that nobody counts: the first one makes the program ready.
 const TIMES: usize = 5;
@@ -89,8 +89,9 @@ impl Measured {
 
 impl AiPlace {
     /// Measures a model. An error is a reason, in the program's own words where it has some. `None`: a build
-    /// or something else needs this Mac now. Customers of a model that is here already wait for one call of this,
-    /// as for one of each other, and not for all of it.
+    /// or something else needs this Mac now, or customers' programs leave no memory for one more. It counts like one
+    /// of them until its program has ended. Customers of a model that is here already wait for one call of this, as
+    /// for one of each other, and not for all of it.
     pub async fn measure(
         &self,
         model: &'static Model,
@@ -98,12 +99,13 @@ impl AiPlace {
         sample: &Path,
     ) -> Option<Result<Measured, String>> {
         let stay = self.enter()?;
+        let counted = self.counted(model)?;
         let run = format!("measures-{}", if neural { "neural" } else { "graphics" });
         let scratch = self.host.scratch(&run);
         let done = tokio::select! {
             biased;
             () = stay.leaves() => None,
-            done = self.measured(model, neural, sample, &run, &scratch, &stay) => Some(done),
+            done = self.measured(model, neural, sample, &run, &scratch, (&stay, counted)) => Some(done),
         };
         let _ = crate::files::remove(&scratch);
         if matches!(done, Some(Ok(_))) {
@@ -119,7 +121,7 @@ impl AiPlace {
         sample: &Path,
         run: &str,
         scratch: &Path,
-        stay: &Arc<dyn Stay>,
+        (stay, counted): (&Arc<dyn Stay>, Counted),
     ) -> Result<Measured, String> {
         new_folder(scratch).map_err(|e| e.to_string())?;
         let said = Arc::new(parking_lot::Mutex::new(String::new()));
@@ -130,10 +132,10 @@ impl AiPlace {
             ..How::default()
         };
         // One mark for all of it. When this is dropped, because a build comes or the owner says no, the program is
-        // ended, and the mark and the Mac are given back after it, and not before.
+        // ended, and the mark, the Mac and its place among the programs are given back after it, and not before.
         let risk = self.host.risk(model, run)?;
         let program = self.host.begin(model, how, run, words)?;
-        let mut held = Held::new(program, (risk, Arc::clone(stay)));
+        let mut held = Held::new(program, (risk, Arc::clone(stay), counted));
         let program = held.program();
         let socket = scratch.join(SOCKET);
         let call = Call::of(model, sample)?;
@@ -193,6 +195,7 @@ impl AiPlace {
         };
         program.end();
         let _ = program.ended().await;
+        held.over();
         let said = said.lock().clone();
         done.map_err(|why| match said.as_str() {
             "" | "ready" => why,

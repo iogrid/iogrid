@@ -59,12 +59,16 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                | Notes                                                |
 | ------ | ----------------------------------- | ---------------------------------------------------- |
 | GET    | `/admin/abuse-queue`                | Active anti-abuse rule set + ruleset hash.           |
+| GET    | `/admin/ai/health`                  | How many calls for AI were answered, and how fast, against the goals; from program-gateway. |
 | GET    | `/admin/providers/{id}/earnings`    | Earnings of any provider.                            |
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
 | GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
 | GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
+| GET, POST | `/admin/misuse`                  | Who has told us of a misuse, the open ones with `?open=yes`; a new report. |
+| GET    | `/admin/misuse/{id}`, `/exit`       | One report; which computer had the exit then, and who used it. |
+| POST   | `/admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/end`, `/forget` | What is done about it; who told us is taken out. |
 | POST   | `/admin/people/{id}/requests/{request}/file`, `/erase`, `/end` | What we keep about them; the account is deleted in seven days; how it ended. |
 
 ### Consumer VPN (`/vpn`)
@@ -72,7 +76,6 @@ in `Authorization: Bearer <jwt>`.
 | Method | Path                                  | Notes                                              |
 | ------ | ------------------------------------- | -------------------------------------------------- |
 | GET    | `/vpn/account?workspace_id=`          | Tier + bandwidth usage view.                       |
-| POST   | `/vpn/upgrade`                        | Returns a Stripe Checkout URL for upgrade.         |
 
 ### Smoke
 

@@ -55,13 +55,17 @@ func TestOverview(t *testing.T) {
 	if o.asked.Customer != id || !o.asked.OnlyOpen || o.asked.Before == nil || o.asked.Machine != "" {
 		t.Errorf("asked for %+v", o.asked)
 	}
+	ask("orders?order="+id+"&since=2026-12-30T10:00:00Z", 200)
+	if o.asked.Order != id || o.asked.Since == nil || o.asked.Before != nil || o.asked.Customer != "" {
+		t.Errorf("asked for %+v", o.asked)
+	}
 	if got := ask("days?days=7", 200); strings.Count(got, `"day"`) != 7 {
 		t.Error(got)
 	}
 	if got := ask("health", 200); !strings.Contains(got, `"spans":[{"hours":24,"kinds":[{"kind":"ios_build","ordered":2,"succeeded":1,"failed_theirs":0,"failed_ours":1,`) || !strings.Contains(got, `{"hours":168,"kinds":[]}`) {
 		t.Error(got)
 	}
-	for _, path := range []string{"orders?customer=x", "orders?machine=x", "orders?before=x", "days?days=0", "days?days=93", "days?days=x"} {
+	for _, path := range []string{"orders?customer=x", "orders?machine=x", "orders?before=x", "orders?since=x", "orders?order=x", "days?days=0", "days?days=93", "days?days=x"} {
 		ask(path, 400)
 	}
 }

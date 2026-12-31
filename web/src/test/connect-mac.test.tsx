@@ -46,6 +46,8 @@ let posts = 0;
 let asked: unknown;
 /** The machines of the account, or null: the server does not say. */
 let machines: string[] | null;
+/** The kinds of work that ioGrid holds these computers to, if it does. */
+let held: string[] | undefined;
 /** How many builds and phones run on MACHINE. */
 let runs = 0;
 /** What the Mac says to the server, once it has said something. */
@@ -84,6 +86,7 @@ beforeEach(() => {
   code = "x";
   posts = 0;
   machines = [MACHINE];
+  held = undefined;
   runs = 0;
   cannotBuild = undefined;
   vpn = { on: false };
@@ -96,7 +99,7 @@ beforeEach(() => {
       if (String(path).endsWith("/dashboard")) {
         if (!machines) return Response.json({ code: "x", message: "y" }, { status: 503 });
         return Response.json({
-          providers: machines.map((value) => ({ id: { value } })),
+          providers: machines.map((value) => ({ id: { value }, ...(held && { onlyKinds: { kinds: held } }) })),
           macs: cannotBuild === undefined ? {} : { [MACHINE]: { cannot_build: cannotBuild } },
           running: Array.from({ length: runs }, () => ({ provider_id: MACHINE })),
         });
@@ -370,6 +373,25 @@ describe("/connect", () => {
     }
   });
 
+  it("offers a Mac that was added for one kind of work no switch for another", async () => {
+    held = ["WORKLOAD_TYPE_IOS_BUILD"];
+    await open(facts({ machine: MACHINE }));
+    expect(screen.getByText(/^This Mac was added for iPhone builds and nothing else/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "iPhone builds" })).toBeEnabled();
+    const android = screen.getByRole("switch", { name: "Android builds" });
+    expect(android).toBeDisabled();
+    expect(android).toHaveAccessibleDescription("Not on this Mac: it was not added for that.");
+
+    // What was on before the limit can still be switched off.
+    await open(facts({ machine: MACHINE, android: "on" }));
+    expect(screen.getByRole("switch", { name: "Android builds" })).toBeEnabled();
+
+    held = [];
+    await open(facts({ machine: MACHINE }));
+    expect(screen.getByText(/^This Mac may do nothing for others/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "iPhone builds" })).toBeDisabled();
+  });
+
   it("leaves the owner's own way of building as it is", async () => {
     await open(facts({ iphone: "own" }));
     expect(screen.queryByRole("switch", { name: IPHONE })).toBeNull();
@@ -456,6 +478,51 @@ describe("/connect", () => {
       expect(own(), "somebody else has said yes").not.toBeChecked();
       await press(LATER);
       expect(wentTo().part).not.toHaveProperty("own");
+    });
+  });
+
+  describe("stays awake on its charger when it takes builds", () => {
+    const awake = () => screen.queryByRole("switch", { name: "Stay awake on the charger" });
+    const phones = () => fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
+
+    it("and its owner reads it where he switches them on, and says no there", async () => {
+      await open(facts({ awake: "on" }));
+      expect(awake(), "it takes none").toBeNull();
+      phones();
+      expect(awake()).toBeChecked();
+      expect(awake()!.closest("li")).toHaveTextContent("A Mac that sleeps hears of no order. While it is plugged in it stays awake by itself");
+      fireEvent.click(awake()!);
+      expect(awake()!.closest("li")).toHaveTextContent("This Mac may sleep, and hears of no order then.");
+      await press(CONNECT);
+      expect(wentTo().part).toMatchObject({ android: "on", awake: "off" });
+      await open("#connected");
+      expect(document.body).toHaveTextContent("It may sleep now, as you have said, and hears of no order then.");
+    });
+
+    it("and what he has not said is not said by the page", async () => {
+      await open(facts({ awake: "on" }));
+      phones();
+      fireEvent.click(awake()!);
+      fireEvent.click(awake()!);
+      await press(CONNECT);
+      expect(wentTo().part).not.toHaveProperty("awake");
+    });
+
+    it("again, when he takes his no back", async () => {
+      await open(facts({ awake: "off", android: "on", machine: MACHINE }));
+      expect(awake()).not.toBeChecked();
+      fireEvent.click(awake()!);
+      await press("Save");
+      expect(wentTo().part).toMatchObject({ awake: "on" });
+    });
+
+    it("and a program that cannot be told here has another way", async () => {
+      await open(facts());
+      phones();
+      expect(awake()).toBeNull();
+      expect(document.body).toHaveTextContent("To let it sleep, run this in its Terminal: iogridd services");
+      await press(CONNECT);
+      expect(wentTo().part).not.toHaveProperty("awake");
     });
   });
 

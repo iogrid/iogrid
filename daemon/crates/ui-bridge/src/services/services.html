@@ -42,11 +42,27 @@
           <h2 id="models-title">Voice and other AI of ioGrid</h2>
           <p>
             ioGrid's AI models write down speech and speak, on the graphics chip of this Mac, for customers of
-            ioGrid. They take about <span id="models-gb"></span> GB of this Mac's disk, and only while 40 GB stay
-            free. You can switch it off at any time; then they are deleted.
+            ioGrid. They take about <span id="models-gb"></span> GB of this Mac's disk. They are fetched only if
+            <span id="models-free">40</span> GB stay free after that, and once they are here they stay also when the
+            disk gets fuller. You can switch it off at any time; then they are deleted.
           </p>
           <label><input id="models-on" type="checkbox" role="switch" /> Voice and other AI</label>
           <p id="models-how" class="how"></p>
+          <div id="programs" hidden>
+            <h2 id="programs-title">Programs of other people</h2>
+            <p>
+              Customers of ioGrid run programs of their own on this Mac. Each has a small virtual machine of its
+              own: it sees nothing of yours, and it has neither the internet nor your home network. While one runs,
+              it takes processors, memory and disk of this Mac, and builds and AI models wait when they do not fit
+              beside it. When this Mac also builds or shows phones, it takes only programs that end within an hour.
+              <span id="programs-free">
+              40 GB of the disk stay free.</span> You can switch it off at any time; then the program ends within a
+              minute, and all that belongs to it is deleted. ioGrid sends one only after you have said yes to its terms
+              for owners of 28 December 2026 on the website.
+            </p>
+            <label><input id="programs-on" type="checkbox" role="switch" /> Programs of other people</label>
+            <p id="programs-how" class="how"></p>
+          </div>
         </section>
         <section id="help" aria-labelledby="help-title">
           <h2 id="help-title">Help with signing in to Apple</h2>
@@ -72,6 +88,10 @@
               People you do not know sign in to Apple through this Mac. They learn this Mac's serial number, and that
               cannot be taken back. Apple may block this Mac, also for you: then iCloud, iMessage and the App Store
               can stop working on it. Apple's terms do not provide for this.
+            </p>
+            <p>
+              Whoever has ioGrid's server in his hands could read what this Mac tells these people for Apple: nine
+              values, its serial number among them. Of an iPhone that you let in with the code he cannot read them.
             </p>
             <p>
               ioGrid sends them here, at most three new iPhones a day, and five at the same time together with yours.

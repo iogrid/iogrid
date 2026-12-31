@@ -343,6 +343,9 @@ func runSessionCleaner(ctx context.Context, st *store.Store, logger *slog.Logger
 			if err := mails.Purge(ctx, st.Pool); err != nil {
 				logger.Warn("purge old mails failed", slog.String("error", err.Error()))
 			}
+			if err := st.PurgeMisuse(ctx); err != nil {
+				logger.Warn("purge old reports of misuse failed", slog.String("error", err.Error()))
+			}
 		}
 	}
 }

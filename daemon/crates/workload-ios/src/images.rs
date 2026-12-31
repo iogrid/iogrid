@@ -1220,18 +1220,23 @@ impl Images {
         done
     }
 
+    /// Makes this home of Tart. An image can be made again, so it does not belong into a backup.
+    pub(crate) async fn without_backup(&self, home: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(home.join("vms"))
+            .map_err(|e| format!("{}: {e}", home.display()))?;
+        let mut command = tokio::process::Command::new(&self.tools.tmutil);
+        command.arg("addexclusion").arg(home);
+        if let Err(why) = mac::output(&mut command, mac::ASK).await {
+            tracing::warn!(why, "Time Machine will keep copies of the images");
+        }
+        Ok(())
+    }
+
     /// The folders of the two homes, and nothing in them that this job cannot use.
     async fn prepare(&self, job: &Job) -> Result<(), String> {
         let platform = job.platform();
         for home in [&self.home, &self.incoming(platform)] {
-            std::fs::create_dir_all(home.join("vms"))
-                .map_err(|e| format!("{}: {e}", home.display()))?;
-            // An image can be made again, so it does not belong into a backup.
-            let mut command = tokio::process::Command::new(&self.tools.tmutil);
-            command.arg("addexclusion").arg(home);
-            if let Err(why) = mac::output(&mut command, mac::ASK).await {
-                tracing::warn!(why, "Time Machine will keep copies of the images");
-            }
+            self.without_backup(home).await?;
         }
         let usable: Vec<String> = self.here().into_iter().map(|i| i.name).collect();
         for name in self.folders() {

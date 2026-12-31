@@ -181,7 +181,7 @@ type Facts struct {
 	SourceSHA256 string    `json:"source_sha256,omitempty"`
 	StartedAt    time.Time `json:"started_at"`
 	BuiltAt      time.Time `json:"built_at"`
-	// MacTrustedAt is since when we trust the Mac.
+	// MacTrustedAt is since when we trusted the Mac when it built this.
 	MacTrustedAt time.Time `json:"mac_trusted_at"`
 }
 
@@ -410,12 +410,11 @@ type Options struct {
 	Store   Store
 	Builds  Builds
 	Storage s3artifact.Storage
-	// TrustedSince says since when a Mac has been a trusted one without a break. The zero
-	// time means that it is none.
-	TrustedSince func(ctx context.Context, providerID string) (time.Time, error)
-	Limits       Limits
-	Now          func() time.Time
-	Logger       *slog.Logger
+	// Trust says when a Mac was a trusted one.
+	Trust  func(ctx context.Context, providerID string) (Trust, error)
+	Limits Limits
+	Now    func() time.Time
+	Logger *slog.Logger
 }
 
 // Service is safe for concurrent use, also by several replicas on one Store.
@@ -552,21 +551,50 @@ func (s *Service) databaseStands() {
 	}
 }
 
-// trusted returns since when we trust the Mac of a build that began at that time. A mark that
+// Trust is when a Mac was a trusted one. Since is the begin of the time that goes on now, without a break; zero: it is
+// none now. Before are the times that ended because the Mac was set up again: the program that built something in one
+// of them was trusted from the begin to the end of it, and what comes after it changes nothing of that. A mark that an
+// administrator took away is in neither.
+type Trust struct {
+	Since  time.Time
+	Before []Period
+}
+
+// Period is one of these times.
+type Period struct {
+	From  time.Time `json:"from"`
+	Until time.Time `json:"until"`
+}
+
+// over returns since when the Mac was trusted while it built something from began to ended, and zero when it was not.
+func (t Trust) over(began, ended time.Time) time.Time {
+	if !t.Since.IsZero() && !t.Since.After(began) {
+		return t.Since
+	}
+	for _, p := range t.Before {
+		if !p.From.IsZero() && !p.From.After(began) && !ended.Before(began) && !ended.After(p.Until) {
+			return p.From
+		}
+	}
+	return time.Time{}
+}
+
+// trusted returns since when we trusted the Mac of a build that ran from began to ended. A mark that
 // came later does not count for it, nor one that was taken away in between: nobody knows then
 // what the Mac was when it built this.
-func (s *Service) trusted(ctx context.Context, providerID string, began time.Time) (time.Time, error) {
+func (s *Service) trusted(ctx context.Context, providerID string, began, ended time.Time) (time.Time, error) {
 	if providerID == "" || began.IsZero() {
 		return time.Time{}, ErrNotTrusted
 	}
-	since, err := s.TrustedSince(ctx, providerID)
-	switch {
-	case err != nil:
+	trust, err := s.Trust(ctx, providerID)
+	if err != nil {
 		if ctx.Err() == nil { // else the caller has gone, or has waited too long before
 			s.Logger.Error("whether a Mac is trusted is not known", slog.String("provider_id", providerID), slog.String("error", err.Error()))
 		}
 		return time.Time{}, ErrTrustUnknown
-	case since.IsZero(), since.After(began):
+	}
+	since := trust.over(began, ended)
+	if since.IsZero() {
 		return time.Time{}, ErrNotTrusted
 	}
 	return since, nil
@@ -593,7 +621,7 @@ func (s *Service) Lookup(ctx context.Context, reference string) (*Link, error) {
 		return nil, ErrLinkExpired
 	}
 	// Asked each time: a Mac may have lost our trust since the link was made.
-	if _, err := s.trusted(ctx, l.File.ProviderID, l.File.Facts.StartedAt); errors.Is(err, ErrNotTrusted) {
+	if _, err := s.trusted(ctx, l.File.ProviderID, l.File.Facts.StartedAt, l.File.Facts.BuiltAt); errors.Is(err, ErrNotTrusted) {
 		s.Logger.Warn("a link is of no use any more, the machine that built its app is not trusted",
 			slog.String("build_id", l.File.BuildID), slog.String("provider_id", l.File.ProviderID))
 		return nil, ErrLinkExpired

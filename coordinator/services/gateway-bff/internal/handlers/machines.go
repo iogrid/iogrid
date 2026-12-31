@@ -132,11 +132,22 @@ func (a *API) PauseMachine(w http.ResponseWriter, r *http.Request) {
 //	DELETE /api/v1/provide/machines/{id}
 //	-> 204, also if it is removed already
 //
+// With ?same_as=<id> it is his yes to the question of the page whether that one is this machine, set up again: that
+// one gets the name.
+//
 // What it has earned stays his. From the answer of providers-svc on nobody lets it in any more;
 // workloads-svc then ends what runs there. If that call fails, the machine's next poll does the
 // same, so the removal stands.
 func (a *API) RemoveMachine(w http.ResponseWriter, r *http.Request) {
-	if id, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/removal", map[string]any{}); ok {
+	body := map[string]any{}
+	if r.URL.Query().Has("same_as") {
+		same, ok := parseUUIDParam(w, r.URL.Query().Get("same_as"), "same_as")
+		if !ok {
+			return
+		}
+		body["same_as"] = same.String()
+	}
+	if id, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/removal", body); ok {
 		a.endWhatRuns(r, id)
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -197,6 +208,16 @@ func (a *API) endWhatRuns(r *http.Request, id string) {
 	if err != nil {
 		a.Logger.WarnContext(ctx, "what runs on a removed machine ends with its next poll",
 			slog.String("provider_id", id), slog.String("error", err.Error()))
+	}
+}
+
+// OtherComputer is the no to that question, so the page does not ask again:
+//
+//	POST /api/v1/provide/machines/{id}/other-computer
+//	-> 204, also if nobody asks
+func (a *API) OtherComputer(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/other-computer", map[string]any{}); ok {
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

@@ -277,6 +277,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/machines/{id}/switch-off", api.SwitchOff)
 				r.Post("/machines/{id}/pause", api.PauseMachine)
 				r.Post("/machines/{id}/program", api.WantProgram)
+				r.Post("/machines/{id}/other-computer", api.OtherComputer)
 				r.Delete("/machines/{id}", api.RemoveMachine)
 				// The token inside the install command on /onboard, and what
 				// became of it (#859).
@@ -365,6 +366,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/work/orders", api.Work("orders"))
 				r.Get("/work/days", api.Work("days"))
 				r.Get("/work/health", api.Work("health"))
+				r.Get("/ai/health", api.AIHealth)
 				r.Get("/abuse-queue", api.ListAbuseQueue)
 				// Operator earnings lookup (#758): the headline earnings
 				// + settled on-chain $GRID for ANY provider by UUID — the
@@ -381,7 +383,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/providers/{id}/build-trust", api.BuildTrust)
 				r.Put("/providers/{id}/build-trust", api.BuildTrust)
 				r.Post("/providers/{id}/removal", api.RemoveComputer)
-				// It gets nothing new, and what runs there goes to its end.
+				// It gets nothing new. What becomes of what runs there: store.Provider.Held of providers-svc.
 				r.Put("/providers/{id}/stop", api.StopComputer)
 				// Which version of iogridd the machines have and should have.
 				r.Get("/programs", api.Programs)
@@ -421,6 +423,15 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/people/{id}/requests/{request}/erase", api.ErasePerson)
 				r.Post("/people/{id}/requests/{request}/keep", api.KeepPerson)
 				r.Post("/people/{id}/requests/{request}/end", api.EndRequest)
+				// Who has told us that ioGrid was misused, over which computer, and what was done.
+				r.Get("/misuse", api.OfIdentity("/internal/v1/misuse"))
+				r.Post("/misuse", api.NoteMisuse)
+				r.Get("/misuse/{id}", api.OneMisuse)
+				r.Get("/misuse/{id}/exit", api.MisuseExit)
+				r.Post("/misuse/{id}/computers/{machine}/stop", api.StopComputerFor())
+				r.Post("/misuse/{id}/customers/{workspace}/stop", api.StopCustomerFor())
+				r.Post("/misuse/{id}/end", api.EndMisuse)
+				r.Post("/misuse/{id}/forget", api.ForgetWhoTold)
 			})
 
 			// /transparency ----------------------------------------------
@@ -481,7 +492,6 @@ func Mount(deps Deps) func(chi.Router) {
 			r.Route("/vpn", func(r chi.Router) {
 				r.Use(auth.RequireAuth)
 				r.Get("/account", api.GetVPNAccount)
-				r.Post("/upgrade", api.UpgradeVPN)
 				// config-for-platform proxies to vpn-gateway and streams
 				// the per-platform artefact (.conf | .mobileconfig | QR
 				// payload) straight to the browser.

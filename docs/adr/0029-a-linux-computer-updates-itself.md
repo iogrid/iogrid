@@ -17,7 +17,8 @@ the pauses, and what the account of `iogridd` can ask for. This says only what i
 
 **The way through an update is one piece of code for every system** (`daemon/crates/update`, a
 template method). A system says how it loads, checks, saves, changes and puts back. The Mac moved onto
-it with its tests unchanged. Windows can come to it with a service of its own.
+it with its tests unchanged. Windows came to it with a service of its own
+([ADR 0030](./0030-a-windows-computer-updates-itself.md)).
 
 ### Whose a file is
 
@@ -69,7 +70,7 @@ that lock in the programs of customers. So the way back needs no room.
 |---|---|---|
 | installed from the .deb or the .rpm | the package manager would put its own back | "It comes with the updates of this system, from its package manager." |
 | Alpine | the job is made of units of systemd | the install command |
-| the program lies in a folder that others than root can change | whoever can change the folder could change the program of root | the install command |
+| the program lies in a folder that others than root can change, also when that is `/usr/local/bin` | whoever can change the folder could change the program of root | the install command, which also says how to repair the folder |
 | a build without our key, and every version before this one | it knows no key | the install command, once |
 
 A computer has one such job. When two people have each their own service there, the last install
@@ -111,8 +112,8 @@ the job runs in them. Only the install command renews them, so a later version h
   ([installer/README.md](../../installer/README.md#release)).
 - Whoever loses the key reaches no Linux computer any more, except with the command. The second place
   is there for that: the next key should be in the programs before it is needed.
-- **Windows** still gets the command. It has the same list and the same signature; a service of its own
-  that makes the change is missing.
+- **Windows** has the same list and the same signature, and a service of its own that makes the change
+  ([ADR 0030](./0030-a-windows-computer-updates-itself.md)).
 - A customer's VPN connection stops for the seconds of the restart, as on a Mac.
 
 ## Not chosen

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,6 +74,37 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestSignedBy(t *testing.T) {
+	keyA, derA := newKey(t)
+	keyB, derB := newKey(t)
+	fromA, _ := Token(provA, keyA)
+	fromB, _ := Token(provA, keyB)
+	of := func(keys ...[]byte) func(string) [][]byte {
+		return func(id string) [][]byte {
+			if id != provA {
+				t.Errorf("asked for %q", id)
+			}
+			return keys
+		}
+	}
+	for name, c := range map[string]struct {
+		token string
+		keys  [][]byte
+		want  string
+	}{
+		"one of two":   {fromA, [][]byte{derB, derA}, provA},
+		"none of them": {fromB, [][]byte{derA, {}}, ""},
+		"no key there": {fromA, nil, ""},
+		"no token":     {"iog_1", [][]byte{derA}, ""},
+		"half a token": {fromA[:60], [][]byte{derA}, ""},
+		"empty":        {"", [][]byte{derA}, ""},
+	} {
+		if got := SignedBy(c.token, of(c.keys...)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // The same format made without this package: OpenSSL signed the message with a
 // key that no longer exists. The daemon signs with ring, in Rust.
 func TestVerifyForeignSignature(t *testing.T) {
@@ -107,6 +139,13 @@ func TestAuthenticateStatus(t *testing.T) {
 	}
 }
 
+// remoteKeys is Remote.Key with a clock.
+func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
+	r := NewRemote(providersURL, serviceToken, EveryKind)
+	r.now = now
+	return r.Key
+}
+
 func TestRemoteKeys(t *testing.T) {
 	_, der := newKey(t)
 	calls, status := 0, http.StatusOK
@@ -121,12 +160,12 @@ func TestRemoteKeys(t *testing.T) {
 			return
 		}
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
 
-	keys := RemoteKeys(srv.URL+"/", "s3cret")
+	keys := RemoteKeys(srv.URL+"/", "s3cret", KindProgram)
 	for i := 0; i < 2; i++ {
 		if got, err := keys(ctx, provA); err != nil || string(got) != string(der) {
 			t.Fatalf("lookup %d: %v", i, err)
@@ -139,14 +178,14 @@ func TestRemoteKeys(t *testing.T) {
 		t.Errorf("unknown provider: %v", err)
 	}
 	// Whatever else goes wrong must not look like a refusal, and must not pass.
-	if _, err := RemoteKeys(srv.URL, "wrong")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys(srv.URL, "wrong", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("wrong service token: %v", err)
 	}
-	if _, err := RemoteKeys("", "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys("", "s3cret", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("no URL: %v", err)
 	}
 	status = http.StatusBadGateway
-	if _, err := RemoteKeys(srv.URL, "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys(srv.URL, "s3cret", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("providers-svc in trouble: %v", err)
 	}
 }
@@ -172,7 +211,7 @@ func TestRemoteKeys_Outage(t *testing.T) {
 			status = http.StatusNotFound
 		}
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	ctx := context.Background()
@@ -252,7 +291,7 @@ func TestRemoteKeys_HangingProvidersSvc(t *testing.T) {
 			<-r.Context().Done()
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -277,7 +316,7 @@ func TestRemoteKeys_Removed(t *testing.T) {
 		if removed.Load() {
 			w.WriteHeader(http.StatusGone)
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: der})
 	}))
 	defer srv.Close()
 	clock := time.Now()
@@ -307,6 +346,190 @@ func TestRemoteKeys_Removed(t *testing.T) {
 	}
 }
 
+// A host is set up again: its new key counts at once, and with it the old one ends here too. Wrong signatures do not
+// become questions to providers-svc.
+func TestRemoteKeys_SetUpAgain(t *testing.T) {
+	oldKey, oldDER := newKey(t)
+	newOne, newDER := newKey(t)
+	wrong, _ := newKey(t)
+	var calls atomic.Int64
+	var again, slow, away atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		if slow.Load() {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if away.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		der := oldDER
+		if again.Load() {
+			der = newDER
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der, Limits: true})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	token := func(key *ecdsa.PrivateKey) string {
+		t.Helper()
+		tok, err := Token(provA, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	let := func(when string, key *ecdsa.PrivateKey, want error, asks int64) {
+		t.Helper()
+		before := calls.Load()
+		if _, err := Verify(context.Background(), token(key), keys); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", when, err, want)
+		}
+		if got := calls.Load() - before; got != asks {
+			t.Errorf("%s: %d questions to providers-svc, want %d", when, got, asks)
+		}
+	}
+	// atOnce sends it 20 times together, while providers-svc is slow.
+	atOnce := func(when string, key *ecdsa.PrivateKey, want error) {
+		t.Helper()
+		slow.Store(true)
+		defer slow.Store(false)
+		before, tok := calls.Load(), token(key)
+		var all sync.WaitGroup
+		for i := range 20 {
+			all.Go(func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if i == 0 { // hangs up, and the others learn it all the same
+					time.AfterFunc(50*time.Millisecond, cancel)
+				}
+				if _, err := Verify(ctx, tok, keys); !errors.Is(err, want) && ctx.Err() == nil {
+					t.Errorf("%s: %v, want %v", when, err, want)
+				}
+			})
+			// It is the one that asks. A second is enough: where nobody asks, the count below says so.
+			for tries := 0; i == 0 && calls.Load() == before && tries < 1000; tries++ {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		all.Wait()
+		if got := calls.Load() - before; got != 1 {
+			t.Errorf("%s: %d questions to providers-svc, want 1", when, got)
+		}
+	}
+	let("the program from before", oldKey, nil, 1)
+	again.Store(true)
+	clock = clock.Add(keyPause - time.Millisecond)
+	let("the new one, in the same moment", newOne, ErrInvalid, 0)
+	clock = clock.Add(time.Millisecond)
+	// The daemon begins several things at once, and one of them waits ten minutes after a 401.
+	atOnce("the new one", newOne, nil)
+	let("the new one, after that", newOne, nil, 0)
+	let("the program from before, after that", oldKey, ErrInvalid, 0)
+	clock = clock.Add(keyPause)
+	let("somebody", wrong, ErrInvalid, 1)
+	for range 20 {
+		let("somebody, over and over", wrong, ErrInvalid, 0)
+	}
+	clock = clock.Add(keyPause)
+	atOnce("many wrong ones", wrong, ErrInvalid)
+
+	// Nobody can say whether there is a new key: then it is no refusal.
+	clock = clock.Add(keyPause)
+	away.Store(true)
+	let("another key in an outage", wrong, errOutage, 1)
+	let("another key in an outage, once more", wrong, errOutage, 0)
+	let("the known one in an outage", newOne, nil, 0)
+	away.Store(false)
+	clock = clock.Add(keyPause)
+	let("another key after the outage", wrong, ErrInvalid, 1)
+	let("the known one after the outage", newOne, nil, 0)
+}
+
+// A stream asks whether its key still counts. The minute of the cache must not answer for the key from before.
+func TestNewest(t *testing.T) {
+	oldKey, oldDER := newKey(t)
+	newOne, newDER := newKey(t)
+	var again, away atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		der := oldDER
+		if again.Load() {
+			der = newDER
+		}
+		if away.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: der, Limits: true})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	old, _ := Token(provA, oldKey)
+	fresh, _ := Token(provA, newOne)
+	ctx := context.Background()
+	still := func(when, token string, want error) {
+		t.Helper()
+		if _, err := Verify(Newest(ctx), token, keys); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", when, err, want)
+		}
+	}
+	if _, err := Verify(ctx, old, keys); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(keyPause)
+	still("nothing has happened", old, nil)
+	again.Store(true)
+	clock = clock.Add(keyPause)
+	if _, err := Verify(ctx, old, keys); err != nil {
+		t.Errorf("a new call, by the cache: %v", err)
+	}
+	away.Store(true)
+	still("nobody can say", old, errOutage)
+	away.Store(false)
+	clock = clock.Add(keyPause)
+	still("the machine was set up again", old, ErrInvalid)
+	still("its new program", fresh, nil)
+	if _, err := Verify(ctx, old, keys); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a new call after that: %v", err)
+	}
+}
+
+// Whoever waits for an answer that is none, like a 429, must not hear that his credential is wrong: the program then
+// waits ten minutes.
+func TestRemoteKeys_AnAnswerThatIsNone(t *testing.T) {
+	_, oldDER := newKey(t)
+	newOne, _ := newKey(t)
+	var odd atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if odd.Load() {
+			time.Sleep(100 * time.Millisecond)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: oldDER, Limits: true})
+	}))
+	defer srv.Close()
+	clock := time.Now()
+	keys := remoteKeys(srv.URL, "s3cret", func() time.Time { return clock })
+	tok, _ := Token(provA, newOne)
+	if _, err := Verify(context.Background(), tok, keys); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("decided: %v", err)
+	}
+	clock = clock.Add(keyPause)
+	odd.Store(true)
+	var all sync.WaitGroup
+	for range 10 {
+		all.Go(func() {
+			if _, err := Verify(context.Background(), tok, keys); err == nil || errors.Is(err, ErrInvalid) {
+				t.Errorf("not decided: %v", err)
+			}
+		})
+	}
+	all.Wait()
+}
+
 // A provider that an administrator has stopped by hand still connects, and what the last answer said of
 // it counts as long as its key does.
 func TestRemote_Held(t *testing.T) {
@@ -316,11 +539,11 @@ func TestRemote_Held(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: []byte("key"), Held: held})
 	}))
 	defer srv.Close()
 	clock := time.Now()
-	r := NewRemote(srv.URL, "s3cret")
+	r := NewRemote(srv.URL, "s3cret", EveryKind)
 	r.now = func() time.Time { return clock }
 	const id = "11111111-1111-4111-8111-111111111111"
 	if r.Held(id) {
@@ -348,11 +571,11 @@ func TestRemote_HeldNow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		asked++
 		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(PublicKey{PublicKey: []byte("key"), Held: held})
+		_ = json.NewEncoder(w).Encode(PublicKey{Limits: true, PublicKey: []byte("key"), Held: held})
 	}))
 	defer srv.Close()
 	clock := time.Now()
-	r := NewRemote(srv.URL, "s3cret")
+	r := NewRemote(srv.URL, "s3cret", EveryKind)
 	r.now = func() time.Time { return clock }
 	const id = "11111111-1111-4111-8111-111111111111"
 	is := func(when string, answers int, says, want bool, questions int) {

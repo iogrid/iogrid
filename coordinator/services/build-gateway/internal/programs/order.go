@@ -13,7 +13,7 @@ type Order struct {
 	// Image is in a registry that everybody can read. A tag becomes its digest when the order is taken, so
 	// that all copies are the same.
 	Image string `json:"image"`
-	// Processor is amd64 or arm64; "" is taken as amd64.
+	// Processor is amd64 or arm64; "": whatever the image is for, so that every computer that can run it may get it.
 	Processor string `json:"processor,omitempty"`
 	CPUs      int    `json:"cpus,omitempty"`       // 0: 1
 	MemoryMiB int    `json:"memory_mib,omitempty"` // 0: 2048 for each processor
@@ -73,11 +73,11 @@ var (
 	country   = regexp.MustCompile(`^[A-Z]{2}$`)
 )
 
+// processors that the computers of ioGrid have.
+var processors = []string{"amd64", "arm64"}
+
 // Complete fills in what the order leaves open, and then says what is wrong with it.
 func (o *Order) Complete() error {
-	if o.Processor == "" {
-		o.Processor = "amd64"
-	}
 	if o.CPUs == 0 {
 		o.CPUs = 1
 	}
@@ -96,7 +96,7 @@ func (o *Order) Complete() error {
 	}{
 		{o.Name != "" && !nameForm.MatchString(o.Name), "name", "must have 1 to 63 letters, digits, spaces, dots or lines"},
 		{!imageForm.MatchString(o.Image), "image", "must be the name of an image, for example ghcr.io/example/app:1"},
-		{o.Processor != "amd64" && o.Processor != "arm64", "processor", "must be amd64 or arm64"},
+		{o.Processor != "" && !slices.Contains(processors, o.Processor), "processor", "must be amd64 or arm64, or be left out"},
 		{o.CPUs < 1 || o.CPUs > MaxCPUs, "cpus", "must be 1 to 32"},
 		{o.MemoryMiB < 128 || o.MemoryMiB > MaxMemoryMiB, "memory_mib", "must be 128 to 131072"},
 		{o.CardMemoryMiB < 0 || o.CardMemoryMiB > MaxCardMemoryMiB, "card_memory_mib", "must be 0 to 49152"},

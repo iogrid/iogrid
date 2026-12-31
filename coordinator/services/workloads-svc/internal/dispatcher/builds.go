@@ -15,6 +15,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // Builds for the iPhone and for Android wait in one queue, and the Macs fetch them (ADR 0003,
@@ -118,6 +119,9 @@ type Trust struct {
 	Cut      bool   `json:"cut"`
 	Paused   bool   `json:"paused"` // by its owner on the website
 	Held     bool   `json:"held"`   // by an administrator
+	// SetUpAt is when the machine was set up again, zero if it never was. The program that is there since then knows
+	// nothing of what came before.
+	SetUpAt time.Time `json:"set_up_at"`
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
 	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
@@ -215,6 +219,9 @@ const takenByPhones = "all places are taken by phones in use"
 
 // waitingFor is what the customer reads about a build that waits.
 func waitingFor(w *store.Workload, f fit) string {
+	if f == notOffered && w.Demo() && w.Type == store.TypeIOSBuild {
+		return "the connected Macs take no iPhones that somebody opens"
+	}
 	switch w.Type {
 	case store.TypeAndroidBuild:
 		return waitingForAndroid[f]
@@ -258,7 +265,7 @@ var waitingForAndroid = map[fit]string{
 // take an Android build for one of its own.
 func entrusted(m store.Mac, w *store.Workload) fit {
 	switch {
-	case !m.Takes(w.Platform()):
+	case !m.Takes(w.Platform()), m.NoPhones && w.Demo():
 		return notOffered
 	case w.NeedsTrustedMac() && !m.Trusted:
 		return notTrusted
@@ -389,6 +396,7 @@ func (d *D) connected(ctx context.Context) ([]store.Mac, map[string]load, error)
 	}
 	for i, m := range macs {
 		l := loads[m.ProviderID]
+		macs[i].NoPhones = d.noPhones(ctx, m.ProviderID)
 		macs[i].MemoryMiB += l.memory
 		if !strings.HasPrefix(m.CannotBuild, fullWord) {
 			continue
@@ -440,13 +448,31 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
 	}
+	if live, err = d.setUpAgain(ctx, m.ProviderID, t, live); err != nil {
+		return nil, nil, err
+	}
+	limit, err := d.limit(ctx, m.ProviderID)
+	if err != nil {
+		return nil, nil, err // it could be one that may not have what it asks for
+	}
+	if !limit.Allows(providerauth.KindProgram) {
+		if live, err = d.withoutPrograms(ctx, live); err != nil || m.Part() == store.PartPrograms {
+			return nil, nil, err
+		}
+	}
+	if limit != nil {
+		if live, err = d.withoutPhones(ctx, live); err != nil {
+			return nil, nil, err
+		}
+	}
+	m = within(limit, m)
 	if why := t.nothingNew(); why != "" {
 		m.CannotBuild = why // whatever its program says of itself
 		m.Program = store.Offer{}
 	}
 	// Without an answer nobody is trusted here, and the store keeps what was known: the copies of a program are kept
 	// apart by it.
-	m.Trusted, m.OwnerUserID, m.TrustUnknown = t.Trusted, t.OwnerUserID, trustErr != nil
+	m.Trusted, m.OwnerUserID, m.TrustUnknown, m.SetUpAt = t.Trusted, t.OwnerUserID, trustErr != nil, t.SetUpAt
 	// Also of one that takes nothing new at the moment: its programs go on.
 	if slices.Contains(m.Platforms, store.PlatformProgram) {
 		m.Country = t.Country
@@ -615,6 +641,65 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		}
 	}
 	return active, handovers, nil
+}
+
+// kindOf names the platforms as a limit does.
+var kindOf = map[string]string{
+	store.PlatformIOS: providerauth.KindIOSBuild, store.PlatformAndroid: providerauth.KindAndroidBuild, store.PlatformProgram: providerauth.KindProgram,
+}
+
+// within is a Mac that takes of what it says only what its limit allows. A limit names builds, and a phone that
+// somebody opens is none: it runs a stranger's app until he ends it.
+func within(limit providerauth.Limit, m store.Mac) store.Mac {
+	if limit == nil {
+		return m
+	}
+	m.NoPhones = true
+	if m.Platforms == nil {
+		m.Platforms = []string{store.PlatformIOS}
+	}
+	m.Platforms = slices.DeleteFunc(slices.Clone(m.Platforms), func(p string) bool { return !limit.Allows(kindOf[p]) })
+	return m
+}
+
+// noPhones is what within says of a Mac that is not asking now. If nobody can say it, no phone waits for that Mac.
+func (d *D) noPhones(ctx context.Context, providerID string) bool {
+	limit, err := d.limit(ctx, providerID)
+	return err != nil || limit != nil
+}
+
+// withoutPrograms takes all customers' programs from a machine that may have none, and returns the rest of what it has.
+func (d *D) withoutPrograms(ctx context.Context, live []*store.Assignment) (rest []*store.Assignment, err error) {
+	for _, a := range live {
+		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
+		if err != nil {
+			return nil, err
+		}
+		if w.Type != store.TypeProgram {
+			rest = append(rest, a)
+		} else if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err != nil {
+			return nil, err
+		}
+	}
+	return rest, nil
+}
+
+// withoutPhones is withoutPrograms for the phones that people have opened. A build goes to its end, and a phone has none
+// of its own.
+func (d *D) withoutPhones(ctx context.Context, live []*store.Assignment) (rest []*store.Assignment, err error) {
+	var phones []*store.Assignment
+	for _, a := range live {
+		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
+		if err != nil {
+			return nil, err
+		}
+		if w.Demo() {
+			phones = append(phones, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return rest, d.takeAll(ctx, phones, "the %s is not for phones any more")
 }
 
 // backAt tells since when a Mac that asks now is back, zero if it never was away. One that nobody knows yet

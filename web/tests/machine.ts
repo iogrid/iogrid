@@ -16,6 +16,8 @@ export class Machine {
     private readonly request: APIRequestContext,
     private readonly name: string,
     private readonly keyFile: string,
+    /** The mark of its hardware, which stays when it is set up again. */
+    private readonly mark?: string,
   ) {
     this.csr = execFileSync(
       "openssl",
@@ -30,7 +32,7 @@ export class Machine {
   /** What `iogridd pair` asks for; returns the HTTP status. */
   async pair(token: string): Promise<number> {
     const answer = await this.request.post(`${PROVIDERS}/api/v1/providers/pair`, {
-      data: { pairing_token: token, csr_pem: this.csr, display_name: this.name },
+      data: { pairing_token: token, csr_pem: this.csr, display_name: this.name, computer_mark: this.mark },
     });
     if (answer.ok()) this.id = (await answer.json()).provider_id;
     return answer.status();

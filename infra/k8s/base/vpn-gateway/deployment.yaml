@@ -60,7 +60,7 @@ spec:
       containers:
         - name: vpn-gateway
           image: harbor.openova.io/iogrid/vpn-gateway@sha256:fa1228b1a9be38965289b7c4833ead9ffdea20ba163c17eb3e7a036b1e31e160
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

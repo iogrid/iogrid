@@ -46,6 +46,10 @@ var standings = map[string]standing{
 	"POST /people/{id}/requests/{request}/erase": {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
 	"POST /people/{id}/requests/{request}/keep":  {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
 	"POST /people/{id}/requests/{request}/end":   {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
+
+	"POST /misuse/{id}/computers/{machine}/stop":   {computers, "/internal/v1/providers/{machine}/build-trust", map[string]any{"held": false}},
+	"POST /misuse/{id}/customers/{workspace}/stop": {ledger, "/v1/credit/accounts/{workspace}/balance", map[string]any{"frozen": false}},
+	"POST /misuse/{id}/end":                        {register, "/internal/v1/misuse/{id}", map[string]any{"ended_how": "open"}},
 }
 
 // stands reads that. It returns nil when there is nothing to read or the service does not say: the act

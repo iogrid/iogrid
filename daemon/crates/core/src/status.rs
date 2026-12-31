@@ -6,22 +6,28 @@
 use std::time::Duration;
 
 use iogrid_transport::identity::IdentityBundle;
+use iogrid_ui_bridge::Free;
 use iogrid_workload_ios::RunnerChoice;
 
 use crate::{DaemonConfig, DaemonStateView};
 
 /// What a person reads after `iogridd pause`.
-pub const PAUSED: &str = "Paused: this machine takes no builds and no traffic any more, also \
-                          after a restart. A build that runs now goes on to its end. To go \
-                          on: iogridd resume";
+pub const PAUSED: &str = "Paused: this machine takes nothing new, also after a restart. What is \
+                          open for customers goes on to its end: a build, a phone, a \
+                          connection. Their programs end now, and so does the way out for your \
+                          own iPhone. To go on: iogridd resume";
 /// What a person reads after `iogridd resume`.
 pub const RESUMED: &str = "This machine works again.";
+
+/// How `iogridd free` ends when somebody still works here. The installer waits then, and takes every
+/// other code for a program that does not know the question.
+pub const BUSY: i32 = 5;
 
 /// Answer to `iogridd status`.
 #[derive(Debug, Clone)]
 pub enum Health {
     /// The daemon runs with the identity in the state folder.
-    Ready(DaemonStateView),
+    Ready(Box<DaemonStateView>),
     /// The daemon runs, but not as the machine in the state folder. The text
     /// says why and what to do.
     NotPaired(&'static str),
@@ -91,6 +97,10 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
             if !view.programs.is_empty() {
                 words += &format!("\nprograms: {}", view.programs);
             }
+            if !view.here.is_empty() {
+                // The installer looks for the first words.
+                words += &format!("\nrunning for customers: {}", view.here);
+            }
             if let Some(key) = iogrid_workload_ios::key_in_use(&cfg.state_dir) {
                 words += &format!("\nkey under the results of builds: {key}");
             }
@@ -119,12 +129,13 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
 fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
     let why = match reason {
         "manually_paused" => {
-            let paused = "You have paused this machine: it takes no builds and no traffic. To \
-                          go on: iogridd resume";
+            let paused = "You have paused this machine: it takes nothing new, and what is open \
+                          goes on to its end. To go on: iogridd resume";
             return Some(paused.into());
         }
         "operations_pause" => {
-            let paused = "iogrid has paused this machine: it takes no builds and no traffic now";
+            let paused = "iogrid has paused this machine: it takes nothing new now, and what is \
+                          open goes on to its end";
             return Some(paused.into());
         }
         "user_active" => "somebody uses this machine (idle_only)",
@@ -147,6 +158,17 @@ pub async fn pause(cfg: &DaemonConfig, on: bool) -> Result<(), String> {
 /// Take the new version that is there. Returns what the owner reads.
 pub async fn update(cfg: &DaemonConfig) -> Result<String, String> {
     say(cfg, "update", &serde_json::Value::Null).await
+}
+
+/// Take nothing new for some minutes, and hear whether somebody is still here.
+pub async fn free(cfg: &DaemonConfig) -> Result<Free, String> {
+    let answer = say(cfg, "free", &serde_json::Value::Null).await?;
+    serde_json::from_str(&answer).map_err(|e| e.to_string())
+}
+
+/// What `iogridd free` prints, and its exit code.
+pub fn whether_free(free: &Free) -> (&str, i32) {
+    (&free.here, if free.free { 0 } else { BUSY })
 }
 
 /// Say something to the daemon that belongs to this state folder.
@@ -199,7 +221,7 @@ pub async fn check(cfg: &DaemonConfig) -> Health {
             "the program runs with an older identity than the one on disk; restart it",
         );
     }
-    Health::Ready(view)
+    Health::Ready(Box::new(view))
 }
 
 /// `GET /state` on the local UI bridge.
@@ -365,6 +387,14 @@ mod tests {
                 "{said}"
             );
             assert_eq!(code, 0);
+            // What is open is not cut, so no sentence says that there is no traffic any more.
+            for says in [second, PAUSED] {
+                assert_eq!(
+                    says.contains("goes on to its end"),
+                    !says.starts_with("Traffic"),
+                    "{says}"
+                );
+            }
         }
     }
 
@@ -400,6 +430,33 @@ mod tests {
         assert!(update(&cfg).await.is_err(), "without the bearer");
         IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
         assert_eq!(update(&cfg).await.unwrap(), "Version 9.0.1 comes now.");
+    }
+
+    #[tokio::test]
+    async fn the_installer_hears_what_still_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let view = DaemonStateView {
+            provider_id: ID.into(),
+            update: "Version 9.0.1 is there.".into(),
+            ..Default::default()
+        };
+        let mut bridge = BridgeState::new(view).with_bearer_token(Some("secret".into()));
+        let here = "a phone since 14:05";
+        bridge.here = Some(std::sync::Arc::new(move || here.into()));
+        bridge.free = Some(std::sync::Arc::new(move || Free {
+            free: false,
+            here: here.into(),
+        }));
+        tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
+        let cfg = machine(dir.path(), addr, true);
+        assert!(free(&cfg).await.is_err(), "without the bearer");
+        IdentityBundle::save_bearer(dir.path(), "secret").unwrap();
+        assert_eq!(whether_free(&free(&cfg).await.unwrap()), (here, BUSY));
+        let (said, code) = report(&cfg).await;
+        let line = "\nrunning for customers: a phone since 14:05\nVersion 9.0.1 is there.";
+        assert!(said.ends_with(line) && code == 0, "{said}");
     }
 
     #[tokio::test]

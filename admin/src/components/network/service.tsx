@@ -5,38 +5,21 @@ import * as React from "react";
 import { Head, Section, Trouble } from "@/design";
 import { read, useLook } from "@/lib/look";
 
-import { type BuildHealth, type BuildSpan, kindName, type VpnSpan } from "./data";
-import { duration, NO } from "./network";
-import { Table } from "./table";
+import { Answers } from "./answers";
+import { type AiReport, type BuildHealth, type BuildSpan, kindName, type VpnSpan } from "./data";
+import { NO } from "./network";
+import { dayName, type Line, ms, Numbers, number, share, spanName, within } from "./numbers";
 
 const EVERY = 300_000;
 
-const number = (n: number) => n.toLocaleString("en-US");
-/** "93 (98 %)". One that failed is never 100 % of the others. */
-const share = (n: number, all: number) => (all ? `${number(n)} (${n === all ? 100 : Math.min(99, Math.round((n / all) * 100))} %)` : number(n));
-const within = (seconds?: number) => (seconds === undefined ? <span className="soft">not known</span> : duration(Math.max(1, Math.round(seconds))));
-
-type Line = [name: string, values: React.ReactNode[]];
-
-/** One line for each number, one column for each span of time. */
-const Numbers = ({ about, hours, lines }: { about: string; hours: number[]; lines: Line[] }) => (
-  <Table label={about} heads={[about, ...hours.map((h) => (h === 24 ? "24 hours" : `${h / 24} days`))]} ends={hours.length}>
-    {lines.map(([name, values]) => (
-      <tr key={name}>
-        <th scope="row" style={{ fontWeight: 400 }}>{name}</th>
-        {values.map((value, i) => <td key={hours[i]} className="n">{value}</td>)}
-      </tr>
-    ))}
-  </Table>
-);
-
-/** How many connections and builds worked, and how long they took. Sums only: nobody can be seen here. */
+/** How many connections, builds and answers of the AI worked, and how long they took. Sums only: nobody can be seen here. */
 export function Service() {
   const vpn = useLook(() => read<{ spans: VpnSpan[] }>("/api/v1/admin/network/health"), EVERY);
   const work = useLook(() => read<{ spans: BuildSpan[] }>("/api/v1/admin/work/health"), EVERY);
+  const ai = useLook(() => read<AiReport>("/api/v1/admin/ai/health"), EVERY);
   return (
     <>
-      <Head title="How the service does" lead="How many connections and builds worked in the last 24 hours and the last 7 days, and how long they took." back={{ href: "/network", word: "Network" }} />
+      <Head title="How the service does" lead="How many connections, builds and answers of the AI worked in the last 24 hours and the last 7 days, and how long they took." back={{ href: "/network", word: "Network" }} />
       <div className="sec end">
         <Section title="Connections of the VPN">
           {vpn.error ? <Trouble>The connections could not be loaded: {vpn.error}</Trouble> : null}
@@ -45,6 +28,10 @@ export function Service() {
         <Section title="Builds">
           {work.error ? <Trouble>The builds could not be loaded: {work.error}</Trouble> : null}
           {work.data ? <Builds spans={work.data.spans} /> : work.error ? null : <Wait />}
+        </Section>
+        <Section title="Answers of the AI">
+          {ai.error ? <Trouble>The answers of the AI could not be loaded: {ai.error}</Trouble> : null}
+          {ai.data ? <Answers report={ai.data} /> : ai.error ? null : <Wait />}
         </Section>
       </div>
     </>
@@ -69,7 +56,7 @@ function Vpn({ spans }: { spans: VpnSpan[] }) {
   ];
   return (
     <>
-      <Numbers about="VPN" hours={spans.map((s) => s.hours)} lines={lines} />
+      <Numbers about="VPN" columns={spans.map((s) => spanName(s.hours))} lines={lines} />
       <p className="soft" style={{ marginTop: 16, maxWidth: 760 }}>
         Connected means that the phone and the computer agreed on their keys. The last two minutes are left out: a computer reports once a minute. A time is right to about a second. Phones that were turned away are counted by whole days,
         {" "}from the begin of {days.map(dayName).join(" and of ")} on (UTC).
@@ -78,8 +65,6 @@ function Vpn({ spans }: { spans: VpnSpan[] }) {
   );
 }
 
-const ms = (value?: number) => (value === undefined ? undefined : value / 1000);
-const dayName = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 
 const NONE: Omit<BuildHealth, "kind"> = { ordered: 0, succeeded: 0, failed_theirs: 0, failed_ours: 0, failed_unknown: 0, cancelled: 0, open: 0 };
 
@@ -105,7 +90,7 @@ function Builds({ spans }: { spans: BuildSpan[] }) {
         ];
         return (
           <div key={kind} style={{ marginBottom: 32 }}>
-            <Numbers about={`${kindName(kind)}s`} hours={spans.map((s) => s.hours)} lines={lines} />
+            <Numbers about={`${kindName(kind)}s`} columns={spans.map((s) => spanName(s.hours))} lines={lines} />
           </div>
         );
       })}

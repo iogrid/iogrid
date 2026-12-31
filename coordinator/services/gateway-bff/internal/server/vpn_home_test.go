@@ -40,6 +40,9 @@ func (ownComputers) ListProviders(_ context.Context, r *providersv1.ListProvider
 	return &providersv1.ListProvidersResponse{Providers: []*providersv1.Provider{
 		{Id: &commonv1.UUID{Value: study}, DisplayName: "Study", NetworkInfo: in("DE"), LastSeenAt: timestamppb.Now(), HostInfo: &providersv1.HostInfo{Platform: providersv1.Platform_PLATFORM_WINDOWS}},
 		{Id: &commonv1.UUID{Value: laptop}, NetworkInfo: in("OM"), LastSeenAt: timestamppb.New(time.Now().Add(-time.Hour))},
+		// It was added for iPhone builds and nothing else: no page offers it for the VPN.
+		{Id: &commonv1.UUID{Value: "44444444-4444-4444-8444-444444444444"}, NetworkInfo: in("DE"), LastSeenAt: timestamppb.Now(),
+			OnlyKinds: &providersv1.Limit{Kinds: []commonv1.WorkloadType{commonv1.WorkloadType_WORKLOAD_TYPE_IOS_BUILD}}},
 	}}, nil
 }
 
@@ -105,7 +108,7 @@ func TestVPNThroughOnesOwnHome(t *testing.T) {
 	if c := is.Computers[1]; c.ID != laptop || c.Name == "" || c.System != "" || c.There || c.Yes || c.Offered {
 		t.Errorf("%+v", c)
 	}
-	if want := []string{"GET " + internal + "?computer=" + study + "&computer=" + laptop}; !slices.Equal(calls, want) {
+	if want := []string{"GET " + internal + "?computer=" + study + "&computer=" + laptop + "&computer=44444444-4444-4444-8444-444444444444"}; !slices.Equal(calls, want) {
 		t.Errorf("%q", calls)
 	}
 

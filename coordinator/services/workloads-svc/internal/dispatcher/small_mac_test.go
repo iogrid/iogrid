@@ -37,9 +37,8 @@ func TestMemory_OnlyPhonesOn8GB(t *testing.T) {
 			phone := e.gets(d, e.smallMac(4096), first)[0]
 			e.report(d, phone, store.StatusRunning)
 			e.gets(d, e.smallMac(0))
-			for _, w := range []*store.Workload{iphone, onIPhone} {
-				e.says(d, w, waitingForIOS[notOffered])
-			}
+			e.says(d, iphone, waitingForIOS[notOffered])
+			e.says(d, onIPhone, "the connected Macs take no iPhones that somebody opens")
 			e.says(d, build, waitingForAndroid[noMemory])
 			e.says(d, second, waitingForAndroid[phones])
 

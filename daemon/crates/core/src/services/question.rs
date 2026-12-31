@@ -34,6 +34,11 @@ impl Services {
     /// What the person at this Mac is asked now. `None`: nothing.
     pub(crate) async fn question(&self) -> Option<Window> {
         let config = DaemonConfig::read(&self.state_dir).ok()?;
+        if self.has_said_no(&config) {
+            // There may be room for it by now.
+            let _ = self.connector.was_asked().await;
+            return None;
+        }
         if config.asked_about_models || !status::is_paired(&config) {
             return None;
         }
@@ -53,12 +58,17 @@ impl Services {
         // Else a yes that has looked already passes a no that is stored in that moment.
         let _one = self.one_answer.lock().await;
         if !yes {
+            // First of all, for on a full disk nothing is stored.
+            *self.said_no.lock() = DaemonConfig::read(&self.state_dir)
+                .ok()
+                .map(|config| config.provider_id);
             self.connector.was_asked().await?;
             return Ok(None);
         }
         let config = DaemonConfig::read(&self.state_dir).map_err(|e| format!("{e:#}"))?;
         // A yes in the window of somebody else counts no more after the first no.
-        let is_asked = config.programs || !config.asked_about_models;
+        let has_said_no = config.asked_about_models || self.has_said_no(&config);
+        let is_asked = config.programs || !has_said_no;
         if !is_asked || !status::is_paired(&config) {
             return Err(NOT_ASKED.into());
         }
@@ -66,6 +76,12 @@ impl Services {
         self.does(What::Models { on: true }, &looks, installed)
             .await?;
         Ok(Some(it_is_on(&config, &looks)))
+    }
+
+    /// Whether somebody has said no since this program has started, stored or not. With another account this is the
+    /// machine of somebody else, who has said nothing yet.
+    fn has_said_no(&self, config: &DaemonConfig) -> bool {
+        self.said_no.lock().as_ref() == Some(&config.provider_id)
     }
 
     async fn looks(&self, config: &DaemonConfig) -> Looks {
@@ -239,6 +255,37 @@ mod tests {
         assert_eq!(presses(&by_question, true).await, next);
         assert_eq!(presses(&by_question, false).await, nothing());
         assert!(config(&by_question).programs);
+    }
+
+    /// On a full disk a no counts all the same, and it is stored as soon as there is room.
+    #[tokio::test]
+    async fn a_no_that_cannot_be_stored_counts() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let may = |service: &Service, mode| {
+            fs::set_permissions(service.dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let service = mac(true);
+        may(&service, 0o500);
+        let no = presses(&service, false).await;
+        let why = no["error"].as_str().unwrap();
+        assert!(why.contains("could not store"), "{why}");
+        // Neither the next look nor a yes in the window of somebody else goes behind it.
+        assert_eq!(asks(&service).await, nothing());
+        assert_eq!(presses(&service, true).await["error"], NOT_ASKED);
+        assert!(!config(&service).asked_about_models && !config(&service).programs);
+        may(&service, 0o700);
+        assert_eq!(asks(&service).await, nothing());
+        assert!(config(&service).asked_about_models);
+
+        // It is no answer of whoever has this Mac after him.
+        let service = mac(true);
+        may(&service, 0o500);
+        presses(&service, false).await;
+        may(&service, 0o700);
+        let mut next = config(&service);
+        next.provider_id = "p2".into();
+        next.save().unwrap();
+        assert!(is_asked(&asks(&service).await));
     }
 
     /// Two people have the window open, and the no of the first one is not stored yet.

@@ -95,7 +95,9 @@ func (w *workshop) now() time.Time { return time.Now().Add(time.Duration(w.ahead
 
 func (w *workshop) replica() *install.Service {
 	s := install.New(install.Options{Store: store.NewPostgres(w.pool, w.now), Builds: oneApp{apptest.Archive("Demo", "org.example.demo", "1", nil)}, Storage: w.files, Now: w.now,
-		TrustedSince: func(context.Context, string) (time.Time, error) { return time.Unix(1, 0), nil }, Logger: slog.New(slog.DiscardHandler)})
+		Trust: func(context.Context, string) (install.Trust, error) {
+			return install.Trust{Since: time.Unix(1, 0)}, nil
+		}, Logger: slog.New(slog.DiscardHandler)})
 	w.Cleanup(func() { _ = s.Close(context.Background()) })
 	return s
 }

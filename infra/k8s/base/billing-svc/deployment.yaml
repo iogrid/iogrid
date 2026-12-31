@@ -54,12 +54,12 @@ spec:
           #   (a) the deployment is bit-exact reproducible from `git show`
           #   (b) the kustomize-controller detects the change on the next
           #       5m reconcile interval (gitops/flux/iogrid-kustomization.yaml)
-          #   (c) imagePullPolicy: Always belt-and-braces guarantees the
-          #       node pulls the digest even when the tag string is unchanged
+          #   (c) the node fetches it only once: a digest never changes, and so a start
+          #       does not need the registry.
           # Refs #335 (and #324, which depends on this loop to actually
           # ship the new EarningsService RPCs to prod).
           image: harbor.openova.io/iogrid/billing-svc@sha256:7f8ed97ee8b7d750561259c5238547a499e15b0bd9575a67f275b58d7d2034ff
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

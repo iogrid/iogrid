@@ -1,0 +1,68 @@
+# The disk of the machine that a customer's program runs in on a Mac (docs/adr/0027). iogridd has its checksum compiled in,
+# and release.sh ends with an error when the disk is another one: so the tag of the release cannot carry a wrong disk, and
+# a change of what is in it is seen in the pull request.
+#
+# A new disk: the next number in daemon/crates/core/src/program_machine.rs with the new checksum, and after the merge the
+# tag of the same name on that commit. An older disk stays, because older versions of iogridd go on wanting theirs.
+name: program-machine
+
+on:
+  push:
+    tags: ["program-machine-*"]
+  pull_request:
+    paths:
+      - ".github/workflows/program-machine.yml"
+      - "daemon/crates/program-machine/**"
+      - "daemon/crates/core/src/program_machine.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: program-machine-${{ github.ref }}
+
+jobs:
+  disk:
+    runs-on: ubuntu-24.04 # its zstd is part of what makes the disk the same one
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The tag is the release that iogridd asks for
+        if: github.ref_type == 'tag'
+        run: |
+          grep -qxF "const RELEASE: &str = \"$GITHUB_REF_NAME\";" daemon/crates/core/src/program_machine.rs
+      - name: Tools that the image of the runner may not have
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mtools dosfstools zstd cpio
+      - name: Make it
+        run: |
+          export PATH="/usr/bin:$PATH" # in front of it the runner has a newer zstd
+          (cd daemon && rustup toolchain install)
+          (cd daemon && bash crates/program-machine/machine/release.sh "$RUNNER_TEMP/release")
+          ls -l "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.ref_type == 'tag'
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          retention-days: 1
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: disk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: release
+      - name: What was made is what goes out, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          # Not the newest release of the project: that is the program for computers.
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "The machine for customers' programs on a Mac, $GITHUB_REF_NAME" --notes-file release/README.txt

@@ -69,10 +69,10 @@ check takes-away 1 'no column name'
 
 # A test that wants to know every table hears which ones are new.
 git checkout -q -b new-tables main
-package a-svc/internal/store 'if got := strings.Fields(os.Getenv("IOGRID_NEW_TABLES")); strings.Join(got, ",") != "v,w" { t.Fatal("new tables", got) }'
+package a-svc/internal/store 'if got := strings.Fields(os.Getenv("IOGRID_NEW_TABLES")); strings.Join(got, ",") != "v,w" { t.Fatal("new tables", got) }; if got := strings.Fields(os.Getenv("IOGRID_NEW_COLUMNS")); strings.Join(got, ",") != "c,d" { t.Fatal("new columns", got) }'
 commit
 git branch -q -f with-names
-printf 'CREATE TABLE IF NOT EXISTS v (a TEXT);\n  create table w (b TEXT);\n-- CREATE TABLE no\n' >coordinator/services/a-svc/internal/db/migrations/0002_two.sql
+printf 'CREATE TABLE IF NOT EXISTS v (a TEXT);\n  create table w (b TEXT);\n-- CREATE TABLE no\nALTER TABLE x ADD COLUMN IF NOT EXISTS c TEXT;\nalter table x\n  add column d TEXT,\n  DROP COLUMN no;\n' >coordinator/services/a-svc/internal/db/migrations/0002_two.sql
 commit
 BASE=with-names check new-tables 0 'ok      services/a-svc/internal/store: 1 tests passed'
 

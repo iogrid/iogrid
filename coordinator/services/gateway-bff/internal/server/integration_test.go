@@ -147,9 +147,6 @@ func (stubBilling) GetSubscription(_ context.Context, _ *billingv1.GetSubscripti
 func (stubBilling) ListUsage(_ context.Context, _ *billingv1.ListUsageRequest) (*billingv1.ListUsageResponse, error) {
 	return &billingv1.ListUsageResponse{}, nil
 }
-func (stubBilling) CreateCheckoutSession(_ context.Context, _ *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error) {
-	return &billingv1.CreateCheckoutSessionResponse{CheckoutUrl: "https://checkout.stripe.com/sess_1"}, nil
-}
 
 func buildSrv(t *testing.T, verifier auth.Verifier) (*httptest.Server, *rsa.PrivateKey) {
 	t.Helper()

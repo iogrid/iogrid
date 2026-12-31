@@ -371,6 +371,11 @@ var erasing = []step{
 	{"accounts that they have removed", `DELETE FROM removed_sign_ins WHERE user_id = $1`},
 	// The register of the requests stays, with the number of the account alone.
 	{"words about their requests", `UPDATE data_request_steps SET note = '' WHERE request_id IN (SELECT id FROM data_requests WHERE user_id = $1)`},
+	// A report of misuse stays, without who told us. What we wrote when we stopped somebody can name the person too.
+	{"what they have told us", `
+		WITH theirs AS (UPDATE misuse_reports SET mail = '', says = '' WHERE mail::citext IN ` + addresses + ` RETURNING id)
+		UPDATE misuse_steps SET note = '' WHERE note <> '' AND (report_id IN (SELECT id FROM theirs)
+			OR workspace_id IN (SELECT id FROM workspaces WHERE owner_user_id = $1))`},
 	{"ways to sign in", `DELETE FROM identifiers WHERE user_id = $1`},
 	{"user", `
 		UPDATE users

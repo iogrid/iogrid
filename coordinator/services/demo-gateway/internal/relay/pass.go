@@ -81,8 +81,7 @@ func (h *Hub) copy(ctx context.Context, from, to *socket) {
 			return
 		}
 		if out.write(ctx, kind, raw) != nil {
-			_ = from.Close(websocket.StatusServiceRestart, "")
-			return
+			return // `to` has ended: the other direction reads why, and tells `from`
 		}
 	}
 }

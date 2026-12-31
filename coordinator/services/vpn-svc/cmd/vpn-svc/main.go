@@ -121,7 +121,7 @@ func main() {
 	// PROVIDERS_SVC_URL is where the keys of paired daemons are looked up;
 	// without it (or without IOGRID_SERVICE_TOKEN) no provider can connect.
 	serviceToken := svcauth.FromEnv(logger)
-	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
+	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken, providerauth.KindBandwidth)
 	access := server.Access{ServiceToken: serviceToken, ProviderKeys: computers.Key, Held: computers.Held, HeldNow: computers.HeldNow}
 	if pool != nil {
 		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})

@@ -23,6 +23,7 @@ const (
 //
 //	GET /internal/v1/operator/offers                                              what each computer does for others
 //	GET /internal/v1/operator/orders[?open=yes&customer=&machine=&before=<time>]  who has ordered what, and which computer has it
+//	    also order=<id>, and since=<time>: only those that had not ended by then
 //	GET /internal/v1/operator/days[?days=30]                                      how many orders on each day
 //	GET /internal/v1/operator/health                                              how the builds did in the last 24 hours and 7 days
 func mountOverview(r chi.Router, s store.Overseer) {
@@ -35,7 +36,7 @@ func mountOverview(r chi.Router, s store.Overseer) {
 				return
 			}
 			if got == nil {
-				svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "customer and machine are numbers of ours, before is a time, open is yes, days is 1 to 92")
+				svcauth.Error(w, http.StatusBadRequest, "invalid_argument", "customer, machine and order are numbers of ours, before and since are times, open is yes, days is 1 to 92")
 				return
 			}
 			got["at"] = time.Now().UTC()
@@ -52,7 +53,7 @@ func mountOverview(r chi.Router, s store.Overseer) {
 		q := r.URL.Query()
 		// One more than is shown, to know whether there are more.
 		which := store.WhichOrders{OnlyOpen: q.Get("open") == "yes", Limit: ordersShown + 1}
-		for name, into := range map[string]*string{"customer": &which.Customer, "machine": &which.Machine} {
+		for name, into := range map[string]*string{"customer": &which.Customer, "machine": &which.Machine, "order": &which.Order} {
 			if s := q.Get(name); s != "" {
 				id, err := uuid.Parse(s)
 				if err != nil {
@@ -61,12 +62,14 @@ func mountOverview(r chi.Router, s store.Overseer) {
 				*into = id.String()
 			}
 		}
-		if s := q.Get("before"); s != "" {
-			at, err := time.Parse(time.RFC3339Nano, s)
-			if err != nil {
-				return nil, nil
+		for name, into := range map[string]**time.Time{"before": &which.Before, "since": &which.Since} {
+			if s := q.Get(name); s != "" {
+				at, err := time.Parse(time.RFC3339Nano, s)
+				if err != nil {
+					return nil, nil
+				}
+				*into = &at
 			}
-			which.Before = &at
 		}
 		all, err := s.Orders(r.Context(), which)
 		more := len(all) > ordersShown

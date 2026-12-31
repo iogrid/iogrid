@@ -66,7 +66,7 @@ spec:
       initContainers:
         - name: geoip-download
           image: curlimages/curl:8.10.1
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           args:
             - sh
             - -c
@@ -140,7 +140,7 @@ spec:
       containers:
         - name: providers-svc
           image: harbor.openova.io/iogrid/providers-svc@sha256:73c7f9add0853ba722cb2eb7bea130c212c86c823572a73e95a7f4e98f0a756c
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

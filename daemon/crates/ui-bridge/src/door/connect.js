@@ -35,6 +35,7 @@ async function connect() {
       iphone: wish("iphone"),
       android: wish("android"),
       own: wish("own"),
+      awake: wish("awake"),
     }),
   });
   const said = await answer.json();

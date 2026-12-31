@@ -975,6 +975,54 @@ func hears(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"duration":61.2,"text":"runs"}`)
 }
 
+// looks calls back when the answer to a customer begins to leave.
+type looks struct {
+	*httptest.ResponseRecorder
+	at func()
+}
+
+func (l looks) Write(p []byte) (int, error) {
+	l.at()
+	return l.ResponseRecorder.Write(p)
+}
+
+// Whoever has his answer can ask again at once: the copy that gave it is not taken by that call any more. If it were,
+// two quick questions would fill a model that takes two, and the third would go to a worse copy or to none.
+func TestACopyIsFreeWhenItsAnswerIsThere(t *testing.T) {
+	sound, contentType := form([]byte("a sound"), "model", "whisper-large-v3-turbo")
+	for _, c := range []struct {
+		model, path, contentType string
+		body                     io.Reader
+		says                     http.HandlerFunc
+	}{
+		{"whisper-large-v3-turbo", "/v1/ai/audio/transcriptions", contentType, sound, hears},
+		{"gpt-oss-20b", "/v1/ai/chat/completions", "application/json", strings.NewReader(`{"model":"gpt-oss-20b","messages":[{"role":"user","content":"x"}]}`),
+			func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}`)
+			}},
+	} {
+		w := newWorld(t, c.model, c.says)
+		r := chi.NewRouter()
+		w.door.Mount(r)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, c.path, c.body)
+		req.Header.Set("Content-Type", c.contentType)
+		req.Header.Set("Authorization", "Bearer "+aKey)
+		wrote, open := 0, 0
+		answer := looks{httptest.NewRecorder(), func() {
+			w.door.mu.Lock()
+			defer w.door.mu.Unlock()
+			wrote++
+			for _, s := range w.door.seats {
+				open += s.calls()
+			}
+		}}
+		r.ServeHTTP(answer, req)
+		if answer.Code != http.StatusOK || wrote == 0 || open != 0 {
+			t.Errorf("%s: %d %s, %d pieces, %d calls open while the answer left", c.model, answer.Code, answer.Body, wrote, open)
+		}
+	}
+}
+
 // A sound that is too long for a slow Mac goes to a faster one. Where there is none the customer hears it soon, and
 // how long it may be.
 func TestASoundThatIsTooLongForAComputer(t *testing.T) {

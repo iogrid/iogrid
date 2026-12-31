@@ -235,6 +235,86 @@ for (const [path, loaded] of OWNER_PAGES) {
   });
 }
 
+/** The question about a computer that may have been set up again: read, answered by the keyboard, and refused. */
+test("WCAG 2.2 AA — is this the same computer?", async ({ page, context }, testInfo) => {
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const [old, added] = [2, 1].map((n) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`);
+  const mac = {
+    status: "PROVIDER_STATUS_ACTIVE",
+    hostInfo: { platform: "PLATFORM_MACOS", architecture: "ARCHITECTURE_ARM64", osVersion: "macOS 26.5.1 Tahoe", daemonVersion: "0.1.13", totalMemoryMib: "24576", cpuModel: "Apple M4", cpuLogicalCores: 10 },
+    capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_IOS_BUILD"], iosBuildEnabled: true },
+  };
+  const program = { version: "0.1.13", platform: "macos", state: "current", customers: 0, can: true, always: false, refused: false };
+  await asOwner(page, context, undefined, {
+    dashboard: {
+      has_provider: true,
+      providers: [
+        { ...mac, id: { value: added }, displayName: "Studio Mac (2)", registeredAt: ago(30), lastSeenAt: ago(0) },
+        { ...mac, id: { value: old }, displayName: "Studio Mac", registeredAt: ago(9000), lastSeenAt: ago(3000) },
+      ],
+      programs: { [added!]: { ...program, same_as: { id: old, name: "Studio Mac", seen_at: ago(3000) } }, [old!]: program },
+    },
+  });
+  await page.route(`**/api/v1/provide/machines/${old}?same_as=${added}`, (r) => r.fulfill({ status: 409, json: { code: "still_at_work", message: "" } }));
+  const card = page.getByTestId("same-computer");
+  for (const path of ["/macs", `/macs/${added}`]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      for (const [width, height] of [[1280, 900], [390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.goto(path);
+        await expect(card).toContainText("Is this the same computer?");
+        await scan(page, `the question on ${path}, ${colorScheme}, ${width}`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await card.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath(`${path === "/macs" ? "list" : "one"}-${colorScheme}-${width}.png`) });
+      }
+    }
+  }
+  await card.getByRole("button", { name: "Yes, it is the same" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(card.getByRole("button", { name: "No, it is another one" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("alert")).toContainText("so they are two computers. Nothing was changed.");
+  await scan(page, "the question, refused, dark, 390");
+});
+
+/** What he reads when the program from before still speaks: he may have two computers with one disk. */
+test("WCAG 2.2 AA — do you have two of them?", async ({ page, context }, testInfo) => {
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const id = `${"1".repeat(8)}-0000-4000-8000-000000000000`;
+  await asOwner(page, context, undefined, {
+    dashboard: {
+      has_provider: true,
+      providers: [
+        {
+          id: { value: id }, displayName: "Studio Mac", status: "PROVIDER_STATUS_ACTIVE", registeredAt: ago(9000), lastSeenAt: ago(0),
+          hostInfo: { platform: "PLATFORM_MACOS", architecture: "ARCHITECTURE_ARM64", osVersion: "macOS 26.5.1 Tahoe", daemonVersion: "0.1.13", totalMemoryMib: "24576", cpuModel: "Apple M4", cpuLogicalCores: 10 },
+          capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_IOS_BUILD"], iosBuildEnabled: true },
+        },
+      ],
+      programs: { [id]: { version: "0.1.13", platform: "macos", state: "current", customers: 0, can: true, always: false, refused: false, old_key_seen_at: ago(4) } },
+    },
+  });
+  const card = page.getByTestId("second-computer");
+  for (const path of ["/macs", `/macs/${id}`]) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      for (const [width, height] of [[1280, 900], [390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.goto(path);
+        await expect(card).toContainText("Do you have two of them?");
+        await scan(page, `the second computer on ${path}, ${colorScheme}, ${width}`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await card.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath(`second-${path === "/macs" ? "list" : "one"}-${colorScheme}-${width}.png`) });
+      }
+    }
+  }
+  await expect(card.getByRole("link", { name: "Get a new command" })).toHaveAttribute("href", "/macs/new");
+});
+
 /** How an owner connects his Ping wallet, step by step, on his phone and in both colour schemes. */
 test("WCAG 2.2 AA — a Ping wallet on /balance/earned", async ({ browser, baseURL }) => {
   const context = await browser.newContext({

@@ -100,6 +100,25 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 **When a computer has no calls**, although it is switched on: `providers-svc ai` says that the yes of its owner to the terms is missing, or that a model breaks there again and again and rests, up to a day. That the Mac runs on its battery, or needs its memory for itself, stands only in `iogridd status` there.
 
+## When the AI misses its goal
+
+`program-gateway` counts how each call ended and how long it took, in sums for each hour and kind of call (table `ai_hours`, kept for 31 days): no customer, no computer, no model, and no word of a question or an answer. The page `How the service does` of the console, below `Network`, shows them against the goals. These stand in one place, `Goals` in `coordinator/services/build-gateway/internal/ai/tally.go`:
+
+| Of 100 calls | Get their answer | Nine of ten begin within | Nine of ten are whole within |
+|---|---|---|---|
+| Answers to questions | 95 | 5 s | 60 s |
+| Speech to text | 95 | | 20 s |
+| Text to speech | 95 | 3 s | 30 s |
+
+They are what we want to reach. Nobody has measured yet what a Mac does with real customers. Not counted is a call that is wrong in itself, or whose customer has no credit, no good key or no computer of his own named for him. Whoever goes away before the end counts for no goal.
+
+The alarm looks every five minutes at this hour and the one before. It needs 20 calls of a kind, or 5 when none of them got an answer, and comes once a day for each kind. What its text says, and what to do:
+
+- **No computer was there:** nobody has a copy of such a model ready. `providers-svc ai` says for each Mac what is missing (above).
+- **All computers were at work:** more people ask than there are copies. A [second program for each model](#two-customers-at-the-same-time), or one more Mac.
+- **A computer or ioGrid failed:** the log of `program-gateway` has the reason of each one, and `providers-svc ai` says whether a model breaks again and again on one Mac.
+- **It took too long, or the answers came late:** compare the numbers of `providers-svc ai` for the Macs. One that is much slower than before is busy with something else.
+
 ## The first Mac, step by step
 
 `<machine>` is its id in the owner's list, `<ours>` the workspace of ioGrid's own programs, `<customer>` the one that asks. A key stands in a file of mode 600 with the one line `Authorization: Bearer ...`, never in a command: `curl -H @<file>`. The times are expected and not measured; step 4 measures.
@@ -215,7 +234,7 @@ Then the same call with a sound of 15 minutes, the longest that is taken, **as a
 
 ## Two customers at the same time
 
-A running program belongs to one customer, and a fresh one begins before the first call of another ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md), 15 to 17). So two customers who talk at the same time need two programs of each model, or every call of theirs waits for one to load. A Mac takes two of a model that hears or speaks, if its version of iogridd is newer than 0.1.15 and its memory is enough. `cohere-transcribe-2.0` needs 3,000 MiB and `zonos3-mini` 2,200 MiB, so two of each are 10,400 MiB of the 10,922 that macOS allows for graphics with 16 GB. With 8 GB there is one of each. They need no more disk: both programs read the same files.
+A running program belongs to one customer, and a fresh one begins before the first call of another ([ADR 0019](../adr/0019-ai-on-a-macs-own-chip.md), 15 to 17). So two customers who talk at the same time need two programs of each model, or every call of theirs waits for one to load. A Mac takes two of a model that hears or speaks, if its version of iogridd is newer than 0.1.15 and its memory is enough. `cohere-transcribe-2.0` needs 3,000 MiB and `zonos3-mini` 2,200 MiB, so two of each are 10,400 MiB of the 10,922 that macOS allows for graphics with 16 GB. With 8 GB there is one of each. They need no more disk: both programs read the same files. A program may take half as much again as it needs by plan, but not all of them at the same time: when together they take more than the Mac has beside 4 GB for its owner (12,288 MiB with 16 GB), those over their plan end, and their copies begin again.
 
 Order the second ones like the first ones in step 6, with another name and another `Idempotency-Key`; the image stays the same:
 

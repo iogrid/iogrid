@@ -11,6 +11,7 @@ import { count } from "@/lib/words";
 import { idOf, type Mac, MOST_MACS, nameOf } from "../macs/macs";
 import { type Account, type Act, both, type Connection, kindName, placeName, type WorkOrder } from "./data";
 import { actWords, change, whom } from "./log";
+import { MISUSE, type Misuse } from "./misuse";
 
 const DAY = 86_400_000;
 
@@ -64,6 +65,9 @@ async function usage(t: Time): Promise<Use[]> {
 
 const values = (said?: Record<string, unknown>) => (Object.keys(said ?? {}).length ? JSON.stringify(said) : "");
 
+const DID: Record<string, string> = { computer: "stopped a computer", customer: "stopped a balance" };
+const ENDED = { answered: "answered", nothing: "nothing had to be done" };
+
 type Report = { name: string; about: string; file: string; heads: string[]; rows: (time: Time) => Promise<Cell[][]> };
 
 const REPORTS: Report[] = [
@@ -89,6 +93,16 @@ const REPORTS: Report[] = [
     file: "orders",
     heads: ["Order", "What", "Customer", "Computer", "State", "Ordered", "Began", "Ended", "Computers that had it"],
     rows: async (time) => (await orders(time)).map((o) => [o.id, kindName(o.kind), short(o.customer), short(o.machine), o.status, o.ordered, o.began, o.ended, o.computers]),
+  },
+  {
+    name: "Reports of misuse",
+    about: "What people told us about a misuse in that time: when it came, when it happened, what we did and how it ended. Without who told us, their words and the exit.",
+    file: "misuse",
+    heads: ["Report", "Came", "Written down", "Happened", "Names an order", "What was done", "Ended", "How"],
+    rows: async (time) =>
+      (await all<"reports", Misuse>(MISUSE, "reports", (r) => r.noted_at, time)).map((r) => [
+        r.id, r.arrived_on, r.noted_at, r.happened_at, r.order ? "yes" : "", r.did.filter((d) => d in DID).map((d) => DID[d]).join(", "), r.ended_at, r.ended_how && ENDED[r.ended_how],
+      ]),
   },
   {
     name: "What administrators did",

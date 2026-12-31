@@ -659,7 +659,7 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 			}
 			builds := Mac{ProviderID: "mac-1", Protocol: 2, MaxBuilds: 2, Images: []string{"an image"}, Trusted: true, OwnerUserID: "me", MemoryMiB: 8192, SaysMemory: true, LastPollAt: now}
 			programs := Mac{ProviderID: "mac-1", Protocol: 2, Platforms: []string{PlatformProgram}, Trusted: true, OwnerUserID: "me", OffDone: -1, Country: "DE", Address: "a home",
-				Program: Offer{Processor: "arm64", Guard: 1, AI: []string{"piper"}}, LastPollAt: now.Add(time.Second)}
+				Program: Offer{Processor: "arm64", Guard: 1, AI: []string{"piper"}, OnlyEnds: true}, LastPollAt: now.Add(time.Second)}
 			save := func(m Mac) {
 				t.Helper()
 				if err := s.SaveMac(ctx, &m); err != nil {
@@ -680,7 +680,7 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 				}
 				m, err := s.Mac(ctx, "mac-1")
 				if err != nil || !m.Takes(PlatformIOS) || !m.Takes(PlatformProgram) || m.Takes(PlatformAndroid) || m.MaxBuilds != 2 || !slices.Equal(m.Images, builds.Images) ||
-					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Program.Guard != 1 || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
+					m.MemoryMiB != 8192 || !m.Hears() || !slices.Equal(m.Program.AI, []string{"piper"}) || m.Program.Guard != 1 || !m.Program.OnlyEnds || m.Country != "DE" || m.Address != "a home" || !m.LastPollAt.Equal(programs.LastPollAt) {
 					t.Errorf("%+v, %v", m, err)
 				}
 			}
@@ -704,6 +704,25 @@ func TestPostgres_TwoAskOnOneComputer(t *testing.T) {
 			}
 			if macs, err = s.Macs(ctx, builds.LastPollAt.Add(time.Second)); err != nil || len(macs) != 0 {
 				t.Errorf("%+v, %v", macs, err)
+			}
+			// It is set up again. Whichever half the new program asks for first, it has nothing of the other one.
+			for _, order := range [][2]Mac{{builds, programs}, {programs, builds}} {
+				before, after := order[0], order[1]
+				before.LastPollAt = now.Add(2 * time.Minute)
+				save(before)
+				after.LastPollAt, after.SetUpAt = now.Add(3*time.Minute), now.Add(2*time.Minute+time.Second)
+				save(after)
+				m, err := s.Mac(ctx, "mac-1")
+				if err != nil || m.Takes(PlatformIOS) != (after.Part() == PartBuilds) || m.Takes(PlatformProgram) != (after.Part() == PartPrograms) || !m.SetUpAt.IsZero() {
+					t.Errorf("after %s: %+v, %v", after.Part(), m, err)
+				}
+				// The other one of the new program comes, and then nothing goes any more.
+				before.LastPollAt, before.SetUpAt = now.Add(3*time.Minute), after.SetUpAt
+				save(before)
+				save(after)
+				if m, err := s.Mac(ctx, "mac-1"); err != nil || !m.Takes(PlatformIOS) || !m.Takes(PlatformProgram) {
+					t.Errorf("both of the new one: %+v, %v", m, err)
+				}
 			}
 		})
 	}

@@ -52,7 +52,7 @@ sed -e "s|GVISOR_SUM=e05d.*|GVISOR_SUM=$(sum_of "$gvisor/gvisor.tar.bz2")|" \
     -e "s|/run/systemd/system|$L/run/systemd/system|" \
     -e "s#^        /home/\* | /root/\* | /run/\*)#        $L/home/* | $L/root/* | $L/run/*)#" \
     -e "s|:-/usr/local/bin}|:-$L/usr/local/bin}|" \
-    -e "s|!= /usr/local/bin |!= $L/usr/local/bin |" \
+    -e "s|= /usr/local/bin |= $L/usr/local/bin |" \
     -e "s|/dev/net/tun|$L/tun|" \
     -e "s|find /lib/modules/|find $L/lib/modules/|" \
     -e "s|for tool in ip iptables|for tool in stand-in-ip stand-in-iptables|" \
@@ -258,13 +258,47 @@ case "$1 $*" in
         echo "$!" >"$is/pid" ;;
 esac
 EOF
-# The program. VERSION and whether it comes up are filled in. It stays as long as its sleep.
+# Somebody sits at the keyboard and types one answer: at-keyboard <answer> <command>. What the terminal shows
+# goes into the file $TERMINAL.
+stand_in at-keyboard <<'EOF'
+#!/usr/bin/env python3
+import fcntl, os, select, sys, termios
+here, there = os.openpty()
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    fcntl.ioctl(there, termios.TIOCSCTTY, 0)
+    os.execvp(sys.argv[2], sys.argv[2:])
+seen = b""
+ended = 0
+while not ended:
+    if select.select([here], [], [], 0.05)[0]:
+        seen += os.read(here, 1024)
+        if seen.endswith(b"] "):
+            os.write(here, sys.argv[1].encode() + b"\n")
+    else:
+        ended, code = os.waitpid(pid, os.WNOHANG)
+with open(os.environ["TERMINAL"], "wb") as file:
+    file.write(seen.replace(b"\r", b""))
+sys.exit(os.waitstatus_to_exitcode(code))
+EOF
+# The program. VERSION and whether it comes up are filled in. It stays as long as its sleep. $L/here says
+# what runs for customers, a line for each time that somebody asks; "?" is an answer that is not sure yet.
+# With a file $L/older it does not know the question 'free'.
 cat >"$work/iogridd" <<'EOF'
 #!/bin/sh
 state=${IOGRID_STATE_DIR:-$HOME/.iogrid}
 if [ "$1" = --state-dir ]; then state=$2; shift 2; fi
+next() { sed -n 1p "$L/here" 2>/dev/null && sed -i 1d "$L/here"; }
 case "$1" in
     version) echo "iogridd VERSION (test)" ;;
+    free)
+        [ ! -e "$L/older" ] || exit 2
+        echo "$ME_NOW $state" >>"$L/asked"
+        words=$(next)
+        [ -n "$words" ] || exit 0
+        [ "$words" = "?" ] || echo "$words"
+        exit 5 ;;
     run)
         BROKEN
         /bin/sleep 1000 &
@@ -274,6 +308,7 @@ case "$1" in
     status)
         for file in "$L"/procs/*; do
             [ -e "$file" ] && alive "${file##*/}" || continue
+            next
             [ ! -e "$state/cert.pem" ] || exit 0
             exit 4
         done
@@ -344,13 +379,15 @@ go() {
     rc=0
     how=$1
     shift
+    limit=(timeout 120)
+    [ -z "${typed+x}" ] || limit=(env "TERMINAL=$L/terminal" at-keyboard "$typed" timeout --foreground 120)
     : >"$L/by-root"
     left=$(ls "$L/tmp" "$L/root")
     case "$how" in
         me) set -- ME_NOW=me "HOME=$home" "$@" ;;
         sudo) set -- ME_NOW=root "HOME=$L/root" SUDO_USER=me "$@" ;;
     esac
-    run_with env "L=$L" "WWW=$work/www" "TMPDIR=$L/tmp" "$@" timeout 120 /bin/sh <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
+    run_with env "L=$L" "WWW=$work/www" "TMPDIR=$L/tmp" "$@" "${limit[@]}" /bin/sh <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     root_stays_out "$how $*"
     same "$(sort -u "$L/notes-seen" 2>/dev/null | grep -vxE 'iogridd|systemctl|gvisor|containerd' | tr '\n' ' ')" "" "$how $*: notes"
     grep -q "could not be put back" "$work/out" || same "$(ls "$L/tmp" "$L/root")" "$left" "$how $*: copies that are left"
@@ -394,6 +431,23 @@ an_identity() { # <folder>
     for name in key.pem cert.pem bearer.txt notes; do echo "its $name" >"$1/$name"; done
 }
 
+# A machine that is paired gets a code that is not taken. It gets the new program all the same, and the end is an error.
+a_bad_code() { # <how>
+    local had
+    had=$(cat "$state/key.pem")
+    offer 0.1.5a
+    go "$1" IOGRID_PAIR_CODE=over
+    same "$rc" 4 "$1: a code that is not taken"
+    grep -q "runs as the machine that it was, but the code was not used, .* this code is wrong" "$work/out" || fail "$1: it does not say that the code was not used"
+    if grep -q "Done\." "$work/out"; then fail "$1: it says that all is done"; fi
+    same "$("$bin/iogridd" version)" "iogridd 0.1.5a (test)" "$1: the program after a code that is not taken"
+    same "$(cat "$state/key.pem")" "$had" "$1: the key after a code that is not taken"
+    runs_as me "$1: after a code that is not taken"
+    offer 0.1.5
+    go "$1"
+    same "$rc" 0 "$1: the same without the code"
+}
+
 # ------------------------------------------------------------------ the ways
 for how in me sudo; do
     new_machine
@@ -409,6 +463,7 @@ for how in me sudo; do
     go "$how"
     same "$rc" 0 "$how: an update"
     same "$("$bin/iogridd" version)" "iogridd 0.1.5 (test)" "$how: the program after the update"
+    a_bad_code "$how"
 
     # The new one does not come up. The service file is of an older version, so it has to come
     # back too.
@@ -442,6 +497,90 @@ for how in me sudo; do
     same "$(snapshot "$home")" "$(cat "$work/before")" "$how: after what it says was done"
 done
 echo "passed: the person's own service, also when the installer runs with sudo"
+
+# Something runs here for a customer, and a new program would end it.
+says() { grep -qF -- "$1" "$work/out" || fail "$how: it does not say: $1"; }
+is_version() { same "$("$bin/iogridd" version)" "iogridd $1 (test)" "$how: the program $2"; }
+for how in me sudo; do
+    new_machine
+    offer 0.1.4
+    go "$how" IOGRID_PAIR_CODE=good
+    [ ! -e "$L/asked" ] || fail "$how: a new machine is asked for customers"
+
+    # Nobody sits at the keyboard. It says once what runs, and waits for the end.
+    offer 0.1.5
+    printf '%s\n' "?" "a program since 14:05" "a program since 14:05" "an AI model since 14:07" >"$L/here"
+    go "$how"
+    same "$rc" 0 "$how: it waits for the end"
+    says "This computer works for customers right now: a program since 14:05. A new program ends that"
+    says "waits for the end, up to 60 minutes. Nothing new begins here meanwhile."
+    says "Still running for customers: an AI model since 14:07."
+    same "$(grep -c "since 14:05" "$work/out")" 1 "$how: how often it says the same"
+    says "Nothing runs for a customer any more. The installation goes on."
+    same "$(cat "$L/here")" "" "$how: what still ran when it stopped the old program"
+    same "$(sort -u "$L/asked")" "me $state" "$how: who asks, and whose program"
+    is_version 0.1.5 "after the wait"
+
+    # It does not end in time.
+    offer 0.1.6
+    ran=$(ls "$L/procs")
+    snapshot "$home" >"$work/before"
+    for _ in $(seq 20); do echo "a program since 14:05"; done >"$L/here"
+    go "$how" IOGRID_WAIT=1 IOGRID_REGION=elsewhere
+    same "$rc" 1 "$how: it does not end in time"
+    says "This has waited for 1 min, and this computer still works for customers: a program since 14:05. Nothing was changed."
+    same "$(ls "$L/procs")" "$ran" "$how: the program after a wait for nothing"
+    same "$(snapshot "$home")" "$(cat "$work/before")" "$how: the folder of the person after a wait for nothing"
+    is_version 0.1.5 "after a wait for nothing"
+
+    # The owner has said that it must not wait.
+    go "$how" IOGRID_WAIT=0
+    same "$rc" 0 "$how: it does not wait"
+    says "This ends what runs on this computer for customers: a program since 14:05."
+    is_version 0.1.6 "that does not wait"
+
+    # An older program only says how many there are.
+    touch "$L/older"
+    offer 0.1.7
+    printf '%s\n' "programs: 2 programs run" "programs: 1 program runs" "programs: ready" >"$L/here"
+    go "$how"
+    same "$rc" 0 "$how: an older program"
+    says "right now: programs (2)."
+    says "The program that runs can still take something new meanwhile."
+    says "Still running for customers: programs (1)."
+    is_version 0.1.7 "after an older one"
+    rm "$L/older"
+    go "$how" IOGRID_WAIT=soon
+    same "$rc" 1 "$how: a time that is none"
+done
+# Somebody sits there. He is asked once, also when the machine is asked twice.
+how="at the keyboard"
+for typed in "" y n; do
+    offer "0.2.$((${#typed} + 1))"
+    printf '%s\n' "a program since 14:05" "a program since 14:05" "a program since 14:05" >"$L/here"
+    go me
+    same "$rc" 0 "$how, '$typed'"
+    same "$(grep -c "Wait? \[Y/n\]" "$L/terminal")" 1 "$how, '$typed': questions"
+    grep -q "a program since 14:05. A new program ends that" "$L/terminal" || fail "$how: it does not say what runs"
+    if [ "$typed" = n ]; then
+        says "This ends what runs on this computer for customers: a program since 14:05."
+    else
+        says "Waiting. Ctrl-C ends this and changes nothing."
+        says "Nothing runs for a customer any more."
+    fi
+done
+unset typed
+rm "$L/here" "$L/asked"
+# The person's own service becomes one of the system. The person asks the old one.
+offer 0.2.3
+echo "a program since 14:05" >"$L/here"
+go me IOGRID_PROGRAMS=1
+same "$rc" 0 "to a service of the system"
+same "$(sort -u "$L/asked")" "me $state" "who asks the program of the person"
+rm "$L/asked"
+go me
+same "$(sort -u "$L/asked")" "root $L/var/lib/iogrid" "who asks the service of the system"
+echo "passed: nobody cuts a customer without a word"
 
 for how in me sudo; do
     # The person has started it by hand, with another folder.
@@ -658,6 +797,7 @@ for folder in "$bin" "$bin/"; do
     go me "IOGRID_BIN_DIR=$folder"
     same "$rc" 0 "the usual folder of the program by its name"
 done
+chmod 755 "$bin"
 # A link of root may lead to another disk, and an update goes on there.
 mkdir -p "$L/opt/disk"
 ln -s "$L/opt/disk" "$L/opt/link"
@@ -928,6 +1068,7 @@ for kind in person system; do
     runs_as "$account" "$kind: a new version"
     job_waits "$kind: a new version"
     root_stays_out "$kind: a new version" "$state"
+    [ ! -e "$L/asked" ] || fail "$kind: it asks for customers, and the job has waited for their end"
 
     # What somebody has started by hand would end with the job, so it comes later.
     fetched 0.1.10
@@ -1026,6 +1167,24 @@ for folder in "$L/opt/shared" "$home/bin"; do
     go me IOGRID_PAIR_CODE=good "IOGRID_BIN_DIR=$folder"
     no_job "the program in $folder"
     [ ! -e "$folder/iogrid-update" ] || fail "root would start what lies in $folder"
+    [ "$folder" = "$home/bin" ] \
+        || grep -q "do not come by themselves, because others than root can change $folder. Leave IOGRID_BIN_DIR out" "$work/out" \
+        || fail "$folder: it does not say why"
+done
+# The usual folder is no exception, but the service itself runs from there.
+for kind in person system; do
+    new_machine
+    [ "$kind" = person ] || an_identity "$L/var/lib/iogrid"
+    go me IOGRID_PAIR_CODE=good
+    job_waits "$kind: the usual folder"
+    chmod 775 "$bin"
+    go me
+    no_job "$kind: a group can write in the usual folder"
+    grep -q "others than root can change $bin. Repair it: sudo chown root '$bin'; sudo chmod go-w '$bin'. Then run this" "$work/out" \
+        || fail "$kind: it does not say what to do"
+    chmod 755 "$bin"
+    go me
+    job_waits "$kind: the usual folder after the repair"
 done
 echo "passed: only a program that is root's alone is changed by root"
 

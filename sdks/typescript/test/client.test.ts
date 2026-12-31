@@ -198,8 +198,9 @@ describe('IogridClient', () => {
 
   it('requestMobileSession surfaces 503 with Retry-After as IogridError', async () => {
     const body = JSON.stringify({
+      code: 'no_provider',
+      message: 'no healthy peer in region — retry shortly',
       error: 'no_peer_available',
-      detail: 'no healthy peer in region — retry shortly',
       region: 'us-west',
       retry_after_sec: 15,
     });
@@ -216,7 +217,7 @@ describe('IogridClient', () => {
         client_public_key: 'wg-pubkey-b64',
       })
       .catch((e: unknown) => e);
-    expect(err).toMatchObject({ name: 'IogridError', status: 503 });
+    expect(err).toMatchObject({ name: 'IogridError', status: 503, code: 'no_provider' });
     expect(retryAfterSeconds(err)).toBe(15);
   });
 

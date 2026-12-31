@@ -66,9 +66,11 @@ export type Program = {
   pressed: boolean;
   wanted?: { version: string; way?: string; by?: string };
   refused: boolean;
-  /** Since when one of us has stopped the computer, and why. What runs there goes to its end. */
+  /** Since when one of us has stopped the computer, and why. */
   stopped_at?: string;
   stopped_why?: string;
+  /** One that we have stopped, of the same owner, and this one came after it. */
+  like_stopped?: { provider_id: string; name: string; stopped_at: string; stopped_why: string; same_name: boolean; same_address: boolean };
 };
 
 export type Way = "offer" | "self" | "must";

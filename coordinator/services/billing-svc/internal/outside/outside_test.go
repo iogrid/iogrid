@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -68,19 +69,22 @@ func TestWhetherAMacEarns(t *testing.T) {
 		status int
 		body   string
 		want   bool
+		until  time.Time
 		fails  bool
 	}{
-		{"it does", 200, `{"trusted": false, "earns": true}`, true, false},
-		{"it does not", 200, `{"trusted": false, "earns": false}`, false, false},
-		{"nobody knows it", 404, `{}`, false, false},
-		{"an older version says nothing about it", 200, `{"trusted": true}`, false, true},
-		{"it is broken", 503, `{"earns": true}`, false, true},
+		{"it does", 200, `{"trusted": false, "earns": true}`, true, time.Time{}, false},
+		{"it does not", 200, `{"trusted": false, "earns": false}`, false, time.Time{}, false},
+		{"it did until it was set up again", 200, `{"earns": false, "earned_until": "2026-12-30T08:00:00.123456Z"}`, false, time.Date(2026, 12, 30, 8, 0, 0, 123456000, time.UTC), false},
+		{"nobody knows it", 404, `{}`, false, time.Time{}, false},
+		{"an older version says nothing about it", 200, `{"trusted": true}`, false, time.Time{}, true},
+		{"it says only until when", 200, `{"earned_until": "2026-12-30T08:00:00Z"}`, false, time.Time{}, true},
+		{"it is broken", 503, `{"earns": true}`, false, time.Time{}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			address, asked := says(t, c.status, c.body)
-			got, err := New("", address, "a-word").GoodMac(context.Background(), mac)
-			if got != c.want || (err != nil) != c.fails {
-				t.Errorf("%v, %v; want %v, an error: %v", got, err, c.want, c.fails)
+			got, until, err := New("", address, "a-word").GoodMac(context.Background(), mac)
+			if got != c.want || !until.Equal(c.until) || (err != nil) != c.fails {
+				t.Errorf("%v, %v, %v; want %v, %v, an error: %v", got, until, err, c.want, c.until, c.fails)
 			}
 			if want := "/internal/v1/providers/" + mac.String() + "/build-trust"; asked.URL.Path != want {
 				t.Errorf("asked %s, want %s", asked.URL.Path, want)
@@ -97,7 +101,7 @@ func TestAServiceThatIsNotNamedIsAnError(t *testing.T) {
 	if _, err := nobody.FirstWorkspace(context.Background(), uuid.New()); err == nil {
 		t.Error("no address of identity-svc is no error")
 	}
-	if good, err := nobody.GoodMac(context.Background(), uuid.New()); err == nil || good {
-		t.Errorf("no address of providers-svc: %v, %v", good, err)
+	if good, until, err := nobody.GoodMac(context.Background(), uuid.New()); err == nil || good || !until.IsZero() {
+		t.Errorf("no address of providers-svc: %v, %v, %v", good, until, err)
 	}
 }

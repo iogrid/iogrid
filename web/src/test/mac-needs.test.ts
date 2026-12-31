@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES, STAY_AWAKE, STAYS_AWAKE } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
   SINCE,
@@ -65,9 +65,13 @@ it("the package for a Mac names the same needs", () => {
 // Whoever connects his Mac in the browser says yes to the same thing (/connect).
 it("the page asks for the yes in the words of the question in the Terminal", () => {
   const text = read("web/public/install/mac").replace(/\s+/g, " ");
-  for (const words of [...OWNER_YES, ...OWNER_YES_PHONES, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false), ANDROID_TAKES]) {
+  for (const words of [...OWNER_YES, ...OWNER_YES_PHONES, STAYS_AWAKE, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false), ANDROID_TAKES]) {
     expect(text).toContain(words);
   }
+});
+
+it("the switch has one name on the page and on the Mac", () => {
+  expect(read("daemon/crates/ui-bridge/src/services/services.html")).toContain(`role="switch" /> ${STAY_AWAKE}</label>`);
 });
 
 it("the program has the same limits", () => {

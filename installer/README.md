@@ -30,13 +30,15 @@ the person has to be an administrator.
    stays one, and when another program holds the port. On a Mac that can build iOS apps
    it asks its owner once whether it may, if somebody can answer.
 2. It downloads the program and its `.sha256`. A wrong or missing checksum stops it.
-3. It asks the server whether it would take the token (`iogridd pair --check`). This
+3. When something runs here for a customer (a build, a phone, a program), it says what and
+   since when, and waits for its end: a new program would cut it. See "Good to know".
+4. It asks the server whether it would take the token (`iogridd pair --check`). This
    uses nothing up. If not, the person reads the reason of the server.
-4. It stops the old service, the services of older installers and programs that were
+5. It stops the old service, the services of older installers and programs that were
    started by hand; then it puts the new program in place and starts the service.
-5. It waits until `iogridd status` says that the program is up, and the service keeps
+6. It waits until `iogridd status` says that the program is up, and the service keeps
    the same process.
-6. Only now it uses the token (`iogridd pair`): the program makes its key, only a
+7. Only now it uses the token (`iogridd pair`): the program makes its key, only a
    certificate request leaves the machine, and the identity goes into the state folder.
    Then the service starts again with it.
 
@@ -61,7 +63,7 @@ that gives the files back. A folder that `IOGRID_STATE_DIR` names must
 be new, empty or iogridd's own, on a Mac the one of the service: the service gets it for
 itself, so one with other things in it is refused. For a service of the system only root
 may be able to change the folders above it, and the folder itself is root's, the service's
-or not there yet. The options (`IOGRID_KEEP_AWAKE`,
+or not there yet. The options (`IOGRID_KEEP_AWAKE`, `IOGRID_WAIT`,
 `IOGRID_IOS_RUNNER`, `IOGRID_VPN` and others) and the exit codes are explained at the
 top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
@@ -75,6 +77,17 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 Good to know:
 
+- **Customers who are here now** (macOS and Linux). `iogridd status` says what runs for them and since
+  when, without a name. The installer asks the program that runs with `iogridd free`: 0 means that nobody
+  is here, 5 that somebody still is. Whoever asks that gets the machine for five minutes, and nothing
+  new begins; when the installer asks no more, the machine works on by itself. Where somebody can
+  answer it asks whether to wait, and otherwise it waits for at most 60 minutes and then changes
+  nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and ends what
+  runs. The macOS package asks in a window. A program up to 0.1.19 does not know the question: the
+  installer reads its status, and something new may begin there until it stops. A person at a phone
+  is told nothing yet, and a phone that stays for as long as its customer wants may outlast every wait
+  ([#951](https://github.com/iogrid/iogrid/issues/951)). Those who only use the connection of the
+  machine do not count: they lose it for seconds.
 - **Which account does what.** Root works only in folders of root and in the state folder of
   a service of the system. What belongs to the person, the person's own account does, also
   when the installer runs with `sudo`: on Linux that is the whole of the user service. What
@@ -143,7 +156,8 @@ Good to know:
   memory, no protection of the network, or an image that is still being made.
 - **A Mac that builds stays awake while it is plugged in,** so that an order finds it. The screen
   goes dark as before. On battery it sleeps as its owner is used to, and with the lid closed it takes no
-  build then. A pause ends that, too.
+  build then. A pause ends that, too. The question about builds in the Terminal, the page /connect and
+  `iogridd services` each let its owner say no: then it sleeps as before, and hears of no order while it does.
 - **The icon at the top of the screen** comes with the `.pkg`. A Mac that was set up in the
   Terminal gets it with the first new version that comes by itself, out of that signed package,
   once: `/Library/Application Support/iogrid/icon` notes that it was there, and whoever throws it
@@ -216,7 +230,7 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -292,9 +306,10 @@ already it opens nothing and asks nothing.
    a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
    `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
-7. For computers with Linux to take the version by themselves, the signing service puts `iogridd.json.sig` into the
+7. For computers with Linux and Windows to take the version by themselves, the signing service puts `iogridd.json.sig` into the
    release of the tag, beside `iogridd.json`: the Ed25519 signature over exactly the bytes of that file, in base64
-   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). Without it they stay as they are, and the command
+   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). The tag does not build without the variable
+   `UPDATE_KEY`, the public half of that key: without it this version would be the last one that comes by itself. Without the signature they stay as they are, and the command
    works. It asks GitHub first who made the file, as for `Mac.tar.gz`:
 
    ```bash
@@ -304,7 +319,7 @@ already it opens nothing and asks nothing.
 
    The programs know the key by the variable `UPDATE_KEY` of the repository, its public half: 32 bytes in base64. A
    second one, for the day when the key changes, is `UPDATE_KEY_NEXT`. A program that is built without them does not
-   update itself.
+   update itself. The run of a tag then goes on, and says so in a warning and in its summary.
 
 The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
@@ -341,3 +356,4 @@ run them only on a machine that can be thrown away.
 `installer-ci.yml` does not run `test/updates.sh`: it needs three programs that are built for it, and emulates
 another processor for about an hour. Run it by hand after a change of what gets new versions on Linux
 (`daemon/crates/update`, `update_host.rs` of `platform-linux`, the parts of `install.sh` for it).
+For Windows it does all of that by itself: the job `windows-updates` builds two versions and walks `test/updates.ps1`.

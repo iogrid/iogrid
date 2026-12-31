@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { signOut } from "next-auth/react";
 
 import { OwnDevicesSwitch } from "@/components/vpn/at-computer";
-import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES } from "@/content/owner-yes";
+import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES, STAY_AWAKE, STAYS_AWAKE } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
   MAC_NEEDS,
@@ -20,6 +20,8 @@ import {
 import { Button, ButtonLink, Details, Head, Device, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { door, MY } from "@/lib/door";
+import { limitWords } from "@/lib/home/macs";
+import { leaves, onlyOf } from "@/lib/machine";
 import { stillOn } from "@/lib/running";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
@@ -41,6 +43,9 @@ import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 import { isWhereNotOffered, VPN_HOME, VPN_PAGE, type VpnHome } from "@/lib/vpn";
 
 const DASHBOARD = "/api/v1/provide/dashboard";
+
+/** Why a kind of work has no switch on a Mac that is held to others. The sentence above the switches says the rest. */
+const NOT_ADDED_FOR = "it was not added for that";
 
 /** The sign-in page, which leads back here. */
 const SIGN_IN = door("/connect") as Route;
@@ -201,16 +206,24 @@ interface Choosing {
 function WhoseMac(props: Choosing) {
   const { machine } = props.visit.mac;
   const [has, setHas] = React.useState<"looking" | "yes" | "no" | "unknown">(machine ? "looking" : "no");
+  const [only, setOnly] = React.useState<string[]>();
   React.useEffect(() => {
     if (!machine) return;
     let here = true;
     browserApi()
       .get<ProviderDashboard>(DASHBOARD)
       .then(
-        ({ providers }) => (providers?.some((p) => p.id?.value === machine) ? "yes" : "no") as "yes" | "no",
-        () => "unknown" as const,
+        ({ providers }) => {
+          const it = providers?.find((p) => p.id?.value === machine);
+          return { has: it ? ("yes" as const) : ("no" as const), only: it && onlyOf(it) };
+        },
+        () => ({ has: "unknown" as const, only: undefined }),
       )
-      .then((answer) => here && setHas(answer));
+      .then((answer) => {
+        if (!here) return;
+        setOnly(answer.only);
+        setHas(answer.has);
+      });
     return () => {
       here = false;
     };
@@ -218,7 +231,7 @@ function WhoseMac(props: Choosing) {
 
   if (has === "looking") return <OneMoment />;
   const mac = has === "no" ? { ...props.visit.mac, machine: null } : props.visit.mac;
-  return <Choose {...props} mac={mac} before={!!machine && has === "no"} known={has !== "unknown"} />;
+  return <Choose {...props} mac={mac} before={!!machine && has === "no"} known={has !== "unknown"} only={only} />;
 }
 
 function Choose({
@@ -226,6 +239,7 @@ function Choose({
   mac,
   before,
   known,
+  only,
   account,
   onSent,
   leave,
@@ -235,6 +249,8 @@ function Choose({
   before: boolean;
   /** Whether it is known in which account it is. */
   known: boolean;
+  /** What ioGrid holds it to, see onlyOf(). */
+  only: string[] | undefined;
 }) {
   const router = useRouter();
   const named = account.email || "your account";
@@ -284,21 +300,22 @@ function Choose({
   const wasOwn = !!mac.machine && mac.own === "on";
   const own = choice.own ?? wasOwn;
   const offered = () => !isWhereNotOffered(vpn?.not_offered_in ?? []) && vpn?.computers?.find((c) => c.id === mac.machine)?.offered !== false;
-  const asksOwn = !!mac.own && !!vpn?.on && (wasOwn || offered());
+  const asksOwn = !!mac.own && !!vpn?.on && (wasOwn || (leaves(only, "BANDWIDTH") && offered()));
 
-  const never = lacks && `it needs ${lacks}`;
+  const never = leaves(only, "IOS_BUILD") ? lacks && `it needs ${lacks}` : NOT_ADDED_FOR;
   const newerFirst = needsNewer(mac);
   const androidNever =
-    never ??
+    (leaves(only, "ANDROID_BUILD") ? lacks && `it needs ${lacks}` : NOT_ADDED_FOR) ??
     (newerFirst ? NEWER_FIRST : null) ??
     (mac.iphone === "own"
       ? "this Mac builds your own iPhone apps without a virtual machine, and Android needs the other way"
       : null);
   const some = (choice.iphone && mac.iphone !== "own") || choice.android;
+  const awake = choice.awake ?? mac.awake !== "off";
   const androidFits =
     !androidNever && mac.android !== "on" && mac.free !== null && mac.free >= MAC_NEEDS.android.free;
   // Too small for both, and neither is on: one line says it, and no switch.
-  const tooLittleMac = !!never && !choice.iphone && !choice.android && mac.iphone === "off" && mac.android === "off";
+  const tooLittleMac = !!lacks && !choice.iphone && !choice.android && mac.iphone === "off" && mac.android === "off";
   const image = mac.xcode ? MAC_NEEDS.withXcode : MAC_NEEDS.withoutXcode;
   const press = mac.machine ? "Save" : some || own || androidNever ? "Connect it" : "Connect it, and choose later";
 
@@ -333,6 +350,7 @@ function Choose({
             </h2>
             {lacks ? <p className="mt-2">{tooSmall(lacks)}</p> : null}
             {small ? <p className="mt-2">{onlyPhones(mac.memory)}</p> : null}
+            {only ? <p className="mt-2">{limitWords(only, "Mac")}</p> : null}
             <Rows>
               {tooLittleMac ? (
                 <Row title="Phones and app builds" more={`They need ${lacks}.`}>
@@ -341,7 +359,7 @@ function Choose({
               ) : (
                 <>
                   <Service
-                    name={small ? "Android phones" : "Android phones and builds"}
+                    name={small ? "Android phones" : only ? "Android builds" : "Android phones and builds"}
                     uses={
                       small
                         ? `Uses ${MAC_NEEDS.android.taken} GB of the disk, and ${MAC_NEEDS.phones.memoryInUse} of its ${mac.memory} GB of memory while a phone runs.`
@@ -350,7 +368,7 @@ function Choose({
                     needs={MAC_NEEDS.android.free}
                     mac={mac}
                     never={androidNever}
-                    yet={newerFirst ? `${mac.machine ? "Its page says" : "Connect it, and its page says"} when that is there for it. Then open this page again.` : undefined}
+                    yet={newerFirst && androidNever !== NOT_ADDED_FOR ? `${mac.machine ? "Its page says" : "Connect it, and its page says"} when that is there for it. Then open this page again.` : undefined}
                     was={mac.android === "on"}
                     on={choice.android}
                     set={(android) => setChoice((c) => ({ ...c, android }))}
@@ -362,7 +380,7 @@ function Choose({
                     />
                   ) : small ? null : (
                     <Service
-                      name="iPhones and builds"
+                      name={only ? "iPhone builds" : "iPhones and builds"}
                       uses={`Uses ${mac.xcode ? "" : "up to "}${image.taken} GB of the disk${mac.free === null || mac.iphone === "on" ? "" : `, ${mac.free} are free`}.`}
                       needs={image.free}
                       mac={mac}
@@ -375,6 +393,11 @@ function Choose({
                   )}
                 </>
               )}
+              {some && mac.awake ? (
+                <Row title={STAY_AWAKE} more={awake ? `A Mac that sleeps hears of no order. ${STAYS_AWAKE}` : "This Mac may sleep, and hears of no order then."}>
+                  <Switch on={awake} label={STAY_AWAKE} onSwitch={(awake) => setChoice((c) => ({ ...c, awake }))} />
+                </Row>
+              ) : null}
               <Row title="Your internet, for others" more="Not open yet. It stays off until you switch it on yourself." />
               {asksOwn ? <OwnDevicesSwitch on={own} onSwitch={(own) => setChoice((c) => ({ ...c, own }))} /> : null}
             </Rows>
@@ -394,6 +417,11 @@ function Choose({
                 {(small ? OWNER_YES_PHONES : OWNER_YES).map((line) => (
                   <li key={line}>{line}</li>
                 ))}
+                {mac.awake ? null : (
+                  <li>
+                    {STAYS_AWAKE} To let it sleep, run this in its Terminal: <code>iogridd services</code>
+                  </li>
+                )}
               </ul>
             </section>
           ) : null}
@@ -542,7 +570,8 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
             <>
               <Steps steps={STEPS} now={1} />
               <p className="what">
-                The Mac gets ready by itself. That takes an hour or more: leave it on, awake and with internet. Its page shows how far it is. Ask there for our
+                The Mac gets ready by itself. That takes an hour or more: leave it on, awake and with internet.{" "}
+                {sent?.choice.awake === false ? "It may sleep now, as you have said, and hears of no order then. " : null}Its page shows how far it is. Ask there for our
                 look at it, which phones and private apps wait for: the answer comes within a day.
               </p>
             </>

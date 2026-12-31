@@ -393,6 +393,40 @@ func TestADeviceThatIsRemovedSomewhereElse(t *testing.T) {
 	device.ends()
 }
 
+// The computer was set up again: the program from before ends everything, also what goes straight to it.
+func TestAHomeWhoseKeyCountsNoMore(t *testing.T) {
+	var is atomic.Pointer[error]
+	w := newWorld(t, &Memory{}, func(c *Config) {
+		c.Recheck = 100 * time.Millisecond
+		who := c.Home
+		c.Home = func(ctx context.Context, credential string) (string, error) {
+			if err := is.Load(); err != nil && providerauth.WantsNewest(ctx) {
+				return "", *err
+			}
+			return who(ctx, credential) // a cache has the key
+		}
+	})
+	_, credential := w.device("ann", "phone", 1)
+	home := w.home("pc-1", "ann", 9)
+	home.next("welcome")
+	device := w.end(credential, `{"t":"device","v":1}`)
+	device.say(`{"t":"connect"}`)
+	conn := home.next("meet").Conn
+	device.next("meet")
+	away := errors.New("nobody can say")
+	is.Store(&away)
+	time.Sleep(300 * time.Millisecond)
+	home.packets(conn, "it goes on")
+	if got := device.binary(5 * time.Second); got != "it goes on" {
+		t.Fatalf("while nobody can say it: %q", got)
+	}
+	is.Store(&providerauth.ErrInvalid)
+	if welcome := home.next("welcome"); welcome.Devices == nil || len(*welcome.Devices) != 0 {
+		t.Fatalf("%+v", welcome)
+	}
+	home.ends()
+}
+
 // Where a computer stands and whose it is counts as long as its line is open, and also for what goes straight to it.
 func TestAComputerThatMayNotBeUsed(t *testing.T) {
 	w := newWorld(t, &Memory{}, func(c *Config) { c.Recheck = 100 * time.Millisecond })
@@ -451,12 +485,55 @@ func TestAComputerThatMayNotBeUsed(t *testing.T) {
 	}
 }
 
+// A Mac that is a home gets a limit without the VPN, and its program does not start again: nobody goes out through it
+// any more, also not on a direct way, and it does not come back.
+func TestAHomeThatMayNotBeOneAnyMore(t *testing.T) {
+	var limited atomic.Bool
+	w := newWorld(t, &Memory{}, func(c *Config) {
+		c.Recheck = 50 * time.Millisecond
+		home := c.Home
+		c.Home = func(ctx context.Context, credential string) (string, error) {
+			if limited.Load() && credential == "home:pc-1:ann" {
+				return "", &providerauth.KindError{}
+			}
+			return home(ctx, credential)
+		}
+	})
+	_, credential := w.device("ann", "phone", 1)
+	home, other := w.home("pc-1", "ann", 9), w.home("pc-2", "ann", 8)
+	home.next("welcome")
+	other.next("welcome")
+	device := w.end(credential, `{"t":"device","v":1}`)
+	device.say(`{"t":"connect","home":"pc-1"}`)
+	home.next("meet")
+	limited.Store(true)
+	if welcome := home.next("welcome"); welcome.Devices == nil || len(*welcome.Devices) != 0 {
+		t.Fatalf("%+v", welcome)
+	}
+	home.ends()
+	device.say(`{"t":"connect","home":"pc-1"}`)
+	if no := device.next("no"); no.Why != "home_away" {
+		t.Fatalf("%+v", no)
+	}
+	if code, said := w.call("GET", "/v1/vpn/way", "home:pc-1:ann", nil); code != http.StatusForbidden || said["code"] != "kind_not_allowed" {
+		t.Errorf("it comes again: %d %v", code, said)
+	}
+	device.say(`{"t":"connect"}`)
+	other.next("meet")
+}
+
 // Nobody has said no when nobody answers.
 func TestNobodyIsPutOutWhenNobodyAnswers(t *testing.T) {
 	var away atomic.Bool
 	w := newWorld(t, &Memory{}, func(c *Config) {
 		c.Recheck = 20 * time.Millisecond
-		computer := c.Computer
+		home, computer := c.Home, c.Computer
+		c.Home = func(ctx context.Context, credential string) (string, error) {
+			if away.Load() && credential == "home:pc-1:ann" {
+				return "", errors.New("no answer")
+			}
+			return home(ctx, credential)
+		}
 		c.Computer = func(ctx context.Context, id string) (ownhome.Computer, error) {
 			if away.Load() {
 				return ownhome.Computer{}, errors.New("no answer")

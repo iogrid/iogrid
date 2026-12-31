@@ -225,9 +225,10 @@ workspace (then the third one is free to open and close); amounts for each part 
 - **`Idempotency-Key`**, a header, unique per workspace: for 24 hours the same key gives the same build,
   with another content `422 idempotency_key_reused`. A keyed hash of the request is stored, for it can hold secrets. A refused request frees its key.
 - **API keys.** A key says what it is for. **A key orders builds only with the scope `builds`**: no key from before
-  has it, only an owner or admin sets it, only when the key is made, and such a key opens nothing else. With it can come
-  `daily_limit`, the GRID that its builds may cost in 24 hours: `reserve` counts what they were charged and what the open ones
-  hold, in the same transaction as the limits above. For its builds `build-gateway` takes no other key from the website (`401`).
+  has it, only an owner or admin sets it, only when the key is made, and such a key opens besides them only the balance and the
+  links to install what was built. With it can come `daily_limit`, above 0, the GRID that its builds may cost in 24 hours: `reserve`
+  counts what they were charged, without what was given back, and what the open ones hold, in the same transaction as the limits above.
+  It is a limit of the key, not of the workspace: who may make one key may make two. For its builds `build-gateway` takes no other key from the website (`401`).
 - `401` only when `billing-svc` says so. While it is away a key from the website gets `503`, for every call. It keeps one replica: production is
   one node (READ `infra/k8s/overlays/prod/kustomization.yaml:10-34`), a roll-out starts the new pod first, and the tool waits.
 

@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api";
 import { protoTimestampToMillis } from "@/lib/format";
-import { doesPhones, isMac, isOlder, machineName, machineNow, phonesAlone, sharesConnection, traffic, type MachineNow, type MacState } from "@/lib/machine";
+import { doesPhones, isMac, isOlder, machineName, machineNow, onlyOf, phonesAlone, sharesConnection, traffic, type MachineNow, type MacState } from "@/lib/machine";
 import type { Phones } from "@/lib/phones";
 import type {
   CustomerBalance,
@@ -54,6 +54,8 @@ export interface MacFacts {
   added?: string;
   /** What it may do for others. */
   does: { iphone: boolean; android: boolean; connection: boolean };
+  /** The kinds of work that it was added for, see onlyOf() in lib/machine.ts. Undefined: there is no limit. */
+  only?: string[];
   /** It hears what its owner switches off here. */
   hears: boolean;
   /** See phonesAlone() in lib/machine.ts. */
@@ -167,6 +169,7 @@ function oneMac(p: ProviderRef, state: GetCurrentStateResponse | null | undefine
       version: host?.daemonVersion || undefined,
       added: p.registeredAt ?? undefined,
       does: { ...doesPhones(p), connection: sharesConnection(p, state) },
+      only: onlyOf(p),
       hears: !!says?.hears,
       phonesAlone: phonesAlone(p),
       older: isOlder(p),

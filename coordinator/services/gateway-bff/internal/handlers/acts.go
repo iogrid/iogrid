@@ -36,10 +36,11 @@ var kept = map[string]bool{
 	"id": true, "workspace_id": true, "amount": true, "frozen": true, "transaction": true, "looked": true, "sent_back": true,
 	"transfers": true, "stopped": true, "sender": false, "reason": false, "by": false, // ledgerCall
 	// BuildTrust; "stopped" and "reason" are of StopComputer too
-	"trusted": true,
+	"trusted": true, "looked_at": true,
 	"version": true, "way": true, "share": true, "machines": true, "every_system": true, "due": true, "now": true, "insist": true, "what": false, // Programs
 	"mail": false, "wants": false, // Wishes, FindPerson
 	"kind": true, "arrived": true, "gives_up": true, "how": true, // RequestsOf and what stands beside it
+	"happened": true, "port": true, "order": true, "address": false, "says": false, // NoteMisuse: a home has the address
 }
 
 // plain is what a kept value or a part of a path looks like: a number, an id, a version, a time. No sentence, no address.
@@ -197,6 +198,20 @@ func (a *API) Work(what string) http.HandlerFunc {
 	}
 }
 
+// AIHealth shows how many calls for AI were answered, and how fast, against the goals.
+//
+//	GET /api/v1/admin/ai/health
+func (a *API) AIHealth(w http.ResponseWriter, r *http.Request) {
+	if !mustAdmin(w, r) {
+		return
+	}
+	if a.Clients == nil || !ready(a.Clients.ProgramsRaw) {
+		writeError(w, http.StatusServiceUnavailable, "programs_unavailable", "program-gateway is not configured")
+		return
+	}
+	passOn(w, r, a.Clients.ProgramsRaw, "program-gateway", http.MethodGet, "/internal/v1/ai/health", nil, nil)
+}
+
 func ready(to clients.IdentityRawForwarder) bool {
 	return to.BaseURL != "" && to.ServiceToken != "" && to.HTTPClient != nil
 }
@@ -246,7 +261,7 @@ const listOfComputers = "/providers/list"
 
 // sums are the looks that tell about nobody in particular, and the alarms, which have to be there also when the log is
 // not. A look at anything else is written down, also at what comes later.
-var sums = map[string]bool{"/alarms": true, "/network/traffic": true, "/network/health": true, "/work/days": true, "/work/health": true}
+var sums = map[string]bool{"/alarms": true, "/network/traffic": true, "/network/health": true, "/work/days": true, "/work/health": true, "/ai/health": true}
 
 // saidIn reads what the log keeps of the body, and puts the body back. A body that could mean something else to whoever
 // handles the call than it does to the log is refused: a second value behind the first, a field that comes twice, or one

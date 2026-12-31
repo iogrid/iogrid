@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 )
 
 // Orders that arrive while a workspace is closed: each is there when Close returns, for its caller
@@ -101,5 +105,29 @@ func TestListLiveOf(t *testing.T) {
 		if want := []string{she + "-0", she + "-1"}; err != nil || !slices.Equal(ids, want) {
 			t.Errorf("%s: %q, %v, want %q", name, ids, err, want)
 		}
+	}
+}
+
+// Two people of a workspace have ordered a build. The file of the one has both, and says who has ordered only where it
+// was her.
+func TestTheFileOfAPersonNamesNobodyElse(t *testing.T) {
+	s := NewPostgres(testPool(t), nil)
+	if err := s.EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	she, another, workspace := uuid.New(), uuid.New(), uuid.New()
+	for _, by := range []uuid.UUID{she, another} {
+		b := &builds.Build{ID: "of-" + by.String()[:8], WorkspaceID: workspace.String(), SubmittedByUserID: by.String()}
+		if err := s.Create(t.Context(), b, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parts, err := kept.Read(t.Context(), s.pool, Kept[:1], kept.Person{ID: she, Workspaces: []uuid.UUID{workspace}})
+	if err != nil || len(parts) != 1 || parts[0].Of != 2 {
+		t.Fatalf("%+v, %v", parts, err)
+	}
+	file := string(parts[0].Rows[0]) + string(parts[0].Rows[1])
+	if !strings.Contains(file, she.String()) || strings.Contains(file, another.String()) || !strings.Contains(file, "of-"+another.String()[:8]) {
+		t.Errorf("the file has %s", file)
 	}
 }

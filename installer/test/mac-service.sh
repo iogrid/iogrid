@@ -437,14 +437,23 @@ with open("%s/procs/%d" % (os.environ["MAC"], program.pid), "w") as file:
 with open(to, "w") as file:
     print(program.pid, file=file)
 EOF
-# The program. VERSION and whether it comes up are filled in.
+# The program. VERSION and whether it comes up are filled in. $MAC/here says what runs for customers, a
+# line for each time that somebody asks. With a file $MAC/older it does not know the question 'free'.
 cat >"$work/iogridd" <<'EOF'
 #!/bin/sh
 state=$IOGRID_STATE_DIR
+next() { /bin/sed -n 1p "$MAC/here" 2>/dev/null && /bin/sed -i 1d "$MAC/here"; }
 # A person asks the service over its socket.
 if [ "$state" = "$MAC/private/var/iogrid" ]; then the-folders open $$; trap 'the-folders close $$' EXIT; fi
 case "$1" in
     version) echo "iogridd VERSION (test)" ;;
+    free)
+        [ ! -e "$MAC/older" ] || exit 2
+        echo "$ME_NOW" >>"$MAC/asked"
+        words=$(next)
+        [ -n "$words" ] || exit 0
+        echo "$words"
+        exit 5 ;;
     tools-host | update-host)
         case VERSION in 0.1.6) exit 2 ;; esac
         [ "$2" = --help ] || echo "$ME_NOW: ${0##*/} VERSION" >>"$MAC/updates" ;;
@@ -461,6 +470,7 @@ case "$1" in
         for file in "$MAC"/procs/*; do
             kill -0 "$(basename "$file")" 2>/dev/null || continue
             cat "$MAC/says" 2>/dev/null
+            next
             [ ! -e "$state/cert.pem" ] || exit 0
             exit 4
         done
@@ -626,6 +636,7 @@ by_root() { # <words for the script>
     # As it comes from launchd: with no variable but the PATH, and those of the stand-ins.
     env -i "PATH=$work/bin:/usr/bin:/bin" "MAC=$MAC" "WWW=$work/www" "ME_NOW=${who:-root}" "TMPDIR=$work/tmp" \
         "IOGRID_BIN_DIR=$MAC/usr/local/iogrid" ${for_person:+"SUDO_USER=$for_person"} \
+        ${its_program:+"IOGRID_PROGRAM_FILE=$its_program"} \
         timeout 60 bash --posix -s "$@" <"$work/install.sh" >"$work/out" 2>&1 || rc=$?
     same "$(ls "$work/tmp")" "" "$*: what is left"
 }
@@ -856,7 +867,7 @@ for memory in 8 16; do
     same "$rc" 0 "AI models on a Mac with $memory GB"
     gb=2
     [ "$memory" = 8 ] || gb=5
-    grep -q "will take about $gb GB of this Mac's disk, and only while 40 GB stay free" "$work/out" || fail "it does not say what they take"
+    grep -q "will take about $gb GB of this Mac's disk. They are fetched only if enough stays free after that: 40 GB, or what you have set" "$work/out" || fail "it does not say what they take"
     grep -q "It now fetches ioGrid's AI models by itself (about $gb GB)" "$work/out" || fail "it does not say what comes now"
     if grep -q "earns nothing" "$work/out"; then fail "it says that a Mac with AI models does nothing"; fi
     grep -qx 'programs = "1"' "$state/config.toml" || fail "the settings do not say it"
@@ -1312,6 +1323,59 @@ go me
 same "$rc" 1 "no space for the copy"
 grep -q "Root cannot write the copy in " "$work/out" || fail "it does not say that the disk is full"
 echo "passed: root reads nothing for the account of the service"
+}
+
+# A phone or a build runs here for a customer, and a new program would end it.
+part_customers() {
+says() { grep -qF -- "$1" "$work/out" || fail "it does not say: $1"; }
+new_mac
+offer 0.1.4
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+[ ! -e "$MAC/asked" ] || fail "a new Mac is asked for customers"
+offer 0.1.5
+printf '%s\n' "an iOS build since 14:05, a phone since 14:10" "a phone since 14:10" >"$MAC/here"
+go me
+same "$rc" 0 "it waits for the end"
+says "This Mac works for customers right now: an iOS build since 14:05, a phone since 14:10. A new program ends that"
+says "waits for the end, up to 60 minutes. Nothing new begins here meanwhile."
+says "Still running for customers: a phone since 14:10."
+says "Nothing runs for a customer any more. The installation goes on."
+same "$(cat "$MAC/here")" "" "what still ran when it stopped the old program"
+same "$(sort -u "$MAC/asked")" me "who asks"
+
+# It does not end in time. All is as it was, and the program has gone on.
+snapshot "$state" >"$work/before"
+ran=$(ls "$MAC/procs")
+for _ in $(seq 20); do echo "a phone since 14:10"; done >"$MAC/here"
+offer 0.1.6
+go me IOGRID_WAIT=1 IOGRID_IOS_RUNNER=tart
+same "$rc" 1 "it does not end in time"
+says "This has waited for 1 min, and this Mac still works for customers: a phone since 14:10. Nothing was changed."
+same "$(ls "$MAC/procs")" "$ran" "the program after a wait for nothing"
+same "$(snapshot "$state")" "$(cat "$work/before")" "the state folder after a wait for nothing"
+same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.5 (test)" "the program after a wait for nothing"
+
+# The package has nobody at a keyboard. Its script asks first who is here, for a window.
+its_program=$work/www/latest/iogridd-darwin-arm64
+chmod 755 "$its_program"
+for_person=me by_root customers
+same "$rc $(cat "$work/out")" "0 a phone since 14:10" "what the package hears"
+rm "$MAC/here"
+for_person=me by_root customers
+same "$rc $(cat "$work/out")" "0 " "what the package hears when nobody is here"
+
+# An older program only says how many there are. The owner has said that it must not wait.
+touch "$MAC/older"
+printf '%s\n' "iOS builds: building (2 at the moment); no more now" >"$MAC/here"
+for_person=me by_root customers
+same "$rc $(cat "$work/out")" "0 builds or phones (2)" "what the package hears from an older program"
+its_program=
+echo "Android phones: in use (1 at the moment)" >"$MAC/here"
+go me IOGRID_WAIT=0
+same "$rc" 0 "it does not wait"
+says "This ends what runs on this Mac for customers: phones (1)."
+same "$("$MAC/usr/local/iogrid/iogridd" version)" "iogridd 0.1.6 (test)" "the program that does not wait"
+echo "passed: nobody cuts a customer without a word"
 }
 
 part_person() {

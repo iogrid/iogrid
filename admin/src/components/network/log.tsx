@@ -11,6 +11,7 @@ import { when } from "@/lib/words";
 
 import { pageOf } from "../people/find";
 import { type Act, pageOfComputer, pageOfCustomer, useActs } from "./data";
+import { pageOfMisuse } from "./misuse";
 import { Table } from "./table";
 
 const ID = "[0-9a-f-]{36}";
@@ -26,6 +27,14 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/people\/.*\/erase$/, "Set the account of a person to be deleted"],
   [/^POST \/people\/.*\/keep$/, "Took back that an account is to be deleted"],
   [/^POST \/people\/.*\/end$/, "Ended a request about personal data"],
+  [/^GET \/misuse\/.*\/exit$/, "Looked up who had the exit of a report of misuse"],
+  [/^GET \/misuse\/./, "Looked at a report of misuse"],
+  [/^GET \/misuse/, "Looked at the reports of misuse"],
+  [/^POST \/misuse$/, "Wrote down a report of misuse"],
+  [/^POST \/misuse\/.*\/computers\/.*stop$/, "Stopped a computer because of a report"],
+  [/^POST \/misuse\/.*\/customers\/.*stop$/, "Stopped a balance because of a report"],
+  [/^POST \/misuse\/.*\/end$/, "Ended a report of misuse"],
+  [/^POST \/misuse\/.*\/forget$/, "Forgot who told us of a misuse"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
   [/^GET \/network/, "Looked at the network"],
@@ -57,12 +66,14 @@ export const actWords = (act: string) => ACTS.find(([is]) => is.test(act))?.[1] 
 
 /** The computer or the customer that it was about, when the call names one. */
 export function whom({ act, said }: Pick<Act, "act" | "said">): { name: string; page: string } | null {
-  const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/credit/accounts/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
-  const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/providers/(${ID})`))?.[1];
+  const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/(?:credit/accounts|misuse/${ID}/customers)/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
+  const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/(?:providers|misuse/${ID}/computers)/(${ID})`))?.[1];
   if (customer) return { name: `Customer ${customer.slice(0, 8)}`, page: pageOfCustomer(customer) };
   const person = act.match(new RegExp(`/people/(${ID})`))?.[1];
   if (person) return { name: `Person ${person.slice(0, 8)}`, page: pageOf({ user: person }) };
   if (machine) return { name: `Computer ${machine.slice(0, 8)}`, page: pageOfComputer(machine) };
+  const report = act.match(new RegExp(`/misuse/(${ID})`))?.[1];
+  if (report) return { name: `Report ${report.slice(0, 8)}`, page: pageOfMisuse(report) };
   return null;
 }
 
@@ -84,7 +95,7 @@ const details = (said?: Record<string, unknown>) =>
     .join(", ");
 
 const STANDS: Record<string, string> = {
-  open: "open requests", files: "files made", state: "the request is",
+  ended_how: "the report is", open: "open requests", files: "files made", state: "the request is",
   held: "stopped", trusted: "may work with private apps", removed: "taken out", available: "balance", frozen: "stopped", stopped: "payouts stopped",
 };
 

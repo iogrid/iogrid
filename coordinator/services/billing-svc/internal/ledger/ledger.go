@@ -378,7 +378,8 @@ const buildGateway = "build-gateway"
 // reasonAgainst returns why the order is refused, or "". First what stays true
 // when the open builds have ended, then what changes with them. The minutes of a day are
 // a limit for builds with a fixed time: one without is limited by the credit alone. Only what is
-// of its kind counts against an order, but for the credit.
+// of its kind counts against an order, but for the credit. GRID that was given back counts no more
+// for the limit of a key; its minutes do, because a computer has worked them.
 func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a account, needed int64) (string, error) {
 	limit, err := limitOf(ctx, tx, o.APIKey)
 	if err != nil {
@@ -393,12 +394,14 @@ func (l *Ledger) reasonAgainst(ctx context.Context, tx pgx.Tx, o Order, a accoun
 		       count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND api_key = $2),
 		       coalesce(sum(reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2 AND first_minutes IS NULL), 0),
 		       coalesce(sum(charged_minutes) FILTER (WHERE api_key = $2 AND first_minutes IS NULL), 0),
-		       coalesce(sum(price * charged_minutes) FILTER (WHERE api_key = $2), 0)::bigint,
+		       coalesce(sum(price * charged_minutes - coalesce((
+		         SELECT e.available FROM credit_entry e WHERE e.kind = 'refund' AND e.reference = credit_hold.build_id), 0))
+		         FILTER (WHERE api_key = $2 AND $4), 0)::bigint,
 		       coalesce(sum(price * reserved_minutes) FILTER (WHERE closed_at IS NULL AND api_key = $2), 0)::bigint
 		  FROM credit_hold
 		 WHERE workspace_id = $1 AND reserved_minutes > 0 AND kind = $3
 		   AND (closed_at IS NULL OR closed_at > now() - interval '24 hours')`,
-		o.WorkspaceID, o.APIKey, o.kind()).Scan(&all, &allInHour, &open, &inHour, &held, &charged, &spent, &promised); err != nil {
+		o.WorkspaceID, o.APIKey, o.kind(), limit != nil).Scan(&all, &allInHour, &open, &inHour, &held, &charged, &spent, &promised); err != nil {
 		return "", err
 	}
 	switch {

@@ -73,7 +73,31 @@ func answerTerms(st store.Store) http.HandlerFunc {
 }
 
 // removeProvider takes a machine out of its owner's account: {"by": "<user id>"}
+//
+// {"by": "<user id>", "same_as": "<id of a machine>"} is his yes to the question of MachineProgram.SameAs: that one is
+// this machine, set up again. It gets the name.
 func removeProvider(st store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			By     string `json:"by"`
+			SameAs string `json:"same_as"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&in)
+		by, idErr := uuid.Parse(in.By)
+		if err != nil || idErr != nil {
+			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"by" is needed`)
+			return
+		}
+		if in.SameAs != "" {
+			answerOwner(w, r, st.SameComputer(r.Context(), by.String(), in.SameAs, chi.URLParam(r, "id")))
+			return
+		}
+		answerOwner(w, r, st.RemoveProvider(r.Context(), by.String(), chi.URLParam(r, "id")))
+	}
+}
+
+// otherComputer is the no to that question: {"by": "<user id>"}
+func otherComputer(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			By string `json:"by"`
@@ -84,7 +108,7 @@ func removeProvider(st store.Store) http.HandlerFunc {
 			svcauth.Error(w, http.StatusBadRequest, "invalid_argument", `"by" is needed`)
 			return
 		}
-		answerOwner(w, r, st.RemoveProvider(r.Context(), by.String(), chi.URLParam(r, "id")))
+		answerOwner(w, r, st.OtherComputer(r.Context(), by.String(), chi.URLParam(r, "id")))
 	}
 }
 
@@ -114,6 +138,8 @@ func answerOwner(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		svcauth.Error(w, http.StatusNotFound, "not_found", "you have no such machine")
+	case errors.Is(err, store.ErrAnotherComputer):
+		svcauth.Error(w, http.StatusConflict, "still_at_work", "the machine from before has been heard since, so these are two")
 	case errors.Is(err, store.ErrNoBuilds):
 		svcauth.Error(w, http.StatusConflict, "no_builds", "this machine takes no builds, so there is nothing to check; switch them on first")
 	case errors.Is(err, store.ErrPairedAway):

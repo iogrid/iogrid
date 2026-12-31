@@ -63,8 +63,12 @@ func (p *pgStore) Offers(ctx context.Context, since time.Time) ([]Does, error) {
 type WhichOrders struct {
 	OnlyOpen          bool
 	Customer, Machine string
-	Before            *time.Time
-	Limit             int
+	// Order is one by its number.
+	Order string
+	// Before is when an order was given at the latest, Since leaves out those that had ended by then. When a proxy
+	// connection ended is written down nowhere, so with Since it counts as gone an hour after it began.
+	Before, Since *time.Time
+	Limit         int
 }
 
 // Order is one order of a customer, with the computer that has it, or had it last.
@@ -92,7 +96,10 @@ func (p *pgStore) Orders(ctx context.Context, w WhichOrders) ([]Order, error) {
 		 WHERE (NOT $1 OR w.status = ANY ($2)) AND ($3 = '' OR w.workspace_id = $3)
 		   AND ($4 = '' OR EXISTS (SELECT 1 FROM workload_assignments n WHERE n.workload_id = w.id AND n.provider_id = $4))
 		   AND ($5::timestamptz IS NULL OR w.submitted_at < $5)
-		 ORDER BY w.submitted_at DESC, w.id LIMIT $6`, w.OnlyOpen, stillLive, w.Customer, w.Machine, w.Before, w.Limit)
+		   AND ($7 = '' OR w.id = NULLIF($7, '')::uuid)
+		   AND ($8::timestamptz IS NULL OR w.finished_at >= $8
+		        OR w.finished_at IS NULL AND (w.type <> '`+TypeBandwidth+`' OR w.submitted_at >= $8 - interval '1 hour'))
+		 ORDER BY w.submitted_at DESC, w.id LIMIT $6`, w.OnlyOpen, stillLive, w.Customer, w.Machine, w.Before, w.Limit, w.Order, w.Since)
 	if err != nil {
 		return nil, err
 	}

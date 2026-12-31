@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/ai"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/device"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
@@ -20,7 +21,7 @@ import (
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	pool := newEnv(t).pool
 	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context()), device.NewTables(pool).EnsureSchema(t.Context()),
-		vpn.NewTable(pool).EnsureSchema(t.Context()), signinhelp.NewStore(pool).EnsureSchema(t.Context())); err != nil {
+		vpn.NewTable(pool).EnsureSchema(t.Context()), signinhelp.NewStore(pool).EnsureSchema(t.Context()), ai.NewTally(pool).EnsureSchema(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	erasetest.Shows(t, pool, store.Kept, store.NotKept,
@@ -87,6 +88,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_builds.record
 		`,
 		"stays: a number without a name, or a word of ours": `
+			ai_hours.kind ai_hours.what
 			build_gateway_builds.credit build_gateway_builds.id build_gateway_builds.job build_gateway_builds.status build_gateway_builds.workspace_id
 			build_gateway_closed_workspaces.workspace_id
 		`,

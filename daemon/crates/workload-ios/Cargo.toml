@@ -25,6 +25,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 bytes = { workspace = true }
+async-trait = { workspace = true }
+# The machines of customers' programs are ours, what happens in them is not.
+iogrid-workload-program = { workspace = true }
 # The signed statement about what a build has returned.
 base64 = "0.22"
 chrono = { workspace = true }
@@ -36,8 +39,8 @@ http-body = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 [target.'cfg(unix)'.dependencies]
-# Ends the process group of a build that runs without a VM.
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+# Ends the process group of a build that runs without a VM, and asks for more open files.
+nix = { version = "0.31", default-features = false, features = ["resource", "signal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 iogrid-platform-mac = { workspace = true }
@@ -46,6 +49,8 @@ nix = { version = "0.31", default-features = false, features = ["event"] }
 
 [dev-dependencies]
 axum = { workspace = true }
+# The trial on a real Mac goes to the internet as iogridd does.
+iogrid-routing = { workspace = true }
 tempfile = "3"
 # The clock of a test stands still while nothing happens.
 tokio = { workspace = true, features = ["test-util"] }

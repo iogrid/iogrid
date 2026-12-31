@@ -479,6 +479,8 @@ export interface ProviderRef {
     /** Why, in the words of ioGrid. */
     reason?: string;
   } | null;
+  /** What it was added for, such as "WORKLOAD_TYPE_IOS_BUILD". None: there is no limit. One without a kind: nothing. */
+  onlyKinds?: { kinds?: string[] } | null;
   registeredAt?: string | null;
   /** Pairing sets it, and every heartbeat (5 s) of the running daemon. */
   lastSeenAt?: string | null;
@@ -589,7 +591,11 @@ export interface MachineProgram {
   refused: boolean;
   /** Since when its owner has paused the machine on the website. Only that can be taken back there. */
   paused_at?: string;
-  /** Since when ioGrid has stopped it, and the reason for its owner. What runs there goes to its end. */
+  /** Another one of his, silent since this one was added: he is asked whether it is this one, set up again. */
+  same_as?: { id: string; name: string; seen_at: string };
+  /** The program that was there before it was set up again has spoken since, at this time: there are two computers. */
+  old_key_seen_at?: string;
+  /** Since when ioGrid has stopped it, and the reason. There is no reason where it was stopped in another account. */
   stopped_at?: string;
   stopped_why?: string;
 }
@@ -665,11 +671,6 @@ export interface VPNAccount {
   bandwidth_used_bytes: number;
   bandwidth_quota_bytes: number;
   upgrade_available: boolean;
-}
-
-export interface CheckoutSessionResponse {
-  checkoutUrl: string;
-  sessionId?: string;
 }
 
 // ---- the tokens of a workspace --------------------------------------------

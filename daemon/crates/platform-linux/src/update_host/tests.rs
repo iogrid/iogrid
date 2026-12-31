@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use iogrid_update::signed::{Keys, LIST, LONGEST, SIGNATURE};
 use iogrid_update::{said, Said, Step};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
@@ -199,7 +200,7 @@ impl Test {
 
     fn host(&self) -> Host {
         let mut host = Self::host_in(self.root.path());
-        host.keys = Keys::of([&*STANDARD.encode(self.key.public_key())]);
+        host.ours.keys = Keys::of([&*STANDARD.encode(self.key.public_key())]);
         host
     }
 
@@ -214,10 +215,7 @@ impl Test {
             state: root.join("state"),
             person: (!person.is_empty()).then(|| person.into()),
             own: "0.1.7".parse().unwrap(),
-            keys: Keys::default(),
-            system: SYSTEM.into(),
-            releases: RELEASES.into(),
-            service: SERVICE.into(),
+            ours: Ours::new(Keys::default(), SYSTEM.into()),
             patience: Patience {
                 look: Duration::from_millis(5),
                 proof: Duration::from_millis(400),
@@ -443,7 +441,7 @@ fn never_an_older_one_and_never_without_our_key() {
     test.release_well("0.1.8");
     test.put("state/update-wanted", "fetch 0.1.8\n");
     let mut host = test.host();
-    host.keys = Keys::default();
+    host.ours.keys = Keys::default();
     host.run();
     let said = test.said().unwrap();
     assert_eq!(
@@ -585,7 +583,7 @@ fn what_is_saved_needs_no_room() {
 fn the_job() {
     let root = std::env::var("ROOT").unwrap();
     let mut host = Test::host_in(Path::new(&root));
-    host.keys = Keys::of([&*std::env::var("KEY").unwrap()]);
+    host.ours.keys = Keys::of([&*std::env::var("KEY").unwrap()]);
     host.run();
 }
 
@@ -701,12 +699,12 @@ fn a_file_without_an_end_does_not_fill_the_disk() {
     test.release_well("0.1.8");
     let endless = "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\nexec cat /dev/zero >\"$2\"\n";
     test.put_program("tools/curl", endless);
-    let part = test.path("part");
-    let version = "0.1.8".parse().unwrap();
-    let got = test.host().get(version, LIST, 5000, &part);
+    let host = test.host();
+    let got = host.load("0.1.8".parse().unwrap());
     let why = "iogridd.json is larger than it may be";
     assert_eq!(got, Err(No::Refused(why.into())));
-    assert_eq!(part.metadata().unwrap().len(), 5001);
+    let part = host.file("0.1.8/new").metadata().unwrap();
+    assert_eq!(part.len(), LONGEST + 1);
 }
 
 #[test]

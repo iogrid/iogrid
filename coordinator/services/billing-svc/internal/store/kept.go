@@ -22,7 +22,7 @@ var Kept = []kept.Table{
 	{Name: "credit_account", What: "Your balance", Whose: ofWorkspace},
 	{Name: "credit_entry", What: "Every change of your balance", Whose: ofWorkspace, Without: "who", Newest: "id"},
 	{Name: "credit_hold", What: "What was set aside for an order, and what it cost", Whose: ofWorkspace, Without: "provider_id", Newest: "created_at"},
-	{Name: "topup", What: "When you have added to your balance", Whose: ofWorkspace, Newest: "created_at"},
+	{Name: "topup", What: "When you have added to your balance", Whose: ofWorkspace, Instead: kept.OnlyTheirs("who"), Newest: "created_at"},
 	{Name: "credit_money", What: "Money that came for your balance", Whose: ofWorkspace, Without: "note noted_by done_by done_why", Newest: "number"},
 	{Name: "ping_money", What: "Payments for your balance", Whose: ofWorkspace, Without: "done_by done_why", Newest: "number"},
 	{Name: "phone_day", What: "The days of your phones that are paid", Whose: ofWorkspace, Newest: "begins_at"},
@@ -31,7 +31,8 @@ var Kept = []kept.Table{
 		Whose: `x.build_id IN (SELECT build_id FROM ai_hold WHERE workspace_id = ANY(the_workspaces))`, Newest: "began_at"},
 	{Name: "wallet_send", What: "What you have sent from your balance to your wallet", Whose: ofWorkspace},
 	{Name: "earning_credit", What: "Earnings that went to your balance", Whose: ofWorkspace},
-	{Name: "api_key", What: "Your keys, without the keys themselves", Whose: ofWorkspace + ` OR ` + ofPerson, Without: "key_hash"},
+	{Name: "api_key", What: "Your keys, without the keys themselves", Whose: ofWorkspace + ` OR ` + ofPerson, Without: "key_hash",
+		Instead: kept.OnlyTheirs("user_id")},
 	{Name: "subscription", What: "Your subscriptions", Whose: ofWorkspace},
 	{Name: "invoice", What: "Your invoices", Whose: ofWorkspace, Newest: "period_start"},
 	{Name: "usage_event", What: "What you have used", Whose: ofWorkspace, Without: "provider_id", Newest: "recorded_at"},
@@ -65,5 +66,6 @@ func (s *Store) Kept() http.HandlerFunc {
 		"The document of a tax report: ask us for it, and we send it.",
 		"Payments between wallets from before there was a balance: they have the number of a wallet and nobody's name.",
 		"What the company that took a payment knows about you: ask it there.",
+		"Who else of your workspace has ordered or made something: the file says when and what, not who.",
 		"Which person of ioGrid has changed your balance or looked after a payment, and what they noted about it for themselves: the file says when and what, not who.")
 }

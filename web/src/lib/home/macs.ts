@@ -2,7 +2,7 @@ import { FIRST_MINUTES, MAC_NEEDS, MINUTE_GRID, onlyPhones } from "@/content/pro
 import type { Os, OsMark } from "@/design";
 import { boxNamed } from "@/design/device";
 import type { HomeMac } from "@/lib/home/answer";
-import type { Lacks } from "@/lib/machine";
+import { listed, type Lacks } from "@/lib/machine";
 import { clock, inMinutes } from "@/lib/phones";
 import type { EarningBuild, RunningNow } from "@/lib/types";
 
@@ -31,7 +31,8 @@ export const today = (iso: string) => new Date(iso).toDateString() === new Date(
 /** "09:12", and with the day when that was not today. */
 export const onThatDay = (iso: string) => (today(iso) ? clock(iso) : `${day(Date.parse(iso))}, ${clock(iso)}`);
 
-const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
+/** "at 09:12", "on 24 December, 09:12". */
+export const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
@@ -120,19 +121,53 @@ function tooSmall(m: HomeMac): string {
   return `${why}Its turn comes with the VPN, by sharing a little of your internet. That is not open yet.`;
 }
 
+/** What a computer can be added for, as its owner reads it. */
+const WORK: Record<string, string> = {
+  WORKLOAD_TYPE_IOS_BUILD: "iPhone builds",
+  WORKLOAD_TYPE_ANDROID_BUILD: "Android builds",
+  WORKLOAD_TYPE_PROGRAM: "programs",
+  WORKLOAD_TYPE_BANDWIDTH: "sharing its internet",
+  WORKLOAD_TYPE_DOCKER: "containers",
+  WORKLOAD_TYPE_GPU: "work for its graphics card",
+};
+
+/** What ioGrid holds it to, and what lifts that. Undefined: there is no such limit. */
+export function limitOf(m: HomeMac): string | undefined {
+  const { only } = m.about;
+  return only && limitWords(only, kind(m));
+}
+
+/** The same for a page that has only the limit. `it` is "Mac" or "computer". */
+export function limitWords(only: string[], it: string): string {
+  const what = only.length > 0 ? `was added for ${listed(only.map((k) => WORK[k] ?? "other work"))} and nothing else, so nobody opens a phone on it` : "may do nothing for others";
+  return `This ${it} ${what}. No switch here or on the ${it} changes that. To use it for more, write to us at support@iogrid.org.`;
+}
+
+/** So the reason begins where nobody has said no: the look before belonged to the program that was there (same_computer.go). */
+const SET_UP_AGAIN = "it was set up again";
+
 /** Whether ioGrid has looked at it, before phones and private apps come. */
 function look(m: HomeMac): Says {
   const { askedAt, answeredAt, reason } = m.about.check ?? {};
+  const phones = !m.about.only;
   const until = m.about.phonesAlone && !m.about.does.iphone ? "Until then nothing runs on it." : "Until then it builds only apps whose code is public.";
   if (askedAt && !answeredAt) {
     return { before: "We look at", text: `You asked ${when(askedAt)}, and the answer comes here within a day. ${until}`, short: "we look at it" };
   }
+  if (answeredAt && reason?.startsWith(SET_UP_AGAIN)) {
+    return {
+      is: "waits for our look.",
+      text: `It was set up again, so we have to look at it once more. Ask us, the answer comes within a day. ${until}`,
+      step: "Ask us to look",
+      short: "ask us to look",
+    };
+  }
   if (answeredAt) {
-    return { is: "is not ready for phones.", text: `We looked at it and said no: ${sentence(reason ?? "ask us why.")}`, step: "Ask again", short: "not yet" };
+    return { is: phones ? "is not ready for phones." : "is not ready for private apps.", text: `We looked at it and said no: ${sentence(reason ?? "ask us why.")}`, step: "Ask again", short: "not yet" };
   }
   return {
     is: "waits for our look.",
-    text: `Phones and private apps come only to a Mac that ioGrid has looked at. Ask us, the answer comes within a day. ${until}`,
+    text: `${phones ? "Phones and private" : "Private"} apps come only to a Mac that ioGrid has looked at. Ask us, the answer comes within a day. ${until}`,
     step: "Ask us to look",
     short: "ask us to look",
   };
@@ -186,7 +221,7 @@ export function macSays(m: HomeMac): Says {
           ? `${needs(m, m.lacks)} Bring macOS up to date, then switch it on at the Mac itself.`
           : m.about.phonesAlone
             ? `${onlyPhones(m.about.memory ?? MAC_NEEDS.phones.memory)} ${m.about.phonesAlone === "newer" ? `First it needs version ${MAC_NEEDS.phones.since} of the program. Then only you can switch the phones on, at the Mac itself.` : "They are off, so it earns nothing. Only you can switch them on, at the Mac itself."}`
-            : "It builds no apps and runs no phones, so it earns nothing. Only you can switch that on, at the Mac itself.",
+            : `It builds no apps${m.about.only ? "" : " and runs no phones"}, so it earns nothing. Only you can switch that on, at the Mac itself.`,
         step: "How to switch it on",
         short: "is off",
       };
@@ -202,12 +237,12 @@ export function macSays(m: HomeMac): Says {
       return {
         is: "takes no work.",
         text: m.why
-          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new, and what runs there goes to its end. Questions? Write to us at support@iogrid.org.`
+          ? `ioGrid has stopped it: ${sentence(m.why)} It gets nothing new. A build that runs there is finished, and an open phone stays until its user closes it. Questions? Write to us at support@iogrid.org.`
           : "ioGrid has stopped it. Write to us at support@iogrid.org.",
         short: "is stopped",
       };
     case "small":
-      return { is: "is connected.", text: tooSmall(m), short: "is connected" };
+      return { is: "is connected.", text: limitOf(m) ?? tooSmall(m), short: "is connected" };
     default:
       return { is: "is connected.", text: m.why ?? "", short: "is connected" };
   }

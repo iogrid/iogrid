@@ -95,6 +95,7 @@ describe("what a person asked", () => {
     render(<TheirData user={USER} />);
     expect(await screen.findByText("They have asked for nothing.")).toBeInTheDocument();
     press("They want to see it");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The person can read this: it is in the file about them.");
     write("It came on", "2026-12-20");
     press("Write it down");
     expect(await screen.findByText("Write it down first.")).toBeInTheDocument();
@@ -151,7 +152,9 @@ describe("what a person asked", () => {
     render(<TheirData user={USER} />);
     await screen.findByTestId("request");
     press("It has ended");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The person can read this: it is in the file about them.");
     fireEvent.click(screen.getByRole("radio", { name: "We refuse it" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("The person can read this: it is in the file about them.");
     write("Why we refuse it", "Somebody else asked");
     press("End it");
     await waitFor(() => expect(post).toHaveBeenCalledWith(`${OF}/${id(1)}/end`, { how: "refused", reason: "Somebody else asked" }));

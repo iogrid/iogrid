@@ -259,7 +259,6 @@ const REFUSED: Record<string, string> = {
   no_such_version: "This older state is not there any more.",
   wrong_name: "A name has 1 to 60 signs.",
   wrong_size: "We do not have this size. Take another one.",
-  resize_kept: "The size of a phone that you keep cannot change yet.",
   one_size: "An iPhone behind a link has one size. Only an Android can be smaller or larger there.",
   iphone_not_open: "iPhones are not open for your account yet. Android works today.",
   android_not_open: "Android phones are closed for a moment. An iPhone works.",

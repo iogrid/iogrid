@@ -22,6 +22,7 @@ Authorization: Bearer <the computer's credential, as for its other calls>
 |---|---|
 | `101`, with the same subprotocol | says hello within 5 s |
 | `401` | asks for work without programs, and tries again after 10 minutes |
+| `403`, `kind_not_allowed` | its owner's account has it for other work only, and pairing it again changes nothing: the same waiting as for `503` |
 | `503` | a pod that ends, or programs are off: again after 0.5 s, then 1, 2, 4 … 60 s, each time with a random part of a quarter |
 | anything else, or no answer | the same waiting |
 

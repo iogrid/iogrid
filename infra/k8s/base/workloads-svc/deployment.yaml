@@ -47,7 +47,7 @@ spec:
       containers:
         - name: workloads-svc
           image: harbor.openova.io/iogrid/workloads-svc@sha256:62174a1508c2704aa8b939cc015327b4ffb1d0c0139a3f1b1281457f87c056d7
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

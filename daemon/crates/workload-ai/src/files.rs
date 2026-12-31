@@ -126,7 +126,7 @@ impl Files {
                 Err(e) => tracing::warn!(error = %e, "the programs for AI come again"),
             }
         }
-        let archive = self.fetch(&PACK.archive, 3, says).await?;
+        let archive = self.fetch(PACK.name, &PACK.archive, 3, says).await?;
         let new = self.folder.join("pack").join("new");
         let place = self.pack();
         let unpacked = async {
@@ -166,7 +166,7 @@ impl Files {
                 fs::hard_link(&there, &place).map_err(cannot)?;
                 continue;
             }
-            let came = self.fetch(file, 1, says).await?;
+            let came = self.fetch(PACK.models, file, 1, says).await?;
             // From here on only its length is looked at. So all of it has to be on the disk before it has its name:
             // the first thing that happens to it can take the Mac down.
             let whole = came.clone();
@@ -176,7 +176,7 @@ impl Files {
                 .map_err(cannot)?;
         }
         if let (true, Some(half)) = (neural, &model.neural) {
-            let came = self.fetch(half, 2, says).await?;
+            let came = self.fetch(PACK.models, half, 2, says).await?;
             let unpacked = unpack(&["/usr/bin/ditto", "-xk"], &came, &folder).await;
             let _ = fs::remove_file(&came);
             unpacked.map_err(cannot)?;
@@ -191,6 +191,18 @@ impl Files {
             listed.await.map_err(cannot)?;
         }
         Ok(())
+    }
+
+    /// Fetches the one file that this folder is for, from another release of ours, and checks it each time that it is
+    /// asked for. A damaged one is deleted and comes with the next time; that of another version goes.
+    pub async fn one(
+        &self,
+        release: &str,
+        file: &File,
+        says: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<PathBuf, String> {
+        self.sweep("fetch", |name| name == file.sha256);
+        self.fetch(release, file, 1, says).await
     }
 
     /// Compares all of a model with the list, before it starts. A wrong file goes, so that it comes again: a disk
@@ -253,6 +265,7 @@ impl Files {
     /// is unpacked.
     async fn fetch(
         &self,
+        release: &str,
         file: &File,
         times: u64,
         says: &(dyn Fn(String) + Send + Sync),
@@ -269,7 +282,7 @@ impl Files {
         }
         let needs = file.bytes * times - has;
         let free = free_space(&folder).map_err(write)?;
-        if free < needs + self.stays_free {
+        if needs > 0 && free < needs + self.stays_free {
             let gb = |bytes: u64| bytes.div_ceil(1 << 30);
             return Err(format!(
                 "there is not enough space on the disk: {} needs {} GB, and {} GB have to stay free. Free are {} GB",
@@ -282,7 +295,7 @@ impl Files {
         let mut left = TRIES;
         while has < file.bytes {
             let before = has;
-            let came = self.more(file, &place, &mut has, says).await;
+            let came = self.more(release, file, &place, &mut has, says).await;
             if has > before {
                 left = TRIES;
             }
@@ -309,6 +322,7 @@ impl Files {
     /// Goes on with a download until its end, the end of a part, or a fault.
     async fn more(
         &self,
+        release: &str,
         file: &File,
         place: &Path,
         has: &mut u64,
@@ -319,11 +333,6 @@ impl Files {
             format!("{}.part{}", file.name, part + 1)
         } else {
             file.name.into()
-        };
-        let release = if file.name == PACK.archive.name {
-            PACK.name
-        } else {
-            PACK.models
         };
         let ask = self
             .http
@@ -527,13 +536,17 @@ mod tests {
             head: HeaderMap,
         ) -> impl IntoResponse {
             asked.fetch_add(1, Ordering::Relaxed);
-            let of = [PACK.models, PACK.name][usize::from(name == PACK.archive.name)];
+            let of = match name.as_str() {
+                "alone.bin" => "alone-1",
+                name if name == PACK.archive.name => PACK.name,
+                _ => PACK.models,
+            };
             assert_eq!(release, of, "{name}");
             let range = head["range"].to_str().unwrap();
             let from = range.strip_prefix("bytes=").unwrap();
             let from: usize = from.strip_suffix('-').unwrap().parse().unwrap();
             match name.as_str() {
-                "model.bin" => {
+                "model.bin" | "alone.bin" => {
                     let to = WORDS.len().min(from + 7);
                     (StatusCode::PARTIAL_CONTENT, WORDS[from..to].to_vec())
                 }
@@ -572,7 +585,9 @@ mod tests {
         let (_folder, files, asked) = files(0).await;
         let said = parking_lot::Mutex::new(Vec::new());
         let file = leaked(WORDS, "model.bin");
-        let place = files.fetch(&file, 1, &|w| said.lock().push(w)).await;
+        let place = files
+            .fetch(PACK.models, &file, 1, &|w| said.lock().push(w))
+            .await;
         assert_eq!(fs::read(place.unwrap()).unwrap(), WORDS);
         assert_eq!(asked.load(Ordering::Relaxed), WORDS.len().div_ceil(7));
         assert_eq!(
@@ -581,7 +596,7 @@ mod tests {
             "the owner sees how far it is"
         );
         // Another start of iogridd finds it.
-        files.fetch(&file, 1, &|_| ()).await.unwrap();
+        files.fetch(PACK.models, &file, 1, &|_| ()).await.unwrap();
         assert_eq!(asked.load(Ordering::Relaxed), WORDS.len().div_ceil(7));
     }
 
@@ -591,7 +606,7 @@ mod tests {
         let (_folder, mut files, asked) = files(0).await;
         files.part = 10;
         let file = leaked(WORDS, "large.bin");
-        let place = files.fetch(&file, 1, &|_| ()).await.unwrap();
+        let place = files.fetch(PACK.models, &file, 1, &|_| ()).await.unwrap();
         assert_eq!(fs::read(place).unwrap(), WORDS);
         // Two times for each of the three.
         assert_eq!(asked.load(Ordering::Relaxed), 6);
@@ -601,14 +616,20 @@ mod tests {
     async fn another_file_is_never_kept() {
         let (_folder, files, _) = files(0).await;
         let mut file = leaked(b"these are the words of a mod3l", "model.bin");
-        let why = files.fetch(&file, 1, &|_| ()).await.unwrap_err();
+        let why = files
+            .fetch(PACK.models, &file, 1, &|_| ())
+            .await
+            .unwrap_err();
         assert!(why.contains("another file"), "{why}");
         assert!(!files.folder().join("fetch").join(file.sha256).exists());
         // One that is longer is read no further than the list says.
         file = leaked(WORDS, "longer.bin");
-        files.fetch(&file, 1, &|_| ()).await.unwrap();
+        files.fetch(PACK.models, &file, 1, &|_| ()).await.unwrap();
         file = leaked(b"others", "missing.bin");
-        let why = files.fetch(&file, 1, &|_| ()).await.unwrap_err();
+        let why = files
+            .fetch(PACK.models, &file, 1, &|_| ())
+            .await
+            .unwrap_err();
         assert!(why.contains("404"), "{why}");
     }
 
@@ -666,9 +687,31 @@ mod tests {
     async fn a_full_disk_stays_as_it_is() {
         let (_folder, files, asked) = files(u64::MAX / 2).await;
         let file = leaked(WORDS, "model.bin");
-        let why = files.fetch(&file, 1, &|_| ()).await.unwrap_err();
+        let why = files
+            .fetch(PACK.models, &file, 1, &|_| ())
+            .await
+            .unwrap_err();
         assert!(why.starts_with("there is not enough space on the disk: model.bin needs 1 GB"));
         assert_eq!(asked.load(Ordering::Relaxed), 0);
+    }
+
+    /// The disk of a virtual machine is alone in its folder.
+    #[tokio::test]
+    async fn a_file_of_another_release_is_looked_at_each_time() {
+        let (_folder, files, _) = files(0).await;
+        let old = files.folder().join("fetch/that of an older version");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "old").unwrap();
+        let file = leaked(WORDS, "alone.bin");
+        let place = files.one("alone-1", &file, &|_| ()).await.unwrap();
+        assert_eq!(fs::read(&place).unwrap(), WORDS);
+        assert!(!old.exists());
+        // It is here, so a disk that is full since then takes it from nobody.
+        let full = files.clone().from("http://127.0.0.1:1", u64::MAX / 2);
+        full.one("alone-1", &file, &|_| ()).await.unwrap();
+        fs::write(&place, WORDS.to_ascii_uppercase()).unwrap();
+        let why = full.one("alone-1", &file, &|_| ()).await.unwrap_err();
+        assert!(why.contains("another file") && !place.exists(), "{why}");
     }
 
     /// A pack with two files, and its description.

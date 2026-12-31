@@ -16,8 +16,11 @@ import (
 // it may get iOS builds with private code or secrets:
 //
 //	GET /api/v1/admin/providers/{id}/build-trust
-//	PUT /api/v1/admin/providers/{id}/build-trust {"trusted": true, "reason": "..."}
+//	PUT /api/v1/admin/providers/{id}/build-trust {"trusted": true, "reason": "...", "looked_at": "..."}
 //	-> 200 {"trusted", "owner_user_id", "trusted_at", "trusted_by"}
+//
+// looked_at is the time of the owner's question, or the set_up_at of the answer to GET. A yes for a machine that was
+// set up again needs it (409 "set_up_again"), so that it never falls on a program that nobody has looked at.
 //
 // providers-svc writes the change with its reason and the administrator to the
 // provider's audit log, which the owner of the Mac can read.
@@ -32,8 +35,9 @@ func (a *API) BuildTrust(w http.ResponseWriter, r *http.Request) {
 	var body io.Reader
 	if r.Method == http.MethodPut {
 		var in struct {
-			Trusted *bool  `json:"trusted"`
-			Reason  string `json:"reason"`
+			Trusted  *bool  `json:"trusted"`
+			Reason   string `json:"reason"`
+			LookedAt string `json:"looked_at"`
 		}
 		if err := decodeJSON(r, &in); err != nil {
 			writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
@@ -44,7 +48,11 @@ func (a *API) BuildTrust(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		admin, _ := auth.FromContext(r.Context())
-		raw, _ := json.Marshal(map[string]any{"trusted": *in.Trusted, "reason": in.Reason, "by": admin.UserID().String()})
+		out := map[string]any{"trusted": *in.Trusted, "reason": in.Reason, "by": admin.UserID().String()}
+		if in.LookedAt != "" {
+			out["looked_at"] = in.LookedAt
+		}
+		raw, _ := json.Marshal(out)
 		body = bytes.NewReader(raw)
 	}
 

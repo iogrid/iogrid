@@ -134,7 +134,7 @@ it("says of each act on whom it was, and how it stood before and after", async (
 it("offers each report once, and takes the day that somebody picks", async () => {
   answer = () => Response.json({ orders: [], more: false });
   render(<Reports />);
-  expect(screen.getAllByTestId("report").map((r) => r.querySelector("b")!.textContent)).toEqual(["Connections of the VPN", "Usage", "Orders", "What administrators did", "Accounts", "Computers"]);
+  expect(screen.getAllByTestId("report").map((r) => r.querySelector("b")!.textContent)).toEqual(["Connections of the VPN", "Usage", "Orders", "Reports of misuse", "What administrators did", "Accounts", "Computers"]);
   fireEvent.change(screen.getByLabelText("Since"), { target: { value: "2026-12-01" } });
   press("Orders");
   expect(await screen.findByText("0 lines in the file.")).toBeInTheDocument();
@@ -143,4 +143,15 @@ it("offers each report once, and takes the day that somebody picks", async () =>
 
 it("lets no cell run as a formula, and keeps quotes and commas", () => {
   expect(csv([["=1+1", "@x", 'a "b", c', -5, undefined, null, "ü"]])).toBe("\uFEFF'=1+1,'@x,\"a \"\"b\"\", c\",-5,,,ü\r\n");
+});
+
+it("has the reports of misuse, and nobody in them", async () => {
+  const report = { id: id(1), arrived_on: "2026-12-30", happened_at: past(3), noted_at: past(2), ended_at: past(1), ended_how: "answered", did: ["computer", "answered"], mail: "teller@example.org", address: "203.0.113.9" };
+  answer = () => Response.json({ reports: [report], more: false });
+  render(<Reports />);
+  press("Reports of misuse");
+  expect(await screen.findByText("1 line in the file.")).toBeInTheDocument();
+  await vi.waitFor(() => expect(files[0]?.text).toContain("stopped a computer"));
+  expect(files[0]!.text).not.toMatch(/teller|203\.0/);
+  expect(asked).toEqual(["/misuse"]);
 });

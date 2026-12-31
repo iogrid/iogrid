@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Service } from "@/components/network/service";
 
 let answers: Record<string, unknown>;
+const ai = (kind: string, more: object) => ({ kind, asked: 0, answered: 0, none: 0, busy: 0, broken: 0, late: 0, left: 0, misses: [], ...more });
 
 beforeEach(() => {
   answers = {
@@ -23,6 +24,22 @@ beforeEach(() => {
           hours: 168,
           kinds: [{ kind: "ios_build", ordered: 10, succeeded: 6, failed_theirs: 1, failed_ours: 1, failed_unknown: 1, cancelled: 1, open: 0, wait_half_s: 12.4, wait_nine_s: 90, run_half_s: 340, run_nine_s: 4_000 }],
         },
+      ],
+    },
+    "/ai/health": {
+      goals: [
+        { kind: "chat", answered_percent: 95, first_ms: 5_000, whole_ms: 60_000 },
+        { kind: "transcription", answered_percent: 95, whole_ms: 20_000 },
+        { kind: "speech", answered_percent: 95, first_ms: 3_000, whole_ms: 30_000 },
+      ],
+      spans: [
+        { begin: "2026-12-30T10:00:00Z", hours: 24, kinds: [ai("chat", { asked: 11, answered: 8, none: 1, broken: 1, left: 1, first_half_ms: 500, first_nine_ms: 10_000, whole_half_ms: 5_000, whole_nine_ms: 60_000, misses: ["answered", "first"] })] },
+        { begin: "2026-12-24T10:00:00Z", hours: 168, kinds: [ai("chat", { asked: 1_000, answered: 949, broken: 51, whole_half_ms: 5_000, whole_nine_ms: 10_000, misses: ["answered"] }), ai("transcription", { asked: 4, answered: 4, whole_half_ms: 2_000, whole_nine_ms: 3_000 })] },
+      ],
+      hours: [{ begin: "2026-12-31T08:00:00Z", hours: 1, kinds: [ai("chat", { asked: 1, left: 1 })] }],
+      days: [
+        { begin: "2026-12-30T00:00:00Z", hours: 24, kinds: [ai("chat", { asked: 9, answered: 9, first_nine_ms: 500, whole_nine_ms: 60_000 })] },
+        { begin: "2026-12-31T00:00:00Z", hours: 24, kinds: [ai("chat", { asked: 2, answered: 1, busy: 1, whole_nine_ms: 3_000 }), ai("transcription", { asked: 4, answered: 4, whole_nine_ms: 3_000 })] },
       ],
     },
   };
@@ -83,4 +100,49 @@ it("shows the one half when the other does not come, and says when nothing was o
   render(<Service />);
   expect(await screen.findByText(/The connections could not be loaded/)).toBeInTheDocument();
   expect(await screen.findByText("Nobody ordered a build in this time.")).toBeInTheDocument();
+});
+
+it("sets the answers of the AI against their goal", async () => {
+  render(<Service />);
+  expect(await lines("Answers to questions")).toEqual({
+    "Answers to questions": ["24 hours", "7 days", "Goal"],
+    "Asked": ["11", "1,000", ""],
+    // Who went away before the end is no failure. 94.9 % is not 95 %.
+    "Answered": ["8 (80 %) too few", "949 (94 %) too few", "95 %"],
+    "Refused, no computer was there": ["1 (10 %)", "0 (0 %)", ""],
+    "Refused, all computers were at work": ["0 (0 %)", "0 (0 %)", ""],
+    "Broke off at a computer or at ioGrid": ["1 (10 %)", "51 (5 %)", ""],
+    "Took too long and was stopped": ["0 (0 %)", "0 (0 %)", ""],
+    "The customer went away before the end": ["1", "0", ""],
+    "Half began within (first word)": ["1 s", "not known", ""],
+    "Nine of ten began within": ["10 s too slow", "not known", "5 s"],
+    "Half were whole within": ["5 s", "5 s", ""],
+    "Nine of ten were whole within": ["1 min", "10 s", "1 min"],
+  });
+  const heard = await lines("Speech to text");
+  expect(heard["Asked"]).toEqual(["0", "4", ""]);
+  expect(Object.keys(heard).filter((name) => /began/.test(name))).toEqual([]);
+  // Nobody has asked for it, so there is nothing to say.
+  expect(screen.queryByRole("region", { name: "Text to speech" })).toBeNull();
+});
+
+it("shows the AI by hour and by day, the newest on top", async () => {
+  render(<Service />);
+  const days = within(await screen.findByRole("region", { name: "The answers of the AI by day" })).getAllByRole("row").map((r) => [...r.children].map((c) => c.textContent));
+  expect(days.slice(1)).toEqual([
+    ["31 Dec", "Answers to questions", "2", "1 (50 %)", "", "3 s"],
+    ["31 Dec", "Speech to text", "4", "4 (100 %)", "", "3 s"],
+    ["30 Dec", "Answers to questions", "9", "9 (100 %)", "1 s", "1 min"],
+  ]);
+  expect(within(screen.getByRole("region", { name: "The answers of the AI by hour" })).getAllByRole("row")).toHaveLength(2);
+});
+
+it("says that nobody asked the AI, or that it could not be looked at", async () => {
+  answers["/ai/health"] = { goals: [{ kind: "chat", answered_percent: 95, whole_ms: 60_000 }], spans: [{ hours: 24, kinds: [] }], hours: [], days: [] };
+  render(<Service />);
+  expect(await screen.findByText("Nobody asked the AI in the last 30 days.")).toBeInTheDocument();
+  cleanup();
+  delete answers["/ai/health"];
+  render(<Service />);
+  expect(await screen.findByText(/The answers of the AI could not be loaded/)).toBeInTheDocument();
 });

@@ -66,8 +66,13 @@ func Shows(t *testing.T, db interface {
 			}
 			out[name] = out[name] || !inside
 		}
+		for name := range k.Instead {
+			if name, _, _ = strings.Cut(name, "."); columns[k.Name][name] == "" {
+				t.Errorf("%s has no column %s", k.Name, name)
+			}
+		}
 		for column, kind := range columns[k.Name] {
-			if (kind == "bytea" || secret.MatchString(column)) && !out[column] && !fine[k.Name+"."+column] {
+			if (kind == "bytea" || secret.MatchString(column)) && !out[column] && !fine[k.Name+"."+column] && !younger(k.Name, column) {
 				t.Errorf("%s.%s may be a secret: leave it out of the file, or say that it is harmless", k.Name, column)
 			}
 		}
@@ -79,7 +84,7 @@ func Shows(t *testing.T, db interface {
 		thoughtOf[table] = true
 	}
 	for _, table := range tables(t, db) {
-		if !thoughtOf[table] {
+		if !thoughtOf[table] && !younger(table, "") {
 			t.Errorf("%s: does it know anything about a person? Then it belongs into the file that they get when they ask. Else say here why not", table)
 		}
 	}

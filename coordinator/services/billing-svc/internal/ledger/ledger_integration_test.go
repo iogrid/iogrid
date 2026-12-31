@@ -653,6 +653,15 @@ func TestLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	try(ws, mine.String(), 26, TryAgainLater, "key_limit")
+	last := try(ws, mine.String(), 25, "", "")
+
+	// What was given back can be spent again with the same key.
+	end(last, ws, 25)
+	try(ws, mine.String(), 1, TryAgainLater, "key_limit") // 15 minutes are still held
+	if _, err := l.Refund(t.Context(), last, who, "it did not work"); err != nil {
+		t.Fatal(err)
+	}
+	try(ws, mine.String(), 26, TryAgainLater, "key_limit")
 	try(ws, mine.String(), 25, "", "")
 }
 

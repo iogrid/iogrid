@@ -29,7 +29,7 @@ func testPause(t *testing.T, s Store) {
 		check(err)
 		it, err := s.Program(ctx, mac.ID)
 		check(err)
-		heard, err := s.UpdateLastSeen(ctx, mac.ID, time.Now().UTC(), false)
+		heard, err := s.UpdateLastSeen(ctx, mac.ID, mac.PublicKey, time.Now().UTC(), false)
 		check(err)
 		if p.Paused() != paused || p.Rests() != paused || heard != paused || !it.PausedAt.Equal(p.PausedAt) || paused && time.Since(p.PausedAt).Abs() > time.Minute {
 			t.Errorf("%s: %v since %v, the heartbeat hears %v, the owner reads %v; want %v", when, p.Paused(), p.PausedAt, heard, it.PausedAt, paused)
@@ -69,7 +69,7 @@ func testPause(t *testing.T, s Store) {
 	// He pauses it at the machine itself. Only its program says that, and what it reports of the
 	// machine changes nothing about it.
 	for _, says := range []bool{true, false} {
-		heard, err := s.UpdateLastSeen(ctx, mac.ID, time.Now().UTC(), says)
+		heard, err := s.UpdateLastSeen(ctx, mac.ID, mac.PublicKey, time.Now().UTC(), says)
 		check(err)
 		p, err := s.GetProvider(ctx, mac.ID)
 		check(err)

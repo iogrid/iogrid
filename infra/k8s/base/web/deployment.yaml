@@ -66,11 +66,11 @@ spec:
           #   (a) the deployment is bit-exact reproducible from `git show`
           #   (b) the kustomize-controller detects the change on the next
           #       5m reconcile interval (gitops/flux/iogrid-kustomization.yaml)
-          #   (c) imagePullPolicy: Always belt-and-braces guarantees the
-          #       node pulls the digest even when the tag string is unchanged
+          #   (c) the node fetches it only once: a digest never changes, and so a start
+          #       does not need the registry.
           # Refs #332.
           image: harbor.openova.io/iogrid/web@sha256:384274ca0a8bfef13a367fe91d05291e5f07b524ee8ec6add73f5643f3cda3aa
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 3000

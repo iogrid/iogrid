@@ -8,11 +8,13 @@
 package handlers
 
 import (
+	"strings"
 	"time"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -290,7 +292,35 @@ func providerToProto(p *store.Provider) *providersv1.Provider {
 		IsPrimary:    p.IsPrimary,
 		BuildCheck:   buildCheckToProto(p),
 		RemovedAt:    tsOrNil(p.RemovedAt),
+		OnlyKinds:    limitToProto(p.OnlyKinds),
 	}
+}
+
+// kindPrefix begins the name of each kind of work in the protos. What follows is the word of a
+// limit (providerauth.AllKinds) in capitals.
+const kindPrefix = "WORKLOAD_TYPE_"
+
+// limitToProto: no limit stays none, and one without a kind stays one that allows nothing.
+func limitToProto(limit providerauth.Limit) *providersv1.Limit {
+	if limit == nil {
+		return nil
+	}
+	out := &providersv1.Limit{}
+	for _, kind := range limit {
+		out.Kinds = append(out.Kinds, commonv1.WorkloadType(commonv1.WorkloadType_value[kindPrefix+strings.ToUpper(kind)]))
+	}
+	return out
+}
+
+func limitOf(l *providersv1.Limit) providerauth.Limit {
+	if l == nil {
+		return nil
+	}
+	limit := providerauth.Limit{}
+	for _, kind := range l.GetKinds() {
+		limit = append(limit, strings.ToLower(strings.TrimPrefix(kind.String(), kindPrefix)))
+	}
+	return limit
 }
 
 func buildCheckToProto(p *store.Provider) *providersv1.BuildCheck {

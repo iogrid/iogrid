@@ -54,6 +54,7 @@ beforeEach(() => {
     if (path.endsWith("/money")) return { money: [], all: 0 };
     if (path.endsWith("/programs")) return { machines: [] };
     if (path.endsWith("/requests")) return { requests: [] };
+    if (path.includes("/misuse")) return { reports: [] };
     return { accounts: [], open_holds: [] };
   });
   post.mockImplementation(async (path: string, body: { mail: string }) => {

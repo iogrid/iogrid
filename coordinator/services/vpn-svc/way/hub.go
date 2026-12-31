@@ -26,6 +26,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 const (
@@ -60,8 +61,8 @@ type Config struct {
 	Log                *slog.Logger
 	Metrics            prometheus.Registerer
 
-	// Recheck is how often it is asked again whose a computer is, where it is, and which devices an account has; 0: a
-	// minute.
+	// Recheck is how often it is asked again whether the credential of a computer still counts, whose it is, where it
+	// is, and which devices an account has; 0: a minute.
 	Recheck time.Duration
 }
 
@@ -91,6 +92,8 @@ type line struct {
 	name    string
 	// barred: it stands where we do not offer the VPN. It is here, and nobody is brought to it.
 	barred bool
+	// credential is what a home came with, to ask whether it still counts.
+	credential string
 	// number is another one for each line, so that a device sees that a home has come anew and needs a new introduction.
 	number uint32
 
@@ -286,6 +289,10 @@ func (h *Hub) check(ctx context.Context, l *line, known []string) error {
 		case <-time.After(h.cfg.Recheck):
 		}
 		if l.home {
+			if _, err := h.cfg.Home(providerauth.Newest(ctx), l.credential); errors.Is(err, providerauth.ErrInvalid) {
+				h.shut(ctx, l)
+				return errors.New("way: the computer was set up again, or may not connect any more")
+			}
 			if is, err := h.cfg.Computer(ctx, l.id); err == nil && (is.Owner != l.account || h.bars(l.account, is) != l.barred) {
 				h.shut(ctx, l)
 				return errors.New("way: the computer is somebody else's, or in another country")

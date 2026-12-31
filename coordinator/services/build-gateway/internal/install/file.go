@@ -33,7 +33,7 @@ func (s *Service) fileOf(ctx context.Context, b *builds.Build, result string, wa
 		if kept, stored := s.kept(ctx, b.ID, result); stored != nil {
 			return nil, stored
 		} else if kept != nil {
-			_, err := s.trusted(ctx, kept.ProviderID, kept.Facts.StartedAt)
+			_, err := s.trusted(ctx, kept.ProviderID, kept.Facts.StartedAt, kept.Facts.BuiltAt)
 			return kept, err
 		}
 		return nil, err
@@ -75,16 +75,21 @@ func (s *Service) factsOf(ctx context.Context, b *builds.Build, art *builds.Arti
 	if b.StartedAt != nil {
 		began = *b.StartedAt
 	}
-	since, err := s.trusted(ctx, art.ProviderID, began)
+	facts := Facts{SourceSHA256: b.SourceSHA256, StartedAt: began, BuiltAt: art.UploadedAt}
+	if b.FinishedAt != nil {
+		facts.BuiltAt = *b.FinishedAt
+	}
+	ended := facts.BuiltAt
+	if art.UploadedAt.After(ended) {
+		ended = art.UploadedAt
+	}
+	since, err := s.trusted(ctx, art.ProviderID, began, ended)
 	if err != nil {
 		return Facts{}, err
 	}
-	facts := Facts{SourceSHA256: b.SourceSHA256, StartedAt: began, BuiltAt: art.UploadedAt, MacTrustedAt: since}
+	facts.MacTrustedAt = since
 	if b.Platform == builds.PlatformAndroid {
 		facts.Platform = b.Platform
-	}
-	if b.FinishedAt != nil {
-		facts.BuiltAt = *b.FinishedAt
 	}
 	if commit.MatchString(b.GitRef) {
 		facts.Commit = b.GitRef

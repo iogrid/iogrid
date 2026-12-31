@@ -1,6 +1,7 @@
 package programs
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +31,8 @@ type Registry struct{ client *http.Client }
 type Image struct {
 	Name string // whole, with its digest: docker.io/library/busybox@sha256:...
 	MiB  int    // packed; 0: the registry does not say it
+	// Processor is the one that it is for. "": every computer finds its own behind the digest.
+	Processor string
 }
 
 // errRegistry: the registry gives no answer that says something about the image. It may do so later.
@@ -84,7 +88,8 @@ type manifest struct {
 var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // Find returns the image with its digest: that of its tag now, or the one that the order names. What is wrong
-// with the image is a *Fault; errRegistry says that nobody knows.
+// with the image is a *Fault; errRegistry says that nobody knows. Without a processor it takes every one of ours that
+// the image has.
 func (r *Registry) Find(ctx context.Context, image, processor string) (Image, error) {
 	host, repository, reference := parts(image)
 	q := &question{client: r.client, base: "https://" + host + "/v2/" + repository}
@@ -101,38 +106,75 @@ func (r *Registry) Find(ctx context.Context, image, processor string) (Image, er
 	if err != nil {
 		return Image{}, err
 	}
+	wanted := processors
+	if processor != "" {
+		wanted = []string{processor}
+	}
+	none := &Fault{"image", "has no version for Linux on " + strings.Join(wanted, " or ")}
 	found := Image{Name: host + "/" + repository + "@" + digest}
-	if len(m.Manifests) > 0 {
-		one := ""
-		for _, d := range m.Manifests {
-			if d.Platform != nil && d.Platform.OS == "linux" && d.Platform.Architecture == processor && digestForm.MatchString(d.Digest) {
-				one = d.Digest
-				break
-			}
+	if len(m.Manifests) == 0 {
+		// One that does not say it is taken for what the order wants, or for what most images are.
+		found.Processor = cmp.Or(q.processor(ctx, m.Config.Digest), processor, "amd64")
+		switch {
+		case slices.Contains(wanted, found.Processor):
+			found.MiB, err = packed(m)
+			return found, err
+		case processor == "":
+			return Image{}, none
 		}
-		if one == "" {
-			return Image{}, &Fault{"image", "has no version for Linux on " + processor}
+		return Image{}, &Fault{"image", "is for " + found.Processor + ", and the order wants " + processor}
+	}
+	var has []string
+	var fault *Fault
+	for _, one := range wanted {
+		at := slices.IndexFunc(m.Manifests, func(d descriptor) bool {
+			return d.Platform != nil && d.Platform.OS == "linux" && d.Platform.Architecture == one && digestForm.MatchString(d.Digest)
+		})
+		if at < 0 {
+			continue
 		}
-		if m, _, err = q.manifest(ctx, one); err != nil {
+		its, _, err := q.manifest(ctx, m.Manifests[at].Digest)
+		mib := 0
+		if err == nil {
+			mib, err = packed(its)
+		}
+		// A bad one is left out as long as another one is good. When the registry does not answer, nobody knows.
+		if bad := (*Fault)(nil); errors.As(err, &bad) {
+			fault = cmp.Or(fault, bad)
+			continue
+		}
+		if err != nil {
 			return Image{}, err
 		}
-	} else if is := q.processor(ctx, m.Config.Digest); is != "" && is != processor {
-		return Image{}, &Fault{"image", "is for " + is + ", and the order wants " + processor}
+		// Of two the larger one: nobody knows yet which computer comes.
+		has, found.MiB = append(has, one), max(found.MiB, mib)
 	}
+	switch len(has) {
+	case 0:
+		return Image{}, cmp.Or(fault, none)
+	case 1:
+		found.Processor = has[0]
+	}
+	return found, nil
+}
+
+// packed is how much a computer has to fetch for one image, in MiB.
+func packed(m manifest) (int, error) {
 	if len(m.Layers) == 0 {
-		return Image{}, &Fault{"image", "is no image that a computer can run"}
+		return 0, &Fault{"image", "is no image that a computer can run"}
 	}
 	bytes := int64(0)
 	for _, l := range m.Layers {
 		if l.Size < 0 || l.Size > 1<<40 || !digestForm.MatchString(l.Digest) {
-			return Image{}, &Fault{"image", "is no image that a computer can run"}
+			return 0, &Fault{"image", "is no image that a computer can run"}
 		}
 		bytes += l.Size
 	}
-	if found.MiB = int((bytes + 1<<20 - 1) >> 20); found.MiB > maxImageMiB {
-		return Image{}, &Fault{"image", fmt.Sprintf("has %d GB, and at most %d are possible", found.MiB>>10, maxImageMiB>>10)}
+	mib := int((bytes + 1<<20 - 1) >> 20)
+	if mib > maxImageMiB {
+		return 0, &Fault{"image", fmt.Sprintf("has %d GB, and at most %d are possible", mib>>10, maxImageMiB>>10)}
 	}
-	return found, nil
+	return mib, nil
 }
 
 // maxImageMiB is what a computer at home can still fetch in a sensible time.

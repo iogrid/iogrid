@@ -112,6 +112,26 @@ export type BuildHealth = {
 };
 export type BuildSpan = { hours: number; kinds: BuildHealth[] };
 
+/** How the calls of one kind did in a time. A time in it is rounded up (build-gateway/internal/ai/tally.go). */
+export type AiAnswers = {
+  kind: string;
+  asked: number;
+  answered: number;
+  none: number;
+  busy: number;
+  broken: number;
+  late: number;
+  left: number;
+  first_half_ms?: number;
+  first_nine_ms?: number;
+  whole_half_ms?: number;
+  whole_nine_ms?: number;
+  misses: string[];
+};
+export type AiSpan = { begin: string; hours: number; kinds: AiAnswers[] };
+export type AiGoal = { kind: string; answered_percent: number; first_ms?: number; whole_ms: number };
+export type AiReport = { goals: AiGoal[]; spans: AiSpan[]; hours: AiSpan[]; days: AiSpan[] };
+
 export const useNetwork = () => useLook(() => read<Network>("/api/v1/admin/network"));
 export const useOffers = () => useLook(() => read<{ offers: Offer[] }>("/api/v1/admin/work/offers"));
 export const useVpnDays = () => useLook(() => read<{ days: VpnDay[]; refusals?: Refusal[] }>("/api/v1/admin/network/traffic?days=30"), 300_000);

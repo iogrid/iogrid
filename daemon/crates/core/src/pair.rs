@@ -42,9 +42,9 @@ pub struct LocalPairingKey {
 /// macOS hostnames drift (Bonjour `-2`/`-3` suffixes, cold-boot
 /// `localhost`, user-driven renames), so the OS-hostname-based
 /// `display_name` dedupe alone is not enough — the SPKI is the stable
-/// identity anchor. Wiping the state folder (uninstall + reinstall) is the
-/// only path that mints a genuinely new identity, which is the desired
-/// contract.
+/// identity anchor. Wiping the state folder (uninstall + reinstall) mints a
+/// new one; then `computer_mark` tells providers-svc that it is the same
+/// computer (iogrid_transport::same_computer).
 pub fn load_or_mint_pairing_key(state_dir: &Path) -> Result<LocalPairingKey> {
     let key_path = state_dir.join("key.pem");
     let pem = match std::fs::read_to_string(&key_path) {
@@ -100,6 +100,7 @@ pub async fn run_pair(
         local_display_name, write_private, IdentityBundle, IdentityError, PairingClient,
         PairingRequest,
     };
+    use iogrid_transport::same_computer::ComputerMark;
     let mut cfg = DaemonConfig::read(state_dir)?;
     if let Some(u) = coordinator_url {
         cfg.coordinator_url = u.trim_end_matches('/').to_string();
@@ -116,6 +117,7 @@ pub async fn run_pair(
         display_name: local_display_name(),
         provider_id: cfg.provider_id.clone(),
         change_account,
+        computer_mark: ComputerMark::of_this_computer().await,
     };
     if check {
         client.check(&request).await?;

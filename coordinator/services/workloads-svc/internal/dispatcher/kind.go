@@ -25,6 +25,7 @@ func (d *D) KindThatCould(ctx context.Context, w *store.Workload) (string, error
 	oldest := uint32(none)
 	for _, m := range macs {
 		m.Renews = false // it comes back in a moment
+		m.NoPhones = w.Demo() && d.noPhones(ctx, m.ProviderID)
 		for _, one := range w.AnyOf() {
 			if d.fitsWith(m, w, one.Image) >= cannotBuild {
 				oldest = min(oldest, scheduler.RequiredMacosForTartImage(one.Image))

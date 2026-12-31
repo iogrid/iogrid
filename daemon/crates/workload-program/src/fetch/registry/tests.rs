@@ -20,10 +20,10 @@ use tokio_rustls::TlsAcceptor;
 use super::*;
 
 /// A status, headers, and a body.
-pub(in crate::gvisor) type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
+pub(crate) type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
 
 /// A header of an answer that has no end: after its body nothing comes, and the connection stays.
-pub(in crate::gvisor) const STANDS: &str = "x-stands";
+pub(crate) const STANDS: &str = "x-stands";
 
 /// A body that does not say how long it is, so that a header can say more than there is.
 struct Unmeasured {
@@ -47,9 +47,9 @@ impl Body for Unmeasured {
 }
 
 /// A home that is seen from outside under `HOME`, with a VPN that alone reaches `OF_THE_VPN`.
-pub(in crate::gvisor) struct Home {
+pub(crate) struct Home {
     /// Whether our server tells the address.
-    pub(in crate::gvisor) known: bool,
+    pub(crate) known: bool,
 }
 
 const HOME: Ipv4Addr = Ipv4Addr::new(93, 184, 215, 14);
@@ -100,7 +100,7 @@ impl Network for Home {
 }
 
 impl Home {
-    pub(in crate::gvisor) fn guard(self) -> Arc<EgressGuard> {
+    pub(crate) fn guard(self) -> Arc<EgressGuard> {
         let guard = EgressGuard::with_network(Arc::new(self), None);
         guard.share(true);
         Arc::new(guard)
@@ -109,15 +109,15 @@ impl Home {
 
 /// `registry.example` and `files.example`, which are this computer. That is what the test allows, and all else
 /// is as at an owner.
-pub(in crate::gvisor) struct Shop {
-    pub(in crate::gvisor) internet: Internet,
+pub(crate) struct Shop {
+    pub(crate) internet: Internet,
     /// What it was asked for: `<host> <path> <range>`.
-    pub(in crate::gvisor) asked: Arc<Mutex<Vec<String>>>,
+    pub(crate) asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Shop {
     /// `answer` is given the host, the path with its query, and the headers.
-    pub(in crate::gvisor) fn new(
+    pub(crate) fn new(
         answer: impl Fn(&str, &str, &HeaderMap) -> Answer + Send + Sync + 'static,
     ) -> Self {
         Self::at(Home { known: true }, answer)
@@ -190,14 +190,14 @@ fn here_listens() -> (tokio::net::TcpListener, SocketAddr) {
     (tokio::net::TcpListener::from_std(listener).unwrap(), at)
 }
 
-pub(in crate::gvisor) fn digest_of(bytes: &[u8]) -> String {
+pub(crate) fn digest_of(bytes: &[u8]) -> String {
     of(Sha256::new_with_prefix(bytes))
 }
 
 /// An image with one layer, for this computer and for another one.
 #[derive(Clone)]
-pub(in crate::gvisor) struct Image {
-    pub(in crate::gvisor) index: Vec<u8>,
+pub(crate) struct Image {
+    pub(crate) index: Vec<u8>,
     manifest: Vec<u8>,
     config: Vec<u8>,
     layer: Vec<u8>,
@@ -205,11 +205,17 @@ pub(in crate::gvisor) struct Image {
 
 impl Image {
     /// `more` stands in the entry of the layer.
-    pub(in crate::gvisor) fn new(more: serde_json::Value) -> Self {
+    pub(crate) fn new(more: serde_json::Value) -> Self {
+        let layer = (0..300_001u32).flat_map(u32::to_le_bytes).collect();
+        let program = json!({"Cmd": ["/serve"], "Env": ["LANG=C"], "Volumes": {"/its/data": {}}});
+        Self::of(program, layer, more)
+    }
+
+    /// One whose program is this, with this layer twice.
+    pub(crate) fn of(program: serde_json::Value, layer: Vec<u8>, more: serde_json::Value) -> Self {
         let own = Processor::of_this_computer().unwrap().word();
-        let config = json!({"architecture": own, "config": {"Cmd": ["/serve"], "Env": ["LANG=C"]}});
+        let config = json!({"architecture": own, "config": program});
         let config = config.to_string().into_bytes();
-        let layer: Vec<u8> = (0..300_001u32).flat_map(u32::to_le_bytes).collect();
         let mut entry = json!({"digest": digest_of(&layer), "size": layer.len(),
             "mediaType": "application/vnd.oci.image.layer.v1.tar"});
         for (name, value) in more.as_object().unwrap() {
@@ -230,7 +236,7 @@ impl Image {
         }
     }
 
-    pub(in crate::gvisor) fn name(&self, repository: &str) -> String {
+    pub(crate) fn name(&self, repository: &str) -> String {
         format!("registry.example/{repository}@{}", digest_of(&self.index))
     }
 
@@ -239,7 +245,7 @@ impl Image {
     }
 
     /// The part that a path asks for.
-    pub(in crate::gvisor) fn part(&self, path: &str) -> Option<&Vec<u8>> {
+    pub(crate) fn part(&self, path: &str) -> Option<&Vec<u8>> {
         let mut all = self.all().into_iter();
         all.find(|part| path.contains(&digest_of(part)))
     }
@@ -367,6 +373,48 @@ async fn an_image_comes_with_a_token_from_another_place_and_after_a_break() {
         4,
         "{asked:?}"
     );
+}
+
+/// A Mac has no containerd that knows a part already: it gets all of them, or no archive.
+#[tokio::test]
+async fn an_archive_is_written_while_it_comes() {
+    let image = Image::new(json!({}));
+    let its = image.clone();
+    let shop = Shop::new(move |_, path, _| (200, vec![], its.part(path).unwrap().clone()));
+    let name = image.name("web");
+    let own = Processor::of_this_computer().unwrap();
+    let mut registry = registry(&shop, &name);
+    let look = registry.look(&name, own).await.unwrap();
+    // In their order, and the one that is there twice is in it twice: the machine lays them over each other.
+    let layers: serde_json::Value =
+        serde_json::from_slice(&look.texts[look.texts.len() - 2].1).unwrap();
+    let layers = layers["layers"].as_array().unwrap().iter();
+    let layers: Vec<_> = layers
+        .map(|l| l["digest"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(look.layers, layers);
+    assert!(look.layers.len() > look.parts.len() && look.text().is_ok());
+    let (mut archive, came) = (Vec::new(), AtomicUsize::new(0));
+    let fetched = look.fetch(&mut registry, &mut archive, |n| {
+        came.fetch_add(n, Relaxed);
+    });
+    assert!(fetched.await.is_ok());
+    assert!(archive == copy(&shop, &image).await.unwrap());
+    let size: u64 = look.parts.iter().map(|p| p.size).sum();
+    assert_eq!(came.load(Relaxed) as u64, size);
+
+    let its = image.clone();
+    let wrong = Shop::new(move |_, path, _| {
+        let mut part = its.part(path).unwrap().clone();
+        if part.len() > 100_000 {
+            part[70_000] ^= 1;
+        }
+        (200, vec![], part)
+    });
+    let mut registry = self::registry(&wrong, &name);
+    let look = registry.look(&name, own).await.unwrap();
+    let fetched = look.fetch(&mut registry, &mut Vec::new(), |_| {}).await;
+    assert!(matches!(fetched, Err(Broken::Trouble(Trouble::Image(why))) if why == WRONG));
 }
 
 /// Whatever a registry says, nobody is asked but public addresses, over https and on port 443.

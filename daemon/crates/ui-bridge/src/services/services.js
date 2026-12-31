@@ -114,11 +114,23 @@ function models(now) {
   its.checked = now.on;
   its.disabled = !now.on && now.cannot !== null;
   say(by("models-gb"), String(now.gb));
+  say(by("models-free"), String(now.free_gb));
   say(
     by("models-how"),
     (!now.on && now.cannot) ||
       [now.waits && `Not yet: ${now.waits}.`, now.on && now.how].filter(Boolean).join("\n"),
   );
+}
+
+/** It comes with the models only, so it is there when those are on. */
+function programs(now) {
+  by("programs").hidden = !now.models.on;
+  const { on, cannot, free_gb, how } = now.programs;
+  const its = by("programs-on");
+  its.checked = on;
+  its.disabled = !on && cannot !== null;
+  say(by("programs-free"), `${free_gb} GB of the disk stay free.`);
+  say(by("programs-how"), on ? how : (cannot ?? ""));
 }
 
 function help(now) {
@@ -152,12 +164,13 @@ function show(now) {
   say(
     words,
     now.wrong ??
-      "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other three is off until you switch it on.",
+      "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other four is off until you switch it on.",
   );
   words.classList.toggle("wrong", now.wrong !== null);
   awake(now.awake);
   by("direct-on").checked = now.demo_direct;
   models(now.models);
+  programs(now);
   help(now);
   const first = by("parts").hidden;
   by("parts").hidden = false;
@@ -196,6 +209,7 @@ function wants(what) {
 by("awake-on").addEventListener("change", (e) => wants({ do: "awake", on: e.target.checked }));
 by("direct-on").addEventListener("change", (e) => wants({ do: "demo-direct", on: e.target.checked }));
 by("models-on").addEventListener("change", (e) => wants({ do: "models", on: e.target.checked }));
+by("programs-on").addEventListener("change", (e) => wants({ do: "programs", on: e.target.checked }));
 by("help-on").addEventListener("change", (e) => wants({ do: "help", on: e.target.checked }));
 by("others-on").addEventListener("change", (e) => wants({ do: "help-others", on: e.target.checked }));
 by("let-in").addEventListener("click", () => wants({ do: "let-in" }));

@@ -7,7 +7,7 @@ export const Table = ({ label, heads, ends = 0, children }: { label: string; hea
       <thead>
         <tr>
           {heads.map((head, i) => (
-            <th key={head} scope="col" className={i >= heads.length - ends ? "n" : undefined}>
+            <th key={head} scope="col" className={i >= heads.length - ends ? "n" : undefined} style={i ? undefined : { whiteSpace: "normal" }}>
               {head}
             </th>
           ))}

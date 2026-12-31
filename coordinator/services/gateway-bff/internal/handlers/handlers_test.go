@@ -238,7 +238,6 @@ func (m *mockAntiabuse) ListFilters(ctx context.Context, req *abusev1.ListFilter
 type mockBilling struct {
 	getSub          func(context.Context, *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error)
 	listUsage       func(context.Context, *billingv1.ListUsageRequest) (*billingv1.ListUsageResponse, error)
-	createCheckout  func(context.Context, *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error)
 }
 
 func (m *mockBilling) GetSubscription(ctx context.Context, req *billingv1.GetSubscriptionRequest) (*billingv1.GetSubscriptionResponse, error) {
@@ -246,9 +245,6 @@ func (m *mockBilling) GetSubscription(ctx context.Context, req *billingv1.GetSub
 }
 func (m *mockBilling) ListUsage(ctx context.Context, req *billingv1.ListUsageRequest) (*billingv1.ListUsageResponse, error) {
 	return m.listUsage(ctx, req)
-}
-func (m *mockBilling) CreateCheckoutSession(ctx context.Context, req *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error) {
-	return m.createCheckout(ctx, req)
 }
 
 // --- shared fixtures -----------------------------------------------------
@@ -1043,6 +1039,7 @@ func TestCreateAPIKey_ForBuilds(t *testing.T) {
 		"with a limit":         {`,"scope":"builds","daily_limit":"30000000000"`, http.StatusCreated, `"daily_limit":"30000000000"`},
 		"a limit for the rest": {`,"daily_limit":"1"`, http.StatusBadRequest, "daily_limit"},
 		"a limit below zero":   {`,"scope":"builds","daily_limit":"-1"`, http.StatusBadRequest, "daily_limit"},
+		"a limit of nothing":   {`,"scope":"builds","daily_limit":"0"`, http.StatusBadRequest, "Without it the key has no limit"},
 		"for programs":         {`,"scope":"programs"`, http.StatusBadRequest, "scope"},
 	} {
 		w := httptest.NewRecorder()
@@ -1196,52 +1193,6 @@ func TestVPNAccount_FreeTier(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "FREE") {
 		t.Fatalf("expected FREE tier: %s", w.Body.String())
-	}
-}
-
-func TestUpgradeVPN_InvokesStripe(t *testing.T) {
-	set := &clients.Set{
-		Billing: &mockBilling{
-			createCheckout: func(_ context.Context, req *billingv1.CreateCheckoutSessionRequest) (*billingv1.CreateCheckoutSessionResponse, error) {
-				if req.DesiredTier != billingv1.SubscriptionTier_SUBSCRIPTION_TIER_GROWTH {
-					t.Fatalf("unexpected tier %v", req.DesiredTier)
-				}
-				return &billingv1.CreateCheckoutSessionResponse{CheckoutUrl: "https://checkout.stripe.com/c/sess_123"}, nil
-			},
-		},
-	}
-	api := newAPI(t, set)
-	body, _ := json.Marshal(map[string]string{
-		"workspace_id": uuid.NewString(),
-		"tier":         "growth",
-		"success_url":  "https://app.iogrid.org/ok",
-		"cancel_url":   "https://app.iogrid.org/cancel",
-	})
-	r := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/vpn/upgrade", bytes.NewReader(body)))
-	w := httptest.NewRecorder()
-	api.UpgradeVPN(w, r)
-	if w.Code != http.StatusOK {
-		t.Fatalf("want 200, got %d", w.Code)
-	}
-	if !strings.Contains(w.Body.String(), "checkout.stripe.com") {
-		t.Fatalf("missing checkout url: %s", w.Body.String())
-	}
-	// Regression for #630 bug family: the web reads `res.checkoutUrl`
-	// (proto3-JSON camelCase). The handler MUST serialise via protojson —
-	// a stdlib encoding/json round-trip would emit the snake_case
-	// `checkout_url`, leaving res.checkoutUrl undefined and navigating the
-	// upgrade button to `undefined`.
-	var got struct {
-		CheckoutURL string `json:"checkoutUrl"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode body: %v (%s)", err, w.Body.String())
-	}
-	if got.CheckoutURL != "https://checkout.stripe.com/c/sess_123" {
-		t.Fatalf("checkoutUrl not in proto3-JSON camelCase form: %s", w.Body.String())
-	}
-	if strings.Contains(w.Body.String(), "checkout_url") {
-		t.Fatalf("response leaked snake_case checkout_url; web reads camelCase checkoutUrl: %s", w.Body.String())
 	}
 }
 

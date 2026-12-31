@@ -54,6 +54,8 @@ func TestErrors_WhatIsOne(t *testing.T) {
 		{"** BUILD FAILED **", &builds.BuildError{Text: "** BUILD FAILED **"}},
 		{"** TEST FAILED **", &builds.BuildError{Text: "** TEST FAILED **"}},
 		{long, &builds.BuildError{Text: long[:500] + " (cut)"}},
+		{"a.c:1: error: " + strings.Repeat("y", 70<<10), &builds.BuildError{Text: "error: " + strings.Repeat("y", 493) + " (cut)", File: "a.c", Line: 1}},
+		{strings.Repeat("z", 5<<10) + ": error: far behind", nil},
 		{"/w/View.swift:12:3: warning: unused", nil},
 		{"/w/View.swift:12:3: note: declared here", nil},
 		{"0 errors, 2 warnings", nil},

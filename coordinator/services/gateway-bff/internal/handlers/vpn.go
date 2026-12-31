@@ -1,10 +1,7 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
-
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 
@@ -87,81 +84,4 @@ func (a *API) GetVPNAccount(w http.ResponseWriter, r *http.Request) {
 		BandwidthQuotaBytes: vpnQuotaForTier(subTier),
 		UpgradeAvailable:    upgrade,
 	})
-}
-
-// UpgradeVPN starts a Stripe Checkout session for the upgraded tier. An owner or admin only: the
-// workspace pays for it.
-//
-//	POST /api/v1/vpn/upgrade
-//	  { workspace_id, tier, success_url, cancel_url }
-//	-> 200 { checkout_url }
-func (a *API) UpgradeVPN(w http.ResponseWriter, r *http.Request) {
-	if _, ok := auth.FromContext(r.Context()); !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
-		return
-	}
-	var body struct {
-		WorkspaceID string `json:"workspace_id"`
-		Tier        string `json:"tier"`
-		SuccessURL  string `json:"success_url"`
-		CancelURL   string `json:"cancel_url"`
-	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeFailure(w, r, http.StatusBadRequest, "bad_request", err)
-		return
-	}
-	wsID, ok := parseUUIDParam(w, body.WorkspaceID, "workspace_id")
-	if !ok {
-		return
-	}
-	if !a.mayChange(w, r, wsID) {
-		return
-	}
-	tier, ok := parseTier(body.Tier)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_request", "tier must be one of starter|growth|enterprise|payg")
-		return
-	}
-	resp, err := a.Clients.Billing.CreateCheckoutSession(r.Context(), &billingv1.CreateCheckoutSessionRequest{
-		WorkspaceId: &commonv1.UUID{Value: wsID.String()},
-		DesiredTier: tier,
-		SuccessUrl:  body.SuccessURL,
-		CancelUrl:   body.CancelURL,
-	})
-	if err != nil {
-		writeUpstreamError(w, r, err)
-		return
-	}
-	// Serialise via protojson, NOT stdlib encoding/json. The protoc-gen-go
-	// struct tags are snake_case ("checkout_url"), but the web's TS client
-	// reads the proto3-JSON camelCase name ("checkoutUrl") — see
-	// web/src/lib/types.ts CheckoutSessionResponse + the two consumers in
-	// vpn/upgrade/panel.tsx + customer/billing/panel.tsx that do
-	// `window.location.href = res.checkoutUrl`. A stdlib round-trip emitted
-	// "checkout_url", so res.checkoutUrl was undefined and the upgrade
-	// button navigated to `undefined` (#630 bug family).
-	raw, err := protojson.Marshal(resp)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal", "failed to encode checkout session")
-		return
-	}
-	writeJSON(w, http.StatusOK, json.RawMessage(raw))
-}
-
-// parseTier maps the public-facing string to the proto enum. We accept
-// case-insensitive short aliases the marketing site uses (starter,
-// growth, ...).
-func parseTier(s string) (billingv1.SubscriptionTier, bool) {
-	switch s {
-	case "starter", "STARTER", "SUBSCRIPTION_TIER_STARTER":
-		return billingv1.SubscriptionTier_SUBSCRIPTION_TIER_STARTER, true
-	case "growth", "GROWTH", "SUBSCRIPTION_TIER_GROWTH":
-		return billingv1.SubscriptionTier_SUBSCRIPTION_TIER_GROWTH, true
-	case "enterprise", "ENTERPRISE", "SUBSCRIPTION_TIER_ENTERPRISE":
-		return billingv1.SubscriptionTier_SUBSCRIPTION_TIER_ENTERPRISE, true
-	case "payg", "PAYG", "SUBSCRIPTION_TIER_PAYG":
-		return billingv1.SubscriptionTier_SUBSCRIPTION_TIER_PAYG, true
-	default:
-		return billingv1.SubscriptionTier_SUBSCRIPTION_TIER_UNSPECIFIED, false
-	}
 }
