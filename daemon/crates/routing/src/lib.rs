@@ -65,6 +65,8 @@ mod firewall;
 pub mod traffic;
 pub use traffic::PeerCount;
 
+#[cfg(feature = "routing-real")]
+mod disguise;
 mod second_key;
 pub use second_key::{SecondKey, SecondKeys};
 

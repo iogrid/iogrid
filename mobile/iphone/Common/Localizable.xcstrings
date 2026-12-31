@@ -655,6 +655,41 @@
     }
    }
   },
+  "Always in disguise": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "دائمًا متخفٍّ"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Immer getarnt"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Siempre camuflado"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Toujours camouflé"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Her zaman kılık değiştir"
+     }
+    }
+   }
+  },
   "An iPhone app was built": {
    "extractionState": "manual",
    "localizations": {
@@ -2833,6 +2868,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Yakınındaki bir bilgisayardan gir, istediğin yerden çık. Böylece yoldaki hiçbir bilgisayar hem seni hem nereye gittiğini bilmez. Biraz daha yavaştır ve veriler iki kez sayılır."
+     }
+    }
+   }
+  },
+  "In disguise: to your network it does not look like a VPN": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "متخفٍّ: لا يبدو لشبكتك كأنه VPN"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Getarnt: Für dein Netz sieht es nicht wie ein VPN aus"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Camuflado: para tu red no parece una VPN"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Camouflé : pour votre réseau, cela ne ressemble pas à un VPN"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kılık değiştirdi: ağın bunu VPN olarak görmez"
      }
     }
    }
@@ -5528,6 +5598,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Singapur"
+     }
+    }
+   }
+  },
+  "Some hotels, offices and countries stop every VPN. ioGrid then changes its connection by itself, so that it does not look like one. Switch this on to have it so from the start.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "بعض الفنادق والمكاتب والدول توقف كل VPN. عندها يغيّر ioGrid اتصاله بنفسه حتى لا يبدو كذلك. شغّل هذا الخيار ليكون الأمر كذلك من البداية."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Manche Hotels, Büros und Länder sperren jedes VPN. ioGrid ändert dann seine Verbindung von selbst, damit sie nicht wie eines aussieht. Schalte das hier ein, um es von Anfang an so zu haben."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Algunos hoteles, oficinas y países bloquean cualquier VPN. Entonces ioGrid cambia su conexión por sí solo para que no lo parezca. Actívalo para tenerlo así desde el principio."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Certains hôtels, bureaux et pays bloquent tous les VPN. ioGrid modifie alors sa connexion de lui-même pour qu’elle n’y ressemble pas. Activez ceci pour l’avoir ainsi dès le début."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bazı oteller, ofisler ve ülkeler her VPN’i engeller. O zaman ioGrid bağlantısını kendiliğinden değiştirir ve VPN gibi görünmez. Baştan böyle olması için bunu aç."
      }
     }
    }

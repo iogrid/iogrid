@@ -12,6 +12,8 @@ final class Choices {
     var shield: Shield { didSet { keep(shield.rawValue, "shield") } }
     /// In at a computer in one country, out in another.
     var isDouble: Bool { didSet { keep(isDouble, "double") } }
+    /// It never looks like a VPN, also where nobody minds one.
+    var isDisguised: Bool { didSet { keep(isDisguised, "disguised") } }
     /// iOS switches the VPN on by itself.
     var always: Always { didSet { keep(always.rawValue, "always") } }
     /// Wi-Fi where it need not.
@@ -27,6 +29,7 @@ final class Choices {
     private init() {
         shield = store.string(forKey: "shield").flatMap(Shield.init) ?? .off
         isDouble = store.bool(forKey: "double")
+        isDisguised = store.bool(forKey: "disguised")
         always = store.string(forKey: "always").flatMap(Always.init) ?? .off
         trusted = store.stringArray(forKey: "trusted") ?? []
         favourites = store.stringArray(forKey: "favourites") ?? []
