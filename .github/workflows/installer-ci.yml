@@ -694,6 +694,8 @@ jobs:
           if ($LASTEXITCODE -ne 4) { throw 'it does not run' }    # 4: it runs and is not paired
           $entry = Get-CimInstance Win32_Service -Filter "Name='iogridd'"
           if ($entry.StartName -ne 'NT AUTHORITY\LocalService') { throw "the service runs as $($entry.StartName)" }
+          $may = @((Get-Acl "$env:ProgramData\iogrid").Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) -join ' '
+          if ($may -ne 'S-1-5-18 S-1-5-19 S-1-5-32-544') { throw "the state folder is open to $may" }
           $global:LASTEXITCODE = 0
       - name: A newer one leaves the job for new versions there, and the uninstall takes it away
         env:

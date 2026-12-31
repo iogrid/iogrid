@@ -47,6 +47,12 @@ function Get-Machines([string]$account = $owner) {
 function Get-Readers([string]$path) {
     @((Get-Acl $path).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) -join ' '
 }
+# Where the installer has put a state folder that it does not use.
+function Get-Aside {
+    $all = @(Get-Item "$state.*")
+    Same $all.Count 1 'state folders that were moved away'
+    $all[0].FullName
+}
 function Get-Files { @('config.toml', 'cert.pem', 'key.pem' | ForEach-Object { (Get-FileHash (Join-Path $state $_)).Hash }) -join ' ' }
 function Test-Nothing {
     if ((Test-Path $program) -or (Test-Path $updater) -or (Test-Path $state) -or (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
@@ -245,9 +251,15 @@ class P {
     Same (Get-Machines) '' 'machines on the server'
     Offer $Iogridd
 
-    Step 'First installation, with that code'
+    Step 'First installation, with that code, and somebody else has put a state folder there'
+    New-Item -ItemType Directory $state | Out-Null
+    foreach ($name in 'key.pem', 'cert.pem', 'notes.txt') { Set-Content (Join-Path $state $name) 'of somebody else' -Encoding ascii }
+    & icacls.exe $state /setowner '*S-1-5-32-545' /T /Q | Out-Null
     Install-With @{ IOGRID_PAIR_CODE = $code }
     Same $rc 0 'exit code'
+    Same (Test-Path (Join-Path $state 'notes.txt')) $false 'the files of somebody else are in the new folder'
+    Same (Get-Content (Join-Path (Get-Aside) 'key.pem')) 'of somebody else' 'the file in the folder that was moved away'
+    Remove-Item (Get-Aside) -Recurse -Force
     Wait-Up 'after the installation'
     Test-OnlyTheService 'after the installation'
     $id = Get-ProviderId
@@ -276,6 +288,18 @@ class P {
     Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
     Same (Get-ProviderId) $id 'provider id'
     Same (Get-FileHash (Join-Path $state 'key.pem')).Hash $key 'key'
+    Same (@(Get-Item "$state.*").Count) 0 'state folders that were moved away'
+
+    Step 'Somebody has opened the state folder to all: the same machine, in a new folder'
+    Stop-Service iogridd
+    & icacls.exe $state /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+    Install-With
+    Same $rc 0 'exit code'
+    Wait-Up 'in the new folder'
+    Same (Get-ProviderId) $id 'provider id'
+    Same (Get-FileHash (Join-Path $state 'key.pem')).Hash $key 'key'
+    foreach ($path in $state, (Join-Path $state 'key.pem')) { Same (Get-Readers $path) 'S-1-5-18 S-1-5-19 S-1-5-32-544' "who may read $path" }
+    Remove-Item (Get-Aside) -Recurse -Force
 
     Step 'The same command once more: the same machine'
     Install-With @{ IOGRID_PAIR_CODE = $code }
