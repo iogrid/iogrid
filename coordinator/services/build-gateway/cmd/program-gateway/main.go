@@ -14,7 +14,9 @@
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
 //	PROGRAM_GATEWAY_VPN             on or off (default): the door for the owner's own devices, see vpn.go
 //	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
-//	SIGN_IN_HELP_FIND_TICKETS       which iPhones may find a Mac by themselves, see help.go. Empty (default) or wrong: none
+//	SIGN_IN_HELP_FIND_TICKETS       the tickets with which an iPhone may find a Mac by itself, see help.go. Empty (default) or wrong: none
+//	SIGN_IN_HELP_FIND_PASS_KEYS     the public keys of the passes that do the same. Empty (default) or wrong: no pass is taken
+//	SIGN_IN_HELP_FIND_SEATS_A_DAY   how many iPhones that nobody knows a day takes with a pass, default 100
 package main
 
 import (
@@ -96,10 +98,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the door for own devices: %w", err)
 	}
-	help, err := buildHelp(p, lines)
+	passes := readPasses(p.logger)
+	help, err := buildHelp(p, lines, passes)
 	if err != nil {
 		return fmt.Errorf("the help with signing in: %w", err)
 	}
+	go keepSeats(ctx, p, passes.NewSeats)
 	// What the lines have to go to the next pod, and what a request that is open has to end. A handler hears of
 	// the stop at once by sharedserver.UntilStop. The pod's terminationGracePeriodSeconds is a little more.
 	var stay time.Duration

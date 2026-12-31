@@ -156,7 +156,8 @@ func (s *Service) isOurs(workspaceID string) bool {
 	return slices.Contains(s.Ours, strings.ToLower(workspaceID))
 }
 
-func (s *Service) mayOrder(workspaceID string) bool {
+// MayOrder says whether programs of this workspace are taken.
+func (s *Service) MayOrder(workspaceID string) bool {
 	return s.Everybody || s.isOurs(workspaceID) || slices.Contains(s.Invited, strings.ToLower(workspaceID))
 }
 
@@ -186,6 +187,11 @@ var (
 // Customer is who orders: his workspace, the person, and the key by its name.
 type Customer struct{ WorkspaceID, UserID, KeyName string }
 
+// byKey stands before the name of the key, or of the workspace when somebody orders on the website. So it is a name
+// and not the id of a key: billing-svc gives nothing more to an order whose key has ended, and the programs of a team
+// would stop when the person leaves who has connected something.
+const byKey = "programs:"
+
 // Order takes an order. The same key with the same order again is the same program (fresh is false).
 func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Order) (_ *Program, fresh bool, err error) {
 	if err := o.Complete(); err != nil {
@@ -194,7 +200,7 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	if err := credit.Workspace(c.WorkspaceID); err != nil {
 		return nil, false, errBilling
 	}
-	if !s.mayOrder(c.WorkspaceID) {
+	if !s.MayOrder(c.WorkspaceID) {
 		return nil, false, errOff
 	}
 	mark, err := s.sealer.print(o)
@@ -456,7 +462,7 @@ const mostListed = 500
 // List are the programs of a workspace, the newest first, those that are over for 30 days.
 func (s *Service) List(ctx context.Context, workspaceID string) ([]*Program, error) {
 	all, err := s.views(ctx, `p.workspace_id = $1 AND (p.ended_at IS NULL OR p.ended_at > $2)`, workspaceID, s.now().Add(-overKept))
-	if err == nil && len(all) == 0 && !s.mayOrder(workspaceID) {
+	if err == nil && len(all) == 0 && !s.MayOrder(workspaceID) {
 		return nil, errOff // who had some before still sees and stops them
 	}
 	return all, err
@@ -520,6 +526,9 @@ SELECT DISTINCT ON (r.program_id, r.copy) `+runColumns+`, count(*) FILTER (WHERE
 	for i, p := range all {
 		v := &Program{ID: p.ID, Name: p.Order.Name, Order: p.Order, State: p.State, Reason: p.Reason, Copies: []Copy{},
 			PerMinute: grid(p.Price * int64(p.Order.Copies)), CreatedAt: p.CreatedAt.UTC(), EndedAt: utc(p.EndedAt)}
+		if key := strings.TrimPrefix(p.KeyName, byKey); key != p.WorkspaceID {
+			v.Key = key
+		}
 		if p.Ours {
 			v.PerMinute = grid(0)
 		}

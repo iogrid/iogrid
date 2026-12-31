@@ -366,8 +366,11 @@ relay. How many that are only the metric will say. MEASURED in a made-up network
 **The addresses.** The visitor sees the address of the home where the Mac stands, and the program in the machine sees his. Neither is
 in a log or a metric.
 
-- The owner of a Mac can switch it off for his machine (`DEMO_DIRECT=off` in its environment, set by the program on the Mac), the operator for
-  all (`BUILD_GATEWAY_DEMO_DIRECT`, on by default when demos are on). The owner's switch is kept by the machine itself, so no mistake of the server can overrule it.
+- The owner of a Mac can switch it off for his machine: "Let visitors connect straight to this Mac" on the page that `iogridd services` opens, or
+  `iogridd configure --demo-direct no`. It is on until then, and counts from the next phone on. The program on the Mac keeps it (`demo_direct` in its settings) and sets
+  `DEMO_DIRECT=off` behind all that the order says, so no mistake of the server can overrule it. When it cannot read its settings, it is off. It hides the address
+  from the visitor's browser only: the app goes into the internet from this line, so its maker and each server that it calls see it all the same.
+- The operator can switch it off for all (`BUILD_GATEWAY_DEMO_DIRECT`, on by default when demos are on).
 - The page says before "Start" that the machine learns the visitor's address. The privacy page and the guide say both.
 - The STUN servers see the addresses of both, and nothing of the demo. By default Cloudflare's ("free and unlimited", its FAQ) and Google's, for which
   Google promises nothing; `BUILD_GATEWAY_DEMO_STUN` names others. Without them everything goes through the relay.
@@ -443,8 +446,6 @@ the demo stays on the relay there and works.
 - Two homes with real routers between them, and what is gained from a touch to its picture on a real line.
 - Firefox: no build host has it. Safari on a real iPhone: only the simulated one was there.
 - When a key frame is only there because something was lost, a picture that builds on an older one which the browser surely has (a long-term reference) would be a fraction of its size. Both encoders can do that; neither is used so.
-- The switch of the owner needs a setting in the program on the Mac (`demo_direct`, on by default; off puts `DEMO_DIRECT=off` into the
-  environment of the order). That program is released later; until then the direct way is on for each Mac.
 
 ### 13. A phone outlives its lines (26 December)
 

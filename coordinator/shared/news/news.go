@@ -31,7 +31,7 @@ const (
 	Silent = "silent" // no sign of a computer for an hour
 	Low    = "low"    // the GRID last for a few minutes more. Minutes
 	Kept   = "kept"   // the GRID are used up, and what a phone has is kept. Day
-	Paid   = "paid"   // a payment took longer than it should. Minutes
+	Paid   = "paid"   // GRID that somebody bought are here. Minutes, Late, Test
 )
 
 // Path is where identity-svc takes them.
@@ -43,6 +43,8 @@ const Path = "/internal/v1/mails"
 type Facts struct {
 	Minutes int    `json:"minutes,omitempty"` // left, or that it took
 	Day     string `json:"day,omitempty"`     // 2006-01-02
+	Late    bool   `json:"late,omitempty"`    // the payment came after its time
+	Test    bool   `json:"test,omitempty"`    // it was a test payment: nobody was charged
 }
 
 // Event is one thing that happened to one person.

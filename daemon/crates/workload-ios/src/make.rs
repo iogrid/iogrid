@@ -547,8 +547,9 @@ async fn in_a_copy<T>(
 
 /// Look once into a ready-made image that is here. What is wrong with it is repaired in a
 /// copy, which then takes its place. Without a repair the image stays as it was fetched, and
-/// builds use it in any case. An error means that nobody could look. Whoever calls this has
-/// [`Images::place_for_the_making`].
+/// builds use it whatever is wrong with it. An error means that nobody could look: then they
+/// use it only if a machine with macOS has started here ([`Images::has_started_macos`]).
+/// Whoever calls this has [`Images::place_for_the_making`].
 pub(crate) async fn look(images: &Images, image: &Image, report: &Report) -> Result<Image, Broken> {
     let blocked = blocked(images).await?;
     report.now("the image: looking whether CocoaPods works in it");

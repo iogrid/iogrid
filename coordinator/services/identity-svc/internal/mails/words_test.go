@@ -1,8 +1,10 @@
 package mails
 
 import (
+	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,8 +25,11 @@ var examples = []struct {
 	{"low", news.Low, facts{Facts: news.Facts{Minutes: 4}}, "Your GRID last for 4 minutes"},
 	{"low-one", news.Low, facts{Facts: news.Facts{Minutes: 1}}, "Your GRID last for 1 minute"},
 	{"kept", news.Kept, facts{Facts: news.Facts{Day: "2027-01-25"}}, "Your phone is kept until at least 25 January"},
-	{"paid", news.Paid, facts{Facts: news.Facts{Minutes: 26}}, "Your GRID are here"},
+	{"paid", news.Paid, facts{}, "Your GRID are here"},
+	{"paid-slow", news.Paid, facts{Facts: news.Facts{Minutes: 26}}, "Your GRID are here"},
 	{"paid-hours", news.Paid, facts{Facts: news.Facts{Minutes: 200}}, "Your GRID are here"},
+	{"paid-late", news.Paid, facts{Facts: news.Facts{Late: true}}, "Your GRID are here"},
+	{"paid-test", news.Paid, facts{Facts: news.Facts{Test: true}}, "Your GRID are here"},
 	{"invited", Invited, facts{}, "You are invited"},
 	{"opened", Opened, facts{What: "vpn", Page: "/vpn"}, "The VPN is open"},
 }
@@ -48,7 +53,7 @@ func TestWords(t *testing.T) {
 			t.Errorf("%s: the subject is %q, want %q", x.name, w.Subject, x.subject)
 		}
 		shown := words(w.HTML)
-		if plain := strings.Join(strings.Fields(w.Text), " "); strings.Replace(plain, ":", "", 1) != withLink(shown, w.HTML) {
+		if plain := strings.Join(strings.Fields(w.Text), " "); strings.Replace(plain, ": "+site, " "+site, 1) != withLink(shown, w.HTML) {
 			t.Errorf("%s: the two forms do not say the same:\n%s\n%s", x.name, plain, withLink(shown, w.HTML))
 		}
 		if bad := advertising.FindAllString(w.Subject+" "+w.Text, -1); bad != nil {
@@ -79,6 +84,32 @@ func TestWords(t *testing.T) {
 	}
 }
 
+// Whoever has bought GRID reads what there is to know about this payment, and nothing else.
+func TestPaid(t *testing.T) {
+	const (
+		slow    = "It took %s instead of one minute. Nothing was lost."
+		late    = "Your payment came after its time, and it counts all the same."
+		test    = "It was a test payment: nobody was charged."
+		receipt = "The receipt is in your balance."
+	)
+	for _, x := range []struct {
+		facts news.Facts
+		want  []string
+	}{
+		{news.Facts{}, []string{receipt}},
+		{news.Facts{Minutes: 4}, []string{receipt}},
+		{news.Facts{Minutes: 5}, []string{fmt.Sprintf(slow, "5 minutes"), receipt}},
+		{news.Facts{Minutes: 200}, []string{fmt.Sprintf(slow, "3 hours"), receipt}},
+		{news.Facts{Late: true}, []string{late, receipt}},
+		{news.Facts{Test: true}, []string{test, receipt}},
+		{news.Facts{Minutes: 26, Late: true, Test: true}, []string{fmt.Sprintf(slow, "26 minutes"), late, test, receipt}},
+	} {
+		if got := kinds[news.Paid].words(facts{Facts: x.facts}).Text; !slices.Equal(got, x.want) {
+			t.Errorf("%+v: it says %q, want %q", x.facts, got, x.want)
+		}
+	}
+}
+
 var tags = regexp.MustCompile(`(?s)<title>.*?</title>|<style>.*?</style>|<[^>]*>`)
 
 func words(page string) string {
@@ -102,7 +133,6 @@ func TestWrite_NothingIsMissing(t *testing.T) {
 		"no such kind":     {"news", facts{}},
 		"no minutes":       {news.Low, facts{}},
 		"no day":           {news.Kept, facts{Facts: news.Facts{Day: "soon"}}},
-		"no time":          {news.Paid, facts{}},
 		"nothing opens":    {Opened, facts{Page: "/"}},
 		"a page elsewhere": {Opened, facts{What: "vpn", Page: "//evil.example"}},
 	} {

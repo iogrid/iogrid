@@ -94,14 +94,23 @@ var kinds = map[string]kind{
 		}
 	}},
 	news.Paid: {news: 24 * time.Hour, words: func(f facts) letter {
-		took := count(f.Minutes, "minute")
-		if f.Minutes >= 120 {
-			took = count(f.Minutes/60, "hour")
+		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: "Open my balance", Page: "/balance"}
+		if f.Minutes >= long {
+			took := count(f.Minutes, "minute")
+			if f.Minutes >= 120 {
+				took = count(f.Minutes/60, "hour")
+			}
+			l.Text = append(l.Text, "It took "+took+" instead of one minute. Nothing was lost.")
 		}
-		return letter{
-			Subject: "Your GRID are here", Head: "Your GRID are here.",
-			Text: []string{"It took " + took + " instead of one minute. Nothing was lost."}, Button: "Open my balance", Page: "/balance",
+		// These two sentences stand on the receipt too.
+		if f.Late {
+			l.Text = append(l.Text, "Your payment came after its time, and it counts all the same.")
 		}
+		if f.Test {
+			l.Text = append(l.Text, "It was a test payment: nobody was charged.")
+		}
+		l.Text = append(l.Text, "The receipt is in your balance.")
+		return l
 	}},
 	Invited: {news: 7 * 24 * time.Hour, words: func(facts) letter {
 		return letter{
@@ -120,6 +129,9 @@ var kinds = map[string]kind{
 	}},
 }
 
+// long is after how many minutes a payment gets a word about its time.
+const long = 5
+
 // opens says of each thing that people can wait for that it is there.
 var opens = map[string]string{
 	"vpn":   "The VPN is open",
@@ -134,8 +146,6 @@ var errFacts = errors.New("mails: something that stands in this mail is missing"
 // complete reports whether everything is there that the words need.
 func (f facts) complete(k string) bool {
 	switch k {
-	case news.Paid:
-		return f.Minutes > 1
 	case news.Low:
 		return f.Minutes > 0
 	case news.Kept:

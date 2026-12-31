@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	mathrand "math/rand/v2"
 	"net/http"
 	"slices"
@@ -61,11 +62,18 @@ type Door struct {
 	shares    map[string]int64
 	computers map[string]known
 	longest   map[string]takes // by computer and model
+	paying    map[string]paying
 }
 
 type known struct {
 	Computer
 	at time.Time
+}
+
+// paying is what a customer hears before his call is read: nil, or that he has nothing to pay with.
+type paying struct {
+	no    *failure
+	until time.Time
 }
 
 // takes is how long a sound may be for a computer that takes no longer ones.
@@ -75,7 +83,7 @@ type takes struct {
 }
 
 func New(o Options) *Door {
-	return &Door{Options: o, whole: whole, seats: map[string]seat{}, shares: map[string]int64{}, computers: map[string]known{}, longest: map[string]takes{}}
+	return &Door{Options: o, whole: whole, seats: map[string]seat{}, shares: map[string]int64{}, computers: map[string]known{}, longest: map[string]takes{}, paying: map[string]paying{}}
 }
 
 // Mount attaches the routes. Whoever sends or takes nothing for idle is not waited for.
@@ -99,7 +107,7 @@ const (
 )
 
 func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
-	who, err := d.Customers.Validate(r.Context(), auth.ExtractAPIKey(r))
+	who, err := d.Customers.Validate(auth.From(r), auth.ExtractAPIKey(r))
 	if errors.Is(err, auth.ErrInvalidKey) {
 		return who, noKey
 	}
@@ -111,13 +119,57 @@ func (d *Door) customer(r *http.Request) (auth.Identity, *failure) {
 }
 
 // caller is the customer of a call for an answer. Nothing of a call is read, or kept in memory, for one whom no
-// computer is named for.
+// computer is named for, or who has nothing to pay with.
 func (d *Door) caller(r *http.Request) (auth.Identity, *failure) {
 	who, no := d.customer(r)
 	if no == nil {
 		no = d.nobodyFor(r.Context(), who)
 	}
+	if no == nil {
+		no = d.pays(r.Context(), who)
+	}
 	return who, no
+}
+
+// pays asks for the credit of a key from the website: all of these keys share a part of the memory. A yes counts for
+// 30 seconds. It says only that there is something, because nobody knows yet what the call can cost: Begin decides.
+func (d *Door) pays(ctx context.Context, who auth.Identity) *failure {
+	if who.Given {
+		return nil
+	}
+	customer := who.WorkspaceID + "/" + who.UserID
+	d.mu.Lock()
+	had := d.paying[customer]
+	d.mu.Unlock()
+	if time.Now().Before(had.until) {
+		return had.no
+	}
+	a, err := d.Ledger.Account(ctx, who.WorkspaceID)
+	if err != nil {
+		// Not let through: Begin asks the same billing-svc and would refuse the call then, with its body in memory.
+		d.Logger.WarnContext(ctx, "the credit cannot be asked for, so a call is refused before it is read", "error", err.Error())
+		return noLedger
+	}
+	now := paying{until: time.Now().Add(30 * time.Second)}
+	if (a.Frozen || a.Available <= 0) && !d.hasOneOf(ctx, who) {
+		// For a moment, so that a loop does not ask for each of its calls. Who has just paid notices nothing.
+		now = paying{nothing(a), time.Now().Add(time.Second)}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	maps.DeleteFunc(d.paying, func(_ string, p paying) bool { return !time.Now().Before(p.until) })
+	d.paying[customer] = now
+	return now.no
+}
+
+// hasOneOf says whether one of the computers for this workspace is the customer's own: a call there is free.
+func (d *Door) hasOneOf(ctx context.Context, who auth.Identity) bool {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	return slices.ContainsFunc(d.OnlyOn[strings.ToLower(who.WorkspaceID)], func(id string) bool {
+		pc, err := d.computer(ctx, id)
+		return err == nil && pc.Owner != "" && strings.EqualFold(pc.Owner, who.UserID)
+	})
 }
 
 func (d *Door) nobodyFor(ctx context.Context, who auth.Identity) *failure {

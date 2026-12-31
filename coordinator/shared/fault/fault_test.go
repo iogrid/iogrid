@@ -145,6 +145,26 @@ func TestOf(t *testing.T) {
 	}
 }
 
+// The words of encoding/json name the struct of our program and the type in it.
+func TestAWrongTypeNamesOnlyTheField(t *testing.T) {
+	var order struct {
+		Place struct {
+			Computers int `json:"computers"`
+		} `json:"place"`
+	}
+	for body, want := range map[string]string{
+		`{"place":{"computers":"two"}}`: `the field "place.computers" has the wrong type`,
+		`[]`:                            `the body has the wrong type`,
+	} {
+		err := json.Unmarshal([]byte(body), &order)
+		for _, err := range []error{err, fmt.Errorf("the body: %w", err)} {
+			if a := Of(httptest.NewRequest("POST", "/", nil), 400, "invalid_argument", err); a != (Answer{400, "invalid_argument", want}) {
+				t.Errorf("%s: %+v, want %q", body, a, want)
+			}
+		}
+	}
+}
+
 // A status that says it is our fault never has the words of an error, whoever has written them.
 func TestAStatusOfOursHasNoWords(t *testing.T) {
 	records(t)

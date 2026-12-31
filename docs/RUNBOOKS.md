@@ -469,6 +469,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | The service that mails sign-in codes | `IOGRID_NOTICE_URL`, `IOGRID_NOTICE_TOKEN_PATH` | `identity-svc` | [Sign-in codes](#sign-in-codes). `http(s)://<host>` of the platform's notification service; empty: there are no codes. The second is the file with the token of the pod for that service, by default `/var/run/secrets/notice/token`. |
 | identity-svc base URL, in the coordinator | `IDENTITY_SVC_URL` | `gateway-bff`, `billing-svc`; `providers-svc` and `build-gateway`: where they tell what somebody [gets a mail about](#mails-that-people-need) | In the ConfigMap of each. Empty at the last two, or at `billing-svc`: the log says so and nothing is told. |
 | Whether people get mails about what they need to know | `IOGRID_MAILS` | `identity-svc` | [Mails that people need](#mails-that-people-need). `true`: they leave over `SMTP_HOST`. Everything else that is a word for false, or nothing: none is written and none is kept. |
+| The commit that the website is from | `IOGRID_COMMIT` | `web`: the header `x-iogrid-commit` of `/healthz` | Nobody sets it: `web-ci.yml` puts it into the image. [`website-is-current.yml`](../.github/workflows/website-is-current.yml) asks the live website once a day how old it is, and is red when a change of `web/` has been on main for more than 24 hours and is not live. Then roll the website out. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page; `identity-svc`: the button in its mails | Default `https://iogrid.org`. |
 | Public address of the API | `IOGRID_API_URL` | `web`: the status page, and the server in the install command of `/onboard` and `/install` when it is not the default | Default `https://api.iogrid.org`. |
@@ -703,7 +704,7 @@ ON CONFLICT (user_id) DO UPDATE SET ends_at = now(), next_at = now(), gives_up =
 
 ### Mails that people need
 
-`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, a payment took longer, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
+`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, GRID that somebody bought are here, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
 
 - **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
 - **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.
@@ -774,6 +775,20 @@ Adding a new operator-facing env var to any coordinator service or to the Next.j
 4. If correctness depends on a non-empty value, fail-fast at startup. **No silent empty-string short-circuits.**
 5. Add a sealed-Secret mount in `infra/k8s/base/<svc>/deployment.yaml` (or values block) using the canonical name.
 6. If it is a secret, add it to `fileForm` or `names` (see "Secrets as files"). A test fails until it is there.
+
+### A new migration
+
+**It only adds.** A service is replaced while it answers: the new version changes the tables, and the one before still reads and writes them for a while. A step back runs the old version on the new tables.
+
+| Wanted | How |
+|---|---|
+| A new column | It may be empty, or it has a default |
+| A new index on a table that is there | Alone in a file with `-- +goose NO TRANSACTION` as its first line: `DROP INDEX CONCURRENTLY IF EXISTS <name>;`, then `CREATE INDEX CONCURRENTLY <name> ...`. One that was cut off stays there broken, and this makes it anew |
+| A new constraint on a table that is there | `NOT VALID`, and `VALIDATE CONSTRAINT` in a later file. It holds for each new row at once, so the version before must already write what it asks for |
+| Something goes away, or gets another name or type | Two releases: in the first no version reads or writes it any more, in the second it goes |
+| Rows that are there become others | The program does it, and understands both forms until the last one is changed |
+
+`scripts/check-migrations.py` reads what a branch adds and is red for anything else. Where the version before can live with it all the same, the file says why, in a line of its own: `-- not-only-adding: <reason>`. Then `scripts/old-code-on-new-tables.sh` runs the integration tests of `main`, with its programs, on the tables of the branch; no line in a file switches that off. Both run in each pull request with a new migration. Neither sees the tables that build-gateway makes in Go.
 
 ---
 
@@ -1384,7 +1399,7 @@ What they are and why: [`adr/0006-demo-in-the-browser.md`](./adr/0006-demo-in-th
 | `BUILD_GATEWAY_DEMO_FREE_START_MINUTES` | build-gateway | 60 | a phone costs from its first picture on. In 24 hours the starts of a workspace, and of a person, may take so many minutes longer than they had phones; then `429 too_many_starts`. The phones that somebody owns and those of his links count each by themselves. A start that failed after our program was there counts for 5 minutes at most, so 12 of them in a day are allowed. After a fault of ours that made more of them fail, raise it for a day |
 | `BUILD_GATEWAY_DEMO_PAGE_URL`, `_DEVICE_URL`, `_KIT` | build-gateway | | the page of the website, the base address for the machines (`wss://`), the program for them. That one is built from `demo-device/` into the image, which also sets `_KIT` |
 | `BUILD_GATEWAY_DEMO_KIT_ANDROID` | build-gateway | | the program for the machines that show Android apps (7.7). Without it there are no demos of those |
-| `BUILD_GATEWAY_DEMO_DIRECT` | build-gateway | on | whether a visitor and his machine may look for a direct way to each other ([ADR 0006](./adr/0006-demo-in-the-browser.md), section 12). `off`, and a restart: also the demos that run go on through `demo-gateway`, within 5 seconds. The owner of a Mac can switch it off for his machine alone (`DEMO_DIRECT=off`) |
+| `BUILD_GATEWAY_DEMO_DIRECT` | build-gateway | on | whether a visitor and his machine may look for a direct way to each other ([ADR 0006](./adr/0006-demo-in-the-browser.md), section 12). `off`, and a restart: also the demos that run go on through `demo-gateway`, within 5 seconds. The owner of a Mac can switch it off for his machine alone: on the page of `iogridd services`, or `iogridd configure --demo-direct no` |
 | `BUILD_GATEWAY_DEMO_STUN` | build-gateway | `stun.cloudflare.com:3478,stun.l.google.com:19302` | the servers that tell each side its outer address, up to four. They see both addresses, and nothing of the demo. When none answers all goes through `demo-gateway` |
 | `BUILD_GATEWAY_PHONES_IPHONE_WORKSPACES` | build-gateway | the workspace of `BUILD_GATEWAY_STATIC_WORKSPACE` | the workspaces that may have an iPhone on "My phones", as UUIDs with commas (#865). All others may have Android phones. A value that is no UUID stops the start |
 | `BUILD_GATEWAY_PHONES_KEY`, `_PHONES_MAX_STORED_MB`, `_PHONES_MAX_CUSTOMER_MB` | build-gateway | , 1000, 500 | the data of the phones, below, 7.1 and 7.5 |
@@ -1614,6 +1629,7 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | … has booked … from our wallet into workspace …, more than one grant may be | Somebody else than he who booked it looks at the transaction and at the workspace ([section 8.1](#81-money-that-came-to-our-wallet)). When it is wrong: take the credit back |
 | … could not use an event of … and has put it aside | A [dead letter](#9-dead-letters) |
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
+| In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 

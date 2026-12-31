@@ -1,4 +1,4 @@
-"""Official Python SDK for the iogrid customer API.
+"""Python SDK for the iogrid customer API.
 
 Example::
 
@@ -7,13 +7,17 @@ Example::
 
     async def main() -> None:
         async with IogridClient(api_key="iog_...") as iogrid:
-            w = await iogrid.create_workload(
-                type="BANDWIDTH",
-                bandwidth={"target_url": "https://example.com"},
-            )
-            print(w["id"], w["status"])
+            s = await iogrid.request_mobile_session({
+                "customer_id": customer_id,
+                "region": "auto",
+                "client_public_key": public_key,
+                "api_key": "iog_...",
+            })
+            print(s["peer_endpoint"], s["customer_inner_cidr"])
 
     asyncio.run(main())
+
+This is the one call that works today: the server answers all others with 404.
 """
 
 from __future__ import annotations

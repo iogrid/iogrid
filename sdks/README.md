@@ -1,6 +1,12 @@
 # iogrid SDKs
 
-Official customer SDKs for the [iogrid](https://iogrid.org) platform.
+SDKs for [ioGrid](https://iogrid.org). None is released yet: use them from this repository, as the README of each
+one shows.
+
+**What works today:** one call, `requestMobileSession`, which opens a VPN connection. Workloads of the types
+`BANDWIDTH`, `DOCKER` and `GPU` are refused today, and the calls for keys, usage and invoices are not there yet: the
+server answers them with `404`. Builds of iPhone and Android apps do not go through these SDKs:
+[how to](../docs/how-to/submit-ios-build.md).
 
 All four SDKs target the same customer-facing surface — defined once in
 [`proto/gen/openapi/iogrid.yaml`](../proto/gen/openapi/iogrid.yaml) — and
@@ -11,13 +17,13 @@ expose the same idiomatic API in each language.
 | Language   | Package                                           | Path                | Transport                | Runtime requirement |
 |------------|---------------------------------------------------|---------------------|--------------------------|---------------------|
 | TypeScript | [`@iogrid/sdk`](typescript/README.md)             | `sdks/typescript/`  | global `fetch` (Connect-Web-compatible wire) | Node 18.17+, Bun, Deno, browsers, Cloudflare Workers |
-| Python     | [`iogrid`](python/README.md) (PyPI)               | `sdks/python/`      | async `httpx`            | Python 3.10+        |
+| Python     | [`iogrid`](python/README.md)                      | `sdks/python/`      | async `httpx`            | Python 3.10+        |
 | Go         | [`github.com/iogrid/go-sdk`](go/README.md)        | `sdks/go/`          | stdlib `net/http`        | Go 1.22+            |
-| Java       | [`com.iogrid:sdk`](java/README.md) (Maven Central)| `sdks/java/`        | OkHttp 4 + Jackson 2     | Java 17+            |
+| Java       | [`com.iogrid:sdk`](java/README.md)                | `sdks/java/`        | OkHttp 4 + Jackson 2     | Java 17+            |
 
 ## Method surface
 
-Every SDK exposes the same eleven methods. Naming follows each language's idioms (camelCase / snake_case / PascalCase).
+Every SDK has the same eleven methods; only the last one works today. Naming follows each language's idioms (camelCase / snake_case / PascalCase).
 
 | Capability                | TypeScript / Java          | Python                       | Go                       |
 |---------------------------|----------------------------|------------------------------|--------------------------|
@@ -33,7 +39,7 @@ Every SDK exposes the same eleven methods. Naming follows each language's idioms
 | Get invoices              | `getInvoices`              | `get_invoices`               | `GetInvoices`            |
 | Request mobile VPN session | `requestMobileSession`    | `request_mobile_session`     | `RequestMobileSession`   |
 
-`requestMobileSession` brings up a mobile WireGuard VPN session
+`requestMobileSession` opens a WireGuard VPN connection
 (`POST /v1/vpn/sessions/mobile`) and returns the peer config; the Go SDK
 additionally ships a `vpn/` subpackage with the roaming / DERP-fallback
 tunnel manager.
@@ -62,18 +68,9 @@ All four SDKs throw a typed `IogridError` (TypeScript / Python) / `*iogrid.Error
 | `metadata`    | Free-form `Map<string,string>` (e.g. `retry_after_seconds`)          |
 | `requestId`   | Matches `X-Request-Id` / OTel trace id for support escalation        |
 
-## Examples
-
-Cross-language examples live in [`../examples/`](../examples/):
-
-* `examples/typescript-create-workload.ts`
-* `examples/python-stream-events.py`
-* `examples/go-bandwidth-proxy.go`
-* `examples/java-api-key-rotation.java`
-
 ## Versioning
 
-All four SDKs start at `0.1.0`. They follow semantic versioning. The
+All four SDKs will start at `0.1.0`. They follow semantic versioning. The
 underlying protobuf contracts in [`../proto/`](../proto/) carry their
 own backward-compatibility guarantees (`buf breaking` runs in CI).
 

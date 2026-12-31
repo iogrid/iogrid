@@ -1,138 +1,47 @@
 ---
 title: TypeScript SDK
-description: The official @iogrid/sdk for Node.js, Deno, Bun, and the browser.
+description: One call works today, the one that opens a VPN connection. The SDK is not released yet.
 sidebar:
   label: TypeScript
   order: 1
 ---
 
-import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
-
-`@iogrid/sdk` is the official TypeScript SDK. It works in Node.js 20+, Bun,
-Deno, and modern browsers (with a publishable `pk_*` key only — never embed
-`sk_*` in client-side code).
-
-- **npm:** [`@iogrid/sdk`](https://www.npmjs.com/package/@iogrid/sdk)
-- **Source:** [`github.com/iogrid/iogrid/tree/main/sdks/typescript`](https://github.com/iogrid/iogrid/tree/main/sdks/typescript)
-- **Bundle size:** 8 KB gzipped (zero runtime deps; uses `fetch`)
-
-## Install
-
-<Tabs>
-  <TabItem label="pnpm">
+The TypeScript SDK is not released yet. You can use it from
+[our repository](https://github.com/iogrid/iogrid/tree/main/sdks/typescript). It runs on Node 18.17 or newer, Bun, Deno and in browsers.
 
 ```bash
-pnpm add @iogrid/sdk
+git clone https://github.com/iogrid/iogrid
+(cd iogrid/sdks/typescript && pnpm install && pnpm build)
+npm install ./iogrid/sdks/typescript
 ```
 
-  </TabItem>
-  <TabItem label="npm">
+## The call that works today
 
-```bash
-npm install @iogrid/sdk
-```
-
-  </TabItem>
-  <TabItem label="yarn">
-
-```bash
-yarn add @iogrid/sdk
-```
-
-  </TabItem>
-  <TabItem label="bun">
-
-```bash
-bun add @iogrid/sdk
-```
-
-  </TabItem>
-</Tabs>
-
-## Example 1: a residential proxy session
+It opens a VPN connection. You need an [invitation](https://manassa.om/#contact), a key and the id of
+your workspace. Both are at [iogrid.org/builds](https://iogrid.org/builds).
 
 ```ts
 import { IogridClient } from "@iogrid/sdk";
 
-const client = new IogridClient({
-  apiKey: process.env.IOGRID_API_KEY!,
-});
+const apiKey = process.env.IOGRID_API_KEY!;
+const iogrid = new IogridClient({ apiKey });
 
-const session = await client.proxy.sessions.create({
-  geo: { country: "DE" },
-  stickinessSeconds: 1800,
+const s = await iogrid.requestMobileSession({
+  customer_id: process.env.IOGRID_CUSTOMER_ID!,
+  region: "auto",
+  client_public_key: process.env.WG_PUBLIC_KEY!,
+  api_key: apiKey,
 });
-
-console.log(`proxy.iogrid.org:443 ` +
-  `username=${session.username} password=${session.password}`);
+console.log(s.peer_endpoint, s.peer_public_key, s.customer_inner_cidr);
 ```
 
-## Example 2: submit a Docker workload and stream logs
+The answer has all that a WireGuard program needs for the connection.
 
-```ts
-import { IogridClient } from "@iogrid/sdk";
+## What it cannot do yet
 
-const client = new IogridClient({ apiKey: process.env.IOGRID_API_KEY! });
-
-const job = await client.workloads.create({
-  type: "docker",
-  image: "ghcr.io/myorg/etl:v1.4.2",
-  command: ["python", "-m", "etl"],
-  resources: { cpu: 4, memoryGb: 8, timeLimitSeconds: 1800 },
-  category: "batch",
-});
-
-// Stream logs as a ReadableStream of strings
-for await (const line of client.workloads.streamLogs(job.id)) {
-  process.stdout.write(line);
-}
-
-const result = await client.workloads.wait(job.id);
-console.log(`exited with code ${result.exitCode}`);
-```
-
-## iOS builds
-
-The SDK does not submit iOS builds. They have
-[an API of their own](/workloads/ios-build/#submit-a-build).
-
-## Configuration
-
-```ts
-const client = new IogridClient({
-  apiKey: process.env.IOGRID_API_KEY!,
-  baseUrl: "https://sandbox.api.iogrid.org/v1",  // optional
-  timeout: 30_000,                                // ms, default 60s
-  retries: 5,                                     // exponential backoff
-  retryStatuses: [429, 502, 503, 504],
-  userAgent: "myapp/1.2.3 (+https://myapp.example)",
-});
-```
-
-## Error handling
-
-```ts
-import { IogridError } from "@iogrid/sdk";
-
-try {
-  await client.workloads.create({ ... });
-} catch (err) {
-  if (err instanceof IogridError && err.code === "RATE_LIMITED") {
-    console.warn(`retry after ${err.details.retry_after_seconds}s`);
-  } else {
-    throw err;
-  }
-}
-```
-
-<Aside type="note" title="Type-safety from protobuf">
-  The SDK's types are auto-generated from the same protobuf schema the
-  coordinator uses. Run `pnpm update @iogrid/sdk` after every iogrid API
-  release to pick up new fields; `tsc` will flag any breakage.
-</Aside>
-
-## Where next
-
-- [API overview](/api/overview/)
-- [API reference](/api/reference/)
-- [Customer quickstart](/getting-started/quickstart/)
+- Workloads of the types `BANDWIDTH`, `DOCKER` and `GPU` are refused today: they are
+  [not open yet](/concepts/workloads/#not-open-yet).
+- The calls for keys, usage and invoices answer `404`. Your keys are under
+  [Builds](https://iogrid.org/builds), what you used is under [Balance](https://iogrid.org/balance).
+- Builds of apps have [an API of their own](/workloads/ios-build/#submit-a-build), and so has
+  [speech](/api/overview/#speech).

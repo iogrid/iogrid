@@ -560,6 +560,7 @@ func TestGetProviderDashboard_ProtoJSONWireShape(t *testing.T) {
 		Id:          &commonv1.UUID{Value: pid},
 		OwnerUserId: &commonv1.UUID{Value: fakeUserID},
 		Status:      providersv1.ProviderStatus_PROVIDER_STATUS_ACTIVE,
+		HostInfo:    &providersv1.HostInfo{Model: "Mac16,10"},
 	}
 	set := &clients.Set{
 		ProvidersDashboard: &mockDashboard{
@@ -594,12 +595,21 @@ func TestGetProviderDashboard_ProtoJSONWireShape(t *testing.T) {
 	var env struct {
 		Earnings    json.RawMessage `json:"earnings"`
 		HasProvider bool            `json:"has_provider"`
+		Providers   []struct {
+			HostInfo struct {
+				Model string `json:"model"`
+			} `json:"hostInfo"`
+		} `json:"providers"`
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
 		t.Fatalf("unmarshal dashboard: %v: %s", err, body)
 	}
 	if !env.HasProvider {
 		t.Fatalf("has_provider=false, want true: %s", body)
+	}
+	// The website draws the computer by it.
+	if len(env.Providers) != 1 || env.Providers[0].HostInfo.Model != "Mac16,10" {
+		t.Fatalf("the owner does not get the model of the computer: %s", body)
 	}
 	// Dig into earnings.summary.totalEarned — every level must be camelCase
 	// proto3-JSON.

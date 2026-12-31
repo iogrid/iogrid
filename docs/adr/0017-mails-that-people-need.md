@@ -21,7 +21,7 @@ and the outbox (table `mails`). No other service gets an address or a login for 
 | `silent` | no sign of a computer for an hour | in 7 days for a computer | yes |
 | `low` | the GRID last for 4 minutes more while a phone is open | in a day for a workspace | yes |
 | `kept` | the GRID do not suffice for what a phone keeps | in 7 days for a workspace | no: it is about money |
-| `paid` | a payment took more than 5 minutes | for a payment | no: it is about money |
+| `paid` | GRID that somebody bought are in the balance. It goes to the person who placed the order, not to the others of a team | for a payment | no: it is about money |
 | `invited` | an operator has invited an address | for an invitation | no: it is about getting in |
 | `opened` | something opens that people have asked for | for a person and a thing, for ever | yes |
 
@@ -40,7 +40,7 @@ does the day on which the switch is put on.
 
 **5. A mail has no secret in it, and nothing of its person.** It lies open at each server on its way and in the mailbox. So it has no name that
 somebody has typed, as that of a phone, and no amount: the page behind the button has them. The other services do not even tell them (`news.Facts`
-has minutes and a day, and a test looks that nothing else comes). Its one button goes to a page of the website, where one has to be signed in. No link knows who has it,
+has minutes, a day, and whether a payment came late or was a test, and a test looks that nothing else comes). Its one button goes to a page of the website, where one has to be signed in. No link knows who has it,
 nothing is loaded, and what stops a kind of mail is a switch in the account. The address is the one that somebody has proven, not the one
 in his profile. An account that goes takes its rows along, those that wait too, also an invitation to an address of
 its own ([ADR 0016](./0016-a-team-and-leaving.md)). Of any other mail the row stays 90 days, the address only until the mail has left.

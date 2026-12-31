@@ -9,9 +9,7 @@ name: e2e-ci
 # Flows that gate: every e2e/smoke/*.sh, except
 #   - vcard-linkedin-enrich — needs a mock destination and a paired provider;
 #     this cluster deploys neither.
-#   - vpn-customer-connect — runs the iogrid CLI against the live control
-#     plane (api.iogrid.org), not against this cluster.
-# These two are not run. They show up as SKIPPED, with the reason, in the run
+# It is not run. It shows up as SKIPPED, with the reason, in the run
 # summary and junit.xml. Source of truth: e2e/smoke/not-gated.txt.
 #
 # Uploads:

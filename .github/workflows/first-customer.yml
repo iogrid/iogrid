@@ -30,6 +30,11 @@ on:
       - "scripts/join-users/**"
       - "scripts/sign-in-link.sh"
       - "scripts/with-s3.sh"
+      - "infra/k8s/traefik/ingressroutes.yaml"
+      - "mobile/iphone/App/Identity.swift"
+      - "mobile/iphone/App/Pass.swift"
+      - "mobile/iphone/App/Wallet.swift"
+      - "mobile/iphone/tests/answers/**"
       - ".github/workflows/first-customer.yml"
   pull_request:
     paths:
@@ -53,6 +58,11 @@ on:
       - "scripts/join-users/**"
       - "scripts/sign-in-link.sh"
       - "scripts/with-s3.sh"
+      - "infra/k8s/traefik/ingressroutes.yaml"
+      - "mobile/iphone/App/Identity.swift"
+      - "mobile/iphone/App/Pass.swift"
+      - "mobile/iphone/App/Wallet.swift"
+      - "mobile/iphone/tests/answers/**"
       - ".github/workflows/first-customer.yml"
 
 permissions:

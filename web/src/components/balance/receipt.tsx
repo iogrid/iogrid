@@ -61,11 +61,12 @@ function One({ workspace, id }: { workspace: string; id: string }) {
       <Receipt
         facts={[
           { name: "Bought", value: <span className="num">{formatGrid(grid)}</span> },
+          ...(shop.label ? [{ name: "Balance", value: shop.label }] : []),
           paid ? { name: "Paid", value: sum ? `${sum}, with Ping` : "With Ping" } : { name: "Price", value: dollars(top.price, top.currency) },
           ...(at.length ? [{ name: "Paid on", value: at.map((one) => whenOf(one)).join(" and ") }] : []),
           { name: "Ordered", value: whenOf(top.created_at) },
           ...(paid ? [] : [{ name: "Now", value: nameOf(top) }]),
-          ...(top.test ? [{ name: "Kind", value: "Test payment" }] : []),
+          ...(top.test ? [{ name: "Kind", value: "Test payment, nobody was charged" }] : []),
         ]}
       />
       {top.state === "waiting" ? null : (
@@ -73,6 +74,11 @@ function One({ workspace, id }: { workspace: string; id: string }) {
           <About top={top} />
         </p>
       )}
+      {paid ? (
+        <p className="soft" style={{ marginTop: 16 }}>
+          This is a receipt, not a tax invoice.
+        </p>
+      ) : null}
       <div className="row print" style={{ marginTop: 20 }}>
         <Button look="line" onClick={() => window.print()}>
           Save it

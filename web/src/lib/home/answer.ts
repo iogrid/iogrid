@@ -44,6 +44,8 @@ export interface MacFacts {
   technical?: string;
   system?: string;
   chip?: string;
+  /** For its drawing only. */
+  model?: string;
   processors?: number;
   /** In GB. */
   memory?: number;
@@ -159,6 +161,7 @@ function oneMac(p: ProviderRef, state: GetCurrentStateResponse | null | undefine
       technical,
       system: host?.osVersion || undefined,
       chip: host?.cpuModel || undefined,
+      model: host?.model || undefined,
       processors: host?.cpuLogicalCores || undefined,
       memory: Math.round(Number(host?.totalMemoryMib ?? 0) / 1024) || undefined,
       version: host?.daemonVersion || undefined,

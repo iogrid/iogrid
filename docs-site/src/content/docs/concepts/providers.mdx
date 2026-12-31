@@ -1,87 +1,48 @@
 ---
-title: Providers — the supply side
-description: What a provider gets, scheduling fairness, and the daemon lifecycle.
+title: The people who share
+description: What the owner of a computer gets, what he decides, and what the program does there.
 sidebar:
   label: Providers
   order: 3
 ---
 
-import { CardGrid, Card, Aside } from '@astrojs/starlight/components';
+Whoever shares a computer with ioGrid is called a provider.
 
-iogrid is a two-sided market. This page is for people considering becoming a
-provider, and for people who want to understand how the supply side works.
+## What he gets
 
-## What a provider gets
+The owner of a Mac gets 85 % of what a customer pays for a build or a phone on it, in $GRID
+on a test network, without value. It is [paid to his wallet](/billing/payouts/). Windows and
+Linux connect today and earn nothing yet. Cash, a free VPN or a donation instead of $GRID are
+planned.
 
-The owner of a Mac gets 85 % of what a customer pays for a build on it, in $GRID
-on a test network, without value. It is [paid to his wallet](/billing/payouts/).
-Shared bandwidth is recorded and not paid yet. Cash, a free VPN on your own
-devices or a donation to a charity instead of $GRID are planned.
+## What he decides
 
-## Scheduling fairness
+- **What runs.** Others use a computer only for what its owner has switched on, at the computer
+  itself.
+- **Whether his internet connection carries others.** Off is the normal state, and nothing of
+  that kind is open yet. That is so from version 0.1.7 of the program on.
+- **When it stops.** He can pause or stop the program at any time.
 
-The scheduler optimizes for: customer SLA · provider equity · cost.
+Limits on hours or on the processor, and a list of addresses that he does not want, are not
+there yet.
 
-- **Round-robin within capability/geo buckets.** Two providers with identical
-  capabilities in the same country see ~50/50 long-run distribution.
-- **Quality score nudges.** Uptime, p95 latency, success rate, and customer
-  ratings produce a multiplier between 0.5× and 1.5×. Bad providers get less
-  load until they recover; great providers get more.
-- **No "pay to play".** Providers cannot bid for more work. The only knob is
-  capability + caps + opt-in categories.
+## How work is given out
 
-## Provider opt-ins (categorical consent)
+Orders wait in one line, and the first one goes to a free computer that can do it. Nobody can pay
+to be asked first.
 
-A core piece of iogrid's anti-Hola posture: providers don't just agree to
-"share bandwidth", they consent to **categories** of traffic. Default opt-in
-set:
+## What the program does
 
-- ✅ E-commerce monitoring
-- ✅ SEO / SERP scraping
-- ✅ Ad verification
-- ✅ Travel aggregation
-- ✅ Lead-gen scraping
-- ✅ AI training data
-- 🟡 Social media intelligence — opt-in required
-- 🟡 Adult content destinations — opt-in required
-- ❌ Banking domains — opt-in required AND customer KYC
-- ❌ Government / military (.gov, .mil) — blocked unconditionally
-- ❌ CSAM hash matches — blocked unconditionally
-- ❌ SMTP / IRC / Tor exit ports — blocked at the protocol level
+| | |
+|---|---|
+| Install | One command from [iogrid.org/macs/new](https://iogrid.org/macs/new), with a code of the owner that works once. It runs as a service |
+| Connect | It makes its own key, dials out and stays connected. It never opens a port to the internet |
+| Update | A Mac fetches a new version by itself and checks that it comes from us. Linux and Windows need the install command again |
+| Stop | `iogridd stop`, until the machine starts again |
+| Remove | `iogridd uninstall` takes away the service, its key and its settings |
 
-Providers will also be able to blocklist individual destinations (regex) and to
-revoke category opt-ins. The website saves these choices today, but the machines
-do not receive them yet.
-
-## Daemon lifecycle
-
-<CardGrid>
-  <Card title="Install" icon="rocket">
-    One command from [iogrid.org/onboard](https://iogrid.org/onboard). The
-    daemon runs as a service (`launchd`, `systemd`, or Windows service). Open
-    source installer.
-  </Card>
-  <Card title="Link" icon="approve-check-circle">
-    The command holds a single-use code of the signed-in owner. The daemon
-    makes its own key and the Coordinator's CA signs it.
-  </Card>
-  <Card title="Heartbeat" icon="seti:lock">
-    15-second heartbeats. Long-lived gRPC stream. Daemon dials out — never
-    accepts inbound public connections.
-  </Card>
-  <Card title="Stop" icon="seti:powershell">
-    `iogridd stop`. The machine passes on nothing until the program starts
-    again, with the machine at the latest.
-  </Card>
-  <Card title="Uninstall" icon="error">
-    `iogridd uninstall`. Removes the service, the identity and the settings.
-    Audit log preserved on coordinator for 90 days.
-  </Card>
-</CardGrid>
-
-## Where next
+## Read on
 
 - [Provider quickstart](/getting-started/provider-quickstart/)
-- [Transparency dashboard](/concepts/transparency/)
-- [Billing: payouts](/billing/payouts/)
-- [Security: anti-abuse](/security/anti-abuse/)
+- [What he sees](/concepts/transparency/)
+- [Payouts](/billing/payouts/)

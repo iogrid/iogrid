@@ -8,12 +8,11 @@
 //     deploys (multi-stage Dockerfile -> nginx:alpine).
 //   - MIT-licensed, OSS, easy MDX, Astro's island architecture keeps JS tiny.
 //
-// The OpenAPI integration auto-renders the spec at ../proto/gen/openapi/iogrid.yaml
-// when it exists; it falls back gracefully if the SDK agent hasn't shipped it yet.
+// No reference pages are made from ../proto/gen/openapi/iogrid.yaml: nearly every call in it
+// answers 404 today, and these pages describe only what a reader can use.
 
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
-import starlightOpenAPI, { openAPISidebarGroups } from "starlight-openapi";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,51 +26,6 @@ const colorsTokensPath = path.resolve(__dirname, "../brand/tokens/colors.json");
 const colors = JSON.parse(fs.readFileSync(colorsTokensPath, "utf8"));
 
 const SITE_URL = process.env.SITE_URL ?? "https://docs.iogrid.org";
-// Prefer the local public/openapi.yaml (copied by scripts/fetch-openapi.mjs)
-// over the raw proto/gen path so a stub can substitute when the SDK pipeline
-// hasn't shipped the real spec yet.
-const LOCAL_OPENAPI = path.resolve(__dirname, "public", "openapi.yaml");
-const PROTO_OPENAPI = path.resolve(__dirname, "..", "proto", "gen", "openapi", "iogrid.yaml");
-const OPENAPI_SPEC = fs.existsSync(LOCAL_OPENAPI)
-  ? LOCAL_OPENAPI
-  : fs.existsSync(PROTO_OPENAPI)
-    ? PROTO_OPENAPI
-    : null;
-
-if (!OPENAPI_SPEC) {
-  console.warn(
-    `[docs-site] No OpenAPI spec found. ` +
-      `Looked at ${LOCAL_OPENAPI} and ${PROTO_OPENAPI}. ` +
-      `API reference auto-generation will fall back to a placeholder sidebar entry. ` +
-      `Run 'node scripts/fetch-openapi.mjs' to populate.`,
-  );
-}
-
-const openAPIPlugins = OPENAPI_SPEC
-  ? [
-      starlightOpenAPI([
-        {
-          base: "api/reference",
-          label: "API reference",
-          schema: OPENAPI_SPEC,
-        },
-      ]),
-    ]
-  : [];
-
-const apiSidebar = OPENAPI_SPEC
-  ? openAPISidebarGroups
-  : [
-      {
-        label: "Reference (coming soon)",
-        items: [
-          {
-            label: "Spec not yet published",
-            link: "/api/overview/",
-          },
-        ],
-      },
-    ];
 
 export default defineConfig({
   site: SITE_URL,
@@ -81,7 +35,7 @@ export default defineConfig({
     starlight({
       title: "iogrid docs",
       description:
-        "Documentation for iogrid — the open mesh for compute. Provider install, customer API, workload guides, $GRID tokenomics, and the anti-Hola transparency dashboard.",
+        "How to use ioGrid: builds of iPhone and Android apps, phones in the browser, speech and a VPN app, by invitation, and how to share a computer.",
       logo: {
         src: "./src/assets/logo.svg",
         replacesTitle: false,
@@ -138,12 +92,11 @@ export default defineConfig({
       lastUpdated: true,
       pagination: true,
       customCss: ["./src/styles/brand.css"],
-      plugins: [...openAPIPlugins],
       sidebar: [
         {
           label: "Welcome",
           items: [
-            { label: "What is iogrid?", link: "/" },
+            { label: "What is ioGrid?", link: "/" },
             { label: "Quickstart (customers)", link: "/getting-started/quickstart/" },
             {
               label: "Quickstart (providers)",
@@ -154,34 +107,25 @@ export default defineConfig({
         {
           label: "Concepts",
           items: [
-            { label: "Mesh overview", link: "/concepts/overview/" },
+            { label: "How ioGrid works", link: "/concepts/overview/" },
             { label: "Workload types", link: "/concepts/workloads/" },
-            { label: "Providers (the supply side)", link: "/concepts/providers/" },
-            {
-              label: "Transparency (anti-Hola)",
-              link: "/concepts/transparency/",
-            },
-            { label: "$GRID tokenomics", link: "/concepts/tokenomics/" },
+            { label: "The people who share", link: "/concepts/providers/" },
+            { label: "What the owner sees", link: "/concepts/transparency/" },
+            { label: "$GRID", link: "/concepts/tokenomics/" },
           ],
         },
         {
           label: "Workloads",
           items: [
-            { label: "Bandwidth proxy", link: "/workloads/proxy/" },
-            { label: "Docker compute", link: "/workloads/compute/" },
-            { label: "GPU / AI inference", link: "/workloads/gpu/" },
-            { label: "iOS build CI", link: "/workloads/ios-build/" },
+            { label: "Builds", link: "/workloads/ios-build/" },
+            { label: "Residential proxy (not open yet)", link: "/workloads/proxy/" },
+            { label: "Containers (not open yet)", link: "/workloads/compute/" },
+            { label: "AI models (not open yet)", link: "/workloads/gpu/" },
           ],
         },
         {
           label: "API",
-          items: [
-            { label: "Overview", link: "/api/overview/" },
-            { label: "Authentication", link: "/api/authentication/" },
-            { label: "Rate limits", link: "/api/rate-limits/" },
-            { label: "Errors", link: "/api/errors/" },
-            ...apiSidebar,
-          ],
+          items: [{ label: "Overview", link: "/api/overview/" }],
         },
         {
           label: "SDKs",
@@ -193,32 +137,25 @@ export default defineConfig({
           ],
         },
         {
-          label: "Billing",
+          label: "Prices and payouts",
           items: [
-            { label: "Plans & pricing", link: "/billing/plans/" },
+            { label: "Prices", link: "/billing/plans/" },
             { label: "Provider payouts", link: "/billing/payouts/" },
           ],
         },
         {
           label: "Security",
           items: [
-            { label: "Privacy posture", link: "/security/privacy/" },
-            { label: "Anti-abuse (AUP)", link: "/security/anti-abuse/" },
+            { label: "Privacy", link: "/security/privacy/" },
+            { label: "Safety and rules", link: "/security/anti-abuse/" },
           ],
         },
         {
           label: "Legal",
           items: [
-            { label: "Terms of Service", link: "/legal/tos/" },
-            { label: "Acceptable Use Policy", link: "/legal/aup/" },
-            { label: "Privacy Policy", link: "/legal/privacy/" },
-          ],
-        },
-        {
-          label: "Resources",
-          items: [
-            { label: "Changelog", link: "/changelog/" },
-            { label: "Blog", link: "/blog/" },
+            { label: "Terms", link: "/legal/tos/" },
+            { label: "What you may not do", link: "/legal/aup/" },
+            { label: "Privacy policy", link: "/legal/privacy/" },
           ],
         },
       ],

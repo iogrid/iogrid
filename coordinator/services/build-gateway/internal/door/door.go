@@ -53,7 +53,7 @@ func New(log *slog.Logger, customers auth.Validator, directory programs.Director
 
 func (d *Door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	headers, no := r.Header.Clone(), early{w, r}
-	who, err := d.customers.Validate(r.Context(), takeKey(headers))
+	who, err := d.customers.Validate(auth.From(r), takeKey(headers))
 	if errors.Is(err, auth.ErrInvalidKey) {
 		refuse(no, http.StatusUnauthorized, "invalid_api_key", "This needs one of your ioGrid keys, in Authorization or in X-Iogrid-Api-Key.")
 		return
