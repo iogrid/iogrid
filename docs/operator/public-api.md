@@ -207,7 +207,7 @@ else. Handlers are in
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |
 | `POST /account/wallets`, `/wallets/challenge`, `DELETE /wallets/{address}` | wallet address | the wallet's signature; to remove one, bound to the user |
 | `POST /account/notifications` | map `prefs` | none needed: stored for the user, given back to him. identity-svc reads `email` of the four kinds of mail that can be switched off, and nothing else |
-| `POST /onboard/customer` | workspace handle | not taken by another user. identity-svc makes the workspace, for the user from the login |
+| `POST /onboard/customer` | workspace handle | not taken by another user. identity-svc makes the workspace, for the user from the login. `POST /workspaces` makes one too. Who owns 20 gets 409 `too_many_workspaces` from both |
 | `POST /offramp/start` | wallet address, return URL | passed on to the partner; the request is stored for the user from the login |
 | `GET /offramp/status/{id}` | request id | started by the user |
 | `GET /admin/providers/{id}/earnings`, `/audit/stream` | any id | ADMIN role |

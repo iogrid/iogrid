@@ -213,7 +213,7 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 			writeFailure(w, r, http.StatusConflict, "conflict", err)
 			return
 		}
-		writeUpstreamError(w, r, err)
+		writeNoWorkspace(w, r, err)
 		return
 	}
 

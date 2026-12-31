@@ -51,6 +51,29 @@ func (s *Store) CreateWorkspace(ctx context.Context, q Querier, w *Workspace) er
 	return nil
 }
 
+// ErrTooManyWorkspaces: the person owns as many as one person can.
+var ErrTooManyWorkspaces = errors.New("identity-svc: this person owns too many workspaces")
+
+// AddWorkspace makes a workspace that a person has asked for, while he owns fewer than the number in most.
+// It holds the row of the person, so two at once are counted one after the other. The workspace that a
+// sign-in gives is never refused: it comes from EnsurePersonalWorkspace, which does not count.
+func (s *Store) AddWorkspace(ctx context.Context, w *Workspace, most int) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := holdUser(ctx, tx, w.OwnerUserID); err != nil {
+			return err
+		}
+		var owns int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM workspaces WHERE owner_user_id = $1 AND deleted_at IS NULL`, w.OwnerUserID).Scan(&owns)
+		if err != nil {
+			return err
+		}
+		if owns >= most {
+			return ErrTooManyWorkspaces
+		}
+		return s.CreateWorkspace(ctx, tx, w)
+	})
+}
+
 // GetWorkspace returns one workspace by id. Returns ErrNotFound when
 // the row is missing OR soft-deleted.
 func (s *Store) GetWorkspace(ctx context.Context, q Querier, id uuid.UUID) (*Workspace, error) {

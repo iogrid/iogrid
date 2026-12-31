@@ -83,7 +83,7 @@ Tokens:
 | GET    | `/v1/users/{id}`                      | bearer      | Returns user + identifiers               |
 | PATCH  | `/v1/users/{id}`                      | bearer      | Updates the caller's own profile         |
 | GET    | `/v1/workspaces/`                     | bearer      | Lists workspaces the caller belongs to   |
-| POST   | `/v1/workspaces/`                     | bearer      | Creates a workspace owned by caller      |
+| POST   | `/v1/workspaces/`                     | bearer      | Creates a workspace owned by caller, 409 `too_many_workspaces` for one who owns 20 |
 | GET    | `/v1/workspaces/{id}`                 | bearer      | Returns one workspace + caller role      |
 | PATCH  | `/v1/workspaces/{id}`                 | bearer      | Renames or re-plans (OWNER/ADMIN)        |
 | DELETE | `/v1/workspaces/{id}`                 | bearer+step-up | Soft-deletes (OWNER only)             |
@@ -128,8 +128,10 @@ matches Stripe's "customer" granularity.
 
 On first authentication identity-svc auto-mints a **personal workspace**
 for the user with the user as `OWNER`. The user can rename it, invite
-collaborators, upgrade the plan, or create additional workspaces from
-the management plane.
+collaborators, upgrade the plan, or create additional workspaces over
+the API. One person can own 20 of them; deleted ones, and those of
+others in which he is a member, do not count. Who had more before there
+was a limit keeps them all, and the personal workspace is never refused.
 
 ### Schema
 
