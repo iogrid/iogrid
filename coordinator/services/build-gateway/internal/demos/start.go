@@ -27,6 +27,8 @@ type State struct {
 	Machine bool `json:"machine,omitempty"`
 	// Builds is how many builds go before him, beside the visitors. nil: nobody knows.
 	Builds *int `json:"builds_before,omitempty"`
+	// NoneCan: he waits, and no connected Mac can run his phone. So it is no line, and nobody knows when it opens.
+	NoneCan bool `json:"none_can,omitempty"`
 	// Waited is how long ago he pressed "Start".
 	Waited int `json:"waited_seconds"`
 	// UpTo is how long a start can take, from the begin on a Mac to the first picture. It is
@@ -229,9 +231,10 @@ SELECT d.status, d.reason, l.app, l.platform, d.size, d.sized, d.order_id IS NOT
        CASE WHEN d.status <> 'waiting' THEN NULL WHEN d.ordered_at IS NOT NULL THEN d.builds_before
             ELSE (SELECT o.builds_before_next FROM build_gateway_demos o
                    WHERE o.status <> 'ended' AND o.ordered_at IS NOT NULL ORDER BY o.ordered_at DESC LIMIT 1) END,
+       d.none_can AND d.status = 'waiting',
        extract(epoch FROM COALESCE(d.picture_at, d.ended_at, now()) - d.created_at)::int, COALESCE(l.idle_seconds, 0)
   FROM me d JOIN build_gateway_demo_links l ON l.id = d.link_id`, id).
-		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &st.Size, &sized, &ordered, &st.Machine, &before, &st.Builds, &st.Waited, &st.Idle)
+		Scan(&st.State, &st.Reason, &st.App, &st.Platform, &st.Size, &sized, &ordered, &st.Machine, &before, &st.Builds, &st.NoneCan, &st.Waited, &st.Idle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNoDemo
 	}

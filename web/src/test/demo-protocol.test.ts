@@ -354,6 +354,7 @@ describe("words", () => {
     expect(waitingFor({ ...turn, builds_before: 3 })).toBe("3 others are before you.");
     expect(waitingFor({ ...turn, builds_before: 1 })).toBe("1 other is before you.");
     expect(waitingFor({ ...turn, builds_before: 0 })).toBe("It is your turn. We are waiting for a free machine.");
+    expect(waitingFor({ ...turn, builds_before: 2, none_can: true }), "it is no line").toMatch(/^No machine that is connected can run this right now\./);
     expect(waitingFor(turn), "nobody knows whether it is his turn").toBe("We are waiting for a free machine.");
     const starting = { ...s, state: "starting" } as const;
     expect(waitingFor(starting)).toBe("A fresh machine is being prepared for you.");

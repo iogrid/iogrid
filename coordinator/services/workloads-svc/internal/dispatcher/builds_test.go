@@ -1560,6 +1560,54 @@ func TestQueue_DemosDoNotKeepBuildsWaiting(t *testing.T) {
 
 // What the visitor of a demo reads (ADR 0006): how many builds go before him, and how many
 // before the next visitor. It is the truth of the queue, for each way in which that can be.
+// Whoever waits for a phone reads whether it is a line, or whether no connected Mac can run it at all.
+func TestNoneCan(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		macs func() []store.Mac
+		want bool
+	}{
+		{"no Mac is connected", func() []store.Mac { return nil }, true},
+		{"a free Mac", func() []store.Mac { return []store.Mac{newMac("a")} }, false},
+		{"a Mac that takes no builds", func() []store.Mac {
+			m := newMac("a")
+			m.Platforms = []string{"android"}
+			return []store.Mac{m}
+		}, true},
+		{"one that cannot, and one that can", func() []store.Mac {
+			m := newMac("a")
+			m.CannotBuild = "its disk is full"
+			return []store.Mac{m, newMac("b")}
+		}, false},
+		{"one with a problem", func() []store.Mac {
+			m := newMac("a")
+			m.CannotBuild = "its disk is full"
+			return []store.Mac{m}
+		}, true},
+		{"one that is getting ready", func() []store.Mac {
+			m := newMac("a")
+			m.CannotBuild = preparingWord + "it makes its image"
+			return []store.Mac{m}
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newBuildEnv(t)
+			e.trusted = map[string]Trust{"a": {Trusted: true}, "b": {Trusted: true}}
+			d := e.replica()
+			for _, m := range c.macs() {
+				m.LastPollAt, m.Trusted = d.now(), true
+				if err := e.st.SaveMac(bg, &m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := e.submit(d, "demo=true", "needs_vm=true", "needs_trusted_mac=true")
+			if none, err := d.NoneCan(bg, w); err != nil || none != c.want {
+				t.Errorf("none can run it: %t (%v), want %t", none, err, c.want)
+			}
+		})
+	}
+}
+
 func TestBuildsBefore(t *testing.T) {
 	demo := []string{"demo=true", "needs_vm=true", "needs_trusted_mac=true"}
 	const otherImage = "ghcr.io/cirruslabs/macos-tahoe-xcode:27.3"

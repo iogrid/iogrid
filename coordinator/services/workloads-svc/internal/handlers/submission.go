@@ -196,6 +196,15 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 				return nil, err
 			}
 			out.Workload.Labels["builds_before"], out.Workload.Labels["builds_before_next"] = strconv.Itoa(before), strconv.Itoa(next)
+			if w.Status == store.StatusQueued {
+				none, err := h.Dispatcher.NoneCan(ctx, w)
+				if err != nil {
+					return nil, err
+				}
+				if none {
+					out.Workload.Labels["none_can"] = "true"
+				}
+			}
 		}
 		if w.Demo() && w.Status == store.StatusRunning {
 			renews, err := h.macRenews(ctx, w)

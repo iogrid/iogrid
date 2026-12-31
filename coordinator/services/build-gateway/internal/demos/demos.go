@@ -310,7 +310,7 @@ func (s *Service) EnsureSchema(ctx context.Context) error {
   ADD COLUMN IF NOT EXISTS data_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS saves BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS again_key_sha256 BYTEA, ADD COLUMN IF NOT EXISTS apps JSONB,
   ADD COLUMN IF NOT EXISTS phone_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS size TEXT NOT NULL DEFAULT 'small',
-  ADD COLUMN IF NOT EXISTS sized BOOLEAN NOT NULL DEFAULT FALSE`)
+  ADD COLUMN IF NOT EXISTS sized BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS none_can BOOLEAN NOT NULL DEFAULT FALSE`)
 	if err != nil {
 		return fmt.Errorf("demos: ensure schema: %w", err)
 	}
@@ -372,6 +372,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     order_id           TEXT,
     builds_before      INT, -- how many builds its order waits for. NULL: not known
     builds_before_next INT, -- and how many a later order would wait for
+    none_can           BOOLEAN NOT NULL DEFAULT FALSE, -- its order waits, and no connected Mac can run it
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
     refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds, or no credit until one ends
