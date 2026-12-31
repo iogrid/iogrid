@@ -20,16 +20,16 @@ type scriptedValidator struct {
 	results []error
 }
 
-func (f *scriptedValidator) Validate(ctx context.Context, apiKey string) (string, string, string, error) {
+func (f *scriptedValidator) Validate(ctx context.Context, apiKey string) (Key, error) {
 	i := f.calls
 	f.calls++
 	if i >= len(f.results) {
 		i = len(f.results) - 1
 	}
 	if e := f.results[i]; e != nil {
-		return "", "", "", e
+		return Key{}, e
 	}
-	return "ws-1", "cust-1", "SUBSCRIPTION_TIER_UNSPECIFIED", nil
+	return Key{Workspace: "ws-1", Customer: "cust-1", Tier: "SUBSCRIPTION_TIER_UNSPECIFIED"}, nil
 }
 
 // stubApiKeyService implements the real Connect handler so the decorator
@@ -65,12 +65,12 @@ func TestConsumerRegistering_HealsOnFirstUse(t *testing.T) {
 	inner := &scriptedValidator{results: []error{errInvalidKey, nil}}
 	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
 
-	ws, _, _, err := v.Validate(context.Background(), "1234567890123456")
+	key, err := v.Validate(context.Background(), "1234567890123456")
 	if err != nil {
 		t.Fatalf("expected heal, got %v", err)
 	}
-	if ws != "ws-1" || inner.calls != 2 {
-		t.Fatalf("expected re-validate after register (calls=%d ws=%q)", inner.calls, ws)
+	if key.Workspace != "ws-1" || inner.calls != 2 {
+		t.Fatalf("expected re-validate after register (calls=%d key=%+v)", inner.calls, key)
 	}
 }
 
@@ -81,7 +81,7 @@ func TestConsumerRegistering_PassesThroughWorkspaceKeys(t *testing.T) {
 	inner := &scriptedValidator{results: []error{errInvalidKey}}
 	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
 
-	_, _, _, err := v.Validate(context.Background(), "iog_abc123def456")
+	_, err := v.Validate(context.Background(), "iog_abc123def456")
 	if err == nil {
 		t.Fatalf("expected the original auth error to stand")
 	}
@@ -97,7 +97,7 @@ func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 	inner := &scriptedValidator{results: []error{errInvalidKey}}
 	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
 
-	_, _, _, err := v.Validate(context.Background(), "1234567890123456")
+	_, err := v.Validate(context.Background(), "1234567890123456")
 	if err == nil || errors.Is(err, errInvalidKey) {
 		t.Fatalf("expected that nobody knows the number, got %v", err)
 	}

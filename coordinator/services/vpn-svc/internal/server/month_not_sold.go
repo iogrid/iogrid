@@ -8,10 +8,10 @@ import "context"
 type MonthNotSold struct{ Keys APIKeyValidator }
 
 // Validate implements APIKeyValidator.
-func (v MonthNotSold) Validate(ctx context.Context, apiKey string) (workspace, customer, tier string, err error) {
-	workspace, customer, tier, err = v.Keys.Validate(ctx, apiKey)
-	if err == nil && isFreeTier(tier) {
-		tier = "SUBSCRIPTION_TIER_STARTER"
+func (v MonthNotSold) Validate(ctx context.Context, apiKey string) (Key, error) {
+	key, err := v.Keys.Validate(ctx, apiKey)
+	if err == nil && isFreeTier(key.Tier) {
+		key.Tier = "SUBSCRIPTION_TIER_STARTER"
 	}
-	return workspace, customer, tier, err
+	return key, err
 }

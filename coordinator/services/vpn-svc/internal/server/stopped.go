@@ -23,8 +23,9 @@ import (
 // Stops says whose VPN is stopped.
 type Stops interface {
 	Of(ctx context.Context, customer uuid.UUID) (*store.Stop, error)
-	Stop(ctx context.Context, customer uuid.UUID, reason string) (before bool, err error)
-	Lift(ctx context.Context, customer uuid.UUID) (before bool, err error)
+	All(ctx context.Context, customer uuid.UUID) ([]store.KeptStop, error)
+	Stop(ctx context.Context, customer, by uuid.UUID, reason string) (before bool, err error)
+	Lift(ctx context.Context, customer, by uuid.UUID) (before bool, err error)
 }
 
 // CodeStopped is what the apps know a stopped VPN by.
@@ -43,46 +44,64 @@ func isStopped(err error) (*stoppedError, bool) {
 	return stop, errors.As(err, &stop)
 }
 
-// stopping is a check of keys that also refuses the key of a stopped customer. Every door that takes a key in its body
-// has it, also one that is added later.
+// whyIsOnTheWebsite stands for the reason where somebody else could read it.
+const whyIsOnTheWebsite = "Whoever we have stopped reads why on iogrid.org, after signing in."
+
+// asRead is a stop as whoever has a key reads it. Everybody who works in a workspace has its keys, so why it was stopped is
+// for its owner alone, on the website: see stoppedVPN in gateway-bff. A phone without an account has only this place to
+// read it, and nobody else has its number, which is made from the 16 digits and so is a UUID of version 5.
+func asRead(customer uuid.UUID, is store.Stop) store.Stop {
+	if customer.Version() != 5 {
+		is.Reason = whyIsOnTheWebsite
+	}
+	return is
+}
+
+// stopping is a check of keys that also refuses the key of a stopped customer, and the key that a stopped person has made
+// for whatever workspace: they could make a new one in a second. Every door that takes a key in its body has it, also one
+// that is added later.
 type stopping struct {
 	APIKeyValidator
 	stops Stops
 }
 
-func (s stopping) Validate(ctx context.Context, key string) (workspace, customer, tier string, err error) {
-	if workspace, customer, tier, err = s.APIKeyValidator.Validate(ctx, key); err != nil {
-		return "", "", "", err
-	}
-	id, err := uuid.Parse(customer)
+func (s stopping) Validate(ctx context.Context, apiKey string) (Key, error) {
+	key, err := s.APIKeyValidator.Validate(ctx, apiKey)
 	if err != nil {
-		return workspace, customer, tier, nil // whoever asked refuses a key of nobody
+		return Key{}, err
 	}
-	if err := mayConnect(ctx, s.stops, id); err != nil {
-		return "", "", "", err
+	if err := mayConnect(ctx, s.stops, key); err != nil {
+		return Key{}, err
 	}
-	return workspace, customer, tier, nil
+	return key, nil
 }
 
-func mayConnect(ctx context.Context, stops Stops, customer uuid.UUID) error {
+func mayConnect(ctx context.Context, stops Stops, key Key) error {
 	if stops == nil {
 		return nil
 	}
-	is, err := stops.Of(ctx, customer)
-	if err != nil {
-		return err
-	}
-	if is != nil {
-		return &stoppedError{*is}
+	for _, who := range []string{key.Customer, key.Maker} {
+		id, err := uuid.Parse(who)
+		if err != nil {
+			continue // whoever asked refuses a key of nobody, and of some keys nobody knows who made them
+		}
+		is, err := stops.Of(ctx, id)
+		if err != nil {
+			return err
+		}
+		if is != nil {
+			return &stoppedError{asRead(id, *is)}
+		}
 	}
 	return nil
 }
 
 // MountStops adds the routes of an administrator. The guard keeps everything below operator/ for the services of ours.
 //
-//	GET /v1/vpn/operator/stops/{customer}                                  200 {"stopped", "reason", "stopped_at"}
-//	PUT /v1/vpn/operator/stops/{customer} {"stopped": true, "reason": ""}  200 {"stopped", "before"}
-//	PUT /v1/vpn/operator/stops/{customer} {"stopped": false}               200 {"stopped", "before"}
+//	GET /v1/vpn/operator/stops/{customer}
+//	-> 200 {"stopped", "reason", "stopped_at", "stopped_by", "earlier": [{the same, "ended_at", "ended_by"}]}
+//	PUT /v1/vpn/operator/stops/{customer} {"stopped": true, "by": "<user id>", "reason": "..."}
+//	-> 200 {"stopped": true, "before": false}; {"stopped": false, "by"} lifts it
 func MountStops(h chi.Router, stops Stops) {
 	const path = "/v1/vpn/operator/stops/{customer}"
 	h.Get(path, func(w http.ResponseWriter, r *http.Request) {
@@ -90,14 +109,14 @@ func MountStops(h chi.Router, stops Stops) {
 		if !ok {
 			return
 		}
-		is, err := stops.Of(r.Context(), customer)
+		all, err := stops.All(r.Context(), customer)
 		switch {
 		case err != nil:
 			respondFault(w, r, err)
-		case is == nil:
-			say(w, map[string]any{"stopped": false})
+		case len(all) == 0 || all[0].Ended != nil:
+			say(w, map[string]any{"stopped": false, "earlier": all})
 		default:
-			say(w, map[string]any{"stopped": true, "reason": is.Reason, "stopped_at": is.At})
+			say(w, map[string]any{"stopped": true, "reason": all[0].Reason, "stopped_at": all[0].At, "stopped_by": all[0].By, "earlier": all[1:]})
 		}
 	})
 	h.Put(path, func(w http.ResponseWriter, r *http.Request) {
@@ -106,20 +125,21 @@ func MountStops(h chi.Router, stops Stops) {
 			return
 		}
 		var in struct {
-			Stopped *bool  `json:"stopped"`
-			Reason  string `json:"reason"`
+			Stopped *bool     `json:"stopped"`
+			By      uuid.UUID `json:"by"`
+			Reason  string    `json:"reason"`
 		}
 		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
 		in.Reason = strings.TrimSpace(in.Reason)
-		if err != nil || in.Stopped == nil || *in.Stopped && in.Reason == "" || utf8.RuneCountInString(in.Reason) > mostReason {
-			respondError(w, http.StatusBadRequest, `"stopped" (true or false) is needed, and to stop also a "reason" of up to 300 letters`)
+		if err != nil || in.Stopped == nil || in.By == uuid.Nil || *in.Stopped && in.Reason == "" || utf8.RuneCountInString(in.Reason) > mostReason {
+			respondError(w, http.StatusBadRequest, `"stopped" (true or false) and "by" are needed, and to stop also a "reason" of up to 300 letters`)
 			return
 		}
 		var before bool
 		if *in.Stopped {
-			before, err = stops.Stop(r.Context(), customer, in.Reason)
+			before, err = stops.Stop(r.Context(), customer, in.By, in.Reason)
 		} else {
-			before, err = stops.Lift(r.Context(), customer)
+			before, err = stops.Lift(r.Context(), customer, in.By)
 		}
 		if err != nil {
 			respondFault(w, r, err)

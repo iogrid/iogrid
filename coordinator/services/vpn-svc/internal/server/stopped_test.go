@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,31 +17,37 @@ import (
 
 // written is the table of the stops, or an outage of it.
 type written struct {
-	all  map[uuid.UUID]store.Stop
+	all  map[uuid.UUID][]store.KeptStop
 	down error
 }
 
 func (s *written) Of(_ context.Context, customer uuid.UUID) (*store.Stop, error) {
-	if is, ok := s.all[customer]; ok && s.down == nil {
-		return &is, nil
+	if all := s.all[customer]; s.down == nil && len(all) > 0 && all[0].Ended == nil {
+		return &all[0].Stop, nil
 	}
 	return nil, s.down
 }
 
-func (s *written) Stop(_ context.Context, customer uuid.UUID, reason string) (bool, error) {
-	_, before := s.all[customer]
-	if s.down == nil {
-		s.all[customer] = store.Stop{Reason: reason, At: time.Now()}
-	}
-	return before, s.down
+func (s *written) All(_ context.Context, customer uuid.UUID) ([]store.KeptStop, error) {
+	return s.all[customer], s.down
 }
 
-func (s *written) Lift(_ context.Context, customer uuid.UUID) (bool, error) {
-	_, before := s.all[customer]
-	if s.down == nil {
-		delete(s.all, customer)
+func (s *written) Stop(ctx context.Context, customer, by uuid.UUID, reason string) (bool, error) {
+	before, err := s.Lift(ctx, customer, by)
+	if err == nil {
+		s.all[customer] = slices.Insert(s.all[customer], 0, store.KeptStop{Stop: store.Stop{Reason: reason, At: time.Now()}, By: by})
 	}
-	return before, s.down
+	return before, err
+}
+
+func (s *written) Lift(ctx context.Context, customer, by uuid.UUID) (bool, error) {
+	is, err := s.Of(ctx, customer)
+	if err != nil || is == nil {
+		return false, err
+	}
+	now := time.Now()
+	s.all[customer][0].Ended, s.all[customer][0].EndedBy = &now, &by
+	return true, nil
 }
 
 const aPhoneKey = "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="
@@ -74,9 +81,9 @@ func (g guardedVPN) through(t *testing.T, d door) (int, map[string]any) {
 
 func TestStopped_IsRefusedAtEveryDoorWithTheReason(t *testing.T) {
 	g := bootGuarded(t, twoKeys{}, svcToken)
-	const bearer = "Bearer " + svcToken
+	const bearer, ada, bob = "Bearer " + svcToken, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	at := g.path("/v1/vpn/operator/stops/{customer}")
-	if code, body := g.call(t, "PUT", at, "Authorization", bearer, `{"stopped":true,"reason":" Somebody sent spam with it. "}`); code != http.StatusOK || !strings.Contains(body, `"before":false`) {
+	if code, body := g.call(t, "PUT", at, "Authorization", bearer, `{"stopped":true,"by":"`+ada+`","reason":" Somebody sent spam with it. "}`); code != http.StatusOK || !strings.Contains(body, `"before":false`) {
 		t.Fatalf("the stop: %d %s", code, body)
 	}
 	for _, d := range g.doors(keyOne) {
@@ -105,17 +112,47 @@ func TestStopped_IsRefusedAtEveryDoorWithTheReason(t *testing.T) {
 		t.Errorf("another customer: %d %s", code, body)
 	}
 
-	if code, body := g.call(t, "GET", at, "Authorization", bearer, ""); code != http.StatusOK || !strings.Contains(body, `"stopped":true`) {
+	if code, body := g.call(t, "GET", at, "Authorization", bearer, ""); code != http.StatusOK || !strings.Contains(body, `"stopped":true`) || !strings.Contains(body, `"stopped_by":"`+ada) {
 		t.Errorf("how it stands: %d %s", code, body)
 	}
-	if code, body := g.call(t, "PUT", at, "Authorization", bearer, `{"stopped":false}`); code != http.StatusOK || !strings.Contains(body, `"before":true`) {
+	if code, body := g.call(t, "PUT", at, "Authorization", bearer, `{"stopped":false,"by":"`+bob+`"}`); code != http.StatusOK || !strings.Contains(body, `"before":true`) {
 		t.Fatalf("lifting it: %d %s", code, body)
+	}
+	if code, body := g.call(t, "GET", at, "Authorization", bearer, ""); code != http.StatusOK || !strings.Contains(body, `"stopped":false`) ||
+		!strings.Contains(body, `"earlier":[{"reason":"Somebody sent spam with it."`) || !strings.Contains(body, `"stopped_by":"`+ada) || !strings.Contains(body, `"ended_by":"`+bob) {
+		t.Errorf("who did what, and why: %d %s", code, body)
 	}
 	if code, said := g.through(t, g.doors(keyOne)[0]); code >= 300 {
 		t.Errorf("after it is lifted: %d %v", code, said)
 	}
 	if code, body := g.call(t, "GET", g.path("/v1/vpn/customers/{customerID}/plan"), "X-API-Key", keyOne, ""); code != http.StatusOK || strings.Contains(body, "stopped") {
 		t.Errorf("the plan after it is lifted: %d %s", code, body)
+	}
+}
+
+// Everybody who works in a workspace has its keys, so none of them reads there why it was stopped. And whoever we have
+// stopped gets no further with a key that they have made for a workspace that is not stopped.
+func TestStopped_TheKeyOfAWorkspaceDoesNotSayWhy(t *testing.T) {
+	for name, who := range map[string]func(guardedVPN) uuid.UUID{
+		"the workspace is stopped":       func(g guardedVPN) uuid.UUID { return g.two },
+		"whoever has made it is stopped": func(g guardedVPN) uuid.UUID { return g.maker },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := bootGuarded(t, twoKeys{}, svcToken)
+			if _, err := g.stops.Stop(t.Context(), who(g), uuid.New(), "Somebody sent spam with it."); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range g.doors(keyTwo) {
+				code, said := g.through(t, d)
+				if code != http.StatusForbidden || said["code"] != CodeStopped || said["message"] != "We have stopped this VPN: "+whyIsOnTheWebsite {
+					t.Errorf("%s: %d %v", d.name, code, said)
+				}
+			}
+			code, body := g.call(t, "GET", "/v1/vpn/customers/"+g.two.String()+"/plan", "X-API-Key", keyTwo, "")
+			if code != http.StatusOK || strings.Contains(body, "spam") || strings.Contains(body, whyIsOnTheWebsite) != (who(g) == g.two) {
+				t.Errorf("the plan: %d %s", code, body)
+			}
+		})
 	}
 }
 
@@ -135,10 +172,14 @@ func TestStopped_AnOutageLetsNobodyInAndStopsNobody(t *testing.T) {
 	}
 }
 
-func TestStopped_NeedsAReason(t *testing.T) {
+func TestStopped_NeedsAReasonAndSomebodyWhoDoesIt(t *testing.T) {
 	g := bootGuarded(t, twoKeys{}, svcToken)
 	at := g.path("/v1/vpn/operator/stops/{customer}")
-	for _, body := range []string{``, `{}`, `{"stopped":true}`, `{"stopped":true,"reason":"  "}`, `{"reason":"x"}`, `{"stopped":true,"reason":"` + strings.Repeat("ä", mostReason+1) + `"}`} {
+	const by = `"by":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",`
+	for _, body := range []string{
+		``, `{}`, `{` + by + `"stopped":true}`, `{` + by + `"stopped":true,"reason":"  "}`, `{` + by + `"reason":"x"}`, `{` + by + `"stopped":true,"reason":"` + strings.Repeat("ä", mostReason+1) + `"}`,
+		`{"stopped":true,"reason":"x"}`, `{"stopped":false}`, `{"by":"ada","stopped":false}`, // nobody has done it
+	} {
 		if code, _ := g.call(t, "PUT", at, "Authorization", "Bearer "+svcToken, body); code != http.StatusBadRequest {
 			t.Errorf("%.40s: %d", body, code)
 		}
@@ -146,7 +187,7 @@ func TestStopped_NeedsAReason(t *testing.T) {
 	if len(g.stops.all) != 0 {
 		t.Error("somebody is stopped without a reason")
 	}
-	if code, _ := g.call(t, "PUT", at, "Authorization", "Bearer "+svcToken, `{"stopped":true,"reason":"`+strings.Repeat("ä", mostReason)+`"}`); code != http.StatusOK {
+	if code, _ := g.call(t, "PUT", at, "Authorization", "Bearer "+svcToken, `{`+by+`"stopped":true,"reason":"`+strings.Repeat("ä", mostReason)+`"}`); code != http.StatusOK {
 		t.Error("the longest reason is refused")
 	}
 }

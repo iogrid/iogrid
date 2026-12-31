@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	identityv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/identity/v1"
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 )
 
 // vpnStop is where vpn-svc says whether the VPN of a customer is stopped.
@@ -20,7 +21,8 @@ const vpnStop = "/v1/vpn/operator/stops/"
 // StopVPN stops the VPN of one customer for an administrator, lifts that again, or says how it stands. His open connections
 // end within two minutes, he gets no new one, and he reads the reason in the app and on the website:
 //
-//	GET /api/v1/admin/vpn/customers/{id}/stop  -> 200 {"stopped", "reason", "stopped_at"}
+//	GET /api/v1/admin/vpn/customers/{id}/stop
+//	-> 200 {"stopped", "reason", "stopped_at", "stopped_by", "earlier": [{the same, "ended_at", "ended_by"}]}
 //	PUT /api/v1/admin/vpn/customers/{id}/stop {"stopped": true, "reason": "..."}
 //	-> 200 {"stopped": true, "before": false}; {"stopped": false} lifts it and needs no reason
 //
@@ -53,7 +55,8 @@ func (a *API) StopVPN(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", `"stopped" (true or false) is needed, and to stop also a "reason"`)
 		return
 	}
-	raw, _ := json.Marshal(map[string]any{"stopped": *in.Stopped, "reason": in.Reason})
+	who, _ := auth.FromContext(r.Context())
+	raw, _ := json.Marshal(map[string]any{"stopped": *in.Stopped, "reason": in.Reason, "by": who.UserID().String()})
 	passOn(w, r, a.at(a.VPNSvcBaseURL), "vpn-svc", http.MethodPut, vpnStop+id.String(), nil, bytes.NewReader(raw))
 }
 
@@ -63,7 +66,8 @@ type vpnStopped struct {
 	At     time.Time `json:"stopped_at"`
 }
 
-// stoppedVPN looks whether the VPN of a person or of one of their workspaces is stopped. When nobody says, the page has
+// stoppedVPN looks whether the VPN of a person or of one of their own workspaces is stopped. A workspace of somebody else
+// in which they work is not theirs, and why it was stopped is nothing that they read. When nobody says, the page has
 // nothing about it: it is vpn-svc that refuses, not the page.
 func (a *API) stoppedVPN(ctx context.Context, owner string) *vpnStopped {
 	if a.Clients == nil || a.VPNSvcBaseURL == "" || !ready(a.at(a.VPNSvcBaseURL)) {
@@ -78,7 +82,9 @@ func (a *API) stoppedVPN(ctx context.Context, owner string) *vpnStopped {
 			a.Logger.WarnContext(ctx, "the page of the VPN does not know the workspaces of a person", slog.String("err", err.Error()))
 		}
 		for _, one := range all.GetWorkspaces() {
-			customers = append(customers, one.GetId().GetValue())
+			if one.GetOwnerUserId().GetValue() == owner {
+				customers = append(customers, one.GetId().GetValue())
+			}
 		}
 	}
 	for _, customer := range customers {

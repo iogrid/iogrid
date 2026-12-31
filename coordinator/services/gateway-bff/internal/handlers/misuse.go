@@ -286,8 +286,8 @@ func (a *API) StopCustomerFor() http.HandlerFunc {
 
 // StopVPNFor stops the VPN of the customer of a report.
 func (a *API) StopVPNFor() http.HandlerFunc {
-	return a.stopFor("customer", "vpn", func(ctx context.Context, id, _, reason string) error {
-		return tell(ctx, "vpn-svc", a.at(a.VPNSvcBaseURL), http.MethodPut, vpnStop+id, map[string]any{"stopped": true, "reason": reason}, nil)
+	return a.stopFor("customer", "vpn", func(ctx context.Context, id, by, reason string) error {
+		return tell(ctx, "vpn-svc", a.at(a.VPNSvcBaseURL), http.MethodPut, vpnStop+id, map[string]any{"stopped": true, "reason": reason, "by": by}, nil)
 	})
 }
 

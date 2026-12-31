@@ -15,7 +15,7 @@ func TestPostgresStops(t *testing.T) {
 	pool, cleanup := newPostgresFixture(t)
 	defer cleanup()
 	p, stops, ctx := &Postgres{pool: pool}, NewStops(pool), t.Context()
-	mac, his, other := uuid.New(), uuid.New(), uuid.New()
+	mac, his, other, ada, bob := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	seedProviderRow(t, ctx, p, mac)
 	open := func(customer uuid.UUID, key, computerKey string) uuid.UUID {
 		id := seedBoundSessionRow(t, ctx, p, mac, key, computerKey, time.Now().UTC())
@@ -52,7 +52,7 @@ func TestPostgresStops(t *testing.T) {
 		t.Fatalf("stopped before it was: %v, %v", is, err)
 	}
 	for call, reason := range []string{"spam", "spam, again"} {
-		if before, err := stops.Stop(ctx, his, reason); err != nil || before != (call > 0) {
+		if before, err := stops.Stop(ctx, his, ada, reason); err != nil || before != (call > 0) {
 			t.Fatalf("stop %d: before is %v, %v", call+1, before, err)
 		}
 		if is, err := stops.Of(ctx, his); err != nil || is == nil || is.Reason != reason || time.Since(is.At) > time.Minute {
@@ -73,8 +73,24 @@ func TestPostgresStops(t *testing.T) {
 	}
 
 	for call, want := range []bool{true, false} {
-		if before, err := stops.Lift(ctx, his); err != nil || before != want {
+		if before, err := stops.Lift(ctx, his, bob); err != nil || before != want {
 			t.Fatalf("lift %d: before is %v, %v", call+1, before, err)
+		}
+	}
+	if is, err := stops.Of(ctx, his); err != nil || is != nil {
+		t.Errorf("still stopped after it was lifted: %+v, %v", is, err)
+	}
+	// Who did it, when and why can be said for ever: the first by its new reason, the second by whoever has lifted it.
+	kept, err := stops.All(ctx, his)
+	if err != nil || len(kept) != 2 {
+		t.Fatalf("kept: %+v, %v", kept, err)
+	}
+	for i, want := range []struct {
+		reason string
+		by     uuid.UUID
+	}{{"spam, again", bob}, {"spam", ada}} {
+		if k := kept[i]; k.Reason != want.reason || k.By != ada || k.Ended == nil || k.Ended.Before(k.At) || k.EndedBy == nil || *k.EndedBy != want.by {
+			t.Errorf("stop %d: %+v", i, k)
 		}
 	}
 	if s, err := p.GetSession(ctx, late); err != nil || s.TerminatedAt == nil {

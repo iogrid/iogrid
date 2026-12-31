@@ -125,13 +125,13 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			}
 			mine = func(s *store.Session) bool { return s.CurrentProvider.String() == provider }
 		} else {
-			customer, ok := a.customer(w, r)
+			customer, key, ok := a.customer(w, r)
 			if !ok {
 				return false
 			}
 			looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
 			if !looksOrEnds {
-				if err := mayConnect(r.Context(), a.Stops, customer); err != nil {
+				if err := mayConnect(r.Context(), a.Stops, key); err != nil {
 					respondFault(w, r, err)
 					return false
 				}
@@ -159,7 +159,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		return ok
 
 	case len(p) >= 2 && p[0] == "customers":
-		id, ok := a.customer(w, r)
+		id, _, ok := a.customer(w, r)
 		if named, _ := uuid.Parse(p[1]); ok && named != id {
 			svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your account")
 			return false
@@ -171,23 +171,23 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 }
 
 // customer returns the account the request's API key belongs to.
-func (a Access) customer(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+func (a Access) customer(w http.ResponseWriter, r *http.Request) (uuid.UUID, Key, bool) {
 	if a.Customers == nil {
 		svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
-		return uuid.Nil, false
+		return uuid.Nil, Key{}, false
 	}
-	if key := apiKey(r); key != "" {
-		_, customer, _, err := a.Customers.Validate(r.Context(), key)
+	if raw := apiKey(r); raw != "" {
+		key, err := a.Customers.Validate(r.Context(), raw)
 		if err != nil && !errors.Is(err, errInvalidKey) {
 			respondFault(w, r, err)
-			return uuid.Nil, false
+			return uuid.Nil, Key{}, false
 		}
-		if id, idErr := uuid.Parse(customer); err == nil && idErr == nil && id != uuid.Nil {
-			return id, true
+		if id, idErr := uuid.Parse(key.Customer); err == nil && idErr == nil && id != uuid.Nil {
+			return id, key, true
 		}
 	}
 	svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "a valid API key is required")
-	return uuid.Nil, false
+	return uuid.Nil, Key{}, false
 }
 
 // apiKey reads the key from "Authorization: Bearer" (CLI, SDK) or X-API-Key

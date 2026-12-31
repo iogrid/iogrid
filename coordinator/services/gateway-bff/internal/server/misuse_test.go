@@ -198,14 +198,14 @@ func TestMisuse(t *testing.T) {
 	logged("the customer", `"before":{"frozen":false}`)
 	held = false
 	call("the VPN", "ADMIN", "POST", "/"+report+"/vpn/"+workspace+"/stop", `{"reason":"Zoe's reason"}`, 204, "",
-		`vpn PUT /v1/vpn/operator/stops/`+workspace+` {"reason":"Zoe's reason","stopped":true}`,
+		`vpn PUT /v1/vpn/operator/stops/`+workspace+` {"by":"`+admin+`","reason":"Zoe's reason","stopped":true}`,
 		`identity POST /misuse/`+report+`/steps {"by":"`+admin+`","note":"Zoe's reason","vpn":"`+workspace+`"}`)
 	logged("the VPN", `"before":{"stopped":false}`, `"after":{"stopped":true}`, `"reason":"(not kept)"`)
 	call("the VPN of nobody", "ADMIN", "POST", "/"+report+"/vpn/x/stop", `{"reason":"r"}`, 400, "")
 	call("the VPN, by a provider", "PROVIDER", "POST", "/"+report+"/vpn/"+workspace+"/stop", `{"reason":"r"}`, 403, "")
 	away = "vpn"
 	call("the VPN is not stopped, so there is no step", "ADMIN", "POST", "/"+report+"/vpn/"+workspace+"/stop", `{"reason":"r"}`, 503, "",
-		`vpn PUT /v1/vpn/operator/stops/`+workspace+` {"reason":"r","stopped":true}`)
+		`vpn PUT /v1/vpn/operator/stops/`+workspace+` {"by":"`+admin+`","reason":"r","stopped":true}`)
 	away = "identity"
 	call("the step is not written down", "ADMIN", "POST", stop, `{"reason":"r"}`, 503, "",
 		`providers PUT /providers/`+mac+`/stop {"by":"`+admin+`","reason":"r","stopped":true}`,

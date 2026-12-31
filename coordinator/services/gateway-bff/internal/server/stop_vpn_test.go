@@ -18,17 +18,18 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/handlers"
 )
 
-const teamsWorkspace = "66666666-6666-4666-8666-666666666666"
+const teamsWorkspace, teamsOwner = "66666666-6666-4666-8666-666666666666", "11111111-1111-4111-8111-111111111111"
 
+// oneTeam is a workspace in which everybody works who asks.
 type oneTeam struct{ handlers.WorkspaceClient }
 
 func (oneTeam) ListWorkspaces(context.Context, *identityv1.ListWorkspacesRequest) (*identityv1.ListWorkspacesResponse, error) {
-	return &identityv1.ListWorkspacesResponse{Workspaces: []*identityv1.Workspace{{Id: &commonv1.UUID{Value: teamsWorkspace}}}}, nil
+	return &identityv1.ListWorkspacesResponse{Workspaces: []*identityv1.Workspace{{Id: &commonv1.UUID{Value: teamsWorkspace}, OwnerUserId: &commonv1.UUID{Value: teamsOwner}}}}, nil
 }
 
 // An administrator stops the VPN of a customer and lifts it, and the customer reads why on the page of the VPN.
 func TestStopTheVPNOfACustomer(t *testing.T) {
-	const admin, customer = "11111111-1111-4111-8111-111111111111", "77777777-7777-4777-8777-777777777777"
+	const admin, customer = teamsOwner, "77777777-7777-4777-8777-777777777777"
 	stopped, away := "", false
 	var seen, acts []string
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +91,7 @@ func TestStopTheVPNOfACustomer(t *testing.T) {
 		{"stop or lift", "ADMIN", "PUT", path, `{"reason":"It sent spam."}`, 400, "", []string{"GET " + at}},
 		{"how it stands", "ADMIN", "GET", path, "", 200, `"stopped":false`, []string{"GET " + at}},
 		// The log has how it stood and how it stands.
-		{"it is stopped", "ADMIN", "PUT", path, stop, 200, `"before":false`, []string{"GET " + at, "PUT " + at + ` {"reason":"It sent spam.","stopped":true}`, "GET " + at}},
+		{"it is stopped", "ADMIN", "PUT", path, stop, 200, `"before":false`, []string{"GET " + at, "PUT " + at + ` {"by":"` + admin + `","reason":"It sent spam.","stopped":true}`, "GET " + at}},
 	} {
 		if w := call(admin, c.role, c.method, c.path, c.body); w.Code != c.want || !strings.Contains(w.Body.String(), c.has) || !slices.Equal(seen, c.asks) {
 			t.Errorf("%s: %d %s, asked %q", c.when, w.Code, w.Body, seen)
@@ -110,7 +111,10 @@ func TestStopTheVPNOfACustomer(t *testing.T) {
 	}
 	stopped = teamsWorkspace
 	if w := call(admin, "CUSTOMER", "GET", home, ""); w.Code != 200 || !strings.Contains(w.Body.String(), reason) {
-		t.Errorf("the page of a member of a stopped workspace: %d %s", w.Code, w.Body)
+		t.Errorf("the page of the owner of a stopped workspace: %d %s", w.Code, w.Body)
+	}
+	if w := call(customer, "CUSTOMER", "GET", home, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":null`) {
+		t.Errorf("the page of somebody else who works there: %d %s", w.Code, w.Body)
 	}
 	away = true
 	if w := call(admin, "CUSTOMER", "GET", home, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"stopped":null`) {

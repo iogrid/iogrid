@@ -49,8 +49,8 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
 			vpn_refusals.region vpn_refusals.why vpn_refusal_hours.why
 		`,
-		"stays: an administrator wrote it to a number, with no name": `
-			vpn_stops.reason
+		"stays: an administrator wrote it to a number, with no name, and both stand there by their numbers only": `
+			vpn_stops.reason vpn_stops.stopped_by vpn_stops.ended_by
 		`,
 		"stays: a computer that carries others, under its number": `
 			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
@@ -73,7 +73,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 	}, "")
 
 	zoe := kept.Person{ID: uuid.New(), Workspaces: []uuid.UUID{uuid.New()}}
-	other, mac := uuid.New(), uuid.New()
+	other, mac, admin := uuid.New(), uuid.New(), uuid.New()
 	for _, who := range []uuid.UUID{zoe.ID, zoe.Workspaces[0], other} {
 		id := uuid.New()
 		for _, q := range []struct {
@@ -83,7 +83,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 			{`INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id) VALUES ($1, $2, 'eu', $3, $3)`, []any{id, who, mac}},
 			{`INSERT INTO vpn_traffic (session_id, provider_id, run, bytes_in, bytes_out) VALUES ($1, $2, $2, 5, 6)`, []any{id, mac}},
 			{`INSERT INTO vpn_months VALUES (encode(sha256($1::uuid::text::bytea), 'hex'), $1::uuid, now())`, []any{who}},
-			{`INSERT INTO vpn_stops (customer_id, reason) VALUES ($1, 'why')`, []any{who}},
+			{`INSERT INTO vpn_stops (customer_id, reason, stopped_by) VALUES ($1, 'why', $2)`, []any{who, admin}},
 			{`INSERT INTO vpn_session_escrow (session_id, customer_id, wallet_address, escrowed_grid_atomic, max_grid_per_min_atomic, nonce) VALUES ($1, $2, 'w', 1, 1, 'n')`, []any{id, who}},
 			{`INSERT INTO vpn_way_devices (id, account_id, name, public_key, secret_hash) VALUES ($1, $2::uuid::text, 'My phone', sha256($2::uuid::text::bytea), '\x00')`, []any{id, who}},
 			{`INSERT INTO vpn_way_codes VALUES (sha256($1::uuid::text::bytea), $1::uuid::text, now())`, []any{who}},
@@ -93,7 +93,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 			}
 		}
 	}
-	file := erasetest.Found(t, pool, keptOf, zoe, other.String(), mac.String())
+	file := erasetest.Found(t, pool, keptOf, zoe, other.String(), mac.String(), admin.String())
 	for _, k := range keptOf {
 		if n := strings.Count("\n"+file, "\n"+k.Name+" "); n != 2 {
 			t.Errorf("%d rows of %s, want the one of the person and the one of the workspace", n, k.Name)

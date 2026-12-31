@@ -31,20 +31,29 @@ const (
 // twoKeys knows the keys of two customers.
 type twoKeys map[string]uuid.UUID
 
-func (k twoKeys) Validate(_ context.Context, key string) (string, string, string, error) {
+func (k twoKeys) Validate(_ context.Context, key string) (Key, error) {
 	id, ok := k[key]
 	if !ok {
-		return "", "", "", errInvalidKey
+		return Key{}, errInvalidKey
 	}
-	return id.String(), id.String(), "SUBSCRIPTION_TIER_GROWTH", nil
+	out := Key{Workspace: id.String(), Customer: id.String(), Tier: "SUBSCRIPTION_TIER_GROWTH"}
+	if maker, ok := k[madeBy+key]; ok {
+		out.Maker = maker.String()
+	}
+	return out, nil
 }
 
+// madeBy and a key are who has made it.
+const madeBy = "made by "
+
 // guardedVPN is a running vpn-svc with one session: it belongs to customer one
-// and is assigned to provider A.
+// and is assigned to provider A. Customer one is a phone without an account, customer two a workspace, and somebody has
+// made its key.
 type guardedVPN struct {
 	url          string
 	st           store.Store
 	one, two     uuid.UUID
+	maker        uuid.UUID
 	provA, provB uuid.UUID
 	credA, credB string
 	session      uuid.UUID
@@ -56,8 +65,8 @@ type guardedVPN struct {
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{},
-		stops: &written{all: map[uuid.UUID]store.Stop{}}}
+	g := guardedVPN{st: store.NewMemory(), one: uuid.NewSHA1(uuid.NameSpaceOID, []byte(t.Name())), two: uuid.New(), maker: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{},
+		stops: &written{all: map[uuid.UUID][]store.KeptStop{}}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
 		id := uuid.New()
@@ -89,7 +98,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 	access.Months = paidMonths{}
 	access.Stops = g.stops
 	if validator != nil {
-		v := twoKeys{keyOne: g.one, keyTwo: g.two}
+		v := twoKeys{keyOne: g.one, keyTwo: g.two, madeBy + keyTwo: g.maker}
 		validator, access.Customers = v, v
 	}
 	if err := g.st.CreateSession(context.Background(), &store.Session{

@@ -44,34 +44,25 @@ func NewBillingValidator(baseURL string, httpClient connect.HTTPClient) *Billing
 	}
 }
 
-// Validate implements APIKeyValidator. Returns the resolved
-// workspace ID, customer ID, and subscription tier string (matches
-// the proto enum string form — e.g. "SUBSCRIPTION_TIER_STARTER").
-// vpn-svc uses tier for free-tier quota enforcement (#548).
-func (v *BillingValidator) Validate(ctx context.Context, apiKey string) (string, string, string, error) {
+// Validate implements APIKeyValidator.
+func (v *BillingValidator) Validate(ctx context.Context, apiKey string) (Key, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return "", "", "", errInvalidKey
+		return Key{}, errInvalidKey
 	}
 
 	resp, err := v.client.ValidateApiKey(ctx, connect.NewRequest(&billingv1.ValidateApiKeyRequest{
 		ApiKey: apiKey,
 	}))
 	if err != nil {
-		return "", "", "", fmt.Errorf("billing-svc does not say what an API key is worth: %w", err)
+		return Key{}, fmt.Errorf("billing-svc does not say what an API key is worth: %w", err)
 	}
 	r := resp.Msg
 	if !r.GetValid() || r.GetSuspended() {
-		return "", "", "", errInvalidKey
+		return Key{}, errInvalidKey
 	}
-
-	wsID := ""
-	if u := r.GetWorkspaceId(); u != nil {
-		wsID = u.GetValue()
-	}
-	custID := ""
-	if u := r.GetCustomerId(); u != nil {
-		custID = u.GetValue()
-	}
-	return wsID, custID, r.GetTier().String(), nil
+	return Key{
+		Workspace: r.GetWorkspaceId().GetValue(), Customer: r.GetCustomerId().GetValue(), Tier: r.GetTier().String(),
+		Maker: r.GetUserId().GetValue(),
+	}, nil
 }

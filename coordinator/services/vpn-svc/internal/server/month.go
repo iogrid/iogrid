@@ -92,12 +92,12 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed")
 		return
 	}
-	_, id, _, err := m.customers.Validate(r.Context(), in.APIKey)
+	key, err := m.customers.Validate(r.Context(), in.APIKey)
 	if err != nil && !errors.Is(err, errInvalidKey) {
 		respondFault(w, r, err)
 		return
 	}
-	customer, idErr := uuid.Parse(id)
+	customer, idErr := uuid.Parse(key.Customer)
 	if err != nil || idErr != nil || customer == uuid.Nil {
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
 		return
@@ -154,9 +154,14 @@ func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uui
 		Stopped   *store.Stop `json:"stopped,omitempty"`
 	}{Used: used, Free: FreeTierQuotaBytes}
 	if m.stops != nil {
-		if out.Stopped, err = m.stops.Of(r.Context(), customer); err != nil {
+		is, err := m.stops.Of(r.Context(), customer)
+		if err != nil {
 			respondFault(w, r, err)
 			return
+		}
+		if is != nil {
+			as := asRead(customer, *is)
+			out.Stopped = &as
 		}
 	}
 	if time.Now().Before(until) {
