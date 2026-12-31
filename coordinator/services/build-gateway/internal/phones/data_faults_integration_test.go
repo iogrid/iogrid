@@ -156,6 +156,81 @@ func TestData_TheKeyIsLostForAll(t *testing.T) {
 	}
 }
 
+// A Mac has to go, and the last save of its phone is cut at each step: by the Mac, or by the pod that takes it. The next Mac
+// finds all of what was saved before or all of what was saved last, and nothing of the try is left in the store. When only the
+// connection or the pod was gone, the Mac tries again, and nothing is lost.
+func TestData_CutAtEachStepOfTheLastSave(t *testing.T) {
+	before, last := strings.Repeat("five minutes ago ", 12_000), strings.Repeat("the last thing that he did ", 9_000)
+	breaksOff := func(after int) func(*env, *machine) {
+		return func(_ *env, m *machine) { m.cut("/data", m.own, asPackage(2, last), []byte(last), after) }
+	}
+	// The pod goes in the moment in which it writes this.
+	stops := func(table, column string) func(*env, *machine) {
+		return func(e *env, m *machine) {
+			e.sql(`CREATE FUNCTION stops() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the pod is gone'; END $$`)
+			defer e.sql(`DROP FUNCTION stops() CASCADE`)
+			e.sql(`CREATE TRIGGER stops BEFORE UPDATE OF ` + column + ` ON build_gateway_` + table + ` FOR EACH ROW EXECUTE FUNCTION stops()`)
+			if got := m.save(2, last); got.status < 500 {
+				e.t.Fatalf("%d %s", got.status, got.body)
+			}
+			if e.onTheirWay() != 1 {
+				e.t.Error("the file is not in the store, so this is an earlier step")
+			}
+		}
+	}
+	for _, step := range []struct {
+		name   string
+		cut    func(*env, *machine)
+		counts bool
+	}{
+		{"before its first byte", func(*env, *machine) {}, false},
+		{"in the middle", breaksOff(len(last) / 2), false},
+		{"before its last byte", breaksOff(len(last) - 1), false},
+		{"in the store, and no row says so", stops("phone_files", "version"), false},
+		{"the phone does not know it", stops("phones", "version"), false},
+		{"the opening does not know it", stops("phone_openings", "last_save"), false},
+		{"it counts, and the answer is lost", func(e *env, m *machine) { m.save(2, last).must(e.t, "save", 200, "") }, true},
+	} {
+		for _, again := range []bool{false, true} {
+			name := step.name + ", and the Mac is gone"
+			if again {
+				name = step.name + ", and the Mac tries again"
+			}
+			t.Run(name, func(t *testing.T) {
+				e := newEnv(t)
+				base := e.serve(e.pod())
+				p := e.android()
+				m := e.opened(p, base, Choice{})
+				m.save(1, before).must(t, "save", 200, "")
+				e.sql(`UPDATE build_gateway_demos SET status = 'ended', reason = 'moving', ended_at = now() WHERE id = $1`, m.demo.ID)
+				step.cut(e, m)
+				if now := e.get(p); now.State != Saving || m.cancelled() {
+					t.Errorf("the Mac cannot try again: %+v", now)
+				}
+				want, trouble, files := before, cutOff, 1
+				if step.counts || again {
+					want, files = last, 2
+				}
+				if again {
+					trouble = ""
+					m.save(2, last).must(t, "again", 200, "")
+					m.done(2, "").must(t, "done", 204, "")
+				}
+				m.gone()
+				if now := e.get(p); now.State != Paused || now.Trouble != trouble {
+					t.Errorf("%+v, want the trouble %q", now, trouble)
+				}
+				e.sql(`UPDATE build_gateway_phone_files SET touched_at = now() - interval '6 minutes'`)
+				e.sweep()
+				e.stored(p, files)
+				if got := e.opened(p, base, Choice{}).fetch().must(t, "fetch", 200, ""); got.body != want {
+					t.Errorf("he finds %d bytes that begin with %.20q, want %d with %.20q", len(got.body), got.body, len(want), want)
+				}
+			})
+		}
+	}
+}
+
 // One workspace has filled the store. Nobody else opens a phone in which all that he does would be lost.
 func TestData_NoRoomForTheNextSave(t *testing.T) {
 	e := newEnv(t)
