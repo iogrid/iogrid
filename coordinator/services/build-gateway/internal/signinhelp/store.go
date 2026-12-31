@@ -11,9 +11,14 @@ import (
 
 // Store keeps the iPhones that came with a ticket or a pass. It has no key, no ticket, no seat and no place, only their
 // SHA-256.
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool *pgxpool.Pool
+	// turn is for the one that may wait for the lock of inARow. Speech and lines use the same few connections, and each
+	// one that waits for that lock holds one.
+	turn chan struct{}
+}
 
-func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool, turn: make(chan struct{}, 1)} }
 
 // EnsureSchema makes the tables. Every pod may call it at any time.
 func (s *Store) EnsureSchema(ctx context.Context) error {
@@ -25,7 +30,13 @@ CREATE TABLE IF NOT EXISTS sign_in_help_phones (
     place_hash  BYTEA,                              -- of the place of the Mac where it was last
     came_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-ALTER TABLE sign_in_help_phones ALTER COLUMN ticket_hash DROP NOT NULL;
+-- Once, for the table from before the passes: it needs the table alone, and behind it all wait for whoever reads it, as a
+-- dump does for long.
+DO $$ BEGIN
+    IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'sign_in_help_phones'::regclass AND attname = 'ticket_hash' AND attnotnull) THEN
+        ALTER TABLE sign_in_help_phones ALTER COLUMN ticket_hash DROP NOT NULL;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS sign_in_help_phones_ticket ON sign_in_help_phones (ticket_hash);
 -- A seat stays the same for months, so it shows which sign-ins are of one iPhone. It stands here for seatStays, and
 -- nowhere else: also not beside a phone in the table above, whose rows stay.
@@ -56,6 +67,12 @@ func (s *Store) Mac(ctx context.Context, phone Hash) (known bool, place []byte, 
 
 // inARow runs one after the other: of two that come at the same moment the second one counts the first.
 func (s *Store) inARow(ctx context.Context, do func(tx pgx.Tx) error) error {
+	select {
+	case s.turn <- struct{}{}:
+		defer func() { <-s.turn }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sign-in-help-tickets', 0))`); err != nil {
 			return err
@@ -90,11 +107,12 @@ func (s *Store) Sit(ctx context.Context, phone, seat Hash, newInADay int) (step 
 SELECT known, others + again = 0, CASE
     WHEN known THEN '`+good+`'
     WHEN EXISTS (SELECT FROM sign_in_help_locked_seats WHERE seat_hash = $2) THEN '`+seatLocked+`'
-    WHEN others >= $3 THEN '`+seatFull+`'
+    WHEN others >= $3 OR today > 0 THEN '`+seatFull+`'
     WHEN others + again = 0 AND `+newSeats+` >= $4 THEN '`+dayFull+`'
     ELSE '`+good+`' END
 FROM (SELECT EXISTS (SELECT FROM sign_in_help_phones WHERE phone_hash = $1) AS known,
-             count(*) FILTER (WHERE phone_hash <> $1) AS others, count(*) FILTER (WHERE phone_hash = $1) AS again
+             count(*) FILTER (WHERE phone_hash <> $1) AS others, count(*) FILTER (WHERE phone_hash = $1) AS again,
+             count(*) FILTER (WHERE phone_hash <> $1 AND came_at > now() - interval '24 hours') AS today
       FROM sign_in_help_seats WHERE seat_hash = $2 AND came_at > now() - $5::interval) AS its`,
 			phone[:], seat[:], phonesOfASeat, newInADay, seatStays).Scan(&known, &isNew, &step); err != nil || known || step != good {
 			return err

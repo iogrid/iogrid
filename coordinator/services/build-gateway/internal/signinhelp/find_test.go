@@ -32,8 +32,10 @@ import (
 // store_integration_test.go.
 type list struct {
 	mu     sync.Mutex
-	came   map[Hash]Hash // the ticket of an iPhone
-	seats  map[Hash]int  // the iPhones of a seat
+	came   map[Hash]Hash        // the ticket of an iPhone
+	seats  map[Hash][]time.Time // when the iPhones of a seat came
+	locked map[Hash]bool        // seats
+	sat    int                  // so often somebody asked for a seat
 	places map[Hash][]byte
 	err    error // of all it does
 	wasErr error // of Was

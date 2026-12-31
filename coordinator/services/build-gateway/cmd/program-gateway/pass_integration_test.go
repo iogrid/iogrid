@@ -74,10 +74,8 @@ func TestAnIPhoneFindsAMacWithAPass(t *testing.T) {
 	} {
 		h.finds(when, newSeeker(t), bad, "none_free")
 	}
-	for range 4 {
-		h.finds("the same seat", newSeeker(t), pass, itsPlace)
-	}
-	h.finds("a sixth iPhone of the seat", newSeeker(t), pass, "none_free")
+	second := newSeeker(t)
+	h.finds("a second iPhone of the seat on the same day", second, pass, "none_free")
 	resp, err := http.Get(h.customer.url() + "/metrics")
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +86,7 @@ func TestAnIPhoneFindsAMacWithAPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		`{step="good",what="pass"} 7`, `{step="good",what="ticket"} 1`, `{step="signature",what="pass"} 1`, `{step="time",what="pass"} 2`, `{step="seat",what="pass"} 1`,
+		`{step="good",what="pass"} 3`, `{step="good",what="ticket"} 1`, `{step="signature",what="pass"} 1`, `{step="time",what="pass"} 2`, `{step="seat",what="pass"} 1`,
 	} {
 		if !strings.Contains(string(numbers), "iogrid_help_find_brought_total"+line+"\n") {
 			t.Errorf("our numbers do not say %s", line)
@@ -100,7 +98,11 @@ func TestAnIPhoneFindsAMacWithAPass(t *testing.T) {
 	// Another pod knows them all, and the old ticket has gone.
 	open("at the next pod", findPassKeys+"="+b64(public))
 	h.finds("at the next pod", first, nil, itsPlace)
-	h.finds("the full seat at the next pod", newSeeker(t), passOf(key, seat, in(time.Hour)), "none_free")
+	if _, err := h.db.Exec(t.Context(), `UPDATE sign_in_help_seats SET came_at = came_at - interval '1 day' WHERE seat_hash = $1`, sum[:]); err != nil {
+		t.Fatal(err)
+	}
+	h.finds("the second iPhone a day later", second, passOf(key, seat, in(time.Hour)), itsPlace)
+	h.finds("a third iPhone of the seat", newSeeker(t), passOf(key, seat, in(time.Hour)), "none_free")
 	h.finds("another seat", newSeeker(t), passOf(key, other, in(time.Hour)), itsPlace)
 	h.finds("the old ticket, which has gone", newSeeker(t), ticket, "none_free")
 

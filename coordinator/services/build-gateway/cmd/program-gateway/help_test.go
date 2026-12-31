@@ -57,6 +57,9 @@ func TestReadPasses(t *testing.T) {
 		{key, "", 1, 100, ""},
 		{key, "250", 1, 250, ""},
 		{key[1:], "", 0, 100, findPassKeys},
+		// Nothing but zeros, and one of our tests: other people can sign with both.
+		{strings.Repeat("A", 43), "", 0, 100, findPassKeys},
+		{key + " 6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw", "", 0, 100, findPassKeys},
 		// The number is what holds, so without it no pass is taken.
 		{key, "many", 0, 0, findSeatsADay},
 	} {
@@ -71,7 +74,7 @@ func TestReadPasses(t *testing.T) {
 		if c.wrong == "" && said != "" {
 			t.Errorf("%q, %q: %s", c.keys, c.seats, said)
 		}
-		if c.wrong != "" && (strings.Count(said, "\n") != 1 || !strings.Contains(said, `"level":"ERROR"`) || !strings.Contains(said, c.wrong) || strings.Contains(said, key[1:]) || strings.Contains(said, "many")) {
+		if c.wrong != "" && (strings.Count(said, "\n") != 1 || !strings.Contains(said, `"level":"ERROR"`) || !strings.Contains(said, c.wrong) || strings.Contains(said, key[1:]) || strings.Contains(said, "AAAA") || strings.Contains(said, "6kps") || strings.Contains(said, "many")) {
 			t.Errorf("%q, %q: %s", c.keys, c.seats, said)
 		}
 	}

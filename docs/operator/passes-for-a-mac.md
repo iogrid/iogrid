@@ -10,13 +10,13 @@ An iPhone whose person has no Mac finds one by itself at `POST /v1/sign-in-help/
 
 Set them in the installation's own overlay, never in this repository. `program-gateway` reads them when it starts, so after each change: `kubectl -n iogrid rollout restart deploy/program-gateway`. A wrong value is one line in its log at the start, `no pass for a Mac is taken: a setting is wrong`, with the name of the setting and never with what stands there. Everything else goes on.
 
-The two keys in `internal/signinhelp/testdata/passes.json` are for our tests. Other people know their private halves: **never put one of them into the setting.**
+The two keys in `internal/signinhelp/testdata/passes.json` are for our tests, and other people know their private halves. The program takes neither of them, and also no row of zeros or another of the few keys with which everybody can sign: then the setting is wrong, and no pass is taken.
 
 ## Switching it on
 
 **Before that:** a pass lets everybody in who has the app, and not only the people of a test. Read [what is still open](../contracts/sign-in-help-find-v1.md#9-before-everybody-gets-a-mac), points 2 to 4, and decide whether that is good enough for so many.
 
-1. Roll out this version of `program-gateway`, until every pod is new. Nothing changes for anybody.
+1. Roll out this version of `program-gateway`, until every pod is new. Nothing changes for anybody. Not while a dump of the database runs: at its very first start it changes one table, and until the dump is over the new pod waits, and so does every iPhone that looks for a Mac. Later starts do not wait.
 2. Get the public key of the app that asks, on a way on which nobody else can put another one in its place. Put it into `SIGN_IN_HELP_FIND_PASS_KEYS`, leave `SIGN_IN_HELP_FIND_TICKETS` as it is, and restart.
 3. Tell the people of the app: we take both. Then they let the app bring passes.
 4. The proof: `iogrid_help_find_brought_total{what="pass",step="good"}` at `/metrics` goes up.
@@ -56,7 +56,13 @@ WITH locked AS (INSERT INTO sign_in_help_locked_seats VALUES (decode('<seat>', '
 DELETE FROM sign_in_help_phones WHERE phone_hash IN (SELECT phone_hash FROM its);
 ```
 
-To let it in again: `DELETE FROM sign_in_help_locked_seats WHERE seat_hash = decode('<seat>', 'hex')`.
+To let it in again: `DELETE FROM sign_in_help_locked_seats WHERE seat_hash = decode('<seat>', 'hex')`. It counts after a minute at most.
+
+**What locking a seat does not do:**
+
+- **It takes no Mac away.** It only ends the search for one. An iPhone that has a Mac goes on asking it, until the owner of that Mac removes it on his page, or it has not asked for 30 days. We cannot tell the Mac.
+- **It does not stop the old ticket.** As long as `SIGN_IN_HELP_FIND_TICKETS` has one, whoever knows that ticket comes in with it, also an iPhone of a locked seat: a ticket has no seat.
+- **It does not stop the person.** The app, removed and installed again, has a new seat. Then only the number of new ones for a day holds.
 
 ## Our numbers
 
@@ -69,10 +75,15 @@ The iPhone gets the same answer whatever was wrong. Only `iogrid_help_find_broug
 | `length`, `form` | it is no pass |
 | `signature` | of none of our keys. Many of them at once: the key has changed, or it stands in no setting yet |
 | `time` | it is over, or good for more than two hours. Good passes of an hour never have that, so look at the clocks |
-| `seat` | five other iPhones have come with its seat in 30 days |
+| `seat` | two other iPhones have come with its seat in 30 days, or one in the last 24 hours |
 | `day` | the new iPhones of a day are used up |
 | `locked` | its seat is locked |
+| `often` | more than 30 questions with its seat came within a minute: somebody sends one pass again and again. It takes nothing from others |
 | `failed` | the database did not answer |
+
+After `seat`, `day` or `locked` the program does not look into the database again for that seat until the minute is over, and counts each of its questions there.
+
+One seat gets two places of a Mac in 30 days. After that we have forgotten its first iPhone, and it may bring another one. Who keeps all of them asking can so fill the five places of one Mac, on the 61st day at the earliest.
 
 ## What is kept
 

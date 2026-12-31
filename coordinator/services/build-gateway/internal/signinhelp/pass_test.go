@@ -8,12 +8,17 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -25,18 +30,22 @@ import (
 func (l *list) Sit(_ context.Context, phone, seat Hash, newInADay int) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.sat++
 	if l.seats == nil {
-		l.seats = map[Hash]int{}
+		l.seats = map[Hash][]time.Time{}
 	}
+	its := l.seats[seat]
 	switch _, known := l.came[phone]; {
 	case known:
 		return good, l.err
-	case l.seats[seat] >= phonesOfASeat:
+	case l.locked[seat]:
+		return seatLocked, l.err
+	case len(its) >= phonesOfASeat || len(its) > 0 && time.Since(its[len(its)-1]) < 24*time.Hour:
 		return seatFull, l.err
-	case l.seats[seat] == 0 && len(l.seats) >= newInADay:
+	case len(its) == 0 && len(l.seats) >= newInADay:
 		return dayFull, l.err
 	}
-	l.seats[seat]++
+	l.seats[seat] = append(its, time.Now())
 	l.came[phone] = Hash{}
 	return good, l.err
 }
@@ -148,9 +157,12 @@ func TestThePassesOfTheOtherEnd(t *testing.T) {
 	if len(all.Passes) != len(steps)+3 {
 		t.Fatalf("there are %d passes, and %d bad ones here", len(all.Passes), len(steps))
 	}
-	keys, err := ReadPassKeys(strings.Join(all.Public, " "))
-	if err != nil || len(keys) != 2 {
-		t.Fatalf("%d keys, %v", len(keys), err)
+	if !slices.Equal(all.Public, testKeys) {
+		t.Fatalf("the file has the keys %q, and the setting refuses %q", all.Public, testKeys)
+	}
+	var keys []ed25519.PublicKey
+	for _, text := range all.Public {
+		keys = append(keys, raw(text, ed25519.PublicKeySize))
 	}
 	for _, p := range all.Passes {
 		t.Run(p.What, func(t *testing.T) {
@@ -165,7 +177,7 @@ func TestThePassesOfTheOtherEnd(t *testing.T) {
 						t.Errorf("counted: %q", got)
 					}
 					seat, err := base64.RawURLEncoding.DecodeString(*p.Seat)
-					if err != nil || len(w.seats) != 1 || w.seats[sha256.Sum256(seat)] != 1 {
+					if err != nil || len(w.seats) != 1 || len(w.seats[sha256.Sum256(seat)]) != 1 {
 						t.Errorf("it counts by %x, %v", w.seats, err)
 					}
 					return
@@ -256,22 +268,25 @@ func TestWhatASeatTakes(t *testing.T) {
 		s := newSigner()
 		w.door.finder.passes = Passes{Keys: []ed25519.PublicKey{s.key()}, NewSeats: 2}
 		one, two, three := aSeat(), aSeat(), aSeat()
-		pass := s.pass(one, time.Now().Add(time.Hour))
-		first := newIPhone()
-		w.wants(t, "the first", first.brings(pass), at(1))
-		// The next pass has another end and the same seat.
-		for range phonesOfASeat - 1 {
-			time.Sleep(time.Minute)
-			w.wants(t, "of the same seat", newIPhone().brings(s.pass(one, time.Now().Add(time.Hour))), at(1))
-		}
+		// Each pass has another end, and the same seat.
+		its := func(seat []byte) string { return s.pass(seat, time.Now().Add(time.Hour)) }
+		first, second := newIPhone(), newIPhone()
+		w.wants(t, "the first", first.brings(its(one)), at(1))
+		time.Sleep(23 * time.Hour)
+		w.wants(t, "the second on the same day", second.brings(its(one)), "none_free")
+		time.Sleep(time.Hour)
+		w.wants(t, "the second a day later", second.brings(its(one)), at(1))
+		time.Sleep(24 * time.Hour)
+		pass := its(one)
 		got := counts(t, func() {
-			w.wants(t, "one too many", newIPhone().brings(pass), "none_free")
-			w.wants(t, "of the list", first.brings(pass), at(1))
-			w.wants(t, "the second seat", newIPhone().brings(s.pass(two, time.Now().Add(time.Hour))), at(1))
-			w.wants(t, "the third seat", newIPhone().brings(s.pass(three, time.Now().Add(time.Hour))), "none_free")
-			w.wants(t, "the second seat again", newIPhone().brings(s.pass(two, time.Now().Add(time.Hour))), at(1))
+			w.wants(t, "the third", newIPhone().brings(pass), "none_free")
+			w.wants(t, "of the list, while its seat is refused", first.brings(pass), at(1))
+			w.wants(t, "the second seat", newIPhone().brings(its(two)), at(1))
+			w.wants(t, "the third seat", newIPhone().brings(its(three)), "none_free")
+			time.Sleep(time.Minute + time.Second)
+			w.wants(t, "of the list, a minute later", first.brings(pass), at(1))
 		})
-		if want := []string{"pass day", "pass good", "pass good", "pass good", "pass seat"}; !slices.Equal(got, want) {
+		if want := []string{"pass day", "pass good", "pass good", "pass seat", "pass seat"}; !slices.Equal(got, want) {
 			t.Errorf("counted: %q", got)
 		}
 		w.err = errors.New("no database")
@@ -305,6 +320,168 @@ func TestAFloodOfBadPassesShutsNoGoodOneOut(t *testing.T) {
 		w.wants(t, "one more", newIPhone().brings(stranger.pass(aSeat(), time.Now().Add(time.Hour))), "enough")
 		w.wants(t, "a good one", newIPhone().brings(s.pass(aSeat(), time.Now().Add(time.Hour))), at(1))
 	})
+}
+
+// from asks from this address.
+func (w *seeker) from(address, question string) string {
+	r := httptest.NewRequest(http.MethodPost, "/v1/sign-in-help/find", strings.NewReader(question))
+	r.Header.Set("X-Forwarded-For", address)
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, r)
+	return rec.Body.String()
+}
+
+// Whoever has one pass sends it from several addresses as often as he can. One of them is that of many others, as in the
+// net of a carrier.
+func TestOneSeatShutsNobodyOut(t *testing.T) {
+	for _, c := range []struct {
+		when string
+		// flood is the question that he sends, after what has to be there before.
+		flood func(w *seeker, seat Hash, brings func(iPhone) string) string
+		step  string
+		sat   int // so often the database is asked for a seat
+	}{
+		{"not signed", func(_ *seeker, _ Hash, brings func(iPhone) string) string {
+			return strings.Replace(brings(newIPhone()), `"time":`, `"time":1`, 1)
+		}, "", 0},
+		{"of a locked seat", func(w *seeker, seat Hash, brings func(iPhone) string) string {
+			w.locked = map[Hash]bool{seat: true}
+			return brings(newIPhone())
+		}, "pass locked", 1},
+		{"of a seat that is full", func(w *seeker, _ Hash, brings func(iPhone) string) string {
+			w.find(brings(newIPhone()))
+			time.Sleep(time.Minute + time.Second)
+			return brings(newIPhone())
+		}, "pass seat", 1},
+		{"of an iPhone with a Mac", func(w *seeker, _ Hash, brings func(iPhone) string) string {
+			his := newIPhone()
+			w.find(brings(his))
+			time.Sleep(time.Minute + time.Second)
+			return brings(his)
+		}, "pass often", 0},
+	} {
+		t.Run(c.when, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newSeeker(1)
+				s := newSigner()
+				w.door.finder.passes = Passes{Keys: []ed25519.PublicKey{s.key()}, NewSeats: 9}
+				seat := aSeat()
+				pass := s.pass(seat, time.Now().Add(time.Hour))
+				question := c.flood(w, sha256.Sum256(seat), func(p iPhone) string { return p.brings(pass) })
+				before := w.sat
+				got := counts(t, func() {
+					for home := range 3 {
+						for range mostOfOne {
+							w.from(fmt.Sprintf("198.51.100.%d", home), question)
+						}
+					}
+				})
+				steps := slices.Compact(slices.Clone(got))
+				if c.step == "" && len(got) != 0 || c.step != "" && !slices.Contains(steps, c.step) {
+					t.Errorf("counted: %q", steps)
+				}
+				if n := w.sat - before; n != c.sat {
+					t.Errorf("the database was asked for his seat %d times, want %d", n, c.sat)
+				}
+				if n := w.door.finder.limit.all; n > mostOfASeat {
+					t.Errorf("he has used %d of the %d questions for all with a good pass", n, mostInAll)
+				}
+				for when, q := range map[string]string{
+					"another one with a good pass": newIPhone().brings(s.pass(aSeat(), time.Now().Add(time.Hour))), "one with the old ticket": newIPhone().looks(ticket),
+				} {
+					if said := w.from("198.51.100.0", q); !strings.Contains(said, at(1)) {
+						t.Errorf("%s hears %s", when, said)
+					}
+				}
+			})
+		})
+	}
+}
+
+// One iPhone alone, and two of one seat, never come near the limit of a seat.
+func TestASeatHasEnoughForItsIPhones(t *testing.T) {
+	if honest := phonesOfASeat * mostInARow * int(time.Minute/pause); honest*2 > mostOfASeat {
+		t.Errorf("%d questions a minute, and a seat has %d", honest, mostOfASeat)
+	}
+}
+
+// The numbers of the program on the Mac, as they stand there.
+func TestASeatLeavesRoomAtAMac(t *testing.T) {
+	file, err := os.ReadFile("../../../../../daemon/crates/sign-in-help/src/help.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(name string) (n int) {
+		t.Helper()
+		found := regexp.MustCompile(`const ` + name + `: \w+ = (\d+);`).FindSubmatch(file)
+		if found == nil {
+			t.Fatalf("%s is not there any more", name)
+		}
+		n, _ = strconv.Atoi(string(found[1]))
+		return n
+	}
+	if places := of("MOST_PHONES"); 2*phonesOfASeat >= places {
+		t.Errorf("one seat takes %d of the %d places of a Mac", phonesOfASeat, places)
+	}
+	if aDay := of("NEW_A_DAY"); aDay < 2 {
+		t.Errorf("one seat takes the only new place of a day: a Mac takes %d", aDay)
+	}
+}
+
+// forged is a pass that nobody has signed, for a public key of small order.
+func forged(key ed25519.PublicKey, until time.Time) string {
+	point := func(first, middle, last byte) []byte {
+		b := bytes.Repeat([]byte{middle}, 32)
+		b[0], b[31] = first, last
+		return b
+	}
+	for range 10_000 {
+		b := binary.BigEndian.AppendUint64([]byte{1}, uint64(until.Unix())) //nolint:gosec // it is not negative
+		b = append(b, aSeat()...)
+		for _, r := range [][]byte{point(1, 0, 0), point(0xec, 0xff, 0x7f), point(0, 0, 0), point(0, 0, 0x80)} {
+			sig := append(r, make([]byte, 32)...)
+			if ed25519.Verify(key, append([]byte("door pass 1"), b...), sig) {
+				return b64(append(b, sig...))
+			}
+		}
+	}
+	return ""
+}
+
+func TestKeysWithWhichAnybodyCanSign(t *testing.T) {
+	refuses := func(setting string) {
+		t.Helper()
+		if keys, err := ReadPassKeys(setting); err == nil || keys != nil {
+			t.Errorf("%q is taken", setting)
+		} else if text := strings.Fields(setting)[0]; strings.Contains(err.Error(), text) {
+			t.Errorf("it says what stands there: %v", err)
+		}
+	}
+	refuses(strings.Repeat("A", 43))
+	for _, text := range testKeys {
+		refuses(text)
+		refuses(text + " " + b64(newSigner().key()))
+	}
+	// The eight points have five different y, and those of two of them, 0 and 1, also fit in as y + p.
+	if len(slices.Compact(slices.Clone(smallOrder))) != 5+2 {
+		t.Errorf("%d texts", len(smallOrder))
+	}
+	now := time.Now()
+	for _, point := range smallOrder {
+		for _, bit := range []byte{0, 0x80} {
+			key, err := hex.DecodeString(point)
+			if err != nil || len(key) != 32 {
+				t.Fatal(point, err)
+			}
+			key[31] |= bit
+			refuses(b64(key))
+			// It is one of them: this pass is good, and nobody has signed it.
+			passes := Passes{Keys: []ed25519.PublicKey{key}}
+			if _, step := passes.seat(forged(key, now.Add(time.Hour)), now); step != good {
+				t.Errorf("%x is no key with which anybody can sign", key)
+			}
+		}
+	}
 }
 
 func TestReadPassKeys(t *testing.T) {

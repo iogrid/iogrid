@@ -68,9 +68,10 @@ The server of the app makes one for an iPhone after it has seen Apple's proof th
 ioGrid's setting has the public key of that server, or two while it changes. In this order it looks at the length and the letters, the form, the signature, the time (not over, and good for at most two hours more), and then it counts:
 
 - An iPhone that is on the list already counts for nothing, whatever it brings. It stays there as with a ticket.
-- At most five iPhones, five different `phone`, come with one seat in 30 days.
+- At most two iPhones, two different `phone`, come with one seat in 30 days, and the second one not before the first has been there for 24 hours. So one seat leaves room for others at a Mac, which has five places and takes three new iPhones a day. So the app keeps the key of its iPhone: with a second one on the same day, or a third one in 30 days, it hears `none_free`.
 - At most 100 seats that ioGrid does not know come within 24 hours, all together. The number is a setting. When it is reached, the operators hear it.
 - A seat can be locked.
+- With one seat 30 questions a minute count as questions with a good pass, whatever address they come from. One more counts as one without a pass, and so does each question with a seat that was refused, until that minute is over. So one seat never takes what others need.
 
 The same pass may come more than once: after a lost answer the iPhone brings it again. Whatever is wrong with one, the answer is that to a wrong ticket, `none_free`. Only ioGrid's own numbers say which step it was, for all together. Good and bad passes, with made-up keys, are in [`passes.json`](../../coordinator/services/build-gateway/internal/signinhelp/testdata/passes.json). How it is switched on: [passes for a Mac](../operator/passes-for-a-mac.md).
 
@@ -78,7 +79,7 @@ The same pass may come more than once: after a lost answer the iPhone brings it 
 
 In this order:
 
-1. At most so many questions come in a minute: from one address, from all whose address it does not know, and in all, as for sign-in-help-v1. Those without a good ticket or pass count apart. Else `enough`.
+1. At most so many questions come in a minute: from one address, from all whose address it does not know, and in all, as for sign-in-help-v1. Those without a good ticket or pass count apart, and so does what is too much of one seat (section 3). Else `enough`.
 2. The question has at most 1 KB, `v` is 1, its fields are there and of the right length, and `sig` is right. Else `bad_question`.
 3. `time` is at most 30 s from its own clock. Else `clock`.
 4. The iPhone is on the list, or its ticket or its pass is good. Else `none_free`.
@@ -129,7 +130,7 @@ Beside sign-in-help-v1, section 6:
 
 | | Keeps |
 |---|---|
-| ioGrid | in its database, for each iPhone that came with a ticket or a pass: the SHA-256 of its key, of the ticket, if it had one, and of the `place` that it got, and the time. For 30 days, in a list of its own: the SHA-256 of the seat of a pass, beside that of the key of the iPhone. A seat that was locked stays as long as the lock, and alone. None of them can be turned back. The copies of the database that are kept for a restore have a seat for as long as they are kept. In memory, until it starts anew: when each of these iPhones asked, its last 30 times. In the log: that somebody looked for a Mac, when, and how it ended; nothing of what a limit refused |
+| ioGrid | in its database, for each iPhone that came with a ticket or a pass: the SHA-256 of its key, of the ticket, if it had one, and of the `place` that it got, and the time. For 30 days, in a list of its own: the SHA-256 of the seat of a pass, beside that of the key of the iPhone. A seat that was locked stays as long as the lock, and alone. None of them can be turned back. The copies of the database that are kept for a restore have a seat for as long as they are kept. In memory, until it starts anew: when each of these iPhones asked, its last 30 times; and for a minute the SHA-256 of a seat with how often it came. In the log: that somebody looked for a Mac, when, and how it ended; nothing of what a limit refused |
 | The Mac | the public key of the iPhone, the day on which it came and when it asked last; of a removed one its key, also when it was removed before the second switch went on. No name, no account. All of it is gone when the second switch goes off, or the first |
 
 An iPhone says nothing about its person here: no name, no number, no account.

@@ -107,8 +107,8 @@ type Phones interface {
 	Mac(ctx context.Context, phone Hash) (known bool, place []byte, err error)
 	// Add makes it one of them as long as fewer than most came with this ticket. It is true when it is one of them now.
 	Add(ctx context.Context, phone, ticket Hash, most int) (bool, error)
-	// Sit makes it one of them as long as few enough came with this seat, and fewer than newInADay new seats within a
-	// day. It returns good when it is one of them now, or else what was full.
+	// Sit makes it one of them as long as few enough came with this seat, none of them within a day, and fewer than
+	// newInADay new seats within a day. It returns good when it is one of them now, or else what was full.
 	Sit(ctx context.Context, phone, seat Hash, newInADay int) (step string, err error)
 	// Was writes down at which place it is.
 	Was(ctx context.Context, phone, place Hash) error
@@ -180,8 +180,9 @@ type finder struct {
 	tickets Tickets
 	passes  Passes
 	phones  Phones
-	limit   limiter // for those with a ticket of ours, or a good pass
-	others  limiter // for all else: a flood of them shuts out none of those
+	seats   seatLimiter // before limit
+	limit   limiter     // for those with a ticket of ours, or a good pass
+	others  limiter     // for all else: a flood of them shuts out none of those
 
 	mu    sync.Mutex
 	asked map[Hash]*asker // by the iPhone. Only those that came with a ticket or a pass get in here, so there are never many
@@ -246,6 +247,12 @@ func (d *Door) found(r *http.Request) answer {
 	if s != nil && s.what == aPass {
 		seat, step = f.passes.seat(s.pass, time.Now())
 	}
+	// One pass may come from many addresses. What is too much of it counts as if it brought none.
+	if seat != nil {
+		if step = f.seats.allow(*seat); step != good {
+			seat = nil
+		}
+	}
 	if _, ok := f.tickets.of(s); ok || seat != nil {
 		limit = &f.limit
 	}
@@ -301,7 +308,9 @@ func (f *finder) may(ctx context.Context, s *search, seat *Hash, step string) (i
 		}
 	default:
 		step, err = f.phones.Sit(ctx, s.phone, *seat, f.passes.NewSeats)
-		is = step == good
+		if is = step == good; !is && err == nil {
+			f.seats.refuse(*seat, step)
+		}
 	}
 	if err != nil {
 		return false, notKnown, err

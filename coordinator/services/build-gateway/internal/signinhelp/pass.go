@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -28,9 +29,10 @@ const (
 	passFor = 2 * time.Hour
 
 	mostKeys = 2 // the second one while they change
-	// phonesOfASeat may come with one seat while it stands in the list, which is seatStays. One iPhone mostly has one key:
-	// more of them are a sign that somebody hands passes on.
-	phonesOfASeat = 5
+	// phonesOfASeat may come with one seat while it stands in the list, which is seatStays, and never two within a day.
+	// Two, because an iPhone makes a new key when its person clears what the app keeps. A Mac has five places and takes
+	// three new iPhones a day (daemon/crates/sign-in-help/src/help.rs), so one seat leaves room there for others.
+	phonesOfASeat = 2
 	seatStays     = 30 * 24 * time.Hour
 	// seatsADay may be new within a day when no setting says something else.
 	seatsADay = 100
@@ -51,8 +53,9 @@ const (
 	badSignature = "signature" // of none of our keys
 	badTime      = "time"      // over, or good for too long
 	seatLocked   = "locked"
-	seatFull     = "seat" // too many iPhones have come with its seat
-	dayFull      = "day"  // too many new seats have come in a day
+	seatOften    = "often" // too many questions with its seat in a minute
+	seatFull     = "seat"  // too many iPhones have come with its seat, or one within a day
+	dayFull      = "day"   // too many new seats have come in a day
 	notKnown     = "failed"
 )
 
@@ -69,6 +72,29 @@ type Passes struct {
 	NewSeats int
 }
 
+// testKeys are the public keys of testdata/passes.json. Other people have their private halves.
+var testKeys = []string{"6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw", "E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o"}
+
+// smallOrder are the eight points of the curve for which anybody can write a signature, in all their texts. The highest bit
+// is left out: with it or without it, it is one of the eight. A row of zeros, as in a setting that nobody has filled in, is
+// one too.
+var smallOrder = []string{
+	"0000000000000000000000000000000000000000000000000000000000000000",
+	"0100000000000000000000000000000000000000000000000000000000000000",
+	"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+	"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+	"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+	"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // the first one again, and
+	"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // the second one
+}
+
+// anybodySigns says whether a signature for this key needs no private half.
+func anybodySigns(key ed25519.PublicKey) bool {
+	b := slices.Clone(key)
+	b[len(b)-1] &= 0x7f
+	return slices.Contains(smallOrder, hex.EncodeToString(b))
+}
+
 // ReadPassKeys reads the setting with the public keys: one or two, 43 letters of base64url each, with a space between
 // them. An error says nothing of what stands there: somebody may have put the private one there.
 func ReadPassKeys(setting string) ([]ed25519.PublicKey, error) {
@@ -80,6 +106,10 @@ func ReadPassKeys(setting string) ([]ed25519.PublicKey, error) {
 			return nil, fmt.Errorf("there are more than %d keys", mostKeys)
 		case key == nil:
 			return nil, fmt.Errorf("key %d is not 43 letters of base64url", i+1)
+		case slices.Contains(testKeys, text):
+			return nil, fmt.Errorf("key %d is one of our tests, and other people can sign with it", i+1)
+		case anybodySigns(key):
+			return nil, fmt.Errorf("key %d is one with which everybody can sign, as a row of zeros is", i+1)
 		case slices.ContainsFunc(keys, func(k ed25519.PublicKey) bool { return k.Equal(key) }):
 			return nil, fmt.Errorf("key %d stands there twice", i+1)
 		}
