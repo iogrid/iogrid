@@ -253,6 +253,8 @@ struct Now {
     begun: Option<Instant>,
     reached: bool,
     away: bool,
+    /// The log has it already that the service does not take the report.
+    unheard: bool,
     /// Customers on the connection of this machine.
     traffic: usize,
 }
@@ -457,7 +459,7 @@ impl Program {
         });
         let answer = match answer {
             Ok(answer) => answer,
-            Err(e) => return tracing::debug!(error = %e, "the service does not hear our version"),
+            Err(e) => return self.unheard(&format!("{:#}", anyhow::Error::from(e))),
         };
         let status = answer.status();
         let answer = if status.is_success() {
@@ -471,7 +473,7 @@ impl Program {
         } else {
             // Also when it does not know this machine: then this program has not proved that it
             // can work here.
-            return tracing::debug!(%status, "the service does not say which version should run");
+            return self.unheard(&format!("it answers {status}"));
         };
         let version = answer.version.parse().ok();
         if version.is_none() && !answer.version.is_empty() {
@@ -482,7 +484,7 @@ impl Program {
         let what = answer.what.chars().take(300);
         let what: String = what.map(|c| if c.is_control() { ' ' } else { c }).collect();
         let mut now = self.now.lock();
-        now.reached = true;
+        (now.reached, now.unheard) = (true, false);
         if answer.now && !now.offer.as_ref().is_some_and(|it| it.now) {
             // The time for the phones begins with this word, however long it has waited.
             now.held_since = now.held_since.map(|_| Instant::now());
@@ -494,6 +496,16 @@ impl Program {
             by: answer.by,
             what: what.trim().to_string(),
         });
+    }
+
+    /// Once in the log, until the service has taken the report again.
+    fn unheard(&self, why: &str) {
+        if !std::mem::replace(&mut self.now.lock().unheard, true) {
+            tracing::warn!(
+                why,
+                "our service does not take what this program says of itself; asking on"
+            );
+        }
     }
 
     /// One step further with the version that we want here.
@@ -1152,6 +1164,12 @@ mod tests {
             let mac = Machine::new(true).await;
             mac.hears(status, serde_json::json!({})).await;
             assert_eq!(mac.program.itself().reached, reached, "{status}");
+            assert_eq!(mac.program.now.lock().unheard, !reached, "{status}");
+            mac.hears(200, serde_json::json!({})).await;
+            assert!(
+                !mac.program.now.lock().unheard,
+                "the next time it says it again"
+            );
         }
         // And what it does not say changes nothing.
         let mac = Machine::new(true).await;

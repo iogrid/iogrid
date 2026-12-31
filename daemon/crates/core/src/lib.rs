@@ -1271,7 +1271,14 @@ impl Supervisor {
             guard.clone(),
         ));
 
-        if live_transport_config(&self.config).is_some() {
+        if let Some(why) = why_not_live(&self.config) {
+            if !self.config.provider_id.trim().is_empty() {
+                tracing::warn!(
+                    why,
+                    "this computer is paired, but this program tells our service nothing: no work and no new version comes"
+                );
+            }
+        } else {
             let (program, view) = (self.program.clone(), self.bridge.view.clone());
             let http = coordinator_http(&self.config);
             let (base, id) = (
@@ -1365,24 +1372,13 @@ impl Supervisor {
 /// integration tests that drive the dispatch oneself via
 /// [`iogrid_transport::dispatch_loopback`].
 pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
-    if std::env::var_os("IOGRID_FORCE_LOOPBACK").is_some() {
-        return None;
-    }
-    if cfg.provider_id.trim().is_empty() {
-        return None;
-    }
-    if !cfg.coordinator_url.starts_with("https://") {
-        return None;
-    }
-    let cert = cfg.state_dir.join("cert.pem");
-    let key = cfg.state_dir.join("key.pem");
-    if !cert.exists() || !key.exists() {
+    if why_not_live(cfg).is_some() {
         return None;
     }
     Some(TransportConfig {
         coordinator_url: cfg.coordinator_url.clone(),
-        cert_pem: cert,
-        key_pem: key,
+        cert_pem: cfg.state_dir.join("cert.pem"),
+        key_pem: cfg.state_dir.join("key.pem"),
         ca_pem: test_ca(),
         max_backoff: Duration::from_secs(60),
         initial_backoff: Duration::from_secs(1),
@@ -1394,6 +1390,22 @@ pub fn live_transport_config(cfg: &DaemonConfig) -> Option<TransportConfig> {
         connect_semaphore: None,
         provider_token: provider_token(cfg),
     })
+}
+
+/// What [`live_transport_config`] misses, for the log. `None`: nothing.
+fn why_not_live(cfg: &DaemonConfig) -> Option<&'static str> {
+    let is_there = |name: &str| cfg.state_dir.join(name).exists();
+    if std::env::var_os("IOGRID_FORCE_LOOPBACK").is_some() {
+        Some("IOGRID_FORCE_LOOPBACK is set")
+    } else if cfg.provider_id.trim().is_empty() {
+        Some("it is not paired")
+    } else if !cfg.coordinator_url.starts_with("https://") {
+        Some("the address of our service does not begin with https://")
+    } else if !is_there("cert.pem") || !is_there("key.pem") {
+        Some("its cert.pem or key.pem is not there")
+    } else {
+        None
+    }
 }
 
 /// The certificate authority of a test, whose services have no public name.
@@ -2172,6 +2184,13 @@ mod tests {
         std::env::remove_var("IOGRID_FORCE_LOOPBACK");
         let live = live_transport_config(&cfg).expect("should choose live");
         assert_eq!(live.coordinator_url, cfg.coordinator_url);
+        // It says nothing over a line that others can read, and the log says why.
+        let plain = DaemonConfig {
+            coordinator_url: "http://127.0.0.1:1".into(),
+            ..cfg.clone()
+        };
+        assert!(live_transport_config(&plain).is_none());
+        assert!(why_not_live(&plain).unwrap().contains("https://"));
         std::env::set_var("IOGRID_FORCE_LOOPBACK", "1");
         assert!(live_transport_config(&cfg).is_none());
         std::env::remove_var("IOGRID_FORCE_LOOPBACK");
