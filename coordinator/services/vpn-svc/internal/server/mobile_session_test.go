@@ -298,6 +298,9 @@ func TestRequestMobileSession_CountsTheUsedShare(t *testing.T) {
 	if resp.StatusCode != http.StatusTooManyRequests || !slices.Equal(st.refused, []string{"it-milan share_used"}) {
 		t.Errorf("%d %s, counted as refused: %q", resp.StatusCode, body, st.refused)
 	}
+	if codeOf(body) != "quota_exceeded" || !strings.Contains(string(body), `"message":"the 2 GiB`) {
+		t.Errorf("not in the shape of every other error: %s", body)
+	}
 }
 
 // TestRequestMobileSession_BindableByDaemon pins #698: a mobile session must

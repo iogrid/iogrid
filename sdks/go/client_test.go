@@ -288,7 +288,7 @@ func TestRequestMobileSession_503NoPeer(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Retry-After", "15")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"no_peer_available","detail":"no healthy peer","region":"us-west","retry_after_sec":15}`))
+		_, _ = w.Write([]byte(`{"code":"no_provider","message":"no healthy peer","error":"no_peer_available","region":"us-west","retry_after_sec":15}`))
 	})
 	_, err := c.RequestMobileSession(context.Background(), iogrid.RequestMobileSessionRequest{
 		CustomerID:      "11111111-2222-3333-4444-555555555555",
@@ -298,8 +298,8 @@ func TestRequestMobileSession_503NoPeer(t *testing.T) {
 		t.Fatal("expected 503 error")
 	}
 	var ie *iogrid.Error
-	if !errors.As(err, &ie) || ie.Status != 503 {
-		t.Errorf("err = %+v, want Status=503", err)
+	if !errors.As(err, &ie) || ie.Status != 503 || ie.Code != "no_provider" || ie.Message != "no healthy peer" {
+		t.Errorf("err = %+v, want 503 no_provider", err)
 	}
 	if wait, ok := iogrid.RetryAfterSeconds(err); !ok || wait != 15 {
 		t.Errorf("RetryAfterSeconds = %d, %t; want 15", wait, ok)

@@ -82,9 +82,12 @@ func computeQuotaState(tier string, used uint64) pb.QuotaState {
 func respondShareUsed(w http.ResponseWriter, used uint64) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusTooManyRequests)
+	const message = "the 2 GiB of this month that are free are used up; they begin anew on the first of the month"
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"error":       "quota_exceeded",
-		"detail":      "the 2 GiB of this month that are free are used up; they begin anew on the first of the month",
+		"code":        "quota_exceeded",
+		"message":     message,
+		"error":       "quota_exceeded", // this and detail are for who has read them so far
+		"detail":      message,
 		"quota_bytes": FreeTierQuotaBytes,
 		"used_bytes":  used,
 		"quota_state": pb.QuotaState_QUOTA_STATE_EXHAUSTED.String(),
@@ -301,6 +304,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusPaymentRequired)
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":     "insufficient_balance",
+					"message":  "wallet has <0.001 GRID — top up before retrying",
 					"required": payment.MinEscrowAtomic,
 					"detail":   "wallet has <0.001 GRID — top up before retrying",
 				})
