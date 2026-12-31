@@ -740,6 +740,100 @@ describe("the new terms for owners", () => {
   });
 });
 
+describe("a computer that may be one he has already", () => {
+  const card = () => screen.queryByTestId("same-computer");
+  const two = () => {
+    providers = [mac({ displayName: "Mac mini (2)", registeredAt: ago(10) }), mac({ id: { value: OTHER }, lastSeenAt: ago(3 * 24 * 60) })];
+    programs = { [MAC]: program({ same_as: { id: OTHER, name: "Mac mini", seen_at: ago(3 * 24 * 60) } }), [OTHER]: program() };
+  };
+  const one = () => {
+    providers = [mac()];
+    programs = { [MAC]: program() };
+  };
+
+  it("is asked about in the list and on its page, with the last sign of the old one", async () => {
+    two();
+    for (const id of [undefined, MAC]) {
+      await open({ id });
+      expect(card()).toHaveTextContent(/You added Mac mini \(2\) at \S+( PM)?\. Mac mini is silent: its last sign came on 23 December, \S+( PM)?\./);
+      expect(card()).toHaveTextContent("What the old one earned stays yours.");
+      for (const word of [/provider/i, /machine/i, /hardware/i, /\bentry\b/i]) expect(card()).not.toHaveTextContent(word);
+    }
+    await open({ id: OTHER });
+    expect(card()).toBeNull();
+  });
+
+  it("becomes one with a yes, which takes the old one out", async () => {
+    two();
+    await open({ id: MAC });
+    del.mockImplementationOnce(async () => one());
+    await press("Yes, it is the same");
+    expect(del.mock.calls).toEqual([[`/api/v1/provide/machines/${OTHER}?same_as=${MAC}`]]);
+    expect(post).not.toHaveBeenCalled();
+    expect(said()).toContain("They are one computer now: Mac mini. What it earned stays yours.");
+    expect(card()).toBeNull();
+    await passes();
+    expect(headline()).toMatch(/^Mac mini is/);
+  });
+
+  it("keeps its own name when the old one had another", async () => {
+    two();
+    providers[0] = mac({ displayName: "Garage", registeredAt: ago(10) });
+    await open({ id: MAC });
+    expect(card()).toHaveTextContent("With a yes only the new one stays, and it is called Garage.");
+    await press("Yes, it is the same");
+    expect(said()).toContain("They are one computer now: Garage. What it earned stays yours.");
+  });
+
+  it("is told when the program from before still speaks, and what to do", async () => {
+    const second = () => screen.queryByTestId("second-computer");
+    one();
+    await open();
+    expect(second()).toBeNull();
+    programs = { [MAC]: program({ old_key_seen_at: ago(3 * 24 * 60) }) };
+    for (const id of [undefined, MAC]) {
+      await open({ id });
+      expect(second()).toHaveTextContent(/Mac mini was set up again, and the program that it had before still speaks to us: the last time on 23 December, \S+( PM)?\./);
+      expect(second()).toHaveTextContent("If that is a second computer, set that one up with a new command. Then both stand here.");
+      expect(within(second()!).getByRole("link", { name: "Get a new command" })).toHaveAttribute("href", "/macs/new");
+      for (const word of [/provider/i, /machine/i, /\bkey\b/i, /\bentry\b/i]) expect(second()).not.toHaveTextContent(word);
+    }
+    expect(card()).toBeNull();
+  });
+
+  it("stays two with a no, and nothing is taken out", async () => {
+    two();
+    await open();
+    await press("No, it is another one");
+    expect(post.mock.calls).toEqual([[`${AT}/other-computer`, {}]]);
+    expect(del).not.toHaveBeenCalled();
+    expect(said()).toContain("Mac mini (2) and Mac mini stay two computers.");
+    expect(card()).toBeNull();
+  });
+
+  it.each([
+    [new ApiError(409, "still_at_work", ""), "The old one has given a sign in the meantime, so they are two computers. Nothing was changed."],
+    [new ApiError(503, "busy", ""), "That did not work, and nothing was changed. Try again in a moment."],
+  ])("says so when the yes could not be kept: %s", async (refused, words) => {
+    two();
+    await open();
+    del.mockRejectedValueOnce(refused);
+    await press("Yes, it is the same");
+    expect(within(card()!).getByRole("alert")).toHaveTextContent(words);
+    expect(button("Yes, it is the same")).toBeEnabled();
+  });
+
+  it("is not asked about when nobody asks, whatever the names are", async () => {
+    two();
+    programs = { [MAC]: program(), [OTHER]: program() };
+    await open();
+    expect(card()).toBeNull();
+    programs = undefined;
+    await open();
+    expect(card()).toBeNull();
+  });
+});
+
 describe("our look at it", () => {
   const box = () => screen.queryByTestId("ask-us");
 
@@ -767,6 +861,16 @@ describe("our look at it", () => {
     expect(headline()).toBe("We look at Mac mini.");
     expect(page()).toHaveTextContent(/You asked at \S+( PM)?, and the answer comes here within a day\./);
     expect(box()).toBeNull();
+  });
+
+  it("says why it has to be done once more after the computer was set up again", async () => {
+    providers = [mac({ buildCheck: { answeredAt: ago(1), reason: "it was set up again, so ioGrid has to look at it once more" } })];
+    await open();
+    expect(headline()).toBe("Mac mini waits for our look.");
+    expect(page()).toHaveTextContent("It was set up again, so we have to look at it once more. Ask us, the answer comes within a day.");
+    expect(page()).not.toHaveTextContent(/said no/);
+    await press(/^Ask us to look/);
+    expect(post).toHaveBeenCalledWith(`${AT}/build-check`, expect.anything());
   });
 
   it("gives the reason of a no, and he may ask again", async () => {

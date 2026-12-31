@@ -44,7 +44,8 @@ const (
 	signEvery  = 10 * time.Second
 	takeWithin = 5 * time.Second
 	// askEvery is how often it is asked whether the credential that has opened a line still counts: a line stays open
-	// for days, and meanwhile its computer may get a limit without programs.
+	// for days, and meanwhile its computer may get a limit without programs. And after it was set up again the program
+	// from before must not go on behind its line.
 	askEvery = time.Minute
 	// writeWithin is what a computer has to take one message.
 	writeWithin = 15 * time.Second
@@ -317,7 +318,7 @@ func (s *Server) keep(l *held, credential string, stop <-chan struct{}) {
 			}
 		case <-askAgain.C:
 			ctx, cancel := context.WithTimeout(context.Background(), takeWithin)
-			_, err := providerauth.Verify(ctx, credential, s.computers.Key)
+			_, err := providerauth.Verify(providerauth.Newest(ctx), credential, s.computers.Key)
 			cancel()
 			if errors.Is(err, providerauth.ErrInvalid) {
 				l.end("", err.Error())

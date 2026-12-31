@@ -1875,6 +1875,7 @@ dependencies = [
  "prost",
  "prost-types",
  "rand 0.8.6",
+ "ring",
  "rustls",
  "rustls-pemfile",
  "serde",

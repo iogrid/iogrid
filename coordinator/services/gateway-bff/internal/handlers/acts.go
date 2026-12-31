@@ -36,7 +36,7 @@ var kept = map[string]bool{
 	"id": true, "workspace_id": true, "amount": true, "frozen": true, "transaction": true, "looked": true, "sent_back": true,
 	"transfers": true, "stopped": true, "sender": false, "reason": false, "by": false, // ledgerCall
 	// BuildTrust; "stopped" and "reason" are of StopComputer too
-	"trusted": true,
+	"trusted": true, "looked_at": true,
 	"version": true, "way": true, "share": true, "machines": true, "every_system": true, "due": true, "now": true, "insist": true, "what": false, // Programs
 	"mail": false, "wants": false, // Wishes, FindPerson
 	"kind": true, "arrived": true, "gives_up": true, "how": true, // RequestsOf and what stands beside it

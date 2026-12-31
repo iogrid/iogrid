@@ -22,6 +22,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,15 +200,15 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, at time.Time, saysPaused bool) (paused bool, err error) {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, key []byte, at time.Time, saysPaused bool) (paused bool, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return false, ErrNotFound
 	}
 	err = p.pool.QueryRow(ctx, `
-		UPDATE providers SET last_seen_at = $2, says_paused = $3 WHERE id = $1
+		UPDATE providers SET last_seen_at = $2, says_paused = $3 WHERE id = $1 AND public_key IS NOT DISTINCT FROM $4
 		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key)`,
-		id, at, saysPaused).Scan(&paused)
+		id, at, saysPaused, key).Scan(&paused)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotFound
 	}
@@ -229,7 +230,7 @@ func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.
 	return owners, nil
 }
 
-func (p *pgStore) UpdateProvider(ctx context.Context, idStr string, change func(*Provider)) (out *Provider, err error) {
+func (p *pgStore) UpdateProvider(ctx context.Context, idStr string, key []byte, change func(*Provider)) (out *Provider, err error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
 		return nil, ErrNotFound
@@ -237,6 +238,9 @@ func (p *pgStore) UpdateProvider(ctx context.Context, idStr string, change func(
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if out, err = lockProvider(ctx, tx, id); err != nil {
 			return err
+		}
+		if !bytes.Equal(out.PublicKey, key) {
+			return ErrNotFound
 		}
 		limit := out.OnlyKinds
 		change(out)
@@ -267,10 +271,10 @@ func updateProvider(ctx context.Context, tx pgx.Tx, pr *Provider, seenAt time.Ti
 			public_ip = $14, asn = $15, isp = $16, throughput_mbps = $17, latency_ms = $18,
 			region_slug = $19, region_name = $20, country_code = $21,
 			supported_types = $22, gpu_enabled = $23, ios_build_enabled = $24,
-			public_key = $25, last_seen_at = $26,
+			last_seen_at = $26,
 			host_macos_version = $27, android_build_enabled = $28,
 			program_enabled = $29, internet_enabled = $30, cards = $31, model = $32
-		WHERE id = $1`,
+		WHERE id = $1 AND public_key IS NOT DISTINCT FROM $25`,
 		id, pr.DisplayName, string(pr.Status),
 		nullString(string(pr.HostInfo.Platform)), nullString(pr.HostInfo.Architecture), nullString(pr.HostInfo.OSVersion), nullString(pr.HostInfo.DaemonVersion),
 		int64(pr.HostInfo.TotalMemoryMiB), nullString(pr.HostInfo.CPUModel), int32(pr.HostInfo.CPULogicalCores), emptyStrings(pr.HostInfo.GPUModels),
@@ -337,7 +341,12 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		pausedAt, heldAt     *time.Time
 		saysPaused           bool
 		onlyKinds            []string
-		check                []byte
+		mark                 []byte
+		sameAs               *uuid.UUID
+		setUpAt              *time.Time
+		two                  bool
+		oldKeySeenAt         *time.Time
+		check, before        []byte
 	)
 	if err := row.Scan(
 		&id, &owner, &displayName, &status,
@@ -350,7 +359,8 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards, &model,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &saysPaused, &onlyKinds, &heldAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &saysPaused, &onlyKinds, &heldAt,
+		&mark, &sameAs, &setUpAt, &two, &oldKeySeenAt, &check, &before,
 	); err != nil {
 		return nil, err
 	}
@@ -358,6 +368,10 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		cards = nil // as everywhere else
 	}
 	asked, err := scanCheck(check)
+	if err != nil {
+		return nil, err
+	}
+	programsBefore, err := scanBefore(before)
 	if err != nil {
 		return nil, err
 	}
@@ -377,6 +391,9 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		Check:        asked,
 		SaysPaused:   saysPaused,
 		OnlyKinds:    onlyKinds,
+		mark:         mark,
+		before:       programsBefore,
+		twoComputers: two,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -421,6 +438,15 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if heldAt != nil {
 		p.HeldAt = heldAt.UTC()
 	}
+	if setUpAt != nil {
+		p.SetUpAt = setUpAt.UTC()
+	}
+	if oldKeySeenAt != nil {
+		p.oldKeySeenAt = oldKeySeenAt.UTC()
+	}
+	if sameAs != nil {
+		p.sameAs = sameAs.String()
+	}
 	p.cut()
 	return p, nil
 }
@@ -437,7 +463,8 @@ const selectProviderCols = `
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards, model,
 	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, says_paused, ` + selectOnlyKinds + `,
-	(SELECT h.held_at FROM held_computers h WHERE h.public_key = providers.public_key), ` + selectCheck
+	(SELECT h.held_at FROM held_computers h WHERE h.public_key = providers.public_key),
+	computer_mark, maybe_same_as, set_up_at, two_computers, old_key_seen_at, ` + selectCheck + `, ` + selectBefore
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -705,9 +732,11 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 		UPDATE providers SET is_primary = FALSE WHERE owner_user_id = $1 AND is_primary AND removed_at IS NOT NULL`, owner); err != nil {
 		return fmt.Errorf("clear a removed primary: %w", err)
 	}
-	// Nobody stops the machine between the look at its entry and the change of it.
+	// Nobody stops the machine between the look at its entry and the change of it. With a new key its entry is one
+	// with the same mark.
 	if _, err := tx.Exec(ctx, `
-		SELECT FROM providers WHERE owner_user_id = $1 AND public_key = $2 FOR UPDATE`, owner, pr.PublicKey); err != nil {
+		SELECT FROM providers WHERE owner_user_id = $1 AND (public_key = $2 OR computer_mark = $3) ORDER BY id FOR UPDATE`,
+		owner, pr.PublicKey, pr.Hardware.of(owner.String())); err != nil {
 		return fmt.Errorf("lock the entry of the machine: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
@@ -724,11 +753,18 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	}
 
 	pr.OwnerUserID = owner.String()
-	known, err := mergePaired(pr, owned, now)
+	was, err := mergePaired(pr, owned, now, lastPairingIn(ctx, tx))
 	if err != nil {
 		return err
 	}
-	if known {
+	from := heldBefore(pr, was, owned)
+	var events []AuditEvent
+	if was != nil {
+		if !bytes.Equal(was.PublicKey, pr.PublicKey) {
+			if events, err = takeOver(ctx, tx, pr, was); err != nil {
+				return err
+			}
+		}
 		if err = updateProvider(ctx, tx, pr, now); err == nil {
 			err = comeBack(ctx, tx, pr)
 		}
@@ -738,22 +774,38 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE providers SET computer_mark = $2, maybe_same_as = $3 WHERE id = $1`, pr.ID, pr.mark, nullUUID(pr.sameAs)); err != nil {
+		return fmt.Errorf("keep the mark of the hardware: %w", err)
+	}
+	if from != nil {
+		held, err := holdToo(ctx, tx, pr, from)
+		if err != nil {
+			return err
+		}
+		events = append(events, held...)
+	}
+	if was == nil && len(pr.mark) > 0 { // besides
+		if _, err := tx.Exec(ctx, `UPDATE providers SET old_key_seen_at = NULL WHERE owner_user_id = $1 AND computer_mark = $2`, owner, pr.mark); err != nil {
+			return fmt.Errorf("forget the sign of an old key: %w", err)
+		}
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE pairing_tokens
 		   SET consumed_at = $2, consumed_by = $3
 		 WHERE token = $1`, pairingID, now, pr.ID); err != nil {
 		return fmt.Errorf("use up the pairing token: %w", err)
 	}
-	events, err := endOthersTrust(ctx, tx, pr)
+	others, err := endOthersTrust(ctx, tx, pr)
 	if err != nil {
 		return err
 	}
-	if err := limitPaired(ctx, tx, pr, pt.OnlyKinds); err != nil {
+	if err := limitPaired(ctx, tx, pr, pt.OnlyKinds.And(limitBefore(pr, was, owned))); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit pairing: %w", err)
 	}
+	events = append(events, others...)
 	for _, e := range events {
 		p.publishAuditEvent(e)
 	}

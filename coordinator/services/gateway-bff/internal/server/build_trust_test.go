@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -35,6 +36,7 @@ func TestBuildTrust(t *testing.T) {
 
 	path := "/api/v1/admin/providers/" + mac + "/build-trust"
 	const mark = `{"trusted":true,"reason":"agreed"}`
+	const at = "2026-12-30T08:00:00.123456Z"
 	for _, c := range []struct {
 		name, method, path, body string
 		roles                    []string
@@ -47,6 +49,7 @@ func TestBuildTrust(t *testing.T) {
 		{"says who he is", http.MethodPut, path, `{"trusted":true,"reason":"x","by":"somebody else"}`, []string{"ADMIN"}, http.StatusBadRequest, 0},
 		{"no id", http.MethodPut, "/api/v1/admin/providers/x/build-trust", mark, []string{"ADMIN"}, http.StatusBadRequest, 0},
 		{"an administrator", http.MethodPut, path, mark, []string{"ADMIN"}, http.StatusConflict, 1},
+		{"with what he has looked at", http.MethodPut, path, `{"trusted":true,"reason":"agreed","looked_at":"` + at + `"}`, []string{"ADMIN"}, http.StatusConflict, 1},
 		{"an administrator reads", http.MethodGet, path, "", []string{"ADMIN"}, http.StatusConflict, 1},
 	} {
 		got = nil
@@ -70,6 +73,9 @@ func TestBuildTrust(t *testing.T) {
 		}
 		if g := got[0]; g.method != c.method || g.path != "/internal/v1/providers/"+mac+"/build-trust" || g.auth != "Bearer s3cret" {
 			t.Errorf("%s: providers-svc got %+v", c.name, g)
+		}
+		if looked, says := got[0].body["looked_at"]; says != strings.Contains(c.body, at) || says && looked != at {
+			t.Errorf("%s: providers-svc hears that he has looked at %v", c.name, looked)
 		}
 		if c.method == http.MethodPut && (got[0].body["trusted"] != true || got[0].body["by"] != admin || got[0].body["reason"] != "agreed") {
 			t.Errorf("%s: providers-svc got %+v", c.name, got[0].body)

@@ -385,15 +385,8 @@ jobs:
                 print(f"::error::restartedAt substitution count={n_ts}, expected 1 for {svc}", file=sys.stderr)
                 sys.exit(1)
 
-            # imagePullPolicy: IfNotPresent -> Always (belt-and-braces for
-            # digest-identical pulls). Idempotent: re-runs on a manifest
-            # already pinned to Always are no-ops.
-            pp_pat = re.compile(r'(\s+imagePullPolicy:\s+)IfNotPresent')
-            new_src, n_pp = pp_pat.subn(r'\g<1>Always', new_src, count=1)
-            # n_pp may be 0 once the manifest has already been flipped — fine.
-
             p.write_text(new_src)
-            print(f"Rewrote {p}: image={n_img} subs, restartedAt={n_ts} subs, imagePullPolicy={n_pp} subs")
+            print(f"Rewrote {p}: image={n_img} subs, restartedAt={n_ts} subs")
           PY
 
           # 2. Configure git identity for the deploy-bot commit.

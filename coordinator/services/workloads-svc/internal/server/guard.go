@@ -34,6 +34,7 @@ var assignedRe = regexp.MustCompile(`^/v1/providers/([^/]+)/assigned-workloads(/
 //   - Only build-gateway, which proves itself with the dispatch token, may
 //     submit a build or a workload that belongs to one (see onlyBuildGateway).
 func MountGuarded(deps Deps, serviceToken, dispatchToken string, keys providerauth.KeyFunc) func(chi.Router) {
+	deps.keys = keys
 	guard := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			own := assignedRe.FindStringSubmatch(r.URL.Path)

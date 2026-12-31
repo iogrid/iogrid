@@ -50,7 +50,7 @@ spec:
       containers:
         - name: gateway-bff
           image: harbor.openova.io/iogrid/gateway-bff@sha256:43900be268978484226b6c4c1b06a132a6b0ffe862a7fb43b4e0f58b787def1c
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

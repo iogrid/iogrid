@@ -144,9 +144,9 @@ func testOnlyKinds(t *testing.T, s Store) {
 		}
 		_, saved := s.UpdateSchedulingConfig(ctx, cfg)
 		_, asked := s.AskForCheck(ctx, p.ID, owner, "2026-12-26")
-		_, trusted := s.SetBuildTrust(ctx, p.ID, true, admin, "yes")
+		_, trusted := s.SetBuildTrust(ctx, p.ID, true, admin, "yes", time.Time{})
 		_, said := s.ProgramSays(ctx, p.ID, ProgramWord{Version: "0.1.8"})
-		_, seen := s.UpdateLastSeen(ctx, p.ID, time.Now(), false)
+		_, seen := s.UpdateLastSeen(ctx, p.ID, p.PublicKey, time.Now(), false)
 		if err := errors.Join(saved, asked, trusted, said, seen, s.AnswerTerms(ctx, owner, TermsForPrograms, true),
 			s.SetPaused(ctx, p.ID, owner, true), s.SetPaused(ctx, p.ID, owner, false)); err != nil {
 			t.Fatal(err)
@@ -238,6 +238,64 @@ func testOnlyKinds(t *testing.T, s Store) {
 		}
 		report(t, p.ID)
 		see(t, "removed and added again", p.ID, builds...)
+	})
+
+	// The program has a new key then, see same_computer.go. The limit goes with the computer, as a stop and a pause do.
+	t.Run("set up again it keeps the limit", func(t *testing.T) {
+		// It says that it can do everything, and is silent then: else the next one is another computer.
+		setUp := func(t *testing.T, owner, name string, mark HardwareMark, key, only string) *Provider {
+			t.Helper()
+			p := &Provider{DisplayName: name, PublicKey: []byte(key), Hardware: mark}
+			if err := s.Pair(ctx, code(t, owner, only), p); err != nil {
+				t.Fatal(err)
+			}
+			report(t, p.ID)
+			if _, err := s.UpdateLastSeen(ctx, p.ID, p.PublicKey, time.Now().UTC().Add(-time.Hour), false); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		owner, mark, old := uuid.NewString(), hardware(uuid.NewString()), uuid.NewString()
+		first := setUp(t, owner, "studio", mark, old, phones)
+		if _, err := s.Hold(ctx, first.ID, true, admin, "why"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetPaused(ctx, first.ID, owner, true); err != nil {
+			t.Fatal(err)
+		}
+		for when, only := range map[string]string{"with a code without a limit": none, "with a wider one": both} {
+			setUp(t, owner, "studio", mark, uuid.NewString(), only)
+			see(t, when, first.ID, builds...)
+			if got, err := s.GetProvider(ctx, first.ID); err != nil || string(got.PublicKey) == old || !got.Held() || !got.Paused() {
+				t.Errorf("%s: it is not the entry from before with its stop and its pause: %+v, %v", when, got, err)
+			}
+		}
+		if err := s.RemoveProvider(ctx, owner, first.ID); err != nil {
+			t.Fatal(err)
+		}
+		if back := setUp(t, owner, "studio", mark, uuid.NewString(), none); back.ID != first.ID {
+			t.Error("removed and set up again it is another machine")
+		}
+		see(t, "removed and set up again", first.ID, builds...)
+		renamed := setUp(t, owner, "another name", mark, uuid.NewString(), none)
+		if renamed.ID == first.ID {
+			t.Fatal("with another name it took the entry without a question")
+		}
+		see(t, "with an entry of its own", renamed.ID, builds...)
+		see(t, "its first key again, with another person", setUp(t, uuid.NewString(), "studio", "", old, none).ID, builds...)
+
+		see(t, "another computer of the same person", setUp(t, owner, "studio", hardware(uuid.NewString()), uuid.NewString(), none).ID, all...)
+		// The mark is bound to its owner, so nobody can say that it is the same computer.
+		see(t, "a new key with another person", setUp(t, uuid.NewString(), "studio", mark, uuid.NewString(), none).ID, all...)
+
+		// Without a mark its owner is asked, and it is the same computer from his yes on.
+		first = setUp(t, uuid.NewString(), "studio", "", uuid.NewString(), phones)
+		next := setUp(t, first.OwnerUserID, "studio", "", uuid.NewString(), both)
+		see(t, "before he has said it", next.ID, phones, vpn, "iphone flag")
+		if err := s.SameComputer(ctx, first.OwnerUserID, next.ID, first.ID); err != nil {
+			t.Fatal(err)
+		}
+		see(t, "after his yes", next.ID, builds...)
 	})
 
 	t.Run("it reaches a machine that is there already, with everybody who has it", func(t *testing.T) {

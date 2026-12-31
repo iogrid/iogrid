@@ -28,6 +28,7 @@ import (
 	"connectrpc.com/connect"
 
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
@@ -61,6 +62,10 @@ type pairingRESTRequest struct {
 	// unless ChangeAccount says that the person wants the change.
 	ProviderID    string `json:"provider_id,omitempty"`
 	ChangeAccount bool   `json:"change_account,omitempty"`
+	// ComputerMark says that this is the same hardware as in an earlier pairing: a hash that the program makes of a
+	// number of the hardware (daemon/crates/transport/src/same_computer.rs). It is compared among the machines of the
+	// token's owner alone. Whatever does not look like one is none. It stands in no answer and in no log.
+	ComputerMark string `json:"computer_mark,omitempty"`
 	// Check only asks if the pairing would be accepted: 200 and {}.
 	Check bool `json:"check,omitempty"`
 }
@@ -135,8 +140,9 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	mark := store.ReadHardwareMark(in.ComputerMark)
 	if in.Check || in.ProviderID != "" {
-		if err := h.checkAccount(r.Context(), in.PairingToken, pubKey, in.ProviderID, in.ChangeAccount); err != nil {
+		if err := h.checkAccount(r.Context(), in.PairingToken, pubKey, in.ProviderID, mark, in.ChangeAccount); err != nil {
 			writePairingError(w, r, err)
 			return
 		}
@@ -153,7 +159,7 @@ func (h *RegistrationHandler) PairDaemonREST(w http.ResponseWriter, r *http.Requ
 		DisplayName:     in.DisplayName,
 	}
 
-	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr))
+	resp, err := h.pairDaemon(r.Context(), req, server.ClientIP(r.Header, r.RemoteAddr), mark)
 	if err != nil {
 		writePairingError(w, r, err)
 		return

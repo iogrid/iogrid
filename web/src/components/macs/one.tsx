@@ -17,6 +17,7 @@ import { useWallet } from "@/lib/wallet";
 import { AskUs, canAsk } from "./look";
 import { May } from "./may";
 import { Headline, Picture, Question } from "./parts";
+import { SameComputer } from "./same";
 import { InternetLine, ShareSwitch } from "./share";
 import { Agreed, NewTerms } from "./terms";
 import { ByItself, NewVersion } from "./update";
@@ -59,6 +60,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
         <ShareSwitch mac={mac} pauses={pauses} />
       </Head>
 
+      <SameComputer macs={[mac]} />
       {mac.state === "silent" ? <WhatToDo mac={mac} /> : null}
       <NewVersion mac={mac} switches={switches} again={again} />
       {/* Whoever asks us to look at it accepts them with that. */}

@@ -393,6 +393,40 @@ func TestADeviceThatIsRemovedSomewhereElse(t *testing.T) {
 	device.ends()
 }
 
+// The computer was set up again: the program from before ends everything, also what goes straight to it.
+func TestAHomeWhoseKeyCountsNoMore(t *testing.T) {
+	var is atomic.Pointer[error]
+	w := newWorld(t, &Memory{}, func(c *Config) {
+		c.Recheck = 100 * time.Millisecond
+		who := c.Home
+		c.Home = func(ctx context.Context, credential string) (string, error) {
+			if err := is.Load(); err != nil && providerauth.WantsNewest(ctx) {
+				return "", *err
+			}
+			return who(ctx, credential) // a cache has the key
+		}
+	})
+	_, credential := w.device("ann", "phone", 1)
+	home := w.home("pc-1", "ann", 9)
+	home.next("welcome")
+	device := w.end(credential, `{"t":"device","v":1}`)
+	device.say(`{"t":"connect"}`)
+	conn := home.next("meet").Conn
+	device.next("meet")
+	away := errors.New("nobody can say")
+	is.Store(&away)
+	time.Sleep(300 * time.Millisecond)
+	home.packets(conn, "it goes on")
+	if got := device.binary(5 * time.Second); got != "it goes on" {
+		t.Fatalf("while nobody can say it: %q", got)
+	}
+	is.Store(&providerauth.ErrInvalid)
+	if welcome := home.next("welcome"); welcome.Devices == nil || len(*welcome.Devices) != 0 {
+		t.Fatalf("%+v", welcome)
+	}
+	home.ends()
+}
+
 // Where a computer stands and whose it is counts as long as its line is open, and also for what goes straight to it.
 func TestAComputerThatMayNotBeUsed(t *testing.T) {
 	w := newWorld(t, &Memory{}, func(c *Config) { c.Recheck = 100 * time.Millisecond })

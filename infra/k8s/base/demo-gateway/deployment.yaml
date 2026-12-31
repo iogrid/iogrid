@@ -57,7 +57,7 @@ spec:
       containers:
         - name: demo-gateway
           image: harbor.openova.io/iogrid/demo-gateway@sha256:5f40d9e97183886a76d9e338f03bf082cc9c41204c22b6a9d22e44b4d281947e
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080

@@ -13,6 +13,7 @@ import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { useWallet } from "@/lib/wallet";
 import { OneMac } from "./one";
 import { PauseButton, Picture } from "./parts";
+import { SameComputer } from "./same";
 import { NewTerms } from "./terms";
 
 const NEW = `${PLACES.macs}/new`;
@@ -94,6 +95,7 @@ function List({ macs, pauses, switches }: { macs: HomeMac[]; pauses: Pauses; swi
           </ButtonLink>
         </div>
       </Head>
+      <SameComputer macs={macs} />
       <NewTerms macs={macs} switches={switches} />
       <Section>
         <ul className="list big" aria-label={`${count(macs.length)} of them`}>

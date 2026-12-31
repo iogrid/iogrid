@@ -119,6 +119,9 @@ type Trust struct {
 	Cut      bool   `json:"cut"`
 	Paused   bool   `json:"paused"` // by its owner on the website
 	Held     bool   `json:"held"`   // by an administrator
+	// SetUpAt is when the machine was set up again, zero if it never was. The program that is there since then knows
+	// nothing of what came before.
+	SetUpAt time.Time `json:"set_up_at"`
 	// Country is where the address of the machine is, two capital letters, "" if nobody knows.
 	Country string `json:"country"`
 	// Programs: its owner has said yes to the terms that name programs of others and AI. Until then only the owner's own go
@@ -445,6 +448,9 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
 	}
+	if live, err = d.setUpAgain(ctx, m.ProviderID, t, live); err != nil {
+		return nil, nil, err
+	}
 	limit, err := d.limit(ctx, m.ProviderID)
 	if err != nil {
 		return nil, nil, err // it could be one that may not have what it asks for
@@ -466,7 +472,7 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	}
 	// Without an answer nobody is trusted here, and the store keeps what was known: the copies of a program are kept
 	// apart by it.
-	m.Trusted, m.OwnerUserID, m.TrustUnknown = t.Trusted, t.OwnerUserID, trustErr != nil
+	m.Trusted, m.OwnerUserID, m.TrustUnknown, m.SetUpAt = t.Trusted, t.OwnerUserID, trustErr != nil, t.SetUpAt
 	// Also of one that takes nothing new at the moment: its programs go on.
 	if slices.Contains(m.Platforms, store.PlatformProgram) {
 		m.Country = t.Country

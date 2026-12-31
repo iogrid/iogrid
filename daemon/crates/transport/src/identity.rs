@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::same_computer::ComputerMark;
+
 /// Identity errors.
 #[derive(Debug, Error)]
 pub enum IdentityError {
@@ -225,13 +227,8 @@ pub struct PairingRequest {
     /// Unix, `GetComputerNameExW` on Windows) at pairing time so the
     /// coordinator does not have to fall back to `provider-<short-id>`.
     ///
-    /// Doubles as the server-side dedupe key in `PairDaemon`: when the
-    /// SAME `owner_user_id + display_name` pair re-registers (i.e. the
-    /// daemon was reinstalled / the keypair was wiped on the same host),
-    /// the coordinator UPDATES the existing row in-place instead of
-    /// INSERTing a duplicate. Without this, every re-pair from the same
-    /// machine appeared as a fresh provider in /admin/providers, once
-    /// under its name and once as `provider-<short-id>`.
+    /// It does not say which machine this is: the key does, and after that
+    /// `computer_mark`.
     ///
     /// `#[serde(default, skip_serializing_if = "String::is_empty")]` so
     /// older daemons (or test harnesses) that ship an empty string get
@@ -247,6 +244,10 @@ pub struct PairingRequest {
     /// The person wants the machine in the account of the code.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub change_account: bool,
+    /// By this the coordinator knows a computer of the same account again
+    /// that was set up anew and has a new key.
+    #[serde(default, skip_serializing_if = "ComputerMark::is_none")]
+    pub computer_mark: ComputerMark,
 }
 
 /// Read the OS hostname and normalise it for use as a provider
@@ -326,12 +327,13 @@ impl PairingClient {
         &self,
         req: serde_json::Result<serde_json::Value>,
     ) -> Result<Vec<u8>, IdentityError> {
-        let body = req
-            .map_err(|e| IdentityError::Malformed(e.to_string()))?
-            .to_string();
+        let mut req = req.map_err(|e| IdentityError::Malformed(e.to_string()))?;
         let mut tries = 1;
         loop {
-            match self.post(&body).await {
+            match self.post(&req.to_string()).await {
+                // A coordinator from before the mark takes no field that it does not know, and the
+                // code is not used then. Without the mark it answers as it always did.
+                Err(IdentityError::Refused { status: 400, .. }) if without_mark(&mut req) => {}
                 Err(IdentityError::NoAnswer(why)) if tries < PAIRING_TRIES => {
                     tracing::debug!(why, "no answer to the pairing, asking again");
                     tries += 1;
@@ -393,6 +395,12 @@ impl PairingClient {
             status => Err(no_answer(format!("HTTP {status}: {}", reason_in(answer)))),
         }
     }
+}
+
+/// Takes the mark out of a request; false if there is none in it.
+fn without_mark(req: &mut serde_json::Value) -> bool {
+    let fields = req.as_object_mut();
+    fields.is_some_and(|f| f.remove("computer_mark").is_some())
 }
 
 /// The text of `{"error": "..."}`, or else the start of what came.

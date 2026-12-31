@@ -90,7 +90,8 @@ type computers struct {
 	mu      sync.Mutex
 	stopped string
 	silent  bool
-	limited bool // the computer `home` may do no programs
+	limited bool  // the computer `home` may do no programs
+	newest  error // what whoever wants the key of this moment gets, while a cache has the old one
 }
 
 func (c *computers) Key(ctx context.Context, id string) ([]byte, error) {
@@ -98,6 +99,9 @@ func (c *computers) Key(ctx context.Context, id string) ([]byte, error) {
 	defer c.mu.Unlock()
 	if c.silent {
 		return nil, errors.New("nobody can say")
+	}
+	if c.newest != nil && providerauth.WantsNewest(ctx) {
+		return nil, c.newest
 	}
 	key, err := publicKey(ctx, id)
 	if c.limited && id == home {
@@ -116,6 +120,12 @@ func (c *computers) set(stopped string, silent bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stopped, c.silent = stopped, silent
+}
+
+func (c *computers) says(newest error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.newest = newest
 }
 
 // A computer gets a limit without programs while its line stands: the line ends, and it gets no other one. Nobody else
@@ -790,6 +800,23 @@ type deaf struct{ *table }
 func (deaf) Sign(context.Context, string, uint64) (bool, error) { return false, errors.New("away") }
 
 // An old line does not stay for a request that never ends, also when no database says that there is a newer one.
+// The computer was set up again, and the program from before still has its line.
+func TestALineEndsWithItsKey(t *testing.T) {
+	t.Parallel()
+	of := &computers{}
+	p := newPodWith(t, &table{}, of)
+	c := newComputer(t, p, "", echo)
+	of.says(errors.New("nobody can say"))
+	time.Sleep(p.of(askEvery + askEvery/2))
+	if !p.Alive(home) {
+		t.Fatal("it ends although nobody has said that its key counts no more")
+	}
+	of.says(providerauth.ErrInvalid)
+	if why := c.overWith(t); why != "" || p.Alive(home) {
+		t.Errorf("%q, %v", why, p.Alive(home))
+	}
+}
+
 func TestAnOldLineHasItsTime(t *testing.T) {
 	t.Parallel()
 	p := newPod(t, deaf{&table{}})

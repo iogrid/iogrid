@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -11,7 +12,7 @@ import (
 // Leaver is what both stores can do for an owner who has deleted the account: every computer is
 // given back as if they had pressed it, no code of theirs pairs one any more, and what would say
 // who and where they were goes: names, addresses, places, hours, what each computer has said
-// about itself for AI, and what they answered to the terms for owners. It returns every computer they ever had. What a computer did and earned stays under its number. It can be repeated.
+// about itself for AI, the mark of its hardware, and what they answered to the terms for owners. It returns every computer they ever had. What a computer did and earned stays under its number. It can be repeated.
 type Leaver interface {
 	EndOwner(ctx context.Context, owner string) (machines []string, err error)
 }
@@ -37,6 +38,12 @@ func (m *memStore) EndOwner(ctx context.Context, owner string) ([]string, error)
 		}
 		m.mu.Lock()
 		m.providers[id].DisplayName, m.providers[id].NetworkInfo = "", NetworkInfo{}
+		m.providers[id].mark, m.providers[id].sameAs = nil, ""
+		m.providers[id].twoComputers, m.providers[id].oldKeySeenAt = false, time.Time{}
+		m.providers[id].before = slices.Clone(m.providers[id].before)
+		for i := range m.providers[id].before {
+			m.providers[id].before[i].Key = []byte{}
+		}
 		delete(m.configs, id)
 		delete(m.listeners, id)
 		m.ai = slices.DeleteFunc(m.ai, func(c AIComputer) bool { return c.ProviderID == id })
@@ -77,8 +84,15 @@ func (p *pgStore) EndOwner(ctx context.Context, owner string) ([]string, error) 
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			UPDATE providers SET display_name = '', public_ip = NULL, asn = NULL, isp = NULL, throughput_mbps = NULL, latency_ms = NULL,
-			                     region_slug = NULL, region_name = NULL, country_code = NULL
+			                     region_slug = NULL, region_name = NULL, country_code = NULL,
+			                     computer_mark = NULL, maybe_same_as = NULL, two_computers = FALSE, old_key_seen_at = NULL
 			 WHERE owner_user_id = $1 AND removed_at IS NOT NULL`, id); err != nil {
+			return err
+		}
+		// Until when what it had earned was good to be paid stays, like what it earned.
+		if _, err := tx.Exec(ctx, `
+			UPDATE programs_before SET public_key = ''
+			 WHERE provider_id IN (SELECT id FROM providers WHERE owner_user_id = $1 AND removed_at IS NOT NULL)`, id); err != nil {
 			return err
 		}
 		for _, table := range []string{"scheduling_configs", "ai_computers", "ai_listeners", "proofs", "room_challenges", "rooms"} {

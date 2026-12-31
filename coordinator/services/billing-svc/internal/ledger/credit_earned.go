@@ -35,9 +35,18 @@ func toWallet(owner string) string {
 type Outside interface {
 	// FirstWorkspace is the oldest workspace that a person owns, uuid.Nil when he owns none.
 	FirstWorkspace(ctx context.Context, owner uuid.UUID) (uuid.UUID, error)
-	// GoodMac is false for a Mac that ioGrid has stopped, or does not trust with builds.
-	GoodMac(ctx context.Context, mac uuid.UUID) (bool, error)
+	// GoodMac says how much of what a Mac has earned is good. All of it for a Mac that ioGrid trusts with builds.
+	// Nothing, the zero time, for one that it has stopped or does not trust. For one that was set up again since,
+	// what it had begun until then: the program that earned it was in order.
+	GoodMac(ctx context.Context, mac uuid.UUID) (all bool, until time.Time, err error)
 }
+
+// always is after everything that a Mac can begin.
+var always = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// begun is when the work of a row of earning_now e with its hold h began. It is booked some time after its end, and a
+// Mac may have been set up again in between.
+const begun = `CASE h.kind WHEN 'ai' THEN h.created_at ELSE greatest(e.closed_at - make_interval(mins => e.minutes), h.created_at) END`
 
 // Credits lets Watch put earnings into balances. Without it they stay payable.
 func (l *Ledger) Credits(outside Outside) { l.outside = outside }
@@ -95,19 +104,33 @@ func (l *Ledger) creditEarnings(ctx context.Context) error {
 
 // creditOwner looks which of his Macs are good and where his balance is, before any lock is taken.
 func (l *Ledger) creditOwner(ctx, asking context.Context, o whoEarned) error {
-	var good []uuid.UUID
+	good := map[uuid.UUID]time.Time{} // until when what it began is good
 	var unknown error
 	for _, mac := range o.Macs {
-		switch ok, err := l.outside.GoodMac(asking, mac); {
+		all, until, err := l.outside.GoodMac(asking, mac)
+		switch {
 		case err != nil: // what this one earned waits, that of the others does not
 			unknown = fmt.Errorf("nobody knows whether Mac %s is good: %w", mac, err)
-		case ok:
-			good = append(good, mac)
-		default:
-			if err := l.Raise(ctx, "earning_stays", mac.String(), "Mac "+mac.String()+" is stopped or not trusted. What it has earned "+
-				"does not go into the balance of its owner, "+o.Owner.String()+", until the Mac is trusted. If it is not his, refund the builds."); err != nil {
-				return err
-			}
+			continue
+		case all:
+			good[mac] = always
+			continue
+		case !until.IsZero():
+			good[mac] = until
+		}
+		var stays bool
+		if err := l.pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT FROM earning_now e JOIN credit_hold h ON h.build_id = e.build_id
+			                WHERE e.owner_user_id = $1 AND e.provider_id = $2 AND e.state = 'payable' AND e.network = $3 AND e.amount > 0
+			                  AND `+begun+` > $4)`, o.Owner, mac, Network, until).Scan(&stays); err != nil {
+			return err
+		}
+		if !stays {
+			continue
+		}
+		if err := l.Raise(ctx, "earning_stays", mac.String(), "Mac "+mac.String()+" is stopped or not trusted. What it has earned "+since(until)+
+			"does not go into the balance of its owner, "+o.Owner.String()+", until the Mac is trusted. If it is not his, refund the builds."); err != nil {
+			return err
 		}
 	}
 	if len(good) == 0 {
@@ -126,11 +149,22 @@ func (l *Ledger) creditOwner(ctx, asking context.Context, o whoEarned) error {
 	return unknown
 }
 
-// credit puts all that these Macs of an owner have earned, and that is payable, into the balance of
-// a workspace. The locks are taken in the order of the whole ledger: his wallet, the account, the
+func since(until time.Time) string {
+	if until.IsZero() {
+		return ""
+	}
+	return "since " + until.UTC().Format("2006-01-02 15:04") + " UTC, when it was set up again, "
+}
+
+// credit puts all that these Macs of an owner have earned until the time of each, and that is payable, into the
+// balance of a workspace. The locks are taken in the order of the whole ledger: his wallet, the account, the
 // earnings. The first is the one under which a payout to his wallet is approved, by this version and
 // by the one before: one of the two finds the parts taken. What was read before the lock is read again.
-func (l *Ledger) credit(ctx context.Context, owner, workspace uuid.UUID, macs []uuid.UUID) error {
+func (l *Ledger) credit(ctx context.Context, owner, workspace uuid.UUID, good map[uuid.UUID]time.Time) error {
+	macs, untils := make([]uuid.UUID, 0, len(good)), make([]time.Time, 0, len(good))
+	for mac, until := range good {
+		macs, untils = append(macs, mac), append(untils, until)
+	}
 	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		if err := lockWallet(ctx, tx, owner); err != nil {
 			return err
@@ -146,11 +180,13 @@ func (l *Ledger) credit(ctx context.Context, owner, workspace uuid.UUID, macs []
 		var parts []int
 		var amount int64
 		if err := tx.QueryRow(ctx, `
-			SELECT coalesce(array_agg(build_id ORDER BY build_id, part), '{}'), coalesce(array_agg(part ORDER BY build_id, part), '{}'),
-			       coalesce(sum(amount), 0)::bigint
-			  FROM earning_now
-			 WHERE owner_user_id = $1 AND state = 'payable' AND network = $2 AND amount > 0 AND provider_id = ANY ($3)`,
-			owner, Network, macs).Scan(&builds, &parts, &amount); err != nil || amount == 0 {
+			SELECT coalesce(array_agg(e.build_id ORDER BY e.build_id, e.part), '{}'), coalesce(array_agg(e.part ORDER BY e.build_id, e.part), '{}'),
+			       coalesce(sum(e.amount), 0)::bigint
+			  FROM earning_now e
+			  JOIN credit_hold h ON h.build_id = e.build_id
+			  JOIN unnest($3::uuid[], $4::timestamptz[]) AS good (mac, until) ON good.mac = e.provider_id
+			 WHERE e.owner_user_id = $1 AND e.state = 'payable' AND e.network = $2 AND e.amount > 0 AND `+begun+` <= good.until`,
+			owner, Network, macs, untils).Scan(&builds, &parts, &amount); err != nil || amount == 0 {
 			return err
 		}
 		// The database looks at the end of the transaction whether the four fit together (earning_credit_fits).

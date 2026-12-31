@@ -10,11 +10,12 @@ const ofTheirs = `x.provider_id IN (SELECT id FROM providers WHERE owner_user_id
 
 // keptOf is what this service keeps about the owner of computers, for the file that they get when they ask to see it.
 var keptOf = []kept.Table{
-	{Name: "providers", What: "Your computers", Whose: `x.owner_user_id = the_person`, Without: "public_key build_trusted_by build_trusted_key"},
+	{Name: "providers", What: "Your computers", Whose: `x.owner_user_id = the_person`, Without: "public_key build_trusted_by build_trusted_key computer_mark"},
 	{Name: "pairing_tokens", What: "When you have connected a computer", Whose: `x.owner_user_id = the_person`, Without: "token", Newest: "issued_at"},
 	{Name: "owner_terms", What: "Your answers to our terms for owners", Whose: `x.owner_user_id = the_person`},
 	{Name: "scheduling_configs", What: "What you allow on your computers", Whose: ofTheirs},
 	{Name: "programs", What: "The ioGrid program on your computers", Whose: ofTheirs},
+	{Name: "programs_before", What: "The ioGrid programs that your computers had before they were set up again", Whose: ofTheirs, Without: "public_key"},
 	{Name: "build_checks", What: "When you have asked us to check a computer, and our answer", Whose: ofTheirs, Without: "answered_by"},
 	{Name: "held_computers", What: "Computers of yours that we have stopped, and why", Whose: `x.public_key IN (SELECT public_key FROM providers WHERE owner_user_id = the_person)`,
 		Without: "public_key held_by"},

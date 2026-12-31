@@ -30,7 +30,7 @@ func TestBuildTrust(t *testing.T) {
 	}
 	mark := func(to bool) {
 		t.Helper()
-		got, err := s.SetBuildTrust(ctx, p.ID, to, admin, "agreed with the owner")
+		got, err := s.SetBuildTrust(ctx, p.ID, to, admin, "agreed with the owner", time.Time{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,15 +61,18 @@ func TestBuildTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	trusted(false, "suspended")
-	if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "x"); !errors.Is(err, ErrNotTrustable) {
+	if _, err := s.SetBuildTrust(ctx, p.ID, true, admin, "x", time.Time{}); !errors.Is(err, ErrNotTrustable) {
 		t.Fatalf("marking a suspended one: %v", err)
 	}
 
-	// Another machine of the same owner takes the row over.
-	got.Status, got.PublicKey = StatusActive, []byte("key-2")
+	// The row has another key, however that came: the mark was for the one before. How a machine gets a new key is
+	// in same_computer_test.go.
+	got.Status = StatusActive
 	if err := put(ctx, s, got); err != nil {
 		t.Fatal(err)
 	}
+	trusted(true, "active again")
+	s.(*memStore).providers[p.ID].PublicKey = []byte("key-2")
 	trusted(false, "with another key")
 	mark(true)
 	trusted(true, "marked again")
@@ -77,7 +80,7 @@ func TestBuildTrust(t *testing.T) {
 	trusted(false, "after the mark was taken")
 
 	for _, id := range []string{uuid.NewString(), "no-uuid"} {
-		if _, err := s.SetBuildTrust(ctx, id, true, admin, "x"); !errors.Is(err, ErrNotFound) {
+		if _, err := s.SetBuildTrust(ctx, id, true, admin, "x", time.Time{}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("unknown provider: %v", err)
 		}
 	}

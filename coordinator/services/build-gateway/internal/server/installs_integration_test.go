@@ -64,6 +64,7 @@ type phones struct {
 
 	mu      sync.Mutex
 	trusted map[string]time.Time // since when, by the Mac
+	before  []install.Period     // of all Macs
 	away    error                // of who knows that
 	ended   []string             // the workspaces whose demos end
 	demos   error                // of who ends them
@@ -74,10 +75,18 @@ func (p *phones) later(d time.Duration)        { p.ahead.Add(int64(d)) }
 func (p *phones) trust(id string, t time.Time) { p.mu.Lock(); defer p.mu.Unlock(); p.trusted[id] = t }
 func (p *phones) askingFails(err error)        { p.mu.Lock(); defer p.mu.Unlock(); p.away = err }
 
-func (p *phones) trustedSince(_ context.Context, id string) (time.Time, error) {
+func (p *phones) trustOf(_ context.Context, id string) (install.Trust, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.trusted[id], p.away
+	return install.Trust{Since: p.trusted[id], Before: p.before}, p.away
+}
+
+// setUpAgain is what a Mac that is trusted looks like after that: the mark has ended.
+func (p *phones) setUpAgain(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.before = append(p.before, install.Period{From: p.trusted[id], Until: time.Now()})
+	delete(p.trusted, id)
 }
 
 func (p *phones) endDemos(_ context.Context, workspace string) error {
@@ -126,7 +135,7 @@ func newPhones(t *testing.T, limits install.Limits, logger *slog.Logger) *phones
 	v.Add("key-of-ada", auth.Identity{WorkspaceID: "ada", Plan: "free"})
 	v.Add("key-of-bob", auth.Identity{WorkspaceID: "bob", Plan: "free"})
 	for i := range p.pods {
-		p.installs[i] = install.New(install.Options{Store: st, Builds: p.builds, Storage: p.files, TrustedSince: p.trustedSince, Limits: limits, Now: p.now, Logger: logger})
+		p.installs[i] = install.New(install.Options{Store: st, Builds: p.builds, Storage: p.files, Trust: p.trustOf, Limits: limits, Now: p.now, Logger: logger})
 		t.Cleanup(func() { _ = p.installs[i].Close(ctx) })
 		r := chi.NewRouter()
 		r.Use(sharedserver.BodySize(server.LargerBodies))
@@ -861,6 +870,27 @@ func TestInstalls_TrustIsAskedEachTime(t *testing.T) {
 	p.redeem(ref)
 }
 
+// A Mac that is set up again loses its mark. What it had built before that stays good: a link that is there, a link
+// that is made later, also when the results have gone. What it builds afterwards gets none.
+func TestInstalls_TheMacWasSetUpAgain(t *testing.T) {
+	p := newPhones(t, install.Limits{}, nil)
+	const links = "/v1/builds/%s/install-links"
+	ready, untouched := p.build("key-of-ada", demoApp("org.example.demo", "1.0")), p.build("key-of-ada", demoApp("org.example.two", "1.0"))
+	ref := p.link("key-of-ada", ready)
+	p.setUpAgain(mac)
+	p.wants("a link from before", 200, "", "POST", "/v1/install-links/lookup", "", refBody(ref))
+	p.redeem(ref)
+	p.redeem(p.link("key-of-ada", ready))
+	p.redeem(p.link("key-of-ada", untouched))
+	later := p.build("key-of-ada", demoApp("org.example.later", "1.0"))
+	p.wants("a build of the new program", 422, "mac_not_trusted", "POST", fmt.Sprintf(links, later), "key-of-ada", "")
+	// An administrator says no: that ends all of it.
+	p.mu.Lock()
+	p.before = nil
+	p.mu.Unlock()
+	p.wants("after a no", 422, "mac_not_trusted", "POST", fmt.Sprintf(links, ready), "key-of-ada", "")
+}
+
 // Behind gateway-bff the person is signed in. The route takes the service token only, and not
 // from outside.
 func TestInstalls_SignedIn(t *testing.T) {
@@ -972,10 +1002,10 @@ func TestInstalls_TheFileStaysWhileItIsNeeded(t *testing.T) {
 	stored("without the results of the build", 1)
 	p.wants("the file", 200, "", "GET", "/v1/installs/current/app", in.Key, "")
 	in = p.redeem(p.link("key-of-ada", build)) // and a new link for it goes as well
-	since, _ := p.trustedSince(ctx, mac)
+	trust, _ := p.trustOf(ctx, mac)
 	p.trust(mac, time.Time{})
 	p.wants("its Mac is not trusted any more", 422, "mac_not_trusted", "POST", "/v1/builds/"+build+"/install-links", "key-of-ada", "")
-	p.trust(mac, since)
+	p.trust(mac, trust.Since)
 	p.later(360 * 24 * time.Hour)
 	stored("after 360 days", 1)
 	p.wants("a sign of life", 200, "", "GET", "/v1/installs/current/app", in.Key, "")

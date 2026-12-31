@@ -227,7 +227,7 @@ func TestPass_AProofThatCannotBeCheckedNow(t *testing.T) {
 func TestPass_SaysWhetherTheOwnerIsChecked(t *testing.T) {
 	b := newBench(t)
 	for _, checked := range []bool{true, false} {
-		if _, err := b.store.SetBuildTrust(t.Context(), b.computer, checked, uuid.NewString(), "looked at"); err != nil {
+		if _, err := b.store.SetBuildTrust(t.Context(), b.computer, checked, uuid.NewString(), "looked at", time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 		if p, err := b.ask(t, Ask{Room: roomKey, Version: "0.1.10"}); err != nil || p.Checked != checked || p.Level != room.Standard {

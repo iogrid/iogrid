@@ -18,7 +18,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/dispatcher"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -50,6 +52,9 @@ type DispatchHandler struct {
 	// customer-facing build record. Set in main.go from
 	// BUILD_GATEWAY_INTERNAL_URL + BUILD_GATEWAY_DISPATCH_TOKEN.
 	BuildGateway BuildGatewayForwarder
+
+	// Keys are asked again and again whether the credential that has opened a stream still counts. nil: nobody asks.
+	Keys providerauth.KeyFunc
 }
 
 // pingInterval is how often a daemon hears from us on an idle stream. The daemon
@@ -63,7 +68,7 @@ const pingsPerCheck = 12
 // errNotAllowed ends the stream of one that may not, see dispatcher.D.Allowed. Its program then
 // tries again ever more rarely.
 var errNotAllowed = connect.NewError(connect.CodeUnauthenticated,
-	errors.New("its owner has removed this machine from his account, or it needs a newer version of this program"))
+	errors.New("its owner has removed this machine from his account or set it up again, or it needs a newer version of this program"))
 
 // StopTime is for how long the service goes on after it was told to stop: for
 // calls that still come here, and for the open tunnels. A home without a tunnel
@@ -190,6 +195,13 @@ func (h *DispatchHandler) Dispatch(
 		Snapshot:     snapshotFromHello(providerID, dh),
 		NothingNew:   !takesNew,
 		Limit:        h.Dispatcher.LimitNow(ctx, providerID),
+		Counts: func(ctx context.Context) bool {
+			if h.Keys == nil {
+				return true
+			}
+			_, err := providerauth.Verify(providerauth.Newest(ctx), svcauth.Bearer(stream.RequestHeader()), h.Keys)
+			return !errors.Is(err, providerauth.ErrInvalid)
+		},
 		Send: func(a *dispatcher.Assignment) error {
 			w, err := h.Store.GetWorkload(ctx, a.WorkloadID)
 			if err != nil {

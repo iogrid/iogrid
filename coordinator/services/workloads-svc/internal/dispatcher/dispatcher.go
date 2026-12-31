@@ -73,6 +73,8 @@ type Connection struct {
 	NothingNew bool
 	// Limit is what the machine may do, whatever Snapshot says. Under the lock like NothingNew.
 	Limit providerauth.Limit
+	// Counts says whether the credential that has opened the stream still does, see Check. nil: it does.
+	Counts func(ctx context.Context) bool
 }
 
 // Assignment is what we push down the stream. The dispatcher.D registers
@@ -307,7 +309,8 @@ func (d *D) LookupAssignmentProvider(ctx context.Context, attemptID string) stri
 // IOS_BUILD-capable provider invisible to the scheduler ("no eligible
 // provider"). To be robust to stream ordering we UNION the capability flags
 // of any existing connection into the incoming one, so a capability
-// advertised on ANY concurrent stream sticks. Each connection is stamped with
+// advertised on ANY concurrent stream sticks. One of the program from before is
+// no such stream: Allowed has dropped it. Each connection is stamped with
 // a monotonically increasing seq so Unregister can tell whether it owns the
 // slot (a stale stream's deferred Unregister must not evict the live one).
 func (d *D) Register(c *Connection) {

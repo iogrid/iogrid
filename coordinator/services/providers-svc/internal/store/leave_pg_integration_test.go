@@ -24,7 +24,7 @@ func TestPgStore_EndOwner(t *testing.T) {
 // theirFile looks at what an owner gets who asks what is kept about them: every table, and nothing of the owner beside.
 func theirFile(t *testing.T, pool *pgxpool.Pool, owner string, mac *Provider) {
 	t.Helper()
-	erasetest.Shows(t, pool, keptOf, map[string]string{"program_orders": "what an operator has ordered for computers"}, "")
+	erasetest.Shows(t, pool, keptOf, map[string]string{"program_orders": "what an operator has ordered for computers"}, "providers.old_key_seen_at")
 
 	other, _, _ := leaver(t, NewPostgres(pool))
 	operator := uuid.NewString()
@@ -32,6 +32,7 @@ func theirFile(t *testing.T, pool *pgxpool.Pool, owner string, mac *Provider) {
 		`INSERT INTO held_computers VALUES ($1, now(), $2, 'It is broken')`:                                             {mac.PublicKey, operator},
 		`INSERT INTO programs (provider_id, version) VALUES ($1, '0.1.0') ON CONFLICT DO NOTHING`:                       {mac.ID},
 		`INSERT INTO earnings_entries (provider_id, workload_type, micros) VALUES ($1, 'ios-build', 5)`:                 {mac.ID},
+		`INSERT INTO programs_before (provider_id, ended_at, public_key, earned) VALUES ($1, now(), '\x7a6f65', true)`:  {mac.ID},
 		`INSERT INTO proofs (provider_id, level) VALUES ($1, 'sealed')`:                                                 {mac.ID},
 		`INSERT INTO room_challenges VALUES ($1, 'run-1', '\x7a6f65', now())`:                                           {mac.ID},
 		`INSERT INTO rooms VALUES ('run-1', $1, 'order-of-another', '\x7a6f65', 'sealed', true, '0.1.0', now(), now())`: {mac.ID},
@@ -81,6 +82,7 @@ func TestPgStore_NothingIsLeftOfAnOwner(t *testing.T) {
 		"earnings_entries": "the number of a computer and what it did",
 		"held_computers":   "the key of a computer that an administrator has stopped, and why; it stays, so that the computer cannot come back under another account",
 		"programs":         "the number of a computer and its version",
+		"programs_before":  "the number of a computer and until when what it had earned was good; EndOwner empties the key",
 		"program_orders":   "what an operator has ordered for computers",
 		"proofs":           "the last proof a computer showed of itself, by its provider id; EndOwner deletes it with the computer",
 		"room_challenges":  "what a proof must cover, by the computer's provider id; EndOwner deletes it with the computer",

@@ -289,9 +289,9 @@ func (h *Hub) check(ctx context.Context, l *line, known []string) error {
 		case <-time.After(h.cfg.Recheck):
 		}
 		if l.home {
-			if _, err := h.cfg.Home(ctx, l.credential); errors.Is(err, providerauth.ErrInvalid) {
+			if _, err := h.cfg.Home(providerauth.Newest(ctx), l.credential); errors.Is(err, providerauth.ErrInvalid) {
 				h.shut(ctx, l)
-				return errors.New("way: the computer may not connect any more")
+				return errors.New("way: the computer was set up again, or may not connect any more")
 			}
 			if is, err := h.cfg.Computer(ctx, l.id); err == nil && (is.Owner != l.account || h.bars(l.account, is) != l.barred) {
 				h.shut(ctx, l)

@@ -31,7 +31,8 @@ export const today = (iso: string) => new Date(iso).toDateString() === new Date(
 /** "09:12", and with the day when that was not today. */
 export const onThatDay = (iso: string) => (today(iso) ? clock(iso) : `${day(Date.parse(iso))}, ${clock(iso)}`);
 
-const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
+/** "at 09:12", "on 24 December, 09:12". */
+export const when = (iso: string) => `${today(iso) ? "at" : "on"} ${onThatDay(iso)}`;
 
 const nano = (amount: string) => (/^\d+$/.test(amount) ? BigInt(amount) : 0n);
 
@@ -139,6 +140,9 @@ export function limitOf(m: HomeMac): string | undefined {
   return `This ${it} ${what}. No switch here or on the ${it} changes that. To use it for more, write to us at support@iogrid.org.`;
 }
 
+/** So the reason begins where nobody has said no: the look before belonged to the program that was there (same_computer.go). */
+const SET_UP_AGAIN = "it was set up again";
+
 /** Whether ioGrid has looked at it, before phones and private apps come. */
 function look(m: HomeMac): Says {
   const { askedAt, answeredAt, reason } = m.about.check ?? {};
@@ -146,6 +150,14 @@ function look(m: HomeMac): Says {
   const until = m.about.phonesAlone && !m.about.does.iphone ? "Until then nothing runs on it." : "Until then it builds only apps whose code is public.";
   if (askedAt && !answeredAt) {
     return { before: "We look at", text: `You asked ${when(askedAt)}, and the answer comes here within a day. ${until}`, short: "we look at it" };
+  }
+  if (answeredAt && reason?.startsWith(SET_UP_AGAIN)) {
+    return {
+      is: "waits for our look.",
+      text: `It was set up again, so we have to look at it once more. Ask us, the answer comes within a day. ${until}`,
+      step: "Ask us to look",
+      short: "ask us to look",
+    };
   }
   if (answeredAt) {
     return { is: phones ? "is not ready for phones." : "is not ready for private apps.", text: `We looked at it and said no: ${sentence(reason ?? "ask us why.")}`, step: "Ask again", short: "not yet" };

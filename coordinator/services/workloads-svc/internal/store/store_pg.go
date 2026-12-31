@@ -484,6 +484,15 @@ func (p *pgStore) KindsOfBuilds(ctx context.Context, since time.Time) ([]*Worklo
 }
 
 func (p *pgStore) SaveMac(ctx context.Context, m *Mac) error {
+	if !m.SetUpAt.IsZero() {
+		if _, err := p.pool.Exec(ctx, `
+			UPDATE build_macs
+			   SET last_poll_at = CASE WHEN last_poll_at >= $2 THEN last_poll_at END,
+			       program_poll_at = CASE WHEN program_poll_at >= $2 THEN program_poll_at END
+			 WHERE provider_id = $1 AND (last_poll_at < $2 OR program_poll_at < $2)`, m.ProviderID, m.SetUpAt); err != nil {
+			return fmt.Errorf("forget what the program from before has said: %w", err)
+		}
+	}
 	mib := m.MemoryMiB
 	if !m.SaysMemory {
 		mib = saysNoMemory
