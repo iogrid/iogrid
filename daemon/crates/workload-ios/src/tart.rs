@@ -22,7 +22,7 @@ use crate::Settings;
 /// A macOS guest does not start with fewer.
 pub(crate) const FEWEST_CPUS: usize = 4;
 pub(crate) const CLONE_LIMIT: Duration = Duration::from_secs(600);
-const COMMAND_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const COMMAND_LIMIT: Duration = Duration::from_secs(60);
 const EXEC_LIMIT: Duration = Duration::from_secs(20);
 /// Seconds a VM gets to shut down before Tart kills it.
 pub(crate) const STOP_GRACE: &str = "5";
@@ -130,7 +130,7 @@ pub(crate) struct Offer {
 }
 
 /// Why this Mac can build nothing now.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotReady {
     /// It is getting ready by itself: an image is on its way.
     Preparing(String),
@@ -284,7 +284,7 @@ impl Tart {
     }
 
     /// Can a VM be started on this Mac, whatever is in it?
-    async fn can_start(&self) -> Result<(), NotReady> {
+    pub(crate) async fn can_start(&self) -> Result<(), NotReady> {
         let tools = &self.images.tools;
         mac::protection(tools)?;
         mac::versions(tools).await?;
@@ -709,7 +709,7 @@ impl Images {
         let until = Instant::now() + self.limits.boot;
         loop {
             if run.has_ended() {
-                return Err(self.why_it_ended(name, run).await);
+                return Err(self.why_it_ended(name, run, ended::REPORT_LIMIT).await);
             }
             let place = Place::Vm {
                 tools: Box::new(self.tools.clone()),
@@ -729,19 +729,25 @@ impl Images {
         }
     }
 
-    /// Why a VM has ended that nobody has stopped. Something is always said.
-    async fn why_it_ended(&self, name: &str, run: &mut Running) -> String {
+    /// Why a VM has ended that nobody has stopped. Something is always said. For so long it waits for the report of
+    /// a crash.
+    pub(crate) async fn why_it_ended(
+        &self,
+        name: &str,
+        run: &mut Running,
+        waits: Duration,
+    ) -> String {
         let (words, end) = (run.last_words(), run.end().await);
         let mut how: Vec<String> = end.iter().map(End::to_string).collect();
         if !self.macos_version.is_empty() {
             how.push(format!("macOS {}", self.macos_version));
         }
         // macOS writes it only after the end.
-        let until = Instant::now() + ended::REPORT_LIMIT;
+        let until = Instant::now() + waits;
         let crash = loop {
             let crash = ended::crash(&self.tools.reports, run.since);
-            let waits = matches!(crash, Ok(None)) && end.is_none_or(End::is_strange);
-            if !waits || Instant::now() > until {
+            let may_come = matches!(crash, Ok(None)) && end.is_none_or(End::is_strange);
+            if !may_come || Instant::now() >= until {
                 break crash;
             }
             tokio::time::sleep(self.limits.pause).await;

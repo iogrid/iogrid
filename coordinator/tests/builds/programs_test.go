@@ -56,6 +56,7 @@ type runOnComputer struct {
 	ProgramID string `json:"program_id"`
 	Copy      int
 	Image     string
+	Processor string
 	Arguments []string
 	Settings  map[string]string
 }
@@ -94,10 +95,15 @@ func (c *computer) stays(t *testing.T) {
 }
 
 // gets polls until there is a run for it.
-func (c *computer) gets(t *testing.T) (r runOnComputer) {
+func (c *computer) gets(t *testing.T) runOnComputer {
+	t.Helper()
+	return c.getsWith(t, takesPrograms)
+}
+
+func (c *computer) getsWith(t *testing.T, query string) (r runOnComputer) {
 	t.Helper()
 	eventually(t, "a run for the computer", func() bool {
-		got := c.polls(t, takesPrograms)
+		got := c.polls(t, query)
 		if len(got) == 1 {
 			r = got[0]
 		}
@@ -275,20 +281,22 @@ func programs(t *testing.T, w *world) {
 }
 
 // programNobodyCanRun: each computer hands it back in the words of the ioGrid program. After three of them it is
-// over, and has cost nothing.
+// over, and has cost nothing. The order names no processor and its image is for both kinds, so both get it.
 func programNobodyCanRun(t *testing.T, w *world) {
 	before := w.balance(t, w.apiKey)
 	p := w.programs(t, "POST", "", `{"image":"`+someImage+`","stays":true}`, 201)
 	for i := range 3 {
 		c := &computer{w.mac(t, 1), fmt.Sprintf("192.0.2.%d", 11+i)}
 		c.agrees(t)
-		run := c.gets(t)
-		if run.ProgramID != p.ID {
+		chip := []string{"amd64", "arm64", "amd64"}[i]
+		asks := strings.Replace(takesPrograms, "processor=amd64", "processor="+chip, 1)
+		run := c.getsWith(t, asks)
+		if run.ProgramID != p.ID || run.Processor != chip {
 			t.Fatalf("computer %d got %+v", i, run)
 		}
 		c.reports(t, run, `{"status":"running","stage":"fetching"}`)
 		c.reports(t, run, `{"status":"failed","exit_code":-1,"failure":"owner","retry":true}`)
-		if got := c.polls(t, takesPrograms); len(got) != 0 {
+		if got := c.polls(t, asks); len(got) != 0 {
 			t.Fatalf("the computer that has handed it back got %+v", got)
 		}
 	}

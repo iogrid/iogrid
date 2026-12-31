@@ -238,7 +238,7 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 	if len(o.Settings) > 0 {
 		o.SettingNames = []string{someSettings}
 	}
-	o.Image, o.Arguments, o.Settings = image.Name, nil, nil
+	o.Image, o.Processor, o.Arguments, o.Settings = image.Name, image.Processor, nil, nil
 	p.Order = o
 
 	// The lease keeps the pods away until the credit for the first run is there.
@@ -280,7 +280,7 @@ func (s *Service) Order(ctx context.Context, c Customer, orderKey string, o Orde
 // image is what p runs: that of a registry, or one of our own models on a Mac's own chip.
 func (s *Service) image(ctx context.Context, p *program, o Order) (Image, error) {
 	if strings.HasPrefix(o.Image, ownAI) {
-		return Image{Name: o.Image}, o.ownAI(p.Ours)
+		return Image{Name: o.Image, Processor: o.Processor}, o.ownAI(p.Ours)
 	}
 	if err := s.lookups.enter(ctx, p.WorkspaceID, s.now()); err != nil {
 		return Image{}, err

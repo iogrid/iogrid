@@ -1,4 +1,4 @@
-//! Fetches an image from its registry and hands it to containerd.
+//! Fetches an image from its registry, for the place that starts it.
 //!
 //! A customer has written the name of that registry. So a stranger says where a part lies, who gives out the
 //! token and what the parts are, and none of that may lead to this computer or into its home. There is one way
@@ -15,7 +15,6 @@ use bytes::Buf;
 use iogrid_routing::egress::{not_public, EgressGuard};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{header, redirect, Client, ClientBuilder, Response, StatusCode, Url};
-use rustix::fs::{fallocate, FallocateFlags};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -44,19 +43,19 @@ const NOT_FOR_EVERYBODY: &str = "it is not in a registry that everybody can read
 
 /// The only way from here to a registry. See the top of this file.
 #[derive(Clone)]
-pub(super) struct Internet {
+pub(crate) struct Internet {
     client: Client,
     /// Knows what belongs to this home, also seen from outside, and what only its VPN reaches.
     home: Arc<EgressGuard>,
 }
 
 impl Internet {
-    pub(super) fn new(home: Arc<EgressGuard>) -> Result<Self, String> {
+    pub(crate) fn new(home: Arc<EgressGuard>) -> Result<Self, String> {
         Self::with(Client::builder(), home)
     }
 
     /// A test gives one that knows a name and a certificate more. What is not allowed stays so.
-    pub(super) fn with(client: ClientBuilder, home: Arc<EgressGuard>) -> Result<Self, String> {
+    pub(crate) fn with(client: ClientBuilder, home: Arc<EgressGuard>) -> Result<Self, String> {
         let client = client
             .user_agent(concat!("iogridd/", env!("CARGO_PKG_VERSION")))
             .https_only(true)
@@ -152,7 +151,7 @@ fn words(e: &(dyn std::error::Error + 'static)) -> String {
 }
 
 /// Why an archive is not written to its end.
-pub(super) enum Broken {
+pub(crate) enum Broken {
     /// Whoever reads the archive has stopped, and says why.
     Reader,
     Trouble(Trouble),
@@ -165,7 +164,7 @@ impl From<Trouble> for Broken {
 }
 
 /// One image in its registry, with the token that this one gives to everybody.
-pub(super) struct Registry {
+pub(crate) struct Registry {
     internet: Internet,
     base: String,
     token: Option<String>,
@@ -174,7 +173,7 @@ pub(super) struct Registry {
 }
 
 impl Registry {
-    pub(super) fn of(internet: &Internet, image: &str) -> Result<Self, Trouble> {
+    pub(crate) fn of(internet: &Internet, image: &str) -> Result<Self, Trouble> {
         let bad = || Trouble::Image("its name has no registry".into());
         let (name, _) = image.split_once('@').ok_or_else(bad)?;
         let (host, repository) = name.split_once('/').ok_or_else(bad)?;
@@ -193,7 +192,7 @@ impl Registry {
     }
 
     /// What the image for this processor consists of.
-    pub(super) async fn look(
+    pub(crate) async fn look(
         &mut self,
         image: &str,
         processor: Processor,
@@ -236,11 +235,17 @@ impl Registry {
         for part in &parts {
             check(&part.digest)?;
         }
+        let layers = parts
+            .iter()
+            .skip(1)
+            .map(|part| part.digest.clone())
+            .collect();
         let mut known: HashSet<_> = texts.iter().map(|(digest, _)| digest.clone()).collect();
         parts.retain(|part| known.insert(part.digest.clone()));
         Ok(Image {
             index: index.to_string(),
             texts,
+            layers,
             parts,
         })
     }
@@ -325,7 +330,7 @@ impl Registry {
 
     /// Writes the bytes of one part and says each time how many have come. A line at home breaks, so it goes on
     /// where it was.
-    pub(super) async fn part(
+    pub(crate) async fn part(
         &mut self,
         part: &Blob,
         to: &mut (impl AsyncWrite + Unpin),
@@ -393,27 +398,25 @@ impl Registry {
 }
 
 /// An image, as its registry has it.
-pub(super) struct Image {
+pub(crate) struct Image {
     /// What the archive begins with. The name is in it.
     index: String,
     texts: Vec<(String, Vec<u8>)>,
+    /// The digests of its layers, the lowest one first. The same one can be there twice.
+    pub(crate) layers: Vec<String>,
     /// Each one once, without the texts.
-    pub(super) parts: Vec<Blob>,
+    pub(crate) parts: Vec<Blob>,
 }
 
 impl Image {
     /// Writes it as an archive (OCI image layout). A part that is in none of the files is at containerd already.
     /// The files are used up by that: containerd writes the same bytes once more, and twice there is no room.
-    pub(super) async fn write(
+    pub(crate) async fn write(
         &self,
         folder: &Path,
         to: &mut (impl AsyncWrite + Unpin),
     ) -> Result<(), Broken> {
-        file(to, "oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#).await?;
-        file(to, "index.json", self.index.as_bytes()).await?;
-        for (digest, text) in &self.texts {
-            file(to, &place_of(digest), text).await?;
-        }
+        self.write_texts(to).await?;
         for part in &self.parts {
             let from = file_of(folder, part);
             if !from.exists() {
@@ -425,10 +428,41 @@ impl Image {
         }
         write(to, &[0; 1024]).await
     }
+
+    /// Fetches it straight into such an archive. So nothing is written twice, and there is nothing to unpack.
+    pub(crate) async fn fetch(
+        &self,
+        registry: &mut Registry,
+        to: &mut (impl AsyncWrite + Unpin),
+        comes: impl Fn(usize),
+    ) -> Result<(), Broken> {
+        self.write_texts(to).await?;
+        for part in &self.parts {
+            head(to, &place_of(&part.digest), part.size).await?;
+            registry.part(part, to, &comes).await?;
+            fill(to, part.size).await?;
+        }
+        write(to, &[0; 1024]).await
+    }
+
+    async fn write_texts(&self, to: &mut (impl AsyncWrite + Unpin)) -> Result<(), Broken> {
+        file(to, "oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#).await?;
+        file(to, "index.json", self.index.as_bytes()).await?;
+        for (digest, text) in &self.texts {
+            file(to, &place_of(digest), text).await?;
+        }
+        Ok(())
+    }
+
+    /// The text about its program.
+    pub(crate) fn text(&self) -> Result<&str, Trouble> {
+        let text = self.texts.last().map_or(&[][..], |(_, text)| text);
+        std::str::from_utf8(text).map_err(|_| Trouble::Image("its settings are no text".into()))
+    }
 }
 
 /// Where a part lies until containerd has it.
-pub(super) fn file_of(folder: &Path, part: &Blob) -> PathBuf {
+pub(crate) fn file_of(folder: &Path, part: &Blob) -> PathBuf {
     folder.join(part.digest.replace(':', "-"))
 }
 
@@ -447,8 +481,12 @@ async fn pour(from: &Path, size: u64, to: &mut (impl AsyncWrite + Unpin)) -> Res
         at += n as u64;
         if at - gone >= 32 << 20 {
             // A disk that cannot do that has the space again when the part is over.
-            let hole = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
-            let _ = fallocate(&file, hole, gone, at - gone);
+            #[cfg(target_os = "linux")]
+            {
+                use rustix::fs::{fallocate, FallocateFlags};
+                let hole = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+                let _ = fallocate(&file, hole, gone, at - gone);
+            }
             gone = at;
         }
     }
@@ -554,4 +592,4 @@ async fn fill(to: &mut (impl AsyncWrite + Unpin), size: u64) -> Result<(), Broke
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

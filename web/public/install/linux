@@ -50,9 +50,9 @@
 #                               Mac with an Apple chip: answer with ioGrid's own AI
 #                               models on its graphics chip, each program in a
 #                               sandbox. They take about 2 GB of the disk, 5 GB on
-#                               a Mac with 16 GB of memory, and only while 40 GB
-#                               stay free. The program fetches them itself; 0 ends
-#                               it and deletes them
+#                               a Mac with 16 GB of memory. The program fetches
+#                               them itself, if 40 GB stay free after that or what
+#                               you have set; 0 ends it and deletes them
 #   IOGRID_STATE_DIR            state folder, normally ~/.iogrid, on a Mac
 #                               /private/var/iogrid; an update finds the one that
 #                               the service uses
@@ -724,7 +724,7 @@ check_service() {
             || die 1 "ioGrid's AI models need $CANNOT. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
         [ "$WANT_VPN" != 1 ] || die 1 "A VPN exit needs Linux."
         [ "$WANT_PROGRAMS" != 1 ] \
-            || say "ioGrid's AI models will take about $(ai_gb) GB of this Mac's disk, and only while 40 GB stay free. To install without them: IOGRID_PROGRAMS=0"
+            || say "ioGrid's AI models will take about $(ai_gb) GB of this Mac's disk. They are fetched only if enough stays free after that: 40 GB, or what you have set. To install without them: IOGRID_PROGRAMS=0"
         check_folder "$(dirname "$PROGRAM")"
         repair="Repair it"
         for folder in "$PUBLIC" "$(dirname "$LOG")"; do check_above "$folder" "$repair"; done

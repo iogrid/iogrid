@@ -45,6 +45,11 @@ pub struct Allowed {
     pub nothing_new: Option<String>,
     /// He wants his computer back: what runs here ends.
     pub nothing_at_all: bool,
+    /// ioGrid's own models end here too, also when a customer's program stays.
+    pub nothing_of_ours: bool,
+    /// No program that never ends comes, and one that is here goes on on another computer: something else waits for
+    /// its end.
+    pub nothing_that_stays: bool,
     /// He has said yes to the use of his line.
     pub internet: bool,
 }
@@ -101,7 +106,7 @@ pub struct Worker<P> {
     line: watch::Receiver<bool>,
     ready: Ready,
     going: Going,
-    runs: HashMap<String, watch::Sender<Option<Why>>>,
+    runs: HashMap<String, Stop>,
     /// What each task does. One that breaks off cannot say it.
     tasks: JoinSet<Over>,
     attempts: HashMap<Id, String>,
@@ -110,6 +115,25 @@ pub struct Worker<P> {
     answered: bool,
     /// Since then this program lives. What an earlier one had has ended before.
     began: Instant,
+}
+
+/// Ends a run.
+struct Stop {
+    /// Which one the place has for it. `None`: only its end is reported.
+    run: Option<RunId>,
+    /// It is one of ioGrid's own models.
+    ours: bool,
+    /// It is a customer's and does not end by itself.
+    stays: bool,
+    why: watch::Sender<Option<Why>>,
+}
+
+impl Stop {
+    /// The first reason counts.
+    fn ask(&self, why: Why) {
+        self.why
+            .send_if_modified(|now| now.is_none() && now.replace(why).is_none());
+    }
 }
 
 /// Why a run ends otherwise than by itself.
@@ -194,6 +218,7 @@ impl<P: Place> Worker<P> {
             let allowed = (self.allowed)();
             let asked = async {
                 ticker.tick().await;
+                self.place.tidy().await;
                 let offer = self.offer(&allowed).await;
                 let going: Vec<String> = self.going.lock().iter().cloned().collect();
                 let query = match &offer {
@@ -233,7 +258,7 @@ impl<P: Place> Worker<P> {
             });
         }
         for stop in self.runs.values() {
-            stop.send_replace(Some(Why::Shutdown));
+            stop.why.send_replace(Some(Why::Shutdown));
         }
         let all = async { while self.tasks.join_next().await.is_some() {} };
         if timeout(SHUTDOWN, all).await.is_err() {
@@ -264,6 +289,7 @@ impl<P: Place> Worker<P> {
         }
         let mut offer = self.place.offer().await?;
         offer.internet &= allowed.internet;
+        offer.only_ends |= allowed.nothing_that_stays;
         if !*self.line.borrow() {
             return Err(
                 "ioGrid has no line for requests at the moment. It opens it again by itself".into(),
@@ -273,9 +299,13 @@ impl<P: Place> Worker<P> {
     }
 
     fn owner_wants_it_back(&self) {
-        if (self.allowed)().nothing_at_all {
-            for stop in self.runs.values() {
-                stop.send_if_modified(|why| why.is_none() && why.replace(Why::Owner).is_none());
+        let now = (self.allowed)();
+        for stop in self.runs.values() {
+            if now.nothing_at_all
+                || stop.ours && now.nothing_of_ours
+                || stop.stays && now.nothing_that_stays
+            {
+                stop.ask(Why::Owner);
             }
         }
     }
@@ -304,9 +334,7 @@ impl<P: Place> Worker<P> {
         if let Some(active) = answer.active {
             for (attempt, stop) in &self.runs {
                 if !active.contains(attempt) {
-                    stop.send_if_modified(|why| {
-                        why.is_none() && why.replace(Why::Service).is_none()
-                    });
+                    stop.ask(Why::Service);
                 }
             }
             if self.ends.len() > ENDS_KEPT {
@@ -342,8 +370,24 @@ impl<P: Place> Worker<P> {
                 self.only_report(attempt, end);
                 continue;
             };
+            // Our service orders a run once, and nothing here can see that it always will. A place knows a program by its
+            // run, so cleaning after a second one would end the first: it waits. The service names an order with each
+            // answer until it hears of it.
+            let same = |stop: &Stop| stop.run.as_ref() == Some(&order.run_id);
+            if self.runs.values().any(same) {
+                tracing::info!(%attempt, run = %order.run_id, "a program waits until the one before it has ended");
+                continue;
+            }
             tracing::info!(%attempt, run = %order.run_id, "took a program");
-            let (stop, stopped) = watch::channel(None);
+            let (why, stopped) = watch::channel(None);
+            let ours = order.own_ai().is_some();
+            let stays = !ours && order.ends_after().is_none();
+            let stop = Stop {
+                run: Some(order.run_id.clone()),
+                ours,
+                stays,
+                why,
+            };
             let run = Run {
                 place: Arc::clone(&self.place),
                 service: self.service.clone(),
@@ -359,8 +403,14 @@ impl<P: Place> Worker<P> {
     }
 
     fn only_report(&mut self, attempt: String, end: Over) {
-        let (stop, _) = watch::channel(None);
+        let (why, _) = watch::channel(None);
         let (service, name) = (self.service.clone(), attempt.clone());
+        let stop = Stop {
+            run: None,
+            ours: false,
+            stays: false,
+            why,
+        };
         self.begin(attempt, stop, async move {
             report_the_end(&service, &name, &end).await;
             end
@@ -370,7 +420,7 @@ impl<P: Place> Worker<P> {
     fn begin(
         &mut self,
         attempt: String,
-        stop: watch::Sender<Option<Why>>,
+        stop: Stop,
         task: impl std::future::Future<Output = Over> + Send + 'static,
     ) {
         self.runs.insert(attempt.clone(), stop);
@@ -389,8 +439,13 @@ fn nothing() -> Offer {
         disk_mib: 0,
         internet: false,
         ai: Vec::new(),
+        only_ends: false,
     }
 }
+
+/// The longest program where something else waits for the end of all of them, a build above all. The service keeps
+/// to the same (docs/contracts/programs-v1.md, 4).
+const ENDS_SOON: Duration = Duration::from_secs(3600);
 
 fn fits(order: &Order, offer: &Offer) -> bool {
     if let Some(model) = order.own_ai() {
@@ -401,6 +456,7 @@ fn fits(order: &Order, offer: &Offer) -> bool {
         && (1..=offer.memory_mib).contains(&order.memory_mib)
         && order.card_memory_mib <= offer.card_memory_mib
         && (offer.internet || !order.internet)
+        && (!offer.only_ends || order.ends_after().is_some_and(|end| end <= ENDS_SOON))
 }
 
 /// The last report. `back`: the fault is here, and nothing of it was ready yet.

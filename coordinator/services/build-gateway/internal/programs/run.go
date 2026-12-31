@@ -467,11 +467,14 @@ func request(p *program, r *run) *workloadsv1.ProgramRequest {
 	o := p.Order
 	in := &workloadsv1.ProgramRequest{
 		ProgramId: p.ID, Copy: uint32(r.Copy), Copies: uint32(o.Copies), Image: o.Image, ImageMib: uint32(p.ImageMiB),
-		Processor: workloadsv1.Processor_PROCESSOR_AMD64, Cpus: uint32(o.CPUs), MemoryMib: uint32(o.MemoryMiB), CardMemoryMib: uint32(o.CardMemoryMiB),
+		Cpus: uint32(o.CPUs), MemoryMib: uint32(o.MemoryMiB), CardMemoryMib: uint32(o.CardMemoryMiB),
 		Port: uint32(o.Port), Ready: o.Ready, Internet: o.Internet, Checked: o.Checked, Country: o.Country, EnvNames: o.SettingNames,
 		Runs: &workloadsv1.ProgramRequest_Stays{Stays: true},
 	}
-	if o.Processor == "arm64" {
+	switch o.Processor {
+	case "amd64":
+		in.Processor = workloadsv1.Processor_PROCESSOR_AMD64
+	case "arm64":
 		in.Processor = workloadsv1.Processor_PROCESSOR_ARM64
 	}
 	if !o.Stays {

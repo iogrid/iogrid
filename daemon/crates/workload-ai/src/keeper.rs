@@ -2,13 +2,14 @@
 //!
 //! iogridd starts it with the name of a model and holds its standard input. The keeper checks the files of the
 //! pack and of the model, starts its program in the sandbox `native.sb` as a process group of its own, and ends the
-//! whole group when the program ends, when it takes too much memory, when iogridd closes the input, or when
-//! iogridd is gone, however that happened: macOS has no word for "end with my parent".
+//! whole group when the program ends, when it takes too much memory ([`Most`]), when iogridd closes the input, or
+//! when iogridd is gone, however that happened: macOS has no word for "end with my parent".
 //!
 //! The keeper is in a group of its own too. launchd kills what is left in the group of iogridd, and a keeper that
 //! goes in the same moment could end nobody any more. If the keeper itself is killed, `ai-sound` sees that its
 //! parent has changed, and ends its group.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -25,6 +26,8 @@ use tokio::task::JoinHandle;
 
 use crate::files::{check_pack, Files};
 use crate::list::{self, How, Model, LONGEST_SOUND, PACK};
+use crate::look::memory_mib;
+use crate::place::FOR_THE_OWNER;
 
 /// The rules of the sandbox.
 pub const PROFILE: &str = include_str!("native.sb");
@@ -40,6 +43,40 @@ const LOOK: Duration = Duration::from_secs(2);
 pub(crate) const KILLED: i32 = 137;
 /// What the keeper says on its standard output when it was for memory.
 const MEMORY: &str = "too much memory";
+
+/// How much memory a program may take, in MiB.
+///
+/// A program may take more than it was planned with for a while, up to `alone`. Four of them at the same time could
+/// not: that would be nearly all of a Mac with 16 GB. So when all programs of the list `together` take more than the
+/// Mac has beside the 4 GB for its owner, each that is over its `plan` ends. One is, always: what is planned for all
+/// of them is never more than that ([`crate::place::room_mib`]). And those that keep to their plan stay.
+#[derive(Debug, Clone, Copy)]
+struct Most {
+    alone: u64,
+    plan: u64,
+    together: u64,
+}
+
+impl Most {
+    fn of(model: &Model, mac_mib: u64) -> Self {
+        Self {
+            alone: model.memory_limit_mib(),
+            plan: model.memory_mib.into(),
+            together: mac_mib.saturating_sub(FOR_THE_OWNER),
+        }
+    }
+
+    fn is_passed(self, taken: Taken) -> bool {
+        taken.own > self.alone || taken.own > self.plan && taken.together > self.together
+    }
+}
+
+/// What a program takes, and what all of them take, in MiB.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Taken {
+    own: u64,
+    together: u64,
+}
 
 /// What stands behind `iogridd ai-host`. Returns the exit code of the program.
 pub async fn host(folder: &Path, model: &str, how: How, run: &str) -> Result<i32, String> {
@@ -82,9 +119,14 @@ pub async fn host(folder: &Path, model: &str, how: How, run: &str) -> Result<i32
             _ => scratch.clone(),
         },
     );
+    let mac = memory_mib().await;
+    let most = Most::of(
+        model,
+        mac.ok_or("this Mac does not say how much memory it has")?,
+    );
     limit()?;
     let program = start(command, &scratch, model.speaks)?;
-    let exit = hold(program, life, model.memory_limit_mib()).await;
+    let exit = hold(program, life, most).await;
     if exit.memory {
         println!("{MEMORY}");
     }
@@ -175,11 +217,7 @@ async fn closed(mut input: impl AsyncRead + Unpin) {
 }
 
 /// With a program until it is over, or until `life` returns.
-async fn hold(
-    mut program: Child,
-    life: impl std::future::Future<Output = ()>,
-    most_mib: u64,
-) -> Exit {
+async fn hold(mut program: Child, life: impl std::future::Future<Output = ()>, most: Most) -> Exit {
     let group = program.id().and_then(|id| i32::try_from(id).ok());
     let Some(group) = group.map(Pid::from_raw) else {
         return Exit {
@@ -195,7 +233,7 @@ async fn hold(
             ended = program.wait() => break Some(ended),
             () = &mut life => break None,
             _ = look.tick() => {
-                if group_mib(group).await > most_mib {
+                if most.is_passed(taken(group).await) {
                     memory = true;
                     break None;
                 }
@@ -228,23 +266,49 @@ async fn hold(
     Exit { code, memory }
 }
 
-/// The memory of all processes of a group. 0 when nobody knows: then the next look counts.
-async fn group_mib(group: Pid) -> u64 {
+/// The memory of the program in this group, and of all programs. 0 when nobody knows: then the next look counts.
+async fn taken(group: Pid) -> Taken {
     let ps = Command::new("/bin/ps")
-        .args(["-A", "-o", "pgid=,rss="])
+        // One by one: by POSIX everything behind the first "=" could be one heading.
+        .args([
+            "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=",
+        ])
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .output();
     let Ok(Ok(out)) = tokio::time::timeout(LOOK, ps).await else {
-        return 0;
-    };
-    let group = group.as_raw().to_string();
-    let of_the_group = |line: &str| {
-        let mut words = line.split_whitespace();
-        (words.next()? == group).then(|| words.next()?.parse::<u64>().ok())?
+        return Taken::default();
     };
     let words = String::from_utf8_lossy(&out.stdout);
-    words.lines().filter_map(of_the_group).sum::<u64>() / 1024
+    of_all(&words, std::process::id().into(), group.as_raw())
+}
+
+/// The same out of the words of `ps`: a process, its parent, its group and its KiB in each line. The other keepers
+/// have the same parent as this one, `keeper`, and each program leads a group of its own.
+fn of_all(ps: &str, keeper: i64, group: i32) -> Taken {
+    let numbers = |line: &str| -> Option<[i64; 4]> {
+        let numbers: Result<Vec<_>, _> = line.split_whitespace().map(str::parse).collect();
+        numbers.ok()?.try_into().ok()
+    };
+    let all: Vec<_> = ps.lines().filter_map(numbers).collect();
+    let group = i64::from(group);
+    let iogridd = all.iter().find(|p| p[0] == keeper).map(|p| p[1]);
+    let of_iogridd = all.iter().filter(|p| Some(p[1]) == iogridd);
+    let keepers: HashSet<i64> = of_iogridd.map(|p| p[0]).collect();
+    let programs = all
+        .iter()
+        .filter(|p| p[0] == p[2] && keepers.contains(&p[1]));
+    let mut groups: HashSet<i64> = programs.map(|p| p[2]).collect();
+    groups.insert(group);
+    let mib = |counts: &dyn Fn(i64) -> bool| {
+        let counted = all.iter().filter(|p| counts(p[2]));
+        let kib: i64 = counted.map(|p| p[3]).sum();
+        u64::try_from(kib / 1024).unwrap_or_default()
+    };
+    Taken {
+        own: mib(&|of| of == group),
+        together: mib(&|of| groups.contains(&of)),
+    }
 }
 
 /// A keeper, as iogridd sees it. When this is dropped the program ends.
@@ -328,6 +392,14 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::place::room_mib;
+
+    /// More than any program of a test takes.
+    const MUCH: Most = Most {
+        alone: 1 << 20,
+        plan: 1 << 20,
+        together: 1 << 20,
+    };
 
     fn sh(words: &str) -> (tempfile::TempDir, Child) {
         let folder = tempfile::tempdir().unwrap();
@@ -370,7 +442,7 @@ mod tests {
         let (folder, program) =
             sh("trap '' TERM; (trap '' TERM; echo $$ > other; sleep 60 & echo $! > child; wait) & wait");
         let (ours, life) = tokio::io::duplex(8);
-        let held = tokio::spawn(hold(program, closed(life), 1 << 20));
+        let held = tokio::spawn(hold(program, closed(life), MUCH));
         let child = written(&folder.path().join("child")).await;
         assert!(lives(&child) && !held.is_finished());
         drop(ours);
@@ -386,7 +458,7 @@ mod tests {
         let (folder, program) = sh("sleep 60 & echo $! > child; wait");
         let child = written(&folder.path().join("child")).await;
         std::fs::write(std::env::var("CHILD").unwrap(), child).unwrap();
-        hold(program, life, 1 << 20).await;
+        hold(program, life, MUCH).await;
     }
 
     /// Not iogridd closes the input, but somebody ends the keeper: launchd, the owner, a restart.
@@ -418,7 +490,7 @@ mod tests {
         limit().unwrap();
         // It hears no, and goes on: images/ai-sound sees to that for the programs that it starts.
         let (folder, program) = sh("trap '' XFSZ; echo words > left; [ -f left ] && exit 7");
-        let exit = hold(program, std::future::pending(), 1 << 20).await;
+        let exit = hold(program, std::future::pending(), MUCH).await;
         assert_eq!(exit.code, 7);
         let left = std::fs::read(folder.path().join("left")).unwrap();
         assert!(left.is_empty(), "{left:?}");
@@ -463,7 +535,7 @@ mod tests {
     #[tokio::test]
     async fn what_a_program_leaves_behind_ends_with_it() {
         let (folder, program) = sh("sleep 60 & echo $! > child; exit 3");
-        let exit = hold(program, std::future::pending(), 1 << 20).await;
+        let exit = hold(program, std::future::pending(), MUCH).await;
         assert!(exit.code == 3 && !exit.memory);
         assert!(gone(&written(&folder.path().join("child")).await).await);
     }
@@ -471,14 +543,91 @@ mod tests {
     #[tokio::test]
     async fn too_much_memory_is_its_end() {
         let (_folder, program) = sh("sleep 60");
-        let exit = hold(program, std::future::pending(), 0).await;
+        let exit = hold(program, std::future::pending(), Most { alone: 0, ..MUCH }).await;
         assert!(exit.memory && exit.code == KILLED, "{exit:?}");
+    }
+
+    /// Two programs, each far from what it may take alone. Together they are too much, and the one ends that takes
+    /// more than was planned for it.
+    #[tokio::test]
+    async fn too_much_together_ends_the_one_over_its_plan() {
+        let together = 200;
+        let (_folder, over) = sh("sleep 60");
+        let most = Most {
+            plan: 0,
+            together,
+            ..MUCH
+        };
+        let mut over = tokio::spawn(hold(over, std::future::pending(), most));
+        // Alone it stays, although it is over its plan.
+        let alone = tokio::time::timeout(LOOK * 2, &mut over).await;
+        assert!(alone.is_err(), "{alone:?}");
+
+        let large = "(head -c 268435456 /dev/zero; sleep 60) | tail -c 268435456 > all & echo $! > child; wait";
+        let (folder, large) = sh(large);
+        let most = Most { together, ..MUCH };
+        let (ours, life) = tokio::io::duplex(8);
+        let large = tokio::spawn(hold(large, closed(life), most));
+        let ended = tokio::time::timeout(Duration::from_secs(30), over).await;
+        let exit = ended.expect("both of them stay").unwrap();
+        assert!(exit.memory && exit.code == KILLED, "{exit:?}");
+        tokio::time::sleep(LOOK * 2).await;
+        let child = written(&folder.path().join("child")).await;
+        assert!(!large.is_finished() && lives(&child));
+        drop(ours);
+        assert!(!large.await.unwrap().memory);
+    }
+
+    #[test]
+    fn all_programs_are_those_of_the_keepers_beside_this_one() {
+        let ps = "    1     0     1  9000
+              100     1   100 80000
+              200   100   200  5000
+              210   200   210  1024
+              211   210   210 2097152
+              300   100   300  5000
+              310   300   310 3145728
+              400   100   100 1048576
+              410   400   400 1048576
+              500     1   500 1048576
+              510   500   510 1048576
+              no numbers
+              600   100
+        ";
+        let (own, together) = (2049, 2049 + 3072);
+        assert_eq!(of_all(ps, 200, 210), Taken { own, together });
+        // One that has gone, and a keeper that nobody knows.
+        assert_eq!(of_all(ps, 200, 211).own, 0);
+        assert_eq!(of_all(ps, 7, 310).together, 3072);
+        assert_eq!(of_all("", 200, 210), Taken::default());
+    }
+
+    /// The Mac with 16 GB, two programs of each of two models on it.
+    #[test]
+    fn four_programs_leave_the_owner_his_memory() {
+        let [sound, voice] = ["cohere-transcribe-2.0", "zonos3-mini"]
+            .map(|name| Most::of(list::find(name).unwrap(), 16_384));
+        let ends = |most: Most, own, together| most.is_passed(Taken { own, together });
+        // As planned, and one at work with half as much again.
+        for (own, together) in [(3000, 10_400), (4500, 11_900)] {
+            assert!(!ends(sound, own, together));
+        }
+        // All four with half as much again.
+        assert!(ends(sound, 4500, 15_600) && ends(voice, 3300, 15_600));
+        assert!(!ends(voice, 2200, 15_600), "it keeps to its plan");
+        assert!(ends(sound, 4501, 4501), "too much for one alone");
+        // Whatever fits here by plan: where all are too much, one is over its plan.
+        for model in list::MODELS {
+            let most = Most::of(model, 16_384);
+            assert_eq!(most.together, u64::from(room_mib(16_384, 16_384)));
+            assert!(most.plan < most.alone);
+        }
     }
 
     #[tokio::test]
     async fn a_program_gets_nothing_of_our_environment() {
         let (folder, program) = sh("env > all.new; mv all.new all; echo >> all");
-        let held = hold(program, std::future::pending(), 1 << 20);
+        let held = hold(program, std::future::pending(), MUCH);
         assert_eq!(held.await.code, 0);
         let all = written(&folder.path().join("all")).await;
         let ours = format!("IOGRID_KEEPER={}", std::process::id());

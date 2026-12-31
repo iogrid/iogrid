@@ -3,6 +3,7 @@
 
 use super::registry::tests::{digest_of, Image, Shop, STANDS};
 use super::*;
+use bytes::Bytes;
 use std::os::unix::fs::PermissionsExt;
 use tokio::io::AsyncWriteExt;
 
@@ -369,6 +370,8 @@ async fn a_program_from_its_image_to_the_last_trace() {
         .contains(&network));
     assert_eq!(spec["linux"]["devices"], json!([]));
     assert_eq!(spec["linux"]["cgroupsPath"], format!("/group/run-{run}"));
+    let files = it.d.join("disk/runs").join(run.as_str()).join("image");
+    assert!(files.join("its/data").is_dir());
     // The settings of the customer are neither on the disk nor on a command line.
     assert!(is_in_a_file(&it.d.join("run"), "very-secret"));
     assert!(!is_in_a_file(&it.d.join("disk"), "very-secret"));

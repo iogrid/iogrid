@@ -170,6 +170,11 @@ impl Held {
         // It goes only with `drop`.
         &mut *self.0.as_mut().expect("a program until the end").0
     }
+
+    /// Its program has ended: what is given back after it goes now, and not some moments later.
+    pub(crate) fn over(mut self) {
+        self.0.take();
+    }
 }
 
 impl Drop for Held {
@@ -215,7 +220,25 @@ pub struct AiPlace {
     pub(crate) together: Arc<Together>,
     pub(crate) brake: Arc<Brake>,
     runs: Mutex<HashMap<RunId, Arc<Run>>>,
+    /// The models that are measured now, each with a program that no order knows of. Something joins it only while
+    /// `runs` is locked.
+    measures: Arc<Mutex<Vec<&'static Model>>>,
     stay: Shared,
+}
+
+/// A measurement counts among the programs as long as this is there.
+pub(crate) struct Counted {
+    model: &'static Model,
+    all: Arc<Mutex<Vec<&'static Model>>>,
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let mut all = self.all.lock();
+        if let Some(at) = all.iter().position(|m| m.name == self.model.name) {
+            all.swap_remove(at);
+        }
+    }
 }
 
 /// The stay of everything that runs here. `None` once it leaves: then nothing new joins it.
@@ -259,6 +282,7 @@ impl AiPlace {
             together: Arc::default(),
             brake: Arc::default(),
             runs: Mutex::default(),
+            measures: Arc::default(),
             stay: Arc::default(),
         }
     }
@@ -294,14 +318,37 @@ impl AiPlace {
         MODELS.iter().filter(here).map(|m| m.name).collect()
     }
 
-    fn why_not(&self, model: &Model, runs: &HashMap<RunId, Arc<Run>>) -> Option<String> {
-        let same = runs.values().filter(|r| r.model.name == model.name);
-        if same.count() >= at_most(model.kind) {
+    /// Why one more program with this model would be too much beside those that are here: the runs, and what is
+    /// measured now.
+    fn too_much(&self, model: &Model, runs: &HashMap<RunId, Arc<Run>>) -> Option<String> {
+        let measures = self.measures.lock();
+        let here = || {
+            runs.values()
+                .map(|r| r.model)
+                .chain(measures.iter().copied())
+        };
+        if here().filter(|m| m.name == model.name).count() >= at_most(model.kind) {
             return Some(format!("{} runs here already", model.name));
         }
-        let taken: u32 = runs.values().map(|r| r.model.memory_mib).sum();
-        if taken + model.memory_mib > self.room_mib.load(Relaxed) {
-            return Some(format!("there is no memory left for {}", model.name));
+        let taken: u32 = here().map(|m| m.memory_mib).sum();
+        let too_large = taken + model.memory_mib > self.room_mib.load(Relaxed);
+        too_large.then(|| format!("there is no memory left for {}", model.name))
+    }
+
+    /// A place among the programs for a measurement. `None`: there is none now.
+    pub(crate) fn counted(&self, model: &'static Model) -> Option<Counted> {
+        let runs = self.runs.lock();
+        if self.too_much(model, &runs).is_some() {
+            return None;
+        }
+        self.measures.lock().push(model);
+        let all = Arc::clone(&self.measures);
+        Some(Counted { model, all })
+    }
+
+    fn why_not(&self, model: &Model, runs: &HashMap<RunId, Arc<Run>>) -> Option<String> {
+        if let Some(why) = self.too_much(model, runs) {
+            return Some(why);
         }
         if self.brake.holds(model.name) {
             return Some(format!("{} has just broken here, and rests", model.name));
@@ -329,6 +376,9 @@ impl AiPlace {
     }
 }
 
+/// What stays for the owner of a Mac and for macOS, in MiB.
+pub(crate) const FOR_THE_OWNER: u64 = 4096;
+
 /// Memory for models on a Mac: what its graphics chip may use, and never so much that less than 4 GB stay for
 /// its owner. 0 `graphics_mib` is "not known".
 pub fn room_mib(memory_mib: u64, graphics_mib: u64) -> u32 {
@@ -337,7 +387,7 @@ pub fn room_mib(memory_mib: u64, graphics_mib: u64) -> u32 {
     } else {
         graphics_mib
     };
-    let room = memory_mib.saturating_sub(4096).min(graphics);
+    let room = memory_mib.saturating_sub(FOR_THE_OWNER).min(graphics);
     u32::try_from(room).unwrap_or(u32::MAX)
 }
 
@@ -380,6 +430,7 @@ impl Place for AiPlace {
             disk_mib: 0,
             internet: false,
             ai,
+            only_ends: false,
         })
     }
 
@@ -388,6 +439,11 @@ impl Place for AiPlace {
         let id = &order.run_id;
         let stay = self.enter().ok_or_else(|| Trouble::Here(TAKEN.into()))?;
         let mut runs = self.runs.lock();
+        // The program of the first one would go on without its place in the list: no pause would reach it, and nobody
+        // would count it.
+        if runs.contains_key(id) {
+            return Err(Trouble::Here("this run is here already".into()));
+        }
         if let Some(why) = self.why_not(model, &runs) {
             return Err(Trouble::Here(why));
         }

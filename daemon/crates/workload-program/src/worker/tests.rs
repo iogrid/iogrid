@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use http_body_util::{BodyExt, Empty};
 use hyper::Request;
+use std::sync::atomic::Ordering::SeqCst;
 use tokio::task::JoinHandle;
 
 /// The owner of the computer reads its log. A command can have a password in it.
@@ -128,7 +129,9 @@ async fn begin(ready_after: Duration, office: Office) -> Trial {
     let base = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, routes).await });
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    let place = Arc::new(MadeUp::new(ready_after));
+    let mut place = MadeUp::new(ready_after);
+    place.ai.push("words".into());
+    let place = Arc::new(place);
     let allowed = Arc::<Mutex<Allowed>>::default();
     let (line, up) = watch::channel(true);
     let now = Arc::clone(&allowed);
@@ -265,6 +268,42 @@ async fn a_program_that_stays_until_its_customer_stops_it() {
     assert_eq!(first["program_internet"], "false");
 }
 
+/// The service gives the same run a second time while the first one is here: that one goes on untouched, and the
+/// second begins after it.
+#[tokio::test]
+async fn a_run_waits_for_the_one_before_it() {
+    let first = order("a", "web", json!({}));
+    let second = order("b", "web", json!({"run_id": first["run_id"]}));
+    let it = begin(Duration::ZERO, with(vec![first])).await;
+    let ready = |o: &Office, attempt: &str| {
+        let ready = |(a, b): &(String, Value)| a == attempt && b["stage"] == "ready";
+        o.reports.iter().any(ready)
+    };
+    it.until(|o| ready(o, "a")).await;
+    // It asks at once when its owner changes something.
+    let asks = |orders: Vec<Value>, active: Option<Vec<String>>| {
+        let mut office = it.office.lock();
+        (office.orders, office.active) = (orders, active);
+        let mut allowed = it.allowed.lock();
+        allowed.internet = !allowed.internet;
+    };
+    asks(vec![second.clone()], None);
+    it.until(|o| o.orders.is_empty()).await;
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(it.place.leftovers().await.unwrap().len(), 1);
+    let ended = |(a, b): &(String, Value)| a == "b" || b["status"] != "running";
+    assert!(!it.office.lock().reports.iter().any(ended));
+
+    // The service does not count on the first one any more, and names the second one again.
+    asks(vec![], Some(vec!["b".into()]));
+    it.reports("a").await;
+    asks(vec![second], Some(vec!["b".into()]));
+    it.until(|o| ready(o, "b")).await;
+    asks(vec![], Some(vec![]));
+    it.reports("b").await;
+    it.is_empty().await;
+}
+
 #[tokio::test]
 async fn each_end_has_its_words() {
     let mut office = with(vec![
@@ -342,6 +381,7 @@ async fn the_owner_takes_his_computer_back() {
         nothing_new: Some("you have paused it".into()),
         nothing_at_all: true,
         internet: true,
+        ..Allowed::default()
     };
     let reports = it.reports("a").await;
     // It was ready, so the copy begins anew elsewhere and this one is over.
@@ -352,6 +392,10 @@ async fn the_owner_takes_his_computer_back() {
     it.is_empty().await;
     it.until(|o| o.polls.last().unwrap()["program_cpus"] == "0")
         .await;
+    // What lies there is tidied up all the same.
+    let before = it.place.tidied.load(SeqCst);
+    it.until(|_| it.place.tidied.load(SeqCst) > before + 1)
+        .await;
     let paused = |s: &Now| s.at_rest && s.state == "not now: you have paused it";
     let wait = async {
         while !it.states.lock().iter().any(paused) {
@@ -359,6 +403,76 @@ async fn the_owner_takes_his_computer_back() {
         }
     };
     timeout(Duration::from_secs(20), wait).await.unwrap();
+}
+
+/// ioGrid's own models leave for a new version of iogridd, and what a customer has begun ends by itself.
+#[tokio::test]
+async fn our_own_end_alone() {
+    let orders = vec![
+        order("a", "iogrid.org/ai/words", json!({})),
+        order("b", "web", json!({})),
+    ];
+    let it = begin(Duration::ZERO, with(orders)).await;
+    it.until(|o| {
+        o.reports
+            .iter()
+            .filter(|(_, b)| b["stage"] == "ready")
+            .count()
+            == 2
+    })
+    .await;
+    *it.allowed.lock() = Allowed {
+        nothing_new: Some("it updates itself".into()),
+        nothing_of_ours: true,
+        ..Allowed::default()
+    };
+    let end = it.reports("a").await.pop().unwrap();
+    assert_eq!(end["failure"], "owner");
+    it.until(|o| o.polls.last().unwrap()["runs"] == "b").await;
+    sleep(Duration::from_millis(500)).await;
+    let last = it.office.lock().polls.last().unwrap()["runs"].clone();
+    assert_eq!(last, "b");
+}
+
+/// Something else waits for the end of all programs: those that have none go on elsewhere, and no other comes.
+#[tokio::test]
+async fn what_never_ends_makes_way() {
+    let ends = || order("b", "web", json!({"ends_after_secs": 3600}));
+    let orders = vec![
+        order("a", "web", json!({})),
+        ends(),
+        order("c", "iogrid.org/ai/words", json!({})),
+    ];
+    let it = begin(Duration::ZERO, with(orders)).await;
+    let ready = |o: &Office| o.reports.iter().filter(|r| r.1["stage"] == "ready").count();
+    it.until(|o| ready(o) == 3).await;
+    let asks = |o: &Office| o.polls.last().unwrap().get("program_stays").cloned();
+    assert_eq!(asks(&it.office.lock()), None);
+    *it.allowed.lock() = Allowed {
+        nothing_that_stays: true,
+        ..Allowed::default()
+    };
+    let end = json!({"status": "failed", "exit_code": -1, "failure": "owner"});
+    assert_eq!(it.reports("a").await.last(), Some(&end));
+    it.until(|o| o.polls.last().unwrap()["runs"] == "b,c").await;
+    assert_eq!(asks(&it.office.lock()).as_deref(), Some("false"));
+
+    // A service that does not know this yet sends one, and gets it back at once. So does one that would hold up a
+    // build for hours.
+    let more = [
+        order("d", "web", json!({})),
+        order("f", "web", json!({"ends_after_secs": 3601})),
+        order("e", "web", json!({"ends_after_secs": 3600})),
+    ];
+    it.office.lock().orders.extend(more);
+    let mut back = end;
+    back["retry"] = true.into();
+    for one in ["d", "f"] {
+        assert_eq!(it.reports(one).await, [back.clone()], "{one}");
+    }
+    it.until(|o| ready(o) == 4).await;
+    it.until(|o| o.polls.last().unwrap()["runs"] == "b,c,e")
+        .await;
 }
 
 #[tokio::test]

@@ -2,7 +2,8 @@
 //! a new version of it.
 //!
 //! No customer loses his work by that. The program first takes nothing new and waits until the
-//! last one has ended.
+//! last one has ended. Only what never ends by itself goes on elsewhere in time
+//! ([`Hold::NothingStays`]).
 //!
 //! It starts again for what the owner has chosen, because its identity and his switches are read
 //! at the start only ([`Renewal::ask`]). For a new version it only stays free, and root does the
@@ -25,6 +26,9 @@ pub enum Hold {
     No,
     /// Nothing new begins. Whoever is here stays as long as he likes.
     New,
+    /// The same, but customers' programs that never end go on on other computers: the new version has waited for a
+    /// day, and for them it would wait for ever.
+    NothingStays,
     /// The same, and the phones that are here go on on another Mac: this version is not to run
     /// any longer.
     All,
@@ -124,6 +128,11 @@ impl Renewal {
         self.wanted.load(SeqCst) || *self.hold.borrow() == Hold::All
     }
 
+    /// Whether customers' programs that never end go on on other computers.
+    pub fn moves_what_stays(&self) -> bool {
+        self.moves() || *self.hold.borrow() == Hold::NothingStays
+    }
+
     /// Why no build begins now.
     pub fn why_none(&self) -> Option<String> {
         let why = if self.wanted.load(SeqCst) {
@@ -187,10 +196,17 @@ mod tests {
     fn a_new_version_ends_nothing_by_itself() {
         let shutdown = Arc::new(Notify::new());
         let renewal = Renewal::new(shutdown.clone());
-        for (hold, moves) in [(Hold::New, false), (Hold::All, true)] {
+        for (hold, moves, what_stays) in [
+            (Hold::New, false, false),
+            (Hold::NothingStays, false, true),
+            (Hold::All, true, true),
+        ] {
             renewal.hold(hold);
             assert!(renewal.why_none().unwrap().contains("updates itself"));
-            assert_eq!(renewal.moves(), moves);
+            assert_eq!(
+                (renewal.moves(), renewal.moves_what_stays()),
+                (moves, what_stays)
+            );
             renewal.set_work(Work::Builds, 0, true);
             assert!(!renewal.is_due() && shutdown.notified().now_or_never().is_none());
         }

@@ -15,6 +15,8 @@ pub struct Both {
     programs: Option<Arc<dyn Place>>,
     /// The runs that are with `ai`.
     runs: Mutex<HashSet<RunId>>,
+    /// Why the machines could give nothing the last time.
+    why_none: Mutex<Option<String>>,
 }
 
 impl Both {
@@ -24,7 +26,14 @@ impl Both {
             ai,
             programs,
             runs: Mutex::default(),
+            why_none: Mutex::default(),
         }
+    }
+
+    /// Why no customer's program could come when this Mac was asked the last time, for its owner. The service
+    /// hears only what the Mac has.
+    pub fn why_no_programs(&self) -> Option<String> {
+        self.why_none.lock().clone()
     }
 
     fn of(&self, run: &RunId) -> Result<&Arc<dyn Place>, Trouble> {
@@ -50,10 +59,18 @@ impl Place for Both {
         let Some(programs) = &self.programs else {
             return ai;
         };
-        match (programs.offer().await, ai) {
+        let offer = programs.offer().await;
+        *self.why_none.lock() = offer.as_ref().err().cloned();
+        match (offer, ai) {
             (Ok(offer), Ok(ai)) => Ok(Offer { ai: ai.ai, ..offer }),
             (Err(_), Ok(ai)) => Ok(ai),
             (other, Err(_)) => other,
+        }
+    }
+
+    async fn tidy(&self) {
+        if let Some(programs) = &self.programs {
+            programs.tidy().await;
         }
     }
 
@@ -165,6 +182,9 @@ mod tests {
             self.heard("clean");
             Ok(())
         }
+        async fn tidy(&self) {
+            self.heard("tidy");
+        }
         async fn leftovers(&self) -> Result<Vec<RunId>, Trouble> {
             Ok(vec![run(if self.0 == "native" { 8 } else { 9 })])
         }
@@ -191,6 +211,7 @@ mod tests {
             disk_mib: 0,
             internet: cpus > 0,
             ai: ai.iter().map(|m| (*m).into()).collect(),
+            only_ends: false,
         }
     }
 
@@ -201,6 +222,8 @@ mod tests {
             Named::new("tart", Ok(offer(2, &[]))),
         );
         let both = Both::new(ai.clone(), Some(tart.clone()));
+        both.tidy().await;
+        assert_eq!(std::mem::take(&mut *tart.2.lock()), ["tidy"]);
         let (ours, theirs) = (
             order(2, &format!("{OWN_AI}zonos3-mini")),
             order(3, "docker.io/x/y"),

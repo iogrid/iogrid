@@ -33,6 +33,9 @@ mod model;
 pub mod pair;
 pub mod program;
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod program_machine;
+#[cfg(unix)]
 pub mod reader;
 pub mod renewal;
 #[cfg(unix)]
@@ -154,6 +157,15 @@ pub struct DaemonConfig {
     /// at once ([`run_programs`]).
     #[serde(default)]
     pub programs: bool,
+    /// Whether customers' own programs run on this Mac too, each in a virtual machine of its own
+    /// (docs/adr/0027). It counts beside a yes to `programs` alone, which on a Mac is one to ioGrid's own AI
+    /// models: that was given to a text that says so. Only at the Mac itself, as the other.
+    #[serde(default)]
+    pub programs_of_others: bool,
+    /// Whether ioGrid's own AI models are among the programs of this Mac. Normally yes, for a yes to `programs`
+    /// is one to them. Without them it runs customers' programs alone, and fetches and measures no model.
+    #[serde(default = "yes")]
+    pub ai_models: bool,
     /// The last order of the owner on the website to switch something off that is in these
     /// settings (`iogrid_workload_ios::SwitchOff`).
     #[serde(default)]
@@ -203,6 +215,9 @@ pub struct DaemonConfig {
 
 fn default_web_url() -> String {
     "https://iogrid.org".into()
+}
+fn yes() -> bool {
+    true
 }
 fn default_demo_direct() -> bool {
     true
@@ -301,6 +316,8 @@ impl Default for DaemonConfig {
             ios_runner: iogrid_workload_ios::RunnerChoice::default(),
             android_builds: false,
             programs: false,
+            programs_of_others: false,
+            ai_models: true,
             last_switch_off: 0,
             give_space_back: false,
             asked_about_models: false,
@@ -378,6 +395,23 @@ impl DaemonConfig {
             host::HostFacts::read().for_builds(),
         )
         .with_android(self.android_builds)
+        .with_programs(self.programs && self.programs_of_others)
+    }
+
+    /// The owner's word on `programs`. A no takes that on programs of others back: a later yes to our own models
+    /// is none to those. And it is one to the models again, whatever stood here before.
+    pub fn switch_programs(&mut self, on: bool) {
+        self.programs = on;
+        if !on {
+            self.switch_programs_of_others(false);
+            self.ai_models = true;
+        }
+    }
+
+    /// The owner's word on customers' programs on a Mac. What they needed goes with the next start.
+    pub fn switch_programs_of_others(&mut self, on: bool) {
+        self.give_space_back |= self.programs_of_others && !on;
+        self.programs_of_others = on;
     }
 
     /// Load config from disk; if missing, write defaults and return them.
@@ -557,6 +591,8 @@ pub struct Supervisor {
         tokio::sync::watch::Sender<bool>,
         tokio::task::JoinHandle<()>,
     )>,
+    /// Why customers' programs have no virtual machine here, as long as there is no runner for one.
+    no_machines: Arc<parking_lot::Mutex<String>>,
     /// The same for customers' programs.
     programs: Option<(
         tokio::sync::watch::Sender<bool>,
@@ -583,16 +619,22 @@ impl Supervisor {
         let guard = Arc::new(guard);
         let settings = settings_for_builds(&config, &guard);
         let ios = iogrid_workload_ios::runner_for(config.ios_runner, &settings);
-        let ios_builds = match &ios {
-            Err(_) if host_macos_major() == 0 => String::new(),
-            Err(why)
-                if config.ios_runner == iogrid_workload_ios::RunnerChoice::Off
-                    && !config.android_builds =>
-            {
-                why.to_string()
+        let no_machines = Arc::new(parking_lot::Mutex::new(
+            ios.as_ref().err().cloned().unwrap_or_default(),
+        ));
+        let no_builds = match &ios {
+            Err(why) => Some(why.clone()),
+            // It is here for customers' programs alone.
+            Ok(runner) if runner.workload_types().is_empty() => {
+                settings.why_no_builds(config.ios_runner)
             }
-            Err(why) => format!("none: {why}"),
-            Ok(_) => "not asked for any yet".into(),
+            Ok(_) => None,
+        };
+        let ios_builds = match no_builds {
+            Some(_) if host_macos_major() == 0 => String::new(),
+            Some(why) if !wants_builds(&config) => why,
+            Some(why) => format!("none: {why}"),
+            None => "not asked for any yet".into(),
         };
         let scheduler = SchedulerHandle::new(config.scheduler());
         scheduler.keep_manual_pause_in(config.state_dir.join("paused"));
@@ -663,6 +705,7 @@ impl Supervisor {
             guard,
             bridge,
             ios,
+            no_machines,
             builds: builds.unwrap_or_default(),
             shutdown,
             program: Arc::new(program::Program::new(renewal.clone())),
@@ -1013,6 +1056,9 @@ impl Supervisor {
         // DispatchChannel shape is identical. The loopback `_coord_side` is
         // dropped intentionally so test code that needs to drive the other
         // end calls `dispatch_loopback()` directly.
+        let no_runner = self.ios.is_none();
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut others_run_here = false;
         let daemon_side = match live_transport_config(&self.config) {
             Some(mut connect_cfg) => {
                 // #253: pre-resolve the coordinator's IP HERE — on the
@@ -1152,10 +1198,16 @@ impl Supervisor {
                 #[cfg(target_os = "macos")]
                 if run_programs::is_on(&self.config) {
                     let view = self.bridge.view.clone();
+                    let machines = run_ai::Machines {
+                        runner: runner.clone(),
+                        why_none: self.no_machines.clone(),
+                        disk: Default::default(),
+                    };
+                    others_run_here = machines.are_here(&self.config);
                     self.programs = Some(run_ai::spawn(
                         &self.config,
                         coordinator_http(&self.config),
-                        runner.clone(),
+                        machines,
                         self.scheduler.clone(),
                         self.renewal.clone(),
                         line.clone(),
@@ -1165,7 +1217,7 @@ impl Supervisor {
                     let state_dir = self.config.state_dir.clone();
                     tokio::task::spawn_blocking(move || run_ai::away(&state_dir));
                 }
-                if let Some(runner) = runner {
+                if let Some(runner) = runner.filter(|r| !r.workload_types().is_empty()) {
                     let (tx, rx) = tokio::sync::watch::channel(false);
                     let (view, renewal) = (self.bridge.view.clone(), self.renewal.clone());
                     renewal.set_work(Work::Builds, 0, false);
@@ -1228,13 +1280,17 @@ impl Supervisor {
         if host_macos_major() > 0 {
             let choice = self.config.ios_runner;
             let settings = self.config.ios_settings();
-            let waits = self
-                .build_poller
-                .is_none()
-                .then(|| self.bridge.view.clone());
+            let builds = wants_builds(&self.config).then(|| self.bridge.view.clone());
+            let programs = self.no_machines.clone();
+            let tell = move |words: String| {
+                if let Some(view) = &builds {
+                    view.lock().ios_builds.clone_from(&words);
+                }
+                *programs.lock() = words;
+            };
             let renewal = self.renewal.clone();
             tasks.spawn(async move {
-                get_tools(choice, &settings, waits, &renewal).await;
+                get_tools(choice, &settings, no_runner.then_some(&tell), &renewal).await;
                 Ok(())
             });
         }
@@ -1244,9 +1300,22 @@ impl Supervisor {
             let settings = self.config.ios_settings();
             tokio::spawn(async move { iogrid_workload_ios::sweep(&settings).await });
         }
-        if self.config.give_space_back && host_macos_major() > 0 {
+        if host_macos_major() > 0 {
             let connector = self.connector.clone();
-            tokio::spawn(async move { connector.give_space_back().await });
+            let settings = self.config.ios_settings();
+            let gives_back = self.config.give_space_back;
+            tokio::spawn(async move {
+                // Those that run here are cleaned up after by whoever runs them. The tools go last.
+                if !others_run_here {
+                    if let Err(why) = iogrid_workload_ios::forget_programs(&settings).await {
+                        tracing::error!(why, "something of customers' programs is still here");
+                        return;
+                    }
+                }
+                if gives_back {
+                    connector.give_space_back().await;
+                }
+            });
         }
         let router = Arc::new(WorkloadRouter::new(
             daemon_side.tx.clone(),
@@ -1598,17 +1667,22 @@ fn why_paused(scheduler: &SchedulerHandle) -> Option<String> {
     }
 }
 
+/// Whether the owner has said yes to builds or phones of a kind.
+fn wants_builds(config: &DaemonConfig) -> bool {
+    config.ios_runner != iogrid_workload_ios::RunnerChoice::Off || config.android_builds
+}
+
 /// Let root get what the owner's choice needs. `waits`: without it there is no runner, so the
 /// program starts again when it is here, and until then the owner reads how it is.
 async fn get_tools(
     choice: iogrid_workload_ios::RunnerChoice,
     settings: &iogrid_workload_ios::Settings,
-    waits: Option<Arc<parking_lot::Mutex<DaemonStateView>>>,
+    waits: Option<&(dyn Fn(String) + Send + Sync)>,
     renewal: &renewal::Renewal,
 ) {
     let tell = |words: String| {
-        if let Some(view) = &waits {
-            view.lock().ios_builds = words;
+        if let Some(waits) = waits {
+            waits(words);
         }
     };
     let mut pause = Duration::from_secs(60);
@@ -1658,6 +1732,20 @@ pub fn init_tracing(to_stderr: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The owner reads it before he says yes to programs of others and to our models.
+    #[test]
+    fn as_much_of_the_disk_stays_free_as_his_page_says() {
+        let page = include_str!("../../ui-bridge/src/services/services.html");
+        let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        let free = DaemonConfig::default().ios_min_free_gb;
+        for says in [
+            format!(" {free} GB of the disk stay free."),
+            format!("only if <span id=\"models-free\">{free}</span> GB stay free after that"),
+        ] {
+            assert!(page.contains(&says), "{says}");
+        }
+    }
 
     #[test]
     fn config_defaults_are_sane() {

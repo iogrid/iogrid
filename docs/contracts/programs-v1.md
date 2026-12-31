@@ -44,9 +44,9 @@ At the host for builds, with the same API key or with one from the website that 
 
 | Field | Without it | |
 |---|---|---|
-| `image` | needed | in a registry that everybody can read. Its tag becomes a digest when the order is taken |
+| `image` | needed | in a registry that everybody can read. Its tag becomes a digest when the order is taken. The folders that it names for its data (`VOLUME`, at most 100) are made where it does not have them, for root and with the rights 0755; what is in them goes with the run, like all that it writes |
 | `stays` or `ends_after_secs` | one is needed | it runs until it is stopped, or for 6 hours at most |
-| `processor` | `amd64` | or `arm64` |
+| `processor` | whatever the image is for | `amd64` or `arm64` keeps every other computer out. The answer has none where the image is for both |
 | `cpus`, `memory_mib` | 1; 2048 for each | up to 32 and 131072 |
 | `card_memory_mib` | 0: no card | what the graphics card must have at least |
 | `port`, `ready` | no requests; ready as soon as the port is open | `ready` is a path that answers with 2xx, without a `?` |
@@ -69,7 +69,7 @@ A run is a workload of the type `WORKLOAD_TYPE_PROGRAM` (6) with the payload `Pr
 A computer gets a run only if all of this is so:
 
 1. It has named `program` in this poll, with protocol 2. **An old program of an owner never does, and never gets one.** For a customer's image it also says `program_guard=1` or more: no way from an image into the home of its owner, no words of the customer in its log, no swap and no crash dump ([ADR 0022](../adr/0022-what-keeps-content-from-the-owner.md)). One that does not say so gets our own models only.
-2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB). Images that nobody uses any more count as free space: they go when it is needed.
+2. It can give the processor, processors, memory, memory of the card and disk (image times 3, plus 2 GB). Images that nobody uses any more count as free space: they go when it is needed. To one that says `program_stays=false` goes only a program that ends within an hour.
 3. `internet`: its owner has said yes. `checked`: ioGrid has marked it. `country`: providers-svc says so, by its address, not the computer itself.
 4. No other copy of the program is at the same owner or in the same home. A home is known by its address: that of IPv4, or the /48 of IPv6. An owner or an address that is not known counts as the same, and so does an address of IPv4 beside one of IPv6, for a home may have both. When providers-svc does not answer, the last known owner, country and mark stay for this comparison; nobody counts as checked by them.
 5. For a program that stays: it was there in most hours of the last 14 days. Is there none, the best one gets it.
@@ -87,6 +87,8 @@ protocol=2&platforms=program&processor=amd64&program_cpus=6&program_memory_mib=1
 ```
 
 A card is given to one run at a time: while one has it, `program_card_memory_mib=0`.
+
+`&program_stays=false`: it can run a program that ends by itself within an hour (`ends_after_secs` 1 to 3600), and no other. Something else of its owner waits for the end of all programs, builds and phones on a Mac above all. Without this word it takes both. A computer gives an order that does not fit back (`owner`, `retry`). Our own models have no end and come all the same: they leave their place to a build.
 
 `runs` are the attempts that have not ended there. Only those have a sign of life by the poll: one that has ended, and whose report the service could not take yet, has none any more. Without `runs`, from a program of before, all have one.
 
@@ -183,7 +185,7 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 
 ## 8. The place, on the computer
 
-One Rust trait for all systems, `Place` in `daemon/crates/workload-program/src/place.rs`: `offer`, `prepare`, `start`, `connect`, `ended`, `log`, `stop`, `clean`, `leftovers`. `is_ready` and `request` are written once, on top of `connect`. `made_up::MadeUp` is one for tests (feature `made-up`).
+One Rust trait for all systems, `Place` in `daemon/crates/workload-program/src/place.rs`: `offer`, `prepare`, `start`, `connect`, `ended`, `log`, `stop`, `clean`, `leftovers`, and `tidy` for what no run has needed for long. `is_ready` and `request` are written once, on top of `connect`. `made_up::MadeUp` is one for tests (feature `made-up`).
 
 Behind it, one after the other: gVisor on Linux, with a card if there is one; WSL containers on Windows; Tart on a Mac; KVM on Linux without a card. Every place has to pass the same list, on a real computer, before an owner gets it:
 
@@ -196,7 +198,7 @@ Behind it, one after the other: gVisor on Linux, with a card if there is one; WS
 7. No registry leads to this computer, to its home network, to the address that the home has outside, or into a VPN of its owner.
 8. A fault of ours in the work for one program ends that program's work and no other program.
 
-`daemon/crates/workload-program/tests/real-linux.sh` tries 1 to 5 on a fresh Linux computer, with one command.
+`daemon/crates/workload-program/tests/real-linux.sh` tries 1 to 5 on a fresh Linux computer, with one command, and `real-mac.sh` beside it 1 to 7 on a Mac.
 
 ## 9. Who writes what
 

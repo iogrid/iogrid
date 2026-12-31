@@ -1,124 +1,16 @@
-//! What an image says about its program, and what becomes of that with an order.
+//! What becomes of the program of an image here, where its files lie on this computer.
 
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use rustix::fs::{openat2, Mode, OFlags, ResolveFlags, CWD};
-use serde::Deserialize;
+use rustix::fs::{mkdirat, openat2, Mode, OFlags, ResolveFlags, CWD};
+use rustix::io::Errno;
 
-use crate::order::{Order, Processor};
+use crate::fetch::here;
+pub(super) use crate::fetch::image::*;
+use crate::order::Order;
 use crate::place::Trouble;
-
-/// Where programs are looked for when the image does not say it.
-const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-/// The name with its digest, as it may stand on a command line.
-pub(super) fn digest(image: &str) -> Result<&str, Trouble> {
-    let bad = || Trouble::Image("its name is not one with a digest".into());
-    let (name, digest) = image.split_once('@').ok_or_else(bad)?;
-    let of_a_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/:".contains(&b);
-    let first = name.bytes().next().ok_or_else(bad)?;
-    if first.is_ascii_alphanumeric() && name.bytes().all(of_a_name) && is_digest(digest) {
-        Ok(digest)
-    } else {
-        Err(bad())
-    }
-}
-
-pub(super) fn is_digest(digest: &str) -> bool {
-    let of_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
-    let hex = digest.strip_prefix("sha256:");
-    hex.is_some_and(|hex| hex.len() == 64 && hex.bytes().all(of_hex))
-}
-
-/// An index of images for several processors, or the manifest of one.
-#[derive(Deserialize)]
-pub(super) struct Manifest {
-    #[serde(default)]
-    manifests: Vec<Entry>,
-    config: Option<Blob>,
-    #[serde(default)]
-    layers: Vec<Blob>,
-}
-
-/// A part of an image.
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct Blob {
-    pub(super) digest: String,
-    #[serde(default)]
-    pub(super) size: u64,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    digest: String,
-    platform: Option<Platform>,
-}
-
-#[derive(Deserialize)]
-struct Platform {
-    os: String,
-    architecture: String,
-}
-
-/// What to read next.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Next {
-    /// This manifest.
-    Manifest(String),
-    /// This is the text about the program.
-    Config(String),
-}
-
-impl Manifest {
-    pub(super) fn read(json: &[u8]) -> Result<Self, Trouble> {
-        serde_json::from_slice(json).map_err(|e| Trouble::Image(format!("its manifest: {e}")))
-    }
-
-    pub(super) fn is_an_index(&self) -> bool {
-        self.config.is_none()
-    }
-
-    /// What one image is made of.
-    pub(super) fn blobs(&self) -> Vec<Blob> {
-        self.config.iter().chain(&self.layers).cloned().collect()
-    }
-
-    pub(super) fn next(self, processor: Processor) -> Result<Next, Trouble> {
-        if let Some(config) = self.config {
-            return Ok(Next::Config(config.digest));
-        }
-        let fits = |e: &Entry| {
-            let platform = e.platform.as_ref();
-            platform.is_some_and(|p| p.os == "linux" && p.architecture == processor.word())
-        };
-        let entry = self.manifests.into_iter().find(fits);
-        entry
-            .map(|e| Next::Manifest(e.digest))
-            .ok_or_else(|| Trouble::Image(format!("there is none for {} in it", processor.word())))
-    }
-}
-
-/// The text about the program in an image.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub(super) struct Config {
-    architecture: String,
-    config: Words,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
-struct Words {
-    env: Option<Vec<String>>,
-    entrypoint: Option<Vec<String>>,
-    cmd: Option<Vec<String>>,
-    user: Option<String>,
-    working_dir: Option<String>,
-    stop_signal: Option<String>,
-}
 
 /// What is started. Its fields are in no log: there are the customer's settings in it.
 #[derive(Default, PartialEq, Eq)]
@@ -132,32 +24,6 @@ pub(super) struct Process {
 }
 
 impl Config {
-    pub(super) fn read(json: &[u8]) -> Result<Self, Trouble> {
-        serde_json::from_slice(json).map_err(|e| Trouble::Image(format!("its settings: {e}")))
-    }
-
-    /// Whether it is made for this computer.
-    pub(super) fn fits(&self, processor: Processor) -> Result<(), Trouble> {
-        if self.architecture == processor.word() {
-            return Ok(());
-        }
-        let (its, ours) = (&self.architecture, processor.word());
-        let its: String = its.chars().take(20).collect();
-        Err(Trouble::Image(format!("it is for {its}, not for {ours}")))
-    }
-
-    /// How the program is asked to end.
-    pub(super) fn stop_signal(&self) -> String {
-        let its = self.config.stop_signal.as_deref().unwrap_or_default();
-        let good = !its.is_empty()
-            && its.len() < 16
-            && its
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+-".contains(&b))
-            && !its.starts_with('-');
-        if good { its } else { "SIGTERM" }.into()
-    }
-
     /// The program of this order. `root` is the folder with the files of the image; `more` stands before the
     /// settings of the customer, so he may change it.
     pub(super) fn process(
@@ -166,57 +32,20 @@ impl Config {
         root: &Path,
         more: &[(&str, String)],
     ) -> Result<Process, Trouble> {
-        let words = &self.config;
-        let mut args = words.entrypoint.clone().unwrap_or_default();
-        if order.arguments.0.is_empty() {
-            args.extend(words.cmd.clone().unwrap_or_default());
-        } else {
-            args.extend(order.arguments.0.iter().cloned());
-        }
-        if args.first().is_none_or(String::is_empty) {
-            return Err(Trouble::Start("the image names no command".into()));
-        }
-
-        let mut env = BTreeMap::from([("PATH".to_string(), PATH.to_string())]);
-        for line in words.env.iter().flatten() {
-            if let Some((name, value)) = line.split_once('=') {
-                env.insert(name.into(), value.into());
-            }
-        }
-        for (name, value) in more {
-            let value = match (*name, env.get(*name)) {
-                // It goes before what the image has there.
-                ("LD_LIBRARY_PATH", Some(its)) if !its.is_empty() => format!("{value}:{its}"),
-                _ => value.clone(),
-            };
-            env.insert((*name).into(), value);
-        }
-        for (name, value) in &order.settings.0 {
-            if name.is_empty() || name.contains(['=', '\0']) {
-                return Err(Trouble::Start("the name of a setting is none".into()));
-            }
-            env.insert(name.clone(), value.clone());
-        }
-        let user = User::find(words.user.as_deref().unwrap_or_default(), root)?;
+        let Command {
+            args,
+            mut env,
+            cwd,
+            user,
+        } = self.command(order, more)?;
+        let user = User::find(&user, root)?;
         if !env.contains_key("HOME") {
             env.insert("HOME".into(), user.home);
         }
-        let env: Vec<String> = env.into_iter().map(|(n, v)| format!("{n}={v}")).collect();
-        if args.iter().chain(&env).any(|word| word.contains('\0')) {
-            return Err(Trouble::Start(
-                "an argument or a setting has a zero in it".into(),
-            ));
-        }
-
-        let cwd = words.working_dir.clone().unwrap_or_default();
         Ok(Process {
             args,
-            env,
-            cwd: if cwd.starts_with('/') {
-                cwd
-            } else {
-                format!("/{cwd}")
-            },
+            env: env.into_iter().map(|(n, v)| format!("{n}={v}")).collect(),
+            cwd,
             uid: user.uid,
             gid: user.gid,
             groups: user.groups,
@@ -235,6 +64,32 @@ pub(super) fn open_in(root: &Path, path: &str, flags: OFlags) -> rustix::io::Res
     let flags = flags | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK;
     let within = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
     openat2(&root, path, flags, Mode::empty(), within).map(File::from)
+}
+
+/// Makes a folder of the image where it is not there, with those above it. It is made on this computer and by root, so
+/// each step begins at one that `open_in` has found in the image.
+pub(super) fn make_in(root: &Path, path: &str) -> Result<(), Trouble> {
+    let made = || {
+        let mut now = String::from("/");
+        let mut above = open_in(root, &now, OFlags::DIRECTORY)?;
+        for step in path.split('/').filter(|s| !s.is_empty()) {
+            now = format!("{now}/{step}");
+            let mut there = open_in(root, &now, OFlags::DIRECTORY);
+            if there.as_ref().is_err_and(|e| *e == Errno::NOENT) {
+                // It follows no link that leads to nothing.
+                mkdirat(&above, step, Mode::from_raw_mode(0o755))?;
+                there = open_in(root, &now, OFlags::DIRECTORY);
+            }
+            above = there?;
+        }
+        Ok(())
+    };
+    made().map_err(|e: Errno| match e {
+        Errno::EXIST | Errno::NOTDIR | Errno::LOOP => {
+            Trouble::Start("a folder for its data cannot be one".into())
+        }
+        e => here(e),
+    })
 }
 
 /// Whether a folder of the image has nothing in it, or is not there.
@@ -348,6 +203,7 @@ fn table(root: &Path, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::order::Processor;
 
     fn order(more: serde_json::Value) -> Order {
         let mut order = serde_json::json!({
@@ -477,6 +333,66 @@ mod tests {
             let user = User::find(nobody, root.path());
             assert!(matches!(user, Err(Trouble::Start(_))), "{nobody}");
         }
+    }
+
+    #[test]
+    fn the_folders_for_its_data_are_those_of_the_image() {
+        let folders = |volumes| config(serde_json::json!({"Volumes": volumes})).folders();
+        assert!(config(serde_json::json!({})).folders().unwrap().is_empty());
+        assert!(folders(serde_json::json!(null)).unwrap().is_empty());
+        let said = serde_json::json!({
+            "/app/data": {}, "/b/../../../c/": {}, "d//./e": null, "/": {},
+        });
+        let mut said = folders(said).unwrap();
+        said.sort();
+        assert_eq!(said, ["/", "/app/data", "/c", "/d/e"]);
+        let many = |n: usize| {
+            let all = (0..n).map(|n| (format!("/{n}"), serde_json::json!({})));
+            folders(serde_json::Value::Object(all.collect()))
+        };
+        assert_eq!(many(100).unwrap().len(), 100);
+        let long = format!("/{}", "a/".repeat(200));
+        for bad in [
+            many(101),
+            folders(serde_json::json!({long: {}})),
+            folders(serde_json::json!({"/a\u{0}b": {}})),
+        ] {
+            assert!(matches!(bad, Err(Trouble::Image(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_made_in_the_image_and_nowhere_else() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let computer = tempfile::tempdir().unwrap();
+        let root = computer.path().join("image");
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir(computer.path().join("home")).unwrap();
+        symlink("../../../../home", root.join("up")).unwrap();
+        symlink(computer.path().join("home"), root.join("over")).unwrap();
+        symlink("/etc", root.join("in")).unwrap();
+        std::fs::write(root.join("etc/passwd"), "it stays").unwrap();
+        let rights = |at: &str| std::fs::metadata(root.join(at)).unwrap().permissions();
+        let own = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(root.join("etc"), own).unwrap();
+
+        for good in ["/app/data", "/app/data", "/in/data", "/etc", "/"] {
+            make_in(&root, good).unwrap();
+        }
+        assert_eq!(rights("app").mode() & 0o7777, 0o755);
+        assert_eq!(rights("app/data").mode() & 0o7777, 0o755);
+        // One that is there stays as it is, and a link leads to the folder of the image.
+        assert_eq!(rights("etc").mode() & 0o7777, 0o700);
+        assert!(root.join("etc/data").is_dir());
+
+        // Both lead to nothing in the image, and to a folder of this computer without that care.
+        for bad in ["/up/data", "/over/data", "/etc/passwd", "/etc/passwd/data"] {
+            let why = make_in(&root, bad);
+            assert!(matches!(why, Err(Trouble::Start(_))), "{bad}: {why:?}");
+        }
+        let home = std::fs::read_dir(computer.path().join("home")).unwrap();
+        assert_eq!(home.count(), 0);
+        assert_eq!(std::fs::read_dir(computer.path()).unwrap().count(), 2);
     }
 
     #[test]

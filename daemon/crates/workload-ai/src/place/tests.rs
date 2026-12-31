@@ -400,6 +400,29 @@ async fn another_customer_gets_a_fresh_program() {
     becomes("a fresh one for nobody", || set.begun() == 3).await;
 }
 
+/// The place would lose the first one, and its program would go on outside the count and the pause.
+#[tokio::test]
+async fn a_run_that_is_here_does_not_come_a_second_time() {
+    let set = set(8000);
+    let first = set.begin("whisper-small.en", 1).await;
+    let left = set.place.host.scratch(first.run_id.as_str()).join("left");
+    std::fs::write(&left, "words").unwrap();
+    for model in ["whisper-small.en", "zonos3-mini"] {
+        let again = set.place.prepare(&order(model, 1)).await;
+        assert!(matches!(again, Err(Trouble::Here(why)) if why == "this run is here already"));
+    }
+    set.engine.gate.add_permits(1);
+    let (status, _) = set.call(&first, "goes on").await.unwrap();
+    assert_eq!((status, set.begun()), (StatusCode::OK, 1));
+    assert!(left.exists() && set.engine.told_to_end.load(SeqCst) == 0);
+    // And a pause reaches it.
+    set.place.stop(&first.run_id, GRACE).await.unwrap();
+    assert_eq!(set.engine.told_to_end.load(SeqCst), 1);
+    set.place.clean(&first.run_id).await.unwrap();
+    assert!(set.place.leftovers().await.unwrap().is_empty());
+    assert!(!set.taken.load(SeqCst));
+}
+
 /// A build comes first also in the moment in which a fresh program loads.
 #[tokio::test]
 async fn a_build_does_not_wait_for_a_program_that_loads() {
@@ -512,6 +535,90 @@ async fn a_measurement_that_breaks_off_ends_its_program_first() {
         set.exits.lock()[0].send_replace(Some(143));
         becomes("the mark goes", || set.marks() == 0).await;
         becomes("the Mac is free", || !set.taken.load(SeqCst)).await;
+    }
+}
+
+/// The program of a measurement takes memory like that of a customer. Until it has ended no order comes that would
+/// not fit beside it, however it ends.
+#[tokio::test]
+async fn a_measurement_counts_until_its_program_has_ended() {
+    let pack = a_pack();
+    // Without room for a second one, and one of which there may be only one.
+    for (model, room, why) in [
+        (
+            "whisper-small.en",
+            2000,
+            "there is no memory left for whisper-small.en",
+        ),
+        ("gemma-4-e2b", 12_000, "gemma-4-e2b runs here already"),
+    ] {
+        let measured = list::find(model).unwrap();
+        for end in ["well", "a fault", "a build", "the owner"] {
+            let set = set(room);
+            set.engine.ends_late.store(true, SeqCst);
+            let (place, at) = (Arc::clone(&set.place), pack.path().to_path_buf());
+            let measures = tokio::spawn(async move { place.measure(measured, false, &at).await });
+            set.until(1).await;
+            let refused = || async {
+                assert!(!set.place.could_take().contains(&model), "{end}: {model}");
+                let refused = set.place.prepare(&order(model, 1)).await;
+                assert!(
+                    matches!(refused, Err(Trouble::Here(w)) if w == why),
+                    "{end}"
+                );
+            };
+            refused().await;
+            match end {
+                "well" => set.engine.gate.add_permits(8),
+                "a fault" => {
+                    let _ = set.exits.lock()[0].send_replace(Some(9));
+                }
+                "a build" => {
+                    let _ = set.waits.send_replace(true);
+                }
+                _ => measures.abort(),
+            }
+            let told = || set.engine.told_to_end.load(SeqCst) > 0;
+            becomes("it is told to end", told).await;
+            if end != "a fault" {
+                assert!(!set.place.could_take().contains(&model), "{end}: {model}");
+                if end != "a build" {
+                    refused().await;
+                }
+                set.exits.lock()[0].send_replace(Some(143));
+            }
+            match (end, measures.await) {
+                ("well", Ok(Some(Ok(_)))) | ("a fault", Ok(Some(Err(_)))) => {
+                    // At once: the other half is measured next.
+                    assert!(set.place.measures.lock().is_empty(), "{end}");
+                }
+                ("a build", Ok(None)) => {}
+                ("the owner", Err(e)) if e.is_cancelled() => {}
+                (_, other) => panic!("{end}: {other:?}"),
+            }
+            becomes("its place is free", || {
+                set.place.could_take().contains(&model)
+            })
+            .await;
+            assert_eq!(set.marks(), 0);
+        }
+    }
+}
+
+/// And it does not begin where customers' programs leave no memory for it: together they would be too much.
+#[tokio::test]
+async fn a_measurement_waits_for_memory() {
+    let set = set(2500);
+    let (pack, sound) = (a_pack(), list::find("whisper-small.en").unwrap());
+    let runs = set.begin("zonos3-mini", 1).await;
+    assert_eq!(set.place.measure(sound, false, pack.path()).await, None);
+    assert_eq!((set.begun(), set.marks()), (1, 0));
+    set.place.clean(&runs.run_id).await.unwrap();
+    // The two halves of a model are measured one right after the other: the first one is not in the way.
+    for _ in 0..2 {
+        set.engine.gate.add_permits(8);
+        let measured = set.place.measure(sound, false, pack.path()).await;
+        assert!(measured.expect("a place for it").is_ok());
     }
 }
 

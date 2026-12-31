@@ -56,7 +56,8 @@ enum IogriddIPC {
     /// What a Mac can do for others: the word of the service, and ours.
     static let services = [
         ("iphone", "iPhone"), ("android", "Android"), ("connection", "your internet connection"),
-        ("programs", "voice and other AI"), ("help", "help with signing in to Apple"),
+        ("programs", "voice and other AI"),
+        ("programs_of_others", "programs of other people"), ("help", "help with signing in to Apple"),
         ("help_others", "help other people sign in to Apple"),
     ]
 

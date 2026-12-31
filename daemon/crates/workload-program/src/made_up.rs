@@ -16,6 +16,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,6 +39,10 @@ use crate::place::{Exit, Log, Place, Stream, Trouble};
 pub struct MadeUp {
     /// How long a program takes from its start until it is ready.
     pub ready_after: Duration,
+    /// ioGrid's own models that it could begin with.
+    pub ai: Vec<String>,
+    /// How often it was told to tidy up.
+    pub tidied: AtomicU32,
     runs: Mutex<HashMap<RunId, Run>>,
 }
 
@@ -55,6 +60,8 @@ impl MadeUp {
     pub fn new(ready_after: Duration) -> Self {
         Self {
             ready_after,
+            ai: Vec::new(),
+            tidied: AtomicU32::default(),
             runs: Mutex::new(HashMap::new()),
         }
     }
@@ -88,8 +95,13 @@ impl Place for MadeUp {
             card_memory_mib: 0,
             disk_mib: 20_000,
             internet: true,
-            ai: Vec::new(),
+            ai: self.ai.clone(),
+            only_ends: false,
         })
+    }
+
+    async fn tidy(&self) {
+        self.tidied.fetch_add(1, SeqCst);
     }
 
     async fn prepare(&self, order: &Order) -> Result<(), Trouble> {

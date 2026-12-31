@@ -165,20 +165,40 @@ impl Connector {
     /// this program has started again, which it does by itself.
     #[cfg(unix)]
     pub(crate) async fn switch_programs(&self, on: bool) -> Result<(), String> {
+        self.switch(|config| config.switch_programs(on)).await
+    }
+
+    /// The same for customers' programs beside them.
+    #[cfg(unix)]
+    pub(crate) async fn switch_programs_of_others(&self, on: bool) -> Result<(), String> {
+        // Not without the first one: the page does not show it then.
+        self.switch(|config| config.switch_programs_of_others(on && config.programs))
+            .await
+    }
+
+    #[cfg(unix)]
+    async fn switch(&self, choose: impl Fn(&mut DaemonConfig)) -> Result<(), String> {
         let _one = self.one.lock().await;
+        let is = |config: &DaemonConfig| (config.programs, config.programs_of_others);
         let change = || {
             let mut config = DaemonConfig::read(&self.state_dir)?;
-            let new = config.programs != on;
-            config.programs = on;
+            let before = is(&config);
+            choose(&mut config);
+            let new = is(&config) != before;
             if new {
                 config.save()?;
+                let (programs, of_others) = is(&config);
+                tracing::info!(
+                    programs,
+                    of_others,
+                    "the owner has chosen about programs at this Mac"
+                );
             }
             anyhow::Ok(new)
         };
         let new = change()
             .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
         if new {
-            tracing::info!(on, "the owner has chosen about our AI models at this Mac");
             self.start_again();
         }
         Ok(())
@@ -264,7 +284,7 @@ impl Connector {
     /// with the next start.
     pub async fn give_space_back(&self) {
         let kept = async {
-            let is = |c: &DaemonConfig| (c.ios_runner, c.android_builds);
+            let is = |c: &DaemonConfig| (c.ios_runner, c.android_builds, c.programs_of_others);
             // A yes that comes now waits, else its tools could go with those of before.
             let _one = self.one.lock().await;
             let config = DaemonConfig::read(&self.state_dir)?;

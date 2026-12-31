@@ -856,7 +856,7 @@ for memory in 8 16; do
     same "$rc" 0 "AI models on a Mac with $memory GB"
     gb=2
     [ "$memory" = 8 ] || gb=5
-    grep -q "will take about $gb GB of this Mac's disk, and only while 40 GB stay free" "$work/out" || fail "it does not say what they take"
+    grep -q "will take about $gb GB of this Mac's disk. They are fetched only if enough stays free after that: 40 GB, or what you have set" "$work/out" || fail "it does not say what they take"
     grep -q "It now fetches ioGrid's AI models by itself (about $gb GB)" "$work/out" || fail "it does not say what comes now"
     if grep -q "earns nothing" "$work/out"; then fail "it says that a Mac with AI models does nothing"; fi
     grep -qx 'programs = "1"' "$state/config.toml" || fail "the settings do not say it"

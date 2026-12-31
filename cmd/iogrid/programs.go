@@ -44,7 +44,7 @@ Options of "up" and "run":
   --cpus N              processors (default: 1)
   --memory SIZE         for example 512M or 4G (default: 2G for each processor)
   --card SIZE           a graphics card with at least so much memory, for example 8G
-  --processor NAME      amd64 (default) or arm64
+  --processor NAME      amd64 or arm64 (default: whatever the image is for)
   --country CC          only in this country, two letters: DE
   --internet            it needs the internet. Without this it has no network at all
   --checked             only on a computer that ioGrid has looked at. With --set or ARGUMENTS it is always so.

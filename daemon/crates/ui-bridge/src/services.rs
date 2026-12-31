@@ -49,6 +49,11 @@ pub enum What {
         /// Or off.
         on: bool,
     },
+    /// Programs of ioGrid's customers beside them, each in a virtual machine.
+    Programs {
+        /// Or off.
+        on: bool,
+    },
     /// Help with signing in.
     Help {
         /// Or off.
@@ -205,6 +210,7 @@ mod tests {
             r#"{"do":"awake","on":false}"#,
             r#"{"do":"demo-direct","on":false}"#,
             r#"{"do":"models","on":false}"#,
+            r#"{"do":"programs","on":true}"#,
             r#"{"do":"help","on":true}"#,
             r#"{"do":"help-others","on":true}"#,
             r#"{"do":"let-in"}"#,
@@ -220,6 +226,7 @@ mod tests {
             What::Awake { on: false },
             What::DemoDirect { on: false },
             What::Models { on: false },
+            What::Programs { on: true },
             What::Help { on: true },
             What::HelpOthers { on: true },
             What::LetIn,
@@ -228,11 +235,24 @@ mod tests {
         assert!(heard == want);
     }
 
+    /// Two switches with one name would both do what is said at the first.
+    #[test]
+    fn no_name_on_the_page_is_there_twice() {
+        let mut names: Vec<&str> = PAGE.split(" id=\"").skip(1).collect();
+        assert!(names.len() > 10);
+        for name in &mut names {
+            *name = name.split('"').next().unwrap();
+        }
+        names.sort_unstable();
+        let twice: Vec<_> = names.windows(2).filter(|two| two[0] == two[1]).collect();
+        assert!(twice.is_empty(), "{twice:?}");
+    }
+
     /// The owner reads this before he switches it on.
     #[test]
     fn the_page_counts_its_switches() {
-        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 5);
-        let text = "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other three is off until you switch it on.";
+        assert_eq!(PAGE.matches(r#"role="switch""#).count(), 6);
+        let text = "The first switch is on by itself on a Mac that builds apps, and the second on every Mac. Each of the other four is off until you switch it on.";
         assert!(SCRIPT.contains(text));
         let words: Vec<&str> = PAGE.split_whitespace().collect();
         assert!(words.join(" ").contains(
@@ -265,10 +285,24 @@ mod tests {
             do not provide for this. You can switch it off at any time; the serial number cannot be taken back.";
         let words: Vec<&str> = PAGE.split_whitespace().collect();
         assert!(words.join(" ").contains(text));
+        let text = "Customers of ioGrid run programs of their own on this Mac. Each has a small virtual machine of \
+            its own: it sees nothing of yours, and it has neither the internet nor your home network. While one \
+            runs, it takes processors, memory and disk of this Mac, and builds and AI models wait when they do \
+            not fit beside it. When this Mac also builds or shows phones, it takes only programs that end within an \
+            hour. <span id=\"programs-free\"> 40 GB of the disk stay free.</span> You can switch it off at any time; \
+            then the program ends within a minute, and all that belongs to it is deleted.";
+        assert!(words.join(" ").contains(text));
+        // The number is that of this Mac, and nothing looks at the disk again once the models are here.
+        let text = "They are fetched only if <span id=\"models-free\">40</span> GB stay free after that, and once they are \
+            here they stay also when the disk gets fuller.";
+        assert!(words.join(" ").contains(text));
+        assert!(SCRIPT.contains("by(\"models-free\"), String(now.free_gb)"));
         // And this before the second switch, in this order: what cannot be taken back comes first.
         let text = "People you do not know sign in to Apple through this Mac. They learn this Mac's serial number, and that \
             cannot be taken back. Apple may block this Mac, also for you: then iCloud, iMessage and the App Store can stop \
-            working on it. Apple's terms do not provide for this. </p> <p> ioGrid sends them here, at most three new iPhones \
+            working on it. Apple's terms do not provide for this. </p> <p> Whoever has ioGrid's server in his hands could \
+            read what this Mac tells these people for Apple: nine values, its serial number among them. Of an iPhone \
+            that you let in with the code he cannot read them. </p> <p> ioGrid sends them here, at most three new iPhones \
             a day, and five at the same time together with yours. You learn nothing about these people. One that has not \
             asked for 30 days loses its place. You see each iPhone below and can remove it. You can switch this off at any \
             time; then all of them are out at once. </p> <label><input id=\"others-on\"";

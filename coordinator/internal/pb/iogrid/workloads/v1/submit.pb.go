@@ -138,6 +138,7 @@ func (BuildSource) EnumDescriptor() ([]byte, []int) {
 type Processor int32
 
 const (
+	// Any of these that the image has. Each computer finds its own behind the digest.
 	Processor_PROCESSOR_UNSPECIFIED Processor = 0
 	// Intel and AMD, 64 bits.
 	Processor_PROCESSOR_AMD64 Processor = 1

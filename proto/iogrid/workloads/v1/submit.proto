@@ -143,6 +143,7 @@ message AndroidBuildRequest {
 
 // Processor is the one that a program was built for.
 enum Processor {
+  // Any of these that the image has. Each computer finds its own behind the digest.
   PROCESSOR_UNSPECIFIED = 0;
   // Intel and AMD, 64 bits.
   PROCESSOR_AMD64 = 1;

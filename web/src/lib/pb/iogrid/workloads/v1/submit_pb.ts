@@ -87,6 +87,8 @@ proto3.util.setEnumType(BuildSource, "iogrid.workloads.v1.BuildSource", [
  */
 export enum Processor {
   /**
+   * Any of these that the image has. Each computer finds its own behind the digest.
+   *
    * @generated from enum value: PROCESSOR_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,

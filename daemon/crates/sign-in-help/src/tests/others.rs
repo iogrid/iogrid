@@ -358,6 +358,33 @@ async fn three_new_ones_on_a_day() {
     assert_eq!(mac.list().len(), 4);
 }
 
+/// A code was read in its last instant and is looked at when its place has gone to somebody else.
+#[tokio::test]
+async fn a_code_makes_no_sixth_place() {
+    let mac = Mac::for_others(&[public(&[10; 32]), public(&[11; 32])]);
+    mac.comes(20).unwrap();
+    mac.comes(21).unwrap();
+    let code = mac.help.invite().unwrap();
+    let late = joins(&code, &[12; 32]);
+    let again = joins(&code, &[10; 32]);
+    assert_eq!(
+        mac.comes(22),
+        Err(No::Full),
+        "the code holds the last place"
+    );
+    mac.wait(300);
+    mac.comes(22).unwrap();
+    let there = mac.list();
+    assert_eq!(there.len(), MOST_PHONES);
+    // By the clock of its question the code is still good.
+    mac.back(1);
+    assert_eq!(mac.help.join(PLACE, late.as_bytes()), Err(No::NotLetIn));
+    assert_eq!(mac.list(), there);
+    // One that has a place needs no other.
+    mac.help.join(PLACE, again.as_bytes()).unwrap();
+    assert_eq!(mac.list().len(), MOST_PHONES);
+}
+
 #[tokio::test]
 async fn an_iphone_has_one_place() {
     let mac = Mac::for_others(&[public(&PHONE)]);

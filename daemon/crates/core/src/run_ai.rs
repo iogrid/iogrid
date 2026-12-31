@@ -19,8 +19,8 @@ use iogrid_workload_ai::marks::{Marks, WENT_DOWN};
 use iogrid_workload_ai::measure::Measured;
 use iogrid_workload_ai::owner;
 use iogrid_workload_ai::place::{room_mib, AiPlace, Keepers, Mac, Stay};
-use iogrid_workload_ios::{Whole, WholeMac};
-use iogrid_workload_program::worker::Allowed;
+use iogrid_workload_ios::{Programs, Whole, WholeMac};
+use iogrid_workload_program::{worker::Allowed, Place};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +65,55 @@ impl Stay for Ours {
     }
 }
 
+// ---- customers' programs beside them ----
+
+/// The virtual machines of this Mac, for customers' programs (docs/adr/0027).
+pub(crate) struct Machines {
+    pub runner: Option<Arc<iogrid_workload_ios::Runner>>,
+    /// Why there is no runner. While root gets the tools for one, this says so.
+    pub why_none: Arc<Mutex<String>>,
+    /// What every machine starts from.
+    pub disk: crate::program_machine::Disk,
+}
+
+impl Machines {
+    /// Whether customers' programs run here, or can.
+    pub fn are_here(&self, config: &crate::DaemonConfig) -> bool {
+        run_programs::of_others(config) && self.runner.as_ref().is_some_and(|r| r.has_machines())
+    }
+
+    /// The place for them. An error is for the owner.
+    fn place(&self, config: &crate::DaemonConfig) -> Result<Arc<dyn Place>, String> {
+        let Some(runner) = &self.runner else {
+            return Err(self.why_none.lock().clone());
+        };
+        if !runner.has_machines() {
+            return Err("builds run straight on this Mac (ios_runner = \"native\"), and nobody counts what they \
+                 take"
+                .into());
+        }
+        let machines = Arc::new(Programs::beside(runner, Box::new(self.disk.clone())));
+        let images = Programs::images_in(&config.state_dir);
+        let home = Arc::new(for_images(config));
+        // Builds need as much, and the owner reads it before his yes.
+        let free_gb = config.ios_min_free_gb;
+        let place = iogrid_workload_program::mac::Mac::new(machines, images, home, free_gb)?;
+        Ok(Arc::new(place))
+    }
+}
+
+/// Keeps every registry out of this home. As on Linux it is a guard of its own, for what is fetched for a customer
+/// needs no yes to the use of the line: that is about their traffic.
+fn for_images(config: &crate::DaemonConfig) -> iogrid_routing::EgressGuard {
+    let by_hand = config.vpn.public_ip.trim().parse().ok();
+    let home = iogrid_routing::EgressGuard::new(&config.coordinator_url, by_hand);
+    home.share(true);
+    home
+}
+
+/// So the line about them begins.
+pub(crate) const OF_OTHERS: &str = "programs of other people: ";
+
 // ---- what the owner reads ----
 
 /// Sentences for `iogridd status`, put together from what each part says.
@@ -77,6 +126,10 @@ pub(crate) struct Words {
 struct Parts {
     /// Of the programs that run.
     state: String,
+    /// Of customers' programs. Empty: the owner has not said yes to those.
+    others: String,
+    /// The owner wants none of our own ones here ([`crate::DaemonConfig::ai_models`]).
+    unwanted: bool,
     /// Of our own ones, how many models are ready.
     ready: usize,
     /// What is done at this moment.
@@ -103,14 +156,20 @@ impl Words {
         }
     }
 
-    pub(crate) fn state(&self, state: String) {
-        self.change(|p| p.state = state);
+    pub(crate) fn state(&self, state: String, others: String) {
+        self.change(|p| (p.state, p.others) = (state, others));
     }
 }
 
 impl Parts {
     fn text(&self) -> String {
         let mut text = self.state.clone();
+        if !self.others.is_empty() {
+            text += &format!("\n{OF_OTHERS}{}", self.others);
+        }
+        if self.unwanted {
+            return text + "\nAI models on the graphics chip: you have switched them off";
+        }
         text += &match self.ready {
             0 => "\nAI models on the graphics chip: none is ready yet".to_string(),
             1 => "\nAI models on the graphics chip: 1 is ready".to_string(),
@@ -634,31 +693,12 @@ fn marks_of(state_dir: &std::path::Path, boot: &str) -> io::Result<Marks> {
     Marks::open(state_dir.join("ai-marks"), env!("CARGO_PKG_VERSION"), boot)
 }
 
-/// What the owner allows our own models at this moment. One of them never ends by itself, so a new version of
-/// iogridd would wait for it for ever, and with it every build and phone. It leaves for that as well, and comes
-/// back after it. A customer's program does not: see [`run_programs::allowed`]. `needs`: the owner needs all of
-/// this Mac, see [`owner::Needs`].
-fn allowed(
-    yes: bool,
-    paused: Option<String>,
-    needs: Option<&str>,
-    renewal: &crate::renewal::Renewal,
-    internet: bool,
-) -> Allowed {
-    let paused = paused.or_else(|| needs.map(Into::into));
-    let now = run_programs::allowed(yes, paused, renewal, internet);
-    Allowed {
-        nothing_at_all: now.nothing_new.is_some(),
-        ..now
-    }
-}
-
 /// Begins to get the models ready and to ask for programs. It ends, with everything that runs here, when `true`
 /// is sent.
 pub(crate) fn spawn(
     config: &crate::DaemonConfig,
     http: reqwest::Client,
-    runner: Option<Arc<iogrid_workload_ios::Runner>>,
+    machines: Machines,
     scheduler: iogrid_scheduler::SchedulerHandle,
     renewal: Arc<crate::renewal::Renewal>,
     the_line: iogrid_line::Share,
@@ -679,6 +719,10 @@ pub(crate) fn spawn(
     let (end, ends) = tokio::sync::watch::channel(false);
     let config = config.clone();
     let task = tokio::spawn(async move {
+        let models = config.ai_models;
+        if !models {
+            away(&config.state_dir);
+        }
         let marks = match marks_of(&config.state_dir, &look::boot().await) {
             Ok(marks) => marks,
             Err(e) => {
@@ -691,7 +735,8 @@ pub(crate) fn spawn(
             .user_agent(format!("iogridd/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_default();
-        let files = Files::new(config.state_dir.join("ai"), plain);
+        let files = Files::new(config.state_dir.join("ai"), plain.clone());
+        let machine = Files::new(Programs::machine_in(&config.state_dir), plain);
         let iogridd = std::env::current_exe().unwrap_or_else(|_| "iogridd".into());
         let files = files.keeps_free(stays_free_gb(&config));
         let keepers = Arc::new(Keepers {
@@ -700,24 +745,50 @@ pub(crate) fn spawn(
             measured: Mutex::default(),
             marks,
         });
-        let mac: Arc<dyn Mac> = match &runner {
+        let mac: Arc<dyn Mac> = match &machines.runner {
             Some(runner) => Arc::new(Beside(WholeMac::beside(runner))),
             None => Arc::new(Alone),
         };
         // Without room until it is known how much the graphics chip may use.
         let ai = Arc::new(AiPlace::new(keepers.clone(), mac, 0));
-        // Customers' programs in virtual machines will have the second seat here.
-        // It stays empty until our own programs have shown on real Macs that they are good neighbours.
-        let place = Arc::new(Both::new(ai.clone(), None));
+        // Customers' programs have the second seat, when the owner has said yes to those too.
+        let of_others = run_programs::of_others(&config);
+        let seat = of_others.then(|| machines.place(&config));
+        let place = Arc::new(Both::new(ai.clone(), seat.and_then(Result::ok)));
+        let (disk, are_here) = (machines.disk.clone(), machines.are_here(&config));
+        let gets_the_machine = async {
+            if are_here {
+                disk.keep(machine).await;
+            }
+        };
+        let others = {
+            let place = Arc::clone(&place);
+            let config = config.clone();
+            move || match machines.are_here(&config) {
+                _ if !of_others => String::new(),
+                true => place.why_no_programs().map_or_else(
+                    || "this Mac is ready for them".into(),
+                    |why| format!("none now: {why}"),
+                ),
+                false => machines
+                    .place(&config)
+                    .err()
+                    .map(|why| format!("none: {why}"))
+                    .unwrap_or_default(),
+            }
+        };
 
         let yes = Arc::new(AtomicBool::new(true));
         let needs = Arc::new(Mutex::new(None));
         let allows: Arc<dyn Fn() -> Allowed + Send + Sync> = {
             let (yes, renewal, internet) = (yes.clone(), renewal.clone(), config.share_connection);
+            let builds = crate::wants_builds(&config);
             let needs = Arc::clone(&needs);
             Arc::new(move || {
                 let paused = crate::why_paused(&scheduler);
-                allowed(yes.load(Relaxed), paused, *needs.lock(), &renewal, internet)
+                // On battery, and when somebody needs its memory, all of this Mac is his.
+                let paused = paused.or_else(|| needs.lock().map(Into::into));
+                run_programs::allowed(yes.load(Relaxed), paused, &renewal, internet, builds)
             })
         };
         let owner_first = async {
@@ -729,6 +800,7 @@ pub(crate) fn spawn(
             }
         };
         let words = Arc::new(Words::new(tell));
+        words.change(|p| p.unwanted = !models);
         let service = Service::new(http.clone(), &config.coordinator_url, &config.provider_id);
         let asks = Arc::clone(&allows);
         let worker = Worker::new(place, service, move || asks(), the_line.stands());
@@ -755,15 +827,38 @@ pub(crate) fn spawn(
         let worker_ends = ends.clone();
         let work = worker.run(
             |now| {
-                words.state(now.state);
+                words.state(now.state, others());
                 renewal.set_work(Work::Programs, now.running, now.at_rest);
             },
             worker_ends,
         );
         let watch = async {
-            watch_the_yes(&config.state_dir, &yes).await;
+            watch_the_yes(&config.state_dir, &yes, run_programs::is_on).await;
             tokio::time::sleep(GONE).await;
             away(&config.state_dir);
+        };
+        // Off for customers' programs alone counts at once as well. They end, and with the next start all goes that
+        // was here for them.
+        let watch_others = async {
+            if of_others {
+                let of_others = AtomicBool::new(true);
+                watch_the_yes(&config.state_dir, &of_others, run_programs::of_others).await;
+                renewal.ask();
+            }
+        };
+        // Without them nothing is fetched and nothing measured, so this Mac offers none. A no while they are here
+        // counts when the call that is worked on is over: then this program starts again.
+        let ours = async {
+            if models {
+                ready.run().await;
+            }
+        };
+        let watch_ours = async {
+            if models {
+                let wanted = AtomicBool::new(true);
+                watch_the_yes(&config.state_dir, &wanted, |c| c.ai_models).await;
+                renewal.ask();
+            }
         };
         let mut told_to_end = ends.clone();
         let ordinary = async {
@@ -771,7 +866,14 @@ pub(crate) fn spawn(
             keepers.marks.ordinary_end();
         };
         let beside = async {
-            tokio::join!(ordinary, watch, ready.run());
+            tokio::join!(
+                ordinary,
+                watch,
+                watch_others,
+                watch_ours,
+                gets_the_machine,
+                ours
+            );
         };
         let work = async {
             tokio::select! {
@@ -800,20 +902,67 @@ mod tests {
     fn our_models_leave_for_a_new_version() {
         use crate::renewal::{Hold, Renewal};
         let renewal = Renewal::new(Arc::default());
-        let ours = || allowed(true, None, None, &renewal, false);
-        assert_eq!(ours(), Allowed::default());
+        let now = || run_programs::allowed(true, None, &renewal, false, false);
+        assert_eq!(now(), Allowed::default());
         renewal.hold(Hold::New);
-        assert!(ours().nothing_at_all && ours().nothing_new.is_some());
         // A customer's program stays until it has ended.
-        assert!(!run_programs::allowed(true, None, &renewal, false).nothing_at_all);
+        assert!(now().nothing_of_ours && now().nothing_new.is_some() && !now().nothing_at_all);
         renewal.hold(Hold::No);
-        assert_eq!(ours(), Allowed::default());
-        assert!(allowed(true, Some("paused".into()), None, &renewal, false).nothing_at_all);
-        assert!(allowed(false, None, None, &renewal, false).nothing_at_all);
-        // Somebody works at it who needs the memory, or it runs on its battery.
-        let needs = allowed(true, None, Some("its battery"), &renewal, false);
-        assert!(needs.nothing_at_all);
-        assert_eq!(needs.nothing_new.as_deref(), Some("its battery"));
+        assert_eq!(now(), Allowed::default());
+    }
+
+    #[test]
+    fn the_owner_reads_how_it_is_with_programs_of_others() {
+        let now = Arc::new(Mutex::new(String::new()));
+        let hears = Arc::clone(&now);
+        let words = Words::new(move |text| *hears.lock() = text);
+        words.state("ready".into(), String::new());
+        assert!(!now.lock().contains(OF_OTHERS));
+        words.state("ready".into(), "none now: it is busy".into());
+        let second = now.lock().lines().nth(1).unwrap().to_string();
+        assert_eq!(second, "programs of other people: none now: it is busy");
+        words.change(|p| p.unwanted = true);
+        let third = now.lock().lines().nth(2).unwrap().to_string();
+        assert_eq!(
+            third,
+            "AI models on the graphics chip: you have switched them off"
+        );
+    }
+
+    /// The owner's two words, and the machines: without one of the three no customer's program comes.
+    #[test]
+    fn who_has_a_place_for_programs_of_others() {
+        use iogrid_workload_ios::RunnerChoice;
+        let folder = tempfile::tempdir().unwrap();
+        let config = |programs, programs_of_others| crate::DaemonConfig {
+            state_dir: folder.path().into(),
+            programs,
+            programs_of_others,
+            ..Default::default()
+        };
+        for (programs, of_others) in [(false, false), (true, false), (false, true)] {
+            let config = config(programs, of_others);
+            // On Linux the first word is the one for these.
+            assert_eq!(run_programs::of_others(&config), programs);
+            let settings = config.ios_settings();
+            assert!(!format!("{settings:?}").contains("programs: true"));
+        }
+        let config = config(true, true);
+        assert!(format!("{:?}", config.ios_settings()).contains("programs: true"));
+        // An image comes also where the owner does not share his connection.
+        assert!(!config.share_connection && *for_images(&config).shared().borrow());
+        let machines = |runner| Machines {
+            runner,
+            why_none: Arc::new(Mutex::new("the tools come".into())),
+            disk: Default::default(),
+        };
+        let none = machines(None);
+        assert!(!none.are_here(&config));
+        assert_eq!(none.place(&config).err().unwrap(), "the tools come");
+        // This machine is no Mac.
+        assert!(
+            iogrid_workload_ios::runner_for(RunnerChoice::Off, &config.ios_settings()).is_err()
+        );
     }
 
     fn ready(state_dir: &std::path::Path, boot: &str) -> GetReady {
@@ -893,8 +1042,8 @@ mod tests {
         let told = Arc::new(Mutex::new(Vec::new()));
         let hears = Arc::clone(&told);
         let words = Words::new(move |text| hears.lock().push(text));
-        words.state("ready".into());
-        words.state("ready".into());
+        words.state("ready".into(), String::new());
+        words.state("ready".into(), String::new());
         words.change(|p| p.now = "fetching a model: 3 %".into());
         words.change(|p| {
             p.now.clear();
