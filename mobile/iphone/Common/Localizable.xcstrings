@@ -7527,37 +7527,37 @@
     }
    }
   },
-  "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one. Nothing leaves beside it.": {
+  "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "إذا غاب حاسوب والـ VPN يعمل، ينتظر الإنترنت لديك حتى يجد ioGrid حاسوبًا آخر. ولا يخرج شيء من خارجه."
+      "value": "إذا غاب حاسوب والـ VPN يعمل، ينتظر الإنترنت لديك حتى يجد ioGrid حاسوبًا آخر."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Wenn ein Computer verschwindet, während das VPN an ist, wartet dein Internet, bis ioGrid einen anderen gefunden hat. Nichts geht daran vorbei."
+      "value": "Wenn ein Computer verschwindet, während das VPN an ist, wartet dein Internet, bis ioGrid einen anderen gefunden hat."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Si un ordenador desaparece con la VPN encendida, tu internet espera hasta que ioGrid encuentre otro. Nada sale por fuera."
+      "value": "Si un ordenador desaparece con la VPN encendida, tu internet espera hasta que ioGrid encuentre otro."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Si un ordinateur disparaît pendant que le VPN est actif, votre Internet attend qu’ioGrid en trouve un autre. Rien ne passe à côté."
+      "value": "Si un ordinateur disparaît pendant que le VPN est actif, votre Internet attend qu’ioGrid en trouve un autre."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "VPN açıkken bir bilgisayar giderse, ioGrid başkasını bulana kadar internetin bekler. Dışından hiçbir şey geçmez."
+      "value": "VPN açıkken bir bilgisayar giderse, ioGrid başkasını bulana kadar internetin bekler."
      }
     }
    }
