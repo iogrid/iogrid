@@ -161,7 +161,7 @@ func (h *Hub) who(r *http.Request) (*line, error) {
 		if is.Owner == "" {
 			return nil, providerauth.ErrInvalid // nobody's computer has no devices
 		}
-		return &line{home: true, id: id, account: is.Owner, barred: h.bars(is.Owner, is), ready: make(chan struct{}, 1)}, nil
+		return &line{home: true, id: id, credential: token, account: is.Owner, barred: h.bars(is.Owner, is), ready: make(chan struct{}, 1)}, nil
 	}
 	id, _, _ := strings.Cut(rest, "_")
 	d, err := h.cfg.Store.Device(r.Context(), id)
