@@ -65,6 +65,9 @@ mod firewall;
 pub mod traffic;
 pub use traffic::PeerCount;
 
+mod second_key;
+pub use second_key::{SecondKey, SecondKeys};
+
 pub mod peer_binder;
 pub use peer_binder::{
     bind_session, reconcile_bound_peers, spawn_binder as spawn_peer_binder, AssignedSession,
@@ -131,6 +134,9 @@ pub struct WireGuardPeer {
     pub allowed_ips: Vec<String>,
     /// Keepalive interval in seconds (0 disables).
     pub persistent_keepalive: u16,
+    /// What WireGuard mixes into its own key, where both ends have it.
+    #[serde(skip)]
+    pub second_key: Option<SecondKey>,
 }
 
 /// WireGuard tunnel driver.
@@ -741,6 +747,7 @@ mod tests {
             endpoint: None,
             allowed_ips: vec!["0.0.0.0/0".into()],
             persistent_keepalive: 25,
+            second_key: None,
         })
         .await
         .unwrap();

@@ -29,6 +29,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_sessions.client_public_key vpn_sessions.customer_wg_public_key vpn_sessions.exit_reason vpn_sessions.inner_ip vpn_sessions.payment_authorization
 			vpn_sessions.provider_wg_public_key vpn_sessions.region vpn_sessions.state
 		`,
+		"goes: the question of a phone for a second key and the answer; TakeSecondKey empties both when the phone has it": `
+			vpn_sessions.mlkem768_answer vpn_sessions.mlkem768_key
+		`,
 		"stays: a fingerprint of a secret that only the phone knew, so that a paid month counts once": `
 			vpn_months.used
 		`,

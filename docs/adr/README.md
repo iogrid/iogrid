@@ -36,3 +36,4 @@
 - [0022 — What keeps a customer's content from the owner of a computer](./0022-what-keeps-content-from-the-owner.md)
 - [0023 — A program asks for its key, and a person says yes](./0023-a-program-asks-for-its-key.md)
 - [0024 — The VPN on the direct way: WireGuard straight to one's own computer](./0024-the-vpn-on-the-direct-way.md)
+- [0025 — A second key for each VPN connection, against a quantum computer of the future](./0025-a-second-key-for-the-vpn.md)

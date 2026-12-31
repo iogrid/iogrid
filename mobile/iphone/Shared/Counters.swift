@@ -30,6 +30,8 @@ struct Pulse {
     static let patience: TimeInterval = 20
     /// Bytes of an empty word.
     static let empty: UInt64 = 32
+    /// Bytes of a first word. A computer that has lost the phone begins anew every five seconds: that is no answer.
+    static let beginning: UInt64 = 148
     /// Nobody has looked for so long: the phone has slept, and what was before says nothing.
     static let nap: TimeInterval = 15
 
@@ -40,12 +42,13 @@ struct Pulse {
     /// True as soon as another computer has to be found.
     mutating func isLost(_ now: Counters, at time: Date) -> Bool {
         defer { (last, looked) = (now, time) }
-        if now.received != last.received || now.sent < last.sent { unanswered = nil }
+        let isAnswered = now.received < last.received || (now.received - last.received) % Self.beginning != 0
+        if isAnswered || now.sent < last.sent { unanswered = nil }
         if let looked, time.timeIntervalSince(looked) > Self.nap {
             unanswered = nil
             return false
         }
-        if now.received == last.received, now.sent > last.sent + Self.empty, unanswered == nil { unanswered = time }
+        if !isAnswered, now.sent > last.sent + Self.empty, unanswered == nil { unanswered = time }
         guard let unanswered else { return false }
         return time.timeIntervalSince(unanswered) >= Self.patience
     }

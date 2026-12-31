@@ -40,7 +40,7 @@ actor Engine {
     private lazy var adapter = WireGuardAdapter(with: provider) { [log] _, text in log.debug("wg: \(text, privacy: .public)") }
 
     private var order: Order?
-    private var report = Report(place: "", since: .now, received: 0, sent: 0, moving: false)
+    private var report = Report(place: "", since: .now, received: 0, sent: 0, moving: false, hasSecondKey: false)
     /// What was counted before WireGuard began anew at another place.
     private var before: (received: UInt64, sent: UInt64) = (0, 0)
     private var ends = Date.distantFuture
@@ -149,6 +149,7 @@ actor Engine {
         isLost = false
         untried = nil
         report.place = session.place
+        report.hasSecondKey = !(session.secondKey ?? "").isEmpty
         ends = Date(timeIntervalSinceNow: Self.lasts)
         log.info("through \(session.place, privacy: .public)")
     }
@@ -160,7 +161,8 @@ actor Engine {
     }
 
     private func way(for order: Order) async throws -> (Coordinator.Session, TunnelConfiguration) {
-        let session = try await session(for: order)
+        let second = SecondKey()
+        let session = try await session(for: order, asking: second?.question ?? "")
         guard let mine = PrivateKey(base64Key: order.privateKey), let address = IPAddressRange(from: session.address),
               let key = PublicKey(base64Key: session.peerKey), let endpoint = Endpoint(from: session.peerEndpoint)
         else { throw Problem.broken }
@@ -176,18 +178,23 @@ actor Engine {
         // pass beside it.
         other.allowedIPs = ["0.0.0.0/0", "::/0"].compactMap(IPAddressRange.init(from:))
         other.persistentKeepAlive = 25
+        if let answer = session.secondKey, !answer.isEmpty {
+            // The other end has mixed it in already and lets nobody in without it.
+            guard let shared = second?.key(from: answer, theirs: key.rawValue, mine: mine.publicKey.rawValue) else { throw Problem.broken }
+            other.preSharedKey = PreSharedKey(rawValue: shared)
+        }
         return (session, TunnelConfiguration(name: session.id, interface: phone, peers: [other]))
     }
 
-    private func session(for order: Order) async throws -> Coordinator.Session {
+    private func session(for order: Order, asking question: String) async throws -> Coordinator.Session {
         if isLost {
             for address in addresses.prefix(2) {
-                do { return try await Coordinator.session(for: order, at: address) } catch let problem as Problem where problem != .serviceDown {
+                do { return try await Coordinator.session(for: order, asking: question, at: address) } catch let problem as Problem where problem != .serviceDown {
                     throw problem
                 } catch { log.error("by its address: \(String(describing: error), privacy: .public)") }
             }
         }
-        return try await Coordinator.session(for: order)
+        return try await Coordinator.session(for: order, asking: question)
     }
 
     /// Waits until the other side has proved who it is: only then the VPN is on. A computer hears of a new phone a moment
