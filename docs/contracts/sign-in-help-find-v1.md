@@ -4,7 +4,7 @@ An addition to [help with signing in](./sign-in-help-v1.md). There a person lets
 
 Keys, encodings and `place` are those of sign-in-help-v1, sections 1 and 2.
 
-**For now only iPhones with a ticket get a Mac** (section 3). What has to come before anybody else does is in section 9.
+**Only iPhones with a ticket or a pass get a Mac** (section 3). What is still open is in section 9.
 
 ## 1. At the Mac
 
@@ -25,10 +25,10 @@ It is off from the start, also after the update that brings it. It goes off with
 `POST https://build.iogrid.org/v1/sign-in-help/find`
 
 ```json
-{"v": 1, "phone": "...", "time": 1798542000, "nonce": "...16 bytes", "ticket": "...32 bytes", "sig": "..."}
+{"v": 1, "phone": "...", "time": 1798542000, "nonce": "...16 bytes", "ticket": "...a ticket or a pass", "sig": "..."}
 ```
 
-`sig` is by `phone` over `iogrid sign-in help 1 find` `00` | time | nonce | phone. The ticket is not in it.
+`sig` is by `phone` over `iogrid sign-in help 1 find` `00` | time | nonce | phone. `ticket` is not in it.
 
 The answer, `200`, `application/json`:
 
@@ -44,20 +44,44 @@ The answer, `200`, `application/json`:
 - Questions at the same moment are one search and get the same answer.
 - After `mac_gone` or `not_let_in` for an `ask`, an iPhone that came by itself asks `find` once more. After `macos` or `mac_failed` it may do that too, a few seconds later: that Mac offers itself no longer, so it gets another one, if there is one.
 
-## 3. The ticket
+## 3. The ticket and the pass
+
+`ticket` has the one or the other: 43 letters are a ticket, 140 are a pass. ioGrid takes both, each as long as its setting has something for it.
+
+### The ticket
 
 32 random bytes that a test version of the app carries. ioGrid's setting has only the SHA-256 of these 32 bytes, for how many iPhones it is good, and until when. An iPhone that has come with it once stays on the list, also without a ticket and after its end. ioGrid takes the ticket out before the Mac gets the question, and it stands in no log.
 
-No ticket, a wrong one, one that is over, one that is used up: always the same answer, `none_free`, however often it asks. So the answer tells nobody whether a ticket is right. When ioGrid has no ticket at all in its setting, or the setting is wrong, everybody gets `none_free`, also an iPhone on the list. An iPhone that gets no Mac at that moment is on the list all the same, and it counts as one of its ticket once, however often it asks.
+No ticket, a wrong one, one that is over, one that is used up: always the same answer, `none_free`, however often it asks. So the answer tells nobody whether a ticket is right. When ioGrid has no ticket and no key for passes in its settings, or they are wrong, everybody gets `none_free`, also an iPhone on the list. An iPhone that gets no Mac at that moment is on the list all the same, and it counts as one of its ticket once, however often it asks.
+
+### The pass
+
+The server of the app makes one for an iPhone after it has seen Apple's proof that the app there is real. 105 bytes in base64url without `=`, so always 140 letters:
+
+| Bytes | |
+|---|---|
+| 0 | `01`, the form |
+| 1 to 8 | until when it is good: seconds since 1970, big-endian |
+| 9 to 40 | the seat: 32 bytes that are the same for the same app on the same iPhone, and say nothing else |
+| 41 to 104 | the Ed25519 signature over the 11 letters `door pass 1` and then bytes 0 to 40 |
+
+ioGrid's setting has the public key of that server, or two while it changes. In this order it looks at the length and the letters, the form, the signature, the time (not over, and good for at most two hours more), and then it counts:
+
+- An iPhone that is on the list already counts for nothing, whatever it brings. It stays there as with a ticket.
+- At most five iPhones, five different `phone`, come with one seat in 30 days.
+- At most 100 seats that ioGrid does not know come within 24 hours, all together. The number is a setting. When it is reached, the operators hear it.
+- A seat can be locked.
+
+The same pass may come more than once: after a lost answer the iPhone brings it again. Whatever is wrong with one, the answer is that to a wrong ticket, `none_free`. Only ioGrid's own numbers say which step it was, for all together. Good and bad passes, with made-up keys, are in [`passes.json`](../../coordinator/services/build-gateway/internal/signinhelp/testdata/passes.json). How it is switched on: [passes for a Mac](../operator/passes-for-a-mac.md).
 
 ## 4. What ioGrid checks
 
 In this order:
 
-1. At most so many questions come in a minute: from one address, from all whose address it does not know, and in all, as for sign-in-help-v1. Those without a good ticket count apart. Else `enough`.
+1. At most so many questions come in a minute: from one address, from all whose address it does not know, and in all, as for sign-in-help-v1. Those without a good ticket or pass count apart. Else `enough`.
 2. The question has at most 1 KB, `v` is 1, its fields are there and of the right length, and `sig` is right. Else `bad_question`.
 3. `time` is at most 30 s from its own clock. Else `clock`.
-4. The iPhone is on the list, or its ticket is good. Else `none_free`.
+4. The iPhone is on the list, or its ticket or its pass is good. Else `none_free`.
 5. This iPhone asks at most three times within 30 seconds, and at most 30 of its questions within an hour went on to a Mac. Each iPhone counts for itself. Else `enough` with `Retry-After`. Only an iPhone that passed point 4 hears this.
 6. At least one Mac is there that helps other people. Else `none_free`.
 
@@ -105,16 +129,16 @@ Beside sign-in-help-v1, section 6:
 
 | | Keeps |
 |---|---|
-| ioGrid | in its database, for each iPhone that came with a ticket: the SHA-256 of its key, of the ticket and of the `place` that it got, and the time. None of the three can be turned back. In memory, until it starts anew: when each of these iPhones asked, its last 30 times. In the log: that somebody looked for a Mac, when, and how it ended; nothing of what a limit refused |
+| ioGrid | in its database, for each iPhone that came with a ticket or a pass: the SHA-256 of its key, of the ticket, if it had one, and of the `place` that it got, and the time. For 30 days, in a list of its own: the SHA-256 of the seat of a pass, beside that of the key of the iPhone. A seat that was locked stays as long as the lock, and alone. None of them can be turned back. The copies of the database that are kept for a restore have a seat for as long as they are kept. In memory, until it starts anew: when each of these iPhones asked, its last 30 times. In the log: that somebody looked for a Mac, when, and how it ended; nothing of what a limit refused |
 | The Mac | the public key of the iPhone, the day on which it came and when it asked last; of a removed one its key, also when it was removed before the second switch went on. No name, no account. All of it is gone when the second switch goes off, or the first |
 
 An iPhone says nothing about its person here: no name, no number, no account.
 
-## 9. Before iPhones without a ticket get a Mac
+## 9. Before everybody gets a Mac
 
-Open points of the second step. None of them is in version 1:
+A ticket is for the few people of a test. With a pass everybody who has the app can come, so these points count more from then on. The first is there, the others are open:
 
-1. The question carries Apple's proof that it comes from the app on a real iPhone.
+1. Apple's proof that the question comes from the app on a real iPhone: the server of the app checks it before it makes a pass. ioGrid sees the pass and not the proof, so it believes that server.
 2. ioGrid sends an iPhone only to a computer that it has checked. Today it believes `help_others` of every computer with a line: nobody looks whether it is a Mac, and whether its program is ours. An iPhone could get made-up values there, and it stays there.
 3. A `place` belongs to one computer, also while that is away. Whoever was let in knows the `place`, and another computer that names it meanwhile keeps it until its line ends. It cannot sign for the Mac, but it shuts the Mac out.
 4. An iPhone has one place also when two copies of ioGrid's server run at the same moment, each with other Macs. Today that is so only while a new version rolls out, and it needs two Macs.

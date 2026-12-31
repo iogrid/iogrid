@@ -33,6 +33,7 @@ import (
 type list struct {
 	mu     sync.Mutex
 	came   map[Hash]Hash // the ticket of an iPhone
+	seats  map[Hash]int  // the iPhones of a seat
 	places map[Hash][]byte
 	err    error // of all it does
 	wasErr error // of Was
@@ -156,7 +157,7 @@ func newSeeker(count int) *seeker {
 		w.there[at(n+1)] = &one{others: true, says: yes(at(n + 1))}
 	}
 	tickets := Tickets{sha256.Sum256(ticket): {Phones: 2, Until: time.Now().Add(time.Hour)}}
-	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.macs, tickets, w.list)
+	w.door = New(slog.New(slog.NewJSONHandler(&w.log, nil)), w.macs, tickets, Passes{}, w.list)
 	w.h = behindTheServer(w.door.Mount)
 	return w
 }
