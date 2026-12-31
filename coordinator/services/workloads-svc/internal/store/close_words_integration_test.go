@@ -57,7 +57,13 @@ func TestPostgres_EveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			t.Fatalf("%s: %v", q.sql, err)
 		}
 	}
-	file := erasetest.Found(t, pool, keptOf, zoe, "a-value-of-hers", "somewhere.example", "door.example", "computer-of-another")
+	file := erasetest.Found(t, pool, keptOf, zoe, "a-value-of-hers", "somewhere.example", "door.example", "computer-of-another", other.String())
+	if _, err := pool.Exec(t.Context(), `UPDATE workloads SET submitted_by_user_id = $1::uuid::text WHERE id = $2`, zoe.ID, zoe.Workspaces[0]); err != nil {
+		t.Fatal(err)
+	}
+	if own := erasetest.Found(t, pool, keptOf, zoe); !strings.Contains(own, `"submitted_by_user_id": "`+zoe.ID.String()) {
+		t.Errorf("it does not say that she has ordered it herself: %s", own)
+	}
 	for _, mark := range []string{`"Image": "hers"`, "HerApp"} {
 		if !strings.Contains(file, mark) {
 			t.Errorf("%s is not in the file: %s", mark, file)
