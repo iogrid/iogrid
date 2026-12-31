@@ -86,9 +86,9 @@ users pay $GRID via Ping's wallet) is governed by Ping's canonical contract:
 
 - Off-ramp: `$GRID → USDC` auto-swap on receipt via Jupiter (ADR 0007),
   no swap spread on the inbound leg.
-- Pay-for-service: **SPL Approve (delegate)** initiated from iogrid via the
-  Universal Link `https://ping.cash/approve?token=GRID&delegate=<vault>&amount=<atomic>&memo=<schema>&return_url=iogrid://vpn/activated`.
-- Memo schema: `iogrid.v1:vpn:<region>:<days>`.
+- Pay-for-service: Ping's payment service. The person signs one amount to iogrid, once, and
+  nobody keeps a right to spend. The approve page (a standing right to spend, `SPL Approve`)
+  was never used and is gone from iogrid (#884).
 - Separate Foundations, separate utility: `$GRID` and `$PING` never merge.
 
 iogrid-side conformance to that contract is tracked in iogrid issue **#629**.

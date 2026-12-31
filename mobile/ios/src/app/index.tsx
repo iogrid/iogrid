@@ -436,23 +436,8 @@ export default function MainScreen() {
                   0 $GRID
                 </ThemedText>
                 <ThemedText style={[styles.walletSubtle, { color: theme.textSecondary }]}>
-                  Connect a wallet to start
+                  You buy GRID in the new ioGrid app or on iogrid.org
                 </ThemedText>
-                <Pressable
-                  testID="wallet-card-topup"
-                  onPress={() => router.push('/topup' as any)}
-                  style={({ pressed }) => [
-                    styles.topupButton,
-                    { backgroundColor: theme.backgroundElement },
-                    pressed ? styles.cardPressed : null,
-                  ]}
-                  accessibilityLabel="Top up wallet"
-                  accessibilityRole="button"
-                >
-                  <ThemedText style={[styles.topupLabel, { color: theme.text }]}>
-                    Top up ›
-                  </ThemedText>
-                </Pressable>
               </View>
             </>
           ) : null}
@@ -565,16 +550,6 @@ const styles = StyleSheet.create({
   },
   walletSubtle: {
     ...TypeScale.bodyS,
-  },
-  topupButton: {
-    marginTop: Spacing.md,
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.lg,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  topupLabel: {
-    ...TypeScale.button,
   },
   disconnectButton: {
     marginTop: Spacing.xl,

@@ -68,7 +68,7 @@ export default function RootLayout() {
       <AuthGate />
       <Stack>
         <Stack.Screen name="index" options={{ headerShown: false }} />
-        {/* regions/settings/topup render their OWN in-screen headers
+        {/* regions and settings render their OWN in-screen headers
             (back/Done + title). The native Stack header on top of those
             produced a DOUBLE header — and leaked the previous route's
             name as the back label ("< index") because index hides its
@@ -79,10 +79,6 @@ export default function RootLayout() {
         <Stack.Screen
           name="(onboarding)"
           options={{ headerShown: false, gestureEnabled: false }}
-        />
-        <Stack.Screen
-          name="topup"
-          options={{ headerShown: false, presentation: 'modal' }}
         />
       </Stack>
     </ThemeProvider>
