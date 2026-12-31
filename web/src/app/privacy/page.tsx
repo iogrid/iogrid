@@ -36,7 +36,7 @@ const SECTIONS = [
   },
   {
     h: "6. Third-party processors",
-    body: "Ping (the payment when you buy $GRID), Stripe (when you pay for a VPN plan by card), Solana ($GRID is sent there, and that ledger is public by design), Google and Cloudflare (public STUN servers: they see your IP address when you use a demo of an app, unless you send everything through iogrid; when your Mac runs such a demo; and when you run the command iogrid vpn doctor, which asks them whether UDP gets through. They can see it while you run the provider daemon, which needs the address of your home so that customers cannot reach it: it asks our own servers first, and these two only when ours cannot see the address, or do not answer while your own devices may go through your computer). Mails go out through a mail server of our own, and the files of builds and phones lie in a store of our own.",
+    body: "Ping (the payment when you buy $GRID), Solana ($GRID is sent there, and that ledger is public by design), Google and Cloudflare (public STUN servers: they see your IP address when you use a demo of an app, unless you send everything through iogrid; when your Mac runs such a demo; and when you run the command iogrid vpn doctor, which asks them whether UDP gets through. They can see it while you run the provider daemon, which needs the address of your home so that customers cannot reach it: it asks our own servers first, and these two only when ours cannot see the address, or do not answer while your own devices may go through your computer). Mails go out through a mail server of our own, and the files of builds and phones lie in a store of our own.",
   },
   {
     h: "7. Retention",
@@ -44,7 +44,7 @@ const SECTIONS = [
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",
-    body: "You can delete your account yourself at iogrid.org/you/leave. You can request a copy of your data, deletion, correction, or processing-restriction at any time by emailing privacy@iogrid.org. Default response window: 30 days. The transparency feed shows your provider-side activity in real time; you can revoke an API key at /customer/api-keys and end a sign-in at /account/sessions without contacting us.",
+    body: "You can delete your account yourself at iogrid.org/you/leave. You can request a copy of your data, deletion, correction, or processing-restriction at any time by emailing privacy@iogrid.org. Default response window: 30 days. What your computers report stands at iogrid.org/macs/reports. You can end an API key at iogrid.org/builds and a sign-in at iogrid.org/you without contacting us.",
   },
   {
     h: "9. Security",
