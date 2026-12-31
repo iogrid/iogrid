@@ -14,14 +14,17 @@ const (
 	ofPayout    = `x.payout_id IN (SELECT id FROM owner_payout WHERE owner_user_id = the_person)`
 )
 
-// Kept is what this service keeps about a person, for the file that they get when they ask to see it.
+// Kept is what this service keeps about a person, for the file that they get when they ask to see it. Who of ioGrid has
+// changed a balance or looked after a payment is somebody else, and so is what they noted for themselves: the handler
+// below says so in words. Why a balance was changed is about the person and stays, in credit_entry.why; done_why says the
+// same once more.
 var Kept = []kept.Table{
 	{Name: "credit_account", What: "Your balance", Whose: ofWorkspace},
-	{Name: "credit_entry", What: "Every change of your balance", Whose: ofWorkspace, Newest: "id"},
+	{Name: "credit_entry", What: "Every change of your balance", Whose: ofWorkspace, Without: "who", Newest: "id"},
 	{Name: "credit_hold", What: "What was set aside for an order, and what it cost", Whose: ofWorkspace, Without: "provider_id", Newest: "created_at"},
 	{Name: "topup", What: "When you have added to your balance", Whose: ofWorkspace, Newest: "created_at"},
-	{Name: "credit_money", What: "Money that came for your balance", Whose: ofWorkspace, Newest: "number"},
-	{Name: "ping_money", What: "Payments for your balance", Whose: ofWorkspace, Newest: "number"},
+	{Name: "credit_money", What: "Money that came for your balance", Whose: ofWorkspace, Without: "note noted_by done_by done_why", Newest: "number"},
+	{Name: "ping_money", What: "Payments for your balance", Whose: ofWorkspace, Without: "done_by done_why", Newest: "number"},
 	{Name: "phone_day", What: "The days of your phones that are paid", Whose: ofWorkspace, Newest: "begins_at"},
 	{Name: "ai_hold", What: "Your orders to AI models", Whose: ofWorkspace, Without: "provider_id owner_user_id ordered_by", Newest: "last_call_at"},
 	{Name: "ai_call", What: "The calls of these orders, without what was asked or answered",
@@ -61,5 +64,6 @@ func (s *Store) Kept() http.HandlerFunc {
 	return kept.Handler(s.pool, Kept,
 		"The document of a tax report: ask us for it, and we send it.",
 		"Payments between wallets from before there was a balance: they have the number of a wallet and nobody's name.",
-		"What the company that took a payment knows about you: ask it there.")
+		"What the company that took a payment knows about you: ask it there.",
+		"Which person of ioGrid has changed your balance or looked after a payment, and what they noted about it for themselves: the file says when and what, not who.")
 }
