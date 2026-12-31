@@ -18,7 +18,9 @@
 //! The way through all that is [`System::run`]. What a system does in its own manner stands in
 //! the trait [`System`]: whose a file is, how the new version gets into its place and the old one
 //! back, and what the running program says of itself. A Mac asks Apple whose a file is, and the
-//! others look at our own signature ([`signed`]).
+//! others look at our own signature ([`signed`] and [`ours`]).
+//!
+//! "Root" is here whoever may change the programs of a computer. On Windows that is the system.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -29,13 +31,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(unix)]
 mod job;
+pub mod ours;
 pub mod signed;
-#[cfg(unix)]
 pub mod tools;
 
-#[cfg(unix)]
 pub use job::{by_its_installer, room, No, Not, Patience, Program, System, PATIENCE};
 
 /// The file of iogridd for a [`Wish`], in its state folder. `installer/install.sh` has it too.

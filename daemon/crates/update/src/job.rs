@@ -94,6 +94,8 @@ pub const PATIENCE: Patience = Patience {
 
 /// After so many power cuts in the middle it is the update.
 const CUTS: u32 = 3;
+/// The installers that a new version brings along.
+const SCRIPTS: [&str; 2] = ["install.sh", "install.ps1"];
 /// So often something may be in the way of the installer. iogridd asks after 10, 20, 40 ...
 /// minutes, at most a day, so this is five days.
 const IN_THE_WAY: u32 = 12;
@@ -176,11 +178,13 @@ pub fn room(free: Option<u64>, needed: u64) -> Result<(), No> {
 /// [`System::change`] by the new program itself, with the installer that it carries: only that
 /// knows what the new version needs. So nothing of root runs that is not in a checked program.
 ///
-/// `shell` makes the call of the installer that lies in this file. It gets nothing of what this
-/// process has got, only what stands in that call.
+/// The installer is a script with the name and the first words of `script`. `shell` makes the call
+/// of the one that lies in this file. It gets nothing of what this process has got, only what
+/// stands in that call.
 pub fn by_its_installer<S: System>(
     system: &S,
     program: &Path,
+    (name, begins): (&str, &str),
     shell: impl FnOnce(&Path) -> Command,
 ) -> Result<(), Not> {
     // Before the shell begins, nothing is changed.
@@ -189,10 +193,10 @@ pub fn by_its_installer<S: System>(
     let mut ask = Command::new(program);
     ask.arg("installer").current_dir("/").stdin(Stdio::null());
     let out = ask.output().map_err(not_yet)?;
-    if !out.status.success() || !out.stdout.starts_with(b"#!/bin/sh") {
+    if !out.status.success() || !out.stdout.starts_with(begins.as_bytes()) {
         return Err(Not::Begun("the new program has no installer".into()));
     }
-    let script = system.file("install.sh");
+    let script = system.file(name);
     write_whole(&script, &out.stdout).map_err(not_yet)?;
     let said = heard(shell(&script), system.patience().install);
     let (code, said) = said.map_err(|e| Not::Done(e.to_string()))?;
@@ -464,7 +468,8 @@ impl<S: System> Job<'_, S> {
             println!("the job of root stays that of {}: {e}", journal.from);
         }
         let _ = fs::remove_file(self.0.file("journal"));
-        for name in ["old", "new", "counts", "failed", "stuck", "install.sh"] {
+        let others = ["old", "new", "counts", "failed", "stuck"];
+        for name in others.into_iter().chain(SCRIPTS) {
             let _ = remove(&self.0.file(name));
         }
         let _ = remove(&self.0.package(journal.version));
@@ -497,7 +502,7 @@ impl<S: System> Job<'_, S> {
         if step == Step::Failed {
             self.note_failed(version, why);
         }
-        for name in ["new", "install.sh"] {
+        for name in ["new"].into_iter().chain(SCRIPTS) {
             let _ = remove(&self.0.file(name));
         }
         let wrong = self.0.put_back();

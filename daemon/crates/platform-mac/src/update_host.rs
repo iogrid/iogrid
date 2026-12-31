@@ -137,7 +137,7 @@ impl Host {
 
     fn run_the_installer_in(&self, all: &Path) -> Result<(), Not> {
         let program = all.join("usr/local/iogrid/package/iogridd");
-        by_its_installer(self, &program, |script| {
+        by_its_installer(self, &program, ("install.sh", "#!/bin/sh"), |script| {
             let mut shell = self.mac.call("/bin/sh", &[]);
             shell.arg(script).arg("update").arg(all);
             // Nothing of launchd gets in, only what root has everywhere.

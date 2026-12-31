@@ -11,17 +11,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use iogrid_update::signed::{self, Keys, Listed, LIST, LONGEST, SIGNATURE};
-use iogrid_update::tools::{self, files_in, heard, is_one_file, own_folder, remove, write_whole};
+pub use iogrid_update::ours::takes_updates;
+use iogrid_update::ours::Ours;
+use iogrid_update::tools::{
+    files_in, free, is_one_file, own_folder, remove, same, words_of, write_whole,
+};
 use iogrid_update::{
     by_its_installer, room, No, Not, Patience, Program, System, Version, PATIENCE, PROGRAM, WISH,
 };
 
 use crate::answer::{ask, SOCKET};
 use crate::{is_from_a_package, SYSTEMD_UNIT};
-
-#[cfg(all(feature = "update-kit", not(debug_assertions)))]
-compile_error!("update-kit is for a trial, not for a release");
 
 /// The unit that starts the job when iogridd writes what it wants.
 pub const WATCH: &str = "/etc/systemd/system/iogrid-update.path";
@@ -35,18 +35,6 @@ const TOOLS: &str = "/usr/local/lib/iogrid-programs";
 const TRIES: &str = "/run/iogrid-update.tries";
 /// The tools of the system, as root has them.
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
-
-/// Where the versions are.
-const RELEASES: &str = "https://releases.iogrid.org";
-/// What iogridd asks our service, here for a machine that there is not. As long as the service is
-/// there it says that it does not know who asks.
-const SERVICE: &str =
-    "https://api.iogrid.org/api/v1/providers/00000000-0000-0000-0000-000000000000/program";
-const PROTOCOL: &str = if cfg!(feature = "update-kit") {
-    "=http,https"
-} else {
-    "=https"
-};
 
 /// In MB: the new program, what the installer needs, new tools for the programs of customers, and
 /// something for the system itself. The old ones need no room: they get a second name.
@@ -66,17 +54,9 @@ pub struct Host {
     /// Whose service it is. `None`: it is one of the system.
     person: Option<String>,
     own: Version,
-    keys: Keys,
-    system: String,
-    releases: String,
-    service: String,
+    ours: Ours,
     patience: Patience,
     ask: fn(&Path, &Path) -> Option<String>,
-}
-
-/// Whether this program would take a new version. One that was built without our key does not.
-pub fn takes_updates() -> bool {
-    !Keys::of_this_build().is_empty()
 }
 
 /// Whether the job of root listens to this iogridd, with this state folder. It changes only the program beside its own.
@@ -111,24 +91,13 @@ pub fn host(state: &Path) -> io::Result<()> {
         // As sudo says it, because the installer asks so too.
         person: of_the_unit("SUDO_USER").filter(|it| it != "root"),
         own: Version::own(),
-        keys: Keys::of_this_build(),
-        system: signed::system(),
-        releases: kit("IOGRID_KIT_RELEASES", RELEASES),
-        service: kit("IOGRID_KIT_SERVICE", SERVICE),
+        ours: Ours::of_this_build(),
         patience: PATIENCE,
         ask,
     };
     own_folder(&host.file(""))?;
     host.run();
     Ok(())
-}
-
-/// In a trial (installer/test/updates.sh) the environment says something else. A release knows
-/// only what stands here.
-fn kit(name: &str, usual: &str) -> String {
-    let other = std::env::var(name).ok();
-    let other = other.filter(|_| cfg!(feature = "update-kit"));
-    other.unwrap_or_else(|| usual.into())
 }
 
 fn at(root: &Path, path: &str) -> PathBuf {
@@ -138,11 +107,6 @@ fn at(root: &Path, path: &str) -> PathBuf {
 fn name_of(file: &Path) -> String {
     let name = file.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
-}
-
-/// Whether two files say the same.
-fn same(one: &Path, other: &Path) -> bool {
-    fs::read(one).is_ok_and(|it| fs::read(other).is_ok_and(|o| it == o))
 }
 
 /// This file under that name, which is there whole at every moment. It is one file with two names
@@ -175,51 +139,13 @@ impl Host {
 
     /// Its words, or why it did not work.
     fn words_of(&self, tool: Command) -> Result<String, String> {
-        match heard(tool, self.patience.answer) {
-            Ok((Some(0), words)) => Ok(words),
-            Ok((None, _)) => Err("it takes too long".into()),
-            Ok((_, words)) => Err(words.trim().lines().last().unwrap_or("no word").into()),
-            Err(e) => Err(e.to_string()),
-        }
+        words_of(tool, self.patience.answer)
     }
 
     fn systemctl(&self, args: &[&str]) -> Result<(), String> {
         let mut tool = self.tool("systemctl");
         tool.args(args);
         self.words_of(tool).map(drop)
-    }
-
-    /// Get a file of this version. One that is larger does not fill the disk: the system ends
-    /// curl then. An older curl looks only at what the server says of the size.
-    fn get(&self, version: Version, name: &str, most: u64, part: &Path) -> Result<(), No> {
-        let curl = || {
-            let mut curl = self.tool("prlimit");
-            curl.arg(format!("--fsize={}", most + 1)).arg("curl");
-            curl
-        };
-        let address = format!("{}/v{version}/{name}", self.releases);
-        let got = tools::load(curl, PROTOCOL, &address, most, part);
-        if part.metadata().is_ok_and(|it| it.len() > most) {
-            return Err(No::Refused(format!("{name} is larger than it may be")));
-        }
-        got
-    }
-
-    /// What the list of this version says of the program for this computer, if the list is here
-    /// and ours.
-    fn listed(&self, version: Version) -> Result<Listed, No> {
-        if self.keys.is_empty() {
-            return Err(No::Refused("this build does not update itself".into()));
-        }
-        let read = |name: &str| fs::read(self.package(version).join(name));
-        let (Ok(list), Ok(signature)) = (read(LIST), read(SIGNATURE)) else {
-            return Err(No::Later("it is not here".into()));
-        };
-        let its = self
-            .keys
-            .program(&list, &signature, version, &self.system)
-            .map_err(No::Refused)?;
-        Ok(its)
     }
 
     /// The units of ours, also one that only a newer version has. iogridd last: it wants the
@@ -447,65 +373,22 @@ impl System for Host {
     fn look_for_room(&self) -> Result<(), No> {
         let mut df = self.tool("df");
         df.arg("-Pk").arg(self.file(""));
-        room(tools::free(df, self.patience.answer)?, ROOM)
+        room(free(df, self.patience.answer)?, ROOM)
     }
 
-    /// The list first, and only what a list of ours says.
     fn load(&self, version: Version) -> Result<(), No> {
-        let folder = self.package(version);
-        // Of other versions nothing is needed any more.
-        for file in files_in(&self.file("")) {
-            if name_of(&file).parse::<Version>().is_ok() && file != folder {
-                remove(&file)?;
-            }
-        }
-        if !self.keys.is_empty() {
-            fs::create_dir_all(&folder)?;
-            for name in [LIST, SIGNATURE] {
-                let new = folder.join("new");
-                remove(&new)?;
-                self.get(version, name, LONGEST, &new)?;
-                fs::rename(new, folder.join(name))?;
-            }
-        }
-        let its = self.listed(version)?;
-        let part = folder.join("part");
-        self.get(version, &its.name, its.size, &part)?;
-        Ok(fs::rename(part, folder.join("iogridd"))?)
+        self.ours.load(version, &self.file(""), |most| {
+            // An older curl looks only at what the server says of the size, so the system ends it.
+            let mut curl = self.tool("prlimit");
+            curl.arg(format!("--fsize={}", most + 1)).arg("curl");
+            curl
+        })
     }
 
-    /// First whose the list is, then whether the program is the one in it. Only then it may say
-    /// itself which version it is, and whether it runs here at all.
     fn check(&self, version: Version) -> Result<PathBuf, No> {
-        let refused = |why: String| Err(No::Refused(why));
-        let its = self.listed(version)?;
-        let folder = self.package(version);
-        let program = folder.join("iogridd");
-        if !program.exists() {
-            return Err(No::Later("it is not here".into()));
-        }
-        if let Err(why) = its.is(&program)? {
-            return refused(why);
-        }
-        let rights = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&program, rights)?;
-        let mut asks = self.tool(&program.to_string_lossy());
-        asks.arg("version");
-        let words = match self.words_of(asks) {
-            Ok(words) => words,
-            Err(why) => return refused(format!("it does not run on this computer: {why}")),
-        };
-        if !words.starts_with(&format!("iogridd {version} ")) {
-            let it = words.lines().next().unwrap_or_default();
-            return refused(format!("it is another version: {it}"));
-        }
-        // It would be the last one that comes here.
-        let mut asks = self.tool(&program.to_string_lossy());
-        asks.args(["update-host", "--can"]);
-        if let Err(why) = self.words_of(asks) {
-            return refused(why);
-        }
-        Ok(folder)
+        let call = |program: &Path| self.tool(&program.to_string_lossy());
+        let patience = self.patience.answer;
+        self.ours.check(version, &self.file(""), call, patience)
     }
 
     /// The program, the tools for the programs of customers, and all that systemd knows of us.
@@ -531,7 +414,8 @@ impl System for Host {
     }
 
     fn change(&self, new: &Path) -> Result<(), Not> {
-        by_its_installer(self, &new.join("iogridd"), |script| {
+        let script = ("install.sh", "#!/bin/sh");
+        by_its_installer(self, &new.join("iogridd"), script, |script| {
             let mut shell = self.tool("sh");
             shell.arg(script).arg("update").arg(new);
             shell.env("HOME", "/root");
@@ -572,7 +456,7 @@ impl System for Host {
 
     fn is_our_service_there(&self) -> bool {
         let curl = self.tool("curl");
-        tools::is_there(curl, PROTOCOL, &self.service, self.patience.answer)
+        self.ours.is_our_service_there(curl, self.patience.answer)
     }
 }
 
