@@ -63,7 +63,7 @@ func NewKey(id, issuer, private string) (*Key, error) {
 	}
 	parsed := parsePrivate(private)
 	if parsed == nil {
-		return nil, &WrongKey{"private_key", "is the whole content of the file AuthKey_….p8 that Apple gave you once"}
+		return nil, &WrongKey{"private_key", "is the whole content of the .p8 file that Apple gave you once"}
 	}
 	return &Key{id: id, issuer: issuer, private: parsed}, nil
 }

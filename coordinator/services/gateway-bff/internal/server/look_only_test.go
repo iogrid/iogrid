@@ -211,7 +211,7 @@ func newLookOnly(t *testing.T) *lookOnly {
 func (w *lookOnly) ask(role identityv1.Role, method, example string) (int, []string) {
 	target, body, _ := strings.Cut(example, " ")
 	path, query, _ := strings.Cut(target, "?")
-	path = strings.NewReplacer("/programs/{id}", "/programs/0123456789abcdef0123456789abcdef", "{id}", "11111111-1111-4111-8111-111111111111", "{userID}", "22222222-2222-4222-8222-222222222222",
+	path = strings.NewReplacer("/programs/{id}", "/programs/0123456789abcdef0123456789abcdef", "/builds/{id}", "/builds/0123456789abcdef0123456789abcdef", "{id}", "11111111-1111-4111-8111-111111111111", "{userID}", "22222222-2222-4222-8222-222222222222",
 		"{invitation}", "33333333-3333-4333-8333-333333333333", "{request}", "44444444-4444-4444-8444-444444444444", "{machine}", "55555555-5555-4555-8555-555555555555", "{workspace}", "66666666-6666-4666-8666-666666666666", "{link}", "a1", "{visit}", "a1", "{app}", "a1",
 		"{address}", "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", "{providerName}", "moonpay").Replace(path)
 	if strings.Contains(path, "{") {

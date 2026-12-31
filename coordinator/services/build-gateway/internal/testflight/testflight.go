@@ -48,6 +48,9 @@ const (
 // ErrAway: Apple does not answer now, so nobody knows whether a key is good.
 var ErrAway = errAway
 
+// The website gives up on this service after 10 seconds, and nobody would know then whether the key is kept.
+const checkTakes = 7 * time.Second
+
 // Service is all of it.
 type Service struct {
 	tables *Tables
@@ -57,6 +60,7 @@ type Service struct {
 	logger *slog.Logger
 	now    func() time.Time
 	beat   time.Duration // between two signs of life of a worker
+	check  time.Duration // how long Apple may take to say whether a key is good
 
 	poke    chan struct{}
 	stop    context.CancelFunc
@@ -70,13 +74,18 @@ func New(pool *pgxpool.Pool, from Builds, setting string, logger *slog.Logger) (
 		return nil, err
 	}
 	return &Service{tables: NewTables(pool), builds: from, sealer: s, apple: newApple(publicnet.Control), logger: logger,
-		now: time.Now, beat: beat, poke: make(chan struct{}, 1), stop: func() {}}, nil
+		now: time.Now, beat: beat, check: checkTakes, poke: make(chan struct{}, 1), stop: func() {}}, nil
 }
 
 // SetKey asks Apple whether the key is good for anything, and keeps it for the workspace in place of the one before. Uploads
 // that still go on with another key end.
 func (s *Service) SetKey(ctx context.Context, workspaceID, userID string, k *Key) (*KeyInfo, error) {
-	if err := s.apple.check(ctx, k); err != nil {
+	soon, cancel := context.WithTimeout(ctx, s.check)
+	defer cancel()
+	if err := s.apple.check(soon, k); err != nil {
+		if soon.Err() != nil && ctx.Err() == nil {
+			return nil, ErrAway
+		}
 		no, ok := errors.AsType[*refused](err)
 		if !ok {
 			return nil, err

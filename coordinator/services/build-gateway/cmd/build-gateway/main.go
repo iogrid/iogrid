@@ -224,6 +224,10 @@ func main() {
 	if pool != nil {
 		deps.Kept = store.KeptBy(pool)
 	}
+	toApple := buildTestFlight(ctx, logger, pool, svc, storage != nil)
+	if toApple != nil { // an interface with a nil in it is not nil
+		deps.TestFlight = toApple
+	}
 	mount := server.New(deps)
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
 	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers, validator)
@@ -247,6 +251,9 @@ func main() {
 	unfinished := svc.Wait(last)
 	if installs != nil {
 		unfinished = errors.Join(unfinished, installs.Close(last))
+	}
+	if toApple != nil {
+		toApple.Close(last)
 	}
 	if unfinished != nil {
 		logger.Warn("stopped in the middle; another pod cleans up", slog.String("error", unfinished.Error()))

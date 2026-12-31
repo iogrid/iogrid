@@ -642,6 +642,11 @@ func TestAKeyThatAppleDoesNotTakeIsNotKept(t *testing.T) {
 	if _, err := w.s.SetKey(t.Context(), oneSpace, person, w.key); !errors.Is(err, ErrAway) {
 		t.Errorf("Apple is away: %v", err)
 	}
+	w.apple.first = func(r *http.Request) (int, string) { <-r.Context().Done(); return cut, "" }
+	w.s.check = 50 * time.Millisecond
+	if _, err := w.s.SetKey(t.Context(), oneSpace, person, w.key); !errors.Is(err, ErrAway) {
+		t.Errorf("Apple takes its time: %v", err)
+	}
 	if k, err := w.s.Key(t.Context(), oneSpace); err != nil || k.KeyID != anID {
 		t.Errorf("the one before is gone: %+v, %v", k, err)
 	}

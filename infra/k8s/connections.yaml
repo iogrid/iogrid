@@ -139,6 +139,8 @@ connections:
   - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   # The webhooks of customers.
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go"}
+  # Apple, with the key of a customer and for an app of this customer (ADR 0031).
+  - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/testflight/apple.go"}
   # The source and the results of builds, in a bucket of their own.
   - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/files.go"}
 

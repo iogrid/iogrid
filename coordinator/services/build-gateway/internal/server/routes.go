@@ -18,6 +18,9 @@
 //	POST   /v1/builds/{id}/install-links     make a link that installs the app on an iPhone
 //	GET    /v1/builds/{id}/install-links     what became of the links
 //	DELETE /v1/builds/{id}/install-links[/{link}]  take all of them back, or one
+//	POST   /v1/builds/{id}/testflight        send the app to TestFlight in the customer's own Apple account
+//	GET    /v1/builds/{id}/testflight        how far that is, and what Apple says
+//	GET, PUT, DELETE /v1/apple-key           the customer's key for that (testflight.go, ADR 0031)
 //	GET    /v1/xcode-versions                discovery — approved Xcode toolchains
 //
 //	POST   /v1/install-links/lookup          what such a link is for
@@ -87,6 +90,8 @@ type Deps struct {
 
 	// Installs brings apps to phones. Without it those routes answer 503.
 	Installs *install.Service
+	// TestFlight sends apps to Apple. Without it those routes answer 503.
+	TestFlight TestFlight
 	// InstallBase is https://<host> of the page behind a link, and PublicBase that of this
 	// service, as a phone reaches it.
 	InstallBase, PublicBase string
@@ -126,6 +131,7 @@ func indexHandler(w http.ResponseWriter, _ *http.Request) {
 type handlers struct {
 	deps  Deps
 	often *secretLimit
+	keys  *secretLimit // how often one workspace may have a key tried at Apple
 }
 
 // LargerBodies are the routes that take more than the usual size of a body.
@@ -178,8 +184,10 @@ func (h *handlers) mount(r chi.Router) {
 				return id.WorkspaceID
 			})
 		})
+		h.testFlightRoutes(r.With(onlyIDs, h.noPhones, h.needTestFlight, limit), byAPIKey)
 	})
 	h.mountInstalls(r, limit, idle)
+	h.mountAppleKey(r, limit)
 	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/workspaces/{workspace}", h.closeWorkspace)
 	r.With(noStore, h.serviceTokenMiddleware, limit).Delete("/internal/v1/people/{person}", h.endPerson)
 	if h.deps.Kept != nil {

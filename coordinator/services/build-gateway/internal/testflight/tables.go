@@ -86,14 +86,14 @@ CREATE TABLE IF NOT EXISTS build_gateway_apple_keys (
     key_id       TEXT NOT NULL,
     kind         TEXT NOT NULL,             -- team or individual
     sealed       BYTEA NOT NULL,            -- AES-256-GCM, bound to workspace_id and key_id
-    user_id      TEXT NOT NULL DEFAULT '',  -- who gave it on the website; empty: a key of the API did
+    user_id      TEXT NOT NULL DEFAULT '',  -- who gave it; empty if an API key of nobody did
     set_at       TIMESTAMPTZ NOT NULL
 );
 CREATE TABLE IF NOT EXISTS build_gateway_testflight (
     build_id     TEXT NOT NULL,
     file         TEXT NOT NULL,             -- the name of the result
     workspace_id TEXT NOT NULL,
-    user_id      TEXT NOT NULL DEFAULT '',  -- who has sent it on the website
+    user_id      TEXT NOT NULL DEFAULT '',  -- who has sent it, in the same way
     key_id       TEXT NOT NULL,
     bundle_id    TEXT NOT NULL,
     version      TEXT NOT NULL,

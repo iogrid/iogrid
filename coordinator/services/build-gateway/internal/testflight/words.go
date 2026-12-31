@@ -98,7 +98,7 @@ func (j *job) words() string {
 		}
 		return "The upload to Apple is being completed."
 	case Checking:
-		return which + " is with Apple, and Apple is checking it. This can take from some minutes to some hours. You can close this page."
+		return which + " is with Apple, and Apple is checking it. This can take from some minutes to some hours, and goes on without you."
 	case Question:
 		if j.Reason == encryptionChecked {
 			return which + " is with Apple, and Apple is looking at your papers about encryption. Your testers get it after that."
