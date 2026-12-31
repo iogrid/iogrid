@@ -424,8 +424,9 @@ would be in its way. Where a phone in use has that memory, builds do go past, an
 phones do not (ADR 0007, section 4).
 
 While a build waits, its status is `queued`, with `queue_position` (1 is next) and
-`waiting_reason`. It names the first thing that is in the way on all connected
-Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
+`waiting_reason`. An order before it that none of the connected Macs for it can run is not
+counted, because it takes none of them. The reason names the first thing that is in
+the way on all connected Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
 their program is too old, they build without a VM, they have a problem at the
 moment, they have no room for the image, phones in use (ADR 0006) have all places, one is
 being prepared, or all are busy. Of the phones it says no more than that: not whose they are. It waits
