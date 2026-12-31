@@ -53,7 +53,10 @@ func (s *Service) SendsCodes() bool { return s.Notices != nil }
 // Nothing that she hears depends on whether the address has an account or is
 // invited: that is asked after the answer, and then the mail leaves or stays. A mail
 // service that is away, and a limit, show for every address.
-func (s *Service) AskForCode(ctx context.Context, email, secret, sourceIP string) error {
+//
+// known: the caller, a service of ours, has seen that this browser signed in with this
+// address before.
+func (s *Service) AskForCode(ctx context.Context, email, secret, sourceIP string, known bool) error {
 	email, err := plainAddress(email)
 	if err != nil {
 		return err
@@ -71,7 +74,7 @@ func (s *Service) AskForCode(ctx context.Context, email, secret, sourceIP string
 		return fmt.Errorf("%w: %w", ErrNoMail, err)
 	}
 	id, err := s.Store.CountCodeQuestion(ctx, store.CodeQuestion{
-		Address: email, Mailbox: mailbox(email), Browser: tokens.SHA256Hex(secret),
+		Address: email, Mailbox: mailbox(email), Browser: tokens.SHA256Hex(secret), Known: known,
 	}, codesAnHour)
 	if err != nil {
 		return err

@@ -1,0 +1,534 @@
+/*
+ * Home of whoever is signed in: the earth at night with the places of the network, on it the balance, below it what earns
+ * and what is open, then the five services. It is the night of the app, whatever somebody has chosen for the other pages.
+ */
+.mine {
+  min-height: 100svh;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-x: clip;
+}
+
+:where(.io) {
+  &.mine > .top .lit {
+    fill: #2fd98a;
+  }
+
+  /* the sky: the balance beside the globe */
+  .sky {
+    position: relative;
+    display: grid;
+    /* From the top, not in the middle: a line more below the buttons moves nothing above it. */
+    align-content: start;
+    min-height: 620px;
+    padding: 7rem var(--pad) 6.5rem;
+    overflow: clip;
+    isolation: isolate;
+    background: radial-gradient(100% 120% at 78% 46%, #133484 0, #0b1b4c 36%, var(--paper) 74%);
+  }
+  .sky > .globe {
+    position: absolute;
+    z-index: -1;
+    left: calc(50% - 90px);
+    top: 62%;
+    width: clamp(820px, 78vw, 1160px);
+    translate: 0 -50%;
+  }
+  .sky > .now {
+    justify-self: start;
+    margin: 0 0 1.5rem;
+  }
+  .sky > .plate {
+    container-type: inline-size;
+    justify-self: start;
+    width: min(100%, 33rem);
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    text-align: left;
+  }
+  .sky > .plate .whose {
+    margin: 0 0 6px;
+  }
+  .sky > .plate .whose nav {
+    justify-content: flex-start;
+  }
+  .sky > .plate .bal {
+    --most: clamp(5.5rem, 11vw, 9rem);
+    margin-left: -0.04em;
+    letter-spacing: -0.045em;
+  }
+  .sky > .plate .unit {
+    margin-top: 10px;
+  }
+  .sky > .plate :is(.eq, .way, .all) {
+    justify-content: flex-start;
+    color: #c3cfec;
+  }
+  .sky > .plate .two1 {
+    display: flex;
+    margin-top: 22px;
+  }
+  .sky > .plate .two1 .btn {
+    min-width: 7.5rem;
+  }
+  .sky > .plate .two1 .btn:first-child {
+    border-color: transparent;
+    background: linear-gradient(180deg, #a9e2ff, #38b6ff);
+    color: #04102b;
+    box-shadow: 0 10px 40px -12px rgba(56, 182, 255, 0.65);
+  }
+  .sky > .plate .all {
+    width: fit-content;
+    margin: 18px 0 0;
+    padding: 4px 18px;
+    min-height: 44px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(9, 18, 48, 0.6);
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.18);
+  }
+  .sky > .plate .all:has(.askp) {
+    padding: 18px 22px;
+    border-radius: 22px;
+  }
+
+  /* what earns, and what is open: two plates of glass on the edge of the sky */
+  .pair {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin: -4.5rem var(--pad) 0;
+  }
+  .panel {
+    --fg: var(--ink);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 21rem;
+    padding: 28px 30px 26px;
+    border-radius: 30px;
+    background: linear-gradient(180deg, rgba(24, 42, 100, 0.82), rgba(10, 21, 54, 0.92));
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.16), 0 40px 80px -40px rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(18px);
+  }
+  .panel.sun.on {
+    background: radial-gradient(120% 130% at 0 0, rgba(243, 165, 42, 0.34), rgba(243, 165, 42, 0) 58%), linear-gradient(180deg, #14245a, #0a1536);
+    box-shadow: inset 0 0 0 1px rgba(255, 207, 123, 0.38), 0 40px 80px -40px rgba(0, 0, 0, 0.7);
+  }
+  .panel.night.on {
+    background: radial-gradient(120% 130% at 100% 0, rgba(56, 182, 255, 0.34), rgba(56, 182, 255, 0) 58%), linear-gradient(180deg, #14245a, #0a1536);
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.38), 0 40px 80px -40px rgba(0, 0, 0, 0.7);
+  }
+  .panel.bad {
+    box-shadow: inset 0 0 0 1.5px var(--bad), 0 40px 80px -40px rgba(0, 0, 0, 0.7);
+  }
+  .panel h2 {
+    font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.08;
+    overflow-wrap: anywhere;
+  }
+  .panel h2 a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .panel h2 a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.16em;
+  }
+  .panel .nm {
+    display: inline;
+  }
+  .panel .what {
+    margin: 0;
+    font-size: 1rem;
+    text-wrap: balance;
+  }
+  .panel > :is(.comps, .shelf) {
+    margin: 18px 0;
+  }
+  .panel .comps {
+    gap: 14px;
+  }
+  .panel .comps :is(a, .c) {
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.06);
+    margin: 0;
+  }
+  .panel .comps a:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .panel .comps .add a {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px rgba(169, 226, 255, 0.24);
+  }
+  .panel .comps :is(.pic, .add .pic) {
+    height: 44px;
+    align-items: center;
+    font-size: 40px;
+  }
+  .panel .comps .add .pic {
+    font-size: 26px;
+  }
+  .panel .shelf {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .panel .pcard {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 12px;
+    width: auto;
+    padding: 14px 16px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .panel .pcard > :first-child {
+    grid-row: 1 / 3;
+    font-size: 40px;
+  }
+  .panel .pcard b.n {
+    margin: 0;
+    align-self: end;
+  }
+  .panel .pcard span.s {
+    align-self: start;
+    grid-column: 2;
+  }
+  .panel .pcard .btn {
+    grid-area: 3 / 1 / 4 / 4;
+    margin-top: 12px;
+    width: 100%;
+  }
+  .panel .says {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px 20px;
+    margin-top: auto;
+  }
+  .panel .came dd,
+  .panel .rate {
+    font-size: 1.75rem;
+  }
+  .panel.in .came dd {
+    color: #ffcf7b;
+  }
+
+  /* the five services */
+  .use5 {
+    padding: 5rem var(--pad) 0;
+  }
+  .use5 > h2 {
+    font-size: clamp(2rem, 4vw, 3rem);
+    letter-spacing: -0.035em;
+    line-height: 1.02;
+  }
+  .svcs {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 28px;
+  }
+  .svc {
+    position: relative;
+    grid-column: span 4;
+    display: flex;
+    flex-direction: column;
+    border-radius: 30px;
+    overflow: hidden;
+    background: linear-gradient(180deg, #101e4c, #0a1536);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .svc:is(.is-phones, .is-builds) {
+    grid-column: span 6;
+  }
+  /* What is first in the look of a page is the largest: the VPN stands beside what is coming. */
+  .svc.is-vpn {
+    grid-column: span 12;
+    min-height: 25rem;
+    order: -1;
+    background: radial-gradient(70% 120% at 88% 60%, #1f56bf 0, #132a68 46%, #0c183f 100%);
+  }
+  .svc:is(.is-computers, .is-models) {
+    grid-column: span 6;
+  }
+  .svc > .tx {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 28px 30px 0;
+  }
+  .svc:not(.is-vpn) > .tx {
+    padding-right: 13.5rem;
+    min-height: 15.5rem;
+  }
+  .svc.is-vpn > .tx {
+    max-width: 62%;
+  }
+  .svc .mid {
+    display: grid;
+    gap: 14px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .svc .mid svg {
+    width: 38px;
+    height: 38px;
+    color: #a9e2ff;
+  }
+  .svc .mid b {
+    font: 600 1rem/1.3 var(--fd);
+  }
+  .svc .mid small {
+    display: block;
+    margin-top: 6px;
+    font: 700 clamp(1.5rem, 2.1vw, 1.875rem) / 1.1 var(--fd);
+    letter-spacing: -0.024em;
+    color: var(--ink);
+  }
+  .svc.is-vpn .mid small {
+    font-size: clamp(2rem, 3.6vw, 3rem);
+    line-height: 1.02;
+  }
+  .svc .mid:hover small {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.16em;
+  }
+  .svc .mid em {
+    margin-left: 8px;
+    padding: 3px 11px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+    font: 500 0.875rem/1.3 var(--fs);
+    color: var(--soft);
+  }
+  .svc .can {
+    display: grid;
+    gap: 7px;
+    color: #c3cfec;
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+  .svc .can > li {
+    padding-left: 24px;
+    background: no-repeat 0 0.3em / 15px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 15 15' fill='none' stroke='%2338b6ff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 8.5l3.8 3.6L13 3.4'/%3E%3C/svg%3E");
+  }
+  .svc .can > .on {
+    background: none;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .svc :is(.can > .on, .gv.on)::before {
+    content: "";
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 10px;
+    border-radius: 50%;
+    background: #f3a52a;
+    box-shadow: 0 0 12px #f3a52a;
+  }
+  .svc .can > .on::before {
+    margin-left: -21px;
+    margin-right: 12px;
+  }
+  .svc .lands {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+  }
+  .svc .lands > li {
+    min-height: 2.25rem;
+    gap: 8px;
+    padding: 0 14px 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    font-size: 0.9375rem;
+  }
+  .svc .lands b {
+    font-weight: 500;
+  }
+  .svc .lands > li > span:first-child {
+    font-size: 1.125rem;
+  }
+  .svc .told {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    color: var(--soft);
+  }
+  .svc > .pict {
+    position: absolute;
+    right: 14px;
+    top: 24px;
+    width: 12.5rem;
+    height: auto;
+    font-family: var(--fd);
+  }
+  .svc:not(.runs) > .pict {
+    opacity: 0.6;
+  }
+  .svc > .shot {
+    position: absolute;
+    right: 9%;
+    top: 34px;
+    width: 16rem;
+  }
+  /* what my own computers do for it */
+  .svc > .gv {
+    margin-top: auto;
+    padding: 14px 30px 18px;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    color: var(--soft);
+  }
+  .svc:not(.is-vpn) > .gv {
+    margin-top: 20px;
+    border-top: 1px solid var(--line);
+  }
+  .svc > .gv b {
+    font-weight: 600;
+  }
+  .svc > .gv.on {
+    color: #ffcf7b;
+  }
+
+  /* who looks after ioGrid */
+  .admin1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px 32px;
+    flex-wrap: wrap;
+    margin: 18px var(--pad) 0;
+    padding: 26px 30px;
+    border-radius: 30px;
+    background: linear-gradient(90deg, #173a93, #0f2050 70%);
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.22);
+  }
+  .admin1 h2 {
+    font-size: 1.625rem;
+    letter-spacing: -0.024em;
+  }
+  .admin1 p {
+    margin-top: 4px;
+    color: #c3cfec;
+  }
+
+  @media (max-width: 1000px) {
+    .svc:not(.is-vpn) {
+      grid-column: span 12;
+    }
+    .panel .shelf,
+    .pair {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 860px) {
+    .sky {
+      min-height: 0;
+      padding: 5.5rem var(--pad) 5.5rem;
+      background: radial-gradient(130% 70% at 60% 40%, #133484 0, #0b1b4c 46%, var(--paper) 100%);
+    }
+    .sky > .globe {
+      left: 34%;
+      top: 44%;
+      width: 150vw;
+      opacity: 0.75;
+    }
+    .sky > .plate .bal {
+      --most: 6.25rem;
+    }
+    .panel {
+      min-height: 17rem;
+      padding: 22px 20px 20px;
+      border-radius: 26px;
+    }
+    .pair {
+      gap: 14px;
+      margin-top: -3.5rem;
+    }
+    .panel .comps {
+      flex-wrap: wrap;
+    }
+    .panel .comps > li {
+      flex: 1 1 calc(50% - 7px);
+      max-width: none;
+    }
+    .panel .comps > li:nth-child(3) {
+      flex-basis: 100%;
+    }
+    .use5 {
+      padding-top: 3.5rem;
+    }
+    .svcs {
+      gap: 14px;
+      margin-top: 20px;
+    }
+    .svc.is-vpn > .tx,
+    .svc > .tx {
+      max-width: none;
+      padding: 24px 22px 0;
+    }
+    .svc:not(.is-vpn) > .tx {
+      min-height: 0;
+      padding-right: 22px;
+    }
+    .svc:not(.is-vpn) .mid {
+      padding-right: 8rem;
+    }
+    .svc > .pict {
+      width: 8.25rem;
+      top: 16px;
+      right: 10px;
+    }
+    .svc > .shot {
+      position: static;
+      width: min(14rem, 62%);
+      margin: 24px auto -11rem;
+    }
+    .svc > .gv {
+      padding: 14px 22px 16px;
+    }
+    .svc.is-vpn > .gv {
+      position: relative;
+      background: linear-gradient(180deg, rgba(12, 24, 63, 0), #0c183f 34%);
+      padding-top: 40px;
+    }
+    .admin1 {
+      margin-top: 14px;
+      padding: 22px;
+      border-radius: 26px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    /* Nothing here glides: somebody is about to press what stands in it. */
+    .pair > .panel {
+      animation: appears 0.4s var(--move) both;
+    }
+    .pair > .panel + .panel {
+      animation-delay: 0.08s;
+    }
+  }
+}
+
+@keyframes appears {
+  from {
+    opacity: 0;
+  }
+}

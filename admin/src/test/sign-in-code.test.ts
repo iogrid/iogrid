@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { codeMessage } from "@/lib/code-message";
-import { askForCode, asked, digits, forgetCode, redeemCode } from "@/lib/sign-in-code";
+import { authLogger } from "@/lib/auth-logger";
+import { askForCode, asked, digits, forgetCode, ledToFault, noteUninvited, redeemCode } from "@/lib/sign-in-code";
 
 const jar = vi.hoisted(() => ({
   set: [] as { name: string; value: string; options: Record<string, unknown> }[],
@@ -28,7 +29,7 @@ const NAME = "__Host-iogrid-admin-code";
 
 /** identity-svc answers with these, one after the other. */
 function identity(...statuses: (number | Error)[]) {
-  const calls: { url: string; init: RequestInit; body: Record<string, string> }[] = [];
+  const calls: { url: string; init: RequestInit; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     calls.push({ url, init, body: init.body ? JSON.parse(init.body as string) : {} });
     const next = statuses[Math.min(calls.length, statuses.length) - 1]!;
@@ -120,6 +121,20 @@ describe("asking for a code", () => {
   });
 });
 
+it("says in the log, and to nobody else, that an administrator is not invited", async () => {
+  vi.stubEnv("IOGRID_ADMIN_EMAILS", ANN);
+  const calls = identity(204, 403, 503);
+  for (const said of [0, 1, 0]) {
+    vi.mocked(authLogger.error).mockClear();
+    await noteUninvited(" Ann@Example.org ");
+    expect(authLogger.error).toHaveBeenCalledTimes(said);
+  }
+  expect(calls[0]).toMatchObject({ url: "http://identity/internal/v1/invited", body: { email: ANN } });
+  await noteUninvited("bob@example.org");
+  await noteUninvited("ann");
+  expect(calls).toHaveLength(3);
+});
+
 describe("using a code", () => {
   it("goes with the address and the secret of the cookie, never with something from the form", async () => {
     const calls = identity(202, 204);
@@ -191,6 +206,60 @@ describe("using a code", () => {
   });
 });
 
+describe("a browser that has signed in before", () => {
+  const KNOWN = NAME.replace("code", "known");
+  const signsIn = async (email = ANN) => {
+    identity(202, 204);
+    await askForCode(email);
+    await redeemCode("123456");
+    await forgetCode();
+  };
+  /** What identity-svc hears about the browser with the next question. */
+  const says = async (email = ANN) => {
+    const calls = identity(202);
+    await askForCode(email);
+    return calls[0]!.body.known;
+  };
+  beforeEach(() => vi.stubEnv("AUTH_SECRET", "ours"));
+
+  it("asks on its own count, for this address and for half a year", async () => {
+    expect(await says()).toBe(false);
+    await signsIn();
+    const kept = jar.set.find((c) => c.name === KNOWN)!;
+    expect(kept.options).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: 180 * 86_400 });
+    expect(kept.value).not.toContain("ann");
+    expect(await says()).toBe(true);
+    expect(await says("bob@example.org")).toBe(false);
+    vi.setSystemTime(Date.now() + 180 * 86_400_000);
+    expect(await says()).toBe(false);
+  });
+
+  it("is not known for a wrong code, or with a cookie that we have not sealed", async () => {
+    identity(202, 403);
+    await askForCode(ANN);
+    await redeemCode("123456");
+    expect(jar.has.has(KNOWN)).toBe(false);
+    await signsIn();
+    const [until, its] = jar.has.get(KNOWN)!.split(".") as [string, string];
+    for (const odd of ["", "x", until, `${until}.`, `${Number(until) + 1}.${its}`, `${until}.${"x".repeat(its.length)}`, `${until}.${its}x`]) {
+      jar.has.set(KNOWN, odd);
+      expect(await says(), odd).toBe(false);
+    }
+    jar.has.set(KNOWN, `${until}.${its}`);
+    expect(await says()).toBe(true);
+    vi.stubEnv("AUTH_SECRET", "another");
+    expect(await says()).toBe(false);
+  });
+
+  it("is a new one each time where we have no secret", async () => {
+    vi.stubEnv("AUTH_SECRET", "");
+    vi.stubEnv("NEXTAUTH_SECRET", "");
+    await signsIn();
+    expect(jar.has.has(KNOWN)).toBe(false);
+    expect(await says()).toBe(false);
+  });
+});
+
 describe("whether there are codes", () => {
   const fresh = async () => {
     vi.resetModules();
@@ -224,6 +293,18 @@ describe("whether there are codes", () => {
     expect(await (await fresh())()).toBe(false);
     expect(calls).toHaveLength(0);
   });
+});
+
+it.each([
+  ["https://iogrid.org/api/auth/callback/code?", true],
+  ["/api/auth/callback/code", true],
+  ["https://iogrid.org/account?error=Configuration", true],
+  ["https://iogrid.org/home", false],
+  ["/home?error=x", false],
+  ["https://iogrid.org/balance?a=1&error=x", false],
+  ["/account?callbackUrl=%2Fhome", false],
+])("knows where NextAuth leads after a fault of its settings: %s", (to, fault) => {
+  expect(ledToFault(to)).toBe(fault);
 });
 
 it("has its own sentence for each problem, and one for whatever else the address of the page says", () => {

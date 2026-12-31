@@ -179,6 +179,18 @@ spec:
         flushInterval: 100ms
       scheme: http
       serversTransport: plain-calls
+  # The list of the places alone, which the website reads from the browser of a visitor.
+  - kind: Rule
+    match: Host(`api.iogrid.org`) && Path(`/v1/vpn/regions`) && Method(`GET`)
+    middlewares:
+    - name: from-outside
+    - name: cors-website-reads
+    priority: 110
+    services:
+    - name: vpn-svc
+      port: 8080
+      scheme: http
+      serversTransport: plain-calls
   # What a customer of the VPN has, and a month that he has paid (ADR 0004, section 10). The same phone has just asked for
   # its balance with a login, so a line here would say whose VPN it is: the edge writes nothing down.
   - kind: Rule

@@ -125,8 +125,8 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
         ))}
         <p className="soft mt-7">
           Came for the VPN?{" "}
-          <ButtonLink look="word" href="/soon/vpn">
-            It is not open yet
+          <ButtonLink look="word" href="/vpn">
+            It is an app for the iPhone
           </ButtonLink>
         </p>
       </Section>

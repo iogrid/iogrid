@@ -49,10 +49,7 @@ export const metadata: Metadata = {
 
 /** The bar of a phone's browser has the colour of our head. */
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#0E1A1E" },
-    { media: "(prefers-color-scheme: dark)", color: "#1B2C31" },
-  ],
+  themeColor: "#050a1c",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

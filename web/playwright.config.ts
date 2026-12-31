@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
+
 /**
  * Playwright configuration for the iogrid web plane.
  *
@@ -50,7 +52,10 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000 },
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000",
+    // The website is dark until somebody chooses. These tests come as somebody who has chosen to follow the computer, so
+    // that `emulateMedia` shows them both looks.
+    storageState: { cookies: [], origins: [{ origin: new URL(BASE).origin, localStorage: [{ name: "iogrid-look", value: "system" }] }] },
+    baseURL: BASE,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

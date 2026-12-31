@@ -1,5 +1,5 @@
 import type { Side } from "@/design";
-import { earns, inTrouble, macSays, osOf } from "@/lib/home/macs";
+import { boxOf, earns, inTrouble, macSays, osOf } from "@/lib/home/macs";
 import type { Phone } from "@/lib/phones";
 import type { Wallet } from "@/lib/wallet";
 
@@ -15,7 +15,7 @@ export function macSide(read: Wallet): Side {
   const on = macs.some(earns);
   const trouble = !on && macs.some(inTrouble);
   if (macs.length > 1) return { name: "Computers", says: `${macs.filter(earns).length} of ${macs.length} earn`, on, trouble };
-  return { name: macs[0]!.mac ? "Mac" : "Computer", says: macSays(macs[0]!).short, on, trouble, os: osOf(macs[0]!) };
+  return { name: macs[0]!.mac ? "Mac" : "Computer", says: macSays(macs[0]!).short, on, trouble, os: osOf(macs[0]!), box: boxOf(macs[0]!) };
 }
 
 export const isOpen = (p: Phone) => p.state === "running";
