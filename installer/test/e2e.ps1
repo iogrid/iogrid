@@ -27,6 +27,9 @@ $otherOwner = '00000000-0000-0000-0000-0000000e2e01'
 $work = Join-Path ([IO.Path]::GetTempPath()) "iogrid-e2e-$PID"
 $latest = Join-Path $work 'www\latest'
 $victims = Join-Path $env:ProgramFiles "iogrid-e2e-$PID"
+# Where another account of this test may write.
+$room = Join-Path $env:ProgramData "iogrid-e2e-$PID"
+$task = "iogrid-e2e-$PID"
 
 function Step([string]$text) { Write-Host "`n=== $text" }
 function Same($got, $want, [string]$what) { if ("$got" -ne "$want") { throw "FAIL: ${what}: expected '$want', got '$got'" } }
@@ -76,6 +79,36 @@ function New-Victim([string]$name) {
     $path
 }
 function Get-Rights([string]$path) { @($path, (Join-Path $path 'file.txt') | ForEach-Object { (Get-Acl $_).Sddl }) -join ' ' }
+# A state folder with the rights that the installer gives it.
+function New-OurState {
+    New-Item -ItemType Directory $state | Out-Null
+    & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
+    & icacls.exe $state /setowner '*S-1-5-32-544' /Q | Out-Null
+    Same $LASTEXITCODE 0 'the state folder is made'
+}
+# Takes away every state folder. A link goes, and not what it leads to.
+function Remove-States {
+    foreach ($path in @(Get-Item $state, "$state.*" -Force -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
+        if ((Get-Item $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($path) } else { Remove-Item $path -Recurse -Force }
+    }
+}
+# Starts a program in an account of Windows itself that has few rights: LOCALSERVICE or NETWORKSERVICE.
+function Start-As([string]$account, [string]$file, [string]$arguments) {
+    $what = @{
+        TaskName  = $task
+        Action    = New-ScheduledTaskAction -Execute $file -Argument $arguments
+        Principal = New-ScheduledTaskPrincipal -UserId $account -LogonType ServiceAccount
+        Settings  = New-ScheduledTaskSettingsSet -Priority 4
+    }
+    Register-ScheduledTask @what -Force | Out-Null
+    Start-ScheduledTask $task
+}
+function Stop-As {
+    if (-not (Get-ScheduledTask $task -ErrorAction SilentlyContinue)) { return }
+    Stop-ScheduledTask $task
+    for ($i = 0; $i -lt 30 -and (Get-ScheduledTask $task).State -eq 'Running'; $i++) { Start-Sleep 1 }
+    Unregister-ScheduledTask $task -Confirm:$false
+}
 # The job for new versions is there if this program can use it, and nobody else can change what
 # the job runs with all rights.
 function Test-TheJob([string]$when) {
@@ -219,15 +252,12 @@ try {
     foreach ($whose in 'somebody else', 'us') {
         $file1, $folder1 = (New-Victim "file of $whose"), (New-Victim "folder of $whose")
         $rights = "$(Get-Rights $file1) $(Get-Rights $folder1)"
-        New-Item -ItemType Directory $state | Out-Null
-        if ($whose -eq 'us') {
-            & icacls.exe $state /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
-            & icacls.exe $state /setowner '*S-1-5-32-544' /Q | Out-Null
-        } else {
+        if ($whose -eq 'us') { New-OurState } else {
+            New-Item -ItemType Directory $state | Out-Null
             foreach ($name in 'key.pem', 'cert.pem') { Set-Content (Join-Path $state $name) 'of somebody else' -Encoding ascii }
             & icacls.exe $state /setowner '*S-1-5-32-545' /T /Q | Out-Null
+            Same $LASTEXITCODE 0 "the state folder of $whose is made"
         }
-        Same $LASTEXITCODE 0 "the state folder of $whose is made"
         New-Item -ItemType HardLink -Path (Join-Path $state 'notes.txt') -Target (Join-Path $file1 'file.txt') | Out-Null
         New-Item -ItemType Junction -Path (Join-Path $state 'more') -Target $folder1 | Out-Null
         if ("$(Get-Rights $file1) $(Get-Rights $folder1)" -ne $rights) { throw 'FAIL: this test has changed the rights itself' }
@@ -264,6 +294,67 @@ class P {
     if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
     Test-Nothing
     Same (Get-Machines) '' 'machines on the server'
+
+    Step 'The account of the service swaps the state folder for a link while the installer works: nothing is written behind it'
+    # Once while the files come into a new folder, and once while the installer goes back. In both cases the
+    # new program does not come up. Both are tried before this fails.
+    $faults = @()
+    New-Item -ItemType Directory $room | Out-Null
+    & icacls.exe $room /grant '*S-1-5-19:(OI)(CI)M' /Q | Out-Null
+    $attack = Join-Path $victims 'attack.ps1'
+    Set-Content $attack -Encoding ascii @'
+param([string]$moment, [string]$state, [string]$program, [string]$victim, [string]$out)
+$ErrorActionPreference = 'Stop'
+# The first link of a process takes longer.
+New-Item -ItemType Junction -Path "$out\first" -Target $victim | Out-Null
+[IO.Directory]::Delete("$out\first")
+Set-Content "$out\said.txt" 'ready'
+while (-not $(if ($moment -eq 'new') { (Test-Path "$state.*") -and (Test-Path $state) } else { Test-Path $program })) { }
+if ($moment -eq 'back') { Set-Content "$state\config.toml" 'of the attack' }
+for ($i = 1; ; $i++) {
+    try {
+        [IO.Directory]::Move($state, "$out\taken")
+        New-Item -ItemType Junction -Path $state -Target $victim | Out-Null
+        Add-Content "$out\said.txt" "the link is there after $i tries"
+        break
+    } catch {
+        if ($i -eq 1) { Add-Content "$out\said.txt" "the first try: $_" }
+    }
+}
+'@
+    foreach ($moment in 'new', 'back') {
+        $victim = New-Victim "swap $moment"
+        $place = Join-Path $room $moment
+        New-Item -ItemType Directory $place | Out-Null
+        if ($moment -eq 'back') { New-OurState } else {
+            New-Item -ItemType Directory $state | Out-Null
+            foreach ($i in 1..300) { Set-Content (Join-Path $state "$i.txt") 'one of many' -Encoding ascii }
+            Set-Content (Join-Path $state 'version.dll') 'of the attack' -Encoding ascii
+        }
+        foreach ($name in 'config.toml', 'cert.pem', 'key.pem') { Set-Content (Join-Path $state $name) 'of this machine' -Encoding ascii }
+        if ($moment -eq 'new') { & icacls.exe $state /setowner '*S-1-5-19' /T /Q | Out-Null }
+        Start-As 'LOCALSERVICE' 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$attack`" $moment `"$state`" `"$program`" `"$victim`" `"$place`""
+        for ($i = 0; -not (Test-Path (Join-Path $place 'said.txt')); $i++) { if ($i -ge 60) { throw 'FAIL: the attack of this test does not start' }; Start-Sleep 1 }
+        Install-With
+        if ($rc -eq 0) { $faults += "${moment}: it says that all is well" }
+        Start-Sleep 2
+        Stop-As
+        $said = Get-Content (Join-Path $place 'said.txt')
+        $said | Write-Host
+        if (@($said).Count -lt 2) { $faults += "${moment}: the attack of this test did not try anything" }
+        $behind = @(Get-ChildItem $victim -Recurse -Force | ForEach-Object Name | Sort-Object) -join ' '
+        if ($behind -ne 'file.txt') { $faults += "${moment}: behind the link there is now $behind" }
+        if ((Get-Content (Join-Path $victim 'file.txt')) -ne 'of the system') { $faults += "${moment}: the file behind the link is another one" }
+        if ($moment -eq 'back') {
+            # The link may come when the installer has ended.
+            $now = @((Join-Path $place 'taken'), $state | Where-Object { Test-Path $_ })[0]
+            $text = Get-Content (Join-Path $now 'config.toml')
+            if ($text -ne 'of this machine') { $faults += "${moment}: the settings from before are not back, but '$text'" }
+        }
+        Remove-States
+    }
+    if ($faults) { throw "FAIL: $($faults -join "`n      ")" }
+    Test-Nothing
     Offer $Iogridd
 
     Step 'First installation, with that code, and somebody else has put a state folder there'
@@ -447,5 +538,6 @@ class P {
     Write-Host "`nPASS"
 } finally {
     $servers | Stop-Process -Force -ErrorAction SilentlyContinue
-    Remove-Item $work, $victims -Recurse -Force -ErrorAction SilentlyContinue
+    Stop-As
+    Remove-Item $work, $victims, $room -Recurse -Force -ErrorAction SilentlyContinue
 }
