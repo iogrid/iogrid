@@ -1258,6 +1258,13 @@ func TestPhone_TheLine(t *testing.T) {
 	k.does(0, "", "open", aPhone)
 	c.next(closes(4401))
 	k.does(4, "not open any more", "tap", aPhone, "0", "0")
+
+	// Its machine has to go: he hears it before.
+	k.does(0, "", "open", aPhone)
+	c.next(says(`{"t":"warning","reason":"moving","seconds":70}`, `{"t":"demo","state":"ended","reason":"moving"}`))
+	if all := k.does(4, "the machine of the phone is needed, so it is paused", "tap", aPhone, "0", "0"); !strings.Contains(all, "pauses itself in about 70 seconds") {
+		t.Errorf("he is not told before: %s", all)
+	}
 }
 
 // Nobody waits for the phone any more, so nobody pays for it.

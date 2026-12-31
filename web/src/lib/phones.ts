@@ -311,6 +311,13 @@ export const isUsedUp = (words: Over) => words.why === "no_credit";
 /** It was made for one time, and went with the last GRID. */
 export const wentWithThem = (words: Over) => words.why === "used_up_and_gone";
 export const lacksApp = (words: Over) => words.why === "app_gone";
+/** Its Mac had to go, and the phone can go on on another one. */
+export const isMoved = (words: Over) => words.why === "moving";
+/** It was made for one time, and there is nothing to open any more. */
+export const isGone = (words: Over) => words.why === "gone";
+
+/** Before it closes. Which of the two it is only the Mac knows. */
+export const ITS_MAC = "Its Mac gets an update, or its owner needs it.";
 
 /** "at least until 25 January": nothing is owed for that time, and nothing is deleted in it. */
 function keptUntil(since?: string): string {
@@ -350,7 +357,7 @@ export function stopped(reason = "", phone?: Its): Over {
     case "device_lost":
       return say("The Mac under it went away.", `That was not your fault. ${goesOn(phone)}`);
     case "moving":
-      return say("The Mac under it went away.", `It gets a new version of ioGrid. ${goesOn(phone)}`);
+      return say("The Mac under it went away.", `It gets an update, or its owner needs it. ${goesOn(phone)}`, true, "moving");
     case "start_failed":
       return say(`${name} did not open.`, `Its Mac brought no picture in time. ${free}, and your phone is as you left it. If that happens again, ${hasNone(phone) ? "write to us" : "an app on it may not work here"}.`);
     case "no_machine":
@@ -545,7 +552,7 @@ const ITS_APP = "Its app is still here.";
 const whatIsLeft = (phone?: Its) => (hasNone(phone) ? "You can make a new one at any time." : phone ? ITS_APP : "The apps that you have brought are still here.");
 /** Said where a temporary phone was, whoever has closed it. */
 export const wasTemporary = (it: string, phone?: Its) => `${it} was made for one time and is gone. ${whatIsLeft(phone)}`;
-export const goneOf = (phone?: Its) => say("This phone was made for one time and is gone.", whatIsLeft(phone), false);
+export const goneOf = (phone?: Its) => say("This phone was made for one time and is gone.", whatIsLeft(phone), false, "gone");
 export const DELETED = say("This phone is deleted.", "You can bring it back for 7 days, on the page with your phones.", false);
 /** A temporary phone goes with its one opening, whatever has ended that. */
 export const forGood = (phone?: Its) => `It was made for one time, so it goes for good${hasNone(phone) ? "." : `. ${ITS_APP}`}`;
@@ -577,7 +584,9 @@ export function ownerOf(phone?: Phone): Voice {
     ended: ({ reason }) => {
       const words = stopped(reason, phone);
       if (reason === "app_gone") return words; // its app is not here either
-      return isPause(words) ? goneOf(phone) : say(words.title, wasTemporary("This phone", phone), false, isUsedUp(words) ? "used_up_and_gone" : undefined);
+      if (isPause(words)) return goneOf(phone);
+      const why = isMoved(words) ? "It gets an update, or its owner needs it. " : "";
+      return say(words.title, why + wasTemporary("This phone", phone), false, isUsedUp(words) ? "used_up_and_gone" : "gone");
     },
     unknown: goneOf(phone),
   };
@@ -778,6 +787,12 @@ export function usedSoFar(phone: Phone, credit: PhoneCredit | undefined, now = D
 
 export const billingOf = (workspace: string) => `/balance?${new URLSearchParams({ workspace })}` as const;
 export const phonesOf = (workspace: string) => `/phones?${new URLSearchParams({ workspace })}` as const;
+/** Where he makes a new one, with the app of the one that is gone. */
+export function newOf(workspace: string, phone?: Phone): string {
+  const apps = phone?.apps ?? [];
+  const its = apps.length === 1 ? { build: apps[0]!.build_id, file: apps[0]!.artifact } : {};
+  return `/phones/new?${new URLSearchParams({ ...its, workspace })}`;
+}
 /** The page about one phone: what is on it, what it keeps, its name. Not the phone itself. */
 export const aboutOf = (workspace: string, id: string) => `/phones/${id}?${new URLSearchParams({ workspace })}` as const;
 export const homeOf = (workspace: string) => `/home?${new URLSearchParams({ workspace })}` as const;

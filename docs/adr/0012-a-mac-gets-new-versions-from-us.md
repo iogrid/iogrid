@@ -16,7 +16,7 @@ for all, or for named ones:
 
 | Way | What the owner sees | What the Mac does |
 |---|---|---|
-| `offer`, the usual one | "Version X is there", a sentence or two, one button | nothing until he presses it, on "Your machines", at the icon, or with `iogridd update` |
+| `offer`, the usual one | "Version X is there", a sentence or two, one button | nothing until he presses it, on "Your machines", at the icon, or with `iogridd update`. Pressed on the website, the answer says so (`asked`) |
 | `self` | "updates by itself when nobody uses it" | gets it when no customer is there |
 | `must`, from a time on | the same, and the time | until then as `self`. From then on it gets no new order until it has the version. With our second word `now`, for a real danger, it also ends what runs there |
 
@@ -39,13 +39,32 @@ then nothing happens. Any other refusal is no answer: the Mac goes on with the l
 
 **No customer is cut off** (but with `now`). First the Mac loads and checks the new version while its
 customers go on. Then it takes nothing new: no build, no phone, no traffic. When the last customer has
-ended, it changes. While phones are open for days it waits for days; after 24 hours the log of
-`providers-svc` says so, and `must` with `now` for that one Mac is our choice, never automatic. With
+ended, it changes. A build goes to its end. A phone could stay for weeks, so it does not hold a version
+up for ever: when the owner has pressed the update himself, or runs the installer, it is told, saved and
+closed at once, and with a version that comes by itself after a day ([below](#a-phone-that-has-to-go)).
+A program that a customer lets run without an end goes on for that day in each case. With
 `now` an open phone is saved and closed, however far the new version is on that Mac, also where it does
 not come or has failed, because the server takes all away ten minutes after it: its customer opens it on
 another Mac, and a build goes to another Mac; the change begins at the latest three minutes after it
 has heard that word. Customers of the VPN are not counted: their connection stops for the seconds of the
 restart and goes on. An image for builds that is being prepared is not waited for: that begins again.
+
+#### A phone that has to go
+
+Its Mac is needed: its owner updates it, pauses it, switches that kind off or runs the installer. An
+administrator's stop is none of these: a phone that is open stays there. The Mac says it in its next poll
+for work (`renews`, at most ten seconds later), and the rest is ours. `build-gateway` writes down when the
+phone ends, 70 seconds on, and `demo-gateway` tells the page (`warning` with `moving`), which counts the
+seconds down. If the Mac takes it back in that time, the phone stays. At the end the opening is closed with
+the reason `moving`, and nothing is charged from then on. A phone that stays is then saved, for up to ten
+minutes, and only after that its machine ends and the change begins; with `now` it has what is left of the
+three minutes. Its page opens it again by itself, on a Mac that is free or in the line for one, which costs
+nothing. If nobody is at the page the phone is paused, with its data, and one press opens it. A phone
+without data is gone, the page says so, and offers a new one.
+
+A choreography: each service follows the state that the one before it has written, and none waits for an
+answer. What is saved counts in one transaction, so a cut at any step leaves the version before
+([ADR 0008](0008-phones-that-stay.md)).
 
 While root makes the change nobody can come, also when we stop the version meanwhile. The new program
 takes its first order when it has proved itself: until then root may take it away again.

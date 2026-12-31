@@ -1170,6 +1170,7 @@ describe("the page of a phone", () => {
   it.each([
     ["no_credit", "Your GRID are used up.", true],
     ["device_lost", "The Mac under it went away.", false],
+    ["moving", "The Mac under it went away.", false],
     ["start_failed", "For Ada did not open.", false],
     ["no_room", "There is no room to open it.", false],
     ["app_gone", "An app is missing.", false],
@@ -1190,7 +1191,7 @@ describe("the page of a phone", () => {
     if (reason === "app_gone") {
       expect(screen.queryByRole("button", { name: /again/ })).toBeNull();
       expect(screen.getByRole("link", { name: "Bring the app again" })).toHaveAttribute("href", `/phones/${ID}?workspace=${WORKSPACE}&bring=1`);
-    } else expect(screen.getByRole("button", { name: buys ? "Open it again" : "Try again" })).toBeEnabled();
+    } else expect(screen.getByRole("button", { name: buys || reason === "moving" ? "Open it again" : "Try again" })).toBeEnabled();
     await press("Close this window");
     expect(closed).toHaveBeenCalledOnce();
   });
@@ -1315,8 +1316,8 @@ describe("the page of a phone", () => {
     await show();
     await picture();
     state = "saving";
-    await say({ t: "demo", ...demo, state: "ended", reason: "moving" });
-    expect(screen.getByRole("heading", { name: "The Mac under it went away." })).toBeVisible();
+    await say({ t: "demo", ...demo, state: "ended", reason: "a_new_word" });
+    expect(screen.getByRole("heading", { name: "For Ada has stopped." })).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("What you did on it is being saved.");
     state = "paused";
     more = { keeps_data: true, data };
@@ -1325,6 +1326,90 @@ describe("the page of a phone", () => {
     const asked = fetched.mock.calls.length;
     await later(9_000);
     expect(fetched.mock.calls.length, "then it asks no more").toBe(asked);
+  });
+
+  describe("when its Mac has to go", () => {
+    const moves = () => screen.queryByRole("heading", { name: "For Ada moves to another Mac." });
+    const ends = () => say({ t: "demo", ...demo, state: "ended", reason: "moving" });
+    beforeEach(async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      more = { keeps_data: true, data: before };
+      begins();
+    });
+
+    it.each<[string, Partial<Phone>, RegExp]>([
+      ["one that is saved", { keeps_data: true }, /Its Mac gets an update, or its owner needs it\. It is saved first, then it opens again on another Mac\.$/],
+      ["one that is not", { keeps_data: false }, /Then you can open it again on another Mac, and it starts fresh\.$/],
+      ["one for one time", { stays: false }, /Then this phone is gone, with what you did on it\.$/],
+    ])("he reads why before, and when to the second: %s", async (_, phone, words) => {
+      more = phone;
+      await show();
+      await picture();
+      await say({ t: "warning", reason: "moving", seconds: 70 });
+      expect(screen.getByRole("timer")).toHaveTextContent("1:10 left.");
+      expect(screen.getByRole("timer").closest("p")).toHaveTextContent(words);
+      expect(screen.queryByRole("link", { name: "Buy GRID" }), "that would not help").toBeNull();
+      await later(5_000);
+      expect(screen.getByRole("timer")).toHaveTextContent("1:05 left.");
+      await say({ t: "warning", reason: "none", seconds: 0 });
+      expect(screen.queryByRole("timer"), "its owner has changed his mind").toBeNull();
+    });
+
+    it("it is saved, and opens again by itself", async () => {
+      await show();
+      await picture();
+      state = "saving";
+      await ends();
+      expect(moves()).toBeVisible();
+      expect(screen.getByText("Its Mac gets an update, or its owner needs it. What you did last is being saved. Then it opens again by itself, and until then it costs nothing.")).toBeVisible();
+      await later(30_000);
+      expect(opened(), "not before all is saved").toBe(1);
+      state = "paused";
+      more = { keeps_data: true, data };
+      await later(3_000);
+      expect(chosen(), "with what was saved last").toEqual([undefined, undefined]);
+      expect(Socket.all).toHaveLength(2);
+      await picture();
+      expect(moves()).toBeNull();
+    });
+
+    it("it does not go on by itself without what he did last: he reads what is lost", async () => {
+      await show();
+      await picture();
+      state = "saving";
+      await ends();
+      state = "paused";
+      more = { keeps_data: true, data: before, trouble: "cut_off" };
+      await later(3_000);
+      expect(screen.getByRole("heading", { name: "The Mac under it went away." })).toBeVisible();
+      expect(screen.getByRole("status")).toHaveTextContent(`It opens as it was ${when(before.saved_at)}. Anything you did after that is lost: the Mac stopped before it could save it.`);
+      await later(9_000);
+      expect(opened()).toBe(1);
+      await press("Open it again");
+      expect(opened()).toBe(2);
+    });
+
+    it("it is not taken from another window where he has opened it meanwhile", async () => {
+      await show();
+      await picture();
+      state = "saving";
+      await ends();
+      state = "running";
+      await later(3_000);
+      expect(screen.getByRole("heading", { name: "The Mac under it went away." })).toBeVisible();
+      expect(opened()).toBe(1);
+    });
+
+    it("one for one time is gone, and he can make a new one with the same app", async () => {
+      stays = false;
+      more = { keeps_data: false, apps: [{ id: "1", app: "Shop", build_id: "b", artifact: "a" }] };
+      await show();
+      await picture();
+      await ends();
+      expect(screen.getByText("It gets an update, or its owner needs it. This phone was made for one time and is gone. Its app is still here.")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Make a new phone" })).toHaveAttribute("href", `/phones/new?build=b&file=a&workspace=${WORKSPACE}`);
+      expect(screen.queryByRole("button", { name: /again/ })).toBeNull();
+    });
   });
 
   it("says when somebody else's window has taken it, and takes it back", async () => {

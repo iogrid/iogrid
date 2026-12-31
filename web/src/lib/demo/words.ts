@@ -31,7 +31,7 @@ export const REASONS: Record<string, Words> = {
   link_ended: say("This link has been closed.", "The app's maker has closed it. Ask for a new one.", false),
   switched_off: say("Demos are switched off at the moment.", "This is not because of your link. Please try again later."),
   interrupted: say("The demo was interrupted.", "Something went wrong on our side. Please start again."),
-  moving: say("The demo has ended.", "The machine that was running the app gets an update. Please start again: the app comes up on another one."),
+  moving: say("This phone is gone.", "The computer that it ran on gets an update, or its owner needs it. What you did on the phone is deleted with it. Start again, and you get a new one on another computer."),
 };
 
 /** Why it is over, in the words of the server. */
@@ -46,6 +46,7 @@ export function ended({ reason, idle_seconds: idle }: Pick<DemoState, "reason" |
 export const ENDS_BECAUSE: Record<string, string> = {
   no_credit: "the credit behind this link is used up",
   time_over: "the time that was set for it is nearly up",
+  moving: "the computer that it runs on gets an update, or its owner needs it. Then you can start a new one",
 };
 
 /** "in about 5 minutes" */
@@ -53,6 +54,13 @@ export function soon(seconds: number): string {
   if (seconds <= 60) return "in less than a minute";
   const minutes = Math.round(seconds / 60);
   return minutes === 1 ? "in about 1 minute" : `in about ${minutes} minutes`;
+}
+
+/** An end that comes within two minutes, to the second: "in 1:08 minutes", "in 45 seconds" */
+export function soonExactly(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s > 60) return `in ${clock(s)} minutes`;
+  return `in ${s} ${s === 1 ? "second" : "seconds"}`;
 }
 
 /**

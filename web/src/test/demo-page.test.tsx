@@ -1394,6 +1394,19 @@ describe("a demo", () => {
       expect(line()).toHaveTextContent(words);
     });
 
+    it("the computer has to go: to the second, and he can start a new one", async () => {
+      const WHY = ": the computer that it runs on gets an update, or its owner needs it. Then you can start a new one.";
+      await picture();
+      warn("moving", 70);
+      expect(line()).toHaveTextContent(`This phone ends in 1:10 minutes${WHY}`);
+      await pass(25);
+      expect(line()).toHaveTextContent(`This phone ends in 45 seconds${WHY}`);
+      say({ t: "demo", ...demo, state: "ended", reason: "moving" });
+      expect(screen.getByRole("heading", { name: "This phone is gone." })).toBeVisible();
+      expect(screen.getByText(/What you did on the phone is deleted with it\. Start again, and you get a new one on another computer\.$/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled();
+    });
+
     it("closed, it comes back once: in the last minute", async () => {
       const canvas = await picture();
       warn("no_credit", 300);

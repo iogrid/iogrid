@@ -11,8 +11,8 @@ import type { Pauses } from "@/lib/home/use-pauses";
 
 /**
  * The one switch of a computer: it is shared, or it is not. ioGrid brings the work that it can do. Off is what "Pause" is
- * elsewhere, and on is "Go on": what runs goes to its end, and it can be pressed from any device. Whether a kind of work may
- * run there at all is said at the computer itself (docs/adr/0011).
+ * elsewhere, and on is "Go on": a build goes to its end, an open phone closes, and it can be pressed from any device.
+ * Whether a kind of work may run there at all is said at the computer itself (docs/adr/0011).
  */
 export function ShareSwitch({ mac, pauses }: { mac: HomeMac; pauses: Pauses }) {
   const it = kind(mac);
