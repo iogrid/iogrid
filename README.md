@@ -42,11 +42,13 @@ Free unlimited VPN. No subscription required, no ads, no data sale. We make mone
 curl -fsSL https://iogrid.org/install-cli.sh | sh         # 1. install
 # Make a key at https://iogrid.org/builds, then:
 iogrid login --api-key=iog_YOUR_KEY --customer-id=YOUR_ID  # 2. login
-iogrid vpn regions                                         # 3. pick a region
-iogrid vpn run --region us-east-1                          # 4. tunnel up (Ctrl-C to exit)
+iogrid vpn connect                                         # 3. tunnel up (Ctrl-C to exit)
 # in another shell:
-curl ifconfig.me                                           # 5. verify exit IP changed
+curl ifconfig.me                                           # 4. verify exit IP changed
 ```
+
+It connects to the region with the most machines online. `iogrid vpn regions` lists all of them, and
+`iogrid vpn connect --region NAME` takes the one you want.
 
 This CLI works on Linux only so far: on macOS and Windows it cannot send the traffic through the tunnel yet.
 The iOS app is in a closed beta test; the phone apps are not in the App Store or the Play Store yet.
