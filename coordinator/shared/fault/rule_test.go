@@ -21,6 +21,9 @@ var ownWords = map[string]int{
 	"services/identity-svc/internal/server/handlers/handlers.go writeAuthErrorAdvice": 1,
 	"services/identity-svc/internal/server/handlers/sessions.go jsonRevokeSession":    1,
 	"shared/server/size.go BodySize":                                                  2,
+	// A stand-in for tests: the platform answers so, and our log shows it.
+	"services/identity-svc/internal/notice/standin/standin.go putType": 1,
+	"services/identity-svc/internal/notice/standin/standin.go post":    1,
 }
 
 // writes finds a call that answers with the words of an error: err.Error(), or the error
