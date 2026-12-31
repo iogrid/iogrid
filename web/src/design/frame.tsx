@@ -21,6 +21,8 @@ export interface TopLineProps {
   /** The colour of the logo and of the right side, where the field below them is a full one. */
   left?: string;
   right?: string;
+  /** This person runs ioGrid: the way to the administrator view, which is a website of its own. */
+  admin?: string;
   /** In place of "Sign in", where the page knows more of who is there. */
   enter?: React.ReactNode;
 }
@@ -32,8 +34,16 @@ export const Skip = ({ to = "page" }: { to?: string }) => (
   </a>
 );
 
+/** Where a stranger can go from every page. On a mobile these stand at the foot. */
+const OUTSIDE = [
+  [PLACES.vpn, "VPN"],
+  [PLACES.phone, "Phones"],
+  [PLACES.share, "Share a computer"],
+  [PLACES.prices, "Prices"],
+] as const;
+
 /** The line at the top of every page: the logo leads home, and at the right is help and what is mine. */
-export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: TopLineProps) {
+export function TopLine({ me, home = PLACES.home, bare, left, right, admin, enter }: TopLineProps) {
   const style = { ...(left && { "--tl": left }), ...(right && { "--tr": right }) } as React.CSSProperties;
   return (
     <header className="top" style={style}>
@@ -44,7 +54,12 @@ export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: To
       <div className="me">
         {bare ? null : me ? (
           <>
-            <Link className="t" href={PLACES.help as Route}>
+            {admin ? (
+              <a className="t" href={admin}>
+                Administration
+              </a>
+            ) : null}
+            <Link className={admin ? "t hide-m" : "t"} href={PLACES.help as Route}>
               Help
             </Link>
             <Link className="ava" href={PLACES.you as Route} aria-label={`You, ${me}`}>
@@ -53,9 +68,11 @@ export function TopLine({ me, home = PLACES.home, bare, left, right, enter }: To
           </>
         ) : (
           <>
-            <Link className="t hide-m" href={PLACES.prices as Route}>
-              Prices
-            </Link>
+            {OUTSIDE.map(([href, word]) => (
+              <Link key={href} className="t hide-m" href={href as Route}>
+                {word}
+              </Link>
+            ))}
             {enter ?? (
               <Link className="t" href={PLACES.signIn as Route}>
                 Sign in
@@ -209,8 +226,8 @@ export function Section({ id, title, more, className, children }: SectionProps) 
   );
 }
 
-const FOOT: [string, string][] = [
-  [PLACES.prices, "Prices"],
+const FOOT: (readonly [string, string])[] = [
+  ...OUTSIDE,
   [PLACES.today, "What works today"],
   [PLACES.help, "Help"],
   ["/terms", "Terms"],

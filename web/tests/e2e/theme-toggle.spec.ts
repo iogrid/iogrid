@@ -62,7 +62,7 @@ test.describe("theme toggle", () => {
     await expect(page.locator("html")).toHaveClass(/(^|\s)dark(\s|$)/);
   });
 
-  test("cycles system → dark → light → system on successive clicks", async ({
+  test("is dark until somebody chooses, and cycles dark → light → system → dark on successive clicks", async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: "light" });
@@ -73,11 +73,8 @@ test.describe("theme toggle", () => {
 
     const toggle = page.getByRole("button", { name: /switch to .+ theme/i });
     await expect(toggle).toBeEnabled();
-    await expect(toggle).toHaveAttribute("data-theme-toggle", "system");
-
-    // system → dark
-    await toggle.click();
     await expect(toggle).toHaveAttribute("data-theme-toggle", "dark");
+    await expect(page.locator("html")).toHaveClass(/(^|\s)dark(\s|$)/);
 
     // dark → light
     await toggle.click();
@@ -86,5 +83,9 @@ test.describe("theme toggle", () => {
     // light → system
     await toggle.click();
     await expect(toggle).toHaveAttribute("data-theme-toggle", "system");
+
+    // system → dark
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-theme-toggle", "dark");
   });
 });

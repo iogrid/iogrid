@@ -20,6 +20,7 @@ import postgres from "postgres";
 
 import { encodeSignature as base58 } from "../../src/lib/solana/siws";
 import { type Installation, LINKS_AN_HOUR, openLink, startInstallation } from "./services";
+import { followsTheDevice } from "../look";
 
 test.describe.configure({ mode: "serial" });
 
@@ -44,6 +45,12 @@ let first: Person;
 let second: Person;
 
 type Person = { page: Page; id: string; workspace: string; key: string };
+
+const newContext = async () => {
+  const context = await browser.newContext();
+  await followsTheDevice(context);
+  return context;
+};
 
 test.beforeAll(async ({ browser: b }) => {
   test.setTimeout(300_000);
@@ -171,7 +178,7 @@ async function slowAccountPage(context: BrowserContext, email: string) {
 }
 
 test("a new person signs in, gets a workspace and uses an API key", async () => {
-  const context = await browser.newContext();
+  const context = await newContext();
   // The sign-in makes the workspace. The dashboard would make one too, so they
   // are counted before its question goes on to the server.
   const made: number[] = [];
@@ -238,7 +245,7 @@ test("a second person in the same browser sees nothing of the first", async () =
 });
 
 test("the first person comes back as the same user, whatever the capitals", async () => {
-  const page = await signIn(await browser.newContext(), FIRST.toUpperCase());
+  const page = await signIn(await newContext(), FIRST.toUpperCase());
   expect(await userId(page)).toBe(first.id);
   expect(await workspace(page)).toBe(first.workspace);
   await page.goto(keysPage());
@@ -277,7 +284,7 @@ test("a person is the same user at the API and on the website", async () => {
   expect(keys.body).toContain("the first key");
 
   const fresh = await signInAtTheApi(AT_THE_API);
-  const page = await signIn(await browser.newContext(), AT_THE_API);
+  const page = await signIn(await newContext(), AT_THE_API);
   expect(await userId(page)).toBe(fresh.id);
 });
 
@@ -286,7 +293,7 @@ test("a person is the same user at the API and on the website", async () => {
 test("a domain with letters outside ASCII is one person, as every browser sends it", async () => {
   const letters = `kate.${run}@b\u00fccher.example`;
   const asDNS = `kate.${run}@xn--bcher-kva.example`;
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await newContext()).newPage();
   const before = grid.mail.mails.length;
   await page.goto(`${grid.webUrl}/home`);
   await page.getByLabel("Your mail address").pressSequentially(letters);
@@ -300,7 +307,7 @@ test("a domain with letters outside ASCII is one person, as every browser sends 
 
   const again = grid.mail.mails.length;
   expect(await askAsAProgram(grid.web.url, letters)).toBe(200);
-  const other = await (await browser.newContext()).newPage();
+  const other = await (await newContext()).newPage();
   await openLink(other, await grid.link(asDNS, WEB_LINK, again));
   await other.goto(`${grid.webUrl}/home`);
   await expect(other.getByTestId("balance")).toBeVisible();
@@ -311,7 +318,7 @@ test("a domain with letters outside ASCII is one person, as every browser sends 
 });
 
 test("a sign-in says what is wrong, and the link works later", async () => {
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await newContext()).newPage();
   // Mails that the mail server refuses do not count, however many there were.
   grid.mail.full = true;
   for (let i = 0; i < LINKS_AN_HOUR + 2; i++) {
@@ -344,7 +351,7 @@ test("a sign-in says what is wrong, and the link works later", async () => {
 });
 
 test("the scripts for a person with two users join them", async () => {
-  const page = await signIn(await browser.newContext(), OTHER_ADDRESS);
+  const page = await signIn(await newContext(), OTHER_ADDRESS);
   const from = await userId(page);
   const theirs = await workspace(page);
   await createKey(page, "a key of the other user");
@@ -369,7 +376,7 @@ test("the scripts for a person with two users join them", async () => {
     }
   }
 
-  const again = await signIn(await browser.newContext(), OTHER_ADDRESS);
+  const again = await signIn(await newContext(), OTHER_ADDRESS);
   expect(await userId(again)).toBe(first.id);
   expect(await workspace(again)).toBe(first.workspace);
 
@@ -389,7 +396,7 @@ test("the scripts for a person with two users join them", async () => {
   await expect(again).toHaveURL(`${grid.webUrl}/home?workspace=${theirs}`);
 
   // The choice is in the address, and stays there when a sign-in comes between.
-  const linked = await (await browser.newContext()).newPage();
+  const linked = await (await newContext()).newPage();
   await openLink(linked, await askForLink(linked, keysPage(theirs), FIRST));
   await expect(linked).toHaveURL(keysPage(theirs));
   await expect(linked.getByTestId("api-keys-list")).toContainText("a key of the other user");
@@ -456,7 +463,7 @@ test("an address gets so many links an hour at each door, and none uses up anoth
   }
 
   // A person reads why, each time anew, and can go on with another address.
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await newContext()).newPage();
   await page.goto(`${grid.webUrl}/home`);
   const alert = page.getByRole("alert").filter({ hasText: "Too many sign-in links" });
   await fillIn(page, ADMINISTRATOR);
@@ -487,7 +494,7 @@ test("a person who does not wait for the answer gets the mail, and one count for
 
 // The website has just used up the links of this address. The console has its own.
 test("an administrator on the list signs in to admin, nobody else", async () => {
-  const page = await (await browser.newContext()).newPage();
+  const page = await (await newContext()).newPage();
   await page.goto(await askForLink(page, `${grid.adminUrl}/providers`, ADMINISTRATOR));
   await expect(page).toHaveURL(`${grid.adminUrl}/people/macs`); // an old address leads on
   await expect(page.getByTestId("mac").filter({ hasText: "another machine" })).toBeVisible();
@@ -548,7 +555,7 @@ test("an administrator on the list signs in to admin, nobody else", async () => 
 
   // Somebody else sees the same page and gets no mail. Without identity-svc nobody
   // counts, so an administrator gets none either.
-  const stranger = await (await browser.newContext()).newPage();
+  const stranger = await (await newContext()).newPage();
   const before = grid.mail.mails.length;
   await stranger.goto(`${grid.adminUrl}/providers`);
   await fillIn(stranger, SECOND);
@@ -908,7 +915,7 @@ test("a buyer cancels an order, and money that comes after all is still his", as
 });
 
 test("back on a device without a session, the page says what became of the payment, and nothing else", async () => {
-  const context = await browser.newContext();
+  const context = await newContext();
   const page = await context.newPage();
   const [some] = await inside(
     "billing",
@@ -988,7 +995,7 @@ function pingWallet() {
 }
 
 test("a customer connects his Ping wallet with a code, and only his own yes counts", async () => {
-  const context = await browser.newContext();
+  const context = await newContext();
   const page = await signIn(context, WITH_PING);
   const id = await userId(page);
   await page.goto(sendPage());
@@ -1044,7 +1051,7 @@ test("a customer connects his Ping wallet with a code, and only his own yes coun
 });
 
 test("a customer sends GRID from his balance to his wallet, and the balance is right at each step", async () => {
-  const context = await browser.newContext();
+  const context = await newContext();
   const page = await signIn(context, SENDS);
   const ws = await workspace(page);
   const granted = await fetch(`${grid.billing.url}/v1/credit/grants`, {
@@ -1177,7 +1184,7 @@ async function newMac(owner: string) {
 
 test("whoever earns with his Mac and buys tokens too has one wallet, the same on every page", async () => {
   test.setTimeout(300_000); // the ledger looks once a minute
-  const context = await browser.newContext();
+  const context = await newContext();
   const page = await signIn(context, HAS_A_MAC);
   const [id, ws] = [await userId(page), await workspace(page)];
   const bar = page.getByTestId("bar-balance");
@@ -1269,7 +1276,7 @@ test("whoever earns with his Mac and buys tokens too has one wallet, the same on
 
 test("what a Mac earns is in the balance of its owner by itself", async () => {
   test.setTimeout(300_000); // the ledger looks once a minute
-  const context = await browser.newContext();
+  const context = await newContext();
   const page = await signIn(context, HAS_TWO_MACS);
   const ws = await workspace(page);
   const id = await userId(page);
@@ -1358,7 +1365,7 @@ test("an operator settles what is no credit by itself", async () => {
   await inside("billing", (sql) => sql`DELETE FROM topup WHERE payment_id = ${payment}`); // lost in a restore
   await page.getByRole("button", { name: "Pay", exact: true }).click();
 
-  const admin = await (await browser.newContext()).newPage();
+  const admin = await (await newContext()).newPage();
   await admin.goto(await askForLink(admin, grid.adminUrl, ADMINISTRATOR));
   const waiting = admin.getByTestId("receipt").filter({ hasText: payment });
   await expect(async () => {

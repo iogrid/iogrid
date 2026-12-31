@@ -13,6 +13,7 @@ import { devices, expect, test, type Browser, type BrowserContextOptions, type C
 import { press } from "./pages";
 import { EDGES, PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
+import { followsTheDevice } from "../look";
 
 const OUTSIDE = "https://build.example";
 const REFERENCE = "r".repeat(43);
@@ -42,6 +43,7 @@ async function accessible(page: Page, what: string) {
 /** Opens the link on a phone, and answers all that the page asks outside. */
 async function visitor(browser: Browser, phone: PretendPhone, options: BrowserContextOptions) {
   const context = await browser.newContext(options);
+  await followsTheDevice(context);
   const page = await context.newPage();
   // Safari on an iPhone has no full screen for a page. Chromium has, also under that name.
   if (options.userAgent!.includes("iPhone"))

@@ -182,7 +182,8 @@ Nobody sees then who still waits, and a stranger could fill the mailbox.
 - An API key, a paired Mac, and a link to a phone are no session. They go on working after
   their owner is taken off the list, until they are removed themselves.
 - The VPN of the iPhone app has accounts of its own and does not use this sign-in.
-- The console (`admin`) has its own list, `IOGRID_ADMIN_EMAILS`, and is not touched.
+- The console (`admin`) has its own list, `IOGRID_ADMIN_EMAILS`. Since 31 December it takes a code as the website does, and
+  a code is mailed to an invited address only: an administrator has to be on both lists (#1164).
 - Whoever is invited again after a removal has her old session back, if it is younger than
   30 days.
 

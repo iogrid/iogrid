@@ -13,6 +13,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { devices, expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
 import { startStage, type Stage } from "./stage";
+import { followsTheDevice } from "../look";
 
 const { viewport, userAgent, deviceScaleFactor } = devices["iPhone SE (3rd gen)"];
 const IPHONE = { viewport, userAgent, deviceScaleFactor, isMobile: true, hasTouch: true };
@@ -41,6 +42,7 @@ test.afterEach(({}, info) => {
 /** Everything that the page must never do is looked at during the whole visit. */
 async function visitor(browser: Browser, options: BrowserContextOptions = IPHONE) {
   const context = await browser.newContext({ timezoneId: "Asia/Muscat", ...options });
+  await followsTheDevice(context);
   const page = await context.newPage();
   const wrong: string[] = [];
   page.on("pageerror", (e) => wrong.push(`error: ${e.message}`));
