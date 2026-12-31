@@ -21,11 +21,11 @@ name: vpn-stress-smoke
 # By the clock and by hand only, never for a push: it tests what is deployed, which
 # is not what was pushed, and it needs a provider's machine that is online.
 #
-# When nothing can be tested (no machine online, no credentials, the control plane
-# deliberately off), the run says so and ends as cancelled: not green, because
-# nothing was tested, and not red, because nothing is broken
-# (e2e/scripts/live-vpn.sh). Each step has a time limit of its own: a step that
-# runs into it is red, a job that runs into its limit is only cancelled.
+# No machine online in any region is red: then nobody can connect. When we have not
+# given the run what it needs (no credentials, or the control plane deliberately off),
+# it says so and ends as cancelled: not green, because nothing was tested, and not red,
+# because nothing is broken (e2e/scripts/live-vpn.sh). Each step has a time limit of its
+# own: a step that runs into it is red, a job that runs into its limit is only cancelled.
 #
 # Nobody looks at the runs of a timer. While they are red, or could test nothing for
 # 7 days, one open issue says so (e2e/scripts/timer-issue.sh).
@@ -61,6 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      region: ${{ steps.look.outputs.region }}
       missing: ${{ steps.look.outputs.missing }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -82,6 +83,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
+      REGION: ${{ needs.ready.outputs.region }}
       IOGRID_API_KEY: ${{ secrets.VPN_SMOKE_API_KEY }}
       IOGRID_CUSTOMER_ID: ${{ secrets.VPN_SMOKE_CUSTOMER_ID }}
       CONCURRENCY: ${{ inputs.concurrency || '10' }}
@@ -102,39 +104,55 @@ jobs:
         run: |
           cd cmd/iogrid
           go build -o /usr/local/bin/iogrid .
-          sudo setcap cap_net_admin+eip /usr/local/bin/iogrid
+
+      # Each session takes the default route, and all have the same interface name and the
+      # same address in the tunnel. So each gets a network of its own, as if N customers
+      # sat at N computers behind one router.
+      - name: A network for each session
+        timeout-minutes: 1
+        run: |
+          set -e
+          sudo sysctl -qw net.ipv4.ip_forward=1
+          sudo iptables -I FORWARD -j ACCEPT # Docker has set it to drop
+          sudo iptables -t nat -A POSTROUTING -s 10.200.0.0/16 -j MASQUERADE
+          for i in $(seq 1 "$CONCURRENCY"); do
+            sudo ip netns add "c$i"
+            sudo ip link add "c$i" type veth peer name eth0 netns "c$i"
+            sudo ip address add "10.200.$i.1/24" dev "c$i"
+            sudo ip link set "c$i" up
+            sudo ip -n "c$i" address add "10.200.$i.2/24" dev eth0
+            sudo ip -n "c$i" link set lo up
+            sudo ip -n "c$i" link set eth0 up
+            sudo ip -n "c$i" route add default via "10.200.$i.1"
+            # The runner's own name server is on its loopback: not to be reached from here.
+            sudo mkdir -p "/etc/netns/c$i"
+            echo "nameserver 1.1.1.1" | sudo tee "/etc/netns/c$i/resolv.conf" >/dev/null
+          done
 
       - name: Run N concurrent vpn-run sessions
         timeout-minutes: 4
         run: |
           set -e
           mkdir -p /tmp/stress
-          # The CLI shares ~/.iogrid/credentials.json across processes;
-          # the in-flight session state is held in process memory by
-          # `iogrid vpn run` so N processes can each hold their own
-          # tunnel as long as each writes to a unique state dir + uses
-          # a unique tun interface name.
           iogrid login \
             --api-key="$IOGRID_API_KEY" \
             --customer-id="$IOGRID_CUSTOMER_ID" \
             --coordinator="$COORDINATOR"
 
-          pids=()
-          for i in $(seq 1 $CONCURRENCY); do
+          for i in $(seq 1 "$CONCURRENCY"); do
             # Each process logs to its own file; we grep them all at
             # the end for the "tunnel established" line.
-            nohup iogrid vpn run --region us-east-1 \
+            sudo ip netns exec "c$i" env HOME="$HOME" iogrid vpn run --region "$REGION" \
               > "/tmp/stress/run-$i.log" 2>&1 &
-            pids+=($!)
           done
-          echo "spawned ${#pids[@]} customer sessions: ${pids[*]}"
+          echo "started $CONCURRENCY customer sessions in $REGION"
 
           # Wait up to 60s for ALL of them to reach "established".
           # A single failure here is a regression — the daemon must
           # serve all N or none (binary, not best-effort).
           deadline=$(( $(date +%s) + 60 ))
           while [ "$(date +%s)" -lt "$deadline" ]; do
-            ok=$(grep -l "VPN tunnel established successfully" /tmp/stress/run-*.log 2>/dev/null | wc -l)
+            ok=$(grep -l "VPN tunnel established" /tmp/stress/run-*.log 2>/dev/null | wc -l)
             if [ "$ok" -eq "$CONCURRENCY" ]; then
               echo "✓ all $CONCURRENCY sessions established"
               break
@@ -143,7 +161,7 @@ jobs:
           done
 
           # Hard-fail summary if not all up.
-          ok=$(grep -l "VPN tunnel established successfully" /tmp/stress/run-*.log 2>/dev/null | wc -l)
+          ok=$(grep -l "VPN tunnel established" /tmp/stress/run-*.log 2>/dev/null | wc -l)
           if [ "$ok" -ne "$CONCURRENCY" ]; then
             echo "::error::only $ok of $CONCURRENCY sessions reached 'established' in 60s"
             for f in /tmp/stress/run-*.log; do
@@ -151,7 +169,7 @@ jobs:
               tail -10 "$f"
             done
             # Cleanup before exit so the runner doesn't leak procs.
-            kill "${pids[@]}" 2>/dev/null || true
+            sudo pkill -x iogrid || true
             exit 1
           fi
 
@@ -161,23 +179,18 @@ jobs:
           sleep 10
 
           # All N still alive?
-          live=0
-          for pid in "${pids[@]}"; do
-            if kill -0 "$pid" 2>/dev/null; then
-              live=$((live + 1))
-            fi
-          done
+          live=$(pgrep -xc iogrid || true)
           if [ "$live" -ne "$CONCURRENCY" ]; then
             echo "::error::$((CONCURRENCY - live)) of $CONCURRENCY processes died during 10s steady-state hold"
-            kill "${pids[@]}" 2>/dev/null || true
+            sudo pkill -x iogrid || true
             exit 1
           fi
           echo "✓ all $CONCURRENCY sessions alive after 10s steady-state"
 
           # Graceful teardown.
-          kill -INT "${pids[@]}" 2>/dev/null || true
+          sudo pkill -INT -x iogrid || true
           sleep 3
-          kill -KILL "${pids[@]}" 2>/dev/null || true
+          sudo pkill -KILL -x iogrid || true
           iogrid logout 2>/dev/null || true
 
   report:
