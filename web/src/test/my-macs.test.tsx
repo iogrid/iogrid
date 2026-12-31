@@ -773,6 +773,15 @@ describe("a new version", () => {
     expect(said()).toContain("Mac mini gets it, and takes it over when nobody uses it.");
   });
 
+  it("comes to a Linux computer in the same way", async () => {
+    providers = [mac({ displayName: "Office", hostInfo: { platform: "PLATFORM_LINUX", daemonVersion: "0.1.7" }, capabilities: {} })];
+    await has({ platform: "linux", state: "offered", wanted });
+    expect(box()).toHaveTextContent("It takes over when nobody uses the computer.");
+    await press("Update Office");
+    expect(post).toHaveBeenCalledWith(`${AT}/program`, { version: "0.1.8" });
+    expect(screen.getByRole("switch", { name: "New versions of Office by themselves" })).toBeEnabled();
+  });
+
   it("reaches one that is paused", async () => {
     await has({ state: "offered", wanted, paused_at: new Date().toISOString() }, { cannot_build: PAUSED_HERE, hears: true });
     expect(headline()).toBe("Mac mini is paused.");

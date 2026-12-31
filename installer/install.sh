@@ -5,8 +5,8 @@
 #                  curl -fsSL https://iogrid.org/install/mac   | IOGRID_PAIR_CODE=<code> sh
 #                  curl -fsSL https://iogrid.org/install/linux | IOGRID_PAIR_CODE=<code> sh
 #                  wget -qO- https://iogrid.org/install/linux  | IOGRID_PAIR_CODE=<code> sh   (Alpine)
-#   update       the same command without the code. On a Mac a new version comes by itself
-#                (docs/adr/0012)
+#   update       the same command without the code. On a Mac and on a Linux with systemd a new
+#                version comes by itself (docs/adr/0012 and 0029)
 #
 # Run it as yourself. It calls sudo for the steps that need root, so that the code is
 # on no command line and not in the environment of root. Where there is no sudo, root
@@ -102,6 +102,14 @@ PLACE_UNIT=/etc/systemd/system/$PLACE
 PLACE_TOOLS=/usr/local/lib/iogrid-programs
 PLACE_DISK=/var/lib/iogrid-programs
 PLACE_SOCKET=/run/iogrid-programs/place.sock
+# Linux with systemd: the job of root that gets new versions of the program and puts them in, what
+# starts it, and the folder with what it notes. The same names are in
+# daemon/crates/platform-linux/src/update_host.rs.
+UPDATE_JOB=iogrid-update
+UPDATE_UNIT=/etc/systemd/system/$UPDATE_JOB
+UPDATE_NOTES=/usr/local/lib/iogrid-update
+# Only our .deb and .rpm bring this file. Their program is the package manager's.
+PACKAGE_UNIT=/usr/lib/systemd/user/iogridd.service
 # macOS: the service, and a second one that starts virtual machines for it. macOS gives
 # those the keys of their hardware only if launchd itself has started them. The third one is
 # root: it fetches the tools for them when the owner says yes later, in his browser. The same
@@ -125,7 +133,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock update-wanted ios-image tart tart-incoming ai ai-marks sign-in-help.json Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks sign-in-help.json Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -193,13 +201,17 @@ look_around() {
         DELETE_ACCOUNT="sudo dscl . -delete /Users/$SERVICE_USER; sudo dscl . -delete /Groups/$SERVICE_USER"
         PROGRAM=${IOGRID_BIN_DIR:-/usr/local/iogrid}/iogridd
         LOG=/private/var/log/iogrid/iogridd.log
-        UPDATER=$(dirname "$PROGRAM")/iogrid-update
+        UPDATE_NOTES=$(dirname "$PROGRAM")/update
         COPIES=/private/var/root
         # shellcheck disable=SC2016 # expanded by the shell that answers
         WHOSE='stat -f "%u %Lp" "$1" 2>/dev/null'
     fi
     NEW=$PROGRAM.new
     OLD=$PROGRAM.old
+    # The program of the job of root that gets new versions. The journal is there while it changes this one.
+    UPDATER=$(dirname "$PROGRAM")/iogrid-update
+    JOURNAL=$UPDATE_NOTES/journal
+    [ "$OS" = darwin ] || JOURNAL=$UPDATE_NOTES/job/journal
 
     # The service that is here names its state folder, and an older one of the person the
     # folder that this one takes over.
@@ -216,6 +228,11 @@ look_around() {
         STATE=$PERSON_HOME/.iogrid
     fi
     STATE=${IOGRID_STATE_DIR:-${named:-$STATE}}
+    if ! is_plain "$STATE"; then
+        shown=$(printf '%s' "$STATE" | LC_ALL=C tr -cd ' -~')
+        [ -z "${IOGRID_STATE_DIR:-}" ] || die 1 "IOGRID_STATE_DIR is a full path without quotes, % and the like, not '$shown'. Nothing was changed."
+        die 1 "$(service_files | sed -n 1p) names '$shown' as the state folder, and that is no folder of iogridd. Nothing was changed. Correct the line with IOGRID_STATE_DIR there, or delete that file, and run this again."
+    fi
 
     # A system service needs root, and so does the program, unless its folder is the
     # person's own. Then the person writes it, also when this runs with sudo.
@@ -294,6 +311,13 @@ state_in() {
         -e 's|.*<key>IOGRID_STATE_DIR</key><string>\(.*\)</string>.*|\1|p' "$1"
 }
 
+# A folder whose name goes into files that root reads: units of systemd, files of launchd. Nothing in it may end a value or a
+# line there. The unit of a person's own service is the person's, so what it names is asked like what somebody has typed.
+is_plain() {
+    [ "$1" = "$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177"\\$`%<>&')" ] || return 1
+    case "$1" in /*) ;; *) return 1 ;; esac
+}
+
 # macOS: where the program of a service file writes its log.
 log_in() {
     [ -f "$1" ] || return 0
@@ -358,8 +382,11 @@ see() {
 
 # read_config <state folder>
 read_config() {
+    reads=as_root
+    # Nobody sits in front of it: root follows no link in the folder of the service.
+    [ "$OS$BY_ITSELF" != linux1 ] || reads=as_service
     # shellcheck disable=SC2016 # expanded by the shell that answers
-    ask as_root 'cat "$1" 2>/dev/null' "$1/config.toml"
+    ask "$reads" 'cat "$1" 2>/dev/null' "$1/config.toml"
 }
 
 has_identity() { see as_owner -s "$1/key.pem" && see as_owner -s "$1/cert.pem"; }
@@ -371,10 +398,13 @@ iogridd_with() {
     as_service env "IOGRID_STATE_DIR=$STATE" "$file" "$@"
 }
 
-# Whoever writes into the state folder. On a Mac that is the account of the service, so
-# that nothing in its folder can lead root to a file of somebody else.
+# Linux: a new version comes by itself, and the service is one of the system.
+is_alone() { [ "$OS$SYSTEM$BY_ITSELF" = linux11 ]; }
+
+# Whoever writes into the state folder. On a Mac, and in an update that comes by itself, that is
+# the account of the service, so that nothing in its folder can lead root to a file of somebody else.
 as_service() {
-    if [ "$OS" = darwin ]; then as_user "$SERVICE_USER" "$@"; else as_owner "$@"; fi
+    if [ "$OS" = darwin ] || is_alone; then as_user "$SERVICE_USER" "$@"; else as_owner "$@"; fi
 }
 
 # systemctl for the service of this installation. Everybody may ask, so a sudo that
@@ -473,6 +503,8 @@ check_machine() {
     fi
     if has_identity "$STATE"; then
         PAIRED=1
+    elif [ "$OS$BY_ITSELF" = linux1 ]; then
+        die 1 "This machine is not paired. Nothing was changed."
     elif [ "$SYSTEM" = 1 ]; then
         # A provider that becomes a system service stays the same provider.
         own=${earlier:-$PERSON_HOME/.iogrid}
@@ -704,20 +736,17 @@ check_service() {
         [ -z "${IOGRID_STATE_DIR:-}" ] || repair="Leave IOGRID_STATE_DIR out, or name a folder below one that only root can change. Or repair it"
         check_above "$STATE" "$repair"
         check_account
-        if [ "$BY_ITSELF" = 0 ] && [ -n "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ]; then not_two; fi
+        if [ "$BY_ITSELF" = 0 ] && [ -n "$(update_pid)" ]; then not_two; fi
         return 0
     fi
+    if [ "$BY_ITSELF" = 0 ] && [ -n "$(update_pid)" ]; then not_two; fi
     [ "$SYSTEM" = 1 ] || return 0
     case "$STATE/" in
         /home/* | /root/* | /run/*) die 1 "A system service cannot use the state folder $STATE. Leave IOGRID_STATE_DIR out." ;;
     esac
     check_own
-    # The usual folder is the same one when somebody names it.
-    if [ -n "${IOGRID_BIN_DIR:-}" ] && [ "${IOGRID_BIN_DIR%/}" != /usr/local/bin ]; then
-        find_foreign "$IOGRID_BIN_DIR"
-        [ -z "$foreign" ] \
-            || die 1 "Others than root can change $foreign, so the program of a system service is not safe in $IOGRID_BIN_DIR. Nothing was changed. Leave IOGRID_BIN_DIR out."
-    fi
+    is_safe_place \
+        || die 1 "Others than root can change $foreign, so the program of a system service is not safe in $IOGRID_BIN_DIR. Nothing was changed. Leave IOGRID_BIN_DIR out."
     if [ -f "$SYSTEM_UNIT" ] && ! is_dead_unit && ! grep -q IOGRID_STATE_DIR "$SYSTEM_UNIT" \
         && [ -z "$WANT_VPN" ]; then
         die 1 "$SYSTEM_UNIT was not written by this installer, and its options would be lost. Say what the machine is: IOGRID_VPN=1 for a VPN exit, IOGRID_VPN=0 for an ordinary provider. Its state folder goes into IOGRID_STATE_DIR."
@@ -731,6 +760,16 @@ check_service() {
         [ -e /dev/net/tun ] || die 1 "A VPN exit needs /dev/net/tun, and this machine does not have it."
     fi
     if [ "$WANT_PROGRAMS" = 1 ] || { [ -z "$WANT_PROGRAMS" ] && [ -f "$PLACE_UNIT" ]; }; then check_place; fi
+}
+
+# Linux: may root start the program where it lies? The usual folder is the same one when somebody
+# names it.
+is_safe_place() {
+    foreign=
+    if [ -n "${IOGRID_BIN_DIR:-}" ] && [ "${IOGRID_BIN_DIR%/}" != /usr/local/bin ]; then
+        find_foreign "$IOGRID_BIN_DIR"
+    fi
+    [ -z "$foreign" ]
 }
 
 # Everything that customers' programs need of this computer and that it may not have.
@@ -1602,7 +1641,14 @@ fetch() {
     if [ "$PROGRAMS" = 1 ] && ! as_user "$PERSON" "$NEW" place-host --help >/dev/null 2>&1; then
         die 1 "This version of the program does not run programs of customers. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
     fi
-    [ "$OS" = darwin ] || return 0
+    if [ "$OS" = linux ]; then
+        # A build without our key says no, and so does an older version.
+        if [ "$INIT$PROGRAM_OF" = systemdroot ] && [ ! -f "$PACKAGE_UNIT" ] && is_safe_place \
+            && as_user "$PERSON" "$NEW" update-host --can >/dev/null 2>&1; then
+            KNOWS_UPDATES=1
+        fi
+        return 0
+    fi
     if [ "$WANT_PROGRAMS" = 1 ] && ! as_user "$PERSON" "$NEW" ai-host --help >/dev/null 2>&1; then
         die 1 "This version of the program has no AI models for a Mac. Nothing was changed. To go on without them: IOGRID_PROGRAMS=0"
     fi
@@ -1643,7 +1689,7 @@ save_state() {
         STATE_OWNER=$(owner_of "$STATE")
         for file in $STATE_FILES; do
             see at_state -e "$STATE/$file" || continue
-            if [ "$OS" = darwin ]; then
+            if [ "$OS" = darwin ] || is_alone; then
                 hand_over as_service "$STATE/$file" as_root "$COPY/$file" || cannot_save "$STATE/$file"
             else
                 at_state cp -RPp "$STATE/$file" "$COPY/" \
@@ -1658,15 +1704,15 @@ save_state() {
     SAVED=1
 }
 
-# cannot_save <file>, macOS: says why, and what to do. "chown" is right only for a plain
-# file without a second name: that could be a file of the system.
+# cannot_save <file>: the account of the service has not read it. Says why, and what to do. "chown"
+# is right only for a plain file without a second name: that could be a file of the system.
 cannot_save() {
     if sum_for as_service "$1" >/dev/null; then
         die 1 "$1 could not be saved. Nothing was changed. Root cannot write the copy in $COPY. Is the disk full?"
     fi
     die 1 "$1 could not be saved. Nothing was changed. The account $SERVICE_USER cannot read it, or sudo was refused. Look what it is: sudo ls -l '$1'
 If the line begins with -rw and then a 1, give the file to the service and run this again: sudo chown -h $SERVICE_USER '$1'
-Anything else does not belong there. Move it away: sudo mv -n '$1' /var/root/"
+Anything else does not belong there. Move it away: sudo mv -n '$1' ${COPIES#/private}/"
 }
 
 # sh -c "$RESTORE" - <saved file> <file>: a new file beside it and a rename, so that
@@ -1685,16 +1731,18 @@ state_back() {
         at_state rm -rf "$STATE" || warn "Please delete $STATE, it is from this try."
         return 0
     fi
+    puts=root
+    if [ "$OS" = darwin ] || is_alone; then puts=service; fi
     for file in $STATE_FILES; do
-        case " $KEPT$OS" in
-            *" $file "*darwin) give_back "$COPY/$file" "$STATE/$file" || LOST=1 ;;
+        case " $KEPT$puts" in
+            *" $file "*service) give_back "$COPY/$file" "$STATE/$file" || LOST=1 ;;
             *" $file "*) at_state sh -c "$RESTORE" - "$COPY/$file" "$STATE/$file" || LOST=1 ;;
             # The service made it meanwhile. Its owner may have told customers already.
             *) [ "$file" = signing.key ] || at_state rm -f "$STATE/$file" ;;
         esac
     done
-    # On a Mac the account of the service has written them itself.
-    [ "$SYSTEM$OS" != 1linux ] || as_root chown -R "$STATE_OWNER" "$STATE" || LOST=1
+    # Otherwise the account of the service has written them itself.
+    [ "$SYSTEM$puts" != 1root ] || as_root chown -R "$STATE_OWNER" "$STATE" || LOST=1
 }
 
 # sh -c "$SAME" - <file> <cksum of what comes on the standard input>: is that in the file
@@ -1705,8 +1753,8 @@ same=$?
 cat >/dev/null
 exit "$same"'
 
-# give_back <saved file> <file>, macOS: RESTORE, but root opens only what it has saved, and
-# the account of the service only its own file.
+# give_back <saved file> <file>: RESTORE, but root opens only what it has saved, and the account
+# of the service only its own file.
 give_back() {
     sum=$(sum_for as_root "$1") || return 1
     if as_root cat "$1" | as_service sh -c "$SAME" - "$2" "$sum"; then return 0; fi
@@ -2102,6 +2150,57 @@ WantedBy=multi-user.target
 EOF
 }
 
+# The job of root that gets new versions, as update_host on a Mac. It is no service that stays: it
+# looks, and ends. "SUDO_USER" is whose service it is, as sudo says it to this script.
+update_unit() {
+    cat <<EOF
+[Unit]
+Description=iogrid: gets new versions of the program
+Documentation=https://iogrid.org/onboard
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=$UPDATER update-host
+Environment="IOGRID_STATE_DIR=$STATE"
+Environment="IOGRID_BIN_DIR=$(dirname "$PROGRAM")"
+EOF
+    [ "$SYSTEM" = 1 ] || echo "Environment=\"SUDO_USER=$PERSON\""
+}
+
+# iogridd writes there which version it wants.
+update_path() {
+    cat <<EOF
+[Unit]
+Description=iogrid: hears when a new version is wanted
+Documentation=https://iogrid.org/onboard
+
+[Path]
+PathChanged=$STATE/update-wanted
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# For what a power cut has left half done, and for a wish that nobody has heard.
+update_timer() {
+    cat <<EOF
+[Unit]
+Description=iogrid: looks for what is left of a new version
+Documentation=https://iogrid.org/onboard
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
 # launchd_file <label> <lines about what it does>
 launchd_file() {
     cat <<EOF
@@ -2209,11 +2308,11 @@ update_host() {
 
 # The program under its second name.
 put_updater() {
-    as_root rm -f "$UPDATER.new"
-    as_root ln "$PROGRAM" "$UPDATER.new"
-    as_root mv -f "$UPDATER.new" "$UPDATER"
     # mv leaves both names when they are one file already.
-    as_root rm -f "$UPDATER.new"
+    as_root rm -f "$UPDATER.new" \
+        && as_root ln "$PROGRAM" "$UPDATER.new" \
+        && as_root mv -f "$UPDATER.new" "$UPDATER" \
+        && as_root rm -f "$UPDATER.new"
 }
 
 for_each_connection() {
@@ -2378,7 +2477,11 @@ launch_out() {
 # $COPY. This changes nothing, so somebody who presses Ctrl-C here finds everything as it was.
 note_old() {
     [ -z "$(processes)" ] || RAN=1
-    if [ "$OS" = darwin ] && [ -e "$UPDATER" ]; then HAD_UPDATER=1; fi
+    if [ "$OS" = darwin ]; then
+        [ ! -e "$UPDATER" ] || HAD_UPDATER=1
+    elif [ "$PROGRAM_OF" = root ] && [ -f "$UPDATE_UNIT.path" ]; then
+        HAD_UPDATER=1
+    fi
     n=0
     # The numbers of those that are there.
     SERVICES=$(service_files | while read -r file; do
@@ -2422,20 +2525,44 @@ has() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
 # is_as_saved <number> <service file>
 is_as_saved() { at_state cat "$COPY/service.$1" </dev/null | as_owner_of "$2" cmp -s - "$2"; }
 
-# Two that put a program there at the same time would leave half of each.
-not_two() {
-    ! see as_root -e "$(dirname "$PROGRAM")/update/journal" \
-        || die 1 "This Mac is updating itself right now. Nothing was changed. Run this again in ten minutes."
+# The process of the job of root that gets new versions, when it is at work.
+update_pid() {
+    if [ "$OS" = darwin ]; then
+        job_pid "$DAEMONS/$UPDATE_HOST.plist"
+    elif [ -f "$UPDATE_UNIT.path" ]; then
+        systemctl show -p MainPID --value "$UPDATE_JOB.service" 2>/dev/null | sed '/^0*$/d'
+    fi
 }
 
-# macOS: the job of root may have begun while this one asked and fetched.
+# Two that put a program there at the same time would leave half of each.
+not_two() {
+    machine=computer
+    [ "$OS" = linux ] || machine=Mac
+    ! see as_root -e "$JOURNAL" \
+        || die 1 "This $machine is updating itself right now. Nothing was changed. Run this again in ten minutes."
+}
+
+# The job of root may have begun while this one asked and fetched.
 stop_updates() {
-    if [ "$OS$BY_ITSELF" != darwin0 ] || [ -z "$(job_pid "$DAEMONS/$UPDATE_HOST.plist")" ]; then return 0; fi
+    [ "$BY_ITSELF" = 0 ] || return 0
+    if [ "$OS" = linux ]; then
+        [ "$HAD_UPDATER" = 1 ] || return 0
+        # First what starts it. If this ends too early, finish starts that again, and then the job
+        # puts back what it had begun.
+        UPDATES_STOPPED=1
+        as_root systemctl stop "$UPDATE_JOB.path" "$UPDATE_JOB.timer"
+        [ -n "$(update_pid)" ] || return 0
+        not_two
+        as_root systemctl stop "$UPDATE_JOB.service"
+        not_two
+        return 0
+    fi
+    [ -n "$(update_pid)" ] || return 0
     not_two
     launch_out "$DAEMONS/$UPDATE_HOST.plist"
     # What it has started has a group of its own, so launchd leaves it.
     as_root pkill -KILL -f "$(dirname "$PROGRAM")/update/" || true
-    if see as_root -e "$(dirname "$PROGRAM")/update/journal"; then
+    if see as_root -e "$JOURNAL"; then
         # In the last moment. It puts back what it has begun.
         (launch "$DAEMONS/$UPDATE_HOST.plist") || true
         not_two
@@ -2521,9 +2648,11 @@ start_new() {
             id "$SERVICE_USER" >/dev/null 2>&1 || as_root useradd --system --user-group --no-create-home --home-dir "$STATE" \
                 --shell "$(command -v nologin || echo /bin/false)" "$SERVICE_USER"
         fi
-        as_root mkdir -p "$STATE"
-        as_root chmod 700 "$STATE"
-        as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE"
+        if ! is_alone; then
+            as_root mkdir -p "$STATE"
+            as_root chmod 700 "$STATE"
+            as_root chown -R "$SERVICE_USER:$SERVICE_USER" "$STATE"
+        fi
         start_place
         "${INIT}_unit" | write_file "$service"
         ctl daemon-reload
@@ -2754,14 +2883,18 @@ finish() {
         place_back
         state_back
     fi
+    if [ "$DONE$UPDATES_STOPPED" = 01 ]; then
+        as_root systemctl start "$UPDATE_JOB.path" "$UPDATE_JOB.timer" \
+            || by_yourself "sudo systemctl start $UPDATE_JOB.path $UPDATE_JOB.timer"
+    fi
     [ "$DONE" = 1 ] || unmake_account
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || at_program rm -f "$NEW"
     rm -rf "$WORK"
     if [ "$LOST" = 1 ]; then
-        # On a Mac root writes nothing into the folder of the service, also not by hand. Not
+        # Where the account of the service writes its folder, root does not, also not by hand. Not
         # with tar: the one of macOS can add files of its own.
         from="sudo " to="sudo "
-        [ "$OS" = linux ] || to="sudo -u $SERVICE_USER "
+        if [ "$OS" = darwin ] || is_alone; then to="sudo -u $SERVICE_USER "; fi
         [ "$SYSTEM" = 1 ] || from='' to=''
         copy="for f in $KEPT; do ${from}cat '$COPY/'\$f | ${to}tee '$STATE/'\$f >/dev/null; done"
         warn "Identity and settings could not be put back. They are in $COPY. Copy them: $copy"
@@ -2778,13 +2911,41 @@ finish() {
 # saved is of the versions before.
 start_updates() {
     [ "$OS$BY_ITSELF" = darwin0 ] || return 0
-    as_root rm -rf "$(dirname "$PROGRAM")/update"
+    as_root rm -rf "$UPDATE_NOTES"
     if [ "$KNOWS_UPDATES" = 1 ]; then
         put_updater
         launch "$DAEMONS/$UPDATE_HOST.plist"
     else
         as_root rm -f "$UPDATER"
     fi
+}
+
+# Linux: the same, when the new program has proved itself. Nothing in here may end the installation,
+# so a step that fails is a warning.
+keep_current() {
+    if [ "$OS$BY_ITSELF" != linux0 ]; then return 0; fi
+    # Half of it would be a job that does not work.
+    trap '' HUP INT TERM
+    if [ "$KNOWS_UPDATES" = 1 ]; then
+        put_updates || warn "New versions of the program will not come by themselves. Run this command again, or do it from time to time."
+    elif [ "$HAD_UPDATER" = 1 ]; then
+        as_root systemctl disable --quiet --now "$UPDATE_JOB.timer" "$UPDATE_JOB.path" || true
+        as_root rm -rf "$UPDATE_UNIT.timer" "$UPDATE_UNIT.path" "$UPDATE_UNIT.service" "$UPDATE_NOTES" "$UPDATER" \
+            || warn "What got new versions of the program is still there. To remove it: sudo rm $UPDATE_UNIT.*"
+        as_root systemctl daemon-reload || true
+    fi
+    on_signals
+}
+
+put_updates() {
+    as_root rm -rf "$UPDATE_NOTES" \
+        && put_updater \
+        && update_unit | write_file "$UPDATE_UNIT.service" \
+        && update_path | write_file "$UPDATE_UNIT.path" \
+        && update_timer | write_file "$UPDATE_UNIT.timer" \
+        && as_root systemctl daemon-reload \
+        && as_root systemctl enable --quiet "$UPDATE_JOB.path" "$UPDATE_JOB.timer" \
+        && as_root systemctl restart "$UPDATE_JOB.path" "$UPDATE_JOB.timer"
 }
 
 # show_icon <its file for launchd>: the icon at the top of the screen, in the session of the person
@@ -2827,14 +2988,17 @@ put_app() {
     fi
 }
 
-# update <folder>: the service that gets new versions has fetched this one, checked it and
-# unpacked it there (daemon/crates/platform-mac/src/update_host.rs), and nobody sits in front
-# of it. The program carries this script with it. That call, this layout of the folder and the
-# exit code stay as they are: the version before this one makes the call.
+# update <folder>: the job of root that gets new versions has fetched this one, checked it and put
+# it there (update_host.rs in daemon/crates/platform-mac and platform-linux), and nobody sits in
+# front of it. The program carries this script with it. That call, its variables, the place of the
+# program in the folder and the exit code stay as they are: the version before this one makes the call.
 begin_update() {
     [ "$(id -u)" = 0 ] || die 1 "This is for root."
     [ -d "$1" ] || die 1 "There is no folder '$1'."
     BY_ITSELF=1
+    PROGRAM_FILE=$1/iogridd
+    # The job says where the program and its state folder are, and whose service it is.
+    [ "$(uname -s)" = Darwin ] || return 0
     PROGRAM_FILE=$1/usr/local/iogrid/package/iogridd
     # launchd gives it none.
     HOME=/private/var/root
@@ -2871,6 +3035,19 @@ main() {
         place_unit
         exit 0
     fi
+    case "${1:-}" in
+        update-service | update-path | update-timer)
+            PROGRAM=/usr/local/bin/iogridd
+            UPDATER=/usr/local/bin/$UPDATE_JOB
+            STATE=/var/lib/iogrid
+            SYSTEM=1
+            case "$1" in
+                *service) update_unit ;;
+                *path) update_path ;;
+                *timer) update_timer ;;
+            esac
+            exit 0 ;;
+    esac
     if [ "${1:-}" = place-tools ]; then
         place_tools
         exit 0
@@ -2914,6 +3091,7 @@ main() {
     KNOWS_UPDATES=0 # and the one that gets new versions
     KNOWS_PHONES=0 # it runs Android phones on a Mac that is too small for all else
     HAD_UPDATER=0 # the old one has it
+    UPDATES_STOPPED=0 # Linux: what starts it does not run
     NEW_PLACE=0   # 1: there may be new tools for programs of customers. 2: they may be in use
     MADE_PUBLIC=0 # the folder for everybody is new
     MADE_LOG=0    # the folder with the log is new
@@ -2938,6 +3116,9 @@ main() {
     [ -z "$SUDO" ] || sudo true
 
     note_old
+    # The job of root ends all that it has started, so it could not start this one again.
+    [ "$OS$BY_ITSELF" != linux1 ] || [ -z "$BY_HAND" ] \
+        || die 1 "Somebody has started another iogridd by hand (process$BY_HAND). Nothing was changed."
     stop_updates
     CHANGED=1
     stop_old
@@ -2952,6 +3133,7 @@ main() {
     start_updates
     DONE=1
     CHANGED=0
+    keep_current
     clear_place
     if [ "$OS" = darwin ]; then
         (clear_old) || warn "Not all that the older version left in ${ADOPT:-$PERSON_HOME/.iogrid} could be deleted. The new one does not use it."

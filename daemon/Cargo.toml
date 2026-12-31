@@ -14,6 +14,7 @@ members = [
     "crates/anti-abuse",
     "crates/scheduler",
     "crates/ui-bridge",
+    "crates/update",
     "crates/platform-mac",
     "crates/platform-linux",
     "crates/platform-windows",
@@ -129,6 +130,7 @@ iogrid-workload-program = { path = "crates/workload-program" }
 iogrid-anti-abuse = { path = "crates/anti-abuse" }
 iogrid-scheduler = { path = "crates/scheduler" }
 iogrid-ui-bridge = { path = "crates/ui-bridge" }
+iogrid-update = { path = "crates/update" }
 iogrid-platform-mac = { path = "crates/platform-mac" }
 iogrid-platform-linux = { path = "crates/platform-linux" }
 iogrid-platform-windows = { path = "crates/platform-windows" }
