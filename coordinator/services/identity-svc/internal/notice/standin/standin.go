@@ -48,6 +48,8 @@ type How struct {
 	Old bool
 	// Status refuses each call with it, before anything else. 1 breaks the connection.
 	Status int
+	// Puts are the refusals of the next calls that register something, one each. 0 is none.
+	Puts []int
 	// Silent takes a notice and breaks the connection instead of an answer.
 	Silent bool
 	// State and Reason are what a new notice becomes; empty: sent.
@@ -92,7 +94,8 @@ func New(t testing.TB) *Service {
 			panic(http.ErrAbortHandler)
 		case s.how.Status != 0:
 			w.Header().Set("Retry-After", "1")
-			refuse(w, s.how.Status, map[int]string{401: "unauthenticated", 403: "caller-suspended", 429: "quota-exceeded", 503: "unavailable"}[s.how.Status], "")
+			refuse(w, s.how.Status, words[s.how.Status], "")
+		case r.Method == http.MethodPut && s.refuses(w):
 		case s.how.Old && r.Method == http.MethodPut:
 			http.NotFound(w, r)
 		case r.Header.Get("Authorization") != "Bearer "+Token:
@@ -104,6 +107,20 @@ func New(t testing.TB) *Service {
 	t.Cleanup(server.Close)
 	s.URL = server.URL
 	return s
+}
+
+var words = map[int]string{401: "unauthenticated", 403: "caller-suspended", 422: "invalid-registration", 429: "quota-exceeded", 503: "unavailable"}
+
+func (s *Service) refuses(w http.ResponseWriter) bool {
+	if len(s.how.Puts) == 0 {
+		return false
+	}
+	status := s.how.Puts[0]
+	s.how.Puts = s.how.Puts[1:]
+	if status != 0 {
+		refuse(w, status, words[status], "")
+	}
+	return status != 0
 }
 
 // Set changes what goes wrong from now on.

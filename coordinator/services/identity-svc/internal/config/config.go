@@ -73,8 +73,9 @@ type Config struct {
 
 	// --- Mails that people need (package mails) -------------------------
 	// They leave over the notification service above. While this is not true none is
-	// written and none is sent. SiteURL is where their button goes, AlarmMailTo hears
-	// that a new alarm stands in the admin console.
+	// written and none is sent, but for those about a wallet and about alarms: they need no
+	// switch. SiteURL is where their button goes, AlarmMailTo hears that a new alarm stands
+	// in the admin console.
 	Mails       bool   `env:"IOGRID_MAILS"         envDefault:"false"`
 	SiteURL     string `env:"IOGRID_SITE_URL"      envDefault:"https://iogrid.org"`
 	AlarmMailTo string `env:"IOGRID_ALARM_MAIL_TO"`

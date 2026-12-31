@@ -54,7 +54,7 @@ func (a *API) ConnectingPing(w http.ResponseWriter, r *http.Request) {
 		a.toLedger(w, r, "/v1/earnings/"+claims.UserID().String()+part, nil)
 		return
 	}
-	a.ownWallet(w, r, claims, part, struct{}{})
+	a.ownWallet(w, r, claims, part, map[string]any{"mail_to": claims.PrimaryEmail})
 }
 
 // DisconnectWallet takes his wallet off his account.
@@ -72,7 +72,7 @@ func (a *API) DisconnectWallet(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in) {
 		return
 	}
-	a.ownWallet(w, r, claims, "/wallet/disconnect", in)
+	a.ownWallet(w, r, claims, "/wallet/disconnect", map[string]any{"id": in.ID, "mail_to": claims.PrimaryEmail})
 }
 
 // An ask of ours. Anything else nobody has made, and billing-svc is not asked about it.

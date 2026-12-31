@@ -142,8 +142,8 @@ func (l *Ledger) lookAtHolds(ctx context.Context) error {
 	return err
 }
 
-// tellAlarms tells of all alarms that stand there and that no mail has told of, in one event. While identity-svc
-// does not take it, because no such mail leaves yet or because one has just left, they stay as not mailed, and the
+// tellAlarms tells of all alarms that stand there and that no mail has told of, in one event. While its mail waits
+// at identity-svc because none can leave yet, or because one has just left, they stay as not mailed, and the
 // next round tells of them again. Every replica does this: the same alarms make the same name, and one mail.
 func (l *Ledger) tellAlarms(ctx context.Context, tell Tell) error {
 	var ids []int64

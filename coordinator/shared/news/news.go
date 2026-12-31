@@ -73,12 +73,17 @@ type Event struct {
 // What identity-svc answers.
 const (
 	Taken  = "taken"  // there will be a mail
+	Waits  = "waits"  // it is kept, and no mail can leave yet
 	Known  = "known"  // it was told before
 	Enough = "enough" // there was a mail about this lately
 	Old    = "old"    // no news any more
 	Nobody = "nobody" // nobody is there to be told
 	Off    = "off"    // this installation writes no such mails
 )
+
+// Always are the kinds that no switch of an installation stops: where somebody's money goes, and what an operator has
+// to look at. identity-svc never answers Off to them.
+var Always = map[string]bool{Wallet: true, WalletOff: true, Alarm: true}
 
 // Look reads from a service's own tables what has happened in the last hours.
 type Look func(context.Context) ([]Event, error)
@@ -140,18 +145,13 @@ func (t *Teller) Round(ctx context.Context) error {
 			err = t.tell(ctx, events)
 		}
 		cancel()
-		if errors.Is(err, errOff) {
-			return failed
-		}
 		failed = errors.Join(failed, err)
 	}
 	return failed
 }
 
-var (
-	errOff = errors.New("news: no such mails here")
-	errBad = errors.New("news: identity-svc does not take this")
-)
+// errOld: the identity-svc that runs does not know this kind. It is told again until a newer one takes it.
+var errOld = errors.New("news: identity-svc does not take this, it may be older than this service")
 
 func (t *Teller) tell(ctx context.Context, events []Event) error {
 	var bad error
@@ -162,12 +162,13 @@ func (t *Teller) tell(ctx context.Context, events []Event) error {
 		}
 		answer, err := t.Say(ctx, e)
 		switch {
-		case errors.Is(err, errBad): // it stays bad, and is no reason to keep the next one back
+		case errors.Is(err, errOld): // no reason to keep the next one back, and none to forget this one
 			bad = errors.Join(bad, fmt.Errorf("%s: %w", e.Kind, err))
+			continue
 		case err != nil:
-			return err
+			return errors.Join(bad, err)
 		case answer == Off: // it may be switched on
-			return errOff
+			return bad
 		}
 		t.told[name] = time.Now()
 	}
@@ -195,8 +196,8 @@ func (t *Teller) Say(ctx context.Context, e Event) (string, error) {
 	}
 	err = json.NewDecoder(io.LimitReader(res.Body, 4<<10)).Decode(&said)
 	switch {
-	case res.StatusCode == http.StatusBadRequest:
-		return "", errBad
+	case res.StatusCode == http.StatusBadRequest, said.State == Off && Always[e.Kind]:
+		return "", errOld
 	case res.StatusCode != http.StatusOK:
 		return "", fmt.Errorf("news: identity-svc answers %d", res.StatusCode)
 	case err != nil || said.State == "":

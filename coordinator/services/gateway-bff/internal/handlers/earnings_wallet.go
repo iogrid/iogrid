@@ -9,8 +9,10 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 )
 
-// The wallet an owner is paid to (ADR 0009, section 5). Whose it is comes from the login: a body that
-// names it is refused, like any field that is not listed here.
+// The wallet an owner is paid to (ADR 0009, section 5). Whose it is and which address is told
+// about a change come from the login: a body that names either is refused, like any field that
+// is not listed here. Only an older billing-svc reads mail_to, and it writes no mail
+// without it. The one of today tells identity-svc, which knows the address.
 
 const signInAgain = "Sign in again first, with the mail that we send you: where your money goes can be changed only in the first five minutes after that."
 
@@ -54,7 +56,9 @@ func (a *API) SetWallet(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in) {
 		return
 	}
-	a.ownWallet(w, r, claims, "/wallet", in)
+	a.ownWallet(w, r, claims, "/wallet", map[string]any{
+		"wallet": in.Wallet, "number": in.Number, "signature": in.Signature, "mail_to": claims.PrimaryEmail,
+	})
 }
 
 // UndoWallet takes back a new wallet that still waits.
@@ -72,7 +76,7 @@ func (a *API) UndoWallet(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &in) {
 		return
 	}
-	a.ownWallet(w, r, claims, "/wallet/undo", in)
+	a.ownWallet(w, r, claims, "/wallet/undo", map[string]any{"id": in.ID, "mail_to": claims.PrimaryEmail})
 }
 
 func readBody(w http.ResponseWriter, r *http.Request, in any) bool {

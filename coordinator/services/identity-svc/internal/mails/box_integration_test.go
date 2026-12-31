@@ -498,14 +498,14 @@ func TestTheServiceTakesNoTypesYet(t *testing.T) {
 		t.Error("nobody has asked yet, and it says that no mail can leave")
 	}
 	alarm := news.Event{Kind: news.Alarm, Name: "7", About: "operators", At: time.Now(), Facts: news.Facts{Alarms: 7}}
-	e.tell(b, alarm, news.Off) // billing-svc keeps them, and tells them again
+	e.tell(b, alarm, news.Waits)
 	e.tell(b, silent(ann, "a computer", "since nine"), news.Taken)
 	e.tell(b, news.Event{Kind: news.Kept, Name: "kept", About: hers.String(), Workspace: hers, At: time.Now(), Facts: news.Facts{Day: "2027-01-25"}}, news.Taken)
 	for range 3 {
 		e.all(b)
 		e.due()
 	}
-	e.states("they wait", "kept waiting 3", "silent waiting 3")
+	e.states("they wait", "alarm waiting 3", "kept waiting 3", "silent waiting 3")
 	if b.CanLeave() {
 		t.Error("no mail can leave, and it does not say so")
 	}
@@ -522,13 +522,14 @@ func TestTheServiceTakesNoTypesYet(t *testing.T) {
 	e.sql(`UPDATE mails SET ends_at = now() WHERE kind = 'silent'`)
 	e.all(b)
 	e.due()
-	if n := strings.Count(e.log.String(), "\n"); n != 1 || !strings.Contains(e.log.String(), "takes no types of its callers yet") {
-		t.Errorf("the log has %d lines, want one:\n%s", n, e.log)
+	if n := strings.Count(e.log.String(), "\n"); n != 2 || strings.Count(e.log.String(), "takes no types of its callers yet") != 1 ||
+		strings.Count(e.log.String(), "a mail is kept until") != 1 {
+		t.Errorf("the log has %d lines, want one for all and one for the alarm:\n%s", n, e.log)
 	}
 	e.office.Set(standin.How{})
-	e.tell(b, alarm, news.Taken) // this is what asks here. Run asks each ten minutes
 	e.all(b)
-	e.states("it has learned it", "alarm sent 1", "kept sent 5", "leaves sent 2", "silent late 4")
+	e.tell(b, alarm, news.Known)
+	e.states("it has learned it", "alarm sent 5", "kept sent 5", "leaves sent 2", "silent late 4")
 	e.got("only what is news", "ann@example.org: Your account will be deleted", "ann@example.org: Your phone is kept", "operators@example.org: An alarm stands in the admin console")
 	if !b.CanLeave() {
 		t.Error("they leave, and it says that they cannot")
@@ -551,10 +552,86 @@ func TestTheServiceTakesNoTypesYet(t *testing.T) {
 	}
 }
 
+// Where somebody's money goes and what an operator has to look at hang on no switch. While the notification service cannot
+// take them they are kept, the log and the list say so, and they leave by themselves.
+func TestNoSwitchStopsWalletsAndAlarms(t *testing.T) {
+	e := newEnv(t)
+	ann, _ := e.person("ann@example.org")
+	wallet := func(name string) news.Event {
+		return news.Event{Kind: news.Wallet, Name: name, About: ann.String(), User: ann, At: time.Now(), Facts: news.Facts{Day: "2027-01-05"}}
+	}
+	alarm := func(name string, n int) news.Event {
+		return news.Event{Kind: news.Alarm, Name: name, About: "operators", At: time.Now(), Facts: news.Facts{Alarms: n}}
+	}
+	e.tell(e.box(), silent(ann, "a computer", "from when it was on"), news.Taken)
+	b := e.box()
+	b.Writes = false
+	e.office.Set(standin.How{Old: true})
+	e.log.Reset()
+
+	e.tell(b, silent(ann, "a computer", "since nine"), news.Off)
+	e.tell(b, wallet("1"), news.Waits)
+	e.tell(b, wallet("1"), news.Known)
+	// billing-svc tells them each minute, and those that came since. It is one mail all the same.
+	e.tell(b, alarm("one", 1), news.Waits)
+	e.tell(b, alarm("one", 1), news.Waits)
+	e.tell(b, alarm("two", 2), news.Waits)
+	e.all(b)
+	e.states("they wait", "alarm waiting 1", "silent waiting 0", "wallet waiting 1")
+	if n := strings.Count(e.log.String(), "a mail is kept until"); n != 2 || strings.Count(e.log.String(), "\n") != 3 {
+		t.Errorf("%d lines about a mail that is kept, want 2 of 3:\n%s", n, e.log)
+	}
+	if _, trouble, err := b.Look(bg); err != nil || len(trouble) != 2 || trouble[0].State != "waiting" || trouble[1].State != "waiting" {
+		t.Errorf("the list: %+v, %v", trouble, err)
+	}
+
+	e.office.Set(standin.How{})
+	if !b.ready(bg) {
+		t.Fatal("it does not take our types")
+	}
+	e.tell(b, alarm("three", 3), news.Taken)
+	e.tell(b, alarm("three", 3), news.Known)
+	e.sql(`UPDATE mails SET next_at = now() WHERE kind <> 'alarm'`)
+	ctx, stop := context.WithTimeout(bg, 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.Run(ctx)
+	}()
+	for len(e.office.Mails()) < 2 && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	<-done
+	e.got("it has learned it", "ann@example.org: A wallet was connected to your account", "operators@example.org: An alarm stands in the admin console")
+	e.states("it has learned it", "alarm sent 2", "silent waiting 0", "wallet sent 2")
+	if !slices.ContainsFunc(e.office.Mails(), func(m standin.Mail) bool { return strings.Contains(m.Text, "3 new alarms") }) {
+		t.Errorf("not all alarms are in the mail: %+v", e.office.Mails())
+	}
+
+	// It never learned it, and the mail is no news any more: a person hears of that.
+	e.log.Reset()
+	none, err := New(e.pool, Setting{Site: site, Raise: b.Raise}, e.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tell(none, wallet("2"), news.Waits)
+	e.all(none)
+	e.sql(`UPDATE mails SET next_at = now(), ends_at = now() WHERE state = 'waiting' AND kind = 'wallet'`)
+	e.all(none)
+	e.states("too late", "alarm sent 2", "silent waiting 0", "wallet late 2", "wallet sent 2")
+	if len(e.raised) != 1 || !strings.HasPrefix(e.raised[0], "owner_not_mailed ") || !strings.Contains(e.log.String(), "could not leave while it was news") {
+		t.Errorf("the alarms: %q, want one, and a line in the log:\n%s", e.raised, e.log)
+	}
+}
+
 func TestAlarmsAndWallets(t *testing.T) {
 	e := newEnv(t)
 	ann, _ := e.person("ann@example.org")
 	b := e.box()
+	if !b.ready(bg) {
+		t.Fatal("it does not take our types")
+	}
 	alarm := func(name string, n int) news.Event {
 		return news.Event{Kind: news.Alarm, Name: name, About: "operators", At: time.Now(), Facts: news.Facts{Alarms: n}}
 	}
@@ -638,7 +715,7 @@ func TestWhoGetsNone(t *testing.T) {
 	}
 }
 
-// While the switch is off nothing is written, so that nothing leaves on the day it is put on.
+// While the switch is off none of the others is written, so that nothing leaves on the day it is put on.
 func TestSwitchedOff(t *testing.T) {
 	e := newEnv(t)
 	ann, _ := e.person("ann@example.org")
@@ -656,7 +733,7 @@ func TestSwitchedOff(t *testing.T) {
 	if n, err := off.Open(bg, "vpn", "/", true); err == nil {
 		t.Errorf("it opens for %d", n)
 	}
-	off.Run(bg) // returns at once
+	(*Box)(nil).Run(bg) // returns at once
 	e.states("off")
 	for _, bad := range []string{"", "site.example", "ftp://site.example", "https://a:b@site.example", "https://site.example?x=1"} {
 		if _, err := New(e.pool, Setting{Site: bad}, nil); err == nil {

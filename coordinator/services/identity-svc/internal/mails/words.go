@@ -79,6 +79,8 @@ type facts struct {
 	What string  `json:"what,omitempty"` // that opened
 	Page string  `json:"page,omitempty"` // of the website, where it is
 	In   balance `json:"-"`              // that a payment went into
+	// Waits: whoever told this alarm heard news.Waits, and tells it again.
+	Waits bool `json:"waits,omitempty"`
 
 	At time.Time `json:"at,omitzero"` // when the account is deleted
 }

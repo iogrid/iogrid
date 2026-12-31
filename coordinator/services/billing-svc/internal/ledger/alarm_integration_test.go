@@ -117,7 +117,7 @@ func TestAnAlarmStaysUntilItIsClosed(t *testing.T) {
 	// While no such mail can leave, both stand there and say that nobody was told. That is no error.
 	mail := &identity{}
 	var alarms []Alarm
-	for _, mail.says = range []string{news.Off, news.Nobody, news.Enough, news.Off} {
+	for _, mail.says = range []string{news.Waits, news.Nobody, news.Enough, news.Waits} {
 		l.tells(t, mail)
 		if alarms = l.open(t); len(alarms) != 2 || alarms[0].Reference != "b2" || alarms[0].MailedAt != nil || alarms[1].MailedAt != nil {
 			t.Fatalf("%s: open: %+v", mail.says, alarms)

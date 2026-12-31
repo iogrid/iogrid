@@ -18,8 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	netmail "net/mail"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -82,7 +84,7 @@ type Post interface {
 // Setting is what an installation decides.
 type Setting struct {
 	Site string // the address of the website
-	// Writes: while it is not set, the outbox takes nothing and sends nothing.
+	// Writes: while it is not set, the outbox takes and sends nothing but what no switch stops (news.Always).
 	Writes bool
 	// Post takes the mails. Nil: this installation has none, and the mails wait until they are no news any more.
 	Post Post
@@ -113,7 +115,7 @@ func New(pool *pgxpool.Pool, s Setting, log *slog.Logger) (*Box, error) {
 	return &Box{Setting: s, pool: pool, log: log, site: u, types: t, between: between, looks: looks}, nil
 }
 
-// On reports whether this installation writes these mails.
+// On reports whether this installation writes these mails. Those of news.Always it writes in any case.
 func (b *Box) On() bool { return b != nil && b.Writes }
 
 // CanLeave reports whether a mail that is written now can leave soon. It cannot while the notification service of the
@@ -134,23 +136,29 @@ func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {
 	address := ""
 	if e.Kind == news.Alarm {
 		whose = e.User == uuid.Nil && e.Workspace == uuid.Nil
-		address = b.Operators
 	}
 	if !told[e.Kind] || e.Name == "" || len(e.Name) > 200 || e.About == "" || len(e.About) > 200 || !whose ||
 		!f.complete(e.Kind) || e.At.IsZero() || time.Until(e.At) > time.Hour {
 		return "", ErrBad
 	}
-	// The alarms are not taken while they cannot leave: billing-svc keeps them as not mailed, and tells them
-	// together in one mail when they can.
-	if !b.On() || (e.Kind == news.Alarm && !b.ready(ctx)) {
+	if b == nil || !b.Writes && !news.Always[e.Kind] {
 		return news.Off, nil
+	}
+	if e.Kind == news.Alarm {
+		address = b.Operators
 	}
 	k := kinds[e.Kind]
 	ends := e.At.Add(k.news)
 	if time.Now().After(ends) {
 		return news.Old, nil
 	}
+	// It does not ask the notification service now: whoever tells an event does not wait that long.
 	state := news.Taken
+	if news.Always[e.Kind] && !b.registered.Load() {
+		state = news.Waits
+		f.Waits = e.Kind == news.Alarm
+	}
+	isNew := false
 	err := pgx.BeginFunc(ctx, b.pool, func(tx pgx.Tx) error {
 		// Two events about the same thing at once: the second one sees the first.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('mails'), hashtext($1))`, e.Kind+" "+e.About); err != nil {
@@ -162,28 +170,43 @@ func (b *Box) Tell(ctx context.Context, e news.Event) (string, error) {
 		if e.Kind == news.Paid && workspace == uuid.Nil {
 			workspace, _ = uuid.Parse(e.About)
 		}
-		var user *uuid.UUID
+		var user, waits *uuid.UUID
 		var known, enough bool
+		if e.Kind == news.Alarm {
+			// billing-svc tells an alarm again until its mail can leave, together with those that came since. So
+			// the newest event takes the place of the one that waits, and there is one mail.
+			err := tx.QueryRow(ctx, `SELECT id FROM mails WHERE kind = $1 AND state = 'waiting' AND handed_at IS NULL AND facts->>'waits' = 'true'
+				ORDER BY made_at LIMIT 1 FOR UPDATE`, e.Kind).Scan(&waits)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		err := tx.QueryRow(ctx, `SELECT COALESCE(
 				(SELECT u.id FROM users u WHERE u.id = $3 AND u.deleted_at IS NULL),
 				(SELECT u.id FROM workspaces w JOIN users u ON u.id = w.owner_user_id WHERE w.id = $4 AND u.deleted_at IS NULL)),
-				EXISTS (SELECT FROM mails WHERE kind = $1 AND event = $2),
+				EXISTS (SELECT FROM mails WHERE kind = $1 AND event = $2 AND id IS DISTINCT FROM $7),
 				EXISTS (SELECT FROM mails WHERE kind = $1 AND about = $5 AND made_at > now() - make_interval(secs => $6))`,
-			e.Kind, e.Name, nullable(e.User), nullable(workspace), e.About, k.rest.Seconds()).Scan(&user, &known, &enough)
+			e.Kind, e.Name, nullable(e.User), nullable(workspace), e.About, k.rest.Seconds(), waits).Scan(&user, &known, &enough)
 		switch {
 		case err != nil:
 			return err
 		case known:
 			state = news.Known
+		case waits != nil && address != "":
+			return renew(ctx, tx, *waits, row{event: e.Name, address: address, facts: f, ends: ends})
 		case enough:
 			state = news.Enough
 		case user == nil && address == "":
 			state = news.Nobody
 		default:
+			isNew = true
 			return put(ctx, tx, row{kind: e.Kind, event: e.Name, about: e.About, user: user, address: address, facts: f, ends: ends})
 		}
 		return nil
 	})
+	if err == nil && isNew && state == news.Waits {
+		b.log.WarnContext(ctx, "a mail is kept until the notification service has the types of our mails", slog.String("kind", e.Kind))
+	}
 	return state, err
 }
 
@@ -215,6 +238,17 @@ func put(ctx context.Context, q execer, r row) error {
 	return err
 }
 
+// renew puts a newer event into the row of one that waits. When it need not wait any more its mail leaves now.
+func renew(ctx context.Context, q execer, id uuid.UUID, r row) error {
+	facts, err := json.Marshal(r.facts)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `UPDATE mails SET event = $2, address = $3, facts = $4, ends_at = $5, next_at = CASE WHEN $6 THEN next_at ELSE now() END
+		WHERE id = $1`, id, r.event, r.address, facts, r.ends, r.facts.Waits)
+	return err
+}
+
 // Invited writes the mail for an address that was put on the list of the invited in this
 // transaction. Whoever was taken off the list and comes back on it gets a second one.
 func (b *Box) Invited(ctx context.Context, tx pgx.Tx, address string) error {
@@ -243,7 +277,7 @@ func (b *Box) Leaves(ctx context.Context, tx pgx.Tx, user uuid.UUID, addresses [
 // Run sends what is due until ctx ends. It does not leave a mail in the middle: it returns when the
 // one that it has begun is over.
 func (b *Box) Run(ctx context.Context) {
-	if !b.On() {
+	if b == nil {
 		return
 	}
 	var asked time.Time
@@ -302,7 +336,7 @@ func (b *Box) One(ctx context.Context) (bool, error) {
 		log.WarnContext(ctx, "nobody knows whether a mail has arrived. It is not sent again")
 		return true, b.over(ctx, m, "unsure")
 	case m.late && !m.handed:
-		if b.CanLeave() { // else one line has said it for all
+		if b.CanLeave() || news.Always[m.kind] { // else one line has said it for all
 			log.WarnContext(ctx, "a mail could not leave while it was news, it is not sent any more")
 		}
 		return true, b.over(ctx, m, "late")
@@ -437,7 +471,7 @@ func (b *Box) take(ctx context.Context) (m one, err error) {
 	err = b.pool.QueryRow(ctx, `
 		WITH due AS (
 			UPDATE mails SET tries = tries + 1, next_at = `+next+`
-			 WHERE id = (SELECT id FROM mails WHERE state = 'waiting' AND next_at <= now()
+			 WHERE id = (SELECT id FROM mails WHERE state = 'waiting' AND next_at <= now() AND ($2 OR kind = ANY($3))
 			              ORDER BY next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 			RETURNING *)
 		SELECT d.id, d.kind, d.about, u.id, d.tries, d.facts, d.ends_at, d.ends_at <= now(), d.handed_at IS NOT NULL,
@@ -447,7 +481,7 @@ func (b *Box) take(ctx context.Context) (m one, err error) {
 		           -- what he has proven, and not what stands in his profile
 		           SELECT i.email::text FROM identifiers i WHERE i.user_id = u.id AND i.verified AND i.email IS NOT NULL
 		            ORDER BY (i.email = u.primary_email) DESC NULLS LAST, i.last_used_at DESC, i.id LIMIT 1), '')
-		  FROM due d LEFT JOIN users u ON u.id = d.user_id AND u.deleted_at IS NULL`, asks.Seconds()).
+		  FROM due d LEFT JOIN users u ON u.id = d.user_id AND u.deleted_at IS NULL`, asks.Seconds(), b.Writes, slices.Collect(maps.Keys(news.Always))).
 		Scan(&m.id, &m.kind, &m.about, &m.user, &m.try, &m.facts, &m.ends, &m.late, &m.handed, &m.old, &gone, &prefs, &m.address)
 	m.stopped = gone || stopped(prefs, kinds[m.kind].key)
 	return m, err

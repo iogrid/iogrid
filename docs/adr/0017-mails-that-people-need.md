@@ -45,7 +45,8 @@ A mail counts as `sent` when the service says that the mail server has taken it,
 **4. News gets old.** Each kind has a time after which it is no news (10 minutes for `low`, a day for most). An older event is not taken, and
 a mail that could not leave until then does not leave. So a service that was away for a day sends no pile of old mails, and neither
 does the day on which the switch is put on, nor the one on which the platform gets a version that takes our notices (below). The service hears
-until when a mail is news, and keeps to it. The alarms wait at `billing-svc` meanwhile and come as one mail.
+until when a mail is news, and keeps to it. The alarms wait in one row, which `billing-svc` renews each minute
+with those that came since, and come as one mail.
 
 **5. A mail has no secret in it, and nothing of its person.** It lies open at each server on its way and in the mailbox. So it has no name that
 somebody has typed, as that of a phone, and no amount: the page behind the button has them. The other services do not even tell them (`news.Facts`
@@ -68,7 +69,12 @@ with it. A test has the list of the words.
 **7. "Tell me when" is sent by an operator**, never by itself: `identity-svc mails opened vpn --send`. It goes to people with an account or
 an invitation. Addresses that nobody has proven are left out unless `--everybody` says so, because anybody can type any address there.
 
-**All of it is off** until `IOGRID_MAILS` is `true` at `identity-svc`. Until then the service takes no event and keeps none, and the page
+**No switch stops the mails about a wallet and about alarms** (`news.Always`). A thief of a login who sets a wallet of his own counts on nobody
+hearing of it. So `identity-svc` always takes them. While none can leave it says `waits`, writes it to the log, and has it in `mails list`; a wallet
+of which nobody could be told in seven days raises an alarm. An `identity-svc` from before does not know them: whoever tells them says so in the log
+and tells them again, so that the services can be renewed in any order.
+
+**All the others are off** until `IOGRID_MAILS` is `true` at `identity-svc`. Until then the service takes no such event and keeps none, and the page
 `/you` and the page of the operators say that no mail leaves.
 
 ## Not done

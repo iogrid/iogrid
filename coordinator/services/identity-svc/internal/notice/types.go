@@ -155,7 +155,8 @@ func (c *Client) register(ctx context.Context, path string, what any) error {
 	if err != nil {
 		return err
 	}
-	got, err := c.once(ctx, http.MethodPut, path, "", body)
+	// The same once more only confirms it, and somebody may be waiting for a code.
+	got, err := c.twice(ctx, http.MethodPut, path, "", body)
 	switch {
 	case err != nil:
 		return err

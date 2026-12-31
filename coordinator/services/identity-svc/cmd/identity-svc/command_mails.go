@@ -69,7 +69,7 @@ func mailsCommand(args []string, out, errs io.Writer) int {
 	}
 	if !box.On() {
 		defer func() {
-			_, _ = fmt.Fprintln(errs, "note: this installation writes no such mails (IOGRID_MAILS is not true)")
+			_, _ = fmt.Fprintln(errs, "note: this installation writes only the mails about a wallet and about alarms (IOGRID_MAILS is not true)")
 		}()
 	}
 

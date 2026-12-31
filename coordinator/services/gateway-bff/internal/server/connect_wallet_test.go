@@ -43,6 +43,7 @@ func TestAPersonConnectsHisPingWallet(t *testing.T) {
 	const owner = "44444444-4444-4444-4444-444444444444"
 	const id = "55555555-5555-4555-8555-555555555555"
 	const path, own = "/api/v1/provide/earnings/wallet", "/v1/earnings/" + owner + "/wallet"
+	const mail = `{"mail_to":"ada@example.org"}`
 	h, got := ledgerFor(t, 200)
 	for name, c := range map[string]struct {
 		method, path, body string
@@ -54,10 +55,10 @@ func TestAPersonConnectsHisPingWallet(t *testing.T) {
 		"asks":                       {"POST", path + "/connect", "", time.Minute, false, 200, "POST " + own + "/connect {}"},
 		"asks, an hour later":        {"POST", path + "/connect", "", time.Hour, false, 403, ""},
 		"looks":                      {"GET", path + "/connect/" + id, "", time.Hour, false, 200, "GET " + own + "/connect/" + id},
-		"yes":                        {"POST", path + "/connect/" + id, "{}", time.Hour, false, 200, "POST " + own + "/connect/" + id + " {}"},
+		"yes":                        {"POST", path + "/connect/" + id, "{}", time.Hour, false, 200, "POST " + own + "/connect/" + id + " " + mail},
 		"yes, a path in the id":      {"POST", path + "/connect/..%2F..%2Fstop", "{}", time.Minute, false, 400, ""},
 		"no":                         {"DELETE", path + "/connect/" + id, "", time.Hour, false, 200, "DELETE " + own + "/connect/" + id},
-		"disconnects":                {"POST", path + "/disconnect", `{"id":7}`, time.Hour, false, 200, "POST " + own + `/disconnect {"id":7}`},
+		"disconnects":                {"POST", path + "/disconnect", `{"id":7}`, time.Hour, false, 200, "POST " + own + `/disconnect {"id":7,"mail_to":"ada@example.org"}`},
 		"disconnects, mail to other": {"POST", path + "/disconnect", `{"id":7,"mail_to":"x@example.org"}`, time.Minute, false, 400, ""},
 		"nobody asks":                {"POST", path + "/connect", "", time.Minute, true, 401, ""},
 		"nobody looks":               {"GET", path + "/connect/" + id, "", time.Minute, true, 401, ""},

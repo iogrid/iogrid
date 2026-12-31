@@ -31,6 +31,7 @@ func client(t *testing.T, s *standin.Service) *notice.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.Hurry()
 	return c
 }
 
@@ -206,6 +207,41 @@ func TestTheServiceEndsItsOwnCode(t *testing.T) {
 	}
 	if m := office.Mails()[1]; m.Caller != "ioGrid" || m.Subject != "Your sign-in code for ioGrid" {
 		t.Errorf("the mail is %+v", m)
+	}
+}
+
+// The first person who asks for a code at a newer service waits while our type is registered there. One call that
+// fails does not cost her the code. One that is refused does, and the next question tries again.
+func TestTheFirstCodeWhenRegisteringFails(t *testing.T) {
+	const post, name, kind = "POST notices", "PUT caller", "PUT notice-types/code"
+	for what, test := range map[string]struct {
+		puts  []int
+		mails int
+		calls []string
+	}{
+		"the name fails once":    {[]int{503}, 1, []string{post, name, name, kind, post}},
+		"the type fails once":    {[]int{0, 503}, 1, []string{post, name, kind, kind, post}},
+		"it fails twice":         {[]int{0, 503, 503}, 0, []string{post, name, kind, kind}},
+		"the type is refused":    {[]int{0, 422}, 0, []string{post, name, kind}},
+		"ours may not call":      {[]int{403}, 0, []string{post, name}},
+		"nothing goes wrong":     {nil, 1, []string{post, name, kind, post}},
+		"both fail once, in all": {[]int{503, 0, 503}, 1, []string{post, name, name, kind, kind, post}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			office := standin.New(t)
+			c := client(t, office)
+			office.Set(standin.How{Puts: test.puts})
+			err := c.SendCode(t.Context(), "ann@example.org", "012345", 10*time.Minute)
+			if (err == nil) != (test.mails == 1) || len(office.Mails()) != test.mails {
+				t.Errorf("SendCode = %v, %d mails, want %d", err, len(office.Mails()), test.mails)
+			}
+			if got := office.Calls(); !slices.Equal(got, test.calls) {
+				t.Errorf("%q, want %q", got, test.calls)
+			}
+			if err := c.SendCode(t.Context(), "ann@example.org", "543210", 10*time.Minute); err != nil || len(office.Mails()) != test.mails+1 {
+				t.Errorf("the next question: %v, %d mails", err, len(office.Mails()))
+			}
+		})
 	}
 }
 

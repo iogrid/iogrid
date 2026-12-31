@@ -213,7 +213,7 @@ SMTP_PASSWORD=
 # The notification service of the platform mails the sign-in codes and what people need to know (ADR 0017).
 IOGRID_NOTICE_URL=                         # http(s)://<host>; blank: neither of them
 IOGRID_NOTICE_TOKEN_PATH=/var/run/secrets/notice/token  # the token of the pod for that service
-IOGRID_MAILS=false                         # true: people get mails about what they need to know
+IOGRID_MAILS=false                         # true: people get mails about what they need to know; about a wallet and alarms always
 IOGRID_SITE_URL=https://iogrid.org         # where the button in these mails goes
 IOGRID_ALARM_MAIL_TO=                      # who gets one about new alarms; blank: nobody
 

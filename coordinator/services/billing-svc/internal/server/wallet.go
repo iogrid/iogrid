@@ -57,7 +57,7 @@ func (d *CreditDeps) walletSet(w http.ResponseWriter, r *http.Request) {
 		Wallet    string `json:"wallet"`
 		Number    string `json:"number"`
 		Signature string `json:"signature"`
-		MailTo    string `json:"mail_to"` // the gateway-bff before this one sends it. identity-svc knows the address
+		MailTo    string `json:"mail_to"` // for the billing-svc before this one. identity-svc knows the address
 	}
 	owner, ok := ownerID(w, r)
 	if !ok || !read(w, r, &in) {

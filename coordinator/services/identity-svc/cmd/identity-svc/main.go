@@ -298,9 +298,9 @@ func main() {
 	}()
 	if box.On() {
 		logger.Info("people get mails about what they need to know")
-		if cfg.AlarmMailTo == "" {
-			logger.Warn("IOGRID_ALARM_MAIL_TO is not set: an alarm stands on the first page of the admin console, and nobody gets a mail about it")
-		}
+	}
+	if cfg.AlarmMailTo == "" {
+		logger.Warn("IOGRID_ALARM_MAIL_TO is not set: an alarm stands on the first page of the admin console, and nobody gets a mail about it")
 	}
 
 	hr.MarkReady()
