@@ -6,7 +6,7 @@ import type { Route } from "next";
 import { useRouter } from "next/navigation";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { AppSign, Button, ButtonLink, OsSign, Phone as Drawn, PLACES, Row, Rows, Section, Sheet, useSay } from "@/design";
+import { AppSign, Button, ButtonLink, Device, Phone as Drawn, PLACES, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { phoneWindow } from "@/lib/demo/own-window";
 import { count } from "@/lib/home/macs";
 import { inOrder, isOpen } from "@/lib/home/words";
@@ -232,7 +232,7 @@ function List({ workspace }: { workspace: string }) {
       key={p.id}
       picture={
         <Picture className="th" phone={p} workspace={workspace}>
-          <OsSign os={p.platform} mark={isOpen(p) ? undefined : "paused"} />
+          <Device os={p.platform} mark={isOpen(p) ? undefined : "paused"} />
         </Picture>
       }
       title={<Link href={aboutOf(workspace, p.id) as Route}>{p.name}</Link>}
@@ -414,7 +414,7 @@ function Deleted({ workspace, phones, onChanged }: { workspace: string; phones: 
             key={p.id}
             picture={
               <span className="gph">
-                <OsSign os={p.platform} />
+                <Device os={p.platform} />
               </span>
             }
             title={p.name}

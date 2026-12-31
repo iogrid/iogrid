@@ -5,8 +5,8 @@
 
 /* The line at the top stands on the head: on a full colour it is dark in light and in dark. */
 .io:has(+ main > .head.field.sun.on:first-child) .top {
-  --tl: #0E1A1E;
-  --tr: #0E1A1E;
+  --tl: #0a1330;
+  --tr: #0a1330;
   --lit: #08703F;
 }
 
@@ -308,8 +308,9 @@
   }
 }
 
-.dark .io .field .card {
-  --soft: #A3B7BC;
-  --edge: #6E858B;
-  --line: #22363B;
+.dark .io .field .card,
+.io.dark .field .card {
+  --soft: #A8B6D4;
+  --edge: #6C80B4;
+  --line: #1E2C58;
 }

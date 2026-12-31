@@ -50,6 +50,8 @@ actor Engine {
     private var isBusy = false
     private var latest = 0
     private var waiting = 0
+    /// The questions to our server for the order that is being carried out.
+    private var question: Task<(Way, TunnelConfiguration), Error>?
     private var isStopped = false
     /// The old way is gone, and nobody has answered on a new one.
     private var isLost = false
@@ -59,6 +61,8 @@ actor Engine {
     private var single: (way: Way, settings: TunnelConfiguration)?
     /// WireGuard has that way now.
     private var isStraight = false
+    /// WireGuard speaks in disguise now (docs/adr/0028).
+    private var isDisguised = false
     /// The first of two computers may be the one that has gone, so another try takes the next one.
     private var turn = 0
 
@@ -88,7 +92,7 @@ actor Engine {
             var others = min(order.entry?.places.count ?? 1, 3) - 1
             while true {
                 do {
-                    try await handshake(settings, within: order.entry == nil ? 20 : 10, for: mine)
+                    try await handshake(settings, of: order, within: order.entry == nil ? 20 : 10, for: mine)
                     break
                 } catch Problem.noAnswer where others > 0 {
                     others -= 1
@@ -137,6 +141,8 @@ actor Engine {
         latest += 1
         let mine = latest
         waiting += 1
+        // Nobody waits any more for the answer to the order before.
+        question?.cancel()
         while isBusy, !isStopped { try? await Task.sleep(for: .milliseconds(100)) }
         waiting -= 1
         try stillWanted(mine)
@@ -158,26 +164,42 @@ actor Engine {
             // Nor does anybody want two after this. They go on until there is a way through one, and do not come back.
             self.order = order
         }
+        // The switch is off again. It comes back by itself where it is needed.
+        if self.order?.isDisguised == true, order.isDisguised != true { isDisguised = false }
         let (way, settings) = try await search(for: order)
         try stillWanted(mine)
         try await take(settings)
         remember(way, settings)
         isLost = true
         untried = way
-        try await handshake(settings, within: 20, for: mine)
+        try await handshake(settings, of: order, within: 20, for: mine)
         arrived(way)
     }
 
     /// A way, and what WireGuard has to know for it.
     private func search(for order: Order) async throws -> (Way, TunnelConfiguration) {
+        let asked = Task { try await look(for: order) }
+        question = asked
+        defer { question = nil }
+        return try await asked.value
+    }
+
+    private func look(for order: Order) async throws -> (Way, TunnelConfiguration) {
         do {
             let way = try await way(for: order)
-            return (way, try tunnel(of: way))
+            return (way, dressed(try tunnel(of: way), for: order))
         } catch {
             // Back from two computers to the one of before: our server need not agree to that once more.
             guard isLost, let single, single.way.order == order, single.way.ends > .now else { throw error }
-            return single
+            return (single.way, dressed(single.settings, for: order))
         }
+    }
+
+    /// What worked last comes first. Of two computers only the way to the first one is in the network of the phone.
+    private func dressed(_ settings: TunnelConfiguration, for order: Order) -> TunnelConfiguration {
+        isDisguised = isDisguised || order.isDisguised == true
+        (settings.entry ?? settings).isDisguised = isDisguised
+        return settings
     }
 
     private func remember(_ way: Way, _ settings: TunnelConfiguration) {
@@ -221,6 +243,7 @@ actor Engine {
         report.place = way.last.session.place
         report.entry = way.first?.session.place
         report.hasSecondKey = way.last.secondKey != nil
+        report.isDisguised = isDisguised
         ends = way.ends
         log.info("through \(self.report.entry ?? "", privacy: .public) \(self.report.place, privacy: .public)")
     }
@@ -317,13 +340,17 @@ actor Engine {
     /// Waits until the other side has proved who it is: only then the VPN is on. A computer hears of a new phone a moment
     /// after the phone does, and WireGuard repeats its first word only after five seconds. So the phone begins anew
     /// sooner, and each time leaves the answer more time than before: it throws away what is still on its way.
-    private func handshake(_ settings: TunnelConfiguration, within: TimeInterval, for mine: Int) async throws {
+    /// Every second time in disguise, because the network may stop a VPN. A computer with an old version does not answer
+    /// that.
+    private func handshake(_ settings: TunnelConfiguration, of order: Order, within: TimeInterval, for mine: Int) async throws {
         let begun = Date.now
         var (spoken, pause) = (begun, 1.5)
         while Date.now.timeIntervalSince(begun) < within {
             try stillWanted(mine)
             if let proved = await counters()?.handshake, proved > begun.addingTimeInterval(-2) { return }
             if Date.now.timeIntervalSince(spoken) > pause {
+                if order.isDisguised != true { isDisguised.toggle() }
+                (settings.entry ?? settings).isDisguised = isDisguised
                 try await call { self.adapter.update(tunnelConfiguration: settings, completionHandler: $0) }
                 (spoken, pause) = (.now, min(pause * 1.6, 6))
             }

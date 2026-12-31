@@ -52,6 +52,10 @@ export default function HelpPage() {
             <Details title="A phone does not open">
               Open it once more. A phone that did not open costs nothing.
             </Details>
+            <Details title="The VPN does not connect">
+              Tap another light on the globe. If none connects, try it once without the WLAN: some networks let no VPN through.{" "}
+              <Link href={"/vpn" as Route}>What the VPN does</Link>
+            </Details>
             <Details title="The code does not come">
               Look in the spam folder. With several mails, the newest code counts. It is good for 10 minutes, in the browser where you
               asked for it. While ioGrid is open for invited people only, a code comes only when you are invited.

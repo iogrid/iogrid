@@ -1,7 +1,7 @@
 name: iphone-ci
 
-# What of the iPhone app can be tried without a Mac: the way through two countries (docs/adr/0026), with real WireGuard
-# at all three ends. The app itself is built and its own tests run by mobile/iphone/scripts/build.sh, on a Mac.
+# What of the iPhone app can be tried without a Mac: the way through two countries (docs/adr/0026) and the disguise
+# (docs/adr/0028), with real WireGuard at all ends. The app itself is built and its own tests run by mobile/iphone/scripts/build.sh, on a Mac.
 
 on:
   pull_request:
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   entry:
-    name: Through two countries
+    name: Through two countries, and in disguise
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

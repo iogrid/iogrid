@@ -19,6 +19,7 @@ import { signIn } from "../session";
 import { above, dot, places, press } from "./pages";
 import { PretendPhone } from "./pretend-phone";
 import { startWebsite } from "./stage";
+import { followsTheDevice } from "../look";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const LAPTOP = { width: 1440, height: 900 };
@@ -99,6 +100,7 @@ const onPhone = (n: number, name: string, waits?: boolean): AppOnPhone => ({ id:
 /** Somebody who is signed in, and the services as far as he sees them. */
 async function customer(browser: Browser, on: keyof typeof DEVICES, tokens = 100, kind: Platform = "android") {
   const context: BrowserContext = await browser.newContext(DEVICES[on]);
+  await followsTheDevice(context);
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "ada@example.org" });
   const device = await PretendPhone.start(browser, kind);
   const phones: Phone[] = [];

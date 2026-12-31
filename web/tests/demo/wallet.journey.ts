@@ -8,6 +8,7 @@ import { type Browser, chromium, expect, type Page, test } from "@playwright/tes
 import { answersHome } from "../home";
 import { signIn } from "../session";
 import { startWebsite } from "./stage";
+import { followsTheDevice } from "../look";
 
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const TEAM = "18c9fd5d-0000-4000-8000-000000000002";
@@ -33,6 +34,7 @@ test.afterAll(async () => {
  */
 async function whoHas(has: { grid: number; earned?: number; signedOut?: boolean; order?: number; paid?: number; noPhone?: boolean }, width = 390) {
   const context = await browser.newContext({ viewport: { width, height: 664 } });
+  await followsTheDevice(context);
   await signIn(context, { id: "11111111-1111-4111-8111-111111111111", email: "person@example.com" });
   const at = new Date().toISOString();
   const answers: Record<string, (workspace: string | null) => object> = {

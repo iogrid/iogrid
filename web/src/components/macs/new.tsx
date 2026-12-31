@@ -2,7 +2,7 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { ButtonLink, Details, Foot, Head, OsSign, PLACES, Row, Rows, Section } from "@/design";
+import { ButtonLink, Details, Foot, Head, Device, PLACES, Row, Rows, Section } from "@/design";
 import { KINDS } from "@/components/home/kinds";
 import { BEFORE } from "@/content/before-switches";
 import { MAC_NEEDS, OWNER_PHONE } from "@/content/products";
@@ -58,7 +58,7 @@ export function WhichComputer({ here }: { here: SystemId | null }) {
       <Head tone="sun" title="Which computer is it?">
         <ul className="bigopts three">
           {kinds.map(({ name, earns, href, system }) =>
-            option(href, <OsSign os={system} />, name, earns ? "Earns today, with an Apple chip" : "Connects today, work is coming", system === here),
+            option(href, <Device os={system} />, name, earns ? "Earns today, with an Apple chip" : "Connects today, work is coming", system === here),
           )}
         </ul>
         <p className="small soft mt-6 max-w-[40rem]">
@@ -159,7 +159,7 @@ export function SmallMac(visitor: Visitor) {
           tone="sun"
           title="Welcome, small Mac."
           back={{ href: NEW.mac, word: "Another Mac" }}
-          picture={<OsSign os="mac" />}
+          picture={<Device os="mac" />}
           lead={`With ${phones.memory} GB it runs Android phones that others use in their browser, one at a time, and earns with them. Building apps and iPhones need ${memory}.`}
         >
           <div className="row acts1">
@@ -191,7 +191,7 @@ export function SmallMac(visitor: Visitor) {
         tone="sun"
         title="Welcome, small Mac."
         back={{ href: NEW.mac, word: "Another Mac" }}
-        picture={<OsSign os="mac" />}
+        picture={<Device os="mac" />}
         lead={`With ${phones.memory} GB it can earn nothing yet: phones and app builds need ${memory}.`}
       >
         <div className="row acts1">

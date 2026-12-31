@@ -2,9 +2,9 @@
 
 import * as React from "react";
 
-import { Button, CodeLine, Name, OsSign, Sheet, useSay } from "@/design";
+import { Button, CodeLine, Device, Name, Sheet, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
-import { macSays, markOf, osOf, press } from "@/lib/home/macs";
+import { boxOf, macSays, markOf, osOf, press } from "@/lib/home/macs";
 import { whyNot, type Pauses } from "@/lib/home/use-pauses";
 
 /** "Mac mini is earning.", "We look at Mac mini." */
@@ -18,8 +18,8 @@ export function Headline({ mac }: { mac: HomeMac }) {
   );
 }
 
-/** Its sign, and on it whether it is paused or silent. */
-export const Picture = ({ mac }: { mac: HomeMac }) => <OsSign os={osOf(mac)} mark={markOf(mac)} />;
+/** It as it stands on a table, and on it whether it is paused or silent. */
+export const Picture = ({ mac }: { mac: HomeMac }) => <Device os={osOf(mac)} box={boxOf(mac)} mark={markOf(mac)} />;
 
 /** "Pause", or "Go on" where it is this website that has paused it. */
 export function PauseButton({ mac, pauses, look, small }: { mac: HomeMac; pauses: Pauses; look?: "line"; small?: boolean }) {

@@ -7,8 +7,10 @@
 @import "../design/five.css" layer(components);
 @import "../design/open-phone.css" layer(components);
 @import "../outside/outside.css" layer(components);
-@import "../outside/services.css" layer(components);
+@import "../outside/front.css" layer(components);
 @import "../design/services.css" layer(components);
+@import "../design/home.css" layer(components);
+@import "../design/night.css" layer(components);
 
 /*
  * Tailwind 4 dark variant — bind to a `.dark` class on <html> instead of
