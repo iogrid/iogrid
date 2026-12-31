@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -30,6 +31,8 @@ type Access struct {
 	Traffic Traffic
 	// Months uses paid months. nil: there are no such routes.
 	Months Months
+	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
+	Kept http.HandlerFunc
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
@@ -60,6 +63,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if err == nil && access.Months != nil && validator != nil {
 			MountMonths(r, st, validator, access.Months, logger)
+		}
+		if access.Kept != nil {
+			r.Post(kept.Path, access.Kept)
 		}
 	})
 	return err

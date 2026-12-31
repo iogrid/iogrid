@@ -41,6 +41,11 @@ var errNoDoor = errors.New("another version of it")
 // tell calls an internal door, and reads the answer into out. The time of the context is all that
 // bounds it: some doors need longer than the calls that a page waits for.
 func tell(ctx context.Context, service string, to clients.IdentityRawForwarder, method, path string, in, out any) error {
+	return tellMost(ctx, 1<<20, service, to, method, path, in, out)
+}
+
+// tellMost is tell for an answer of up to so many bytes. A longer one is an error, and not the beginning of it.
+func tellMost(ctx context.Context, most int64, service string, to clients.IdentityRawForwarder, method, path string, in, out any) error {
 	if to.BaseURL == "" || to.ServiceToken == "" || to.HTTPClient == nil {
 		return fault.Away(service + " is not configured")
 	}
@@ -65,9 +70,12 @@ func tell(ctx context.Context, service string, to clients.IdentityRawForwarder, 
 		return fmt.Errorf("%s: %w", service, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
 	if err != nil {
 		return fmt.Errorf("%s: %w", service, err)
+	}
+	if int64(len(answer)) > most {
+		return fmt.Errorf("%s: the answer to %s %s is longer than %d bytes", service, method, path, most)
 	}
 	said := refusal{resp.StatusCode, answer}
 	switch {

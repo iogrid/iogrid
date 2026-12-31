@@ -3,9 +3,13 @@
 package incidents
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 )
 
 // What every column that can hold words or an id is for, and what becomes of it when a person leaves.
@@ -21,6 +25,11 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			incidents.id incidents.impact incidents.status incidents.title uptime_samples.service uptime_samples.state
 		`,
 	})
+	erasetest.Shows(t, p.Pool, keptOf, map[string]string{
+		"incidents":        "what an operator writes on the public status page",
+		"incident_updates": "the same",
+		"uptime_samples":   "how our services did",
+	}, "")
 }
 
 // Every row of whoever deletes the account goes, also of a subscription that has ended before.
@@ -35,6 +44,10 @@ func TestForget(t *testing.T) {
 			SELECT FROM status_subscriptions WHERE unsubscribed_at IS NOT NULL)`); err != nil {
 			t.Fatal(err)
 		}
+	}
+	zoe := kept.Person{ID: uuid.New(), Mails: []string{"ZOE@example.org"}}
+	if file := erasetest.Found(t, p.Pool, keptOf, zoe, "max@"); strings.Count(file, "\n") != 2 {
+		t.Errorf("the file has both of hers: %s", file)
 	}
 	for range 2 {
 		if err := p.Forget(t.Context(), []string{" ZOE@example.org", "nobody@example.org"}); err != nil {

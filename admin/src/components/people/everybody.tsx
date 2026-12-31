@@ -12,6 +12,7 @@ import { useBalances } from "../money/balances";
 import { useReceipts } from "../money/receipts";
 import { useWaitingMoney } from "../money/waiting-money";
 import { search } from "./find";
+import { useRequests, waitWords } from "./requests";
 import { Find, Results } from "./search";
 
 /** People: look for one, or for something of theirs; and who may come in and was not here yet. */
@@ -22,6 +23,7 @@ export function Everybody() {
   const balances = useBalances();
   const { look: receipts } = useReceipts();
   const money = useWaitingMoney();
+  const requests = useRequests();
   // What was typed on Today comes along. It is taken after the first draw, so that this draws what the server drew.
   const [text, setText] = React.useState("");
   const [start, setStart] = React.useState("");
@@ -64,6 +66,14 @@ export function Everybody() {
               </Row>
               <Row title="Balances" more="What is there and what is held now, and money to write down">
                 <ButtonLink href="/people/balances" look="line" small about="the balances">
+                  Open
+                </ButtonLink>
+              </Row>
+              <Row
+                title="Requests about personal data"
+                more={requests.data ? waitWords(requests.data.requests, now) : requests.error ? `They could not be loaded: ${requests.error}` : "Who wants to see their data, or that we erase it"}
+              >
+                <ButtonLink href="/people/requests" look="line" small about="the requests about personal data">
                   Open
                 </ButtonLink>
               </Row>

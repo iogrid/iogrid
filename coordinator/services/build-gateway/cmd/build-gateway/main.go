@@ -208,7 +208,7 @@ func main() {
 	callers := workload.NewReceiver(workload.BuildGateway, logger)
 
 	mountPrograms, runningPrograms := buildPrograms(programParts{ctx: ctx, logger: logger, pool: pool, builds: svc, validator: validator, ledger: ledger, callers: callers})
-	mount := server.New(server.Deps{
+	deps := server.Deps{
 		Service:       svc,
 		Programs:      runningPrograms,
 		Callers:       callers,
@@ -219,7 +219,11 @@ func main() {
 		InstallBase:   installBase(logger),
 		PublicBase:    publicBase(logger),
 		ServiceToken:  strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
-	})
+	}
+	if pool != nil {
+		deps.Kept = store.KeptBy(pool)
+	}
+	mount := server.New(deps)
 	mountDemos, demo := buildDemos(ctx, logger, pool, svc, validator)
 	mountPhones := buildPhones(ctx, logger, pool, svc, demo, storage, ledger, callers, validator)
 	mountDevice := buildDevice(ctx, logger, pool, svc, callers)

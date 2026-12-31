@@ -63,6 +63,9 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
+| GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
+| GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
+| POST   | `/admin/people/{id}/requests/{request}/file`, `/erase`, `/end` | What we keep about them; the account is deleted in seven days; how it ended. |
 
 ### Consumer VPN (`/vpn`)
 

@@ -270,6 +270,21 @@ describe("the log", () => {
     [{}, ""],
   ])("says how it stood and how it stands: %j", (act, words) => expect(change(act)).toBe(words));
 
+  it("names the person whose data was asked for", async () => {
+    answers["/acts"] = { acts: [{ id: 4, at: past(9), by: SAM, act: `POST /people/${WORKSPACE}/requests/${MILAN}/erase`, said: { gives_up: "0" }, status: 201, before: { state: "open" }, after: { state: "set" } }], more: false };
+    render(<Log />);
+    const row = (await screen.findAllByTestId("act"))[0]!;
+    expect(cells(row).slice(2)).toEqual(["Set the account of a person to be deleted", "Person 51111111", "gives up: 0", "the request is: open, then set", "Done"]);
+    expect(within(row).getByRole("link", { name: "Person 51111111" })).toHaveAttribute("href", `/people/person?u=${WORKSPACE}`);
+    expect(["GET /requests", `GET /people/${WORKSPACE}/requests`, `POST /people/${WORKSPACE}/requests`, `POST /people/${WORKSPACE}/requests/${MILAN}/file`, `POST /people/${WORKSPACE}/requests/${MILAN}/end`].map(actWords)).toEqual([
+      "Looked at the requests about personal data",
+      "Looked at what a person asked about their data",
+      "Wrote down a request about personal data",
+      "Made the file with the data of a person",
+      "Ended a request about personal data",
+    ]);
+  });
+
   it("shows an act that has no words yet as it was called", () => {
     expect(actWords("POST /something/new")).toBe("POST /something/new");
   });

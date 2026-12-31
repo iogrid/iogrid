@@ -37,6 +37,7 @@ const QUIET: Answers = {
   "/api/v1/admin/wishes": { wishes: [], all: 0 },
   "/api/v1/admin/credit": { accounts: [], open_holds: [] },
   "/api/v1/admin/programs": { machines: [] },
+  "/api/v1/admin/requests": { requests: [] },
 };
 let answers: Answers;
 let macs: Mac[];
@@ -104,6 +105,19 @@ describe("the headline", () => {
     render(<Today />);
     await title("Three things need you.");
     expect(screen.getByRole("link", { name: "Two people ask to come in" })).toHaveAttribute("href", "#ask");
+  });
+
+  it("counts who waits for an answer about their data, and not a deletion that goes by itself", async () => {
+    const one = { id: id(1), user: id(2), mail: "a@example.org", wants: "see", state: "open", arrived_on: "2098-12-20", due_on: "2099-01-20", held: "", files: 0 };
+    answers["/api/v1/admin/requests"] = { requests: [{ ...one, id: id(3), wants: "erase", state: "set" }] };
+    render(<Today />);
+    await title("Nothing needs you.");
+    cleanup();
+    answers["/api/v1/admin/requests"] = { requests: [one] };
+    render(<Today />);
+    await title("One thing needs you.");
+    expect(screen.getByText("1 person waits for an answer, the first until 20 Jan 2099.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the requests about personal data" })).toHaveAttribute("href", "/people/requests");
   });
 
   it("looks again every half a minute, and not while nobody sees the page", async () => {

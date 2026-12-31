@@ -39,6 +39,7 @@ var kept = map[string]bool{
 	"trusted": true,
 	"version": true, "way": true, "share": true, "machines": true, "every_system": true, "due": true, "now": true, "insist": true, "what": false, // Programs
 	"mail": false, "wants": false, // Wishes, FindPerson
+	"kind": true, "arrived": true, "gives_up": true, "how": true, // RequestsOf and what stands beside it
 }
 
 // plain is what a kept value or a part of a path looks like: a number, an id, a version, a time. No sentence, no address.

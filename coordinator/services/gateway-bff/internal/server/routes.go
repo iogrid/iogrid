@@ -99,6 +99,7 @@ func Mount(deps Deps) func(chi.Router) {
 	api.OffRamp = deps.OffRamp
 	api.HTTPClient.Transport = deps.Transport
 	api.TelemetrySvcURL = deps.TelemetrySvcURL
+	api.BuildsOff = deps.Config.BuildsOff
 	api.ProxyEndpoint = deps.Config.ProxyEndpoint
 	// Phase 0: default to an in-memory customer-onboard store so
 	// POST /api/v1/onboard/customer works end-to-end without further
@@ -409,6 +410,13 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/people/find", api.FindPerson)
 				// The customers.
 				r.Get("/people/accounts", api.OfIdentity("/internal/v1/people/accounts"))
+				// Who wants to see what we keep about them, or that we erase it.
+				r.Get("/requests", api.OfIdentity("/internal/v1/requests"))
+				r.Get("/people/{id}/requests", api.RequestsOf)
+				r.Post("/people/{id}/requests", api.RequestsOf)
+				r.Post("/people/{id}/requests/{request}/file", api.DataFile)
+				r.Post("/people/{id}/requests/{request}/erase", api.ErasePerson)
+				r.Post("/people/{id}/requests/{request}/end", api.EndRequest)
 			})
 
 			// /transparency ----------------------------------------------

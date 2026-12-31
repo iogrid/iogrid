@@ -24,6 +24,7 @@ type standing struct {
 var (
 	computers = func(c *clients.Set) clients.IdentityRawForwarder { return c.ProvidersRaw }
 	ledger    = func(c *clients.Set) clients.IdentityRawForwarder { return c.BillingRaw }
+	register  = func(c *clients.Set) clients.IdentityRawForwarder { return c.IdentityRaw }
 
 	balance = map[string]any{"available": nil}
 )
@@ -39,6 +40,11 @@ var standings = map[string]standing{
 	"POST /credit/receipts/{id}/book":   {ledger, "/v1/credit/accounts/{workspace_id}/balance", balance},
 	"POST /credit/accounts/{id}/freeze": {ledger, "/v1/credit/accounts/{id}/balance", map[string]any{"frozen": false}},
 	"POST /earnings/{id}/stop":          {ledger, "/v1/earnings/{id}", map[string]any{"stopped": false}},
+
+	"POST /people/{id}/requests":                 {register, "/internal/v1/people/{id}/requests", map[string]any{"open": 0}},
+	"POST /people/{id}/requests/{request}/file":  {register, "/internal/v1/requests/{request}", map[string]any{"files": 0}},
+	"POST /people/{id}/requests/{request}/erase": {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
+	"POST /people/{id}/requests/{request}/end":   {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
 }
 
 // stands reads that. It returns nil when there is nothing to read or the service does not say: the act

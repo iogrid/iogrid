@@ -12,6 +12,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1/providersv1connect"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
@@ -67,6 +68,9 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 			r.Post("/internal/v1/providers/{id}/removal", removeProvider(deps.Store))
 			if leaver, ok := deps.Store.(store.Leaver); ok {
 				r.Delete("/internal/v1/owners/{owner}", EndOwner(leaver))
+			}
+			if keeper, ok := deps.Store.(kept.Keeper); ok {
+				r.Post(kept.Path, keeper.Kept())
 			}
 			r.Post("/internal/v1/providers/{id}/pause", pauseProvider(deps.Store))
 			r.Get("/internal/v1/owners/{user}/terms", getTerms(deps.Store))

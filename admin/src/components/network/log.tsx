@@ -9,6 +9,7 @@ import { formatGrid } from "@/lib/grid";
 import { read } from "@/lib/look";
 import { when } from "@/lib/words";
 
+import { pageOf } from "../people/find";
 import { type Act, pageOfComputer, pageOfCustomer, useActs } from "./data";
 import { Table } from "./table";
 
@@ -18,6 +19,12 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^GET \/acts/, "Read this log"],
   [/^GET \/people\/accounts/, "Looked at the customers"],
   [/^POST \/people\/find/, "Searched for a person"],
+  [/^GET \/requests/, "Looked at the requests about personal data"],
+  [/^GET \/people\/.*\/requests$/, "Looked at what a person asked about their data"],
+  [/^POST \/people\/.*\/requests$/, "Wrote down a request about personal data"],
+  [/^POST \/people\/.*\/file$/, "Made the file with the data of a person"],
+  [/^POST \/people\/.*\/erase$/, "Set the account of a person to be deleted"],
+  [/^POST \/people\/.*\/end$/, "Ended a request about personal data"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
   [/^GET \/network/, "Looked at the network"],
@@ -52,6 +59,8 @@ function About({ act, said }: Act) {
   const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/credit/accounts/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
   const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/providers/(${ID})`))?.[1];
   if (customer) return <Link href={pageOfCustomer(customer) as Route}>Customer {customer.slice(0, 8)}</Link>;
+  const person = act.match(new RegExp(`/people/(${ID})`))?.[1];
+  if (person) return <Link href={pageOf({ user: person }) as Route}>Person {person.slice(0, 8)}</Link>;
   if (machine) return <Link href={pageOfComputer(machine) as Route}>Computer {machine.slice(0, 8)}</Link>;
   return <span className="soft">–</span>;
 }
@@ -69,6 +78,7 @@ const details = (said?: Record<string, unknown>) =>
     .join(", ");
 
 const STANDS: Record<string, string> = {
+  open: "open requests", files: "files made", state: "the request is",
   held: "stopped", trusted: "may work with private apps", removed: "taken out", available: "balance", frozen: "stopped", stopped: "payouts stopped",
 };
 
