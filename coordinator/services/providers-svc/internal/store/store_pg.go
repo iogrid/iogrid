@@ -229,21 +229,32 @@ func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.
 	return owners, nil
 }
 
-func (p *pgStore) UpdateProvider(ctx context.Context, pr *Provider) error {
-	return updateProvider(ctx, p.pool, pr, time.Now().UTC())
+func (p *pgStore) UpdateProvider(ctx context.Context, idStr string, change func(*Provider)) (out *Provider, err error) {
+	id, err := parseUUID("id", idStr)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if out, err = lockProvider(ctx, tx, id); err != nil {
+			return err
+		}
+		change(out)
+		out.LastSeenAt = time.Now().UTC().Truncate(time.Microsecond)
+		return updateProvider(ctx, tx, out, out.LastSeenAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// execer is the pool or a transaction.
-type execer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Time) error {
+// updateProvider writes all of pr, so tx has to hold the lock of its row since before pr was read.
+func updateProvider(ctx context.Context, tx pgx.Tx, pr *Provider, seenAt time.Time) error {
 	id, err := parseUUID("id", pr.ID)
 	if err != nil {
 		return err
 	}
-	tag, err := db.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE providers SET
 			display_name = $2,
 			status = $3,
@@ -687,6 +698,11 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE providers SET is_primary = FALSE WHERE owner_user_id = $1 AND is_primary AND removed_at IS NOT NULL`, owner); err != nil {
 		return fmt.Errorf("clear a removed primary: %w", err)
+	}
+	// Nobody stops the machine between the look at its entry and the change of it.
+	if _, err := tx.Exec(ctx, `
+		SELECT FROM providers WHERE owner_user_id = $1 AND public_key = $2 FOR UPDATE`, owner, pr.PublicKey); err != nil {
+		return fmt.Errorf("lock the entry of the machine: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT `+selectProviderCols+` FROM providers WHERE owner_user_id = $1`, owner)
 	if err != nil {

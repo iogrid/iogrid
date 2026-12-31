@@ -39,7 +39,7 @@ func TestMemStore_ProviderCRUD(t *testing.T) {
 	}
 
 	got.DisplayName = "renamed"
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	after, _ := s.GetProvider(ctx, p.ID)
@@ -322,7 +322,7 @@ func TestMemStore_SelectProviderForOwner_LastSeenTiebreaker(t *testing.T) {
 	_ = s.CreateProvider(ctx, p2)
 	// Clear the auto-primary so we exercise pure timestamp ordering.
 	p1.IsPrimary = false
-	_ = s.UpdateProvider(ctx, p1)
+	_ = put(ctx, s, p1)
 
 	got, err := s.SelectProviderForOwner(ctx, "owner-G")
 	if err != nil {
@@ -363,4 +363,10 @@ func TestMemStore_CreditEarnings_DefaultsGrid(t *testing.T) {
 	if currency != "GRID" {
 		t.Fatalf("expected empty-Currency credit to default to GRID, got %q", currency)
 	}
+}
+
+// put makes the entry of p like p.
+func put(ctx context.Context, s Store, p *Provider) error {
+	_, err := s.UpdateProvider(ctx, p.ID, func(q *Provider) { *q = *p })
+	return err
 }

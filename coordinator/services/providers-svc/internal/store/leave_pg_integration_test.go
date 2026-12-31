@@ -65,7 +65,7 @@ func TestPgStore_NothingIsLeftOfAnOwner(t *testing.T) {
 	owner, _, machines := leaver(t, s)
 	mac := machines[0]
 	mac.Capabilities.IOSBuildEnabled = true
-	if err := s.UpdateProvider(ctx, mac); err != nil {
+	if err := put(ctx, s, mac); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AskForCheck(ctx, mac.ID, owner, "2026-12-26"); err != nil {

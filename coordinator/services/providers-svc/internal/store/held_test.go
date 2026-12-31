@@ -76,7 +76,7 @@ func testHold(t *testing.T, s Store) {
 
 	// Nothing that its owner or its program does ends it.
 	p.DisplayName, p.HeldAt = "renamed", time.Time{}
-	check(s.UpdateProvider(ctx, p))
+	check(put(ctx, s, p))
 	want("after a report", mac.ID, true, "It answers with errors.")
 	check(s.SetPaused(ctx, mac.ID, owner, true))
 	check(s.SetPaused(ctx, mac.ID, owner, false))

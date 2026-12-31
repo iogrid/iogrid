@@ -275,7 +275,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 
 	got.DisplayName, got.Capabilities.AndroidBuildEnabled = "renamed", false
 	got.Capabilities.InternetEnabled = false
-	if err := s.UpdateProvider(ctx, got); err != nil {
+	if err := put(ctx, s, got); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	after, _ := s.GetProvider(ctx, p.ID)
@@ -287,7 +287,7 @@ func TestPgStore_ProviderCRUD(t *testing.T) {
 		t.Fatalf("update did not stick: %q, %+v", after.DisplayName, after.Capabilities)
 	}
 	after.HostInfo.Cards, after.HostInfo.Model = nil, "laptop"
-	if err := s.UpdateProvider(ctx, after); err != nil {
+	if err := put(ctx, s, after); err != nil {
 		t.Fatalf("a computer without a card: %v", err)
 	}
 	if none, _ := s.GetProvider(ctx, p.ID); len(none.HostInfo.Cards) != 0 || none.HostInfo.Model != "laptop" {

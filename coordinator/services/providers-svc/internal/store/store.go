@@ -215,7 +215,10 @@ type EarningsEntry struct {
 type Store interface {
 	// Provider CRUD ------------------------------------------------------
 	CreateProvider(ctx context.Context, p *Provider) error
-	UpdateProvider(ctx context.Context, p *Provider) error
+	// UpdateProvider lets change alter the entry as it is now and returns what is stored. Nobody else
+	// writes it meanwhile, so what change leaves alone stays as somebody else has just made it: a stop,
+	// a new key, a name that was erased. change must not call the store.
+	UpdateProvider(ctx context.Context, id string, change func(*Provider)) (*Provider, error)
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
 	DeactivateProvider(ctx context.Context, id, reason string) error
@@ -436,18 +439,20 @@ func (m *memStore) CreateProvider(_ context.Context, p *Provider) error {
 	return nil
 }
 
-func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
+func (m *memStore) UpdateProvider(_ context.Context, id string, change func(*Provider)) (*Provider, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.providers[p.ID]; !exists {
-		return ErrNotFound
+	was, ok := m.providers[id]
+	if !ok {
+		return nil, ErrNotFound
 	}
-	copy := *p
-	was := m.providers[p.ID]
+	copy := *was
+	change(&copy)
 	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
 	copy.PausedAt, copy.HeldAt, copy.SaysPaused = was.PausedAt, was.HeldAt, was.SaysPaused
-	m.providers[p.ID] = &copy
-	return nil
+	m.providers[id] = &copy
+	out := copy
+	return &out, nil
 }
 
 // UpdateLastSeen bumps the last_seen_at timestamp on a single provider.

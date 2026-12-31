@@ -56,7 +56,7 @@ func testPause(t *testing.T, s Store) {
 	p, err := s.GetProvider(ctx, mac.ID)
 	check(err)
 	p.DisplayName, p.PausedAt = "renamed", time.Time{}
-	check(s.UpdateProvider(ctx, p))
+	check(put(ctx, s, p))
 	want("after a report", true)
 
 	if err := s.SetPaused(ctx, mac.ID, uuid.NewString(), false); !errors.Is(err, ErrNotFound) {
@@ -74,7 +74,7 @@ func testPause(t *testing.T, s Store) {
 		p, err := s.GetProvider(ctx, mac.ID)
 		check(err)
 		p.SaysPaused = !says
-		check(s.UpdateProvider(ctx, p))
+		check(put(ctx, s, p))
 		p, err = s.GetProvider(ctx, mac.ID)
 		check(err)
 		if heard || p.Paused() || p.Rests() != says {
