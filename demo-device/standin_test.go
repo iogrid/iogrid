@@ -689,6 +689,9 @@ func fakeScreen(args []string) error {
 			kind = map[string]byte{"h264": 1, "jpeg": 2}[words[1]]
 			form, key = true, true
 		case "turn":
+			if os.Getenv("STAND_IN_SCREEN") == "upright" { // iOS refuses, and screen.swift goes on as before
+				break
+			}
 			width, height = max(width, height), min(width, height)
 			if words[1] == "portrait" {
 				width, height = height, width

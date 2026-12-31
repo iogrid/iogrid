@@ -95,6 +95,27 @@ func TestEdges(t *testing.T) {
 	}
 }
 
+// When iOS refuses to turn, the top of the glass stays above, and so does the upper side of a still picture.
+func TestEdgesWhenIOSDoesNotTurn(t *testing.T) {
+	t.Setenv("STAND_IN_SCREEN", "upright")
+	before := toTurn
+	toTurn = 300 * time.Millisecond
+	defer func() { toTurn = before }()
+	w := shown(t)
+	turned(w, "landscape")
+	time.Sleep(toTurn)
+	want := []string{"down 0 0.40000 0.06865", "move 0 0.50000 0.50000", "up 0 0.50000 0.50000"}
+	if got := w.glass(finger("down", 0.4, 0.001), finger("move", 0.5, 0.5), finger("up", 0.5, 0.5)); !slices.Equal(got, want) {
+		t.Errorf("from above: %q", got)
+	}
+	if picture, err := w.demo.shot(t.Context()); err != nil || picture.Rect.Dx() > picture.Rect.Dy() {
+		t.Errorf("the still picture lies on its side (%v)", err)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
 // What the app says of its positions, and in doubt that it may turn.
 func TestPositionsOfTheApp(t *testing.T) {
 	const list, date = "<key>UISupportedInterfaceOrientations</key>", "<date>2026-12-25T00:00:00Z</date>"

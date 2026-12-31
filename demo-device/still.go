@@ -188,7 +188,7 @@ func (d *demo) shot(ctx context.Context) (*image.RGBA, error) {
 	upright := image.NewRGBA(image.Rect(0, 0, is.Bounds().Dx(), is.Bounds().Dy()))
 	draw.Draw(upright, upright.Rect, is, is.Bounds().Min, draw.Src)
 	d.mu.Lock()
-	wide := d.wide
+	wide := d.onItsSide()
 	d.mu.Unlock()
 	if wide && upright.Rect.Dy() > upright.Rect.Dx() { // in the simulator it stays upright when the phone is turned, as in screen.swift
 		return paint.Clockwise(upright), nil
