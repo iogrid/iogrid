@@ -44,6 +44,7 @@ var standings = map[string]standing{
 	"POST /people/{id}/requests":                 {register, "/internal/v1/people/{id}/requests", map[string]any{"open": 0}},
 	"POST /people/{id}/requests/{request}/file":  {register, "/internal/v1/requests/{request}", map[string]any{"files": 0}},
 	"POST /people/{id}/requests/{request}/erase": {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
+	"POST /people/{id}/requests/{request}/keep":  {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
 	"POST /people/{id}/requests/{request}/end":   {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
 }
 

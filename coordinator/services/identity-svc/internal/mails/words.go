@@ -13,10 +13,11 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
-// The two kinds that begin here and not in another service.
+// The kinds that begin here and not in another service.
 const (
 	Invited = "invited"
 	Opened  = "opened"
+	Leaves  = "leaves" // somebody who looks after ioGrid has set an account to be deleted. store.KeepFor has the word too
 )
 
 // kind is what is the same for all mails of a kind.
@@ -37,6 +38,8 @@ type facts struct {
 	news.Facts
 	What string `json:"what,omitempty"` // that opened
 	Page string `json:"page,omitempty"` // of the website, where it is
+
+	At time.Time `json:"at,omitzero"` // when the account is deleted
 }
 
 // letter is one mail: one thing to know, and at most one button.
@@ -119,6 +122,17 @@ var kinds = map[string]kind{
 			Button: "Come in", Page: "/in", Note: "You did not ask? Then do nothing.",
 		}
 	}},
+	// Its news is over when the account is.
+	Leaves: {words: func(f facts) letter {
+		return letter{
+			Subject: "Your account will be deleted", Head: "Your account will be deleted.",
+			Text: []string{
+				"We were asked to erase what we have about you, and will do it on " + f.At.UTC().Format("2 January 2006 at 15:04") + " UTC. Nothing changes before.",
+				"If you did not ask for it, or want to stay, sign in before that moment and keep your account. After it nobody can bring it back.",
+			},
+			Button: "Keep my account", Page: "/you/leave", Note: "When that page names no day any more, your account stays.",
+		}
+	}},
 	Opened: {news: 3 * 24 * time.Hour, key: "opened", words: func(f facts) letter {
 		is := opens[f.What]
 		return letter{
@@ -153,6 +167,8 @@ func (f facts) complete(k string) bool {
 		return err == nil
 	case Opened:
 		return opens[f.What] != "" && page.MatchString(f.Page)
+	case Leaves:
+		return !f.At.IsZero()
 	}
 	return true
 }

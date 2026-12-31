@@ -12,7 +12,7 @@ import { count, when } from "@/lib/words";
 
 import { Done, sayProblem, useSend } from "../cases";
 import { pageOf } from "./find";
-import { type DataRequest, dayName, pathOf, standing, stepWords, today, useRequests, useRequestsOf, WANTS } from "./requests";
+import { type DataRequest, dayName, pathOf, setByUs, standing, stepWords, today, useRequests, useRequestsOf, WANTS } from "./requests";
 
 /** Everybody who has asked to see or to erase their data. */
 export function AllRequests() {
@@ -96,7 +96,7 @@ export function TheirData({ user }: { user: string }) {
       <ul className="list" aria-label="Requests about their data">
         {all.map((r) => (
           <li key={r.id} data-testid="request" style={{ flexWrap: "wrap" }}>
-            <One of={r} now={now} user={user} onAsk={setAsk} onChange={() => void look.again()} />
+            <One of={r} now={now} user={user} onAsk={setAsk} onChange={() => void look.again()} onDone={done} />
           </li>
         ))}
       </ul>
@@ -117,7 +117,7 @@ export function TheirData({ user }: { user: string }) {
   );
 }
 
-function One({ of, now, user, onAsk, onChange }: { of: DataRequest; now: number; user: string; onAsk: (q: Question) => void; onChange: () => void }) {
+function One({ of, now, user, onAsk, onChange, onDone }: { of: DataRequest; now: number; user: string; onAsk: (q: Question) => void; onChange: () => void; onDone: (says: string) => void }) {
   const { busy, send } = useSend();
   const [file, setFile] = React.useState<DataFile | null>(null);
   const open = of.state === "open";
@@ -127,6 +127,9 @@ function One({ of, now, user, onAsk, onChange }: { of: DataRequest; now: number;
       setFile(await browserApi().post<DataFile>(`${pathOf(user)}/${encodeURIComponent(of.id)}/file`, {}));
       onChange();
     }, "There is no file: ");
+  const keep = async () => {
+    if (await send(() => browserApi().post(`${pathOf(user)}/${encodeURIComponent(of.id)}/keep`, {}), "It is still set to be deleted: ")) onDone("The account stays. The request is open again.");
+  };
 
   return (
     <div style={{ flex: "1 1 260px", minWidth: 0 }}>
@@ -150,6 +153,13 @@ function One({ of, now, user, onAsk, onChange }: { of: DataRequest; now: number;
           </Button>
           <Button small look="line" onClick={() => onAsk({ end: of })}>
             It has ended
+          </Button>
+        </div>
+      ) : null}
+      {setByUs(of) ? (
+        <div className="row" style={{ marginTop: 12 }}>
+          <Button small look="line" busy={busy} onClick={() => void keep()}>
+            Keep the account
           </Button>
         </div>
       ) : null}
@@ -253,8 +263,9 @@ function Erase({ user, of, onDone, onClose }: Asks & { of: DataRequest }) {
     if (busy) return;
     setBusy(true);
     try {
-      const { ends_at } = await browserApi().post<{ ends_at: string }>(`${pathOf(user)}/${encodeURIComponent(of.id)}/erase`, { gives_up: balance ?? "0" });
-      onDone(`The account is deleted on ${when(ends_at)}.`);
+      const { ends_at, mailed } = await browserApi().post<{ ends_at: string; mailed: boolean }>(`${pathOf(user)}/${encodeURIComponent(of.id)}/erase`, { gives_up: balance ?? "0" });
+      const told = mailed ? "They get a mail about it." : "No mail leaves here: write to them yourself that they can keep it until then.";
+      onDone(`The account is deleted on ${when(ends_at)}. ${told}`);
     } catch (e) {
       const there = e instanceof ApiError && e.code === "balance" ? (e.said as { balance?: string } | undefined)?.balance : undefined;
       if (there && there !== balance) setBalance(there);
@@ -270,7 +281,7 @@ function Erase({ user, of, onDone, onClose }: Asks & { of: DataRequest }) {
           <b>{of.mail}</b>
         </p>
       ) : null}
-      <p className="soft">In seven days everything about this person is erased, in every service. Until then they can sign in and keep the account. After that nobody can bring it back.</p>
+      <p className="soft">In seven days everything about this person is erased, in every service. Until then they can sign in and keep the account, and you can take it back here. After that nobody can bring it back.</p>
       <p className="soft">What stays has a number and no name: what was charged, earned and paid, which the law wants, and that this request was there.</p>
       {balance ? (
         <p role="alert" data-testid="balance-left">

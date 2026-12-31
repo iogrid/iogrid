@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -13,7 +14,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
 	"github.com/iogrid/iogrid/coordinator/shared/kept"
+	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // A request about somebody's data from its arrival to its end, over the doors that gateway-bff uses.
@@ -136,4 +139,128 @@ func TestRequests(t *testing.T) {
 	if n := e.count(`data_request_steps WHERE note <> ''`); n != 0 {
 		t.Errorf("%d notes about a person who is erased are still there", n)
 	}
+}
+
+// What one of us sets, its owner hears of at every address that they have proven, and one of us can take it back as long
+// as it has not begun. What the person sets alone only they take back.
+func TestWhatOneOfUsSetsIsMailedAndCanBeTakenBack(t *testing.T) {
+	e := newTeam(t)
+	const token = "the-service-token"
+	r := chi.NewRouter()
+	api := New(nil, e.st, nil)
+	api.MountRequests(r, token, nil)
+	api.MountLeaving(r, token, nil)
+	call := func(what, method, path, body string, want int, has string) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/internal/v1"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want || !strings.Contains(w.Body.String(), has) {
+			t.Errorf("%s: %d %s, want %d with %s", what, w.Code, w.Body, want, has)
+		}
+		return w.Body.String()
+	}
+	office := &mail.MemorySender{}
+	box, err := mails.New(e.pool, office, "https://site.example", true, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// post is what has left since it was asked last, "address: subject", in no order.
+	post := func(what string, want ...string) (texts string) {
+		t.Helper()
+		for some := true; some; {
+			if some, err = box.One(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got []string
+		for _, m := range office.Inbox {
+			got, texts = append(got, m.To+": "+m.Subject), texts+m.TextBody
+		}
+		office.Inbox = nil
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the mails are %q, want %q", what, got, want)
+		}
+		return texts
+	}
+	for address, proven := range map[string]bool{"bob.second@example.org": true, "somebody@example.org": false} {
+		if _, err := e.pool.Exec(t.Context(), `INSERT INTO identifiers (user_id, kind, subject, email, verified) VALUES ($1, 'magic_link', $2::text, $2::text, $3)`, e.bob, address, proven); err != nil {
+			t.Fatal(err)
+		}
+	}
+	by := `"by":"` + e.ann.String() + `"`
+	leaves, asks := "/users/"+e.bob.String()+"/leaving", "/people/"+e.bob.String()+"/requests"
+	const set = `{"gives_up":0,`
+	last := func(what, state, step string) {
+		t.Helper()
+		of, err := e.st.RequestsOf(t.Context(), e.bob)
+		if err != nil || len(of) == 0 {
+			t.Fatalf("%s: %v %v", what, of, err)
+		}
+		if s := of[0].Steps[len(of[0].Steps)-1]; of[0].State != state || s.What != step {
+			t.Errorf("%s: %s after %s, want %s after %s", what, of[0].State, s.What, state, step)
+		}
+	}
+
+	var made struct{ ID uuid.UUID }
+	if err := json.Unmarshal([]byte(call("it comes", "POST", asks, `{"wants":"erase","arrived":"`+time.Now().UTC().Format(time.DateOnly)+`","note":"A letter came.",`+by+`}`, 201, "id")), &made); err != nil {
+		t.Fatal(err)
+	}
+	keep := "/requests/" + made.ID.String() + "/keep"
+	call("nothing is set", "POST", keep, `{`+by+`}`, 409, "not_set")
+	call("a place without mails", "POST", leaves, set+by+`}`, 201, `"mailed":false`)
+	post("a place without mails")
+	call("nobody does it", "POST", keep, `{}`, 400, "by")
+	call("no such request", "POST", "/requests/"+uuid.NewString()+"/keep", `{`+by+`}`, 404, "not_found")
+	call("it is taken back", "POST", keep, `{`+by+`}`, 204, "")
+	last("it is taken back", "open", "kept")
+	if n := e.count(`leavings WHERE user_id = $1`, e.bob); n != 0 {
+		t.Error("the account is still set to be deleted")
+	}
+
+	api.Mails = box
+	const subject = ": Your account will be deleted"
+	both := []string{"bob.second@example.org" + subject, "bob@example.org" + subject}
+	var ends struct {
+		At time.Time `json:"ends_at"`
+	}
+	if err := json.Unmarshal([]byte(call("it is set", "POST", leaves, set+by+`}`, 201, `"mailed":true`)), &ends); err != nil {
+		t.Fatal(err)
+	}
+	call("it is set again", "POST", leaves, set+by+`}`, 201, `"mailed":false`)
+	if text := post("both of his addresses, once", both...); !strings.Contains(text, ends.At.UTC().Format("2 January 2006 at 15:04")+" UTC") || !strings.Contains(text, "https://site.example/you/leave") {
+		t.Errorf("the mail does not say when, or where he can keep it: %s", text)
+	}
+
+	call("it is taken back", "POST", keep, `{`+by+`}`, 204, "")
+	call("it is set once more", "POST", leaves, set+by+`}`, 201, `"mailed":true`)
+	call("and taken back before the mails are out", "POST", keep, `{`+by+`}`, 204, "")
+	post("it was taken back before the mails were out")
+	call("it is set", "POST", leaves, set+by+`}`, 201, `"mailed":true`)
+	call("he keeps it himself, before the mails are out", "DELETE", leaves, "", 204, "")
+	last("he keeps it himself", "withdrawn", "withdrawn")
+	post("he has kept it before the mails were out")
+	call("that request is over", "POST", keep, `{`+by+`}`, 409, "not_set")
+
+	call("he does it himself", "POST", leaves, `{"gives_up":0}`, 201, `"mailed":false`)
+	post("he does it himself")
+	of, err := e.st.RequestsOf(t.Context(), e.bob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	his := "/requests/" + of[0].ID.String() + "/keep"
+	call("the request from before", "POST", keep, `{`+by+`}`, 409, "has_ended")
+	call("it is his own", "POST", his, `{`+by+`}`, 409, "their_own")
+	last("it is his own", "set", "set")
+	call("he keeps it", "DELETE", leaves, "", 204, "")
+
+	call("it is set for good", "POST", leaves, set+by+`}`, 201, `"mailed":true`)
+	if of, err = e.st.RequestsOf(t.Context(), e.bob); err != nil {
+		t.Fatal(err)
+	}
+	e.sevenDaysLater()
+	call("it begins", "POST", "/leavings/"+e.bob.String()+"/begin", "", 204, "")
+	call("too late", "POST", "/requests/"+of[0].ID.String()+"/keep", `{`+by+`}`, 409, "has_begun")
 }

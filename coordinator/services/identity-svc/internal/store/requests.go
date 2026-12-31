@@ -30,6 +30,7 @@ const (
 	stepCame  = "came"
 	StepFile  = "file"  // the file with their data was made
 	stepSet   = "set"   // the account is set to be deleted, in seven days
+	stepKept  = "kept"  // one of us has taken that back, and the request is open again
 	stepBegun = "begun" // the deleting has begun and cannot be taken back
 )
 
@@ -224,7 +225,7 @@ func (s *Store) FileMade(ctx context.Context, request, by uuid.UUID) error {
 }
 
 // EndRequest ends it by hand: Answered, Refused or Withdrawn. An account that is about to be deleted ends its request
-// by itself, or its owner does by keeping it.
+// by itself, or its owner does by keeping it, or one of us takes it back first (KeepFor).
 func (s *Store) EndRequest(ctx context.Context, request, by uuid.UUID, how, note string) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		user, wants, err := holdRequest(ctx, tx, request)
@@ -262,12 +263,12 @@ func (s *Store) PersonOf(ctx context.Context, user uuid.UUID) (kept.Person, erro
 	for _, w := range own {
 		of.Workspaces = append(of.Workspaces, w.ID)
 	}
-	of.Mails, err = s.provenBy(ctx, user)
+	of.Mails, err = provenBy(ctx, s.Pool, user)
 	return of, err
 }
 
-func (s *Store) provenBy(ctx context.Context, user uuid.UUID) ([]string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT email::text FROM identifiers WHERE user_id = $1 AND verified AND email <> '' ORDER BY 1`, user)
+func provenBy(ctx context.Context, q Querier, user uuid.UUID) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT DISTINCT email::text FROM identifiers WHERE user_id = $1 AND verified AND email <> '' ORDER BY 1`, user)
 	if err != nil {
 		return nil, err
 	}

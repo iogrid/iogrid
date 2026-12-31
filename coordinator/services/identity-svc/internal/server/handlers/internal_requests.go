@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -32,7 +33,10 @@ var requestAnswers = []struct {
 	{store.ErrNotFound, http.StatusNotFound, "not_found", "there is no such account or request"},
 	{store.ErrRequestOpen, http.StatusConflict, "is_open", "the same request of this person is open already"},
 	{store.ErrRequestEnded, http.StatusConflict, "has_ended", "this request has ended"},
-	{store.ErrRequestRuns, http.StatusConflict, "is_set", "the account is set to be deleted, and that ends this request. Its owner can still keep it, by signing in"},
+	{store.ErrRequestRuns, http.StatusConflict, "is_set", "the account is set to be deleted, and that ends this request. Take that back first, or its owner does it by signing in"},
+	{store.ErrNotSet, http.StatusConflict, "not_set", "the account is not set to be deleted"},
+	{store.ErrBegun, http.StatusConflict, "has_begun", "the account is being deleted, it cannot be kept any more"},
+	{store.ErrTheirOwn, http.StatusConflict, "their_own", "this person has set it on the website, and only they can take it back, by signing in"},
 	{store.ErrNoFile, http.StatusConflict, "no_file", "make the file first: it is the answer"},
 }
 
@@ -46,6 +50,8 @@ var requestAnswers = []struct {
 //	     {"wants":"see|erase", "arrived":"2026-12-31", "note":"…", "by":"<user id>"}
 //	GET  /internal/v1/requests/{id}                    200 the request, and in "person" what the services know them by
 //	POST /internal/v1/requests/{id}/file {"by"}        204 the file was made; 409 has_ended
+//	POST /internal/v1/requests/{id}/keep {"by"}        204 the account is not deleted after all, and the request is open
+//	                                                   again; 409 not_set, has_begun, their_own, has_ended
 //	POST /internal/v1/requests/{id}/end                204; 409 has_ended, is_set, no_file
 //	     {"how":"answered|refused|withdrawn", "note":"…", "by":"<user id>"}
 //	POST /internal/v1/people/kept                      see package kept
@@ -84,7 +90,8 @@ func (a *API) MountRequests(r chi.Router, serviceToken string, callers *workload
 		r.Get("/internal/v1/people/{id}/requests", of(a.requestsOf))
 		r.Post("/internal/v1/people/{id}/requests", of(a.askAboutData))
 		r.Get("/internal/v1/requests/{id}", of(a.request))
-		r.Post("/internal/v1/requests/{id}/file", of(a.fileMade))
+		r.Post("/internal/v1/requests/{id}/file", of(doneBy(a.Store.FileMade)))
+		r.Post("/internal/v1/requests/{id}/keep", of(doneBy(a.Store.KeepFor)))
 		r.Post("/internal/v1/requests/{id}/end", of(a.endRequest))
 		r.Post(kept.Path, func(w http.ResponseWriter, r *http.Request) {
 			kept.Handler(a.Store.Pool, store.Kept, store.NotShown...)(w, r)
@@ -161,19 +168,22 @@ func (a *API) request(w http.ResponseWriter, r *http.Request, id uuid.UUID) erro
 	return err
 }
 
-func (a *API) fileMade(w http.ResponseWriter, r *http.Request, id uuid.UUID) error {
-	var in struct {
-		By uuid.UUID `json:"by"`
+// doneBy is a step of which there is nothing to say but who does it.
+func doneBy(do func(ctx context.Context, request, by uuid.UUID) error) func(w http.ResponseWriter, r *http.Request, id uuid.UUID) error {
+	return func(w http.ResponseWriter, r *http.Request, id uuid.UUID) error {
+		var in struct {
+			By uuid.UUID `json:"by"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.By == uuid.Nil {
+			writeError(w, http.StatusBadRequest, "invalid_argument", `"by" says who does it`)
+			return nil
+		}
+		err := do(r.Context(), id, in.By)
+		if err == nil {
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return err
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.By == uuid.Nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", `"by" says who has made it`)
-		return nil
-	}
-	err := a.Store.FileMade(r.Context(), id, in.By)
-	if err == nil {
-		w.WriteHeader(http.StatusNoContent)
-	}
-	return err
 }
 
 func (a *API) endRequest(w http.ResponseWriter, r *http.Request, id uuid.UUID) error {

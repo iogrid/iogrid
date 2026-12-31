@@ -68,7 +68,13 @@ func TestDataRequests(t *testing.T) {
 			case strings.HasSuffix(path, "/leaving"):
 				state = "set"
 				w.WriteHeader(http.StatusCreated)
-				_, _ = io.WriteString(w, `{"ends_at":"2027-01-07T08:00:00Z"}`)
+				_, _ = io.WriteString(w, `{"ends_at":"2027-01-07T08:00:00Z","mailed":true}`)
+			case strings.HasSuffix(path, "/keep") && state != "set":
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"code":"not_set","message":"it is not set"}`)
+			case strings.HasSuffix(path, "/keep"):
+				state = "open"
+				w.WriteHeader(http.StatusNoContent)
 			case strings.HasSuffix(path, "/requests") && r.Method == http.MethodPost:
 				w.WriteHeader(http.StatusCreated)
 				_, _ = io.WriteString(w, `{"id":"`+see+`"}`)
@@ -173,8 +179,14 @@ func TestDataRequests(t *testing.T) {
 	open = `{"orders":1,"balance":"0","earned":"0"}`
 	call("something runs", "ADMIN", "POST", of+"/"+erase+"/erase", `{}`, 409, `"orders"`, look...)
 	open = `{"orders":0,"balance":"40","earned":"2"}`
-	call("the balance is given up", "ADMIN", "POST", of+"/"+erase+"/erase", `{"gives_up":"42"}`, 201, "2027-01-07",
+	call("the balance is given up", "ADMIN", "POST", of+"/"+erase+"/erase", `{"gives_up":"42"}`, 201, `"ends_at":"2027-01-07T08:00:00Z","mailed":true`,
 		append(look, "identity POST /users/"+zoe+`/leaving {"by":"`+admin+`","gives_up":42}`)...)
 	logged("the balance is given up", `"before":{"state":"open"}`, `"after":{"state":"set"}`, `"gives_up":"42"`)
 	call("twice", "ADMIN", "POST", of+"/"+erase+"/erase", `{}`, 409, "is_set")
+	keep := `identity POST /requests/` + erase + `/keep {"by":"` + admin + `"}`
+	call("a provider keeps it", "PROVIDER", "POST", of+"/"+erase+"/keep", `{}`, 403, "")
+	call("it is taken back", "ADMIN", "POST", of+"/"+erase+"/keep", `{}`, 204, "", keep)
+	logged("it is taken back", "POST "+of+"/"+erase+"/keep", admin, `"before":{"state":"set"}`, `"after":{"state":"open"}`)
+	call("nothing to take back", "ADMIN", "POST", of+"/"+erase+"/keep", `{}`, 409, "not_set", keep)
+	call("of another person", "ADMIN", "POST", "/people/"+admin+"/requests/"+erase+"/keep", `{}`, 404, "not_found")
 }

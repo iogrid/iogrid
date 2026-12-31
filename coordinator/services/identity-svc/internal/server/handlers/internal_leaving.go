@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
@@ -20,7 +22,8 @@ import (
 //
 //	GET    /internal/v1/users/{id}/leaving               {"leaving": null | {…}, "workspaces": [{"id","name","others","closed"}]}
 //	POST   /internal/v1/users/{id}/leaving {"gives_up":0} 201 {"asked_at","ends_at",…}; 409 others_in_team
-//	       with "by" somebody who looks after ioGrid does it, for a person who has asked (internal_requests.go)
+//	       with "by" somebody who looks after ioGrid does it, for a person who has asked (internal_requests.go). The person
+//	       gets a mail then, and "mailed" says whether one leaves
 //	DELETE /internal/v1/users/{id}/leaving               204 the account is kept; 409 has_begun
 //	GET    /internal/v1/users/{id}/gone                  200 {"gone": true} the account is deleted, or is being deleted
 //	POST   /internal/v1/leavings/take                    200 {"user_id","mails",…} whose time has come, for ten minutes; 204 nobody
@@ -111,9 +114,16 @@ func (a *API) MountLeaving(r chi.Router, serviceToken string, callers *workload.
 			writeError(w, http.StatusBadRequest, "invalid_argument", `the body is {"gives_up": 0}`)
 			return nil
 		}
-		l, err := a.Store.LeaveFor(r.Context(), id, in.By, LeavingAfter, in.GivesUp)
+		mailed := false
+		l, err := a.Store.LeaveFor(r.Context(), id, in.By, LeavingAfter, in.GivesUp, func(ctx context.Context, tx pgx.Tx, user uuid.UUID, addresses []string, at time.Time) (err error) {
+			mailed, err = a.Mails.Leaves(ctx, tx, user, addresses, at)
+			return err
+		})
 		if err == nil {
-			writeJSON(w, http.StatusCreated, l)
+			writeJSON(w, http.StatusCreated, struct {
+				*store.Leaving
+				Mailed bool `json:"mailed"`
+			}{l, mailed})
 		}
 		return err
 	}))

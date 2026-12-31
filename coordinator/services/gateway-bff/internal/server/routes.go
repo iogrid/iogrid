@@ -418,6 +418,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/people/{id}/requests", api.RequestsOf)
 				r.Post("/people/{id}/requests/{request}/file", api.DataFile)
 				r.Post("/people/{id}/requests/{request}/erase", api.ErasePerson)
+				r.Post("/people/{id}/requests/{request}/keep", api.KeepPerson)
 				r.Post("/people/{id}/requests/{request}/end", api.EndRequest)
 			})
 

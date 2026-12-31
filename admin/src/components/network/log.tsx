@@ -24,6 +24,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/people\/.*\/requests$/, "Wrote down a request about personal data"],
   [/^POST \/people\/.*\/file$/, "Made the file with the data of a person"],
   [/^POST \/people\/.*\/erase$/, "Set the account of a person to be deleted"],
+  [/^POST \/people\/.*\/keep$/, "Took back that an account is to be deleted"],
   [/^POST \/people\/.*\/end$/, "Ended a request about personal data"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],

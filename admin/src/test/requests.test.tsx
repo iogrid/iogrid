@@ -184,6 +184,43 @@ describe("an account that is to be deleted", () => {
   });
 });
 
+describe("an account that one of us has set to be deleted", () => {
+  const set = (who: string | null) => [request(1, { wants: "erase", state: "set", deleted_at: "2027-01-07T10:00:00Z", steps: [{ at: "2026-12-31T10:00:00Z", who, what: "set", note: "" }] })];
+
+  it.each([
+    [true, "They get a mail about it."],
+    [false, "No mail leaves here: write to them yourself that they can keep it until then."],
+  ])("says whether its owner hears of it: %s", async (mailed, says) => {
+    requests = [request(1, { wants: "erase" })];
+    post.mockResolvedValue({ ends_at: "2027-01-07T10:00:00Z", mailed });
+    render(<TheirData user={USER} />);
+    await screen.findByTestId("request");
+    press("Delete the account");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete it in seven days" }));
+    expect(await screen.findByText(/^The account is deleted on/)).toHaveTextContent(says);
+  });
+
+  it("is kept with one press, and the request is open again", async () => {
+    requests = set("sam@example.com");
+    post.mockImplementation(async () => void (requests = [request(1, { wants: "erase", steps: [{ at: "2026-12-31T11:00:00Z", who: "sam@example.com", what: "kept", note: "" }] })]));
+    render(<TheirData user={USER} />);
+    await screen.findByTestId("request");
+    press("Keep the account");
+    expect(await screen.findByText("The account stays. The request is open again.")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith(`${OF}/${id(1)}/keep`, {});
+    expect(await screen.findByText(/Took that back: the account stays, sam@example\.com/)).toBeInTheDocument();
+    expect(button("It has ended")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Keep the account" })).toBeNull();
+  });
+
+  it("is not kept by us when its owner has set it on the website", async () => {
+    requests = set(null);
+    render(<TheirData user={USER} />);
+    expect(await screen.findByText(/by themselves on the website/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Keep the account" })).toBeNull();
+  });
+});
+
 describe("the page to read", () => {
   const page = dataPage(FILE);
   it("shows what others have typed as text, and asks for nothing from anywhere", () => {

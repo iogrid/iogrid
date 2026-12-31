@@ -288,11 +288,12 @@ describe("the log", () => {
     const row = (await screen.findAllByTestId("act"))[0]!;
     expect(cells(row).slice(2)).toEqual(["Set the account of a person to be deleted", "Person 51111111", "gives up: 0", "the request is: open, then set", "Done"]);
     expect(within(row).getByRole("link", { name: "Person 51111111" })).toHaveAttribute("href", `/people/person?u=${WORKSPACE}`);
-    expect(["GET /requests", `GET /people/${WORKSPACE}/requests`, `POST /people/${WORKSPACE}/requests`, `POST /people/${WORKSPACE}/requests/${MILAN}/file`, `POST /people/${WORKSPACE}/requests/${MILAN}/end`].map(actWords)).toEqual([
+    expect(["GET /requests", `GET /people/${WORKSPACE}/requests`, `POST /people/${WORKSPACE}/requests`, `POST /people/${WORKSPACE}/requests/${MILAN}/file`, `POST /people/${WORKSPACE}/requests/${MILAN}/keep`, `POST /people/${WORKSPACE}/requests/${MILAN}/end`].map(actWords)).toEqual([
       "Looked at the requests about personal data",
       "Looked at what a person asked about their data",
       "Wrote down a request about personal data",
       "Made the file with the data of a person",
+      "Took back that an account is to be deleted",
       "Ended a request about personal data",
     ]);
   });

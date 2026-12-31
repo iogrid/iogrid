@@ -22,13 +22,14 @@ import (
 //	POST /api/v1/admin/people/{id}/requests                      201 {"id"}; 409 is_open
 //	     {"kind":"see|erase", "arrived":"2026-12-31", "reason":"how we know that it is them"}
 //	POST /api/v1/admin/people/{id}/requests/{request}/file       200 what we keep about them (dataFile); 409 has_ended
-//	POST /api/v1/admin/people/{id}/requests/{request}/erase      201 {"ends_at"}; 409 with what stands in the way as its code
-//	     {"gives_up":"0"}
+//	POST /api/v1/admin/people/{id}/requests/{request}/erase      201 {"ends_at", "mailed"}; 409 with what stands in the way as
+//	     {"gives_up":"0"}                                            its code. "mailed": the person gets a mail about it
+//	POST /api/v1/admin/people/{id}/requests/{request}/keep       204 that is taken back; 409 not_set, has_begun, their_own
 //	POST /api/v1/admin/people/{id}/requests/{request}/end        204; 409 has_ended, is_set, no_file
 //	     {"how":"answered|refused|withdrawn", "reason":"…"}
 //
 // The register is in identity-svc. An account is deleted in one way only, the one of leaving.go: seven days, in which its
-// owner can still keep it, and then LeavingRound.
+// owner can still keep it, and then LeavingRound. What one of us has set one of us can take back in that time.
 
 // RequestsOf passes a call about the requests of one person on to identity-svc.
 func (a *API) RequestsOf(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +177,7 @@ func (a *API) ErasePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	var set struct {
 		EndsAt time.Time `json:"ends_at"`
+		Mailed bool      `json:"mailed"`
 	}
 	if err := tell(r.Context(), "identity-svc", a.Clients.IdentityRaw, http.MethodPost, "/internal/v1/users/"+one.User.String()+"/leaving",
 		map[string]any{"gives_up": givesUp, "by": by}, &set); err != nil {
@@ -183,6 +185,19 @@ func (a *API) ErasePerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, set)
+}
+
+// KeepPerson takes that back. The request is open again.
+func (a *API) KeepPerson(w http.ResponseWriter, r *http.Request) {
+	one, by, ok := a.aboutRequest(w, r)
+	if !ok {
+		return
+	}
+	if err := a.tellRequest(r.Context(), one, "/keep", map[string]string{"by": by}); err != nil {
+		writeTold(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // theirWayOut is wayOut in words for whoever does it for somebody else.

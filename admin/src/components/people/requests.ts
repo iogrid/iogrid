@@ -84,6 +84,7 @@ const STEPS: Record<string, string> = {
   came: "It came",
   file: "Made the file",
   set: "Set the account to be deleted",
+  kept: "Took that back: the account stays",
   begun: "The deletion began",
   answered: "Answered",
   erased: "Everything was erased",
@@ -93,6 +94,9 @@ const STEPS: Record<string, string> = {
 const BY_ITSELF = ["begun", "erased"];
 
 export const stepWords = (s: Step) => `${STEPS[s.what] ?? s.what}, ${s.who ?? (BY_ITSELF.includes(s.what) ? "by itself" : "by themselves on the website")}`;
+
+/** Whether one of us has set the account to be deleted. What a person sets on the website only they take back. */
+export const setByUs = (r: DataRequest) => r.state === "set" && !!r.steps?.findLast((s) => s.what === "set")?.who;
 
 /** "2 people wait for an answer about their data", for whoever looks at the day. */
 export function waitWords(all: DataRequest[], now = Date.now()): string {

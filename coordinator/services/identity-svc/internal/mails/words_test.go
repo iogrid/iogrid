@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
@@ -32,6 +33,7 @@ var examples = []struct {
 	{"paid-test", news.Paid, facts{Facts: news.Facts{Test: true}}, "Your GRID are here"},
 	{"invited", Invited, facts{}, "You are invited"},
 	{"opened", Opened, facts{What: "vpn", Page: "/vpn"}, "The VPN is open"},
+	{"leaves", Leaves, facts{At: time.Date(2027, 1, 8, 1, 20, 0, 0, time.FixedZone("", 4*3600))}, "Your account will be deleted"},
 }
 
 // advertising are words that a filter of spam counts. The sign-in codes leave from the same sender:
@@ -134,6 +136,7 @@ func TestWrite_NothingIsMissing(t *testing.T) {
 		"no minutes":       {news.Low, facts{}},
 		"no day":           {news.Kept, facts{Facts: news.Facts{Day: "soon"}}},
 		"nothing opens":    {Opened, facts{Page: "/"}},
+		"no moment":        {Leaves, facts{}},
 		"a page elsewhere": {Opened, facts{What: "vpn", Page: "//evil.example"}},
 	} {
 		if w, err := write(c.kind, c.facts, site); err == nil && !strings.Contains(w.Text, site) {

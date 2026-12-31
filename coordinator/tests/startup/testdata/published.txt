@@ -283,6 +283,7 @@ gateway-bff GET /api/v1/admin/people/{id}/requests fault
 gateway-bff POST /api/v1/admin/people/{id}/requests fault {"kind":"see","arrived":"{today}","reason":"r"}
 gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/file fault {}
 gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/erase fault {"gives_up":"0"}
+gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/keep fault {}
 gateway-bff POST /api/v1/admin/people/{id}/requests/{request}/end fault {"how":"refused","reason":"r"}
 gateway-bff POST /api/v1/transparency/publish 202 {"year":2026,"quarter":3}
 gateway-bff GET /api/v1/workspaces fault
