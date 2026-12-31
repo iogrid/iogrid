@@ -70,10 +70,11 @@ struct Identity {
         return String(repeating: "0", count: 16 - digits.count) + digits
     }
 
-    /// The first 16 bytes of the SHA-256 of the number, in the form of a random UUID (RFC 4122, version 4).
+    /// As our server makes it from the number (billing-svc, deriveConsumerWorkspaceID): a UUID of version 5 (RFC 4122).
     static func customer(of number: String) -> String {
-        var b = Array(SHA256.hash(data: Data(number.utf8)).prefix(16))
-        b[6] = b[6] & 0x0F | 0x40
+        let space = withUnsafeBytes(of: UUID(uuidString: "6F3B27AA-9B41-5F10-8D6E-1C2A90B4E8D3")!.uuid) { Data($0) }
+        var b = Array(Insecure.SHA1.hash(data: space + Data(number.utf8)).prefix(16))
+        b[6] = b[6] & 0x0F | 0x50
         b[8] = b[8] & 0x3F | 0x80
         let hex = b.map { String(format: "%02x", $0) }.joined()
         return [(0, 8), (8, 4), (12, 4), (16, 4), (20, 12)].map { String(hex.dropFirst($0.0).prefix($0.1)) }.joined(separator: "-")

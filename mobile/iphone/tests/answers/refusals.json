@@ -1,0 +1,117 @@
+{
+  "no_address": {
+    "status": 400,
+    "answer": {
+      "code": "invalid_argument",
+      "message": "this is not one bare e-mail address"
+    }
+  },
+  "wrong_code": {
+    "status": 403,
+    "answer": {
+      "code": "permission_denied",
+      "message": "store: this is not the code"
+    }
+  },
+  "old_code": {
+    "status": 410,
+    "answer": {
+      "code": "not_found",
+      "message": "store: there is no code here that is still good"
+    }
+  },
+  "too_many_tries": {
+    "status": 429,
+    "answer": {
+      "code": "rate_limited",
+      "message": "store: this code had too many wrong tries"
+    }
+  },
+  "not_invited": {
+    "status": 401,
+    "answer": {
+      "code": "unauthenticated",
+      "message": "auth: only invited people can sign in for now, and this address is not invited"
+    }
+  },
+  "too_many_codes": {
+    "status": 429,
+    "answer": {
+      "code": "rate_limited",
+      "message": "store: too many sign-in codes were asked for in the last hour"
+    }
+  },
+  "not_sold": {
+    "status": 404,
+    "answer": {
+      "code": "not_offered",
+      "message": "a month of the VPN is not sold here yet"
+    }
+  },
+  "not_enough": {
+    "status": 402,
+    "answer": {
+      "code": "insufficient_credit",
+      "message": "not enough credit",
+      "needed": "60000000000",
+      "available": "0"
+    }
+  },
+  "not_that_many": {
+    "status": 400,
+    "answer": {
+      "code": "amount_not_sold",
+      "message": "One purchase is a whole number of GRID from 10 to 1000. Nothing was charged. You can buy as often as you like."
+    }
+  },
+  "not_hers": {
+    "status": 403,
+    "answer": {
+      "code": "workspace_forbidden",
+      "message": "you are not a member of this workspace"
+    }
+  },
+  "no_ping": {
+    "status": 503,
+    "answer": {
+      "code": "billing_unavailable",
+      "message": "this did not work just now, and it is not your fault: please try again in a moment (fault 9a304a58)"
+    }
+  },
+  "new_price": {
+    "status": 409,
+    "answer": {
+      "code": "price_changed",
+      "message": "a month costs more now",
+      "needed": "60000000001"
+    }
+  },
+  "used_by_another": {
+    "status": 409,
+    "answer": {
+      "code": "failed_precondition",
+      "message": "this month was used by somebody else"
+    }
+  },
+  "too_many_topups": {
+    "status": 409,
+    "answer": {
+      "code": "too_many_topups",
+      "message": "too many payments of this workspace are not finished: pay one, or wait until it expires"
+    }
+  },
+  "frozen": {
+    "status": 403,
+    "answer": {
+      "code": "account_frozen",
+      "message": "an operator has frozen this workspace"
+    }
+  },
+  "signed_out": {
+    "status": 401,
+    "answer": {
+      "code": "unauthenticated",
+      "message": "auth: invalid refresh token"
+    }
+  }
+}
