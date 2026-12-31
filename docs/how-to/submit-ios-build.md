@@ -36,8 +36,9 @@ Actions as a secret. Never commit it.
 
 ## From your own machine
 
-Install the tool (Linux and macOS), then build. From `v0.1.6-cli` on it does all that is
-written here (`iogrid version`). An older one brings nothing back from a build that failed, cannot
+Install the tool (Linux and macOS), then build. `v0.1.6-cli` (`iogrid version`) does all that is
+written here but two things, which need a newer one: [`--test`](#run-your-tests), and the errors at the
+end. One from before it brings nothing back from a build that failed, cannot
 [check who made the files](#check-who-made-the-files), and does not send an order again whose
 answer was lost.
 
@@ -102,7 +103,8 @@ that ioGrid refused. And 123 says that the results are not signed as you
     name comes. The tool names them each time, so that you do not take an old picture for a new one.
 - **Who failed, and on what:** the last line has the exit code and one word for who failed,
   such as `command` or `machine`. Before it stand the versions of Xcode, its iOS SDK and macOS
-  and the simulators that the build had. [The API](#when-a-build-has-failed) has both too.
+  and the simulators that the build had, and the errors that the log names, up to 50, with file and
+  line. [The API](#when-a-build-has-failed) has all of it too.
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
   comes from your environment. It is encrypted at our side, given to the one Mac that
   runs the build, deleted when the build ends, and shown as `***` in the log.
@@ -120,6 +122,40 @@ that ioGrid refused. And 123 says that the results are not signed as you
     results. From then on the build needs no tool any more, and Ctrl-C only ends the tool.
 
 `iogrid build --help` has all options.
+
+## Run your tests
+
+You need no command for it, only the name of the scheme:
+
+```bash
+iogrid build --test App
+iogrid build --test App --device 'iPhone 17' --project-directory ios
+```
+
+The Mac starts a simulated iPhone, runs `xcodebuild test` on it and films it. Without
+`--device` it is the newest iPhone that the Mac has; if it has none of the name that you give, the
+build fails and the log says which there are. The exit code is the one of `xcodebuild`: 0 when all tests
+pass. These come back, among the results or, when a test fails, in `iogrid-results-on-failure/`:
+
+| File | |
+|---|---|
+| `tests.xcresult.zip` | the report. Unpacked, it opens in Xcode |
+| `tests.mp4` | the film of the iPhone, from before `xcodebuild` begins until it ends |
+| `<test>-<name>.png` | the screenshots of the tests under the name that the test gave them, the first 48; the others are in the report |
+
+- **For screenshots** the test has to keep them: an `XCTAttachment(screenshot:)` with the `lifetime` `.keepAlways`, or
+  Xcode throws them away when the test passes.
+- **The folder** has to have the project, the workspace or the `Package.swift` in it. If there is one workspace, that is
+  used. Share the scheme (in Xcode: Manage Schemes, "Shared") and commit it, or the Mac may not know it.
+- **The tests run one after another** on this one iPhone, or the film would not have them all.
+- **If your project needs something first**, such as `npm ci` or `pod install`, write the whole command yourself with
+  `--command`. The one that the tool sends is
+  [`test-scheme.sh`](../../cmd/iogrid/test-scheme.sh), to copy from. `--command` and `--test` together are an error.
+- **After the time limit** the film may not play, and the report may not open: see `--timeout`.
+- `--result` and `--result-on-failure` name other files instead of these.
+
+In the GitHub action `test-scheme` stands in place of `command`, and `test-device` names the iPhone. For Android see
+[Test in a phone, with a film](./build-an-android-app.md#test-in-a-phone-with-a-film).
 
 ## Show the app in the browser
 
@@ -173,7 +209,8 @@ Name the action by a commit, as any action that sees your secrets. It fetches th
 released `iogrid` tool in the version and with the checksum that are written in its file
 [`tool`](../../.github/actions/ios-build/tool). `results-on-failure` and `signed-by` need a
 commit in which that file names `v0.1.6-cli` or newer: an older tool brings no files of a failed
-build and does not say so, and with `signed-by` it builds nothing.
+build and does not say so, and with `signed-by` it builds nothing. `test-scheme` needs one with a newer
+version than that, or it builds nothing.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build. If GitHub ends the job without telling the tool, ioGrid does it about 8

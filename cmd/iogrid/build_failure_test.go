@@ -8,7 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -484,6 +487,45 @@ func TestOnFailure_OlderService(t *testing.T) {
 	}
 	if n := len(slices.Compact(slices.Clone(s.keys))); n != 1 || s.got.ArtifactPathsOnFailure == nil {
 		t.Errorf("another field: ordered with %d keys, at last %+v", n, s.got)
+	}
+}
+
+// What went wrong stands at the end, and not only somewhere in the log.
+func TestBuild_NamesTheErrors(t *testing.T) {
+	var view buildView
+	if err := json.Unmarshal([]byte(`{"status": "failed", "exit_code": 65, "failure": "command", "errors": [
+		{"text": "error: cannot find 'x' in scope", "file": "App/View.swift", "line": 12}, {"text": "** BUILD FAILED **"}]}`), &view); err != nil {
+		t.Fatal(err)
+	}
+	_, c, said := startService(t, view)
+	if code := runBuild(context.Background(), c, &buildOptions{attach: "b1"}, io.Discard); code != 65 {
+		t.Errorf("exit code %d", code)
+	}
+	if want := "errors in the log:\n  App/View.swift:12: error: cannot find 'x' in scope\n  ** BUILD FAILED **\n" +
+		"the build failed (exit code 65, failure: command)\n"; !strings.HasSuffix(said.String(), want) {
+		t.Errorf("it says\n%s", said)
+	}
+}
+
+// The limit of a key for a day does not pass within the minutes in which the tool would ask again.
+func TestSubmit_LimitOfTheKey(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, `{"error": "daily_limit_reached", "message": "the limit of this key is reached"}`)
+	}))
+	defer srv.Close()
+	dir, said := t.TempDir(), &strings.Builder{}
+	write(t, dir, "a.swift", "x")
+	c := newBuildClient(srv.URL, "key", func(format string, args ...any) { fmt.Fprintf(said, format+"\n", args...) })
+	o := &buildOptions{dir: dir, out: filepath.Join(dir, "out"), command: "make"}
+	if code := runBuild(context.Background(), c, o, io.Discard); code != exitService || asked != 1 {
+		t.Errorf("exit code %d after %d tries", code, asked)
+	}
+	if !strings.HasSuffix(said.String(), "\nthe limit of this key is reached\n") {
+		t.Errorf("it says\n%s", said)
 	}
 }
 
