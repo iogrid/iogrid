@@ -3415,6 +3415,30 @@ async fn a_mac_that_only_dozes_takes_nothing() {
     drop(program);
 }
 
+// Its owner lets it sleep between two orders. While it builds it stays awake all the same.
+#[tokio::test]
+async fn a_mac_that_may_sleep_is_held_for_a_build_only() {
+    let mac = Mac::new();
+    let sleeps = mac.path("may-sleep");
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings());
+    let runner = runner.sleeps_when(move || sleeps.exists());
+    let service = Service::new(Vec::new()).await;
+    let program = mac.start_runner(runner, &service);
+    wait_for("its hold", || mac.held() == 1).await;
+    mac.write("may-sleep", "");
+    wait_for("the word of its owner", || mac.held() == 0).await;
+    assert!(!mac.path("awake").exists());
+    service.give(vec![build(ONE, "true")]);
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["status"], json!("succeeded"), "{end}");
+    let holds = mac.read("awake").lines().count();
+    assert_eq!(holds, 1, "it could sleep in the middle of a build");
+    assert_eq!(mac.held(), 0, "held awake against his word");
+    std::fs::remove_file(mac.path("may-sleep")).unwrap();
+    wait_for("his other word", || mac.held() == 1).await;
+    drop(program);
+}
+
 // He pauses it while an order is already on its way to it.
 #[tokio::test]
 async fn an_order_for_a_mac_that_was_just_paused_goes_back() {

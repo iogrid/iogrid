@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod awake;
 pub mod capability_report;
 pub mod connect;
 #[cfg(unix)]
@@ -181,6 +182,10 @@ pub struct DaemonConfig {
     /// mains power.
     #[serde(default)]
     pub keep_awake: bool,
+    /// The owner has said that this Mac may sleep although it takes builds: it hears of no order then. `false` in
+    /// `keep_awake` does not say that, because every file has it.
+    #[serde(default)]
+    pub may_sleep: bool,
     /// VPN-542 (#542): VPN module configuration. `None` means
     /// disabled — pure SOCKS5 mode (the legacy default). The CLI
     /// flags `--vpn-svc / --vpn-listen-addr / --stun-server /
@@ -294,6 +299,7 @@ impl Default for DaemonConfig {
             ios_without_home_address: false,
             ios_min_free_gb: default_ios_min_free_gb(),
             keep_awake: false,
+            may_sleep: false,
             vpn: VpnConfig::default(),
         }
     }
@@ -316,6 +322,27 @@ impl DaemonConfig {
             state_dir: state_dir.to_path_buf(),
             ..Self::default()
         })
+    }
+
+    /// What the owner has said about a Mac on its charger: it stays awake, or it may sleep. `None`: nothing, and
+    /// then it stays awake as long as it takes builds.
+    pub fn stays_awake(&self) -> Option<bool> {
+        match (self.keep_awake, self.may_sleep) {
+            (true, _) => Some(true),
+            (false, true) => Some(false),
+            (false, false) => None,
+        }
+    }
+
+    /// The same as [`Self::stays_awake`], from now on.
+    pub fn stay_awake(&mut self, on: bool) {
+        self.keep_awake = on;
+        self.may_sleep = !on;
+    }
+
+    /// Whether it takes builds.
+    pub(crate) fn builds(&self) -> bool {
+        self.ios_runner != iogrid_workload_ios::RunnerChoice::Off || self.android_builds
     }
 
     /// What the builds on this machine get.
@@ -552,7 +579,13 @@ impl Supervisor {
         let why = move || why_paused(&paused);
         let connector = Arc::new(connect::Connector::new(&config, renewal.clone()));
         let changes = connector.clone();
-        let ios = ios.ok().map(|r| r.pause_when(why).with_changes(changes));
+        let awake = connector.awake().clone();
+        let may_sleep = move || awake.may_sleep();
+        let ios = ios.ok().map(|r| {
+            r.pause_when(why)
+                .sleeps_when(may_sleep)
+                .with_changes(changes)
+        });
         let builds = ios.as_ref().map(|r| r.workload_types());
         let filter = Arc::new(InMemoryFilter::new());
         let bridge = BridgeState::default()
@@ -711,9 +744,11 @@ impl Supervisor {
         self.state = SupervisorState::Connected;
         let mut tasks: JoinSet<anyhow::Result<()>> = JoinSet::new();
 
-        if self.config.keep_awake {
-            keep_awake();
-        }
+        let awake = self.connector.awake().clone();
+        tasks.spawn(async move {
+            awake.run().await;
+            Ok(())
+        });
 
         // Help with signing in, which only the service of a Mac has.
         #[cfg(target_os = "macos")]
@@ -1539,21 +1574,6 @@ async fn get_tools(
         tokio::time::sleep(pause).await;
         pause = (2 * pause).min(Duration::from_secs(3600));
     }
-}
-
-/// Keep a Mac awake for as long as this process lives. `caffeinate -s` only
-/// holds on mains power, so a laptop on battery still sleeps.
-fn keep_awake() {
-    #[cfg(target_os = "macos")]
-    match tokio::process::Command::new("/usr/bin/caffeinate")
-        .args(["-s", "-w", &std::process::id().to_string()])
-        .spawn()
-    {
-        Ok(_) => tracing::info!("this Mac stays awake while iogridd runs on mains power"),
-        Err(e) => tracing::warn!(error = %e, "keep_awake is set but caffeinate does not start"),
-    }
-    #[cfg(not(target_os = "macos"))]
-    tracing::warn!("keep_awake only works on macOS; set the sleep mode in this system's settings");
 }
 
 /// What gets into the log: `RUST_LOG`, or `info`. The library of the line writes down at `trace` all that goes over
