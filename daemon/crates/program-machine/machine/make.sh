@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the disk that the small machine of a customer's program starts from (docs/adr/0027).
+# Makes the disk that the small machine of a customer's program starts from (docs/adr/0025).
 #
 #   make.sh <iogrid-machine, static, for arm64> <the disk to write>
 #

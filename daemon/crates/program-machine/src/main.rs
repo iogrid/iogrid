@@ -1,4 +1,4 @@
-//! The only program in the small machine (docs/adr/0027). Its kernel starts it first; it starts itself twice
+//! The only program in the small machine (docs/adr/0025). Its kernel starts it first; it starts itself twice
 //! more, to lock the customer's program in.
 
 #![forbid(unsafe_code)]

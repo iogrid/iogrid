@@ -2,6 +2,8 @@
 
 Date: 2026-12-30. Refs #864. Builds on [ADR 0014](./0014-programs-on-somebodys-computer.md) (programs, places), [ADR 0001](./0001-ios-build-isolation.md) (Tart, and who starts it), [ADR 0015](./0015-the-line.md) (how a request comes) and [ADR 0022](./0022-what-keeps-content-from-the-owner.md) (guard 1, and point 3: the machine makes the key). What a place has to hold: [`programs-v1.md`](../contracts/programs-v1.md), section 8.
 
+It was number 0025 at first. The sources of the disk `program-machine-4` still say so: a test compares them with what the disk was made of, so they change with the next disk.
+
 ## Decision
 
 The place "tart" starts one Linux machine for each run and deletes it afterwards. Its own kernel is the lock. launchd starts it, as it starts the machines of builds; it is never a child of iogridd.

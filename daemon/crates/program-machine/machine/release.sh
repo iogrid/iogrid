@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the folder of a release of the machine for customers' programs on a Mac (docs/adr/0027): the disk that every
+# Makes the folder of a release of the machine for customers' programs on a Mac (docs/adr/0025): the disk that every
 # Mac fetches, and beside it what the licences of its parts ask to give on with it. All files of the folder go into the
 # public release that daemon/crates/core/src/program_machine.rs names.
 #
@@ -78,7 +78,7 @@ tar -C "$work" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$
 
 cat >"$to/README.txt" <<END
 $name is the small Linux machine in which a customer's program runs on a Mac with ioGrid. iogridd fetches it by
-itself. What it is and what it keeps apart: docs/adr/0027-a-customers-program-on-a-mac.md in
+itself. What it is and what it keeps apart: docs/adr/0025-a-customers-program-on-a-mac.md in
 https://github.com/iogrid/iogrid
 
 The kernel, the boot loader, mke2fs, dmsetup and their libraries are those of Debian 13, unchanged. Their sources,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the real small machine (docs/adr/0027) in an emulator and tries what docs/contracts/programs-v1.md promises
+# Starts the real small machine (docs/adr/0025) in an emulator and tries what docs/contracts/programs-v1.md promises
 # in section 8, points 1 to 5. It needs a Linux computer, no root and no /dev/kvm.
 #
 #   emulator.sh <iogrid-machine, static, for arm64> <vhost-device-vsock> <a folder for what it makes> [<one trial>...]
