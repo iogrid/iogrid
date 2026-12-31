@@ -703,7 +703,7 @@ ON CONFLICT (user_id) DO UPDATE SET ends_at = now(), next_at = now(), gives_up =
 
 ### Mails that people need
 
-`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, a payment took longer, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
+`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, GRID that somebody bought are here, an address was invited, something has opened ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
 
 - **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
 - **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.

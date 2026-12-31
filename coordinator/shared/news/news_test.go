@@ -17,20 +17,20 @@ import (
 	"github.com/google/uuid"
 )
 
-// A Teller asks again about what got no answer, not about what has one, and one event that is not
-// taken does not keep the others back.
 // A mail lies open on its way and in the mailbox. So no service can tell a word that somebody has typed, or an
-// amount: how many minutes, and which day, is all that there is a place for.
+// amount: how many minutes, which day, and two things of a payment that are so or not, is all that there is a place for.
 func TestAMailHasNoContent(t *testing.T) {
 	var has []string
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Facts]()) {
 		has = append(has, f.Name+" "+f.Type.String())
 	}
-	if want := []string{"Minutes int", "Day string"}; !slices.Equal(has, want) {
+	if want := []string{"Minutes int", "Day string", "Late bool", "Test bool"}; !slices.Equal(has, want) {
 		t.Errorf("an event has %q, want %q: what is new here stands in a mail", has, want)
 	}
 }
 
+// A Teller asks again about what got no answer, not about what has one, and one event that is not
+// taken does not keep the others back.
 func TestTeller(t *testing.T) {
 	var asked []string
 	answers := map[string]string{}
