@@ -1043,6 +1043,7 @@ func TestCreateAPIKey_ForBuilds(t *testing.T) {
 		"with a limit":         {`,"scope":"builds","daily_limit":"30000000000"`, http.StatusCreated, `"daily_limit":"30000000000"`},
 		"a limit for the rest": {`,"daily_limit":"1"`, http.StatusBadRequest, "daily_limit"},
 		"a limit below zero":   {`,"scope":"builds","daily_limit":"-1"`, http.StatusBadRequest, "daily_limit"},
+		"a limit of nothing":   {`,"scope":"builds","daily_limit":"0"`, http.StatusBadRequest, "Without it the key has no limit"},
 		"for programs":         {`,"scope":"programs"`, http.StatusBadRequest, "scope"},
 	} {
 		w := httptest.NewRecorder()
