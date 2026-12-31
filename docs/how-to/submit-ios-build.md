@@ -58,7 +58,8 @@ does; the others are from your command. The exit code is the one of your command
 that it ran out of time, 125 that ioGrid could not do its part, 130 that the build was
 cancelled, 2 that nothing was built: a wrong option, a file that looks like a key, or an order
 that ioGrid refused. And 123 says that the results are not signed as you
-[asked for](#check-who-made-the-files). Your command can end with one of these numbers too
+[asked for](#check-who-made-the-files), and 122 that the app did not get to
+[TestFlight](./submit-ios-app-to-testflight.md). Your command can end with one of these numbers too
 (`xargs` knows 123): the text of the tool says who it was.
 
 - **No word about signing** is in this command: an app for the simulator needs no certificate,
@@ -142,8 +143,11 @@ pass. These come back, among the results or, when a test fails, in `iogrid-resul
 | File | |
 |---|---|
 | `tests.xcresult.zip` | the report. Unpacked, it opens in Xcode |
-| `tests.mp4` | the film of the iPhone, from before `xcodebuild` begins until it ends |
+| `tests.mp4` | the film of the iPhone, from before `xcodebuild` begins until it ends. Above 300 MB it does not come back, and the log says so |
 | `<test>-<name>.png` | the screenshots of the tests under the name that the test gave them, the first 48; the others are in the report |
+
+The film and the screenshots also play and show on the page of the build: open "Builds" on the website and choose it. Only
+members of your account see them there, as long as we keep the results.
 
 - **For screenshots** the test has to keep them: an `XCTAttachment(screenshot:)` with the `lifetime` `.keepAlways`, or
   Xcode throws them away when the test passes.
@@ -397,6 +401,10 @@ each as `NAME=${{ secrets.NAME }}` in `secrets`.
 **On the iPhone itself.** For your own iPhone you need no computer and no certificate: see the
 next section.
 
+**Never put your key for App Store Connect (`AuthKey_….p8`) into a build,** neither as a file nor as a secret. A build does not
+need it: ioGrid [sends the signed app to TestFlight](./submit-ios-app-to-testflight.md) from its own service, and the key
+reaches no Mac.
+
 ### What the owner of a Mac could see
 
 The VM runs on a machine that somebody else controls. While your build runs, a
@@ -538,6 +546,8 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `GET /v1/builds/{id}/artifacts-on-failure/{name}` | the same for a file of a failed build |
 | `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone), or [on an Android phone](./build-an-android-app.md#3-get-the-link) |
+| `POST /v1/builds/{id}/testflight`, `GET /v1/builds/{id}/testflight` | [sends the app to TestFlight](./submit-ios-app-to-testflight.md) in your own Apple account, and says how that stands |
+| `PUT`, `GET`, `DELETE /v1/apple-key` | the key for that: gives it, says which one is there, deletes it |
 | `PUT /v1/builds/{id}/signed/{name}` | takes back [an app for Android that you have signed](./build-an-android-app.md#3-get-the-link) |
 | `GET /v1/builds/{id}/install-links` | what became of the links |
 | `DELETE /v1/builds/{id}/install-links/{link}`, `DELETE /v1/builds/{id}/install-links` | takes back one link, or all of the build with the file (`?file=<name>`: of one result) |

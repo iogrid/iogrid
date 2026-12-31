@@ -53,6 +53,13 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/customer/builds/{id}/install-links?workspace_id=`    | The links for a build and what became of them, without the links themselves. |
 | DELETE | `/customer/builds/{id}/install-links?workspace_id=&file=` | Takes back everything that a build, or one result of it, has on iPhones. |
 | DELETE | `/customer/builds/{id}/install-links/{link}?workspace_id=` | Takes one link back, or ends the installation from it.        |
+| GET    | `/customer/builds/{id}?workspace_id=`                  | One build, with the names of its film and pictures.              |
+| GET    | `/customer/builds/{id}/shown/{name}?workspace_id=`     | The film or a picture itself. Supports `Range`.                  |
+| POST   | `/customer/builds/{id}/testflight`                     | Sends its app to TestFlight in the customer's own Apple account ([ADR 0031](../../../docs/adr/0031-to-the-customers-own-testflight.md)). Owner or admin. |
+| GET    | `/customer/builds/{id}/testflight?workspace_id=`       | How that stands, and what Apple says.                            |
+| PUT    | `/customer/apple-key`                                  | Takes the Apple key for it. Owner or admin. It goes on to build-gateway and stays nowhere here. |
+| GET    | `/customer/apple-key?workspace_id=`                    | Which key there is: ID, kind and date, never the key.            |
+| DELETE | `/customer/apple-key?workspace_id=`                    | Deletes it. Owner or admin.                                      |
 
 ### Admin (`/admin`) — `ADMIN` role required
 
