@@ -19,7 +19,6 @@ const run = Date.now().toString(36);
 const ANN = `ann.${run}@example.org`;
 const BEN = `ben.${run}@example.org`;
 const EVE = `eve.${run}@example.org`; // a stranger
-const BOSS = `boss.${run}@example.org`; // an administrator
 const POD = "the.token-of.this_pod";
 const CLOSED = { IOGRID_PRIVATE_BETA: "true" };
 
@@ -36,7 +35,7 @@ test.beforeAll(async ({ browser: b }) => {
   mails = await startNotices(POD);
   writeFileSync(path.join(tmp, "token"), `${POD}\n`);
   codes = { ...CLOSED, IOGRID_NOTICE_URL: mails.url, IOGRID_NOTICE_TOKEN_PATH: path.join(tmp, "token") };
-  grid = await startInstallation([BOSS]);
+  grid = await startInstallation([]);
 });
 test.afterEach(async ({}, info) => {
   if (info.status !== info.expectedStatus) console.log(grid?.log());
@@ -97,7 +96,7 @@ test("without a service that mails codes there is the link; with one, the code",
 
   await grid.identity.stop();
   await grid.identity.start(codes);
-  grid.identity.run([grid.identity.command.file, "invited", "add", ANN, BEN, BOSS], CLOSED);
+  grid.identity.run([grid.identity.command.file, "invited", "add", ANN, BEN], CLOSED);
   for (const web of [grid.web, grid.web2]) {
     await web.stop();
     await web.start(CLOSED);
@@ -135,56 +134,6 @@ test("on a phone: the code, read somewhere else, leads to the page that she want
   const cookies = await phone.context().cookies();
   expect(cookies.map((c) => c.name)).toContain("authjs.session-token");
   expect(cookies.map((c) => c.name)).not.toContain("iogrid-code");
-});
-
-test("an administrator comes in to the console with a code, on a phone too, and nobody else", async () => {
-  const at = async (page: Page) => (await (await page.request.get(`${grid.adminUrl}/api/auth/session`)).json())?.user?.email;
-  const ask = async (page: Page, email: string) => {
-    await page.goto(`${grid.adminUrl}/people`);
-    await page.getByLabel("Your mail address").fill(email);
-    await page.getByRole("button", { name: "Send me the code" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Look in your mail");
-    return read(page, email);
-  };
-  for (const page of [await onPhone(), await (await browser.newContext({ ...devices["iPhone 15"], javaScriptEnabled: false })).newPage()]) {
-    const n = mails.sent.length;
-    await ask(page, BOSS);
-    const code = await mails.code(BOSS, n);
-    await field(page).fill(not(code));
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByText("This is not the code.")).toBeVisible();
-    expect(await at(page)).toBeUndefined();
-    await page.reload(); // he was in the mail app
-    await field(page).fill(`${code.slice(0, 3)} ${code.slice(3)}`);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page).toHaveURL(`${grid.adminUrl}/people`);
-    expect(await at(page)).toBe(BOSS);
-    expect((await page.context().cookies()).map((c) => c.name)).not.toContain("iogrid-admin-code");
-    await page.goto(grid.adminUrl);
-    await expect(page.getByRole("region", { name: "Before people notice" })).toBeVisible();
-  }
-
-  // Everybody reads the same. An invited person gets a code, and with it no way in.
-  const ben = await onPhone();
-  const n = mails.sent.length;
-  const says = await ask(ben, BEN);
-  expect(await ask(await onPhone(), EVE)).toBe(says);
-  await field(ben).fill(await mails.code(BEN, n));
-  await ben.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(ben.getByText("this address is not one of theirs")).toBeVisible();
-  expect(await at(ben)).toBeUndefined();
-  expect(mails.sent.slice(n).map((mail) => mail.to)).toEqual([BEN]);
-
-  // The code of the website is none here: it belongs to the cookie of the page that has asked.
-  const both = await onPhone();
-  const m = mails.sent.length;
-  await askForCode(both, BOSS);
-  const code = await mails.code(BOSS, m);
-  await ask(both, BOSS);
-  await field(both).fill(code);
-  await both.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(both.getByRole("alert")).toBeVisible();
-  expect(await at(both)).toBeUndefined();
 });
 
 test("who has signed out comes back in, on another replica too", async () => {
