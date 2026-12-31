@@ -441,11 +441,9 @@
     width: auto;
     height: 1em;
   }
-  .os.win > svg {
-    height: 0.84em;
-  }
-  .os.linux > img {
-    height: 1.06em;
+  /* A device is as wide as its box. In a list all of them take the same room, so that the names begin in one line. */
+  .os.dev {
+    width: 1.25em;
   }
   .withos {
     display: flex;
@@ -453,11 +451,10 @@
     gap: 0.4em;
   }
   .withos > .os {
-    font-size: 1.15em;
+    font-size: 1.4em;
   }
-  /* The head is dark in light mode too, and Tux is black. */
-  .field.ink .os.linux > img {
-    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  th > .withos > .os {
+    font-size: 1.9em;
   }
   .w {
     flex: 1 1 200px;
@@ -852,12 +849,6 @@
   }
 }
 
-:where(.io) {
-  /* Tux is black: a light line around him */
-  .os.linux > img {
-    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
-  }
-}
 
 /* ---------- What only this app has. ---------- */
 :where(.io) {

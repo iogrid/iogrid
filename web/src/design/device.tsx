@@ -18,7 +18,7 @@ export function boxNamed(os: Os, names: string): Box | undefined {
   if (/book|laptop|thinkpad/i.test(names)) return "laptop";
   if (os !== "mac") return undefined;
   if (/imac/i.test(names)) return "imac";
-  if (/mac[ -]?(studio|pro)/i.test(names)) return "studio";
+  if (/studio|mac[ -]?pro/i.test(names)) return "studio";
   return /mini/i.test(names) ? "mini" : undefined;
 }
 

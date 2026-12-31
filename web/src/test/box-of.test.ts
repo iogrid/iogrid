@@ -12,6 +12,7 @@ it.each([
   ["Mac mini", "mini"],
   ["Office-iMac", "imac"],
   ["Mac-Studio-2", "studio"],
+  ["Studio Mac", "studio"],
   ["Macmini.local", "mini"],
 ])("a Mac named %s is a %s", (name, box) => expect(of(true, name)).toBe(box));
 
