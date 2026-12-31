@@ -16,8 +16,14 @@ const kindOf = (kind: string) => KINDS[kind] ?? kind;
 const stayed = (a: AiAnswers) => a.asked - a.left;
 
 /** What misses its goal says so in words too: a colour alone is not seen by everybody. */
-const Held = ({ missed, children }: { missed: boolean; children: React.ReactNode }) =>
-  missed ? <b style={{ color: "var(--bad)" }}>{children}, misses its goal</b> : children;
+const Held = ({ missed, says = "too slow", children }: { missed: boolean; says?: string; children: React.ReactNode }) =>
+  missed ? (
+    <b style={{ color: "var(--bad)" }}>
+      {children} <span style={{ display: "block" }}>{says}</span>
+    </b>
+  ) : (
+    children
+  );
 
 /** How the calls for AI ended, against the goals of the service. Sums only: nobody, and no word of anybody, can be seen here. */
 export function Answers({ report: { goals, spans, hours, days } }: { report: AiReport }) {
@@ -54,7 +60,7 @@ function Kind({ goal, spans }: { goal: AiGoal; spans: AiSpan[] }) {
       columns={[...spans.map((s) => spanName(s.hours)), "Goal"]}
       lines={[
         line("Asked", (a) => number(a.asked)),
-        line("Answered", (a) => <Held missed={a.misses.includes("answered")}>{share(a.answered, stayed(a))}</Held>, `${goal.answered_percent} %`),
+        line("Answered", (a) => <Held missed={a.misses.includes("answered")} says="too few">{share(a.answered, stayed(a), Math.floor)}</Held>, `${goal.answered_percent} %`),
         line("Refused, no computer was there", (a) => share(a.none, stayed(a))),
         line("Refused, all computers were at work", (a) => share(a.busy, stayed(a))),
         line("Broke off at a computer or at ioGrid", (a) => share(a.broken, stayed(a))),
@@ -86,7 +92,7 @@ function Times({ label, spans, name }: { label: string; spans: AiSpan[]; name: (
             <th scope="row" className="nw" style={{ fontWeight: 400 }}>{name(s)}</th>
             <td className="nw">{kindOf(a.kind)}</td>
             <td className="n">{number(a.asked)}</td>
-            <td className="n">{share(a.answered, stayed(a))}</td>
+            <td className="n">{share(a.answered, stayed(a), Math.floor)}</td>
             <td className="n">{a.first_nine_ms ? within(ms(a.first_nine_ms)) : ""}</td>
             <td className="n">{a.whole_nine_ms ? within(ms(a.whole_nine_ms)) : ""}</td>
           </tr>

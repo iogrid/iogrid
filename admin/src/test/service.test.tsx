@@ -34,7 +34,7 @@ beforeEach(() => {
       ],
       spans: [
         { begin: "2026-12-30T10:00:00Z", hours: 24, kinds: [ai("chat", { asked: 11, answered: 8, none: 1, broken: 1, left: 1, first_half_ms: 500, first_nine_ms: 10_000, whole_half_ms: 5_000, whole_nine_ms: 60_000, misses: ["answered", "first"] })] },
-        { begin: "2026-12-24T10:00:00Z", hours: 168, kinds: [ai("chat", { asked: 200, answered: 200, whole_half_ms: 5_000, whole_nine_ms: 10_000 }), ai("transcription", { asked: 4, answered: 4, whole_half_ms: 2_000, whole_nine_ms: 3_000 })] },
+        { begin: "2026-12-24T10:00:00Z", hours: 168, kinds: [ai("chat", { asked: 1_000, answered: 949, broken: 51, whole_half_ms: 5_000, whole_nine_ms: 10_000, misses: ["answered"] }), ai("transcription", { asked: 4, answered: 4, whole_half_ms: 2_000, whole_nine_ms: 3_000 })] },
       ],
       hours: [{ begin: "2026-12-31T08:00:00Z", hours: 1, kinds: [ai("chat", { asked: 1, left: 1 })] }],
       days: [
@@ -106,16 +106,16 @@ it("sets the answers of the AI against their goal", async () => {
   render(<Service />);
   expect(await lines("Answers to questions")).toEqual({
     "Answers to questions": ["24 hours", "7 days", "Goal"],
-    "Asked": ["11", "200", ""],
-    // Who went away before the end is no failure.
-    "Answered": ["8 (80 %), misses its goal", "200 (100 %)", "95 %"],
+    "Asked": ["11", "1,000", ""],
+    // Who went away before the end is no failure. 94.9 % is not 95 %.
+    "Answered": ["8 (80 %) too few", "949 (94 %) too few", "95 %"],
     "Refused, no computer was there": ["1 (10 %)", "0 (0 %)", ""],
     "Refused, all computers were at work": ["0 (0 %)", "0 (0 %)", ""],
-    "Broke off at a computer or at ioGrid": ["1 (10 %)", "0 (0 %)", ""],
+    "Broke off at a computer or at ioGrid": ["1 (10 %)", "51 (5 %)", ""],
     "Took too long and was stopped": ["0 (0 %)", "0 (0 %)", ""],
     "The customer went away before the end": ["1", "0", ""],
     "Half began within (first word)": ["1 s", "not known", ""],
-    "Nine of ten began within": ["10 s, misses its goal", "not known", "5 s"],
+    "Nine of ten began within": ["10 s too slow", "not known", "5 s"],
     "Half were whole within": ["5 s", "5 s", ""],
     "Nine of ten were whole within": ["1 min", "10 s", "1 min"],
   });

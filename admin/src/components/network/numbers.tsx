@@ -4,8 +4,8 @@ import { duration } from "./network";
 import { Table } from "./table";
 
 export const number = (n: number) => n.toLocaleString("en-US");
-/** "93 (98 %)". One that failed is never 100 % of the others. */
-export const share = (n: number, all: number) => (all ? `${number(n)} (${n === all ? 100 : Math.min(99, Math.round((n / all) * 100))} %)` : number(n));
+/** "93 (98 %)". One that failed is never 100 % of the others. What has a goal is rounded down: 94.9 % is not yet 95 %. */
+export const share = (n: number, all: number, round = Math.round) => (all ? `${number(n)} (${n === all ? 100 : Math.min(99, round((n / all) * 100))} %)` : number(n));
 export const within = (seconds?: number) => (seconds === undefined ? <span className="soft">not known</span> : duration(Math.max(1, Math.round(seconds))));
 export const ms = (value?: number) => (value === undefined ? undefined : value / 1000);
 export const spanName = (hours: number) => (hours === 24 ? "24 hours" : `${hours / 24} days`);
