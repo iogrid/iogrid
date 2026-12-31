@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
@@ -184,6 +185,31 @@ func TestWorkspaceHandler_CreateForwardsBody(t *testing.T) {
 	}
 	if stub.lastCreateReq.GetPlan() != identityv1.WorkspacePlan_WORKSPACE_PLAN_STARTER {
 		t.Errorf("plan mismatch: %v", stub.lastCreateReq.GetPlan())
+	}
+}
+
+// Who owns too many workspaces hears the same from both routes that make one: a code, and the words of
+// identity-svc with nothing in front of them.
+func TestWorkspace_TooManyInPlainWords(t *testing.T) {
+	const words = "one person can own 20 workspaces, so you cannot make another one"
+	w := newWorld(t)
+	w.api.WithCustomerOnboardStore(NewMemoryCustomerOnboardStore())
+	w.api.Workspaces = &stubWorkspaceClient{err: connect.NewError(connect.CodeFailedPrecondition, errors.New(words))}
+	for name, ask := range map[string]func(http.ResponseWriter){
+		"a workspace": func(rec http.ResponseWriter) {
+			w.api.CreateWorkspace(rec, makeAuthedReq(http.MethodPost, "/api/v1/workspaces", []byte(`{"name":"one more"}`)))
+		},
+		"a customer": func(rec http.ResponseWriter) {
+			w.api.OnboardCustomer(rec, withAuth(onboardCustomerReq(map[string]any{"handle": "one-more", "display_name": "One more"})))
+		},
+	} {
+		rec := httptest.NewRecorder()
+		ask(rec)
+		var said struct{ Code, Message string }
+		mustReadJSON(t, rec.Body, &said)
+		if rec.Code != http.StatusConflict || said.Code != "too_many_workspaces" || said.Message != words {
+			t.Errorf("%s: %d %+v", name, rec.Code, said)
+		}
 	}
 }
 

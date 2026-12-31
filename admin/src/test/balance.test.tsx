@@ -28,6 +28,8 @@ const get = vi.fn();
 const post = vi.fn();
 let history: object;
 beforeEach(() => {
+  // On a busy machine a test comes many seconds after the file was read, and "just now" is over by then.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
   history = { available: "1500000000", reserved: "30000000000", frozen: false, lines: [{ id: 1, at: now, kind: "grant", amount: "1500000000" }] };
   get.mockImplementation(async (path: string) => {
     if (path.endsWith("/balance")) return history;
@@ -54,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   get.mockReset();
   post.mockReset();

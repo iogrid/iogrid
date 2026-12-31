@@ -70,6 +70,14 @@ describe("money that is in no balance", () => {
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   }
 
+  /** As the ledger does it: what was ended does not wait any more, so the look after it does not have it. */
+  const ledgerEnds = () =>
+    post.mockImplementation(async (path: string) => {
+      const others = (all: object[]) => all.filter((one) => !path.endsWith(`/${(one as { id: number }).id}/close`));
+      [money, receipts] = [others(money), others(receipts)];
+      return {};
+    });
+
   const entry = {
     id: 7, transaction: "the signature", sender: "the wallet of a customer", amount: "300000000000",
     note: "seen on the chain", noted_by: "an operator", checked: true, created_at: now,
@@ -175,7 +183,7 @@ describe("money that is in no balance", () => {
     const other = "End 300 GRID, entry 8 without GRID";
     fireEvent.click(within(await screen.findByRole("form", { name: form, hidden: true })).getByLabelText("No"));
     type(form, "Why, for our record", "a play");
-    post.mockResolvedValue({});
+    ledgerEnds();
     submit(form);
     await waitFor(() => expect(screen.getByText("Ended without GRID.")).toBeInTheDocument());
     // It is done, so nobody can do it a second time from here.
@@ -252,7 +260,7 @@ describe("money that is in no balance", () => {
     const other = "End 2.4 USD, entry 9 from Ping without GRID";
     fireEvent.click(within(screen.getByRole("form", { name: form, hidden: true })).getByLabelText("No"));
     type(form, "Why, for our record", "a play");
-    post.mockResolvedValue({});
+    ledgerEnds();
     submit(form);
     await waitFor(() => expect(screen.getByText("Ended without GRID.")).toBeInTheDocument());
     fireEvent.click(within(screen.getByRole("form", { name: other, hidden: true })).getByLabelText(/^Yes/));

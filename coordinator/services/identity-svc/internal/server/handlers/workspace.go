@@ -203,14 +203,8 @@ func (h *WorkspaceHandler) CreateWorkspace(
 		Name:        name,
 		Plan:        plan,
 	}
-	// CreateWorkspace inserts the workspace row AND owner membership.
-	// We don't wrap in a transaction here because the only logical
-	// failure mode (workspace insert succeeds but membership fails) is
-	// degenerate and surfaces as an error — the workspace row is
-	// soft-deletable so an operator can clean it up. The auth flow's
-	// EnsurePersonalWorkspace runs inside its existing pgx.Tx.
-	if err := h.Store.CreateWorkspace(ctx, nil, w); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	if err := h.Store.AddWorkspace(ctx, w, mostOwned); err != nil {
+		return nil, teamConnect(err)
 	}
 	return connect.NewResponse(&identityv1.CreateWorkspaceResponse{
 		Workspace: workspaceToProto(w),
@@ -590,8 +584,8 @@ func (h *WorkspaceHandler) jsonCreateWorkspace(w http.ResponseWriter, r *http.Re
 		plan = store.PlanFree
 	}
 	ws := &store.Workspace{OwnerUserID: userID, Name: name, Plan: plan}
-	if err := h.Store.CreateWorkspace(r.Context(), nil, ws); err != nil {
-		writeFault(w, r, err)
+	if err := h.Store.AddWorkspace(r.Context(), ws, mostOwned); err != nil {
+		writeTeam(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, workspaceToJSON(ws))
