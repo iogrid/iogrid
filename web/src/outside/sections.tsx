@@ -3,7 +3,7 @@ import type { Route } from "next";
 import * as React from "react";
 
 import { ButtonLink, Out, Row, Rows } from "@/design";
-import { MAX_DAY, SOON, SOON_KEYS, TEST_MONEY, type SoonKey } from "@/content/products";
+import { MAX_DAY, SOON, SOON_KEYS, TEST_MONEY, type SoonKey, VPN } from "@/content/products";
 import { PriceBox } from "./price-box";
 
 const HOW = "https://github.com/iogrid/iogrid/blob/main/docs/how-to";
@@ -65,6 +65,13 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
       <div>
         <Title page={page}>What works today</Title>
         <Rows>
+          <Row mark="in" title="The VPN on your iPhone" more={`Online from another country with one tap. ${VPN.freeGB} GB a month are free.`}>
+            {page ? (
+              <Link className="txt" href={VPN.page as Route}>
+                See it
+              </Link>
+            ) : null}
+          </Row>
           <Row mark="in" title="A phone in your browser" more="Android opens in about 40 seconds, an iPhone in 2 to 3 minutes." />
           <Row mark="in" title="Showing your app to others" more="With a link, without an account.">
             {page ? <How to="show-an-app-in-the-browser" about="to show an app" /> : null}

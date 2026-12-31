@@ -8,7 +8,7 @@
     --soft: var(--muted-foreground);
     border-radius: 1.75rem;
     padding: 1.5rem 1.75rem;
-    box-shadow: 0 1.5rem 3.75rem -1.875rem rgba(4, 24, 30, 0.5);
+    box-shadow: 0 1.5rem 3.75rem -1.875rem rgba(2, 8, 30, 0.5);
     max-width: 34rem;
     margin-top: 24px;
   }
@@ -138,7 +138,7 @@
     overflow: auto;
     border-radius: 18px;
     padding: 16px 18px;
-    background: #0e1a1e;
+    background: #0a1330;
     color: #e6eeef;
     font: 400 0.875rem/1.55 var(--font-mono, ui-monospace, monospace);
     white-space: pre-wrap;

@@ -1,0 +1,456 @@
+/*
+ * The start page and the page of the VPN: the earth at night with the places of the network, the five services as cards,
+ * and the warm field of what one's own computer earns. Values come from src/styles/design-tokens.css.
+ */
+.outside {
+  min-height: 100svh;
+  background: var(--paper);
+  overflow-x: clip;
+}
+.outside > .top .lit {
+  fill: #2fd98a;
+}
+
+:where(.io) {
+  .btn.go {
+    background: linear-gradient(180deg, #a9e2ff, #38b6ff);
+    color: #04102b;
+    box-shadow: 0 10px 40px -12px rgba(56, 182, 255, 0.65);
+  }
+
+  /* the first screen */
+  .hero {
+    position: relative;
+    display: grid;
+    align-items: center;
+    min-height: min(100svh, 900px);
+    padding: 7rem var(--pad) 4rem;
+    overflow: clip;
+    isolation: isolate;
+    background: radial-gradient(110% 95% at 78% 42%, #10276b 0, #0a1742 34%, var(--paper) 72%);
+  }
+  .hero > .globe {
+    position: absolute;
+    z-index: -1;
+    left: calc(50% - 60px);
+    top: 52%;
+    width: clamp(900px, 84vw, 1240px);
+    translate: 0 -50%;
+  }
+  .globe canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    font-family: var(--fd);
+    cursor: grab;
+    touch-action: pan-y;
+  }
+  .globe canvas:active {
+    cursor: grabbing;
+  }
+  .tipp {
+    position: absolute;
+    translate: -50% calc(-100% - 16px);
+    padding: 8px 14px;
+    border-radius: 14px;
+    background: rgba(9, 18, 48, 0.86);
+    box-shadow: 0 0 0 1px rgba(169, 226, 255, 0.25);
+    backdrop-filter: blur(8px);
+    font-size: 0.9375rem;
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: none;
+    color: var(--soft);
+  }
+  .tipp b {
+    color: var(--ink);
+  }
+  .hero > .words1 {
+    max-width: 35rem;
+    display: grid;
+    gap: 1.375rem;
+    justify-items: start;
+    pointer-events: none;
+  }
+  .hero > .words1 > * {
+    pointer-events: auto;
+  }
+  .hero h1 {
+    font-size: clamp(2.75rem, 1.2rem + 5vw, 5rem);
+    letter-spacing: -0.038em;
+    line-height: 0.98;
+  }
+  .hero .lead {
+    font-size: 1.25rem;
+    line-height: 1.5;
+    max-width: 31rem;
+    color: #c3cfec;
+  }
+  .now {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 0.75rem;
+    padding: 11px 20px 11px 16px;
+    border-radius: 999px;
+    background: rgba(9, 18, 48, 0.6);
+    box-shadow: inset 0 0 0 1px rgba(169, 226, 255, 0.18);
+    backdrop-filter: blur(8px);
+    font-size: 1rem;
+    color: #c3cfec;
+  }
+  .now b {
+    color: var(--ink);
+  }
+  .now > i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #ffcf7b;
+    box-shadow: 0 0 0 0 rgba(243, 165, 42, 0.7);
+    flex: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .now > i {
+      animation: lit 2.4s ease-out infinite;
+    }
+  }
+
+  /* the five services */
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 32px;
+  }
+  .one1 {
+    position: relative;
+    grid-column: span 4;
+    min-height: 26rem;
+    display: flex;
+    flex-direction: column;
+    border-radius: 30px;
+    overflow: hidden;
+    background: linear-gradient(180deg, #101e4c, #0a1536);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .one1.is-vpn {
+    grid-column: span 7;
+    background: radial-gradient(90% 90% at 92% 70%, #1a4aa8 0, #112458 46%, #0c183f 100%);
+  }
+  .one1.is-phones {
+    grid-column: span 5;
+  }
+  .one1 > .tx {
+    padding: 28px 30px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    color: var(--soft);
+  }
+  .one1.is-vpn > .tx {
+    max-width: 58%;
+    padding-bottom: 30px;
+    flex: 1;
+  }
+  .one1.is-vpn .btn {
+    margin-top: auto;
+  }
+  .one1 h3 {
+    font-size: clamp(1.5rem, 2.1vw, 1.875rem);
+    font-weight: 700;
+    letter-spacing: -0.024em;
+    line-height: 1.1;
+    color: var(--ink);
+  }
+  .one1 .st {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    font: 600 0.9375rem/1.3 var(--fd);
+  }
+  .one1 .st > b {
+    color: var(--ink);
+  }
+  .one1 .st > span {
+    font-weight: 500;
+  }
+  .one1.runs .st > span::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: #f3a52a;
+    box-shadow: 0 0 12px #f3a52a;
+  }
+  .one1 .btn {
+    margin-top: 6px;
+  }
+  .one1 > .pict {
+    display: block;
+    width: min(100%, 22rem);
+    margin: auto auto 0;
+    padding: 18px 30px 26px;
+    height: auto;
+    font-family: var(--fd);
+  }
+  /* What is coming is there, and quieter. */
+  .one1:not(.runs) > .pict {
+    opacity: 0.72;
+  }
+  .shot {
+    display: block;
+    border-radius: 40px;
+    padding: 7px;
+    background: #02050f;
+    box-shadow: 0 0 0 1.5px rgba(169, 226, 255, 0.28), 0 40px 80px -30px rgba(0, 0, 0, 0.8);
+  }
+  .shot > img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 34px;
+  }
+  .one1 > .shot {
+    position: absolute;
+    right: 34px;
+    top: 40px;
+    width: 17rem;
+  }
+  .lands {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 4px 28px;
+    margin-top: 26px;
+  }
+  .lands > li {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 60px;
+    border-top: 1px solid var(--line);
+    line-height: 1.3;
+  }
+  .lands > li > span:first-child {
+    font-size: 1.625rem;
+    line-height: 1;
+  }
+  .lands b {
+    display: block;
+  }
+  .lands small {
+    font-size: 0.9375rem;
+    color: var(--soft);
+  }
+  .one1 .lands {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0 22px;
+  }
+  .one1 .lands > li {
+    min-height: 2.25rem;
+    gap: 8px;
+    padding: 0 14px 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    font-size: 0.9375rem;
+    color: var(--ink);
+  }
+  .one1 .lands b {
+    font-weight: 500;
+  }
+  .one1 .lands > li > span:first-child {
+    font-size: 1.125rem;
+  }
+
+  /* what one's own computer earns: the one warm field of the page */
+  .earn {
+    margin-top: 96px;
+    padding: 84px var(--pad);
+    color: #2a1700;
+    background: radial-gradient(80% 130% at 82% 20%, #ffd58a 0, #f7ae3b 48%, #ec9a1b 100%);
+    --ink: #1f1200;
+    --soft: #4a2f00;
+    --edge: #1f1200;
+    --paper: #fff3dc;
+    --focus: #1f1200;
+  }
+  .earn h2 {
+    font-size: clamp(2.25rem, 4.6vw, 3.75rem);
+    letter-spacing: -0.035em;
+    line-height: 1;
+  }
+  .earn .lead {
+    margin: 20px 0 28px;
+    color: var(--soft);
+  }
+  .comps1 {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px 34px;
+    margin-bottom: 30px;
+  }
+  .comps1 > li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    line-height: 1.25;
+  }
+  .comps1 .os {
+    font-size: 2.25rem;
+  }
+  .comps1 .os.linux > img {
+    filter: none;
+  }
+  .comps1 b,
+  .comps1 small {
+    display: block;
+  }
+  .comps1 small {
+    font-size: 0.9375rem;
+    color: var(--soft);
+  }
+  .earn.first {
+    margin-top: 0;
+    padding-top: 9rem;
+  }
+  .earn h1 {
+    font-size: clamp(2.5rem, 1.2rem + 4.2vw, 4.25rem);
+    letter-spacing: -0.038em;
+    line-height: 1;
+  }
+  .one1.plain {
+    min-height: 0;
+  }
+  .one1.plain > .tx {
+    padding-bottom: 30px;
+  }
+  .one1.plain .num {
+    margin-bottom: 14px;
+    font-size: 3.5rem;
+    color: #f3a52a;
+  }
+  .one1.plain .os {
+    margin-bottom: 14px;
+    font-size: 2.75rem;
+    color: var(--ink);
+  }
+  .one1.plain b {
+    color: var(--ink);
+  }
+  .brings {
+    justify-self: end;
+    max-width: 24rem;
+    line-height: 1.45;
+    color: var(--soft);
+  }
+  .brings > .num {
+    margin: 18px 0 20px -0.04em;
+    font-size: clamp(6rem, 13vw, 11rem);
+    color: #1f1200;
+  }
+  .brings b {
+    color: #1f1200;
+  }
+
+  /* the page of the VPN */
+  .shots {
+    display: flex;
+    justify-content: center;
+    padding: 20px 0 40px;
+  }
+  .shots > .shot {
+    width: min(17rem, 48%);
+  }
+  .shots > .shot + .shot {
+    margin: 48px 0 -48px -28px;
+  }
+
+  @media (max-width: 1000px) {
+    .one1,
+    .one1.is-phones {
+      grid-column: span 6;
+    }
+    .one1.is-vpn {
+      grid-column: span 12;
+      min-height: 30rem;
+    }
+    .one1.is-computers {
+      grid-column: span 12;
+    }
+  }
+  @media (max-width: 860px) {
+    .hero {
+      display: block;
+      min-height: 0;
+      padding: 3.5rem var(--pad) 0;
+      background: radial-gradient(130% 60% at 50% 26%, #10276b 0, #0a1742 45%, var(--paper) 100%);
+    }
+    .hero > .globe {
+      position: relative;
+      left: auto;
+      top: auto;
+      translate: none;
+      width: 142vw;
+      margin: -6.25rem 0 -5.75rem calc(50% - 71vw);
+    }
+    .hero > .words1 {
+      display: contents;
+    }
+    .hero > .words1 > * {
+      margin-bottom: 1.25rem;
+    }
+    .hero .lead {
+      font-size: 1.125rem;
+    }
+    .hero .now {
+      position: relative;
+      z-index: 1;
+      margin: 0 0 2rem;
+    }
+    .cards {
+      gap: 14px;
+      margin-top: 22px;
+    }
+    .one1,
+    .one1.is-phones,
+    .one1.is-vpn,
+    .one1.is-computers {
+      grid-column: span 12;
+      min-height: 0;
+    }
+    .one1 > .tx,
+    .one1.is-vpn > .tx {
+      max-width: none;
+      padding: 24px 22px 0;
+    }
+    .one1 > .shot {
+      position: static;
+      width: min(15rem, 66%);
+      margin: 22px auto -13rem;
+    }
+    .earn {
+      margin-top: 64px;
+      padding: 60px var(--pad);
+    }
+    .earn.first {
+      padding-top: 7rem;
+    }
+    .brings {
+      justify-self: start;
+    }
+  }
+}
+
+@keyframes lit {
+  70%,
+  100% {
+    box-shadow: 0 0 0 11px rgba(243, 165, 42, 0);
+  }
+}

@@ -7,7 +7,7 @@ import type { Route } from "next";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { KINDS } from "@/components/home/kinds";
 import { Services } from "@/components/home/services";
-import { useInSight, useMe } from "@/components/layout/frame";
+import { useAdmin, useInSight, useMe } from "@/components/layout/frame";
 import { title, whenLine } from "@/components/balance/lines";
 import {
   atMost, Button, ButtonLink, Foot, Ledger, Name, News, OsSign, PhoneCard, PLACES, Plate, Rate, Section, Shelf, signed, Stage, TopLine, useSay,
@@ -52,6 +52,7 @@ export function Home({ tellMe }: { tellMe: TellMe }) {
 
 function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
   const me = useMe();
+  const admin = useAdmin();
   const read = useWallet();
   const link = useWorkspaceLink();
   const plate = React.useRef<HTMLElement>(null);
@@ -75,7 +76,7 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
   return (
     <main id="page" tabIndex={-1} className="io has-bar outline-none">
       <h1 className="sr-only">Home</h1>
-      <TopLine me={me} left={ink(left)} right={ink(right)} />
+      <TopLine me={me} admin={admin} left={ink(left)} right={ink(right)} />
       <Stage
         in={{ ...left, ref: side, room }}
         out={right}
@@ -110,7 +111,7 @@ function Mine({ workspace, tellMe }: { workspace: string; tellMe: TellMe }) {
 /** What the words of a place are written in: the line at the top stands on it. */
 function ink({ tone, on }: StageSide): string | undefined {
   if (!on) return undefined;
-  return tone === "sun" ? "#0E1A1E" : "#fff";
+  return tone === "sun" ? "#0a1330" : "#fff";
 }
 
 // ---- the balance -----------------------------------------------------------

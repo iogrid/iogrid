@@ -148,43 +148,43 @@
   }
   .field.sun {
     --bg: var(--sun-pale);
-    --fg: #0E1A1E;
+    --fg: #0a1330;
     --soft: #5B4620;
     --line: #DFC99C;
     --edge: #8C7442;
   }
   .field.sun.on {
     --bg: var(--sun);
-    --fg: #0E1A1E;
+    --fg: #0a1330;
     --soft: #4A2F00;
-    --line: rgba(14, 26, 30, 0.3);
-    --edge: #0E1A1E;
+    --line: rgba(10, 19, 48, 0.3);
+    --edge: #0a1330;
   }
   .field.night {
     --bg: var(--night-pale);
-    --fg: #0E1A1E;
-    --soft: #3E565D;
-    --line: #B4CBD1;
-    --edge: #65808A;
+    --fg: #0a1330;
+    --soft: #3f4f78;
+    --line: #b4c3e6;
+    --edge: #6478a8;
   }
   .field.night.on {
     --bg: var(--night);
     --fg: #FFFFFF;
-    --soft: #C6E4EA;
+    --soft: #c9d8ff;
     --line: rgba(255, 255, 255, 0.3);
     --edge: rgba(255, 255, 255, 0.75);
   }
   .field.bad {
     --bg: var(--bad-pale);
-    --fg: #0E1A1E;
+    --fg: #0a1330;
     --soft: #653A33;
     --line: #E4B9B0;
     --edge: #95655D;
   }
   .field.ink {
-    --bg: #0E1A1E;
+    --bg: #0a1330;
     --fg: #FFFFFF;
-    --soft: #B7C8CC;
+    --soft: #b7c3e0;
     --line: rgba(255, 255, 255, 0.24);
     --edge: rgba(255, 255, 255, 0.7);
   }
@@ -515,7 +515,7 @@
     border-radius: 2.0625rem;
     overflow: hidden;
     background: var(--plate);
-    box-shadow: 0 0 0 1.5px rgba(14, 26, 30, 0.16), 0 12px 30px -14px rgba(4, 24, 30, 0.45);
+    box-shadow: 0 0 0 1.5px rgba(10, 19, 48, 0.16), 0 12px 30px -14px rgba(2, 8, 30, 0.45);
     transition: translate 0.45s var(--move), opacity 0.3s, visibility 0.45s;
   }
   .seg {
@@ -621,7 +621,7 @@
     background: var(--plate);
     color: var(--ink);
     border-radius: 28px;
-    box-shadow: 0 0 0 1px transparent, 0 24px 60px -30px rgba(4, 24, 30, 0.55);
+    box-shadow: 0 0 0 1px transparent, 0 24px 60px -30px rgba(2, 8, 30, 0.55);
   }
   .home > .plate {
     display: flex;
@@ -928,7 +928,7 @@
     padding: 1.1em;
     flex: none;
     position: relative;
-    box-shadow: 0 0 0 0.2em rgba(14, 26, 30, 0.28);
+    box-shadow: 0 0 0 0.2em rgba(10, 19, 48, 0.28);
   }
   .on .ph {
     box-shadow: 0 0 0 0.22em rgba(255, 255, 255, 0.34);
@@ -940,7 +940,7 @@
     border-radius: 4.4em;
     overflow: hidden;
     background: #0B0C12;
-    color: #0E1A1E;
+    color: #0a1330;
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .ph.dim .scr::after {
@@ -1014,7 +1014,7 @@
   }
   .hs .knd {
     --fg: #fff;
-    --bg: #1B2C31;
+    --bg: #14204A;
     position: absolute;
     z-index: 7;
     inset: 6.4em 0 auto;
@@ -1404,7 +1404,7 @@
     height: 24px;
     justify-content: center;
     border-radius: 50%;
-    background: #0E1A1E;
+    background: #0a1330;
     color: #fff;
     font-size: 14px;
     box-shadow: 0 0 0 2px var(--bg, var(--paper));
@@ -1677,7 +1677,7 @@
     justify-content: space-between;
     gap: 14px;
     background: #fff;
-    color: #0E1A1E;
+    color: #0a1330;
     border-radius: 27px;
     padding: 5px 5px 5px 22px;
     max-width: 480px;
@@ -1685,7 +1685,7 @@
   }
   .linkbox .btn,
   .field .linkbox .btn {
-    background: #0E1A1E;
+    background: #0a1330;
     color: #fff;
   }
   code,
@@ -2335,7 +2335,7 @@
     display: grid;
     place-items: center;
     background: #fff;
-    color: #0e1a1e;
+    color: #0a1330;
     font-style: normal;
   }
   .hs.an .ics .tile > i {
@@ -2560,7 +2560,7 @@
 }
 
 /* In the dark: only what the values do not already say. */
-:where(.dark .io) {
+:where(.dark .io, .io.dark) {
   .os.android {
     color: #3DDC84;
   }
@@ -2574,14 +2574,14 @@
   .field.sun {
     --fg: #F7EEDF;
     --soft: #CDB993;
-    --line: #4A3B20;
+    --line: #57421F;
     --edge: #94805A;
   }
   .field.night {
-    --fg: #EDF5F6;
-    --soft: #A3B7BC;
-    --line: #28424A;
-    --edge: #6E858B;
+    --fg: #EEF3FF;
+    --soft: #A8B6D4;
+    --line: #243566;
+    --edge: #6C80B4;
   }
   .field.bad {
     --fg: #FBEBE8;
@@ -2590,13 +2590,13 @@
     --edge: #A9776F;
   }
   .field.ink {
-    --bg: #1B2C31;
+    --bg: #14204A;
   }
   .bar {
-    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.18), 0 12px 30px -14px rgba(4, 24, 30, 0.45);
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.18), 0 12px 30px -14px rgba(2, 8, 30, 0.45);
   }
   .plate {
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 24px 60px -30px rgba(4, 24, 30, 0.55);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 24px 60px -30px rgba(2, 8, 30, 0.55);
   }
   .ph {
     box-shadow: 0 0 0 0.2em rgba(255, 255, 255, 0.34);

@@ -14,6 +14,7 @@ import { chromium, devices, expect, test, type Browser, type BrowserContextOptio
 import { openPhone, starts } from "../demo/pages";
 import { startPhones, type Stage } from "../demo/stage";
 import { type Installation, openLink, startInstallation } from "./services";
+import { followsTheDevice } from "../look";
 
 const now = Date.now().toString(36);
 const LINK = /http:\/\/localhost:\d+\/api\/auth\/callback\/nodemailer\?[^\s"<>]+/;
@@ -62,6 +63,7 @@ async function looksRight(page: Page, name: string) {
 /** Somebody signs in with his mail address. He gets a balance of his own. */
 async function somebody(name: string, options: BrowserContextOptions = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...options });
+  await followsTheDevice(context);
   context.setDefaultTimeout(60_000);
   const page = await context.newPage();
   const email = `${name}.${now}@example.org`;

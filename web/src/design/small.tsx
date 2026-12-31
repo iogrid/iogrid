@@ -52,7 +52,7 @@ export const initial = (name: string) => (Array.from(name.trim())[0] ?? "?").toU
 
 /** The sign of an app: its first letter, until its file tells its own sign. */
 export const AppSign = ({ name, os }: { name: string; os?: Os }) => (
-  <span className="aic" aria-hidden="true" style={{ color: "#0E1A1E", fontWeight: 700 }}>
+  <span className="aic" aria-hidden="true" style={{ color: "#0a1330", fontWeight: 700 }}>
     {initial(name)}
     {os ? <OsSign os={os} /> : null}
   </span>
