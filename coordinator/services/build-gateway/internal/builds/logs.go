@@ -83,9 +83,9 @@ func (s *Service) AppendLog(ctx context.Context, id, stream string, texts []stri
 		lines[i] = LogLine{Stream: stream, Text: text, At: s.now()}
 	}
 	// Before the lines: if these are lost and come again, the errors are there already.
-	if b.addErrors(errorsIn(lines)) {
+	if b.addErrors(errorsIn(lines, hide)) {
 		if _, err := s.store.Update(ctx, id, func(curr *Build) error {
-			curr.addErrors(errorsIn(lines))
+			curr.addErrors(errorsIn(lines, hide))
 			return nil
 		}); err != nil {
 			return 0, err

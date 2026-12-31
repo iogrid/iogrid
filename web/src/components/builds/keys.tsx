@@ -148,7 +148,7 @@ export function Keys({ workspace }: { workspace: string }) {
       <Sheet open={!!asks} title={`End the key “${last.current?.label ?? ""}”?`} onClose={() => setAsks(undefined)}>
         <p>Within a minute, a program that has it is not let in any more. The key cannot be brought back, but you can make a new one.</p>
         {last.current?.scope === "programs" ? <p style={{ marginTop: 10 }}>What it has started goes on, and costs, until you stop it under “Computers”.</p> : null}
-        {last.current?.scope === "builds" ? <p style={{ marginTop: 10 }}>What it has ordered is still built, and costs.</p> : null}
+        {last.current?.scope === "builds" ? <p style={{ marginTop: 10 }}>What it has already begun is built to the end, and costs. What still waits is not built, and costs nothing.</p> : null}
         <div className="row" style={{ marginTop: 22 }}>
           <Button onClick={() => setAsks(undefined)}>Keep it</Button>
           <Button look="line" onClick={() => void end(last.current!)}>

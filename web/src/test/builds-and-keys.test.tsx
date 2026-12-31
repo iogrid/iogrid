@@ -209,7 +209,7 @@ describe("keys", () => {
     await press("Make a key");
     expect(sent("POST /api-keys")[1]!.body).toEqual({ workspace_id: WORKSPACE, label: "without a limit", scope: "builds" });
     await press("End it shop");
-    expect(screen.getByRole("dialog", { name: "End the key “shop”?" })).toHaveTextContent("What it has ordered is still built, and costs.");
+    expect(screen.getByRole("dialog", { name: "End the key “shop”?" })).toHaveTextContent("What it has already begun is built to the end, and costs. What still waits is not built, and costs nothing.");
   });
 
   it("ends one only after a question, and a double press is no answer", async () => {

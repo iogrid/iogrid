@@ -72,6 +72,9 @@ func TestAKeyForOneThing(t *testing.T) {
 			if !good && (got.GetWorkspaceId() != nil || got.GetKeyId() != nil || got.GetUserId() != nil) {
 				t.Errorf("a refusal names somebody: %v", got)
 			}
+			if good != (got.GetScope() == c.scope) && c.scope != "" {
+				t.Errorf("a key for %q says that it is for %q", c.scope, got.GetScope())
+			}
 			if good && (got.GetKeyId().GetValue() != made.GetApiKey().GetId().GetValue() || got.GetUserId().GetValue() != c.by.GetValue() ||
 				got.GetWorkspaceId().GetValue() != workspace.GetValue()) {
 				t.Errorf("whose key it is: %v", got)

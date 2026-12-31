@@ -116,6 +116,9 @@ message ValidateApiKeyResponse {
   iogrid.common.v1.UUID key_id = 10;
   // Who has made the key; empty when nobody knows.
   iogrid.common.v1.UUID user_id = 11;
+  // What the key is good for alone; empty: it names nothing. A caller that takes only keys of its own scope wants to
+  // read it here, because a billing-svc from before that scope would call any other key valid.
+  string scope = 12;
 }
 
 // ApiKeyService is the wire contract for issuance + validation of

@@ -26,8 +26,8 @@ shown once. In a team its owner and the admins can make one, and the team's bala
 - **A limit for a day.** Say when you make it how many GRID its builds may cost in 24 hours: what they have
   cost, together with the most that those can cost that are not done yet. An order above it is refused with
   `429 daily_limit_reached`, before anything is sent to a Mac. The limit of a key cannot be changed: make a new key.
-- Give each repository its own key. When you end one, it orders nothing more within a minute; what it has
-  ordered is still built, and costs.
+- Give each repository its own key. When you end one, it orders nothing more within a minute. A build that
+  runs then goes on to its end, and costs; one that still waits is refused, and costs nothing.
 
 A key that you have from us for builds goes on as before.
 

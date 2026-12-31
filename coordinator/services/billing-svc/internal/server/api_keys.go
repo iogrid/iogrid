@@ -259,6 +259,7 @@ func (h *ApiKeyHandler) ValidateApiKey(
 		Valid:             true,
 		KeyId:             &commonv1.UUID{Value: row.ID.String()},
 		UserId:            userID,
+		Scope:             row.Scope,
 		WorkspaceId:       &commonv1.UUID{Value: row.WorkspaceID.String()},
 		CustomerId:        &commonv1.UUID{Value: row.WorkspaceID.String()}, // alias for now
 		Tier:              tierFromString(row.Tier),

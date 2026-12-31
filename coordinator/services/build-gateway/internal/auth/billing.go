@@ -38,6 +38,9 @@ const atOnce = 8
 
 const patience = 3 * time.Second
 
+// builds is the scope of a key that orders builds. No other key does, so the answer has to name it.
+const builds = "builds"
+
 // Billing asks billing-svc for each key. scope is what this service lets a key in for: a key that is good for
 // something else alone is refused like an unknown one.
 func Billing(baseURL, scope string, transport http.RoundTripper) Validator {
@@ -114,6 +117,11 @@ func (v *billing) ask(ctx context.Context, key string) (Identity, error) {
 	a := answer.Msg
 	if !a.GetValid() || a.GetSuspended() {
 		return Identity{}, ErrInvalidKey
+	}
+	if v.scope == builds && a.GetScope() != builds {
+		// A billing-svc from before the keys for builds: it calls each key valid that names nothing, also one that was
+		// given out for the VPN or the AI.
+		return Identity{}, cannotTell{errors.New("auth: billing-svc does not say that the key is for builds")}
 	}
 	id := Identity{WorkspaceID: a.GetWorkspaceId().GetValue(), UserID: a.GetUserId().GetValue(), KeyName: a.GetKeyId().GetValue(), Plan: plan(a.GetTier())}
 	if id.WorkspaceID == "" || id.KeyName == "" {

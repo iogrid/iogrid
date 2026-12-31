@@ -537,6 +537,14 @@ export class ValidateApiKeyResponse extends Message<ValidateApiKeyResponse> {
    */
   userId?: UUID;
 
+  /**
+   * What the key is good for alone; empty: it names nothing. A caller that takes only keys of its own scope wants to
+   * read it here, because a billing-svc from before that scope would call any other key valid.
+   *
+   * @generated from field: string scope = 12;
+   */
+  scope = "";
+
   constructor(data?: PartialMessage<ValidateApiKeyResponse>) {
     super();
     proto3.util.initPartial(data, this);
@@ -556,6 +564,7 @@ export class ValidateApiKeyResponse extends Message<ValidateApiKeyResponse> {
     { no: 9, name: "resolved_at", kind: "message", T: Timestamp },
     { no: 10, name: "key_id", kind: "message", T: UUID },
     { no: 11, name: "user_id", kind: "message", T: UUID },
+    { no: 12, name: "scope", kind: "scalar", T: 9 /* ScalarType.STRING */ },
   ]);
 
   static fromBinary(bytes: Uint8Array, options?: Partial<BinaryReadOptions>): ValidateApiKeyResponse {

@@ -118,8 +118,9 @@ func TestErrors_NoSecret(t *testing.T) {
 	b := e.submitted(t, secretRequest())
 	e.report(t, b.ID, builds.StatusRunning, 0)
 	e.says(t, b.ID, "error: wrong password t0ps3cret")
+	e.says(t, b.ID, "error: and in two colours t0p\x1b[1ms3cret\x1b[0m")
 	e.ends(t, b.ID, failed)
-	if got := fmt.Sprint(e.errorsOf(t, b.ID)); !strings.Contains(got, "wrong password") || strings.Contains(got, "t0ps3cret") {
+	if got := fmt.Sprint(e.errorsOf(t, b.ID)); !strings.Contains(got, "wrong password") || !strings.Contains(got, "two colours") || strings.Contains(got, "t0ps3cret") {
 		t.Errorf("errors = %s", got)
 	}
 }

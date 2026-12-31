@@ -35,13 +35,14 @@ var (
 	errorLine = regexp.MustCompile(`^(?:(?:[\w./+-]+: )?(?:fatal )?error: .+|\*\* [A-Z ]+ FAILED \*\*)$`)
 )
 
-// errorIn reads one line of a log.
-func errorIn(line string) (e BuildError, ok bool) {
+// errorIn reads one line of a log. hide has the secrets of the build: a colour in the middle of one kept it from being
+// found in the line, and here the colours go.
+func errorIn(line string, hide masker) (e BuildError, ok bool) {
 	if len(line) > maxLogLine || !strings.Contains(line, "error: ") && !strings.Contains(line, " FAILED **") &&
 		!strings.HasPrefix(line, "e: ") && !strings.Contains(line, " recorded an issue") {
 		return e, false // nearly every line
 	}
-	line = strings.TrimSpace(colours.ReplaceAllString(line, ""))
+	line = strings.TrimSpace(hide.mask(colours.ReplaceAllString(line, "")))
 	at := errorAt.FindStringSubmatch(line)
 	if at == nil {
 		at = kotlinAt.FindStringSubmatch(line)
@@ -62,9 +63,9 @@ func errorIn(line string) (e BuildError, ok bool) {
 }
 
 // errorsIn returns the errors that lines name.
-func errorsIn(lines []LogLine) (found []BuildError) {
+func errorsIn(lines []LogLine, hide masker) (found []BuildError) {
 	for _, l := range lines {
-		if e, ok := errorIn(l.Text); ok {
+		if e, ok := errorIn(l.Text, hide); ok {
 			found = append(found, e)
 		}
 	}
