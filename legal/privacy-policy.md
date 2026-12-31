@@ -45,6 +45,7 @@ When you sign up and run the Daemon, we collect:
   - Uptime statistics;
   - Approximate geographic location (country and city, derived from your public IP — never a street address);
   - Device hardware fingerprint: OS family and version, CPU model, GPU model, RAM size — used for Workload-fit scheduling;
+  - Model of the Device: Apple's model identifier for a Mac, otherwise only "laptop", "desktop" or "server" (never a serial number) — used to show it as what it is;
   - Daemon version and any runtime error or crash diagnostic data;
 - **Audit Log entries** in respect of Workloads routed through your Device (the Customer ID, destination domain, timestamps, byte volumes — see Provider ToS Section 6.2);
 - **Wallet address** (if you elect $GRID payouts) — your Solana wallet public key;

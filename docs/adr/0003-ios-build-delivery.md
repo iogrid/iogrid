@@ -114,7 +114,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `protocol` | what the program understands: 2 is this ADR. With less, or without it, a Mac gets no builds |
 | `runner` | `tart` (default) or `native`: it builds without a VM |
 | `max_builds` | how many builds it takes at a time (default 1); our own limit counts as well |
-| `cannot_build` | why it can take none now, in its own words. It then gets none. `preparing: ` comes first if the Mac is getting ready by itself, for example while it makes its image: the customer then reads that, and not that it has a problem |
+| `cannot_build` | why it can take none now, in its own words. It then gets none. `preparing: ` comes first if the Mac is getting ready by itself, for example while it makes its image: the customer then reads that, and not that it has a problem. `too little space: ` comes first if its disk is too full, also when one of our builds takes the space: then the service knows from its own list that one runs there, or ended less than a minute ago, and the customer reads that he waits for a free Mac |
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them. An image that the Mac made itself has the name that `tart_image` has for its version of Xcode |
 | `off_done` | the number of the last order of the owner to switch something off that this Mac has done, 0 for none ([ADR 0011](0011-a-mac-joins-without-the-terminal.md)). A program that leaves it out does not know such orders and gets none |
@@ -466,6 +466,10 @@ nowhere must not stop a Mac for everybody else. So a failure is counted for the 
   only the images that failed are left out (`cannot_start`), and a trial that works takes
   each of them back in. If the failed image is the only one on the Mac, nothing is known
   about the Mac itself, and only builds with that image go elsewhere.
+- A Mac takes no iPhone build before a virtual machine with macOS has started on it once:
+  the look into its image shows that, and so does a trial start. Until then it says why it
+  takes none, and tries again by itself, at the latest after half an hour. This is written
+  down, so a new start of the program closes no Mac that has shown it. Android builds go on.
 - A build whose image can have no such name ends as `failed`: no Mac could run it.
 
 The customer pays from the `running` report of the Mac that finished the build

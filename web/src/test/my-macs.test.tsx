@@ -191,6 +191,16 @@ describe("one Mac", () => {
   });
 });
 
+it.each<[string, Partial<ProviderRef>, string]>([
+  ["a Mac with another name, by its model", { displayName: "Kitchen", hostInfo: { ...mac().hostInfo, model: "Mac16,3" } }, "imac"],
+  ["a computer with Linux", { displayName: "Kitchen", hostInfo: { platform: "PLATFORM_LINUX", model: "laptop" }, capabilities: {} }, "laptop"],
+  ["an older program, by the name", { displayName: "Mac mini" }, "mini"],
+])("draws %s", async (_, more, box) => {
+  providers = [mac(more)];
+  await open();
+  expect(page().querySelector(".os.dev")).toHaveClass(box);
+});
+
 describe("what a Mac says of itself", () => {
   const linux = { hostInfo: { platform: "PLATFORM_LINUX" }, capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } };
   it.each<[string, Partial<ProviderRef>, object | undefined, string, RegExp]>([
