@@ -89,7 +89,7 @@ machine() { # <name> <file with the script> [options for qemu]: starts it, waits
     timeout 1200 qemu-system-aarch64 -machine virt -cpu cortex-a72 -accel tcg -smp 2 -m 1024 \
         -display none -monitor none -serial "file:$work/$name.log" \
         -drive "if=none,id=disk,format=raw,file=$work/disk" -device virtio-blk-pci,drive=disk,bootindex=0 \
-        -nic user,model=virtio-net-pci "$@" </dev/null || fail "$name: the machine did not switch itself off: $(tail -n 60 "$work/$name.log")"
+        -netdev user,id=net -device virtio-net-pci,netdev=net,romfile= "$@" </dev/null || fail "$name: the machine did not switch itself off: $(tail -n 60 "$work/$name.log")"
     # The machine has said its lines on a serial line, among those of the system.
     tr -d '\r' <"$work/$name.log" >"$work/$name.txt"
     if [ "$name" != disk ]; then sed -n '/BEGIN OF STEP/,/END OF STEP/s/^/  | /p' "$work/$name.txt"; fi
