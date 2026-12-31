@@ -12,8 +12,8 @@ export default function MobilePrivacyPage() {
     <LegalPage title="ioGrid VPN for iPhone: what it knows about you" lastUpdated="2026-12-31">
       <h2>In short</h2>
       <p>
-        The VPN needs no name, no mail address and no sign-in. We count how much goes through and not what. A month after
-        a connection has ended, we no longer know whose it was. There is no advertising and no tracking in the app.
+        The VPN needs no name, no mail address and no sign-in. We count how much goes through and not what. About a
+        month after a connection has ended, we no longer know whose it was. There is no advertising and no tracking in the app.
       </p>
 
       <h2>What stays on your iPhone</h2>
@@ -23,11 +23,11 @@ export default function MobilePrivacyPage() {
           in the keychain of the iPhone. You can copy them and write them down.
         </li>
         <li>
-          <strong>The keys of the VPN.</strong> The app makes them itself, and the private ones do not leave the iPhone.
+          <strong>The keys of the VPN.</strong> The app makes them itself, and we never get the private ones.
         </li>
         <li>
-          <strong>What you have set:</strong> the last place, your favourites, what to block, and the Wi-Fi networks that
-          you trust.
+          <strong>What you have set:</strong> the last places, your favourites, what to block, and the Wi-Fi networks that
+          you trust. Also the sign-in of your GRID balance, if you use it.
         </li>
       </ul>
 
@@ -36,24 +36,27 @@ export default function MobilePrivacyPage() {
         <li>
           <strong>When you connect:</strong> your number, the place that you picked and the public keys of the iPhone. We
           choose a computer there and tell the two about each other. We store which computer it was, when it began and
-          ended, and how much went through. That is how the free share of a month is counted.
+          ended, and how much went through. That is how the free share of a month is counted. Our
+          server sees the address of your internet connection while it answers, as every website does. The VPN does not
+          write it down.
         </li>
         <li>
-          <strong>31 days after the end</strong> we take your number, your keys and your address in the tunnel out of it.
-          What stays is that somebody was connected to that computer, when, and how much it was. Copies of our databases,
-          made to repair them after a failure, are kept for up to 37 days, and it is in the older ones until then.
+          <strong>About a month after the end</strong>, and after 34 days at the latest, we take your number, your keys,
+          your address in the tunnel and the time of day out of it. What stays is that somebody was connected to that
+          computer on that day, and how much it was. Copies of our databases, made to repair them after a failure, are
+          kept for up to 37 days, and it is in the older ones until then.
         </li>
         <li>
-          <strong>We do not see</strong> which websites you open or what you read and write. Your traffic goes from your
-          iPhone straight to the computer, and not through our servers.
+          <strong>Nobody tells us</strong> which websites you open or what you read and write. Your traffic goes straight
+          from your iPhone to the computer that you go out through, and that one reports only how much it was.
         </li>
       </ul>
 
       <h2>What others see</h2>
       <ul>
         <li>
-          <strong>The computer that you go out through</strong> belongs to somebody in the ioGrid network. It sees the
-          address of your internet connection and which servers you reach, as your internet provider does without a VPN.
+          <strong>The computer that you go out through</strong> belongs to somebody in the ioGrid network, and some
+          are our own. It sees the address of your internet connection and which servers you reach, as your internet provider does without a VPN.
           What you read and write on websites with a lock stays closed to it.
         </li>
         <li>
@@ -70,15 +73,16 @@ export default function MobilePrivacyPage() {
       <p>
         For your balance you sign in with your mail address and a code. That is your ioGrid account, and what we keep for
         it is on our page about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
-        month of the VPN with GRID, the app gets a random word for it and hands that in under your number: our books say
+        month of the VPN with GRID, the app makes up a random word for it and hands that in under your number: our books say
         that a month was sold and not to which number.
       </p>
 
       <h2>What you can do</h2>
       <p>
         You can sign out of your GRID balance in the app at any time, and delete your ioGrid account at{" "}
-        <a href="/you/leave">iogrid.org/you/leave</a>. For the VPN there is nothing to delete that has your name. If you
-        want us to forget the connections of your number sooner, write to us and name it.
+        <a href="/you/leave">iogrid.org/you/leave</a>. For the VPN there is nothing to delete that has your name, and
+        whose a connection was is forgotten by itself. If you want to know what we have about your number, or want it
+        deleted, write to us and name the number.
       </p>
 
       <h2>Contact</h2>

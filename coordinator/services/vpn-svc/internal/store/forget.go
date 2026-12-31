@@ -13,24 +13,40 @@ import (
 // these rows, and the longest month has 31 days.
 const KnownFor = 31 * 24 * time.Hour
 
-// Forget takes out of the connections that ended long ago whose they were: the number of the customer, the keys and the
-// address in the tunnel. Which computer it was, when and how much stays, so that its owner can show that the network was
-// at work there. All connections that a customer had on one day get the same new number, which belongs to nobody, so the
-// count of customers of a day stays right.
+// Forget takes out of the connections that ended long ago whose they were: the number of the customer, the keys, the
+// address in the tunnel, and the time. The next connection of a phone ends the one before it, so with the times of the
+// two somebody could go from a row without a name to the one that has it. Which computer it was, on which day and how
+// much stays, and vpn_traffic_hours says for each hour what a computer has passed on.
+//
+// A connection ended when it was said, or when it expired, or with the last word of the phone that its computer has
+// measured, if that was later: nothing ends a tunnel when it expires.
+//
+// It goes by whole days, so the connections that a customer had on one day are nearly always forgotten together. They
+// get the same new number, which belongs to nobody, and the count of customers of that day stays right.
 func Forget(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 	done, err := pool.Exec(ctx, `
-		WITH old AS (
-			SELECT id, customer_id, date_trunc($2, created_at, $3) AS day FROM vpn_sessions
-			WHERE forgotten_at IS NULL AND created_at < now() - $1::interval
-			  AND GREATEST(created_at, last_activity_at, terminated_at, expires_at) < now() - $1::interval
+		WITH since AS (
+			SELECT date_trunc($2, now(), $3) - $1::interval AS at
+		), old AS (
+			SELECT s.id, s.customer_id, date_trunc($2, s.created_at, $3) AS day FROM vpn_sessions s, since
+			WHERE s.forgotten_at IS NULL AND s.created_at < since.at
+			  AND GREATEST(LEAST(s.terminated_at, s.expires_at),
+			      (SELECT max(v.handshake_at) FROM vpn_traffic v WHERE v.session_id = s.id), s.created_at) < since.at
+			FOR UPDATE OF s SKIP LOCKED
 		), nobody AS (
 			SELECT customer_id, day, gen_random_uuid() AS number FROM old GROUP BY customer_id, day
+		), gone AS (
+			-- Not all at the same moment, because the list of connections is read by it, page after page.
+			SELECT old.id, nobody.number, day, day + random() * $4::interval AS at FROM old JOIN nobody USING (customer_id, day)
+		), measured AS (
+			UPDATE vpn_traffic v SET first_at = gone.day, last_at = gone.day, handshake_at = NULL FROM gone WHERE v.session_id = gone.id
 		)
 		UPDATE vpn_sessions s
-		   SET customer_id = nobody.number, customer_wg_public_key = NULL, client_public_key = NULL, inner_ip = NULL,
-		       payment_authorization = NULL, mlkem768_key = NULL, mlkem768_answer = NULL, forgotten_at = now()
-		  FROM old JOIN nobody USING (customer_id, day)
-		 WHERE s.id = old.id`, KnownFor, "day", "UTC")
+		   SET customer_id = gone.number, customer_wg_public_key = NULL, client_public_key = NULL, inner_ip = NULL,
+		       payment_authorization = NULL, mlkem768_key = NULL, mlkem768_answer = NULL, forgotten_at = now(),
+		       created_at = gone.at, last_activity_at = gone.at, terminated_at = gone.at, expires_at = NULL,
+		       billed_at = COALESCE(s.billed_at, now())
+		  FROM gone WHERE s.id = gone.id`, KnownFor, "day", "UTC", time.Second)
 	if err != nil {
 		return 0, fmt.Errorf("forget: %w", err)
 	}
