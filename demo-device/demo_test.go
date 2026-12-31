@@ -103,10 +103,29 @@ func newWorld(t *testing.T, others ...func(*settings)) *world {
 		change(&s)
 	}
 	w.demo = newDemo(s)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	go func() { w.ended <- w.demo.run(ctx) }()
+	w.runs(context.Background())
 	return w
+}
+
+// runs starts the program. The test waits for its end before its folders are removed: until then the program writes into them.
+func (w *world) runs(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		w.ended <- w.demo.run(ctx)
+	}()
+	w.t.Cleanup(func() {
+		cancel()
+		if w.conn != nil {
+			_ = w.conn.CloseNow() // nobody reads any more, see wait
+		}
+		select {
+		case <-over:
+		case <-time.After(20 * time.Second):
+			w.t.Error("the program does not end after the test")
+		}
+	})
 }
 
 // standInsFor puts the stand-ins into the way of this test. They write what they are asked into the folder.
@@ -253,6 +272,20 @@ func (w *world) has(want ...string) {
 		}
 	}
 	w.t.Fatalf("not done, or not in this order, from %q on", left[0])
+}
+
+func TestNothingRunsOnAfterATest(t *testing.T) {
+	var w *world
+	t.Run("it leaves an open phone", func(t *testing.T) {
+		w = newWorld(t)
+		w.connected()
+		w.until("a picture", func(g got) bool { return g.picture != nil })
+	})
+	select {
+	case <-w.ended:
+	default:
+		t.Error("the program runs on")
+	}
 }
 
 func TestDemo(t *testing.T) {
@@ -576,6 +609,50 @@ func TestAppStops(t *testing.T) {
 	w.until("the app has stopped", isState(appStopped))
 	w.send(`{"t":"restart"}`)
 	w.until("the app runs again", isState(running))
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
+// states are those among what the relay has heard.
+func states(all []got) (said []string) {
+	for _, g := range all {
+		if s, ok := g.message["state"].(string); ok {
+			said = append(said, s)
+		}
+	}
+	return said
+}
+
+const again = `{"t":"restart"}`
+
+// Who waits for the app presses "Start the app again" more than once. That is one restart, and all else that he does gets to the
+// new app in its order. When he has heard how it went, the next press is a new one.
+func TestManyPressesAreOneRestart(t *testing.T) {
+	const anew = "xcrun simctl launch --terminate-running-process SEVENTEEN com.example.shop"
+	before := toEnd
+	toEnd = 500 * time.Millisecond // all presses come before the first restart is over
+	defer func() { toEnd = before }()
+	w := newWorld(t)
+	w.connected()
+	w.until("the visitor has the phone", isState(running))
+	n := len(w.calls())
+	w.send(again, `{"t":"text","text":"abc"}`, again, `{"t":"key","key":"tab"}`, again, again, `{"t":"text","text":"d"}`, again)
+	if said := states(w.until("it runs", isState(running))); !slices.Equal(said, []string{launching, running}) {
+		t.Errorf("five presses: %q", said)
+	}
+	w.has(anew, anew, "letters: abc", "key 43", "letters: d")
+	w.send(again, `{"t":"key","key":"escape"}`)
+	if said := states(w.until("it runs once more", isState(running))); !slices.Equal(said, []string{launching, running}) {
+		t.Errorf("the press after that: %q", said)
+	}
+	w.has("key 41")
+	did := slices.DeleteFunc(w.calls()[n:], func(call string) bool {
+		return call != anew && !strings.HasPrefix(call, "letters: ") && !strings.HasPrefix(call, "key ")
+	})
+	if !slices.Equal(did, []string{anew, "letters: abc", "key 43", "letters: d", anew, "key 41"}) {
+		t.Errorf("what was done: %q", did)
+	}
 	if err := w.end(); err != nil {
 		t.Error(err)
 	}

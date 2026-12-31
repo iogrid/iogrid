@@ -367,7 +367,7 @@ func TestAVersionComesToAMac(t *testing.T) {
 			t.Fatal(err)
 		}
 		p.HostInfo.Platform = store.PlatformMacOS
-		if err := st.UpdateProvider(context.Background(), p); err != nil {
+		if err := put(context.Background(), st, p); err != nil {
 			t.Fatal(err)
 		}
 	}

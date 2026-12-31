@@ -1,14 +1,6 @@
 import Foundation
 import Observation
 
-/// Our server has said no, and why, where it has a word for it.
-struct Refusal: Error {
-    let status: Int
-    var code: String?
-
-    struct Word: Decodable { let code: String? }
-}
-
 /// The GRID of whoever has signed in. The VPN needs none of this: it knows only the number of the iPhone.
 @MainActor @Observable
 final class Wallet {
@@ -33,18 +25,6 @@ final class Wallet {
     @ObservationIgnored private var workspace: String?
     @ObservationIgnored private var secret = ""
     @ObservationIgnored private var order: (id: String, units: Int)?
-
-    private struct Session: Codable {
-        struct User: Codable { let id: String }
-
-        var access_token: String
-        var access_token_expires_at: String
-        var refresh_token: String
-        var user: User
-        var email: String?
-
-        var isFresh: Bool { Date(server: access_token_expires_at).map { $0 > .now.addingTimeInterval(30) } ?? false }
-    }
 
     private init() {
         session = Keychain.text(Self.place).flatMap { try? JSONDecoder().decode(Session.self, from: Data($0.utf8)) }
@@ -76,15 +56,10 @@ final class Wallet {
     func signIn(with code: String) async {
         guard let asked else { return }
         await busy {
-            do {
-                let data = try await send("POST", "/v1/auth/code/use", ["email": asked, "browser": secret, "code": code], token: nil)
-                var new = try JSONDecoder().decode(Session.self, from: data)
-                new.email = asked
-                session = new
-            } catch let refusal as Refusal where refusal.status == 401 {
-                trouble = String(localized: "Only invited people can sign in for now, and this address is not invited yet.")
-                return
-            }
+            let data = try await send("POST", "/v1/auth/code/use", ["email": asked, "browser": secret, "code": code], token: nil)
+            var new = try JSONDecoder().decode(Session.self, from: data)
+            new.email = asked
+            session = new
             (email, self.asked) = (asked, nil)
             try await read()
         }
@@ -93,8 +68,12 @@ final class Wallet {
     func anotherAddress() { (asked, trouble) = (nil, nil) }
 
     func signOut() {
-        if let session { Task { _ = try? await send("POST", "/v1/auth/sign-out", ["refresh_token": session.refresh_token], token: nil) } }
+        if let session { end(session) }
         forget()
+    }
+
+    private func end(_ session: Session) {
+        Task { _ = try? await send("POST", "/v1/auth/sign-out", ["refresh_token": session.refresh_token], token: nil) }
     }
 
     private func forget() {
@@ -111,12 +90,10 @@ final class Wallet {
     func buy(_ units: Int) async {
         guard let shown = shop.map({ units * $0.unit_price }) else { return }
         await busy {
-            // The same press is one purchase, however often it is sent.
-            if order?.units != units { order = (UUID().uuidString.lowercased(), units) }
-            struct Purchase: Encodable { let id: String, workspace_id: String, units: Int }
-            let data = try await signed("POST", "/api/v1/customer/billing/topups", Purchase(id: order!.id, workspace_id: try await home(), units: units))
-            order = nil
-            let bought = try JSONDecoder().decode(Shop.Order.self, from: data)
+            let first = try await purchase(units)
+            // Without a page it is that of an earlier press: its answer was lost, and its time to pay is over. Nobody has
+            // seen the page, so nothing is paid.
+            let bought = try await first.pay_at == nil ? purchase(units) : first
             guard bought.price == shown, bought.pay_at != nil else {
                 try await read()
                 trouble = String(localized: "The price has just changed. Please look again.")
@@ -124,6 +101,20 @@ final class Wallet {
             }
             (paying, arrived) = (bought, nil)
             Task { await wait(for: bought) }
+        }
+    }
+
+    /// The same press is one purchase, however often it is sent. An answer ends it, also a no.
+    private func purchase(_ units: Int) async throws -> Shop.Order {
+        if order?.units != units { order = (UUID().uuidString.lowercased(), units) }
+        struct Purchase: Encodable { let id: String, workspace_id: String, units: Int }
+        do {
+            let data = try await signed("POST", "/api/v1/customer/billing/topups", Purchase(id: order!.id, workspace_id: try await home(), units: units))
+            order = nil
+            return try JSONDecoder().decode(Shop.Order.self, from: data)
+        } catch let refusal as Refusal where (400..<500).contains(refusal.status) {
+            order = nil
+            throw refusal
         }
     }
 
@@ -171,18 +162,12 @@ final class Wallet {
         (self.balance, self.shop) = try await (balance, shop)
     }
 
-    /// Their own workspace: an invitation to somebody else's must not move anybody out of it.
     private func home() async throws -> String {
         if let workspace { return workspace }
-        struct Answer: Decodable {
-            struct Workspace: Decodable { let id: ID, owner_user_id: ID? }
-            struct ID: Decodable { let value: String }
-            let workspaces: [Workspace]?
-        }
-        let all = (try await get("/api/v1/workspaces") as Answer).workspaces ?? []
-        guard let own = all.last(where: { $0.owner_user_id?.value == session?.user.id }) ?? all.first else { throw Refusal(status: 404) }
-        workspace = own.id.value
-        return own.id.value
+        let all: Workspaces = try await get("/api/v1/workspaces")
+        guard let own = all.home(of: session?.user.id) else { throw Refusal(status: 404) }
+        workspace = own
+        return own
     }
 
     // MARK: our server
@@ -192,16 +177,7 @@ final class Wallet {
         (isBusy, trouble) = (true, nil)
         defer { isBusy = false }
         do { try await work() } catch let refusal as Refusal {
-            trouble = switch refusal.status {
-            case 400 where session == nil: String(localized: "That is not an e-mail address.")
-            case 401: String(localized: "Please sign in again.")
-            case 402: String(localized: "You do not have enough GRID.")
-            case 403 where session == nil: String(localized: "That is not the code. Look at the newest mail.")
-            case 403: String(localized: "Only an owner of this balance can do that.")
-            case 410: String(localized: "This code is too old. Ask for a new one.")
-            case 429: String(localized: "Too many tries. Please wait an hour.")
-            default: String(localized: "ioGrid does not answer right now. Nothing is lost.")
-            }
+            trouble = refusal.words(at: session != nil ? .inside : asked != nil ? .code : .address)
             if refusal.status == 401 { forget() }
         } catch { trouble = Problem(error) == .offline ? Problem.offline.title : String(localized: "ioGrid does not answer right now. Nothing is lost.") }
     }
@@ -223,6 +199,11 @@ final class Wallet {
             let data = try await send("POST", "/v1/auth/refresh", ["refresh_token": session.refresh_token], token: nil)
             var new = try JSONDecoder().decode(Session.self, from: data)
             new.email = session.email
+            // Somebody has signed out while this was on its way: then the new one ends too.
+            guard self.session?.refresh_token == session.refresh_token else {
+                end(new)
+                throw Refusal(status: 401)
+            }
             self.session = new
             return new
         }

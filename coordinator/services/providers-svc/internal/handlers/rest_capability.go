@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -81,6 +82,7 @@ type HostFacts struct {
 	TotalMemoryMiB  uint64 `json:"total_memory_mib"`
 	CPUModel        string `json:"cpu_model"`
 	CPULogicalCores uint32 `json:"cpu_logical_cores"`
+	Model           string `json:"model"` // Mac16,10, or laptop, desktop or server
 }
 
 // What a machine may say of itself. The bounds are far above every real one: they
@@ -156,6 +158,17 @@ func (in *capabilityRESTRequest) check() error {
 	return nil
 }
 
+var model = regexp.MustCompile(`^[A-Za-z0-9,]{1,32}$`)
+
+// modelOf: whatever our programs do not say counts as none. The computer is drawn by its name then, and
+// the rest of its report stands.
+func modelOf(said string) string {
+	if !model.MatchString(said) {
+		return ""
+	}
+	return said
+}
+
 // putInto changes what the report says and leaves the rest, such as the GPUs.
 func (f *HostFacts) putInto(h *store.HostInfo) {
 	// A name that this version does not know counts as none, as for the kinds of work.
@@ -166,6 +179,7 @@ func (f *HostFacts) putInto(h *store.HostInfo) {
 	h.TotalMemoryMiB = f.TotalMemoryMiB
 	h.CPUModel = strings.TrimSpace(f.CPUModel)
 	h.CPULogicalCores = f.CPULogicalCores
+	h.Model = modelOf(f.Model)
 }
 
 // CapabilityReportREST upserts a paired provider's capability record from

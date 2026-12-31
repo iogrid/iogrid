@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -57,7 +58,10 @@ func TestBuildTrust(t *testing.T) {
 			IdentityRaw:  actsKept(t),
 			ProvidersRaw: clients.IdentityRawForwarder{BaseURL: providers.URL, ServiceToken: "s3cret", HTTPClient: providers.Client()},
 		}})(r)
-		if code := send(r, c.method, c.path, "a login", c.body); code != c.want || len(got) != c.calls {
+		code := send(r, c.method, c.path, "a login", c.body)
+		// The log reads how it stands before the act: that is no change.
+		got = slices.DeleteFunc(got, func(s seen) bool { return s.method != c.method })
+		if code != c.want || len(got) != c.calls {
 			t.Errorf("%s: %d with %d calls, want %d with %d", c.name, code, len(got), c.want, c.calls)
 			continue
 		}

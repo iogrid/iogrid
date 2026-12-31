@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -101,6 +102,9 @@ func TestLedgerForOperators(t *testing.T) {
 			BillingRaw:  clients.IdentityRawForwarder{BaseURL: billing.URL, ServiceToken: "s3cret", HTTPClient: billing.Client()},
 		}})(r)
 		code := send(r, c.method, "/api/v1/admin"+c.path, "a login", c.body)
+		if c.method != "GET" { // the log reads what stands before the act
+			got = slices.DeleteFunc(got, func(c call) bool { return c.method == "GET" })
+		}
 		var want []call
 		if c.to != "" {
 			want = []call{{c.method, c.to, "Bearer s3cret", c.says}}

@@ -5,7 +5,7 @@ import { isPhone } from "@/lib/demo/calls";
 import type { DemoState } from "@/lib/demo/protocol";
 import type { Voice } from "@/lib/demo/voice";
 import { VISITOR, away, notYet } from "@/lib/demo/voice";
-import type { Words } from "@/lib/demo/words";
+import { whichCan, type Words } from "@/lib/demo/words";
 import { formatGrid } from "@/lib/grid";
 import type { PhoneSize } from "@/lib/phone-size";
 import type { Platform } from "@/lib/platform";
@@ -146,6 +146,8 @@ export const renamePhone = (workspace: string, id: string, name: string) => api(
 export const resizePhone = (workspace: string, id: string, size: PhoneSize) => api().patch<Phone>(of(workspace, `/${id}`), { size });
 export const deletePhone = (workspace: string, id: string) => api().del<void>(of(workspace, `/${id}`));
 export const pausePhone = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/pause`));
+/** One mail when it begins, while no connected computer can run it. */
+export const tellMe = (workspace: string, id: string) => api().post<void>(of(workspace, `/${id}/tell`));
 export const bringBack = (workspace: string, id: string) => api().post<Phone>(of(workspace, `/${id}/bring-back`));
 export const addApp = (workspace: string, id: string, app: Sent) => api().post<Phone>(of(workspace, `/${id}/apps`), app);
 export const removeApp = (workspace: string, id: string, app: string) => api().del<Phone>(of(workspace, `/${id}/apps/${app}`));
@@ -417,6 +419,12 @@ export function aheadOf({ machine, place, builds_before }: DemoState): number | 
   const n = Math.max(machine ? 0 : (place ?? 1) - 1, builds_before ?? 0);
   return n > 0 ? n : undefined;
 }
+
+/** A phone whose opening waits, and which no computer that is connected can open. */
+export const noneCanOpen = (s: DemoState): string => {
+  const which = whichCan(s);
+  return `${inLine(s)}${which ? ` ${which}.` : ""} It opens by itself when one is there.`;
+};
 
 /** What he waits for, as a headline. */
 export function inLine(s: DemoState): string {

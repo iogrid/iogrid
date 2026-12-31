@@ -42,20 +42,29 @@ func newBuildClient(base, apiKey string, say func(string, ...any)) *buildClient 
 }
 
 type buildView struct {
-	ID            string     `json:"id"`
-	Platform      string     `json:"platform"`
-	Status        string     `json:"status"`
-	StatusNote    string     `json:"status_note"`
-	ExitCode      int        `json:"exit_code"`
-	QueuePosition int        `json:"queue_position"`
-	WaitingReason string     `json:"waiting_reason"`
-	ResultsNote   string     `json:"results_note"`
-	Artifacts     []artifact `json:"artifacts"`
+	ID            string `json:"id"`
+	Platform      string `json:"platform"`
+	Status        string `json:"status"`
+	StatusNote    string `json:"status_note"`
+	ExitCode      int    `json:"exit_code"`
+	QueuePosition int    `json:"queue_position"`
+	WaitingReason string `json:"waiting_reason"`
+	// NoneCan: it waits, and no connected machine can run it. CouldRun says what kind could.
+	NoneCan     bool       `json:"none_can"`
+	CouldRun    string     `json:"could_run"`
+	ResultsNote string     `json:"results_note"`
+	Artifacts   []artifact `json:"artifacts"`
 	// An older service, or an older Mac behind it, has none of these three. Failure is one
 	// word for who failed.
 	ArtifactsOnFailure []artifact `json:"artifacts_on_failure"`
 	Failure            string     `json:"failure"`
 	Measured           *madeWith  `json:"measured"`
+	// Errors are the lines of its log that name one, if it has failed. An older service has none.
+	Errors []struct {
+		Text string `json:"text"`
+		File string `json:"file"`
+		Line int    `json:"line"`
+	} `json:"errors"`
 	// Statement is what the Mac has signed about them, see build_verify.go. An older
 	// service has neither this nor the note that says why it is missing.
 	Statement     json.RawMessage `json:"statement,omitempty"`
@@ -109,7 +118,7 @@ func (e *apiError) again() bool {
 	switch e.code {
 	case "transfer_broke_off", "checksum_mismatch":
 		return true
-	case "no_object_store", "no_secrets_key", "store_full", "platform_off", "programs_off", "too_many": // 5xx or 429, but nothing that passes soon
+	case "no_object_store", "no_secrets_key", "store_full", "platform_off", "programs_off", "too_many", "daily_limit_reached": // 5xx or 429, but nothing that passes soon
 		return false
 	}
 	return e.status == http.StatusTooManyRequests || e.status == http.StatusRequestTimeout || e.status >= 500

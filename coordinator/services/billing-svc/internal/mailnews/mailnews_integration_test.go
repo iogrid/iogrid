@@ -42,6 +42,7 @@ func TestLooks(t *testing.T) {
 	}
 	sql(`CREATE TABLE a (LIKE earning INCLUDING DEFAULTS INCLUDING GENERATED); DROP TABLE earning CASCADE; ALTER TABLE a RENAME TO earning`)
 	sql(`CREATE TABLE b (LIKE ping_money INCLUDING ALL); DROP TABLE ping_money CASCADE; ALTER TABLE b RENAME TO ping_money`)
+	sql(`CREATE TABLE c (LIKE topup INCLUDING ALL); DROP TABLE topup CASCADE; ALTER TABLE c RENAME TO topup`)
 
 	ann, bob, eve, own := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	earns := func(owner, by uuid.UUID, charged int64, ago string) {
@@ -56,21 +57,56 @@ func TestLooks(t *testing.T) {
 	earns(eve, ann, 1_000_000, "2 minutes") // almost nothing so far
 	earns(own, own, 5_000_000_000, "2 minutes")
 
-	ws := uuid.New()
-	pays := func(id string, credit int64, state, took, ago string) {
+	// Ann is in a team, and buys for it. It is not hers.
+	team := uuid.New()
+	order := func(workspace uuid.UUID, who string) *uuid.UUID {
 		t.Helper()
-		sql(`INSERT INTO ping_money (id, shop, receipt, payment_id, reference, buyer, token, decimals, amount, quantity, outside, payer_check, received_at, changed_at, state, workspace_id, done_at, credit)
-			VALUES ($1, 1, true, 'p', 'r', $1, 'USD', 2, 100, 1, 'x', 'clear', now() - $4::text::interval - $3::text::interval, now(), $2,
-			CASE WHEN $2 = 'booked' THEN $5::uuid END, CASE WHEN $2 = 'booked' THEN now() - $4::text::interval END, $6)`, id, state, took, ago, ws, credit)
+		id := uuid.New()
+		sql(`INSERT INTO topup (id, workspace_id, shop, units, unit_amount, currency, unit_price, who, request) VALUES ($1, $2, 1, 100, 1, 'USD', 8, $3, '')`,
+			id, workspace, who)
+		return &id
 	}
-	pays("slow", 100_000_000_000, "booked", "26 minutes 40 seconds", "1 minute")
-	pays("quick", 100_000_000_000, "booked", "50 seconds", "1 minute")
-	pays("long ago", 100_000_000_000, "booked", "26 minutes", "2 days")
-	pays("not here yet", 0, "operator", "26 minutes", "1 minute")
+	hers := order(team, ann.String())
+	minutes := 0 // every payment is a minute younger than the one before it
+	pays := func(id string, topup *uuid.UUID, credit int64, state, took, ago, more string) {
+		t.Helper()
+		minutes++
+		sql(`INSERT INTO ping_money (id, shop, receipt, payment_id, reference, topup_id, buyer, token, decimals, amount, quantity, outside, payer_check, received_at, changed_at, state, workspace_id, done_at, credit)
+			SELECT $1, 1, true, 'p', 'r', $7, $1, 'USD', 2, 100, 1, 'x', 'clear', done - $3::text::interval, now(), $2,
+			       CASE WHEN $2 = 'booked' THEN $5::uuid END, CASE WHEN $2 = 'booked' THEN done END, $6
+			  FROM (SELECT now() - $4::text::interval - interval '1 hour' + make_interval(mins => $8) AS done) d`, id, state, took, ago, team, credit, topup, minutes)
+		if more != "" {
+			sql(`UPDATE ping_money SET `+more+` WHERE id = $1`, id)
+		}
+	}
+	const much = 100_000_000_000
+	pays("slow", hers, much, "booked", "26 minutes 40 seconds", "0", "")
+	pays("quick", hers, much, "booked", "50 seconds", "0", "")
+	pays("late", hers, much, "booked", "50 seconds", "0", "kind = 'late'")
+	pays("a test", hers, much, "booked", "50 seconds", "0", "simulated = true")
+	pays("by a clock ahead of ours", hers, much, "booked", "-50 seconds", "0", "")
+	pays("without an order", nil, much, "booked", "50 seconds", "0", "")
+	pays("ordered by a program", order(team, "a program"), much, "booked", "50 seconds", "0", "")
+	pays("ordered by zeros", order(team, uuid.Nil.String()), much, "booked", "50 seconds", "0", "")
+	pays("booked for others", order(uuid.New(), ann.String()), much, "booked", "50 seconds", "0", "")
+	pays("long ago", hers, much, "booked", "26 minutes", "2 days", "")
+	pays("not here yet", hers, 0, "operator", "26 minutes", "0", "")
+	pays("gone back", hers, much, "booked", "50 seconds", "0", "taken_back = credit")
+	pays("almost nothing", hers, 1_000_000, "booked", "50 seconds", "0", "")
 
 	for want, look := range map[string]news.Look{
-		fmt.Sprintf("first %s of %s: 0 minutes", ann, ann): first(pool),
-		fmt.Sprintf("paid slow of %s: 26 minutes", ws):     paid(pool),
+		fmt.Sprintf("first %s of person %s: 0 minutes", ann, ann): first(pool),
+		strings.NewReplacer("ANN", "person "+ann.String(), "TEAM", "workspace "+team.String()).Replace(strings.Join([]string{
+			"paid slow of ANN: 26 minutes",
+			"paid quick of ANN: 0 minutes",
+			"paid late of ANN: 0 minutes, late",
+			"paid a test of ANN: 0 minutes, a test",
+			"paid by a clock ahead of ours of ANN: 0 minutes",
+			"paid without an order of TEAM: 0 minutes",
+			"paid ordered by a program of TEAM: 0 minutes",
+			"paid ordered by zeros of TEAM: 0 minutes",
+			"paid booked for others of TEAM: 0 minutes",
+		}, "; ")): paid(pool),
 	} {
 		events, err := look(t.Context())
 		if err != nil {
@@ -78,14 +114,26 @@ func TestLooks(t *testing.T) {
 		}
 		var got []string
 		for _, e := range events {
-			whose := e.User
-			if whose == uuid.Nil {
-				whose = e.Workspace
+			whose := "person " + e.User.String()
+			if e.User == uuid.Nil {
+				whose = "workspace " + e.Workspace.String()
+			} else if e.Workspace != uuid.Nil {
+				t.Errorf("%s names a person and a workspace: identity-svc does not take that", e.Name)
 			}
-			got = append(got, fmt.Sprintf("%s %s of %s: %d minutes", e.Kind, e.Name, whose, e.Facts.Minutes))
+			if e.Kind == news.Paid && e.About != team.String() {
+				t.Errorf("%s is about %s, want the workspace %s: the mail names it and opens it", e.Name, e.About, team)
+			}
+			says := fmt.Sprintf("%s %s of %s: %d minutes", e.Kind, e.Name, whose, e.Facts.Minutes)
+			if e.Facts.Late {
+				says += ", late"
+			}
+			if e.Facts.Test {
+				says += ", a test"
+			}
+			got = append(got, says)
 		}
 		if strings.Join(got, "; ") != want {
-			t.Errorf("%q, want %q", got, want)
+			t.Errorf("got  %s\nwant %s", strings.Join(got, "; "), want)
 		}
 	}
 }

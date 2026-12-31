@@ -8,6 +8,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 	"github.com/iogrid/iogrid/coordinator/shared/workload"
 )
@@ -16,6 +17,8 @@ import (
 //
 //	POST /v1/accounts/open  {"user_id", "workspace_ids"}  200 what stands in the way, and what would be lost
 //	POST /v1/accounts/close {"user_id", "workspace_ids"}  204 no key, no payout, no name of theirs is left
+//
+// and when somebody asks what we keep about them: package kept.
 //
 // Whether the person asked for it, gateway-bff and identity-svc have checked. What was paid and
 // earned stays, with ids.
@@ -51,6 +54,7 @@ func MountLeaving(r chi.Router, s *store.Store, d *CreditDeps, callers *workload
 			next.ServeHTTP(w, r)
 		})
 	}, callers.From(workload.GatewayBFF))
+	bff.Post(kept.Path, s.Kept())
 	bff.Post("/v1/accounts/open", door(func(w http.ResponseWriter, r *http.Request, user uuid.UUID, workspaces []uuid.UUID) error {
 		o, err := d.Ledger.OpenOf(r.Context(), user, workspaces)
 		if err != nil {

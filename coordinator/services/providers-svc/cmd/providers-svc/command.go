@@ -296,7 +296,7 @@ func readOrder(what string, args []string, errs io.Writer) ([]store.ProgramOrder
 		})
 		flags.BoolVar(&o.Now, "now", false, "for must: at -due it also ends what runs there")
 		flags.BoolVar(&o.Insist, "insist", false, "also when something is against it: the answer without it says what")
-		flags.BoolVar(&o.EverySystem, "every-system", false, "also Linux and Windows, where the owner reads the command")
+		flags.BoolVar(&o.EverySystem, "every-system", false, "also Linux and Windows; where nothing comes by itself, the owner reads the command")
 	}
 	if err := flags.Parse(args); err != nil {
 		return nil, errUsage

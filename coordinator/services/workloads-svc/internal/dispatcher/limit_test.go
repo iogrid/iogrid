@@ -152,3 +152,41 @@ func TestLimit_OfTheProxy(t *testing.T) {
 	d.Check(bg, third)
 	can("somebody can", providerauth.KindBandwidth)
 }
+
+// A Mac that is there for builds alone, and that an administrator has stopped: while he says so it gets nothing, and
+// after that what its limit allows. The stop does not end the limit, and the limit does not get around the stop.
+func TestLimit_OfAMacThatIsStopped(t *testing.T) {
+	e := newBuildEnv(t)
+	l := &limits{of: map[string]providerauth.Limit{"a": phonesOnly}}
+	d := l.on(e.programs())
+	m := e.androidMac("a", 3, 32<<10)
+	m.Platforms = []string{store.PlatformIOS, store.PlatformAndroid, store.PlatformProgram}
+	m.Address, m.Program = "home", store.Offer{Processor: "amd64", CPUs: 4, MemoryMiB: 8192, DiskMiB: 50000, Guard: 1}
+	d.BuildsPerMac = 3
+	stopped := func(is bool) {
+		e.trusted["a"] = Trust{Trusted: true, OwnerUserID: "owner a", Programs: new(true), Held: is}
+	}
+	stopped(false)
+	runs := e.submit(d)
+	e.report(d, e.hands(d, m, runs), store.StatusRunning)
+
+	stopped(true)
+	phone, android := e.submit(d), e.android(d, 4096, nil)
+	program := e.run(d, "p", 1, 1, nil)
+	own := e.run(d, "q", 1, 1, func(w *store.Workload) { w.SubmittedByUserID = "owner a" })
+	e.hands(d, m)
+	for _, w := range []*store.Workload{phone, android, program, own} {
+		if got := e.now(w); got.Status != store.StatusQueued {
+			t.Errorf("while it is stopped: %s", got.Status)
+		}
+	}
+	e.want(runs, store.StatusRunning)
+
+	stopped(false)
+	e.hands(d, m, phone)
+	for _, w := range []*store.Workload{android, program, own} {
+		if got := e.now(w); got.Status != store.StatusQueued {
+			t.Errorf("after that: %s", got.Status)
+		}
+	}
+}

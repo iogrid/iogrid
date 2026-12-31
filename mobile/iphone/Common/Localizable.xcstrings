@@ -6897,6 +6897,41 @@
     }
    }
   },
+  "Too many purchases are not finished. Please try again in an hour.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "هناك عمليات شراء كثيرة لم تكتمل. يُرجى المحاولة مجددًا بعد ساعة."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Zu viele Käufe sind nicht abgeschlossen. Versuche es in einer Stunde noch einmal."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hay demasiadas compras sin terminar. Inténtalo de nuevo en una hora."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Trop d’achats ne sont pas terminés. Réessayez dans une heure."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tamamlanmamış çok fazla satın alma var. Bir saat sonra yeniden dene."
+     }
+    }
+   }
+  },
   "Too many tries. Please wait an hour.": {
    "extractionState": "manual",
    "localizations": {
@@ -6928,6 +6963,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Çok fazla deneme. Lütfen bir saat bekle."
+     }
+    }
+   }
+  },
+  "Too many wrong tries. Ask for a new code.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "محاولات خاطئة كثيرة. اطلب رمزًا جديدًا."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Zu viele falsche Versuche. Fordere einen neuen Code an."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Demasiados intentos fallidos. Pide un código nuevo."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Trop d’essais erronés. Demandez un nouveau code."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Çok fazla yanlış deneme. Yeni bir kod iste."
      }
     }
    }
@@ -7527,37 +7597,37 @@
     }
    }
   },
-  "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one. Nothing leaves beside it.": {
+  "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "إذا غاب حاسوب والـ VPN يعمل، ينتظر الإنترنت لديك حتى يجد ioGrid حاسوبًا آخر. ولا يخرج شيء من خارجه."
+      "value": "إذا غاب حاسوب والـ VPN يعمل، ينتظر الإنترنت لديك حتى يجد ioGrid حاسوبًا آخر."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Wenn ein Computer verschwindet, während das VPN an ist, wartet dein Internet, bis ioGrid einen anderen gefunden hat. Nichts geht daran vorbei."
+      "value": "Wenn ein Computer verschwindet, während das VPN an ist, wartet dein Internet, bis ioGrid einen anderen gefunden hat."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Si un ordenador desaparece con la VPN encendida, tu internet espera hasta que ioGrid encuentre otro. Nada sale por fuera."
+      "value": "Si un ordenador desaparece con la VPN encendida, tu internet espera hasta que ioGrid encuentre otro."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Si un ordinateur disparaît pendant que le VPN est actif, votre Internet attend qu’ioGrid en trouve un autre. Rien ne passe à côté."
+      "value": "Si un ordinateur disparaît pendant que le VPN est actif, votre Internet attend qu’ioGrid en trouve un autre."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "VPN açıkken bir bilgisayar giderse, ioGrid başkasını bulana kadar internetin bekler. Dışından hiçbir şey geçmez."
+      "value": "VPN açıkken bir bilgisayar giderse, ioGrid başkasını bulana kadar internetin bekler."
      }
     }
    }
@@ -7873,6 +7943,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Çevrimdışısın"
+     }
+    }
+   }
+  },
+  "You cannot buy this right now. You have paid nothing.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا يمكنك شراء هذا الآن. لم تدفع شيئًا."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Du kannst das gerade nicht kaufen. Du hast nichts bezahlt."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "No puedes comprar esto ahora mismo. No has pagado nada."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Vous ne pouvez pas acheter ceci pour le moment. Vous n’avez rien payé."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bunu şu anda satın alamazsın. Hiçbir şey ödemedin."
      }
     }
    }

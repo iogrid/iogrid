@@ -1,141 +1,33 @@
 ---
 title: Workload types
-description: The four execution modules — proxy, Docker, GPU, iOS-build — and how each is scheduled.
+description: What runs on ioGrid today, and what is not open yet.
 sidebar:
   label: Workload types
   order: 2
 ---
 
-import { CardGrid, Card, LinkCard, Aside } from '@astrojs/starlight/components';
+## Open today, by invitation
 
-iogrid currently runs four workload types. Each shares the same coordinator,
-scheduler, and provider transport, but executes through a workload-specific
-module on the provider.
+| What | Where it runs | How you get it |
+|---|---|---|
+| A build of an iPhone app | In a virtual machine on a Mac, made for this one build and deleted afterwards | [Guide](/workloads/ios-build/) |
+| A build of an Android app | The same, with Linux in it | [Guide](https://github.com/iogrid/iogrid/blob/main/docs/how-to/build-an-android-app.md) |
+| A phone in the browser | A simulated iPhone or an Android phone, in a virtual machine on a member's Mac | [iogrid.org/phones](https://iogrid.org/phones) |
+| Speech: from sound to text, from text to a voice | On a Mac that ioGrid has checked and named for you | [The calls](/api/overview/#speech) |
+| The VPN app for the iPhone | Through computers of ioGrid | [iogrid.org/vpn](https://iogrid.org/vpn) |
 
-## Comparison at a glance
+What they cost is on the page [Prices](/billing/plans/).
 
-| Workload | Customer price | Provider hardware | Latency-sensitive? |
-|---|---|---|---|
-| Bandwidth proxy | $0.30–0.60 / GB | Any | Yes (live HTTP) |
-| Docker compute | $0.02–0.10 / CPU-hr | Any with CPU/RAM headroom | No (batch / job) |
-| GPU inference | $0.20–2.00 / GPU-hr | NVIDIA Linux OR Apple Silicon | Mixed |
-| iOS build CI, by invitation | **0.5 GRID / started minute**, test network | Mac with Xcode | No (single-shot build) |
+Private source, secrets and the apps on your phones go only to machines that ioGrid runs
+itself or has checked. An order waits in one line until a machine is free that can do it.
 
-## Bandwidth proxy
+## Not open yet
 
-<Card title="The classic residential-proxy workload, done transparently." icon="seti:rss">
+| What | What it will be |
+|---|---|
+| [Residential proxy](/workloads/proxy/) | Your program goes into the internet through somebody's home |
+| [Containers](/workloads/compute/) | Your container runs on somebody's computer |
+| [AI models](/workloads/gpu/) | Your program asks a model on somebody's graphics card |
 
-How a request flows:
-
-1. Customer opens HTTP CONNECT or SOCKS5 connection to `proxy.iogrid.org:443`
-   (TLS-encapsulated).
-2. Customer specifies geo (country) and session ID.
-3. Scheduler picks an eligible provider matching geo + opt-in + load.
-4. Coordinator establishes a 3-hop route: customer → coordinator → WireGuard
-   tunnel → provider → destination.
-5. Anti-abuse pre-flight: destination domain checked against CSAM hash, fraud
-   blocklist, customer's allowed-categories.
-6. Bandwidth metered at coordinator (out + in), attributed to customer (for
-   billing) and provider (whose share is recorded and not paid yet).
-7. Session sticky to same provider for up to 30 minutes (configurable).
-
-See [bandwidth proxy guide](/workloads/proxy/) for API details and code.
-
-</Card>
-
-## Docker compute
-
-<Card title="Run a container on idle home compute." icon="seti:docker">
-
-- Customer submits container image reference (must come from approved
-  registry: ghcr.io, docker.io official-images, or a custom registry the
-  provider has pre-pulled from).
-- Container spec includes resource caps (CPU, RAM, time limit) and a category
-  tag (`ml-inference`, `batch`, `build`, etc.).
-- Scheduler picks a provider with capacity and opt-in for the category.
-- Coordinator pushes container ref + run spec to provider daemon.
-- Provider's local Docker runs the container with cgroup limits, read-only
-  filesystem, no host network access (only via routed iogrid tunnel).
-- Logs streamed back to coordinator, then to customer via signed URL.
-
-See [docker workload guide](/workloads/compute/).
-
-</Card>
-
-## GPU / AI inference
-
-<Card title="Same as Docker, but the scheduler matches on GPU class + VRAM." icon="seti:cuda">
-
-- NVIDIA (Linux): `--gpus all` + NVIDIA Container Toolkit.
-- Apple Silicon (Mac): MLX-based runtime, custom GPU-shaped container
-  (Apple's Virtualization framework + MLX bindings).
-- Customer specifies VRAM requirement; scheduler matches to providers with at
-  least that much GPU memory.
-- Provider's gaming-mode detector pauses the workload if the host starts
-  gaming / heavy GPU usage; the workload is rescheduled.
-
-See [GPU workload guide](/workloads/gpu/).
-
-</Card>
-
-## iOS build CI
-
-<Card title="By invitation. Real Macs, ephemeral Tart VMs, 0.5 GRID / started minute." icon="seti:apple">
-
-- Customer sends the source + Xcode build command to the coordinator (or
-  supplies the address of a public repository).
-- The build waits in a queue until a Mac takes it that has Tart and can run its Xcode
-  version. Source that was sent, and secrets, go to trusted Macs only.
-- Provider daemon spawns ephemeral macOS VM via Tart
-  ([Cirrus Labs](https://github.com/cirruslabs/tart), open source). The VM has
-  Xcode + build tools, no host filesystem access.
-- VM runs the command. The Mac sends the results to the coordinator, which keeps them for
-  3 days.
-- VM destroyed at end of build.
-- Each started minute costs 0.5 GRID, from a balance filled in advance. GRID is a token on
-  a test network, without value.
-
-This is the workload no other mesh runs today. Salad has gamer GPUs but zero
-Mac CI. Apple's licensing locks builds to Mac hardware → real supply
-constraint we can exploit.
-
-See [iOS build guide](/workloads/ios-build/).
-
-</Card>
-
-## Failure modes
-
-<Aside type="caution" title="Provider goes offline mid-workload">
-  - **Bandwidth:** scheduler re-routes to another provider, customer experiences
-    a brief reset (~1 s).
-  - **Docker:** scheduler retries on another provider, job restarts.
-    Idempotency is the customer's responsibility.
-  - **GPU:** same as Docker.
-  - **iOS build:** retried on another Mac provider, partial work lost (build
-    restarts from clean VM).
-</Aside>
-
-## Where next
-
-<CardGrid>
-  <LinkCard
-    title="Bandwidth proxy API"
-    href="/workloads/proxy/"
-    description="Session creation, sticky routes, geo targeting, code samples."
-  />
-  <LinkCard
-    title="Docker workload guide"
-    href="/workloads/compute/"
-    description="Submission schema, approved registries, log streaming."
-  />
-  <LinkCard
-    title="GPU / AI inference"
-    href="/workloads/gpu/"
-    description="GPU classes, VRAM matching, gaming-mode preemption."
-  />
-  <LinkCard
-    title="iOS build CI"
-    href="/workloads/ios-build/"
-    description="The wedge. Most detailed guide. Tart, Xcode versions, artifacts."
-  />
-</CardGrid>
+Nobody can order them today: not on the website, not over the API and not
+with an SDK. There is no price for them.

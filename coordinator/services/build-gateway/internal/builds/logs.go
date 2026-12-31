@@ -27,6 +27,9 @@ const (
 	// line. The bytes are those of LogLine.Cost.
 	LogPage      = 500
 	LogPageBytes = 256 << 10
+	// MaxLogTail and LogTailBytes are the same for LogTail; the bytes without the first line.
+	MaxLogTail   = 2000
+	LogTailBytes = 4 << 20
 
 	maxLogLine = 64 << 10
 	// logGrace is how long after the end of a build its last lines are taken. A
@@ -79,6 +82,15 @@ func (s *Service) AppendLog(ctx context.Context, id, stream string, texts []stri
 		}
 		lines[i] = LogLine{Stream: stream, Text: text, At: s.now()}
 	}
+	// Before the lines: if these are lost and come again, the errors are there already.
+	if b.addErrors(errorsIn(lines, hide)) {
+		if _, err := s.store.Update(ctx, id, func(curr *Build) error {
+			curr.addErrors(errorsIn(lines, hide))
+			return nil
+		}); err != nil {
+			return 0, err
+		}
+	}
 	return s.store.AppendLogs(ctx, id, lines)
 }
 
@@ -111,4 +123,9 @@ func (s *Service) remark(ctx context.Context, id, text string) {
 // Logs returns the next page of the log, see Store.Logs.
 func (s *Service) Logs(ctx context.Context, id string, after uint64) ([]LogLine, error) {
 	return s.store.Logs(ctx, id, after)
+}
+
+// LogTail returns the last lines of the log, at most n and at most MaxLogTail. See Store.LogTail.
+func (s *Service) LogTail(ctx context.Context, id string, n int) ([]LogLine, error) {
+	return s.store.LogTail(ctx, id, min(n, MaxLogTail))
 }

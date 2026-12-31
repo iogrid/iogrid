@@ -69,6 +69,7 @@ var parts = [][]struct {
 		{"QueueAndCancel", queueAndCancel},
 		{"MacThatCannotGivesItBack", givenBack},
 		{"FailedCommand", failedCommand},
+		{"BuildsAloneOnBothSides", buildsAloneOnBothSides},
 		{"OrderedTwice", orderedTwice},
 		{"CustomerGone", customerGone},
 		{"SignedResults", signedResults},
@@ -469,7 +470,8 @@ func queueAndCancel(t *testing.T, w *world) {
 	m.nothingLeft(t, code)
 }
 
-// A Mac on which no virtual machine starts ends none of the builds that wait.
+// A Mac on which no virtual machine starts ends none of the builds that wait. Either it takes one and gives it back, or it
+// sees by itself that nothing starts, when it looks into its new image, and takes none.
 func givenBack(t *testing.T, w *world) {
 	broken, healthy := w.mac(t, 1), w.mac(t, 1)
 	write(t, broken.dir, "fail-run", "the disk is broken")
@@ -483,8 +485,9 @@ func givenBack(t *testing.T, w *world) {
 		r.id(t)
 		builds = append(builds, r)
 	}
-	eventually(t, "the first Mac to give the build back", func() bool {
-		return broken.begun(t) > 0 && w.build(t, builds[0].id(t)).Status == "queued"
+	eventually(t, "the first Mac to give the build back, or to say that it cannot build", func() bool {
+		return (broken.begun(t) > 0 || strings.Contains(broken.out.String(), "cannot build: nobody could look into the image")) &&
+			w.build(t, builds[0].id(t)).Status == "queued"
 	})
 	// Long enough for the others, if it still asked for builds: it polls every 10 s.
 	time.Sleep(25 * time.Second)
@@ -493,8 +496,8 @@ func givenBack(t *testing.T, w *world) {
 			t.Errorf("build %d = %+v", i+1, v)
 		}
 	}
-	if n := broken.begun(t); n != 1 {
-		t.Errorf("%d virtual machines on the broken Mac, want 1", n)
+	if n := broken.begun(t); n > 1 {
+		t.Errorf("%d virtual machines on the broken Mac, want one at most", n)
 	}
 	healthy.trust(t)
 	healthy.start(t)

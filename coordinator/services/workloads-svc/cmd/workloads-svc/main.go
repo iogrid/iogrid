@@ -200,7 +200,7 @@ func main() {
 	// whether a Mac is trusted; without it (or without IOGRID_SERVICE_TOKEN) no
 	// daemon can connect.
 	serviceToken := svcauth.FromEnv(logger)
-	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
+	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken, providerauth.EveryKind)
 	disp.Limit = computers.Limit
 	disp.Trust = dispatcher.RemoteTrust(os.Getenv("PROVIDERS_SVC_URL"), serviceToken)
 	// #843: carries every unfinished iOS build over a restart of any service.

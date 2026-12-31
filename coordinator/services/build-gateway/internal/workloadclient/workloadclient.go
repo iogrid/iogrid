@@ -105,14 +105,19 @@ type State struct {
 	// BuildsBeforeNext how many go before the one of a demo that is ordered after it. nil:
 	// nobody knows.
 	BuildsBefore, BuildsBeforeNext *int
-	// NoneCan is for the machine of a demo that waits: no connected Mac can run it.
-	NoneCan bool
+	// NoneCan: it waits, and no connected Mac can run it. CouldRun says what kind of computer could, in words; "": none of
+	// that kind was here lately.
+	NoneCan  bool
+	CouldRun string
 	// MacRenews is for the machine of a demo that runs: the owner of its Mac has changed something
 	// there, and his Mac waits until nothing runs on it.
 	MacRenews bool
 	// GivenBack counts the Macs that had the build before the one that has it now, or
 	// gets it next, whether they had begun or not. StartedAt belongs to the last one.
 	GivenBack int
+	// LastSeen is when the Mac that has it now was last heard of, and LeftAt the same of the last Mac that had
+	// begun and has it no more. Zero: there is none, or workloads-svc is older than that.
+	LastSeen, LeftAt time.Time
 	// Failure and Measured are what the Mac says with its final report: one word for who
 	// failed, and JSON. Both are empty if its program, or workloads-svc, is older than that.
 	Failure  string
@@ -479,6 +484,7 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 		WaitingReason: w.GetLabels()["waiting_reason"],
 		MacRenews:     w.GetLabels()["mac_renews"] == "true",
 		NoneCan:       w.GetLabels()["none_can"] == "true",
+		CouldRun:      w.GetLabels()["could_run"],
 		Failure:       w.GetLabels()["result_failure"],
 		Measured:      w.GetLabels()["result_measured"],
 		XcodeVersion:  w.GetLabels()["xcode_version"],
@@ -486,6 +492,8 @@ func (c *ConnectClient) Lookup(ctx context.Context, buildID string) (State, erro
 	// Both are left out when they are 0, and by a workloads-svc from before ADR 0003.
 	st.QueuePosition, _ = strconv.Atoi(w.GetLabels()["queue_position"])
 	st.GivenBack, _ = strconv.Atoi(w.GetLabels()["given_back"])
+	st.LastSeen, _ = time.Parse(time.RFC3339Nano, w.GetLabels()["last_seen_at"])
+	st.LeftAt, _ = time.Parse(time.RFC3339Nano, w.GetLabels()["left_at"])
 	for name, to := range map[string]**int{"builds_before": &st.BuildsBefore, "builds_before_next": &st.BuildsBeforeNext} {
 		if n, err := strconv.Atoi(w.GetLabels()[name]); err == nil {
 			*to = &n

@@ -31,7 +31,8 @@ const (
 	Silent = "silent" // no sign of a computer for an hour
 	Low    = "low"    // the GRID last for a few minutes more. Minutes
 	Kept   = "kept"   // the GRID are used up, and what a phone has is kept. Day
-	Paid   = "paid"   // a payment took longer than it should. Minutes
+	Paid   = "paid"   // GRID that somebody bought are here. Minutes, Late, Test
+	Opens  = "opens"  // a phone begins for which no computer was connected, and its person has asked to hear it
 )
 
 // Path is where identity-svc takes them.
@@ -39,10 +40,13 @@ const Path = "/internal/v1/mails"
 
 // Facts are what stands in the mail besides its own words. A mail lies open at each server on its way and in
 // the mailbox, so nothing is here that somebody has typed, as the name of a phone, and no amount: the page
-// behind the button has them, for whoever is signed in.
+// behind the button has them, for whoever is signed in. The one name in a mail is that of the workspace of a
+// payment, and identity-svc reads it from its own table.
 type Facts struct {
 	Minutes int    `json:"minutes,omitempty"` // left, or that it took
 	Day     string `json:"day,omitempty"`     // 2006-01-02
+	Late    bool   `json:"late,omitempty"`    // the payment came after its time
+	Test    bool   `json:"test,omitempty"`    // it was a test payment: nobody was charged
 }
 
 // Event is one thing that happened to one person.
@@ -52,7 +56,8 @@ type Event struct {
 	Name string `json:"event"`
 	// About is the computer or the workspace. Of some kinds there is one mail about it in some days.
 	About string `json:"about"`
-	// Whose it is: a person, or the workspace that this person owns.
+	// Whose it is: a person, or the workspace that this person owns. Of a payment by a person whose
+	// account is deleted, the owner of the workspace in About gets the mail.
 	User      uuid.UUID `json:"user,omitzero"`
 	Workspace uuid.UUID `json:"workspace,omitzero"`
 	At        time.Time `json:"at"`

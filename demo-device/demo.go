@@ -855,19 +855,23 @@ func (d *demo) writeLine(ctx context.Context, text string) {
 	wait(ctx, afterPaste) // the app reads it only now
 }
 
+// restart starts the app again. Who presses once more before he hears how it went means this one: that is not done again. It is
+// forgotten before the word goes out, so what he presses after the word always counts.
 func (d *demo) restart(ctx context.Context) {
 	d.mu.Lock()
 	d.unseen = false
 	d.mu.Unlock()
 	d.say(launching)
-	if err := d.startAgain(ctx); err != nil {
-		if ctx.Err() == nil {
-			d.log("the app does not start again: %v", err)
-			d.say(appStopped)
-		}
-		return
+	err := d.startAgain(ctx)
+	seen := err == nil && d.appears(ctx, func(ctx context.Context) { _ = d.startAgain(ctx) }, d.comeBack)
+	d.hands.forget("restart")
+	switch {
+	case err == nil:
+		d.opened(seen)
+	case ctx.Err() == nil:
+		d.log("the app does not start again: %v", err)
+		d.say(appStopped)
 	}
-	d.opened(d.appears(ctx, func(ctx context.Context) { _ = d.startAgain(ctx) }, d.comeBack))
 }
 
 // startAgain ends the app and starts it from its beginning, in two steps. When the app ends while iOS has a page of another program

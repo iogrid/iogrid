@@ -403,10 +403,11 @@ func (h *house) daemon() {
 	}
 }
 
-// order puts a program of mine on the computer. The first pod has made the tables.
+// order puts a program of mine on the computer, and it is the only one there: of any other that a test before this one
+// has left behind, program-gateway asks the computer whether it answers. The first pod has made the tables.
 func (h *house) order() {
 	h.Helper()
-	h.exec(`DELETE FROM programs WHERE id = $1`, program)
+	h.exec(`DELETE FROM programs WHERE id = $1 OR id IN (SELECT program_id FROM program_runs WHERE provider_id = $2)`, program, computer)
 	h.exec(`DELETE FROM program_lines WHERE provider_id = $1`, computer)
 	h.exec(`INSERT INTO programs (id, workspace_id, user_id, key_name, spec, port, state) VALUES ($1, $2, 'u', 'k', '{}', 8080, 'ready')`, program, mySpace)
 	h.exec(`INSERT INTO program_runs (id, program_id, copy, provider_id, state) VALUES ($1, $2, 1, $3, 'ready')`, itsRun, program, computer)

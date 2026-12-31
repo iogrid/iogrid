@@ -3,6 +3,8 @@
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 
+import { LATER } from "@/lib/workspace-words";
+
 export type Workspace = {
   id: string;
   name: string;
@@ -24,7 +26,7 @@ let asked: Promise<Mine> | undefined;
  */
 function askForWorkspaces(): Promise<Mine> {
   asked ??= (async () => {
-    const res = await fetch("/api/customer/workspaces/init", { method: "POST" });
+    const res = await fetch("/api/customer/workspaces/init", { method: "POST" }).catch(() => Response.error());
     const body = (await res.json().catch(() => ({}))) as {
       person?: string;
       workspace_id?: string;
@@ -32,7 +34,7 @@ function askForWorkspaces(): Promise<Mine> {
       message?: string;
     };
     if (!res.ok || !body.workspace_id) {
-      throw new Error(body.message ?? `HTTP ${res.status}`);
+      throw new Error(body.message ?? LATER);
     }
     return { person: body.person, first: body.workspace_id, all: body.workspaces ?? [] };
   })();
@@ -60,6 +62,7 @@ export function useWorkspaceLink(): (href: string) => string {
  */
 export function useWorkspace(): {
   id: string | null;
+  /** A sentence for the page. */
   error: string | null;
   all: Workspace[];
   /** Whose they are. Somebody else can sign in later in this browser, in another tab. */

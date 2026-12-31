@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -537,6 +538,42 @@ func TestRequestMobileSession_NoPeerWhenEndpointUnpublished(t *testing.T) {
 	}
 	if resp.Header.Get("Retry-After") == "" {
 		t.Errorf("endpoint-unpublished 503 must carry Retry-After header")
+	}
+	if codeOf(body) != "no_provider" {
+		t.Errorf("%s: the phone would take it for a fault of ours", body)
+	}
+}
+
+func codeOf(body []byte) string {
+	var said struct{ Code string }
+	_ = json.Unmarshal(body, &said)
+	return said.Code
+}
+
+// awayStore is a database that gives no answer.
+type awayStore struct{ store.Store }
+
+func (awayStore) SelectProviderForSession(context.Context, string) (uuid.UUID, error) {
+	return uuid.Nil, fault.Away("the database is away")
+}
+
+// Both answers are a 503. Only the code tells a phone whether another place helps, or waiting does.
+func TestNobodyThereAndAFaultOfOursHaveTwoCodes(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	order := `{"customer_id":"` + uuid.NewString() + `","region":"it-milan","client_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="}`
+	for want, st := range map[string]store.Store{"no_provider": store.NewMemory(), "unavailable": awayStore{store.NewMemory()}} {
+		for name, handle := range map[string]http.HandlerFunc{
+			"sessions":        NewRequestSession(st, log).Handle,
+			"sessions/mobile": NewRequestMobileSession(st, log).Handle,
+		} {
+			r := chi.NewRouter()
+			r.Post("/", handle)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(order)))
+			if w.Code != http.StatusServiceUnavailable || codeOf(w.Body.Bytes()) != want {
+				t.Errorf("%s: %d %s, want the code %s", name, w.Code, w.Body, want)
+			}
+		}
 	}
 }
 

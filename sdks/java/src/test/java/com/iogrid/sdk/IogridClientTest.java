@@ -254,6 +254,7 @@ class IogridClientTest {
             null,
             null)));
     assertEquals(503, ex.status());
+    assertEquals(15, ex.retryAfterSeconds());
   }
 
   @Test

@@ -83,7 +83,7 @@ Tokens:
 | GET    | `/v1/users/{id}`                      | bearer      | Returns user + identifiers               |
 | PATCH  | `/v1/users/{id}`                      | bearer      | Updates the caller's own profile         |
 | GET    | `/v1/workspaces/`                     | bearer      | Lists workspaces the caller belongs to   |
-| POST   | `/v1/workspaces/`                     | bearer      | Creates a workspace owned by caller      |
+| POST   | `/v1/workspaces/`                     | bearer      | Creates a workspace owned by caller, 409 `too_many_workspaces` for one who owns 20 |
 | GET    | `/v1/workspaces/{id}`                 | bearer      | Returns one workspace + caller role      |
 | PATCH  | `/v1/workspaces/{id}`                 | bearer      | Renames or re-plans (OWNER/ADMIN)        |
 | DELETE | `/v1/workspaces/{id}`                 | bearer+step-up | Soft-deletes (OWNER only)             |
@@ -98,7 +98,7 @@ Tokens:
 | POST   | `/internal/v1/users/sign-in`          | service token | Finds or creates the user of a website sign-in |
 | DELETE | `/v1/users/{id}`                      | bearer      | 410 `moved`: an account goes by `POST /api/v1/me/leaving` of gateway-bff ([ADR 0016](../../../docs/adr/0016-a-team-and-leaving.md)) |
 
-The routes of a team stand in `internal/server/handlers/team.go`, those of a deletion in `internal_leaving.go` beside it.
+The routes of a team stand in `internal/server/handlers/team.go`, those of a deletion in `internal_leaving.go` and those of the requests about personal data in `internal_requests.go` beside it.
 
 \* SIWS endpoints accept an optional bearer token. A `user_id` in the
 body must be the bearer's own; without a bearer no `user_id` is
@@ -128,8 +128,10 @@ matches Stripe's "customer" granularity.
 
 On first authentication identity-svc auto-mints a **personal workspace**
 for the user with the user as `OWNER`. The user can rename it, invite
-collaborators, upgrade the plan, or create additional workspaces from
-the management plane.
+collaborators, upgrade the plan, or create additional workspaces over
+the API. One person can own 20 of them; deleted ones, and those of
+others in which he is a member, do not count. Who had more before there
+was a limit keeps them all, and the personal workspace is never refused.
 
 ### Schema
 

@@ -154,23 +154,20 @@ const (
 var errOutage = errors.New("providerauth: providers-svc is not available")
 
 // RemoteKeys looks keys up at providers-svc, for the services that do not own
-// the providers table and are there for one kind of work: a provider whose limit
-// does not allow this kind is not known there. A service with several kinds
-// needs NewRemote.
+// the providers table. kind is as for NewRemote.
 func RemoteKeys(providersURL, serviceToken, kind string) KeyFunc {
-	r := NewRemote(providersURL, serviceToken)
-	return func(ctx context.Context, id string) ([]byte, error) {
-		p, err := r.find(ctx, id)
-		if err == nil && !p.OnlyKinds.Allows(kind) {
-			return nil, ErrInvalid
-		}
-		return p.PublicKey, err
-	}
+	return NewRemote(providersURL, serviceToken, kind).Key
 }
 
-// Remote knows from providers-svc the key and the limit of each provider.
+// EveryKind is for a service that gives a provider more than one kind of work. Its Key lets in every
+// provider, whatever its limit: whoever uses it asks Limit before he gives one anything.
+const EveryKind = ""
+
+// Remote knows from providers-svc the key of each provider, and two things that have nothing to do
+// with each other: what it may do at all (Limit), and whether it gets nothing new for now (Held).
 type Remote struct {
 	url    string
+	kind   string
 	client *http.Client
 	now    func() time.Time
 
@@ -182,20 +179,24 @@ type entry struct {
 	PublicKey
 	confirmed time.Time // when providers-svc last returned it
 	askAgain  time.Time
+	unheard   bool // the last question for it found no providers-svc
 }
 
-// NewRemote asks the providers-svc at this address.
-func NewRemote(providersURL, serviceToken string) *Remote {
+// NewRemote asks the providers-svc at this address, for a service that is there for one kind of work:
+// a provider whose limit does not allow this kind is not known there.
+func NewRemote(providersURL, serviceToken, kind string) *Remote {
 	return &Remote{
-		url: providersURL, now: time.Now, cache: map[string]entry{},
+		url: providersURL, kind: kind, now: time.Now, cache: map[string]entry{},
 		client: &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)},
 	}
 }
 
-// Key is a KeyFunc that lets in every provider, whatever its limit: whoever uses it asks Limit
-// before he gives it anything.
+// Key is the KeyFunc.
 func (r *Remote) Key(ctx context.Context, id string) ([]byte, error) {
 	p, err := r.find(ctx, id)
+	if err == nil && r.leavesOut(p) {
+		return nil, ErrInvalid
+	}
 	return p.PublicKey, err
 }
 
@@ -205,6 +206,11 @@ func (r *Remote) Limit(ctx context.Context, id string) (Limit, error) {
 	return p.OnlyKinds, err
 }
 
+func (r *Remote) leavesOut(p PublicKey) bool {
+	return r.kind != EveryKind && !p.OnlyKinds.Allows(r.kind)
+}
+
+// find is an answer that is a minute old at most, or in an outage the last one.
 func (r *Remote) find(ctx context.Context, id string) (PublicKey, error) {
 	r.mu.Lock()
 	e, known := r.cache[id]
@@ -212,21 +218,54 @@ func (r *Remote) find(ctx context.Context, id string) (PublicKey, error) {
 	if known && r.now().Before(e.askAgain) {
 		return e.PublicKey, nil
 	}
+	return r.ask(ctx, id)
+}
+
+// ask is the answer of now, or in an outage the last one.
+func (r *Remote) ask(ctx context.Context, id string) (PublicKey, error) {
 	found, err := lookUp(ctx, r.client, r.url, id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e, known = r.cache[id] // another request may have got a 404 meanwhile
+	e, known := r.cache[id] // another request may have got a 404 meanwhile
 	switch t := r.now(); {
 	case err == nil:
 		r.cache[id] = entry{PublicKey: found, confirmed: t, askAgain: t.Add(keyTTL)}
 	case errors.Is(err, ErrInvalid):
 		delete(r.cache, id)
 	case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
-		e.askAgain = t.Add(keyRetry)
+		e.askAgain, e.unheard = t.Add(keyRetry), true
 		r.cache[id] = e
 		return e.PublicKey, nil
 	}
 	return found, err
+}
+
+// Held reports whether the last answer for this provider said that it gets nothing new. It asks
+// nobody: whoever has just checked a credential with Key has that answer.
+func (r *Remote) Held(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nothingNew(r.cache[id].PublicKey)
+}
+
+// nothingNew: a provider that got a limit since it was let in is still known to the service.
+func (r *Remote) nothingNew(p PublicKey) bool { return p.Held || r.leavesOut(p) }
+
+// HeldNow is Held with an answer of now: whoever gives a provider something new must not go by one
+// that is a minute old. A provider that may not connect any more gets nothing either. In an outage
+// the last answer counts, and without one it is not held: no answer must not stop all of them.
+func (r *Remote) HeldNow(ctx context.Context, id string) bool {
+	r.mu.Lock()
+	e := r.cache[id]
+	r.mu.Unlock()
+	if e.unheard && r.now().Before(e.askAgain) {
+		return r.nothingNew(e.PublicKey)
+	}
+	found, err := r.ask(ctx, id)
+	if err != nil {
+		return errors.Is(err, ErrInvalid) || r.Held(id)
+	}
+	return r.nothingNew(found)
 }
 
 // lookUp asks providers-svc for the key of one provider.
@@ -278,6 +317,9 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 // that its owner has removed. The key of such a one lets nobody in.
 type PublicKey struct {
 	PublicKey []byte `json:"public_key"`
+	// Held: its owner has paused it, or an administrator has stopped it by hand. It connects, and
+	// gets nothing new.
+	Held bool `json:"held,omitempty"`
 	// OnlyKinds is what the provider may do. Without it there is no limit.
 	OnlyKinds Limit `json:"only_kinds,omitzero"`
 }

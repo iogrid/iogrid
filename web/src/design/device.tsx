@@ -13,8 +13,35 @@ export type Box = "mini" | "laptop" | "imac" | "studio" | "tower" | "server" | "
 /** What stands there when only the system is known: most Macs are laptops, and a Linux machine that serves others stands in a rack. */
 const USUAL: Record<Os, Box> = { mac: "laptop", win: "tower", linux: "server", ios: "iphone", android: "android" };
 
-/** The box, from the names that people and their systems give: "Annas-MacBook-Air", "LAPTOP-7Q2", "Mac mini". Undefined: they do not say it. */
-export function boxNamed(os: Os, names: string): Box | undefined {
+/** What a computer that is no Mac says of its model. */
+const WORDS = new Map<string, Box>([["laptop", "laptop"], ["desktop", "tower"], ["server", "server"]]);
+
+/** Until 2022 Apple's names for its models said what they are. */
+const APPLE: [RegExp, Box][] = [[/^MacBook/, "laptop"], [/^Macmini/, "mini"], [/^iMac/, "imac"], [/^MacPro/, "tower"]];
+
+/** Since then they are numbers only: "Mac16,10". From Apple's pages "Identify your ... model"; a new Mac is a new number here. */
+const NUMBERED = new Map<string, Box>(
+  Object.entries<string>({
+    mini: "14,3 14,12 16,10 16,11 17,16 18,5",
+    studio: "13,1 13,2 14,13 14,14 15,14 16,9",
+    imac: "15,4 15,5 16,2 16,3 18,3 18,4",
+    tower: "14,8",
+    laptop:
+      "14,2 14,5 14,6 14,7 14,9 14,10 14,15 15,3 15,6 15,7 15,8 15,9 15,10 15,11 15,12 15,13 " +
+      "16,1 16,5 16,6 16,7 16,8 16,12 16,13 17,2 17,3 17,4 17,6 17,7 17,8 17,9 17,10 17,11 17,12 17,13 18,1",
+  }).flatMap(([box, numbers]) => numbers.split(" ").map((n) => [`Mac${n}`, box as Box] as const)),
+);
+
+/** The box of a model, as the program on the computer reports it. Undefined: an older program, or a model that nobody knows here. */
+const boxOfModel = (os: Os, model: string) => (os === "mac" ? (NUMBERED.get(model) ?? APPLE.find(([is]) => is.test(model))?.[1]) : WORDS.get(model));
+
+/**
+ * The box: what the computer says of its model, and where that is not known, what the names say that people and
+ * their systems give: "Annas-MacBook-Air", "LAPTOP-7Q2", "Mac mini". Undefined: neither says it.
+ */
+export function boxNamed(os: Os, names: string, model = ""): Box | undefined {
+  const known = boxOfModel(os, model);
+  if (known) return known;
   if (/book|laptop|thinkpad/i.test(names)) return "laptop";
   if (os !== "mac") return undefined;
   if (/imac/i.test(names)) return "imac";

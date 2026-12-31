@@ -69,7 +69,7 @@ export class Transport {
       } catch {
         env = { code: 'INTERNAL', message: `HTTP ${resp.status}` };
       }
-      throw new IogridError(resp.status, env);
+      throw new IogridError(resp.status, withHint(env, resp));
     }
 
     if (resp.status === 204) return undefined as T;
@@ -103,7 +103,7 @@ export class Transport {
       } catch {
         env = { code: 'INTERNAL', message: `HTTP ${resp.status}` };
       }
-      throw new IogridError(resp.status, env);
+      throw new IogridError(resp.status, withHint(env, resp));
     }
     if (!resp.body) {
       throw new IogridError(resp.status, {
@@ -164,4 +164,10 @@ export class Transport {
     }
     return url.toString();
   }
+}
+
+/** The server says in a header how long to wait. `retryAfterSeconds` looks for it in the metadata. */
+function withHint(env: ErrorEnvelope, resp: Response): ErrorEnvelope {
+  const wait = resp.headers.get('retry-after');
+  return wait ? { ...env, metadata: { retry_after_seconds: wait, ...env.metadata } } : env;
 }

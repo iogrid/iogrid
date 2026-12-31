@@ -213,7 +213,7 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 			writeFailure(w, r, http.StatusConflict, "conflict", err)
 			return
 		}
-		writeUpstreamError(w, r, err)
+		writeNoWorkspace(w, r, err)
 		return
 	}
 
@@ -226,7 +226,7 @@ func (a *API) OnboardCustomer(w http.ResponseWriter, r *http.Request) {
 			"api key store not wired")
 		return
 	}
-	key, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), label)
+	key, err := a.APIKeyStore.Create(r.Context(), wsID, claims.UserID(), NewKey{Label: label})
 	if err != nil {
 		writeFault(w, r, err)
 		return

@@ -284,26 +284,14 @@ func (h *RegistrationHandler) UpdateHostInfo(
 	if id == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provider_id required"))
 	}
-	p, err := h.Store.GetProvider(ctx, id)
-	if err != nil {
-		return nil, mapStoreErr(err)
-	}
-	if hi := req.Msg.GetHostInfo(); hi != nil {
-		p.HostInfo = hostInfoFromProto(hi)
-	}
-	if n := req.Msg.GetNetworkInfo(); n != nil {
-		p.NetworkInfo = networkFromProto(n)
-	}
 	// #359: same server-side override on UpdateHostInfo so a daemon's
 	// egress relocation (laptop moved to a new network) refreshes the
 	// geo columns. Same fail-soft policy as PairDaemon.
 	clientIP := server.ClientIP(req.Header(), req.Peer().Addr)
+	var geo *geoip.Result
 	if clientIP != "" {
-		p.NetworkInfo.PublicIP = clientIP
 		if res, err := h.GeoIP.Lookup(clientIP); err == nil {
-			p.NetworkInfo.CountryCode = res.CountryCode
-			p.NetworkInfo.RegionName = res.RegionName
-			p.NetworkInfo.RegionSlug = res.RegionSlug
+			geo = &res
 		} else if !errors.Is(err, geoip.ErrNotFound) && !errors.Is(err, geoip.ErrUnavailable) {
 			h.Log.Warn("geoip lookup failed on UpdateHostInfo",
 				slog.String("provider_id", id),
@@ -312,9 +300,20 @@ func (h *RegistrationHandler) UpdateHostInfo(
 			)
 		}
 	}
-	p.LastSeenAt = time.Now().UTC()
-	if err := h.Store.UpdateProvider(ctx, p); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	p, err := h.Store.UpdateProvider(ctx, id, func(p *store.Provider) {
+		if hi := req.Msg.GetHostInfo(); hi != nil {
+			p.HostInfo = hostInfoFromProto(hi)
+		}
+		if n := req.Msg.GetNetworkInfo(); n != nil {
+			p.NetworkInfo = networkFromProto(n)
+		}
+		if clientIP != "" {
+			setAddress(&p.NetworkInfo, clientIP, geo)
+		}
+		p.LastSeenAt = time.Now().UTC()
+	})
+	if err != nil {
+		return nil, mapStoreErr(err)
 	}
 	return connect.NewResponse(&providersv1.UpdateHostInfoResponse{Provider: providerToProto(p)}), nil
 }
@@ -337,15 +336,13 @@ func (h *RegistrationHandler) UpdateCapabilityInventory(
 // report stores what a machine can do and changes with host what is known of the
 // machine itself.
 func (h *RegistrationHandler) report(ctx context.Context, id string, can store.Capability, host func(*store.HostInfo)) (*store.Provider, error) {
-	p, err := h.Store.GetProvider(ctx, id)
+	p, err := h.Store.UpdateProvider(ctx, id, func(p *store.Provider) {
+		p.Capabilities = can
+		host(&p.HostInfo)
+		p.LastSeenAt = time.Now().UTC()
+	})
 	if err != nil {
 		return nil, mapStoreErr(err)
-	}
-	p.Capabilities = can
-	host(&p.HostInfo)
-	p.LastSeenAt = time.Now().UTC()
-	if err := h.Store.UpdateProvider(ctx, p); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	return p, nil
 }

@@ -62,7 +62,7 @@ func TestRemote_Limit(t *testing.T) {
 	} {
 		limit.Store(c.limit)
 		clock := time.Now()
-		r := NewRemote(srv.URL, "s3cret")
+		r := NewRemote(srv.URL, "s3cret", EveryKind)
 		r.now = func() time.Time { return clock }
 		for _, state := range []string{"asked", "remembered", "in an outage"} {
 			down.Store(state == "in an outage")
@@ -86,9 +86,83 @@ func TestRemote_Limit(t *testing.T) {
 			}
 		}
 		down.Store(true)
-		if got, err := NewRemote(srv.URL, "s3cret").Limit(ctx, provA); err == nil {
+		if got, err := NewRemote(srv.URL, "s3cret", EveryKind).Limit(ctx, provA); err == nil {
 			t.Errorf("%s, never heard: %q without an error", name, got)
 		}
 		down.Store(false)
+	}
+}
+
+// A limit and a stop by hand are two things, and a provider can have both. A service for one kind of work gives
+// nothing new for either of them, and a limit that leaves its kind out closes its door as well. A service for several
+// kinds sees each of the two by itself.
+func TestRemote_HeldAndLimited(t *testing.T) {
+	_, der := newKey(t)
+	var says PublicKey
+	down := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(says)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+
+	for name, c := range map[string]struct {
+		held        bool
+		limit       Limit
+		in, stopped bool // at the service for programs: it is let in, and it gets nothing new
+	}{
+		"neither":                       {false, nil, true, false},
+		"held":                          {true, nil, true, true},
+		"limited to programs":           {false, Limit{KindProgram}, true, false},
+		"held, and limited to programs": {true, Limit{KindProgram}, true, true},
+		"limited to builds":             {false, Limit{KindIOSBuild}, false, true},
+		"held, and limited to builds":   {true, Limit{KindIOSBuild}, false, true},
+		"limited to nothing":            {false, Limit{}, false, true},
+	} {
+		says, down = PublicKey{PublicKey: der, Held: c.held, OnlyKinds: c.limit}, false
+		clock := time.Now()
+		programs, several := NewRemote(srv.URL, "s3cret", KindProgram), NewRemote(srv.URL, "s3cret", EveryKind)
+		programs.now = func() time.Time { return clock }
+		several.now = programs.now
+		for _, state := range []string{"asked", "remembered", "in an outage"} {
+			if state == "in an outage" {
+				down, clock = true, clock.Add(keyTTL)
+			}
+			key, err := programs.Key(ctx, provA)
+			if c.in && (err != nil || string(key) != string(der)) || !c.in && (!errors.Is(err, ErrInvalid) || key != nil) {
+				t.Errorf("%s, %s: for programs: key %v, %v", name, state, key != nil, err)
+			}
+			if last, now := programs.Held(provA), programs.HeldNow(ctx, provA); last != c.stopped || now != c.stopped {
+				t.Errorf("%s, %s: for programs: held %v, and now %v; want %v", name, state, last, now, c.stopped)
+			}
+			if key, err := several.Key(ctx, provA); err != nil || string(key) != string(der) {
+				t.Errorf("%s, %s: for several: %v", name, state, err)
+			}
+			limit, err := several.Limit(ctx, provA)
+			if err != nil || !slices.Equal(limit, c.limit) || (limit == nil) != (c.limit == nil) {
+				t.Errorf("%s, %s: for several: the limit %q, %v", name, state, limit, err)
+			}
+			if last, now := several.Held(provA), several.HeldNow(ctx, provA); last != c.held || now != c.held {
+				t.Errorf("%s, %s: for several: held %v, and now %v; want %v", name, state, last, now, c.held)
+			}
+		}
+	}
+
+	// It was let in, and gets its limit a moment later: whoever asks now gives it nothing more.
+	says, down = PublicKey{PublicKey: der}, false
+	r := NewRemote(srv.URL, "s3cret", KindProgram)
+	if _, err := r.Key(ctx, provA); err != nil || r.HeldNow(ctx, provA) {
+		t.Fatalf("before the limit: %v", err)
+	}
+	says.OnlyKinds = Limit{KindIOSBuild}
+	if !r.HeldNow(ctx, provA) || !r.Held(provA) {
+		t.Error("with a limit since then it gets something new")
+	}
+	if _, err := r.Key(ctx, provA); !errors.Is(err, ErrInvalid) {
+		t.Errorf("with a limit since then: %v", err)
 	}
 }

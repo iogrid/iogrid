@@ -67,7 +67,7 @@ func testOnlyKinds(t *testing.T, s Store) {
 			t.Fatal(err)
 		}
 		p.Capabilities, p.HostInfo.Cards = everything()
-		if err := s.UpdateProvider(ctx, p); err != nil {
+		if err := put(ctx, s, p); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -146,7 +146,7 @@ func testOnlyKinds(t *testing.T, s Store) {
 		_, asked := s.AskForCheck(ctx, p.ID, owner, "2026-12-26")
 		_, trusted := s.SetBuildTrust(ctx, p.ID, true, admin, "yes")
 		_, said := s.ProgramSays(ctx, p.ID, ProgramWord{Version: "0.1.8"})
-		_, seen := s.UpdateLastSeen(ctx, p.ID, time.Now())
+		_, seen := s.UpdateLastSeen(ctx, p.ID, time.Now(), false)
 		if err := errors.Join(saved, asked, trusted, said, seen, s.AnswerTerms(ctx, owner, TermsForPrograms, true),
 			s.SetPaused(ctx, p.ID, owner, true), s.SetPaused(ctx, p.ID, owner, false)); err != nil {
 			t.Fatal(err)
@@ -161,11 +161,53 @@ func testOnlyKinds(t *testing.T, s Store) {
 		for name, limit := range map[string]providerauth.Limit{"none": nil, "a wider one": providerauth.AllKinds} {
 			got.OnlyKinds = limit
 			got.Capabilities, got.HostInfo.Cards = everything()
-			if err := s.UpdateProvider(ctx, got); err != nil {
+			if err := put(ctx, s, got); err != nil {
 				t.Fatal(err)
 			}
 			see(t, "saved with another limit, "+name, p.ID, builds...)
 		}
+	})
+
+	// The two have nothing to do with each other: the limit lasts, and the stop ends with a word of an administrator.
+	t.Run("an administrator stops a limited one", func(t *testing.T) {
+		owner, second, key := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		p := pair(t, owner, key, phones)
+		stopped := func(when, id string, want bool) {
+			t.Helper()
+			report(t, id)
+			see(t, when, id, builds...)
+			got, err := s.GetProvider(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Held() != want || got.Rests() != want || got.OnlyKinds == nil {
+				t.Errorf("%s: held %v, rests %v, the limit %q; want %v", when, got.Held(), got.Rests(), got.OnlyKinds, want)
+			}
+		}
+		hold := func(id string, on bool) {
+			t.Helper()
+			if was, err := s.Hold(ctx, id, on, admin, "why"); err != nil || was == on {
+				t.Fatalf("held before: %v, %v", was, err)
+			}
+		}
+		stopped("before", p.ID, false)
+		hold(p.ID, true)
+		stopped("stopped", p.ID, true)
+		pair(t, owner, key, phones)
+		stopped("paired once more with a limit", p.ID, true)
+		pair(t, owner, key, none)
+		stopped("paired once more without one", p.ID, true)
+		elsewhere := pair(t, second, key, none)
+		stopped("with another person", elsewhere.ID, true)
+		for _, leaves := range []string{owner, second} {
+			if _, err := s.(Leaver).EndOwner(ctx, leaves); err != nil {
+				t.Fatal(err)
+			}
+		}
+		later := pair(t, uuid.NewString(), key, none)
+		stopped("with a third one, and the accounts of the others are gone", later.ID, true)
+		hold(later.ID, false)
+		stopped("it may go on", later.ID, false)
 	})
 
 	t.Run("no other pairing lifts it", func(t *testing.T) {

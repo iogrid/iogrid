@@ -101,12 +101,15 @@ func (t Tickets) of(s *search) (Ticket, bool) {
 	return its, ok
 }
 
-// Phones are the iPhones that came with a ticket once. Store keeps them.
+// Phones are the iPhones that came with a ticket or a pass once. Store keeps them.
 type Phones interface {
 	// Mac says whether this iPhone is one of them, and at which place it was last: its hash, if there is one.
 	Mac(ctx context.Context, phone Hash) (known bool, place []byte, err error)
 	// Add makes it one of them as long as fewer than most came with this ticket. It is true when it is one of them now.
 	Add(ctx context.Context, phone, ticket Hash, most int) (bool, error)
+	// Sit makes it one of them as long as few enough came with this seat, none of them within a day, and fewer than
+	// newInADay new seats within a day. It returns good when it is one of them now, or else what was full.
+	Sit(ctx context.Context, phone, seat Hash, newInADay int) (step string, err error)
 	// Was writes down at which place it is.
 	Was(ctx context.Context, phone, place Hash) error
 }
@@ -114,9 +117,11 @@ type Phones interface {
 // search is a question that has all that it needs.
 type search struct {
 	phone  Hash
-	ticket *Hash // nil without one
+	what   string // it brings: aTicket, aPass or "", and here is the one or the other
+	ticket *Hash  // nil without one
+	pass   string // as it came
 	time   uint64
-	toMac  []byte      // the question without the ticket, and without anything else that is not in the contract
+	toMac  []byte      // the question without ticket and pass, and without anything else that is not in the contract
 	signed func() bool // by the iPhone
 }
 
@@ -137,16 +142,23 @@ func readSearch(question []byte) *search {
 	if phone == nil || nonce == nil || sig == nil {
 		return nil
 	}
-	var ticket *Hash
-	if its := raw(q.Ticket, 32); its != nil {
-		sum := Hash(sha256.Sum256(its))
-		ticket = &sum
-	}
 	toMac, _ := json.Marshal(map[string]any{"v": 1, "phone": q.Phone, "time": q.Time, "nonce": q.Nonce, "sig": q.Sig})
-	return &search{
-		phone: sha256.Sum256(phone), ticket: ticket, time: q.Time, toMac: toMac,
+	s := &search{
+		phone: sha256.Sum256(phone), time: q.Time, toMac: toMac,
 		signed: func() bool { return ed25519.Verify(phone, findWords(q.Time, nonce, phone), sig) },
 	}
+	switch len(q.Ticket) {
+	case 0:
+	case base64.RawURLEncoding.EncodedLen(32):
+		s.what = aTicket
+		if its := raw(q.Ticket, 32); its != nil {
+			sum := Hash(sha256.Sum256(its))
+			s.ticket = &sum
+		}
+	default:
+		s.what, s.pass = aPass, q.Ticket
+	}
+	return s
 }
 
 // raw returns the bytes of a text in base64url without =, and nil when they are not so many.
@@ -166,12 +178,14 @@ func findWords(at uint64, nonce, phone []byte) []byte {
 // finder has what the iPhones have asked.
 type finder struct {
 	tickets Tickets
+	passes  Passes
 	phones  Phones
-	limit   limiter // for those with a ticket of ours
-	others  limiter // for all else: a flood of them shuts out no iPhone with a ticket
+	seats   seatLimiter // before limit
+	limit   limiter     // for those with a ticket of ours, or a good pass
+	others  limiter     // for all else: a flood of them shuts out none of those
 
 	mu    sync.Mutex
-	asked map[Hash]*asker // by the iPhone. Only those that came with a ticket get in here, so there are never many
+	asked map[Hash]*asker // by the iPhone. Only those that came with a ticket or a pass get in here, so there are never many
 }
 
 // asker is one iPhone. Its times are the newest ones, the oldest of them first.
@@ -201,7 +215,7 @@ func withNow(came []time.Time, most int) []time.Time {
 	return slices.Clone(came[max(0, len(came)-most):])
 }
 
-// tooOften says how long to wait. Only an iPhone that came with a ticket hears it, or one could try tickets with it.
+// tooOften says how long to wait. Only an iPhone on the list hears it, or one could try tickets and passes with it.
 func tooOften(wait time.Duration) answer {
 	seconds := int64((wait + time.Second - 1) / time.Second)
 	in := fmt.Sprintf("%d s", seconds)
@@ -222,13 +236,24 @@ func (d *Door) find(w http.ResponseWriter, r *http.Request) {
 	a.write(w)
 }
 
-// found goes the same way, and says the same, whether there is any ticket at all or not.
+// found goes the same way, and says the same, whether there is any ticket or key at all or not.
 func (d *Door) found(r *http.Request) answer {
 	f := &d.finder
 	question, no := read(r)
 	s := readSearch(question)
 	limit := &f.others
-	if _, ok := f.tickets.of(s); ok {
+	var seat *Hash
+	step := refused
+	if s != nil && s.what == aPass {
+		seat, step = f.passes.seat(s.pass, time.Now())
+	}
+	// One pass may come from many addresses. What is too much of it counts as if it brought none.
+	if seat != nil {
+		if step = f.seats.allow(*seat); step != good {
+			seat = nil
+		}
+	}
+	if _, ok := f.tickets.of(s); ok || seat != nil {
 		limit = &f.limit
 	}
 	who := sharedserver.Caller(sharedserver.ClientIP(r.Header, r.RemoteAddr))
@@ -248,7 +273,11 @@ func (d *Door) found(r *http.Request) answer {
 	// It goes on when the iPhone goes away: another question of it may wait for this one, and see line.Server.Help.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), answerWithin)
 	defer cancel()
-	if may, err := f.may(ctx, s); err != nil {
+	may, step, err := f.may(ctx, s, seat, step)
+	if s.what != "" {
+		brought.WithLabelValues(s.what, step).Inc()
+	}
+	if err != nil {
 		d.log.Error("nobody knows whether an iPhone may look for a Mac", slog.String("error", err.Error()))
 		return macFailed
 	} else if !may {
@@ -257,18 +286,36 @@ func (d *Door) found(r *http.Request) answer {
 	return d.once(ctx, s)
 }
 
-// may says whether this iPhone is on the list, and puts it there when its ticket is good. Before iPhones without a
-// ticket get a Mac, their question has to be checked here for Apple's proof that it comes from the app.
-func (f *finder) may(ctx context.Context, s *search) (bool, error) {
+// may says whether this iPhone is on the list, and puts it there when its ticket is good, or its pass. seat is that of a
+// good pass, and step what became of the pass so far. It also returns what became of the ticket or the pass in the end.
+func (f *finder) may(ctx context.Context, s *search, seat *Hash, step string) (is bool, _ string, err error) {
 	known, _, err := f.phones.Mac(ctx, s.phone)
-	if err != nil || len(f.tickets) == 0 {
-		return false, err // without any ticket there is nobody, also not who came before
+	if err != nil {
+		return false, notKnown, err
 	}
-	t, ok := f.tickets.of(s)
-	if known || !ok || !time.Now().Before(t.Until) {
-		return known, nil
+	t, isTicket := f.tickets.of(s)
+	if isTicket = isTicket && time.Now().Before(t.Until); isTicket {
+		step = good
 	}
-	return f.phones.Add(ctx, s.phone, *s.ticket, t.Phones)
+	switch {
+	case len(f.tickets) == 0 && len(f.passes.Keys) == 0:
+		return false, step, nil // without any ticket or key there is nobody, also not who came before
+	case known || !isTicket && seat == nil:
+		return known, step, nil
+	case isTicket:
+		if is, err = f.phones.Add(ctx, s.phone, *s.ticket, t.Phones); !is {
+			step = refused
+		}
+	default:
+		step, err = f.phones.Sit(ctx, s.phone, *seat, f.passes.NewSeats)
+		if is = step == good; !is && err == nil {
+			f.seats.refuse(*seat, step)
+		}
+	}
+	if err != nil {
+		return false, notKnown, err
+	}
+	return is, step, nil
 }
 
 // once searches for this iPhone. Two searches of it at the same time are one: it never gets two places by that.

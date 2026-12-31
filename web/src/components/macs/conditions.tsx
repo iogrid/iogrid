@@ -34,7 +34,7 @@ const mac = (switches: boolean): Line[] => [
     "When it begins",
     "After your yes the Mac gets ready, for an hour or more. Then it can build apps whose code is public. Private apps and phones come only after ioGrid has looked at your Mac. You ask for that on its page, and we answer within a day.",
   ],
-  ["Keep it awake", "A Mac that sleeps gets no work. After a restart, a Mac with FileVault waits until somebody types the password."],
+  ["Keep it on the charger", "A Mac that sleeps gets no work. On the charger it stays awake by itself when it takes work, also with its display off; a switch at the Mac turns that off. A MacBook with its lid closed sleeps all the same. After a restart, a Mac with FileVault waits until somebody types the password."],
 ];
 
 const macDetails = (switches: boolean) => [

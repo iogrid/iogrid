@@ -36,3 +36,14 @@ it.each([
 it("takes nobody away from a page that is there", () => {
   for (const address of ["/", "/legal/mobile-eula", "/legal/mobile-privacy", "/terms", "/help", "/home"]) expect(leadsTo(address), address).toBeUndefined();
 });
+
+it("is named nowhere on the page about privacy, and neither is a payment provider that we do not use", () => {
+  const words = fs.readFileSync(path.join(APP, "privacy/page.tsx"), "utf8");
+  const named = [...words.matchAll(/(?:iogrid\.org|\s)(\/[a-z][a-z/-]*)/g)].map(([, address]) => address!);
+  expect(named).toContain("/you/leave");
+  for (const address of named) {
+    expect(leadsTo(address), address).toBeUndefined();
+    expect(pages.some((page) => page.test(address)), address).toBe(true);
+  }
+  expect(words).not.toMatch(/Stripe|MoonPay/);
+});

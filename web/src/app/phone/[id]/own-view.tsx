@@ -17,7 +17,7 @@ import { fromHomeScreen } from "@/lib/demo/full-screen";
 import { isOwnWindow } from "@/lib/demo/own-window";
 import { secondsLeft, STEPS, usualSeconds } from "@/lib/demo/progress";
 import { useVoice } from "@/lib/demo/voice";
-import { TELLS_YOU } from "@/lib/demo/words";
+import { TELLS_YOU, whichCan } from "@/lib/demo/words";
 import { aheadOf, billingOf, forGood, inLine, inMinutes, type Phone } from "@/lib/phones";
 import { anotherSize } from "@/lib/phone-size";
 import { platformOf } from "@/lib/platform";
@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 
 import { aboutIt, AllPhones, Told, useMine, Way, Whole } from "./frame";
 import { Rise } from "./rise";
+import { TellMe } from "./tell-me";
 import { useCost, type Cost } from "./use-cost";
 
 /** After so many seconds without a Mac it is a line, and no moment any more. */
@@ -309,24 +310,35 @@ function Low({ soon, phone, buy, flat, onClose }: { soon: Soon; phone?: Phone; b
 /** Until the first picture: how far it is, or who is before him. */
 function Opens({ state, progress, happens, held, late, away, name, onStop }: ViewProps & { name: string; onStop(): void }) {
   const voice = useVoice();
-  const { phone, paid } = useMine();
+  const { workspace, id, phone, paid } = useMine();
   const kind = platformOf(state ?? {}) ?? phone?.platform;
   // The page looks each second, so this is as old as that.
   const waited = state?.state === "waiting" ? state.waited_seconds + (Date.now() - state.at) / 1000 : 0;
-  if (state?.state === "waiting" && (state.none_can || aheadOf(state) || waited > A_LINE))
+  const none = state?.state === "waiting" && state.none_can;
+  const which = none ? whichCan(state) : undefined;
+  if (state?.state === "waiting" && (none || aheadOf(state) || waited > A_LINE))
     return (
       <Told
         title={inLine(state)}
         tab={null} // the player says it
         text={
-          state.none_can
-            ? `The one that can is off or asleep. Come back later, or keep this page open: ${name} opens by itself when it is back. ${FREE_YET}`
+          none
+            ? `${which ? `${which}, and none is here now. ` : ""}${name} opens by itself if one comes within 24 hours. You can close this page. ${FREE_YET}`
             : `${name} opens by itself. Keep this page open so long, it keeps your place. ${FREE_YET}`
         }
         after={
-          <p className="small soft mt-4">
-            You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.{asleep(held)}
-          </p>
+          none ? (
+            <>
+              <TellMe workspace={workspace} id={id} tells={state.tells} />
+              <p className="small soft mt-4">
+                If it opens while you are away, it {phone?.stays === false ? "is over" : "pauses"} after 15 minutes, and only these cost GRID.
+              </p>
+            </>
+          ) : (
+            <p className="small soft mt-4">
+              You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.{asleep(held)}
+            </p>
+          )
         }
       >
         <Button look="line" onClick={onStop}>
@@ -377,6 +389,7 @@ const OwnQuestion: Look["Question"] = React.forwardRef(function OwnQuestion({ on
   const words = {
     phone: { ...question, no: "Keep it open" },
     line: { title: "Stop waiting?", text: `You lose your place in the line.${gone}`, yes: "Stop waiting", no: "Keep waiting" },
+    order: { title: "Stop waiting?", text: `Then it does not open by itself.${gone}`, yes: "Stop waiting", no: "Keep waiting" },
     start: { title: "Stop it?", text: `Then it does not open now.${gone}`, yes: "Stop", no: "Let it open" },
   }[ends];
   const then = (what?: () => void) => () => {

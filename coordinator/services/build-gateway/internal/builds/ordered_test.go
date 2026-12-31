@@ -59,6 +59,33 @@ func TestOrdered(t *testing.T) {
 	}
 }
 
+// No connected Mac can run it: the website, and whoever asks for the build, say that and what kind could.
+func TestOrdered_NoneCan(t *testing.T) {
+	st, macs := store.NewInMemory(nil), workloadclient.NewInMemory(nil)
+	svc := builds.NewService(builds.Options{Store: st, Dispatcher: macs, Credit: credittest.New()})
+	b := builds.Build{ID: "b", WorkspaceID: "ws", Status: builds.StatusQueued, SubmittedAt: time.Now(), Job: builds.Job{Platform: "ios", Source: builds.SourceGit}}
+	if err := st.Create(t.Context(), &b, 5); err != nil {
+		t.Fatal(err)
+	}
+	for _, none := range []bool{true, false} {
+		state, want := workloadclient.State{Status: "queued", QueuePosition: 1}, ""
+		if none {
+			state.NoneCan, state.CouldRun, want = true, "a Mac with macOS 26 or newer", `"none_can":true,"could_run":"a Mac with macOS 26 or newer"`
+		}
+		macs.SetState("b", state)
+		all, err := svc.Ordered(t.Context(), "ws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, v := range map[string]any{"the list": all, "the build": svc.Views(t.Context(), &b)} {
+			raw, _ := json.Marshal(v)
+			if strings.Contains(string(raw), "none_can") != none || !strings.Contains(string(raw), want) {
+				t.Errorf("%s, %t: %s", what, none, raw)
+			}
+		}
+	}
+}
+
 func TestOrdered_TheNameOfARepository(t *testing.T) {
 	st := store.NewInMemory(nil)
 	svc := builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Credit: credittest.New()})

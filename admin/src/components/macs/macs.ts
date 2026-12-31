@@ -66,6 +66,9 @@ export type Program = {
   pressed: boolean;
   wanted?: { version: string; way?: string; by?: string };
   refused: boolean;
+  /** Since when one of us has stopped the computer, and why. What runs there goes to its end. */
+  stopped_at?: string;
+  stopped_why?: string;
 };
 
 export type Way = "offer" | "self" | "must";

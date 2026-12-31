@@ -29,8 +29,11 @@ func TestAPersonAnswersAProgram(t *testing.T) {
 		case strings.Contains(string(raw), "ZZZZ-ZZZZ"):
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"code":"code_unknown","message":"nobody waits with this code"}`)
+		case strings.Contains(string(raw), "XXXX-XXXX"):
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"code":"programs_off","message":"no programs are taken from this workspace"}`)
 		case strings.HasSuffix(r.URL.Path, "/look"):
-			_, _ = io.WriteString(w, `{"name":"Agenity","scope":"ai","code":"WDJB-MJHT","until":"2030-01-02T03:04:05Z","more":"for us alone"}`)
+			_, _ = io.WriteString(w, `{"name":"Agenity","scope":"programs","code":"WDJB-MJHT","until":"2030-01-02T03:04:05Z","grid_a_day":"70","more":"for us alone"}`)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -66,7 +69,7 @@ func TestAPersonAnswersAProgram(t *testing.T) {
 		want       int
 		to, says   string
 	}{
-		"look":              {path: "/look", body: `{"code":"WDJB-MJHT"}`, want: 200, to: `POST /internal/v1/device/look {"code":"WDJB-MJHT"}`, says: `"name":"Agenity"`},
+		"look":              {path: "/look", body: `{"code":"WDJB-MJHT"}`, want: 200, to: `POST /internal/v1/device/look {"code":"WDJB-MJHT"}`, says: `"until":"2030-01-02T03:04:05Z","grid_a_day":"70"`},
 		"look, no such":     {path: "/look", body: `{"code":"ZZZZ-ZZZZ"}`, want: 404, to: `POST /internal/v1/device/look {"code":"ZZZZ-ZZZZ"}`, says: "code_unknown"},
 		"look, no login":    {path: "/look", body: `{"code":"WDJB-MJHT"}`, nobody: true, want: 401},
 		"yes":               {body: `{"code":"WDJB-MJHT","yes":true,"workspace_id":"` + mine + `","user_id":"` + other + `"}`, want: 400}, // nobody names a person
@@ -75,6 +78,7 @@ func TestAPersonAnswersAProgram(t *testing.T) {
 		"yes, for others":   {body: `{"code":"WDJB-MJHT","yes":true,"workspace_id":"` + other + `"}`, want: 403},
 		"yes, for nobody":   {body: `{"code":"WDJB-MJHT","yes":true}`, want: 400},
 		"yes, no such":      {body: `{"code":"ZZZZ-ZZZZ","yes":true,"workspace_id":"` + mine + `"}`, want: 404, to: answer + `{"code":"ZZZZ-ZZZZ","user_id":"` + me + `","workspace_id":"` + mine + `","yes":true}`, says: "code_unknown"},
+		"yes, none taken":   {body: `{"code":"XXXX-XXXX","yes":true,"workspace_id":"` + mine + `"}`, want: 409, to: answer + `{"code":"XXXX-XXXX","user_id":"` + me + `","workspace_id":"` + mine + `","yes":true}`, says: "programs_off"},
 		"no":                {body: `{"code":"WDJB-MJHT","yes":false}`, role: identityv1.Role_ROLE_READ_ONLY, want: 204, to: answer + `{"code":"WDJB-MJHT","yes":false}`},
 		"neither":           {body: `{"code":"WDJB-MJHT","workspace_id":"` + mine + `"}`, want: 400},
 		"nobody signed in":  {body: `{"code":"WDJB-MJHT","yes":false}`, nobody: true, want: 401},

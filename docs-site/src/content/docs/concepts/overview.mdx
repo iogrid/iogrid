@@ -1,172 +1,48 @@
 ---
-title: Mesh architecture overview
-description: How the iogrid coordinator, daemon, and four workload modules fit together.
+title: How ioGrid works
+description: What happens between an order and the computer that carries it out.
 sidebar:
-  label: Mesh overview
+  label: Overview
   order: 1
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
-iogrid is a single coordinated platform with **pluggable workload modules**.
-The same provider daemon, coordinator, auth, billing, and transparency layer
-serves all four workload types. What changes per workload is the execution
-module that runs on the provider.
-
-## High-level diagram
+People share computers, and others use them. In between stand the services of ioGrid. They take
+an order, find a computer for it, count what it takes, and pay the owner his share.
 
 ```
-                       ┌──────────────────────────────────────────────────┐
-                       │              Customer-facing API                  │
-                       │  REST + gRPC, OpenAPI spec, per-key billing       │
-                       └──────────────────┬────────────────────────────────┘
-                                          │
-                       ┌──────────────────▼────────────────────────────────┐
-                       │              Workload Scheduler                   │
-                       │  Match requests → eligible providers by:          │
-                       │   - capability (proxy / docker / gpu / ios-build) │
-                       │   - geo (country / region)                        │
-                       │   - quality score (uptime, latency, reputation)   │
-                       │   - provider opt-ins (category, destination)      │
-                       │   - load (current bandwidth / cpu utilization)    │
-                       └──────────────────┬────────────────────────────────┘
-                                          │
-            ┌────────────────────────────┬┴──────────────────────┬─────────────────────────┐
-            │                            │                       │                         │
-   ┌────────▼─────────┐    ┌────────────▼────────┐  ┌────────────▼─────────┐   ┌──────────▼──────────┐
-   │ Bandwidth router │    │ Docker workload     │  │ GPU workload         │   │ iOS-build workload  │
-   │ (SOCKS5 + WG)    │    │ scheduler (k8s-     │  │ (CUDA / MLX,         │   │ (Tart macOS VMs +   │
-   │                  │    │  lite, no etcd)     │  │  per-provider)       │   │  Xcode env images)  │
-   └────────┬─────────┘    └────────────┬────────┘  └────────────┬─────────┘   └──────────┬──────────┘
-            │                            │                       │                         │
-            └────────────────────────────┴───────────────────────┴─────────────────────────┘
-                                          │
-                              ┌───────────▼──────────┐
-                              │  Provider transport  │
-                              │  gRPC over mTLS,     │
-                              │  long-lived bidi     │
-                              │  streams. WireGuard  │
-                              │  tunnel for bandwidth│
-                              │  workload only.      │
-                              └───────────┬──────────┘
-                                          │
-              ┌───────────────────────────┴────────────────────────────┐
-              │                                                        │
-       ┌──────▼──────────────┐                              ┌──────────▼───────────┐
-       │  Provider Daemon    │                              │  Provider Daemon     │
-       │  (macOS / Apple Si) │                              │  (Linux x86_64)      │
-       └─────────────────────┘                              └──────────────────────┘
+  you                      ioGrid                         somebody's computer
+
+  tool, website    ──►     takes the order,        ◄──    asks for work,
+  or API                   keeps the line,                does it in a virtual
+                           counts and pays                machine, sends the
+                                                          result back
 ```
 
-## Components
+## The parts
 
-### Coordinator (Go microservices, Kubernetes)
+| Part | What it does | Code |
+|---|---|---|
+| The program on a computer | One program for macOS, Linux and Windows. It dials out to ioGrid and opens nothing to the internet | [`daemon/`](https://github.com/iogrid/iogrid/tree/main/daemon) |
+| The services | Accounts, orders, the line, balances, the VPN. They run in ioGrid's own cluster | [`coordinator/`](https://github.com/iogrid/iogrid/tree/main/coordinator) |
+| The website | For those who use computers and for those who share them | [`web/`](https://github.com/iogrid/iogrid/tree/main/web) |
+| The tool `iogrid` | Orders builds and brings the results back | [Guide](/workloads/ios-build/) |
 
-The control plane. Initially deployed to a single mothership cluster; Phase 2+
-adds regional coordinators with eventually-consistent provider registry.
+## The way of a build
 
-- **Provider registry** — connected daemons, capabilities (OS, CPU, RAM, GPU,
-  Mac+Xcode availability), opt-in categories, state (online / offline /
-  draining), quality score.
-- **Workload scheduler** — receives customer submissions, matches eligible
-  providers using a multi-dimensional fit function.
-- **Customer API** — REST and gRPC, OpenAPI-spec'd, API-key authenticated.
-- **Auth + billing** — Stripe Connect for providers, Stripe Subscriptions +
-  usage metering for customers.
-- **Anti-abuse** — pre-flight filters per workload type. See
-  [Security: anti-abuse](/security/anti-abuse/).
-- **Transparency dashboard** — provider-facing real-time view of what's
-  flowing through their IP, with category labels and per-destination
-  breakdowns.
+1. You send your source and a command.
+2. The build waits in one line until a Mac takes it that can do it.
+3. The Mac starts a virtual machine for this one build. It cannot reach the Mac or the home
+   network.
+4. Your command runs there, and you see its output live.
+5. The results come to ioGrid, and you download them. The virtual machine is deleted.
 
-Backing store: Postgres (CNPG) for state, Redis for ephemeral routing.
+A phone in the browser goes the same way. Its pictures go straight from the Mac to your browser
+where both networks allow it, otherwise through ioGrid.
 
-### Daemon (Rust, cross-platform single binary)
+## More
 
-Installed on provider devices. One binary, OS-conditional behavior:
-
-| Target triple | Workloads enabled by default |
-|---------------|--------------------------------|
-| `darwin/arm64` (Apple Silicon Mac) | bandwidth · docker (Colima) · gpu (MLX) · ios-build (Tart) |
-| `darwin/amd64` (Intel Mac) | bandwidth · docker · ios-build (Tart Intel mode) |
-| `linux/amd64` | bandwidth · docker · gpu (CUDA if NVIDIA present) |
-| `linux/arm64` | bandwidth · docker (limited image availability) |
-| `windows/amd64` | bandwidth · docker (Docker Desktop / WSL2 backend) |
-
-Provider controls today: stop or remove the program on the machine, and view
-real-time + historical activity on the website. Planned: workload types, caps,
-blocked destinations and categories, and paying out.
-
-Daemon establishes a single long-lived gRPC stream to the coordinator.
-Heartbeats every 15 s. Auto-reconnect with exponential backoff. WireGuard
-tunnel for bandwidth workload is layered on top — no separate connection.
-
-### Proto schema (`proto/iogrid/...`)
-
-Protobuf-first API. Schemas grouped by domain:
-
-- `iogrid.common.v1` — shared types and errors
-- `iogrid.identity.v1` — auth, sessions, magic links, Google OAuth
-- `iogrid.providers.v1` — registration, dashboard, scheduling
-- `iogrid.workloads.v1` — submit, dispatch (the four workload types)
-- `iogrid.billing.v1` — payouts, subscriptions, plans
-- `iogrid.antiabuse.v1` — filter results, audit log
-
-OpenAPI 3.1 spec auto-generated by `buf generate` to
-`proto/gen/openapi/iogrid.yaml`. The
-[API reference](/api/overview/) on this site is rendered from that spec on
-every push to `main`.
-
-### Web management plane (`web/`)
-
-Next.js 15 + shadcn/ui. Hosts:
-
-- `iogrid.org` — customers and providers; `iogrid.org/onboard` adds a machine
-
-## Phase-by-phase deployment topology
-
-<Aside type="note">
-  iogrid runs end-to-end on a single mothership Kubernetes cluster today
-  (Phase 0). The federation story below is committed-direction, not
-  yet-built.
-</Aside>
-
-**Phase 0** — 1 coordinator pod · 1 Postgres (shared CNPG) · 1 Redis · Ingress
-on `api.iogrid.org` + `dashboard.iogrid.org`. ~100 internal providers, no
-external onboarding.
-
-**Phase 1** — closed beta, ~100 external providers. Mothership only. Anti-abuse
-filters fully gated. Provider audit log retained 90 days.
-
-**Phase 2** — open beta, ~5K providers, regional coordinators in US-East + EU.
-Eventually-consistent provider registry. Cross-region scheduler.
-
-**Phase 3** — federation pilot — third-party operators can run their own
-coordinator that peers with ours via signed-provenance protocol. Optional
-embedded SDK for game-engine / desktop-app developers to bundle iogrid with
-explicit user consent.
-
-## Competitive landscape
-
-iogrid is the first horizontally integrated mesh — bandwidth · Docker · GPU ·
-iOS-build, with transparency as the default. The full master comparison matrix lives in
-[`docs/COMPETITORS.md`](https://github.com/iogrid/iogrid/blob/main/docs/COMPETITORS.md);
-here is the condensed version:
-
-| Player | Bandwidth | Docker | GPU | iOS build | VPN | Provider payout | Transparency |
-|---|---|---|---|---|---|---|---|
-| Bright Data | ✅ ~72M devices | ❌ | ❌ | ❌ | ❌ (Hola parent) | Cash | ❌ Opaque |
-| Honeygain | ✅ ~1M | ❌ | ❌ | ❌ | ❌ | Cash | ❌ Opaque |
-| Salad | ❌ | ✅ Docker | ✅ Gamer GPUs | ❌ | ❌ | Cash + gift cards | 🟡 Limited |
-| Vast.ai | ❌ | 🟡 | ✅ GPU | ❌ | ❌ | Cash | 🟡 Marketplace |
-| io.net | ❌ | 🟡 | ✅ GPU | ❌ | ❌ | Crypto | ❌ |
-| Mysterium | 🟡 Some | ❌ | ❌ | ❌ | ✅ Mesh VPN | Crypto (MYST) | 🟡 |
-| GitHub Actions | ❌ | ❌ | ❌ | ✅ at $0.08/min | ❌ | n/a | ✅ |
-| **iogrid** | ✅ Residential | ✅ Docker | ✅ NVIDIA + MLX | ✅ by invitation, 0.5 GRID/min on a test network | ✅ Free mesh | $GRID for builds, on a test network, without value | ✅ Live audit |
-
-## Where next
-
-- [Workload types](/concepts/workloads/) — the four execution modules
-- [Providers](/concepts/providers/) — the supply side, economics
-- [Transparency](/concepts/transparency/) — anti-Hola dashboard
-- [$GRID tokenomics](/concepts/tokenomics/) — the plan for the token
+- [What runs today, and what does not](/concepts/workloads/)
+- [The people who share](/concepts/providers/)
+- [Architecture](https://github.com/iogrid/iogrid/blob/main/docs/ARCHITECTURE.md), the whole of
+  it, with what is planned
+- [What works, what is being built, what is planned](https://github.com/iogrid/iogrid/blob/main/docs/ledger/TRACKER.md)

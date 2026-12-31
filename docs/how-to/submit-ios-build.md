@@ -17,17 +17,28 @@ For Android the order is nearly the same: [Build an Android app, and install it 
 
 ## The API key
 
-iOS builds can be ordered by invitation. You get the key for them from us: the operator adds
-it to the settings of build-gateway. A key made on the website, also the one that
-`iogrid login` stores, does not work here and gets `401 invalid_api_key` (#868).
+You make it on the website, on the page [Builds and keys](https://iogrid.org/builds): choose "Order builds". It is
+shown once. In a team its owner and the admins can make one, and the team's balance pays. ioGrid is open by invitation.
+
+- It orders builds, reads them and stops them, all those of the workspace. It opens nothing else: no phones, no
+  [links to show an app](./show-an-app-in-the-browser.md), no programs, no AI, no VPN. Any other key made on the website gets
+  `401 invalid_api_key` here, also the one that `iogrid login` stores.
+- **A limit for a day.** Say when you make it how many GRID its builds may cost in 24 hours: what they have
+  cost, together with the most that those can cost that are not done yet. An order above it is refused with
+  `429 daily_limit_reached`, before anything is sent to a Mac. The limit of a key cannot be changed: make a new key.
+- Give each repository its own key. When you end one, it orders nothing more within a minute. A build that
+  runs then goes on to its end, and costs; one that still waits is refused, and costs nothing.
+
+A key that you have from us for builds goes on as before.
 
 Give the key to the tool in the environment variable `IOGRID_API_KEY`, and in GitHub
 Actions as a secret. Never commit it.
 
 ## From your own machine
 
-Install the tool (Linux and macOS), then build. From `v0.1.6-cli` on it does all that is
-written here (`iogrid version`). An older one brings nothing back from a build that failed, cannot
+Install the tool (Linux and macOS), then build. `v0.1.6-cli` (`iogrid version`) does all that is
+written here but two things, which need a newer one: [`--test`](#run-your-tests), and the errors at the
+end. One from before it brings nothing back from a build that failed, cannot
 [check who made the files](#check-who-made-the-files), and does not send an order again whose
 answer was lost.
 
@@ -92,7 +103,8 @@ that ioGrid refused. And 123 says that the results are not signed as you
     name comes. The tool names them each time, so that you do not take an old picture for a new one.
 - **Who failed, and on what:** the last line has the exit code and one word for who failed,
   such as `command` or `machine`. Before it stand the versions of Xcode, its iOS SDK and macOS
-  and the simulators that the build had. [The API](#when-a-build-has-failed) has both too.
+  and the simulators that the build had, and the errors that the log names, up to 50, with file and
+  line. [The API](#when-a-build-has-failed) has all of it too.
 - **Settings and secrets:** `--env NAME=value` and `--secret NAME`. A secret's value
   comes from your environment. It is encrypted at our side, given to the one Mac that
   runs the build, deleted when the build ends, and shown as `***` in the log.
@@ -110,6 +122,40 @@ that ioGrid refused. And 123 says that the results are not signed as you
     results. From then on the build needs no tool any more, and Ctrl-C only ends the tool.
 
 `iogrid build --help` has all options.
+
+## Run your tests
+
+You need no command for it, only the name of the scheme:
+
+```bash
+iogrid build --test App
+iogrid build --test App --device 'iPhone 17' --project-directory ios
+```
+
+The Mac starts a simulated iPhone, runs `xcodebuild test` on it and films it. Without
+`--device` it is the newest iPhone that the Mac has; if it has none of the name that you give, the
+build fails and the log says which there are. The exit code is the one of `xcodebuild`: 0 when all tests
+pass. These come back, among the results or, when a test fails, in `iogrid-results-on-failure/`:
+
+| File | |
+|---|---|
+| `tests.xcresult.zip` | the report. Unpacked, it opens in Xcode |
+| `tests.mp4` | the film of the iPhone, from before `xcodebuild` begins until it ends |
+| `<test>-<name>.png` | the screenshots of the tests under the name that the test gave them, the first 48; the others are in the report |
+
+- **For screenshots** the test has to keep them: an `XCTAttachment(screenshot:)` with the `lifetime` `.keepAlways`, or
+  Xcode throws them away when the test passes.
+- **The folder** has to have the project, the workspace or the `Package.swift` in it. If there is one workspace, that is
+  used. Share the scheme (in Xcode: Manage Schemes, "Shared") and commit it, or the Mac may not know it.
+- **The tests run one after another** on this one iPhone, or the film would not have them all.
+- **If your project needs something first**, such as `npm ci` or `pod install`, write the whole command yourself with
+  `--command`. The one that the tool sends is
+  [`test-scheme.sh`](../../cmd/iogrid/test-scheme.sh), to copy from. `--command` and `--test` together are an error.
+- **After the time limit** the film may not play, and the report may not open: see `--timeout`.
+- `--result` and `--result-on-failure` name other files instead of these.
+
+In the GitHub action `test-scheme` stands in place of `command`, and `test-device` names the iPhone. For Android see
+[Test in a phone, with a film](./build-an-android-app.md#test-in-a-phone-with-a-film).
 
 ## Show the app in the browser
 
@@ -163,7 +209,8 @@ Name the action by a commit, as any action that sees your secrets. It fetches th
 released `iogrid` tool in the version and with the checksum that are written in its file
 [`tool`](../../.github/actions/ios-build/tool). `results-on-failure` and `signed-by` need a
 commit in which that file names `v0.1.6-cli` or newer: an older tool brings no files of a failed
-build and does not say so, and with `signed-by` it builds nothing.
+build and does not say so, and with `signed-by` it builds nothing. `test-scheme` needs one with a newer
+version than that, or it builds nothing.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build. If GitHub ends the job without telling the tool, ioGrid does it about 8
@@ -415,7 +462,10 @@ All words and the whole contract are in [ADR 0005](../adr/0005-install-links.md)
 A Mac runs one iPhone build at a time, or two if it is large enough and its owner wants
 that; the others wait in order of arrival. The tool
 says what a build waits for and its place in the queue. The API has the same in
-`waiting_reason` and `queue_position`. After 24 hours without a Mac a build ends as
+`waiting_reason` and `queue_position`. When no Mac that is connected can run it, there is no
+place: `none_can` is `true`, and `could_run` says what kind of computer could, as "a Mac with
+macOS 26 or newer", if one was here in the last 30 days. The order stays, costs nothing and
+begins by itself when such a Mac connects. After 24 hours without a Mac a build ends as
 `rejected`; `--max-wait` sets an earlier end, with `--attach` only for the tool. If ioGrid
 does not answer at that time whether a Mac has begun, the tool ends too, and the build is
 cancelled like any other whose tool is gone, unless you attach to it. If a Mac disappears with
@@ -453,7 +503,7 @@ too. If it was our fault, tell us, and we give the charge back.
 | the files for your iPhones, together | 1000 MB; they do not count above. 100 MB you have for sure, more only while our store has room (`507 store_full`). Of each app only the largest version counts |
 | links for iPhones that you make in 24 hours | 100 |
 | your builds that wait or run | 20 |
-| your connections that follow a log | 20 |
+| your connections that follow a log or wait for a build | 20 |
 | builds in one list | 100 |
 
 Above a limit of size the API answers `413` with `too_large` or `too_much_stored`: return less,
@@ -480,8 +530,9 @@ Base address `https://build.iogrid.org`, with `Authorization: Bearer <API key>`.
 | `GET /v1/xcode-versions` | the Xcode versions, newest first, and the default |
 | `POST /v1/builds` | submits a build: `202` with `build_id`, `status`, `room_left_bytes`, a `warning` if that may be too little, and `source_url` if it waits for your source. With `Idempotency-Key` it can be sent again, see below |
 | `PUT /v1/builds/{id}/source` | takes the source as one `tar.gz`, with `X-Iogrid-Sha256`; at most three at a time for one workspace, otherwise `503` with `Retry-After` |
-| `GET /v1/builds/{id}` | status, place in the queue, results |
+| `GET /v1/builds/{id}` | status, place in the queue, results, and the [errors](#when-a-build-has-failed) of a build that failed. `?wait=60` answers when the status changes, at the latest after that many seconds (1 to 60) |
 | `GET /v1/builds/{id}/logs` | the log as Server-Sent Events, live or afterwards; `Last-Event-ID` goes on behind a line, `event: end` ends it |
+| `GET /v1/builds/{id}/logs?format=text&tail=300` | the last lines of the log as plain text, at once: 1 to 2000, 300 if you name no number. Fewer when they are more than 4 MB |
 | `GET /v1/builds/{id}/artifacts/{name}` | a result: the file itself, with its size in `Content-Length` and its SHA-256 in `X-Iogrid-Sha256`; `Range` works |
 | `GET /v1/builds/{id}/artifacts-on-failure/{name}` | the same for a file of a failed build |
 | `POST /v1/builds/{id}/install-links` | a link that [installs the app on your iPhone](#get-the-app-onto-your-own-iphone), or [on an Android phone](./build-an-android-app.md#3-get-the-link) |
@@ -532,7 +583,8 @@ comes back when it ends. A build that never ran costs nothing, and neither does 
 |---|---|
 | `402 insufficient_credit` | the credit does not pay for it, `needed` and `available` say by how much. Add credit, or order with a smaller `timeout_secs` |
 | `429 try_again_later` | it fits when builds of yours have ended. `Retry-After` says when to ask again |
-| `403 account_frozen`, `daily_limit_reached`, `key_revoked` | `message` says what to do |
+| `429 daily_limit_reached` | the key has [a limit for a day](#the-api-key), and this build could cost more than what is left of it, or its builds have run for 20 hours in the last 24. What was spent is free again 24 hours after that build has ended; a smaller `timeout_secs` needs less |
+| `403 account_frozen` | an operator has stopped your balance: write to us |
 | `503 billing_unavailable` | nobody could say whether there is credit. Send the order again with the same `Idempotency-Key` after `Retry-After` |
 
 `credit` in a build has `price_per_minute`, `reserved`, `reserved_minutes`, `charged`, `charged_minutes`, and `open` as long as it is
@@ -544,6 +596,9 @@ moment when one of them has just been charged. `minutes` says how long the credi
 the first 20 minutes of their day: `open` for all of them that are open now, together (left out when none is), and `phone` for a new one
 beside them. Neither goes over 129600, which is 90 days. All amounts are texts with whole numbers of 0.000000001 GRID: `"500000000"` is
 0.5 GRID.
+
+**Wait for the end without a connection that stays open:** ask `GET /v1/builds/{id}?wait=60` again and again until `status` is
+one of the last five below. Such a question counts for `lease_secs` as long as it waits.
 
 The status goes `awaiting_credit` (for a moment), `awaiting_source` (only with `upload`), `queued`, `dispatched`,
 `running`, and then to one of `succeeded`, `failed`, `timed_out`, `cancelled`,
@@ -578,6 +633,20 @@ FILE` reads this whole answer too.
 | `cancelled` | you have cancelled it, or its lease was over | |
 
 Without a word nobody knows it: the program on that Mac is older than this field.
+
+**The errors.** `errors` are the lines of the log that name one, the first 50, each once, with `text` and, where the line
+says it, `file` and `line`:
+
+```json
+"errors": [
+  {"text": "error: cannot find 'total' in scope", "file": "/Users/admin/work/App/Cart.swift", "line": 12},
+  {"text": "** BUILD FAILED **"}
+]
+```
+
+A build has them from its end on, when `status` is `failed` or `timed_out`, and as long as its log is kept. They come from the
+output of compilers, Xcode, XCTest and Swift Testing. When your command fails with other words there are none, and the end of
+the log says it. `GET /v1/builds` leaves them out.
 
 **Files of a failed build.** What `artifact_paths_on_failure` names is listed in
 `artifacts_on_failure`, with the same fields as a result, and we keep it as long. It never

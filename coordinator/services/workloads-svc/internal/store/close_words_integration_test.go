@@ -3,9 +3,13 @@
 package store
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
+	"github.com/iogrid/iogrid/coordinator/shared/kept"
 )
 
 // What every column that can hold words is for, and what becomes of it when a person leaves.
@@ -33,4 +37,30 @@ func TestPostgres_EveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_macs.address build_macs.country computer_hours.provider_id
 		`,
 	})
+	erasetest.Shows(t, pool, keptOf, nil, "")
+
+	// Whoever asks gets every order of theirs, without what may open something and without where a connection went.
+	zoe, other := kept.Person{ID: uuid.New(), Workspaces: []uuid.UUID{uuid.New()}}, uuid.New()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO workloads (id, workspace_id, submitted_by_user_id, type, status, docker_spec, bandwidth_spec, ios_build_spec) VALUES
+			($1, $1::uuid::text, $2::uuid::text, 'docker', 'succeeded', '{"Image":"hers","Env":{"A":"a-value-of-hers"}}', '{"TargetURL":"https://somewhere.example"}', '{"Scheme":"HerApp","UploadURL":"https://door.example"}')`,
+			[]any{zoe.Workspaces[0], other}},
+		{`INSERT INTO workloads (id, workspace_id, type, status) VALUES ($1, $1::uuid::text, 'docker', 'succeeded')`, []any{other}},
+		{`INSERT INTO workload_assignments (id, workload_id, provider_id) VALUES ($1, $1, 'computer-of-another'), ($2, $2, 'computer-of-another')`, []any{zoe.Workspaces[0], other}},
+		{`INSERT INTO build_macs (provider_id, owner_user_id) VALUES ('hers', $1::uuid::text), ('computer-of-another', $2::uuid::text)`, []any{zoe.ID, other}},
+		{`INSERT INTO computer_hours VALUES ('hers', now()), ('computer-of-another', now())`, nil},
+	} {
+		if _, err := pool.Exec(t.Context(), q.sql, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+	}
+	file := erasetest.Found(t, pool, keptOf, zoe, "a-value-of-hers", "somewhere.example", "door.example", "computer-of-another")
+	for _, mark := range []string{`"Image": "hers"`, "HerApp"} {
+		if !strings.Contains(file, mark) {
+			t.Errorf("%s is not in the file: %s", mark, file)
+		}
+	}
 }

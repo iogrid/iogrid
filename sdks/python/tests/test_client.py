@@ -14,7 +14,7 @@ import httpx
 import pytest
 import respx
 
-from iogrid import IogridClient, IogridError
+from iogrid import IogridClient, IogridError, retry_after_seconds
 
 
 @pytest.fixture
@@ -253,6 +253,7 @@ async def test_request_mobile_session_503_surfaces_iogrid_error() -> None:
                 }
             )
     assert ei.value.status == 503
+    assert retry_after_seconds(ei.value) == 15
 
 
 async def test_request_mobile_session_requires_fields() -> None:

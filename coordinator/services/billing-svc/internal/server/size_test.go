@@ -14,6 +14,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/offramp"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/stripeapi"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
@@ -24,6 +25,7 @@ func TestWebhooks_HowLarge(t *testing.T) {
 	r.Use(sharedserver.BodySize(LargerBodies))
 	const secret = "whsec_test"
 	Mount(Deps{
+		Store:   store.New(nil),
 		Stripe:  stripeapi.New(&config.Config{StripeSecretKey: "sk_test", StripeWebhookSecret: secret}, nil),
 		OffRamp: offramp.NewService(offramp.NewRegistry(), nil, nil),
 		Credit:  &CreditDeps{ServiceToken: "token", Ping: ping.NewShop(ping.Settings{}, nil, nil)},

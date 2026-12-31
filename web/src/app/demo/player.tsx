@@ -371,7 +371,7 @@ export function Player({ buildUrl, id, viewerKey, first, held, apart, end, onOve
       <look.Question
         ref={question}
         asked={asked}
-        ends={runs ? "phone" : waits ? "line" : "start"}
+        ends={runs ? "phone" : waits ? (state.none_can ? "order" : "line") : "start"}
         onEnd={() => setEnding(true)}
         onGoOn={toApp}
         onClose={() => {

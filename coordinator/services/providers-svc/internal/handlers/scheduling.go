@@ -40,6 +40,13 @@ type SchedulingHandler struct {
 	liveStates map[string]liveState
 }
 
+// saysPaused reports whether a program says that its owner has paused the computer. A pause at the
+// computer itself has no value of its own (see every_pause_has_its_own_value in daemon/crates/transport).
+// The one of the website hides that one while both hold, so it counts too until the next heartbeat.
+func saysPaused(s providersv1.SchedulerState) bool {
+	return s == providersv1.SchedulerState_SCHEDULER_STATE_UNSPECIFIED || s == providersv1.SchedulerState_SCHEDULER_STATE_PAUSED_OPERATIONS
+}
+
 type liveState struct {
 	State providersv1.SchedulerState
 	Usage *providersv1.CurrentUsageSnapshot
@@ -224,7 +231,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		// and pushing heartbeats over the wire. Failure here is
 		// non-fatal: the stream stays open and the next heartbeat (~5s)
 		// retries.
-		if is, err := h.Store.UpdateLastSeen(ctx, id, now); err != nil {
+		if is, err := h.Store.UpdateLastSeen(ctx, id, now, saysPaused(hb.GetState())); err != nil {
 			h.Log.Warn("heartbeat: update last_seen_at failed",
 				slog.String("provider_id", id),
 				slog.String("error", err.Error()),
@@ -234,11 +241,9 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		}
 
 		// #359: refresh the geo columns when the stream's observed IP
-		// resolves cleanly and our throttle window has elapsed. Read-
-		// modify-write through GetProvider/UpdateProvider so we don't
-		// stomp the host info another path (UpdateHostInfo) may have
-		// written in parallel. Failure is non-fatal: a stale geo cell
-		// is recoverable on the next 24h tick.
+		// resolves cleanly and our throttle window has elapsed. Failure
+		// is non-fatal: a stale geo cell is recoverable on the next 24h
+		// tick.
 		if shouldRefreshGeo {
 			found, err := h.GeoIP.Lookup(clientIP)
 			res := &found
@@ -288,47 +293,33 @@ func (h *SchedulingHandler) StreamHeartbeats(
 // can decide whether to log; never wraps in a Connect code (this is a
 // side-channel refresh, not on the request path).
 func (h *SchedulingHandler) applyHeartbeatGeo(ctx context.Context, providerID, ip string, res *geoip.Result) error {
+	set := func(p *store.Provider) { setAddress(&p.NetworkInfo, ip, res) }
 	p, err := h.Store.GetProvider(ctx, providerID)
 	if err != nil {
 		return err
 	}
-	changed := false
-	if p.NetworkInfo.PublicIP != ip {
-		p.NetworkInfo.PublicIP = ip
-		changed = true
-	}
-	if res == nil {
-		res = &geoip.Result{ // as recorded
-			CountryCode: p.NetworkInfo.CountryCode,
-			RegionName:  p.NetworkInfo.RegionName,
-			RegionSlug:  p.NetworkInfo.RegionSlug,
-		}
-	}
-	if p.NetworkInfo.CountryCode != res.CountryCode {
-		p.NetworkInfo.CountryCode = res.CountryCode
-		changed = true
-	}
-	if p.NetworkInfo.RegionName != res.RegionName {
-		p.NetworkInfo.RegionName = res.RegionName
-		changed = true
-	}
-	if p.NetworkInfo.RegionSlug != res.RegionSlug {
-		p.NetworkInfo.RegionSlug = res.RegionSlug
-		changed = true
-	}
-	if !changed {
+	was := p.NetworkInfo
+	if set(p); p.NetworkInfo == was {
 		return nil
 	}
-	if err := h.Store.UpdateProvider(ctx, p); err != nil {
+	if p, err = h.Store.UpdateProvider(ctx, providerID, set); err != nil {
 		return err
 	}
 	h.Log.Info("heartbeat: geo refreshed",
 		slog.String("provider_id", providerID),
 		slog.String("public_ip", ip),
-		slog.String("country_code", res.CountryCode),
-		slog.String("region_slug", res.RegionSlug),
+		slog.String("country_code", p.NetworkInfo.CountryCode),
+		slog.String("region_slug", p.NetworkInfo.RegionSlug),
 	)
 	return nil
+}
+
+// setAddress writes down where a computer is. Without a result its place stays as recorded.
+func setAddress(n *store.NetworkInfo, ip string, res *geoip.Result) {
+	n.PublicIP = ip
+	if res != nil {
+		n.CountryCode, n.RegionName, n.RegionSlug = res.CountryCode, res.RegionName, res.RegionSlug
+	}
 }
 
 // --- conversion + validation -----------------------------------------------
@@ -447,7 +438,8 @@ func validateConfig(c *store.SchedulingConfig) error {
 			return fmt.Errorf("windows[%d].timezone required", i)
 		}
 		if _, err := time.LoadLocation(w.Timezone); err != nil {
-			return fmt.Errorf("windows[%d].timezone %q: %w", i, w.Timezone, err)
+			// Without err: for "America" it is about a folder of this machine, and that would be a fault of ours.
+			return fmt.Errorf("windows[%d].timezone: %q is not a time zone", i, w.Timezone)
 		}
 	}
 	return nil

@@ -21,6 +21,9 @@ pub struct HostFacts {
     pub cpu_model: String,
     /// Processors that programs see.
     pub cpu_logical_cores: u32,
+    /// Which model it is, as `model.rs` finds it; empty and not sent if it does not say so.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model: String,
 }
 
 impl HostFacts {
@@ -45,6 +48,7 @@ impl HostFacts {
                 .map(|c| c.brand().trim().to_string())
                 .unwrap_or_default(),
             cpu_logical_cores: u32::try_from(cpus.len()).unwrap_or(u32::MAX),
+            model: crate::model::read(),
         }
     }
 

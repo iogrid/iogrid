@@ -1,82 +1,43 @@
 ---
-title: Plans and pricing
-description: Free, Pro, Business, and Enterprise — usage-metered with per-workload rates.
+title: Prices
+description: What builds, phones in the browser and speech cost, in GRID, from a balance that you fill in advance.
 sidebar:
-  label: Plans
+  label: Prices
   order: 1
 ---
 
-iogrid bills monthly. Every plan includes the platform fee plus
-usage-metered charges per workload. There are no per-seat fees, no
-per-API-call surcharges, no overage penalties beyond the metered rate.
+Everything here is by invitation. There is nothing to subscribe to: you fill a balance, and what
+you use comes off it.
 
-## Plan matrix
+| What | Price |
+|---|---|
+| A build of an iPhone or Android app | 0.5 GRID per started minute |
+| A phone in the browser, your own | 0.5 GRID a minute for the first 20 minutes of a day, then 0.01 GRID a minute |
+| A phone that others open by a link | 0.5 GRID a minute |
+| What your phone has saved | 0.1 GRID a day for each started GB |
+| Speech, from sound to text | 0.005 GRID per started minute of sound |
+| Speech, from text to a voice | 0.01 GRID per started 1,000 characters |
+| The VPN app for the iPhone | 2 GB a month are free, and there is no price for more yet |
 
-| | Free | Pro | Business | Enterprise |
-|---|---|---|---|---|
-| Monthly platform fee | $0 | $19 | $199 | custom |
-| API requests/min | 60 | 600 | 6000 | custom |
-| Concurrent workloads | 5 | 50 | 500 | custom |
-| SSO (SAML / OIDC) | — | — | ✅ | ✅ |
-| Audit log retention | 30 days | 90 days | 365 days | custom |
-| Sandbox keys | ✅ | ✅ | ✅ | ✅ |
-| SLA | — | 99.5% workload | 99.9% workload | 99.95% workload |
-| Support | community | email 24 h | email 4 h + slack | dedicated CSM |
+Waiting costs nothing. A phone counts from the moment it is there until you pause it, also when you
+close the page.
 
-## Per-workload metered rates
+## Your balance
 
-| Workload | Free | Pro | Business | Enterprise |
-|---|---|---|---|---|
-| Bandwidth proxy / GB | $0.60 | $0.45 | $0.35 | $0.30 |
-| Docker / CPU-hour | $0.10 | $0.06 | $0.03 | $0.02 |
-| Docker / GB-RAM-hour | $0.005 | $0.003 | $0.002 | $0.001 |
-| GPU / GPU-hour | varies by class — see [GPU workload](/workloads/gpu/) | | | |
-| iOS build / started minute | 0.5 GRID | 0.5 GRID | 0.5 GRID | 0.5 GRID |
-| Free VPN (consumer) | $0 | $0 | n/a | n/a |
-| VPN Plus (consumer) | n/a | $2.99 / month | n/a | n/a |
-| VPN Pro (consumer) | n/a | $4.99 / month | n/a | n/a |
+An owner or admin of a workspace buys GRID through Ping under
+[Balance](https://iogrid.org/balance). 1 GRID costs 0.08 US dollars, on a test network: this is
+test money, and GRID has no value.
 
-iOS builds are by invitation and cost the same on every plan. They are paid from a
-balance filled in advance, in GRID: a token on a test network, without value.
+A build holds what it can cost at most when you order it, and gives back what it did not use.
+When your balance is empty, your phone is paused by itself. What is saved in it stays for at least
+30 days.
 
-## Billing cycle
+## No price yet
 
-- Invoices issued on the 1st of each month for the previous month's usage.
-- Net-30 payment terms; auto-debit via Stripe by default.
-- Outstanding invoices over 30 days disable new workload submissions
-  (returns `INVOICE_OVERDUE`) but keep your API key alive for read-only ops.
+[Residential proxy](/workloads/proxy/), [containers](/workloads/compute/) and
+[AI models](/workloads/gpu/) are not open yet and have no price.
 
-## Annual commits
+## Read on
 
-Business and Enterprise plans support annual prepayment with 10% discount
-($199 × 12 × 0.9 = $2148 → $1933 annually). Usage is metered against the
-balance month-over-month.
-
-## Stripe customer portal
-
-Manage payment methods, download invoices, update billing email at
-[dashboard.iogrid.org/billing/portal](https://dashboard.iogrid.org/billing/portal).
-The portal is hosted by Stripe — iogrid never touches your card data.
-
-## Quotas
-
-- Maximum concurrent workloads (above)
-- Maximum spend per day (defaults to $100 USD-equivalent; raisable in dashboard)
-- Maximum API keys per account (10 on Free / Pro, unlimited on Business+)
-
-## Refunds
-
-iogrid issues refunds for **service incidents** under the SLA. We do not
-issue refunds for:
-
-- Customer-side bugs or misconfiguration
-- Workload failures caused by provider mid-run dropouts that the scheduler
-  retried successfully (only the failed first attempt is charged; retries are
-  free)
-- Spending past your daily cap (set the cap appropriately)
-
-## Where next
-
-- [Provider payouts](/billing/payouts/)
-- [Rate limits](/api/rate-limits/)
-- [Errors](/api/errors/)
+- [What the owner of a Mac gets](/billing/payouts/)
+- The same prices on the website: [iogrid.org/prices](https://iogrid.org/prices)

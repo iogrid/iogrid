@@ -72,6 +72,9 @@ type HostInfo struct {
 	// Cards are the graphics cards on which a customer's program can run, with their sentence
 	// for the owner where one cannot.
 	Cards []Card
+	// Model is what Apple calls a Mac ("Mac16,10"), or "laptop", "desktop" or "server". Empty:
+	// not known.
+	Model string
 }
 
 // Card is one graphics card, as its own driver names it (providers/v1.Card).
@@ -140,6 +143,10 @@ type Provider struct {
 	RemovedAt  time.Time
 	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
 	PausedAt time.Time
+	// SaysPaused is changed by UpdateLastSeen only: its program has said that it is paused.
+	SaysPaused bool
+	// HeldAt is changed by Hold only. See Held.
+	HeldAt time.Time
 	// OnlyKinds is changed by Pair alone, and never becomes wider. See cut.
 	OnlyKinds providerauth.Limit
 }
@@ -214,7 +221,10 @@ type EarningsEntry struct {
 type Store interface {
 	// Provider CRUD ------------------------------------------------------
 	CreateProvider(ctx context.Context, p *Provider) error
-	UpdateProvider(ctx context.Context, p *Provider) error
+	// UpdateProvider lets change alter the entry as it is now and returns what is stored. Nobody else
+	// writes it meanwhile, so what change leaves alone stays as somebody else has just made it: a stop,
+	// a new key, a name that was erased. change must not call the store.
+	UpdateProvider(ctx context.Context, id string, change func(*Provider)) (*Provider, error)
 	GetProvider(ctx context.Context, id string) (*Provider, error)
 	ListProviders(ctx context.Context, opts ListOptions) (providers []*Provider, nextToken string, err error)
 	DeactivateProvider(ctx context.Context, id, reason string) error
@@ -239,11 +249,16 @@ type Store interface {
 	// every heartbeat (#311) so /admin/providers can render a real
 	// "last seen N seconds ago" recency signal. Returns ErrNotFound if
 	// the id doesn't exist (which after pairing should not happen and is
-	// surfaced as a warning by the caller). paused is Provider.Paused, for the answer.
-	UpdateLastSeen(ctx context.Context, id string, at time.Time) (paused bool, err error)
+	// surfaced as a warning by the caller). saysPaused is for Provider.SaysPaused. paused, for the
+	// answer: Provider.Paused or Provider.Held.
+	UpdateLastSeen(ctx context.Context, id string, at time.Time, saysPaused bool) (paused bool, err error)
 	// SetPaused is for Provider.Paused. Only the owner of the machine can: for anybody else it
 	// is ErrNotFound.
 	SetPaused(ctx context.Context, id, owner string, on bool) error
+	// Hold is for Provider.Held, with an audit entry for each word. by is the administrator's user id,
+	// and the owner reads the reason. was: it was held before. ErrNotTrustable: it has no key, so it
+	// cannot connect at all.
+	Hold(ctx context.Context, id string, on bool, by, reason string) (was bool, err error)
 	// CountOwnersAt returns how many owners have an active provider that is
 	// seen under this address and was heard after since.
 	CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error)
@@ -377,6 +392,7 @@ type memStore struct {
 	ai            []AIComputer
 	listeners     map[string][]string // which models a machine shall listen with; "": all
 	terms         map[string]map[string]bool // the last answer of an owner to a version of the terms
+	held          map[string]hold // by the key of the machine
 
 	subsMu sync.Mutex
 	subs   map[string][]chan AuditEvent
@@ -389,6 +405,7 @@ func NewInMemory() Store {
 		configs:   make(map[string]*SchedulingConfig),
 		tokens:    make(map[string]*PairingToken),
 		programs:  make(map[string]Program),
+		held:      make(map[string]hold),
 		subs:      make(map[string][]chan AuditEvent),
 	}
 }
@@ -433,34 +450,37 @@ func (m *memStore) CreateProvider(_ context.Context, p *Provider) error {
 	return nil
 }
 
-func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
+func (m *memStore) UpdateProvider(_ context.Context, id string, change func(*Provider)) (*Provider, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.providers[p.ID]; !exists {
-		return ErrNotFound
+	was, ok := m.providers[id]
+	if !ok {
+		return nil, ErrNotFound
 	}
-	was := m.providers[p.ID]
-	p.OnlyKinds = was.OnlyKinds
-	p.cut()
-	copy := *p
-	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
-	m.providers[p.ID] = &copy
-	return nil
+	copy := *was
+	change(&copy)
+	copy.BuildTrust, copy.Check, copy.RemovedAt = was.BuildTrust, was.Check, was.RemovedAt
+	copy.PausedAt, copy.HeldAt, copy.SaysPaused = was.PausedAt, was.HeldAt, was.SaysPaused
+	copy.OnlyKinds = was.OnlyKinds
+	copy.cut()
+	m.providers[id] = &copy
+	out := copy
+	return &out, nil
 }
 
 // UpdateLastSeen bumps the last_seen_at timestamp on a single provider.
 // Hot path: invoked on every heartbeat tick (~5s per paired daemon), so
 // it intentionally does NOT take the full Provider struct or rewrite all
 // columns — just the recency stamp.
-func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time) (bool, error) {
+func (m *memStore) UpdateLastSeen(_ context.Context, id string, at time.Time, saysPaused bool) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.providers[id]
 	if !ok {
 		return false, ErrNotFound
 	}
-	p.LastSeenAt = at
-	return p.Paused(), nil
+	p.LastSeenAt, p.SaysPaused = at, saysPaused
+	return p.Paused() || p.Held(), nil
 }
 
 func (m *memStore) CountOwnersAt(_ context.Context, address string, since time.Time) (int, error) {
@@ -728,6 +748,7 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 	if _, err := mergePaired(p, owned, now); err != nil {
 		return nil, err
 	}
+	p.HeldAt = m.held[string(p.PublicKey)].at
 	m.limitPaired(p, pt.OnlyKinds)
 	stored := *p
 	m.providers[p.ID] = &stored

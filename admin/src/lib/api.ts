@@ -42,10 +42,13 @@ export interface ApiClientOptions {
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** The whole answer, where it says more than the two. */
+  readonly said?: unknown;
+  constructor(status: number, code: string, message: string, said?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.said = said;
   }
 }
 
@@ -163,6 +166,7 @@ export class ApiClient {
         res.status,
         e?.code ?? e?.error ?? "http_error",
         e?.message ?? res.statusText,
+        parsed,
       );
     }
     return parsed as T;
