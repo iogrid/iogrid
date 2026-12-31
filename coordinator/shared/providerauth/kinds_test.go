@@ -169,6 +169,35 @@ func TestRemote_AServerThatKnowsNoLimits(t *testing.T) {
 	}
 }
 
+// A limited provider was set up again, and the cache still has its key from before. Its new program must not hear that
+// it should pair again, and the one from before hears nothing of the limit.
+func TestRemote_LimitWithANewKey(t *testing.T) {
+	oldKey, oldDER := newKey(t)
+	newOne, newDER := newKey(t)
+	old, _ := Token(provA, oldKey)
+	fresh, _ := Token(provA, newOne)
+	for name, from := range map[string]Limit{"limited before": {KindIOSBuild}, "limited since": nil} {
+		says := PublicKey{Limits: true, PublicKey: oldDER, OnlyKinds: from}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(says) }))
+		clock := time.Now()
+		programs := NewRemote(srv.URL, "s3cret", KindProgram)
+		programs.now = func() time.Time { return clock }
+		var limited *KindError
+		if _, err := Verify(t.Context(), old, programs.Key); (err != nil) != (from != nil) || err != nil && !errors.As(err, &limited) {
+			t.Errorf("%s, its first program: %v", name, err)
+		}
+		says = PublicKey{Limits: true, PublicKey: newDER, OnlyKinds: Limit{KindIOSBuild}}
+		clock = clock.Add(keyPause)
+		if _, err := Verify(t.Context(), fresh, programs.Key); !errors.As(err, &limited) {
+			t.Errorf("%s, its new program: %v", name, err)
+		}
+		if _, err := Verify(t.Context(), old, programs.Key); !errors.Is(err, ErrInvalid) || errors.As(err, &limited) {
+			t.Errorf("%s, the program from before: %v", name, err)
+		}
+		srv.Close()
+	}
+}
+
 // A limit and a stop by hand are two things, and a provider can have both. A service for one kind of work gives
 // nothing new for either of them, and a limit that leaves its kind out closes its door as well. A service for several
 // kinds sees each of the two by itself.
