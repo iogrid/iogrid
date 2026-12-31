@@ -568,6 +568,8 @@ impl Program {
         };
         let version = offer.version;
         let customers = self.renewal.customers() + now.traffic;
+        // The words of the installer end with a full stop, and those of the job do not.
+        let why = now.why.trim_end_matches('.');
         let mut words = match now.state {
             State::Current => return String::new(),
             State::Offered => {
@@ -584,10 +586,7 @@ impl Program {
             }
             State::Fetching if now.why.is_empty() => format!("Version {version} is on its way."),
             State::Fetching => {
-                format!(
-                    "Version {version} is not here yet: {}. It tries again.",
-                    now.why
-                )
+                format!("Version {version} is not here yet: {why}. It tries again.")
             }
             State::Waiting if customers > 0 && !offer.now => format!(
                 "Version {version} is here. It takes over when nobody uses this machine; now \
@@ -595,8 +594,8 @@ impl Program {
             ),
             State::Waiting | State::Installing => format!("Version {version} takes over now."),
             State::Failed => format!(
-                "Version {version} does not run here: {}. {} goes on.",
-                now.why, self.own
+                "Version {version} does not run here: {why}. {} goes on.",
+                self.own
             ),
         };
         if let Some(by) = offer.by.filter(|_| now.state != State::Installing) {
@@ -877,6 +876,9 @@ mod tests {
         );
         mac.hears(200, offer).await;
         assert_eq!(mac.told()["why"], "it does not start");
+        mac.root_says(Step::Failed, "The new program does not come up.");
+        let words = mac.program.words();
+        assert!(words.contains("does not come up. "), "{words}");
     }
 
     /// Its lid is closed, so it sleeps again after some seconds.
