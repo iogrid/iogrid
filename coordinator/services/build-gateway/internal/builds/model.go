@@ -321,11 +321,14 @@ type Job struct {
 	ArtifactsOnFailure []Artifact `json:"artifacts_on_failure,omitempty"`
 	// Statement is what the Mac has signed about exactly Artifacts, or of a failed build about
 	// exactly ArtifactsOnFailure; nil if it has not. A build from a list never has it, nor
-	// Measured.
+	// Measured, nor Errors.
 	Statement *Envelope `json:"statement,omitempty"`
 	// Failure and Measured are known when the build has ended.
 	Failure  Failure   `json:"failure,omitempty"`
 	Measured *Measured `json:"measured,omitempty"`
+	// Errors are gathered while the log comes in, and stay if the build fails or runs into its
+	// time limit. The customer sees them from its end on.
+	Errors []BuildError `json:"errors,omitempty"`
 	// HasSecrets stays set when the secrets themselves are gone.
 	HasSecrets bool `json:"-"`
 	// NeedsVM: a signing certificate or a profile is among them, or it is a demo. A Mac

@@ -151,7 +151,59 @@ func (h *handlers) internalPutStatement(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- GET /v1/builds/{id}/logs (SSE) -----------------------------------------
+// --- GET /v1/builds/{id}/logs ------------------------------------------------
+
+// getLogs streams the log, or answers with its last lines as text when ?format=text asks for that.
+func (h *handlers) getLogs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	switch {
+	case q.Get("format") == "text":
+		h.logText(w, r)
+	case q.Has("format"):
+		h.serviceError(w, r, &builds.ErrValidation{Field: "format", Message: "is text, or left out for the stream"})
+	case q.Has("tail"):
+		h.serviceError(w, r, &builds.ErrValidation{Field: "tail", Message: "goes with format=text; the stream has the whole log"})
+	default:
+		h.streamLogs(w, r)
+	}
+}
+
+const usualTail = 300
+
+func (h *handlers) logText(w http.ResponseWriter, r *http.Request) {
+	tail, err := wholeNumber(r, "tail", 1, builds.MaxLogTail, usualTail)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	id, _ := auth.IdentityFrom(r.Context())
+	// Tenancy check: 404 if the caller doesn't own the build.
+	b, err := h.deps.Service.Ask(r.Context(), id.WorkspaceID, chi.URLParam(r, "id"))
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	done, err := h.deps.Service.Follow(id.WorkspaceID)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	defer done()
+	lines, err := h.deps.Service.LogTail(r.Context(), b.ID, tail)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	// The text comes from a build.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	for _, line := range lines {
+		if _, err := io.WriteString(w, line.Text+"\n"); err != nil {
+			return
+		}
+	}
+}
 
 const (
 	logPoll      = time.Second
@@ -174,7 +226,7 @@ func (h *handlers) streamLogs(w http.ResponseWriter, r *http.Request) {
 		h.serviceError(w, r, err)
 		return
 	}
-	done, err := h.deps.Service.FollowLog(id.WorkspaceID)
+	done, err := h.deps.Service.Follow(id.WorkspaceID)
 	if err != nil {
 		h.serviceError(w, r, err)
 		return

@@ -84,12 +84,13 @@ type persistedJob struct {
 	ResultsNote   string              `json:"results_note,omitempty"`
 	Artifacts     []persistedArtifact `json:"artifacts,omitempty"`
 	Statement     *builds.Envelope    `json:"statement,omitempty"`
-	// A pod of a release that does not know these four drops them when it writes a build
+	// A pod of a release that does not know these five drops them when it writes a build
 	// back, as it does with those that this one does not know.
 	ArtifactPathsOnFailure []string            `json:"artifact_paths_on_failure,omitempty"`
 	ArtifactsOnFailure     []persistedArtifact `json:"artifacts_on_failure,omitempty"`
 	Failure                builds.Failure      `json:"failure,omitempty"`
 	Measured               *builds.Measured    `json:"measured,omitempty"`
+	Errors                 []builds.BuildError `json:"errors,omitempty"`
 	HasSecrets             bool                `json:"has_secrets,omitempty"`
 	NeedsVM                bool                `json:"needs_vm,omitempty"`
 	AnyXcode               bool                `json:"any_xcode,omitempty"`
@@ -122,7 +123,7 @@ func toPersistedJob(j *builds.Job) *persistedJob {
 		LeaseSecs: j.LeaseSecs, SeenAt: j.SeenAt, Nonce: j.Nonce,
 		ArtifactPaths: j.ArtifactPaths, ResultsNote: j.ResultsNote, Statement: j.Statement,
 		HasSecrets: j.HasSecrets, NeedsVM: j.NeedsVM, AnyXcode: j.AnyXcode, DemoID: j.DemoID, KeepUntil: j.KeepUntil, StoreFailed: j.StoreFailed, GivenBack: j.GivenBack, Purging: j.Purging, PurgedAt: j.PurgedAt, OwnerGone: j.OwnerGone,
-		ArtifactPathsOnFailure: j.ArtifactPathsOnFailure, Failure: j.Failure, Measured: j.Measured,
+		ArtifactPathsOnFailure: j.ArtifactPathsOnFailure, Failure: j.Failure, Measured: j.Measured, Errors: j.Errors,
 	}
 	for _, a := range j.Artifacts {
 		p.Artifacts = append(p.Artifacts, persistedArtifact(a))
@@ -140,7 +141,7 @@ func (p *persistedJob) toJob() builds.Job {
 		LeaseSecs: p.LeaseSecs, SeenAt: p.SeenAt, Nonce: p.Nonce,
 		ArtifactPaths: p.ArtifactPaths, ResultsNote: p.ResultsNote, Statement: p.Statement,
 		HasSecrets: p.HasSecrets, NeedsVM: p.NeedsVM, AnyXcode: p.AnyXcode, DemoID: p.DemoID, KeepUntil: p.KeepUntil, StoreFailed: p.StoreFailed, GivenBack: p.GivenBack, Purging: p.Purging, PurgedAt: p.PurgedAt, OwnerGone: p.OwnerGone,
-		ArtifactPathsOnFailure: p.ArtifactPathsOnFailure, Failure: p.Failure, Measured: p.Measured,
+		ArtifactPathsOnFailure: p.ArtifactPathsOnFailure, Failure: p.Failure, Measured: p.Measured, Errors: p.Errors,
 	}
 	for _, a := range p.Artifacts {
 		j.Artifacts = append(j.Artifacts, builds.Artifact(a))
@@ -554,7 +555,7 @@ func (s *Postgres) ListForKeys(ctx context.Context, workspaceID string, status b
 }
 
 func (s *Postgres) list(ctx context.Context, workspaceID string, status builds.Status, limit int, and string) ([]*builds.Build, error) {
-	q := `SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+	q := `SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE ($1 = '' OR workspace_id = $1) AND job->>'source' IS DISTINCT FROM 'device'` + and
 	args := []any{workspaceID}
 	if status != "" {
@@ -571,7 +572,7 @@ func (s *Postgres) list(ctx context.Context, workspaceID string, status builds.S
 // ListReturned implements Store.
 func (s *Postgres) ListReturned(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE workspace_id = $1 AND status = 'succeeded' AND job ? 'artifacts'
    AND NOT job ?| ARRAY['demo_id', 'purging', 'purged_at']
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
@@ -580,7 +581,7 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
 // ListOrdered implements Store.
 func (s *Postgres) ListOrdered(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE workspace_id = $1 AND job->>'source' IS DISTINCT FROM 'device' AND NOT job ? 'demo_id'
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
@@ -617,7 +618,7 @@ func (s *Postgres) holds(ctx context.Context, which string, args ...any) (map[st
 // ListRunningOn implements Store.
 func (s *Postgres) ListRunningOn(ctx context.Context, providerIDs []string) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE status = 'running' AND record->>'provider_id' = ANY($1::text[])
  ORDER BY submitted_at DESC`, providerIDs)
 }
@@ -625,7 +626,7 @@ SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_ga
 // ListLiveOf implements Store.
 func (s *Postgres) ListLiveOf(ctx context.Context, person string) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE status NOT IN `+terminalStatuses+` AND record->>'submitted_by_user_id' = $1 AND NOT COALESCE(job ? 'demo_id', FALSE)
  ORDER BY submitted_at DESC`, person)
 }
@@ -661,7 +662,7 @@ DELETE FROM build_gateway_secrets s USING build_gateway_builds b
 		return nil, fmt.Errorf("build: delete secrets: %w", err)
 	}
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE status NOT IN `+terminalStatuses+`
     OR record ? 'settle_due' OR record ? 'withdraw_due' OR job ? 'source_key'
     OR credit ? 'open'
@@ -673,7 +674,7 @@ const terminalStatuses = `('succeeded','failed','timed_out','cancelled','rejecte
 // ListExpired implements Store.
 func (s *Postgres) ListExpired(ctx context.Context, before time.Time, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE status IN `+terminalStatuses+`
    AND NOT COALESCE(job ? 'purged_at', FALSE) AND NOT COALESCE(credit ? 'open', FALSE)
    AND (COALESCE(job ? 'owner_gone', FALSE)
@@ -742,7 +743,7 @@ func mayBegin(ctx context.Context, q queryRower, workspaceID string) error {
 // ListUnclosed implements Store.
 func (s *Postgres) ListUnclosed(ctx context.Context, workspaceID string, limit int) ([]*builds.Build, error) {
 	return s.query(ctx, `
-SELECT record - 'env_vars', job - 'statement' - 'measured', credit FROM build_gateway_builds
+SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FROM build_gateway_builds
  WHERE workspace_id = $1 AND NOT COALESCE(job ? 'owner_gone', FALSE)
  ORDER BY submitted_at DESC LIMIT $2`, workspaceID, limit)
 }
@@ -798,6 +799,20 @@ SELECT seq, stream, text, at FROM build_gateway_logs
  WHERE build_id = $1 AND seq > $2 AND (seq = $2 + 1 OR total_bytes <= $4 + COALESCE(
        (SELECT total_bytes FROM build_gateway_logs WHERE build_id = $1 AND seq = $2), 0))
  ORDER BY seq LIMIT $3`, id, int64(after), builds.LogPage, int64(builds.LogPageBytes))
+	return logLines(rows, err)
+}
+
+// LogTail implements Store.
+func (s *Postgres) LogTail(ctx context.Context, id string, n int) ([]builds.LogLine, error) {
+	rows, err := s.pool.Query(ctx, `
+WITH last AS (SELECT seq, stream, text, at, total_bytes FROM build_gateway_logs WHERE build_id = $1 ORDER BY seq DESC LIMIT $2)
+SELECT seq, stream, text, at FROM last
+ WHERE (SELECT max(total_bytes) FROM last) - total_bytes < $3
+ ORDER BY seq`, id, n, int64(builds.LogTailBytes))
+	return logLines(rows, err)
+}
+
+func logLines(rows pgx.Rows, err error) ([]builds.LogLine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build: read log: %w", err)
 	}

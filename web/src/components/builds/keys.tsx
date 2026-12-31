@@ -1,12 +1,11 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import type { Route } from "next";
 
 import { Once } from "@/components/once";
-import { Button, ButtonLink, CodeLine, Input, Row, Rows, Section, Sheet, useSay } from "@/design";
+import { Button, ButtonLink, Choice, Choices, CodeLine, Input, Row, Rows, Section, Sheet, useSay } from "@/design";
 import { browserApi } from "@/lib/api";
+import { formatGrid, gridUnits } from "@/lib/grid";
 import { why } from "@/lib/phones";
 import type { APIKey, ListAPIKeysResponse } from "@/lib/types";
 import { useFresh } from "@/lib/use-while-seen";
@@ -14,8 +13,9 @@ import { useWorkspaceLink } from "@/lib/use-workspace";
 
 const PLACE = "/api/v1/customer/api-keys";
 
-const FOR = { ai: "For the AI of ioGrid", programs: "For programs on computers" };
-const madeOn = ({ prefix, scope, created_at }: APIKey) => `${scope && FOR[scope] ? `${FOR[scope]}. ` : ""}${prefix}, made on ${new Date(created_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`;
+const FOR = { ai: "For the AI of ioGrid", programs: "For programs on computers", builds: "For builds" };
+const what = ({ scope, daily_limit }: APIKey) => (scope && FOR[scope] ? `${FOR[scope]}${daily_limit ? `, at most ${formatGrid(daily_limit)} in 24 hours` : ""}. ` : "");
+const madeOn = (k: APIKey) => `${what(k)}${k.prefix}, made on ${new Date(k.created_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}`;
 
 /** The keys with which a program is signed in for this workspace. Each is shown once, and ended after a question. */
 export function Keys({ workspace }: { workspace: string }) {
@@ -23,8 +23,11 @@ export function Keys({ workspace }: { workspace: string }) {
   const link = useWorkspaceLink();
   const { value, failed, ask } = useFresh<ListAPIKeysResponse>(`${PLACE}?${new URLSearchParams({ workspace_id: workspace })}`);
   const [name, setName] = React.useState("");
+  const [builds, setBuilds] = React.useState(false);
+  const [most, setMost] = React.useState("");
   const [busy, setBusy] = React.useState<string>();
   const [mistake, setMistake] = React.useState<string>();
+  const [noAmount, setNoAmount] = React.useState<string>();
   const [made, setMade] = React.useState<APIKey>();
   const [asks, setAsks] = React.useState<APIKey>();
   // The words stay while the sheet closes.
@@ -33,12 +36,15 @@ export function Keys({ workspace }: { workspace: string }) {
 
   const make = async () => {
     const label = name.trim();
-    if (!label) return setMistake("Give it a name first.");
+    const limit = builds && most.trim() ? gridUnits(most) : undefined;
+    setMistake(label ? undefined : "Give it a name first.");
+    setNoAmount(limit === null || limit === 0n ? "Write an amount like 30, or nothing." : undefined);
+    if (!label || limit === null || limit === 0n) return;
     setBusy("make");
-    setMistake(undefined);
     try {
-      setMade(await browserApi().post<APIKey>(PLACE, { workspace_id: workspace, label }));
+      setMade(await browserApi().post<APIKey>(PLACE, { workspace_id: workspace, label, ...(builds ? { scope: "builds", daily_limit: limit?.toString() } : {}) }));
       setName("");
+      setMost("");
       ask();
     } catch (e) {
       setMistake(`There is no new key. ${why(e)}`);
@@ -63,8 +69,7 @@ export function Keys({ workspace }: { workspace: string }) {
   return (
     <Section title="Keys">
       <p className="soft" style={{ margin: "6px 0 18px", maxWidth: "42rem" }}>
-        A key signs in a program instead of you. Those that you make here are for the program of the VPN, which some people test, and for the AI of ioGrid. A key that orders builds comes from us:{" "}
-        <Link href={"/help" as Route}>write to us</Link>.
+        A key signs in a program instead of you. One is for the program of the VPN, which some people test, and for the AI of ioGrid. Another one orders builds, and does nothing else.
       </p>
       {!value ? (
         <p role={failed ? "alert" : "status"} className="soft">
@@ -108,6 +113,23 @@ export function Keys({ workspace }: { workspace: string }) {
         }}
       >
         <Input label="What is the new key for?" hint="A name, so that you know it again." value={name} maxLength={80} autoComplete="off" mistake={mistake} onChange={(e) => setName(e.target.value)} />
+        <Choices label="What it may do" className="mt-3.5">
+          <Choice name="for" value="all" title="The VPN and the AI" checked={!builds} onChange={() => setBuilds(false)} />
+          <Choice name="for" value="builds" title="Order builds" more="For a repository or a tool. Your GRID pays for them." checked={builds} onChange={() => setBuilds(true)} />
+        </Choices>
+        {builds ? (
+          <div style={{ marginTop: 16 }}>
+            <Input
+              label="The most GRID in 24 hours"
+              hint="Leave it empty, and it is as much as you have."
+              inputMode="decimal"
+              value={most}
+              autoComplete="off"
+              mistake={noAmount}
+              onChange={(e) => setMost(e.target.value)}
+            />
+          </div>
+        ) : null}
         <p style={{ marginTop: 12 }}>
           <Button type="submit" look="line" busy={busy === "make"}>
             Make a key
@@ -126,6 +148,7 @@ export function Keys({ workspace }: { workspace: string }) {
       <Sheet open={!!asks} title={`End the key “${last.current?.label ?? ""}”?`} onClose={() => setAsks(undefined)}>
         <p>Within a minute, a program that has it is not let in any more. The key cannot be brought back, but you can make a new one.</p>
         {last.current?.scope === "programs" ? <p style={{ marginTop: 10 }}>What it has started goes on, and costs, until you stop it under “Computers”.</p> : null}
+        {last.current?.scope === "builds" ? <p style={{ marginTop: 10 }}>What it has ordered is still built, and costs.</p> : null}
         <div className="row" style={{ marginTop: 22 }}>
           <Button onClick={() => setAsks(undefined)}>Keep it</Button>
           <Button look="line" onClick={() => void end(last.current!)}>

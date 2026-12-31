@@ -47,7 +47,10 @@ func NewApiKeyHandler(s *store.Store) *ApiKeyHandler {
 const keyPrefix = "iog_"
 
 // scopes are what a key can be good for alone.
-var scopes = []string{"ai", "programs"}
+var scopes = []string{"ai", "programs", builds}
+
+// builds is the scope of a key that orders builds, and the only one with a limit for a day.
+const builds = "builds"
 
 // keyEntropyBytes is the random material per key; 32 bytes = 256 bits.
 const keyEntropyBytes = 32
@@ -88,7 +91,14 @@ func (h *ApiKeyHandler) CreateApiKey(
 
 	scope := req.Msg.GetScope()
 	if scope != "" && !slices.Contains(scopes, scope) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope is ai or programs, or empty"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope is ai, programs or builds, or empty"))
+	}
+	var dailyLimit *int64
+	switch most := req.Msg.GetDailyLimit(); {
+	case most < 0, most > 0 && scope != builds:
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("daily_limit is above 0, and for the scope builds"))
+	case most > 0:
+		dailyLimit = &most
 	}
 	var userID *uuid.UUID
 	if req.Msg.GetUserId().GetValue() != "" {
@@ -123,6 +133,7 @@ func (h *ApiKeyHandler) CreateApiKey(
 		CreatedAt:   time.Now().UTC(),
 		Scope:       scope,
 		UserID:      userID,
+		DailyLimit:  dailyLimit,
 	}
 	if err := h.Store.InsertApiKey(ctx, row); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -210,9 +221,9 @@ func (h *ApiKeyHandler) ValidateApiKey(
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	// A key that names nothing is good for all but programs: those run on somebody's computer and cost until they
-	// are stopped, so whoever made the key must have said that it is for them.
-	if asked := req.Msg.GetScope(); row.Scope != asked && (row.Scope != "" || asked == "programs") {
+	// A key that names nothing is good for all but programs and builds: a program costs until it is stopped, and a
+	// build runs what its sender wrote, so whoever made the key must have said that it is for them.
+	if asked := req.Msg.GetScope(); row.Scope != asked && (row.Scope != "" || asked == "programs" || asked == builds) {
 		return connect.NewResponse(&billingv1.ValidateApiKeyResponse{
 			Valid:      false,
 			ResolvedAt: timestamppb.Now(),
@@ -270,6 +281,9 @@ func apiKeyToProto(k store.ApiKey) *billingv1.ApiKey {
 		Tier:        tierFromString(k.Tier),
 		CreatedAt:   timestamppb.New(k.CreatedAt),
 		Scope:       k.Scope,
+	}
+	if k.DailyLimit != nil {
+		out.DailyLimit = *k.DailyLimit
 	}
 	if k.LastUsedAt != nil {
 		out.LastUsedAt = timestamppb.New(*k.LastUsedAt)

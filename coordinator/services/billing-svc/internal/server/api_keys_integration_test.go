@@ -44,10 +44,11 @@ func TestAKeyForOneThing(t *testing.T) {
 		by    *commonv1.UUID
 		good  map[string]bool
 	}{
-		{"", person, map[string]bool{"": true, "ai": true, "programs": false}},
-		{"", nil, map[string]bool{"": true, "ai": true, "programs": false}}, // as a gateway-bff from before makes it
-		{"ai", person, map[string]bool{"": false, "ai": true, "programs": false, "AI": false}},
-		{"programs", person, map[string]bool{"": false, "ai": false, "programs": true}},
+		{"", person, map[string]bool{"": true, "ai": true, "programs": false, "builds": false}},
+		{"", nil, map[string]bool{"": true, "ai": true, "programs": false, "builds": false}}, // as a gateway-bff from before makes it
+		{"ai", person, map[string]bool{"": false, "ai": true, "programs": false, "builds": false, "AI": false}},
+		{"programs", person, map[string]bool{"": false, "ai": false, "programs": true, "builds": false}},
+		{"builds", person, map[string]bool{"": false, "ai": false, "programs": false, "builds": true}},
 	} {
 		made, err := create(c.scope, c.by)
 		if err != nil {
@@ -81,6 +82,26 @@ func TestAKeyForOneThing(t *testing.T) {
 		}
 		if got := ask(c.scope); got.GetValid() {
 			t.Errorf("a key that has ended: %v", got)
+		}
+	}
+	for _, c := range []struct {
+		scope string
+		limit int64
+		good  bool
+	}{{"builds", 5e9, true}, {"builds", 0, true}, {"builds", -1, false}, {"", 5e9, false}, {"ai", 5e9, false}} {
+		resp, err := h.CreateApiKey(t.Context(), connect.NewRequest(&billingv1.CreateApiKeyRequest{WorkspaceId: workspace, Label: "a limit", Scope: c.scope, UserId: person, DailyLimit: c.limit}))
+		if !c.good {
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Errorf("a key for %q with the limit %d: %v", c.scope, c.limit, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := h.ListApiKeys(t.Context(), connect.NewRequest(&billingv1.ListApiKeysRequest{WorkspaceId: workspace}))
+		if err != nil || resp.Msg.GetApiKey().GetDailyLimit() != c.limit || list.Msg.GetApiKeys()[0].GetDailyLimit() != c.limit {
+			t.Errorf("made with the limit %d: %v, and in the list %v, %v", c.limit, resp.Msg, list, err)
 		}
 	}
 	for _, scope := range []string{"everything", "AI", "ai,programs", " "} {

@@ -6,8 +6,8 @@ screen, taps and types, and the next time your app and what it has saved are the
 
 ## Before you begin
 
-You need the tool (Linux or macOS) and the API key of your workspace, the
-[same as for builds](./submit-ios-build.md#the-api-key).
+You need the tool (Linux or macOS) and an API key for phones, which you get from us. One that you have
+[made for builds](./submit-ios-build.md#the-api-key) orders builds only.
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh

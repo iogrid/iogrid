@@ -14,7 +14,7 @@ program has no sign-in and no eyes for a film. It has the key of its workspace, 
 **A phone for a program is a phone that stays** (ADR 0008), with everything that it has: up to 20 apps or none, saving, pausing, the
 browser. No new kind, no new machine, no new price.
 
-**1. The door is the workspace's API key**, the same as for builds, at `/v1/phones` of `build-gateway`
+**1. The door is the workspace's API key** from the operator (one that is made on the website for builds opens no phone), at `/v1/phones` of `build-gateway`
 ([the routes](../../coordinator/services/build-gateway/internal/phones/keys.go)). Each phone knows whether it was made with a key
 (`with_key`, a new column that is false for all others: **expand only**, and a pod from before does not see it).
 
