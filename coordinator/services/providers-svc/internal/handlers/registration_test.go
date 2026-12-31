@@ -230,7 +230,7 @@ func TestIssuePairingToken_CarriesTheAccount(t *testing.T) {
 	if tok, err := issue(""); err != nil || strings.Contains(tok, ".") {
 		t.Errorf("without an account: %q, %v", tok, err)
 	}
-	if _, err := issue(strings.Repeat("x", maxOwnerLabel+1)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+	if _, err := issue(strings.Repeat("x", MaxOwnerLabel+1)); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Errorf("a long one: %v", err)
 	}
 }

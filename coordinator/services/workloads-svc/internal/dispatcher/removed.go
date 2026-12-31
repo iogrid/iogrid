@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // ErrNotRemoved is returned by Release for a machine that its owner still has.
@@ -28,8 +29,31 @@ func (d *D) Allowed(ctx context.Context, providerID string) (stays, takesNew boo
 	return err != nil || !t.Removed && !t.Cut, t.nothingNew() == ""
 }
 
-// Check is Allowed for a stream that is open. If nobody can say it now, all stays as it is.
+// LimitNow is the limit of a machine whose stream opens. If nobody can say it now, the machine may do
+// nothing until Check has heard it.
+func (d *D) LimitNow(ctx context.Context, providerID string) providerauth.Limit {
+	limit, err := d.limit(ctx, providerID)
+	if err != nil {
+		d.Log.Warn("not known what the machine may do", slog.String("provider_id", providerID), slog.String("error", err.Error()))
+		return providerauth.Limit{}
+	}
+	return limit
+}
+
+func (d *D) limit(ctx context.Context, providerID string) (providerauth.Limit, error) {
+	if d.Limit == nil {
+		return nil, nil
+	}
+	return d.Limit(ctx, providerID)
+}
+
+// Check is Allowed and LimitNow for a stream that is open. If nobody can say it now, all stays as it is.
 func (d *D) Check(ctx context.Context, c *Connection) (stays bool) {
+	if limit, err := d.limit(ctx, c.ProviderID); err == nil {
+		d.mu.Lock()
+		c.Limit = limit
+		d.mu.Unlock()
+	}
 	t, err := d.trust(ctx, c.ProviderID)
 	if err != nil {
 		return true

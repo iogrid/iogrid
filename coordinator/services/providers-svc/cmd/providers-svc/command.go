@@ -14,9 +14,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/handlers"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 const usage = `usage: providers-svc versions                 each machine, its version and how far a new one is
@@ -26,6 +30,7 @@ const usage = `usage: providers-svc versions                 each machine, its v
        providers-svc ai                       each computer that runs our programs for AI natively, and what it measured
        providers-svc ai listen <machine|all> <model,model|->
                                               the models that it has for writing speech down, the first one first; - takes it back
+       providers-svc pair-code <flags>        a code that adds one computer, which then does only the work that you name
 
 `
 
@@ -62,7 +67,75 @@ func command(args []string, out, errs io.Writer) int {
 		}
 		return 0
 	}
+	if len(args) > 0 && args[0] == "pair-code" {
+		return pairCode(ctx, st, args[1:], out, errs)
+	}
 	return versions(ctx, st, released(), args, out, errs)
+}
+
+// pairCode makes a code whose computer does only the kinds of work that it names (docs/RUNBOOKS.md 13).
+// Whoever has the code can add a computer to this account, so it goes to out alone.
+func pairCode(ctx context.Context, st store.Store, args []string, out, errs io.Writer) int {
+	var owner, label string
+	var only []string
+	minutes := 30
+	flags := flag.NewFlagSet("pair-code", flag.ContinueOnError)
+	flags.SetOutput(errs)
+	flags.StringVar(&owner, "owner", "", "the user id of the account that gets the computer")
+	flags.Func("only", "the kinds of work that it may do, with commas: "+strings.Join(providerauth.AllKinds, ", "), func(kinds string) error {
+		only = strings.Split(kinds, ",")
+		for _, kind := range only {
+			if !slices.Contains(providerauth.AllKinds, kind) {
+				return fmt.Errorf("there is no kind %q", kind)
+			}
+		}
+		return nil
+	})
+	flags.IntVar(&minutes, "minutes", minutes, "how long the code is good, 1 to 60")
+	flags.StringVar(&label, "label", "", "whose account it is, in words that the computer shows")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	id, noID := uuid.Parse(owner)
+	switch {
+	case flags.NArg() > 0:
+		_, _ = fmt.Fprintf(errs, "not known: %q\n", flags.Args())
+		return 2
+	case noID != nil:
+		_, _ = fmt.Fprintln(errs, "-owner: a user id is needed")
+		return 2
+	case len(only) == 0:
+		_, _ = fmt.Fprintln(errs, "-only: say which work it may do. A code without a limit comes from the website")
+		return 2
+	case minutes < 1 || minutes > int(handlers.MaxPairingTTL.Minutes()):
+		_, _ = fmt.Fprintf(errs, "-minutes: 1 to %d\n", int(handlers.MaxPairingTTL.Minutes()))
+		return 2
+	case len(label) > handlers.MaxOwnerLabel:
+		_, _ = fmt.Fprintf(errs, "-label: at most %d bytes\n", handlers.MaxOwnerLabel)
+		return 2
+	}
+	ttl := time.Duration(minutes) * time.Minute
+	until := time.Now().Add(ttl)
+	code, err := st.IssuePairingToken(ctx, id.String(), label, ttl, only...)
+	if err == nil {
+		// There is no computer yet to which the entry could belong. The account is found by the
+		// pairing id, as long as there is that account.
+		err = st.AppendAuditEvent(ctx, store.AuditEvent{
+			ProviderID: uuid.Nil.String(),
+			Kind:       "EVENT_KIND_SCHEDULER_TRANSITION",
+			Metadata: map[string]string{
+				"transition": "code_made", "only_kinds": strings.Join(only, ","),
+				"pairing_id": store.PairingID(code), "until": until.UTC().Format(time.RFC3339),
+			},
+		})
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(errs, err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(errs, "for one computer, until %s, only for: %s\n", minute(until), strings.Join(only, ", "))
+	_, _ = fmt.Fprintln(out, code)
+	return 0
 }
 
 // listen says which models a computer, or every one without a list of its own, has for writing speech down. It

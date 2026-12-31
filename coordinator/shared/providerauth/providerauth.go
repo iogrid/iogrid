@@ -154,64 +154,98 @@ const (
 var errOutage = errors.New("providerauth: providers-svc is not available")
 
 // RemoteKeys looks keys up at providers-svc, for the services that do not own
-// the providers table.
-func RemoteKeys(providersURL, serviceToken string) KeyFunc {
-	return remoteKeys(providersURL, serviceToken, time.Now)
+// the providers table and are there for one kind of work: a provider whose limit
+// does not allow this kind is not known there. A service with several kinds
+// needs NewRemote.
+func RemoteKeys(providersURL, serviceToken, kind string) KeyFunc {
+	r := NewRemote(providersURL, serviceToken)
+	return func(ctx context.Context, id string) ([]byte, error) {
+		p, err := r.find(ctx, id)
+		if err == nil && !p.OnlyKinds.Allows(kind) {
+			return nil, ErrInvalid
+		}
+		return p.PublicKey, err
+	}
 }
 
-func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
-	type entry struct {
-		key       []byte
-		confirmed time.Time // when providers-svc last returned it
-		askAgain  time.Time
+// Remote knows from providers-svc the key and the limit of each provider.
+type Remote struct {
+	url    string
+	client *http.Client
+	now    func() time.Time
+
+	mu    sync.Mutex
+	cache map[string]entry
+}
+
+type entry struct {
+	PublicKey
+	confirmed time.Time // when providers-svc last returned it
+	askAgain  time.Time
+}
+
+// NewRemote asks the providers-svc at this address.
+func NewRemote(providersURL, serviceToken string) *Remote {
+	return &Remote{
+		url: providersURL, now: time.Now, cache: map[string]entry{},
+		client: &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)},
 	}
-	var (
-		mu     sync.Mutex
-		cache  = map[string]entry{}
-		client = &http.Client{Timeout: lookupTimeout, Transport: svcauth.Transport(serviceToken, nil)}
-	)
-	return func(ctx context.Context, id string) ([]byte, error) {
-		mu.Lock()
-		e, known := cache[id]
-		mu.Unlock()
-		if known && now().Before(e.askAgain) {
-			return e.key, nil
-		}
-		key, err := lookUp(ctx, client, providersURL, id)
-		mu.Lock()
-		defer mu.Unlock()
-		e, known = cache[id] // another request may have got a 404 meanwhile
-		switch t := now(); {
-		case err == nil:
-			cache[id] = entry{key: key, confirmed: t, askAgain: t.Add(keyTTL)}
-		case errors.Is(err, ErrInvalid):
-			delete(cache, id)
-		case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
-			e.askAgain = t.Add(keyRetry)
-			cache[id] = e
-			return e.key, nil
-		}
-		return key, err
+}
+
+// Key is a KeyFunc that lets in every provider, whatever its limit: whoever uses it asks Limit
+// before he gives it anything.
+func (r *Remote) Key(ctx context.Context, id string) ([]byte, error) {
+	p, err := r.find(ctx, id)
+	return p.PublicKey, err
+}
+
+// Limit is what the provider may do. Its errors are those of a KeyFunc.
+func (r *Remote) Limit(ctx context.Context, id string) (Limit, error) {
+	p, err := r.find(ctx, id)
+	return p.OnlyKinds, err
+}
+
+func (r *Remote) find(ctx context.Context, id string) (PublicKey, error) {
+	r.mu.Lock()
+	e, known := r.cache[id]
+	r.mu.Unlock()
+	if known && r.now().Before(e.askAgain) {
+		return e.PublicKey, nil
 	}
+	found, err := lookUp(ctx, r.client, r.url, id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, known = r.cache[id] // another request may have got a 404 meanwhile
+	switch t := r.now(); {
+	case err == nil:
+		r.cache[id] = entry{PublicKey: found, confirmed: t, askAgain: t.Add(keyTTL)}
+	case errors.Is(err, ErrInvalid):
+		delete(r.cache, id)
+	case errors.Is(err, errOutage) && known && t.Before(e.confirmed.Add(keyMaxAge)):
+		e.askAgain = t.Add(keyRetry)
+		r.cache[id] = e
+		return e.PublicKey, nil
+	}
+	return found, err
 }
 
 // lookUp asks providers-svc for the key of one provider.
-func lookUp(ctx context.Context, client *http.Client, providersURL, id string) ([]byte, error) {
+func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (body PublicKey, err error) {
 	if providersURL == "" {
-		return nil, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
+		return body, errors.New("providerauth: PROVIDERS_SVC_URL is not configured")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(providersURL, "/")+"/internal/v1/providers/"+id+"/public-key", nil)
 	if err != nil {
-		return nil, err
+		return body, err
 	}
-	outage := func(err error) ([]byte, error) {
+	outage := func(err error) (PublicKey, error) {
 		if ctx.Err() != nil {
 			// Our caller hung up, which says nothing about providers-svc. A
 			// suspended provider must not live on by doing that.
-			return nil, ctx.Err()
+			return PublicKey{}, ctx.Err()
 		}
-		return nil, fmt.Errorf("%w: %v", errOutage, err)
+		return PublicKey{}, fmt.Errorf("%w: %v", errOutage, err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -220,24 +254,23 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, ErrInvalid
+		return body, ErrInvalid
 	case resp.StatusCode >= 500:
 		return outage(errors.New("it answered " + resp.Status))
 	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusGone:
-		return nil, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
+		return body, fmt.Errorf("providerauth: key lookup answered %s", resp.Status)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
 		return outage(err)
 	}
-	var body PublicKey
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
+		return PublicKey{}, err
 	}
 	if resp.StatusCode == http.StatusGone {
-		return nil, &RemovedError{Key: body.PublicKey}
+		return PublicKey{}, &RemovedError{Key: body.PublicKey}
 	}
-	return body.PublicKey, nil
+	return body, nil
 }
 
 // PublicKey is what providers-svc answers on
@@ -245,4 +278,6 @@ func lookUp(ctx context.Context, client *http.Client, providersURL, id string) (
 // that its owner has removed. The key of such a one lets nobody in.
 type PublicKey struct {
 	PublicKey []byte `json:"public_key"`
+	// OnlyKinds is what the provider may do. Without it there is no limit.
+	OnlyKinds Limit `json:"only_kinds,omitzero"`
 }

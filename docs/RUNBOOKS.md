@@ -1282,7 +1282,7 @@ A Mac with the mark gets customers' private code, signing keys and phones, and i
 
 **An owner asks** with "Ask us to look" on the page of the Mac (`/macs`). No mail goes out: look into the console every day: the open questions stand on `Today`, the longest first. Yes and no both need a reason, and the owner reads it there. After a no the owner can ask again. A question alone changes nothing about what the Mac gets.
 
-**Without a question**, for a Mac of our own, with the login of an administrator:
+**Without a question**, for a Mac of our own (one that is to do nothing but builds: [section 13](#13-a-mac-for-builds-and-nothing-else)), with the login of an administrator:
 
 ```bash
 curl -sS -X PUT "https://api.iogrid.org/api/v1/admin/providers/$PROVIDER_ID/build-trust" \
@@ -2119,3 +2119,40 @@ Then do one of these two, right after the website:
 | Put `providers-svc` back too. It starts on the newer database and does not know the column | The same | **The pauses are still stored, and count again** |
 
 Either way a Mac works that its owner wanted to rest. Write to the owners in the list: until the newer website is back, `iogridd pause` at the Mac does it.
+
+## 13. A Mac for builds and nothing else
+
+A code from the website lets a computer do everything that its program says it can do. For a Mac that is to build iPhone apps and nothing else, make the code here. The server then holds the Mac to that, whatever its program reports.
+
+```bash
+kubectl -n iogrid exec deploy/providers-svc -- /usr/local/bin/providers-svc \
+  pair-code --owner "$OWNER_ID" --only ios_build --minutes 30
+```
+
+The code is the last line. It is good for one computer and for the minutes that you name, 60 at most. Whoever has it can add a computer to this account, so do not put it into a ticket or a chat. On the Mac:
+
+```bash
+curl -fsSL https://iogrid.org/install/mac | IOGRID_PAIR_CODE=<the code> sh
+```
+
+`--only` takes one kind of work or several with commas: `bandwidth`, `docker`, `gpu`, `ios_build`, `android_build`, `program`. `--label` is the name of the account that the Mac shows. For customers' private code the Mac still needs [our mark](#74-check-a-mac-and-mark-it-as-trusted).
+
+**What it does not get.** No traffic of the proxy or the VPN, no containers, no Android builds, no customers' programs, no speech. Nor does it help people with signing in: that comes over the line for programs, which it does not get.
+
+**Nothing takes the limit away**: no later report, no switch of the owner, no mark of an administrator, no other code, and no other account. It belongs to the key of the Mac. A code without a limit changes nothing. A code with another limit leaves only what both allow, and nothing at all when they have nothing in common.
+
+**A Mac that is there already** gets the limit when the same command runs on it with such a code. That starts its program again, so its open connections end. After two minutes at the latest it gets no new traffic of the proxy and no new build that it may not have, and customers' programs are taken from it. The VPN chooses it no more after six minutes. A build that runs goes to its end.
+
+**Where the limit ends.** A computer that is wiped, or whose program makes a new key, is a new computer to us. Pair it with a new code from here, never with one from the website.
+
+Look at the limits, and at the codes that were made here:
+
+```bash
+sql() { kubectl -n iogrid exec iogrid-pg-1 -c postgres -- psql -U postgres -d providers -Atc "$1"; }
+sql "SELECT id, owner_user_id, only_kinds FROM providers WHERE only_kinds IS NOT NULL"
+sql "SELECT occurred_at, metadata FROM audit_events WHERE metadata->>'transition' = 'code_made' ORDER BY occurred_at DESC LIMIT 20"
+```
+
+An entry names the kinds, the end and the `pairing_id` of the code, never the code. The account is not in it: it stands in `pairing_tokens`, whose `token` is this id, while the account exists.
+
+**Order of an update.** `providers-svc` first, then `workloads-svc`, `vpn-svc` and `program-gateway`, and the first code only when all four run. An older one of them does not know that there are limits. An older `providers-svc` does not know it either: before you put it back, remove the limited Macs on the page of their owner, or stop them.

@@ -189,6 +189,7 @@ func (h *DispatchHandler) Dispatch(
 		EndpointHint: h.ProviderEndpointTemplate,
 		Snapshot:     snapshotFromHello(providerID, dh),
 		NothingNew:   !takesNew,
+		Limit:        h.Dispatcher.LimitNow(ctx, providerID),
 		Send: func(a *dispatcher.Assignment) error {
 			w, err := h.Store.GetWorkload(ctx, a.WorkloadID)
 			if err != nil {

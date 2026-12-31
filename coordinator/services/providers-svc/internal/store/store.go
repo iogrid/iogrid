@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // Errors returned by the store. Handlers map these to Connect codes.
@@ -138,6 +140,8 @@ type Provider struct {
 	RemovedAt  time.Time
 	// PausedAt is changed by SetPaused, and a removal ends it. See Paused.
 	PausedAt time.Time
+	// OnlyKinds is changed by Pair alone, and never becomes wider. See cut.
+	OnlyKinds providerauth.Limit
 }
 
 // SchedulingConfig is the persisted desired-state for a single provider.
@@ -176,6 +180,8 @@ type PairingToken struct {
 	ExpiresAt   time.Time
 	ConsumedAt  *time.Time
 	ConsumedBy  string // the provider that used it, empty until then
+	// OnlyKinds is the limit for the machine that pairs with it.
+	OnlyKinds providerauth.Limit
 }
 
 // AuditEvent is the persisted projection used by the transparency feed.
@@ -264,8 +270,9 @@ type Store interface {
 	SelectProviderForOwner(ctx context.Context, ownerUserID string) (*Provider, error)
 
 	// Pairing -----------------------------------------------------------
-	// label is what the machine shows of the owner's account, see newPairingToken.
-	IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration) (string, error)
+	// label is what the machine shows of the owner's account, see newPairingToken. only are the
+	// kinds of work to which it limits the machine; none: no limit.
+	IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration, only ...string) (string, error)
 	// Pair uses up a token and stores the machine p for the token's owner, both
 	// or nothing. The public key identifies the machine: one that the owner
 	// has already keeps its id and history, any other is new. The display name
@@ -282,6 +289,9 @@ type Store interface {
 	//
 	// A machine that its owner has removed comes back with its id and history. That needs a
 	// token which it has not used before.
+	//
+	// The limit of the token goes to the machine and stays: a later token can only add another one
+	// to it, whatever account it is for.
 	Pair(ctx context.Context, token string, p *Provider) error
 	// PairingOwner says to whose account Pair would add the machine with this
 	// key, and changes nothing. ErrTokenInvalid as for Pair.
@@ -417,6 +427,7 @@ func (m *memStore) CreateProvider(_ context.Context, p *Provider) error {
 			p.IsPrimary = true
 		}
 	}
+	p.cut()
 	copy := *p
 	m.providers[p.ID] = &copy
 	return nil
@@ -428,8 +439,10 @@ func (m *memStore) UpdateProvider(_ context.Context, p *Provider) error {
 	if _, exists := m.providers[p.ID]; !exists {
 		return ErrNotFound
 	}
-	copy := *p
 	was := m.providers[p.ID]
+	p.OnlyKinds = was.OnlyKinds
+	p.cut()
+	copy := *p
 	copy.BuildTrust, copy.Check, copy.RemovedAt, copy.PausedAt = was.BuildTrust, was.Check, was.RemovedAt, was.PausedAt
 	m.providers[p.ID] = &copy
 	return nil
@@ -678,7 +691,7 @@ func mergePaired(p *Provider, owned []*Provider, now time.Time) (known bool, err
 	return known, nil
 }
 
-func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label string, ttl time.Duration) (string, error) {
+func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label string, ttl time.Duration, only ...string) (string, error) {
 	if ttl == 0 {
 		ttl = 15 * time.Minute
 	}
@@ -689,6 +702,7 @@ func (m *memStore) IssuePairingToken(_ context.Context, ownerUserID, label strin
 		OwnerUserID: ownerUserID,
 		IssuedAt:    now,
 		ExpiresAt:   now.Add(ttl),
+		OnlyKinds:   only,
 	}
 	m.mu.Unlock()
 	return tok, nil
@@ -714,6 +728,7 @@ func (m *memStore) pair(token string, p *Provider) (events []AuditEvent, err err
 	if _, err := mergePaired(p, owned, now); err != nil {
 		return nil, err
 	}
+	m.limitPaired(p, pt.OnlyKinds)
 	stored := *p
 	m.providers[p.ID] = &stored
 	pt.ConsumedAt, pt.ConsumedBy = &now, p.ID

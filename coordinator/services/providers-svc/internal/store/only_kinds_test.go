@@ -1,0 +1,252 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+)
+
+func TestMemStore_OnlyKinds(t *testing.T) { testOnlyKinds(t, NewInMemory()) }
+
+// everything is what a machine reports that can do all, and it is no matter whether it may.
+func everything() (Capability, []Card) {
+	return Capability{
+		SupportedTypes: slices.Clone(providerauth.AllKinds),
+		GPUEnabled:     true, IOSBuildEnabled: true, AndroidBuildEnabled: true, ProgramEnabled: true, InternetEnabled: true,
+	}, []Card{{Name: "a card", MemoryMiB: 8192}}
+}
+
+// does is what the rest of ioGrid sees that a machine can do.
+func does(p *Provider) []string {
+	can := slices.Clone(p.Capabilities.SupportedTypes)
+	for name, on := range map[string]bool{
+		"gpu flag": p.Capabilities.GPUEnabled, "iphone flag": p.Capabilities.IOSBuildEnabled, "android flag": p.Capabilities.AndroidBuildEnabled,
+		"program flag": p.Capabilities.ProgramEnabled, "internet flag": p.Capabilities.InternetEnabled, "cards": len(p.HostInfo.Cards) > 0,
+	} {
+		if on {
+			can = append(can, name)
+		}
+	}
+	slices.Sort(can)
+	return can
+}
+
+// testOnlyKinds is the contract of a pairing with a limit, for both stores: nothing that happens to the
+// machine afterwards gives it more to do.
+func testOnlyKinds(t *testing.T, s Store) {
+	const none = "" // a code without a limit
+	ctx, admin := context.Background(), uuid.NewString()
+	phones, vpn, both := providerauth.KindIOSBuild, providerauth.KindBandwidth, providerauth.KindIOSBuild+","+providerauth.KindBandwidth
+	code := func(t *testing.T, owner, only string) string {
+		t.Helper()
+		var kinds []string
+		switch only {
+		case none:
+		case both:
+			kinds = []string{phones, vpn}
+		default:
+			kinds = []string{only}
+		}
+		tok, err := s.IssuePairingToken(ctx, owner, "", time.Minute, kinds...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	// report is a program that says it can do everything.
+	report := func(t *testing.T, id string) {
+		t.Helper()
+		p, err := s.GetProvider(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Capabilities, p.HostInfo.Cards = everything()
+		if err := s.UpdateProvider(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pair := func(t *testing.T, owner, key, only string) *Provider {
+		t.Helper()
+		p := &Provider{DisplayName: "mac", PublicKey: []byte(key)}
+		p.Capabilities, p.HostInfo.Cards = everything()
+		if err := s.Pair(ctx, code(t, owner, only), p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	see := func(t *testing.T, when, id string, want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		p, err := s.GetProvider(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := does(p); !slices.Equal(got, want) {
+			t.Errorf("%s: it does %q, want %q", when, got, want)
+		}
+	}
+	all := does(func() *Provider {
+		p := &Provider{}
+		p.Capabilities, p.HostInfo.Cards = everything()
+		return p
+	}())
+	builds := []string{phones, "iphone flag"}
+
+	t.Run("without a limit it does everything", func(t *testing.T) {
+		p := pair(t, uuid.NewString(), uuid.NewString(), none)
+		report(t, p.ID)
+		see(t, "after its report", p.ID, all...)
+	})
+
+	t.Run("a limited one does what the code says, for everybody who asks", func(t *testing.T) {
+		owner := uuid.NewString()
+		p := pair(t, owner, uuid.NewString(), phones)
+		if got := does(p); !slices.Equal(got, builds) {
+			t.Errorf("the answer to the pairing: %q", got)
+		}
+		other := pair(t, owner, uuid.NewString(), none)
+		report(t, p.ID)
+		report(t, other.ID)
+		see(t, "after its report", p.ID, builds...)
+		see(t, "another machine of the same person", other.ID, all...)
+
+		listed, _, err := s.ListProviders(ctx, ListOptions{OwnerUserID: owner})
+		if err != nil || len(listed) != 2 {
+			t.Fatalf("the list: %d, %v", len(listed), err)
+		}
+		first, err := s.SetPrimaryProvider(ctx, owner, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected, err := s.SelectProviderForOwner(ctx, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, q := range map[string]*Provider{"made the first one": first, "the first one": selected, "in the list": listed[slices.IndexFunc(listed, func(q *Provider) bool { return q.ID == p.ID })]} {
+			if got := does(q); q.ID != p.ID || !slices.Equal(got, builds) {
+				t.Errorf("%s: %q", name, got)
+			}
+		}
+	})
+
+	t.Run("no switch of its owner or of an administrator lifts it", func(t *testing.T) {
+		owner := uuid.NewString()
+		p := pair(t, owner, uuid.NewString(), phones)
+		cfg, err := s.GetSchedulingConfig(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, saved := s.UpdateSchedulingConfig(ctx, cfg)
+		_, asked := s.AskForCheck(ctx, p.ID, owner, "2026-12-26")
+		_, trusted := s.SetBuildTrust(ctx, p.ID, true, admin, "yes")
+		_, said := s.ProgramSays(ctx, p.ID, ProgramWord{Version: "0.1.8"})
+		_, seen := s.UpdateLastSeen(ctx, p.ID, time.Now())
+		if err := errors.Join(saved, asked, trusted, said, seen, s.AnswerTerms(ctx, owner, TermsForPrograms, true),
+			s.SetPaused(ctx, p.ID, owner, true), s.SetPaused(ctx, p.ID, owner, false)); err != nil {
+			t.Fatal(err)
+		}
+		report(t, p.ID)
+		see(t, "after all of them", p.ID, builds...)
+
+		got, err := s.GetProvider(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, limit := range map[string]providerauth.Limit{"none": nil, "a wider one": providerauth.AllKinds} {
+			got.OnlyKinds = limit
+			got.Capabilities, got.HostInfo.Cards = everything()
+			if err := s.UpdateProvider(ctx, got); err != nil {
+				t.Fatal(err)
+			}
+			see(t, "saved with another limit, "+name, p.ID, builds...)
+		}
+	})
+
+	t.Run("no other pairing lifts it", func(t *testing.T) {
+		owner, second, key := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		p := pair(t, owner, key, phones)
+		if again := pair(t, owner, key, none); again.ID != p.ID {
+			t.Fatal("it is another machine now")
+		}
+		report(t, p.ID)
+		see(t, "a second pairing without a limit", p.ID, builds...)
+
+		pair(t, owner, key, both)
+		report(t, p.ID)
+		see(t, "a second pairing with a wider one", p.ID, builds...)
+
+		elsewhere := pair(t, second, key, none)
+		if elsewhere.ID == p.ID {
+			t.Fatal("the other person has the entry of the first one")
+		}
+		report(t, elsewhere.ID)
+		see(t, "with another person", elsewhere.ID, builds...)
+
+		if err := s.RemoveProvider(ctx, owner, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		if back := pair(t, owner, key, none); back.ID != p.ID {
+			t.Fatal("it came back as another machine")
+		}
+		report(t, p.ID)
+		see(t, "removed and added again", p.ID, builds...)
+	})
+
+	t.Run("it reaches a machine that is there already, with everybody who has it", func(t *testing.T) {
+		key := uuid.NewString()
+		first := pair(t, uuid.NewString(), key, none)
+		report(t, first.ID)
+		second := pair(t, uuid.NewString(), key, both)
+		for _, id := range []string{first.ID, second.ID} {
+			see(t, "before another report", id, phones, vpn, "iphone flag")
+			report(t, id)
+			see(t, "after another report", id, phones, vpn, "iphone flag")
+		}
+		pair(t, uuid.NewString(), key, phones)
+		see(t, "a narrower one", first.ID, builds...)
+	})
+
+	t.Run("two limits with nothing in common leave nothing", func(t *testing.T) {
+		owner, key := uuid.NewString(), uuid.NewString()
+		p := pair(t, owner, key, phones)
+		pair(t, owner, key, vpn)
+		for range 2 {
+			report(t, p.ID)
+			see(t, "after both", p.ID)
+			pair(t, owner, key, none)
+		}
+		if got, err := s.GetProvider(ctx, p.ID); err != nil || got.OnlyKinds == nil {
+			t.Errorf("a machine that may do nothing looks like one without a limit (%v)", err)
+		}
+	})
+
+	t.Run("a code is for one machine and for its time", func(t *testing.T) {
+		owner, key := uuid.NewString(), uuid.NewString()
+		tok := code(t, owner, phones)
+		p := &Provider{PublicKey: []byte(key)}
+		if err := s.Pair(ctx, tok, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte(uuid.NewString())}); !errors.Is(err, ErrTokenInvalid) {
+			t.Errorf("used by another machine: %v", err)
+		}
+		if err := s.Pair(ctx, tok, &Provider{PublicKey: []byte(key)}); err != nil {
+			t.Errorf("its answer got lost: %v", err)
+		}
+		report(t, p.ID)
+		see(t, "after the same code again", p.ID, builds...)
+		old, err := s.IssuePairingToken(ctx, owner, "", -time.Second, phones)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Pair(ctx, old, &Provider{PublicKey: []byte(uuid.NewString())}); !errors.Is(err, ErrTokenInvalid) {
+			t.Errorf("an old one: %v", err)
+		}
+	})
+}

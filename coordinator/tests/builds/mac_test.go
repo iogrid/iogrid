@@ -108,7 +108,27 @@ func (m *mac) pair(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &pairing); code != 200 || err != nil {
 		t.Fatalf("pairing token: %d %s", code, body)
 	}
-	paired := m.run(t, "pair", pairing.PairingToken, "--coordinator-url", m.w.api)
+	m.pairWith(t, pairing.PairingToken)
+}
+
+// onlyBuilds pairs the Mac once more, with a code for builds for the iPhone and nothing else (docs/RUNBOOKS.md 13).
+func (m *mac) onlyBuilds(t *testing.T) {
+	t.Helper()
+	cmd := exec.Command(filepath.Join(m.w.bin, m.w.providers.name), "pair-code", "--owner", m.owner.id, "--only", "ios_build")
+	cmd.Env = m.w.providers.env
+	code, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("pair-code: %v", err)
+	}
+	was := m.id
+	if m.pairWith(t, strings.TrimSpace(string(code))); m.id != was {
+		t.Fatalf("the Mac was %s and is %s", was, m.id)
+	}
+}
+
+func (m *mac) pairWith(t *testing.T, code string) {
+	t.Helper()
+	paired := m.run(t, "pair", code, "--coordinator-url", m.w.api)
 	id := regexp.MustCompile(`provider_id=(\S+)`).FindStringSubmatch(paired)
 	if id == nil {
 		t.Fatalf("pair: %s", paired)

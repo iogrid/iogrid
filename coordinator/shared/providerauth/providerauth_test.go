@@ -107,6 +107,13 @@ func TestAuthenticateStatus(t *testing.T) {
 	}
 }
 
+// remoteKeys is Remote.Key with a clock.
+func remoteKeys(providersURL, serviceToken string, now func() time.Time) KeyFunc {
+	r := NewRemote(providersURL, serviceToken)
+	r.now = now
+	return r.Key
+}
+
 func TestRemoteKeys(t *testing.T) {
 	_, der := newKey(t)
 	calls, status := 0, http.StatusOK
@@ -126,7 +133,7 @@ func TestRemoteKeys(t *testing.T) {
 	defer srv.Close()
 	ctx := context.Background()
 
-	keys := RemoteKeys(srv.URL+"/", "s3cret")
+	keys := RemoteKeys(srv.URL+"/", "s3cret", KindProgram)
 	for i := 0; i < 2; i++ {
 		if got, err := keys(ctx, provA); err != nil || string(got) != string(der) {
 			t.Fatalf("lookup %d: %v", i, err)
@@ -139,14 +146,14 @@ func TestRemoteKeys(t *testing.T) {
 		t.Errorf("unknown provider: %v", err)
 	}
 	// Whatever else goes wrong must not look like a refusal, and must not pass.
-	if _, err := RemoteKeys(srv.URL, "wrong")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys(srv.URL, "wrong", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("wrong service token: %v", err)
 	}
-	if _, err := RemoteKeys("", "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys("", "s3cret", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("no URL: %v", err)
 	}
 	status = http.StatusBadGateway
-	if _, err := RemoteKeys(srv.URL, "s3cret")(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
+	if _, err := RemoteKeys(srv.URL, "s3cret", KindProgram)(ctx, provA); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("providers-svc in trouble: %v", err)
 	}
 }

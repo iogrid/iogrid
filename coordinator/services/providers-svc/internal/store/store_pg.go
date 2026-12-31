@@ -240,6 +240,7 @@ func updateProvider(ctx context.Context, db execer, pr *Provider, seenAt time.Ti
 	if err != nil {
 		return err
 	}
+	pr.cut()
 	tag, err := db.Exec(ctx, `
 		UPDATE providers SET
 			display_name = $2,
@@ -317,6 +318,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		trust                BuildTrust
 		removedAt            *time.Time
 		pausedAt             *time.Time
+		onlyKinds            []string
 		check                []byte
 	)
 	if err := row.Scan(
@@ -330,7 +332,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		&publicKey, &registeredAt, &lastSeenAt,
 		&isPrimary, &hostMacosVersion, &androidBuild,
 		&program, &internet, &cards,
-		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &check,
+		&trustedAt, &trustedBy, &trust.Key, &removedAt, &pausedAt, &onlyKinds, &check,
 	); err != nil {
 		return nil, err
 	}
@@ -355,6 +357,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 		IsPrimary:    isPrimary,
 		BuildTrust:   trust,
 		Check:        asked,
+		OnlyKinds:    onlyKinds,
 		HostInfo: HostInfo{
 			Platform:        Platform(strPtr(platform)),
 			Architecture:    strPtr(arch),
@@ -395,6 +398,7 @@ func scanProvider(row pgx.Row) (*Provider, error) {
 	if pausedAt != nil {
 		p.PausedAt = pausedAt.UTC()
 	}
+	p.cut()
 	return p, nil
 }
 
@@ -409,7 +413,7 @@ const selectProviderCols = `
 	public_key, registered_at, last_seen_at,
 	is_primary, host_macos_version, android_build_enabled,
 	program_enabled, internet_enabled, cards,
-	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, ` + selectCheck
+	build_trusted_at, build_trusted_by, build_trusted_key, removed_at, paused_at, only_kinds, ` + selectCheck
 
 func (p *pgStore) GetProvider(ctx context.Context, idStr string) (*Provider, error) {
 	id, err := parseUUID("id", idStr)
@@ -618,7 +622,7 @@ func (p *pgStore) DeactivateProvider(ctx context.Context, idStr, reason string) 
 
 // --- pairing tokens --------------------------------------------------------
 
-func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration) (string, error) {
+func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID, label string, ttl time.Duration, only ...string) (string, error) {
 	owner, err := parseUUID("ownerUserID", ownerUserID)
 	if err != nil {
 		return "", err
@@ -629,9 +633,9 @@ func (p *pgStore) IssuePairingToken(ctx context.Context, ownerUserID, label stri
 	tok := newPairingToken(label)
 	now := time.Now().UTC()
 	_, err = p.pool.Exec(ctx, `
-		INSERT INTO pairing_tokens (token, owner_user_id, issued_at, expires_at)
-		VALUES ($1, $2, $3, $4)`,
-		PairingID(tok), owner, now, now.Add(ttl))
+		INSERT INTO pairing_tokens (token, owner_user_id, issued_at, expires_at, only_kinds)
+		VALUES ($1, $2, $3, $4, $5)`,
+		PairingID(tok), owner, now, now.Add(ttl), only)
 	if err != nil {
 		return "", fmt.Errorf("insert pairing token: %w", err)
 	}
@@ -652,10 +656,10 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	var pt PairingToken
 	// The lock makes a second use wait for the first one and see its result.
 	err = tx.QueryRow(ctx, `
-		SELECT owner_user_id, expires_at, consumed_at, COALESCE(consumed_by::text, '')
+		SELECT owner_user_id, expires_at, consumed_at, COALESCE(consumed_by::text, ''), only_kinds
 		  FROM pairing_tokens
 		 WHERE token = $1
-		   FOR UPDATE`, pairingID).Scan(&owner, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy)
+		   FOR UPDATE`, pairingID).Scan(&owner, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy, (*[]string)(&pt.OnlyKinds))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrTokenInvalid
 	}
@@ -715,6 +719,9 @@ func (p *pgStore) Pair(ctx context.Context, token string, pr *Provider) error {
 	if err != nil {
 		return err
 	}
+	if err := limitPaired(ctx, tx, pr, pt.OnlyKinds); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit pairing: %w", err)
 	}
@@ -749,11 +756,11 @@ func (p *pgStore) GetPairing(ctx context.Context, ownerUserID, pairingID string)
 	}
 	pt := PairingToken{OwnerUserID: owner.String()}
 	err = p.pool.QueryRow(ctx, `
-		SELECT issued_at, expires_at, consumed_at, COALESCE(consumed_by::text, '')
+		SELECT issued_at, expires_at, consumed_at, COALESCE(consumed_by::text, ''), only_kinds
 		  FROM pairing_tokens
 		 WHERE token = $1
 		   AND owner_user_id = $2`, pairingID, owner,
-	).Scan(&pt.IssuedAt, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy)
+	).Scan(&pt.IssuedAt, &pt.ExpiresAt, &pt.ConsumedAt, &pt.ConsumedBy, (*[]string)(&pt.OnlyKinds))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PairingToken{}, ErrNotFound
 	}

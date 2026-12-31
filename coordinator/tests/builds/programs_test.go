@@ -202,6 +202,11 @@ func programs(t *testing.T, w *world) {
 	if got := notAsked.polls(t, takesPrograms); len(got) != 0 {
 		t.Fatalf("a computer whose owner has not agreed to it got %+v", got)
 	}
+	forBuilds := at("192.0.2.5")
+	forBuilds.onlyBuilds(t)
+	if got := forBuilds.polls(t, takesPrograms); len(got) != 0 {
+		t.Fatalf("a computer that was paired for builds alone got %+v", got)
+	}
 
 	one, two := first.gets(t), second.gets(t)
 	if one.Copy == two.Copy || one.ProgramID != p.ID || !strings.HasPrefix(one.Image, "registry.k8s.io/pause@sha256:") || one.Image != two.Image ||

@@ -123,7 +123,7 @@ func main() {
 	serviceToken := svcauth.FromEnv(logger)
 	access := server.Access{
 		ServiceToken: serviceToken,
-		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken),
+		ProviderKeys: providerauth.RemoteKeys(os.Getenv("PROVIDERS_SVC_URL"), serviceToken, providerauth.KindBandwidth),
 	}
 	if pool != nil {
 		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})

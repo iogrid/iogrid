@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 )
@@ -61,6 +65,88 @@ func TestVersions(t *testing.T) {
 			t.Errorf("%q: the name of a machine moves the terminal", c.args)
 		}
 	}
+}
+
+// The code goes to standard output alone, and what it says of itself is what happens.
+func TestPairCode(t *testing.T) {
+	const owner = "11111111-1111-4111-8111-111111111111"
+	st := store.NewInMemory()
+	with := func(args ...string) []string {
+		return append([]string{"--owner", owner, "--only", "ios_build"}, args...)
+	}
+	for _, c := range []struct {
+		args []string
+		says string
+	}{
+		{nil, "-owner"},
+		{[]string{"--owner", "me", "--only", "ios_build"}, "-owner"},
+		{[]string{"--owner", owner}, "-only"},
+		{[]string{"--owner", owner, "--only", ""}, "there is no kind"},
+		{[]string{"--owner", owner, "--only", "ios_build,vpn"}, `there is no kind "vpn"`},
+		{with("--minutes", "0"), "1 to 60"},
+		{with("--minutes", "61"), "1 to 60"},
+		{with("--minutes", "9223372036854775807"), "1 to 60"},
+		{with("--label", strings.Repeat("x", 101)), "-label"},
+		{with("now"), "not known"},
+	} {
+		var out, errs strings.Builder
+		if code := pairCode(t.Context(), st, c.args, &out, &errs); code != 2 || out.String() != "" || !strings.Contains(errs.String(), c.says) {
+			t.Errorf("%q: exit %d, %q, %q", c.args, code, out.String(), errs.String())
+		}
+	}
+	const nobody = "00000000-0000-0000-0000-000000000000"
+	if made, _, err := st.ListAuditEvents(t.Context(), nobody, store.AuditQuery{}); err != nil || len(made) != 0 {
+		t.Fatalf("a refused command leaves %+v, %v", made, err)
+	}
+
+	for _, c := range []struct {
+		args    []string
+		minutes time.Duration
+	}{
+		{with(), 30},
+		{with("--minutes", "5", "--label", "the builders"), 5},
+	} {
+		var out, errs strings.Builder
+		if code := pairCode(t.Context(), st, c.args, &out, &errs); code != 0 {
+			t.Fatalf("%q: exit %d: %s", c.args, code, errs.String())
+		}
+		tok := strings.TrimSuffix(out.String(), "\n")
+		if tok == "" || strings.ContainsAny(tok, " \n") || strings.Contains(errs.String(), tok) || !strings.Contains(errs.String(), "only for: ios_build") {
+			t.Errorf("%q: %q, %q", c.args, out.String(), errs.String())
+		}
+		made, err := st.GetPairing(t.Context(), owner, store.PairingID(tok))
+		if left := time.Until(made.ExpiresAt); err != nil || left > c.minutes*time.Minute || left < (c.minutes-1)*time.Minute {
+			t.Errorf("%q: good for %v, %v", c.args, left, err)
+		}
+		entries, _, err := st.ListAuditEvents(t.Context(), nobody, store.AuditQuery{})
+		if err != nil || !slices.ContainsFunc(entries, func(e store.AuditEvent) bool {
+			return e.Metadata["transition"] == "code_made" && e.Metadata["only_kinds"] == "ios_build" && e.Metadata["pairing_id"] == store.PairingID(tok)
+		}) || strings.Contains(fmt.Sprint(entries), tok) {
+			t.Errorf("%q: the entries %+v, %v", c.args, entries, err)
+		}
+		mac := &store.Provider{PublicKey: []byte(tok), Capabilities: store.Capability{IOSBuildEnabled: true, AndroidBuildEnabled: true}}
+		if err := st.Pair(t.Context(), tok, mac); err != nil || !mac.Capabilities.IOSBuildEnabled || mac.Capabilities.AndroidBuildEnabled {
+			t.Errorf("%q: the Mac that used it: %+v, %v", c.args, mac.Capabilities, err)
+		}
+		if err := st.Pair(t.Context(), tok, &store.Provider{PublicKey: []byte("another one")}); !errors.Is(err, store.ErrTokenInvalid) {
+			t.Errorf("%q: the second Mac: %v", c.args, err)
+		}
+	}
+}
+
+// Without the entry nobody gets the code.
+func TestPairCode_NoEntryNoCode(t *testing.T) {
+	var out, errs strings.Builder
+	args := []string{"--owner", "11111111-1111-4111-8111-111111111111", "--only", "ios_build"}
+	if code := pairCode(t.Context(), noEntries{store.NewInMemory()}, args, &out, &errs); code != 1 || out.String() != "" || errs.String() != "the database is full\n" {
+		t.Errorf("exit %d, %q, %q", code, out.String(), errs.String())
+	}
+}
+
+type noEntries struct{ store.Store }
+
+func (noEntries) AppendAuditEvent(context.Context, store.AuditEvent) error {
+	return errors.New("the database is full")
 }
 
 func TestComputers(t *testing.T) {

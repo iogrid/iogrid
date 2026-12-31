@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -53,13 +54,13 @@ func NewRegistrationHandler(s store.Store, c *ca.CA, g geoip.Lookuper, log *slog
 // ttl_seconds=0. Matches the value documented on the proto field.
 const defaultPairingTTL = 10 * time.Minute
 
-// maxPairingTTL caps how long any single token may live, regardless of
+// MaxPairingTTL caps how long any single token may live, regardless of
 // what the caller requested. One hour is enough for slow human-driven
 // install flows but short enough that a leaked token is bounded.
-const maxPairingTTL = time.Hour
+const MaxPairingTTL = time.Hour
 
-// maxOwnerLabel is in bytes. The label is a part of the token, and that of a command line.
-const maxOwnerLabel = 100
+// MaxOwnerLabel is in bytes. The label is a part of the token, and that of a command line.
+const MaxOwnerLabel = 100
 
 // IssuePairingToken mints a fresh, single-use pairing secret bound to a
 // specific owner. The caller is expected to be gateway-bff, which has
@@ -77,11 +78,11 @@ func (h *RegistrationHandler) IssuePairingToken(
 	if ttl <= 0 {
 		ttl = defaultPairingTTL
 	}
-	if ttl > maxPairingTTL {
-		ttl = maxPairingTTL
+	if ttl > MaxPairingTTL {
+		ttl = MaxPairingTTL
 	}
 	label := req.Msg.GetOwnerLabel()
-	if len(label) > maxOwnerLabel {
+	if len(label) > MaxOwnerLabel {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("owner_label is too long"))
 	}
 	tok, err := h.Store.IssuePairingToken(ctx, owner, label, ttl)
@@ -209,10 +210,14 @@ func (h *RegistrationHandler) pairDaemon(
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
+	entry := map[string]string{"transition": "paired"}
+	if p.OnlyKinds != nil {
+		entry["only_kinds"] = strings.Join(p.OnlyKinds, ",")
+	}
 	_ = h.Store.AppendAuditEvent(ctx, store.AuditEvent{
 		ProviderID: p.ID,
 		Kind:       "EVENT_KIND_SCHEDULER_TRANSITION",
-		Metadata:   map[string]string{"transition": "paired"},
+		Metadata:   entry,
 	})
 	h.Log.Info("daemon paired",
 		slog.String("provider_id", p.ID),

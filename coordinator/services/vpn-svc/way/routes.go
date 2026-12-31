@@ -445,7 +445,7 @@ func answer(w http.ResponseWriter, status int, body any) {
 
 // Homes says which computer shows a credential: providers-svc knows the keys.
 func Homes(providersURL, serviceToken string) func(ctx context.Context, credential string) (id string, err error) {
-	keys := providerauth.RemoteKeys(providersURL, serviceToken)
+	keys := providerauth.RemoteKeys(providersURL, serviceToken, providerauth.KindBandwidth)
 	return func(ctx context.Context, credential string) (string, error) {
 		return providerauth.Verify(ctx, credential, keys)
 	}

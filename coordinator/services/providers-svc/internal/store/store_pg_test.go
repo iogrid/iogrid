@@ -131,6 +131,12 @@ func TestPgStore_Pairing(t *testing.T) {
 	testPairing(t, NewPostgres(pool))
 }
 
+func TestPgStore_OnlyKinds(t *testing.T) {
+	pool, _, cleanup := pgFixture(t)
+	defer cleanup()
+	testOnlyKinds(t, NewPostgres(pool))
+}
+
 func TestPgStore_CheckAndRemoval(t *testing.T) {
 	pool, _, cleanup := pgFixture(t)
 	defer cleanup()

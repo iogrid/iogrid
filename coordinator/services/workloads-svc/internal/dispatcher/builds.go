@@ -15,6 +15,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/scheduler"
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // Builds for the iPhone and for Android wait in one queue, and the Macs fetch them (ADR 0003,
@@ -395,6 +396,16 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 	if t.Cut {
 		return nil, nil, d.release(ctx, m.ProviderID, "the %s had to get an urgent new version of ioGrid's program")
 	}
+	limit, err := d.limit(ctx, m.ProviderID)
+	if err != nil {
+		return nil, nil, err // it could be one that may not have what it asks for
+	}
+	if !limit.Allows(providerauth.KindProgram) {
+		if live, err = d.withoutPrograms(ctx, live); err != nil || m.Part() == store.PartPrograms {
+			return nil, nil, err
+		}
+	}
+	m = within(limit, m)
 	if why := t.nothingNew(); why != "" {
 		m.CannotBuild = why // whatever its program says of itself
 		m.Program = store.Offer{}
@@ -570,6 +581,39 @@ func (d *D) Poll(ctx context.Context, m store.Mac) (active []string, handovers [
 		}
 	}
 	return active, handovers, nil
+}
+
+// kindOf names the platforms as a limit does.
+var kindOf = map[string]string{
+	store.PlatformIOS: providerauth.KindIOSBuild, store.PlatformAndroid: providerauth.KindAndroidBuild, store.PlatformProgram: providerauth.KindProgram,
+}
+
+// within is a Mac that takes of what it says only what its limit allows.
+func within(limit providerauth.Limit, m store.Mac) store.Mac {
+	if limit == nil {
+		return m
+	}
+	if m.Platforms == nil {
+		m.Platforms = []string{store.PlatformIOS}
+	}
+	m.Platforms = slices.DeleteFunc(slices.Clone(m.Platforms), func(p string) bool { return !limit.Allows(kindOf[p]) })
+	return m
+}
+
+// withoutPrograms takes all customers' programs from a machine that may have none, and returns the rest of what it has.
+func (d *D) withoutPrograms(ctx context.Context, live []*store.Assignment) (rest []*store.Assignment, err error) {
+	for _, a := range live {
+		w, err := d.Store.GetWorkload(ctx, a.WorkloadID)
+		if err != nil {
+			return nil, err
+		}
+		if w.Type != store.TypeProgram {
+			rest = append(rest, a)
+		} else if err := d.takeProgram(ctx, a, "its computer is not for programs any more"); err != nil {
+			return nil, err
+		}
+	}
+	return rest, nil
 }
 
 // backAt tells since when a Mac that asks now is back, zero if it never was away. One that nobody knows yet

@@ -202,6 +202,26 @@ func TestGuard_DaemonREST(t *testing.T) {
 		t.Errorf("key lookup by a coordinator service: %d %s", code, body)
 	}
 
+	// The key says what its machine may do, if there is a limit: the other services know it only from here.
+	if _, body := call(t, http.MethodGet, key, svcToken, ""); strings.Contains(body, "only_kinds") {
+		t.Errorf("a machine without a limit: %s", body)
+	}
+	tok, err := st.IssuePairingToken(context.Background(), "99999999-9999-4999-8999-999999999999", "", time.Minute, providerauth.KindIOSBuild)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, limitedKey := newKey(t)
+	var limited struct {
+		ProviderID string `json:"provider_id"`
+	}
+	if _, body := call(t, http.MethodPost, base+"/api/v1/providers/pair", "",
+		`{"pairing_token":"`+tok+`","daemon_public_key_b64":"`+limitedKey+`"}`); json.Unmarshal([]byte(body), &limited) != nil || limited.ProviderID == "" {
+		t.Fatalf("pairing with a limit: %s", body)
+	}
+	if _, body := call(t, http.MethodGet, base+"/internal/v1/providers/"+limited.ProviderID+"/public-key", svcToken, ""); !strings.Contains(body, `"only_kinds":["ios_build"]`) {
+		t.Errorf("a machine with a limit: %s", body)
+	}
+
 	// Whether a Mac is trusted is up to an administrator, not to the Mac.
 	trust := base + "/internal/v1/providers/" + idA + "/build-trust"
 	const mark = `{"trusted":true,"by":"88888888-8888-4888-8888-888888888888","reason":"agreed"}`
