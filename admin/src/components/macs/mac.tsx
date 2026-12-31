@@ -44,7 +44,7 @@ export function OneMac({ id }: { id: string }) {
         title={
           mac ? (
             <span className="withos">
-              <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} />
+              <Machine platform={mac.hostInfo?.platform} name={nameOf(mac)} model={mac.hostInfo?.model} />
               {nameOf(mac)}
             </span>
           ) : look.data ? "A Mac that is not in the list" : "A Mac"

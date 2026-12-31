@@ -83,6 +83,16 @@ describe("the network", () => {
     expect(fact("Went through the VPN this month")).toHaveTextContent("2.0 MB");
   });
 
+  it("draws a computer as the box that it is, whatever its name is", async () => {
+    answers["/providers/list"] = { providers: [{ id: { value: STUDIO }, displayName: "Studio Mac", hostInfo: { platform: "PLATFORM_MACOS", model: "Mac16,10" }, lastSeenAt: past(1) }] };
+    render(<Network />);
+    expect((await screen.findAllByTestId("computer"))[1]!.querySelector(".os")).toHaveClass("dev", "mini");
+    cleanup();
+    const { container } = render(<OneComputer id={STUDIO} />);
+    await screen.findByRole("heading", { level: 1, name: "Studio Mac" });
+    expect(container.querySelector(".os")).toHaveClass("dev", "mini");
+  });
+
   it("says that nobody has measured it, and never zero, of a computer that does not count", async () => {
     render(<Network />);
     const rows = await screen.findAllByTestId("computer");

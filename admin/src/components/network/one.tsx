@@ -27,7 +27,7 @@ export function OneComputer({ id }: { id: string }) {
         title={
           c ? (
             <span className="withos">
-              <Machine platform={c.platform} name={c.name} />
+              <Machine platform={c.platform} name={c.name} model={c.model} />
               {c.name}
             </span>
           ) : all ? "A computer that is not in the list" : "A computer"
