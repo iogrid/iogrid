@@ -57,15 +57,15 @@ func TestWhoCallsIsCounted(t *testing.T) {
 	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/v1/workspaces", unnamed, "X-Iogrid-User-Id", user), "Authorization",
 		workload.Web, workload.GatewayBFF)
 	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/users/sign-in", ""), "Authorization", workload.Web)
-	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/invited", ""), "Authorization", workload.Web)
+	cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/invited", ""), "Authorization", workload.Web, workload.Admin)
 	const noAddress = `{"email":"nobody"}`
 	for _, path := range []string{"", "/leaves", "/failed"} {
 		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/sign-in-mails"+path, noAddress), "Authorization", workload.Web, workload.Admin)
 	}
 
-	cluster.Door(t, workload.IdentitySvc, r, call("GET", "/internal/v1/sign-in-codes", ""), "Authorization", workload.Web)
+	cluster.Door(t, workload.IdentitySvc, r, call("GET", "/internal/v1/sign-in-codes", ""), "Authorization", workload.Web, workload.Admin)
 	for _, path := range []string{"", "/use"} {
-		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/sign-in-codes"+path, noAddress), "Authorization", workload.Web)
+		cluster.Door(t, workload.IdentitySvc, r, call("POST", "/internal/v1/sign-in-codes"+path, noAddress), "Authorization", workload.Web, workload.Admin)
 	}
 
 	for _, path := range []string{"wishes", "wishes/invite", "wishes/forget", "people/find"} {

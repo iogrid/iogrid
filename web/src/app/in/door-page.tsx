@@ -2,7 +2,7 @@ import type { Route } from "next";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { Button, ButtonLink, Field, TopLine } from "@/design";
+import { Button, ButtonLink, TopLine } from "@/design";
 import { auth, signIn } from "@/lib/auth";
 import { closedMessage, isClosed } from "@/lib/closed";
 import { after, door, isWants, wanted } from "@/lib/door";
@@ -12,6 +12,7 @@ import { organizationButton } from "@/lib/organization";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { signInKeys } from "@/lib/sign-in-keys";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
+import { Globe } from "@/outside/world/world";
 import { anotherAddress, joinList, sendCode, signInWithCode } from "./actions";
 import { Door } from "./door";
 import { AppleButton, GoogleButton } from "./provider-buttons";
@@ -30,16 +31,11 @@ export interface DoorQuery {
 }
 
 const Frame = ({ children }: { children: ReactNode }) => (
-  <div className="io">
+  <div className="io dark outside">
     <TopLine bare />
     <main id="m">
       <div className="stage door">
-        <Field as="div" tone="sun" aria-hidden="true">
-          <span className="gi" />
-        </Field>
-        <Field as="div" tone="night" aria-hidden="true">
-          <span className="go" />
-        </Field>
+        <Globe />
         <div className="plate">{children}</div>
       </div>
     </main>

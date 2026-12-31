@@ -215,7 +215,11 @@ def read(rule):
         sign, name, given = word.groups()
         words.append(SIGNS_OF_PYTHON.get(sign, sign) or f"holds[{len(functions)}]")
         if name:
-            functions.append((name, [text[1:-1] for text in re.findall(STRING, given)]))
+            texts = [text[1:-1] for text in re.findall(STRING, given)]
+            # Traefik 3 leaves a rule out that gives a function more, and goes on with the others.
+            if len(texts) > (2 if name.startswith(("Header", "Query")) else 1):
+                raise ValueError(f"{name} with {len(texts)} values in a rule, and Traefik takes one")
+            functions.append((name, texts))
         rest = rest[word.end():].lstrip()
     try:
         return functions, compile(" ".join(words), "rule", "eval")

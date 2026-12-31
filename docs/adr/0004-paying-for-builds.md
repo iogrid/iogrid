@@ -402,7 +402,7 @@ changes them every week makes wrong; a service that hands them out, which all ot
 | grant, takeback, money from our wallet, refund, freeze, top-up, balance, making and revoking keys at `billing-svc` | `gateway-bff` |
 | a user id in a header, at `gateway-bff` and at `identity-svc`, which knows who is owner or admin | the website, never with the role `ADMIN`; the admin site; at `identity-svc` also `gateway-bff` |
 | the first workspace that a person owns, at `identity-svc` | `billing-svc` |
-| whether a mail with a sign-in link may leave, at `identity-svc` | the website and the admin site |
+| whether a mail with a sign-in link may leave, sign-in codes, and whether an address is invited, at `identity-svc` | the website and the admin site |
 | status, job and files of a build at `build-gateway` (today a static token) | `workloads-svc` |
 | making, listing and taking back the links that install an app ([ADR 0005](./0005-install-links.md)), at `build-gateway` | `gateway-bff` |
 | paying a month of the VPN at `billing-svc` | `gateway-bff` |

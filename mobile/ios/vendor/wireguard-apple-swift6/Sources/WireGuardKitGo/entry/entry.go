@@ -8,7 +8,10 @@
 //	entry=            go straight on
 //	entry_endpoint=   where the entry is to be found now; the rest stays
 //
-// Without any of them the way stays as it is.
+// Without any of them the way stays as it is. In the settings of each of the two computers may stand
+//
+//	disguise=<its public key>   what goes to it does not look like WireGuard
+//	disguise=                   WireGuard as it is
 package entry
 
 import (
@@ -33,9 +36,11 @@ type Device struct {
 	*device.Device
 	log *device.Logger
 	net *network
+	out *wardrobe
 
 	mu    sync.Mutex // one change of the way at a time
 	entry *device.Device
+	inTo  *wardrobe // the way out of the device of the entry
 	door  *door
 	gone  bool
 }
@@ -45,7 +50,8 @@ const forget = "replace_peers=true\n"
 
 func NewDevice(tun tun.Device, log *device.Logger) *Device {
 	n := &network{direct: conn.NewStdNetBind()}
-	return &Device{Device: device.NewDevice(tun, n, log), log: log, net: n}
+	out := &wardrobe{Bind: n}
+	return &Device{Device: device.NewDevice(tun, out, log), log: log, net: n, out: out}
 }
 
 // IpcSet takes the settings. Nothing of the phone ever goes to an exit past the entry that belongs to it: the exit of
@@ -57,6 +63,20 @@ func (d *Device) IpcSet(settings string) error {
 		return net.ErrClosed
 	}
 	own, word, address, entry := cut(settings)
+	own, ours, said, err := disguised(own)
+	if err != nil {
+		return err
+	}
+	entry, theirs, alsoSaid, err := disguised(entry)
+	if err != nil {
+		return err
+	}
+	name := func() error {
+		if said {
+			d.out.wear(ours)
+		}
+		return d.Device.IpcSet(own)
+	}
 	switch {
 	case word == "entry" && address != "":
 		at, err := netip.ParseAddr(address)
@@ -66,25 +86,28 @@ func (d *Device) IpcSet(settings string) error {
 		if err := d.Device.IpcSet(forget); err != nil {
 			return err
 		}
-		if err := d.open(at, entry); err != nil {
+		if err := d.open(at, entry, theirs); err != nil {
 			return err
 		}
-		return d.Device.IpcSet(own)
+		return name()
 	case word == "entry" && d.door != nil:
 		if err := d.Device.IpcSet(forget); err != nil {
 			return err
 		}
 		d.shut()
-		return d.Device.IpcSet(own)
+		return name()
 	case word == "entry_endpoint":
 		if d.entry == nil {
 			return errors.New("there is no entry")
+		}
+		if alsoSaid {
+			d.inTo.wear(theirs)
 		}
 		if err := d.entry.IpcSet(entry); err != nil {
 			return err
 		}
 	}
-	return d.Device.IpcSet(own)
+	return name()
 }
 
 // cut takes the settings apart where the word about the entry stands.
@@ -100,8 +123,9 @@ func cut(settings string) (own, word, value, entry string) {
 	return settings, "", "", ""
 }
 
-func (d *Device) open(address netip.Addr, settings string) error {
+func (d *Device) open(address netip.Addr, settings string, wears *disguise) error {
 	if d.door != nil {
+		d.inTo.wear(wears)
 		// WireGuard first forgets the entry of before and takes the new one, then the address changes. What is on its way
 		// in between is lost, and sent again.
 		if err := d.entry.IpcSet(settings); err != nil {
@@ -111,7 +135,8 @@ func (d *Device) open(address netip.Addr, settings string) error {
 		return nil
 	}
 	door := newDoor(address)
-	entry := device.NewDevice(door, conn.NewStdNetBind(), &device.Logger{
+	inTo := &wardrobe{Bind: conn.NewStdNetBind(), wears: wears}
+	entry := device.NewDevice(door, inTo, &device.Logger{
 		Verbosef: func(format string, args ...interface{}) { d.log.Verbosef("entry: "+format, args...) },
 		Errorf:   func(format string, args ...interface{}) { d.log.Errorf("entry: "+format, args...) },
 	})
@@ -124,7 +149,7 @@ func (d *Device) open(address netip.Addr, settings string) error {
 		return err
 	}
 	d.net.through(door)
-	d.entry, d.door = entry, door
+	d.entry, d.inTo, d.door = entry, inTo, door
 	return d.Device.BindUpdate()
 }
 

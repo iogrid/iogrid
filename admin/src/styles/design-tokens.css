@@ -4,40 +4,40 @@
  * Colour says one thing only: this runs now. "sun" is what comes in (a Mac earns), "night" is what goes
  * out (something of mine is open), "bad" is trouble. Nothing is coloured to look nice.
  *
- * Every value has a light and a dark one. The parts in src/design read these names; inside a field
+ * The parts in src/design read these names; inside a field
  * (`.field` in src/design/design.css) four of them are set anew, so no part needs a variant.
  *
  * A copy of web/src/styles/design-tokens.css, whose values are the law: whoever changes one there changes
- * it here too. Only the dark ones come another way: this app follows the device and has no switch.
+ * it here too. This app has the dark ones alone: the deep blue that ioGrid has until somebody chooses.
  */
 
 @layer base {
   :root {
-    color-scheme: light dark;
+    color-scheme: dark;
 
-    --paper: #f4f7f7;       /* ground */
-    --card: #ffffff;        /* cards, inputs */
-    --plate: #ffffff;       /* the balance: its plate, and the middle of the bar */
-    --ink: #0e1a1e;         /* text, full buttons */
-    --soft: #4c5d62;        /* second text */
-    --line: #d7e0e1;        /* lines, 1 px */
-    --edge: #74868b;        /* borders of controls, 1.5 px */
+    --paper: #050a1c;       /* ground */
+    --card: #0d1738;        /* cards, inputs */
+    --plate: #111d46;       /* the balance: its plate, and the middle of the bar */
+    --ink: #eef3ff;         /* text, full buttons */
+    --soft: #a8b6d4;        /* second text */
+    --line: #1e2c58;        /* lines, 1 px */
+    --edge: #6c80b4;        /* borders of controls, 1.5 px */
 
-    --sun: #ffb133;         /* a Mac earns now */
-    --sun-pale: #fcedd0;    /* the same place, nothing runs */
-    --night: #0b3b47;       /* something of mine is open now */
-    --night-pale: #dbe9ec;  /* the same place, nothing runs */
-    --bad-pale: #fadfd9;    /* trouble: the field */
-    --bad: #a3261a;         /* trouble: a word */
+    --sun: #f3a52a;         /* a Mac earns now */
+    --sun-pale: #241b1c;    /* the same place, nothing runs */
+    --night: #17408f;       /* something of mine is open now */
+    --night-pale: #0b1840;  /* the same place, nothing runs */
+    --bad-pale: #3b1814;    /* trouble: the field */
+    --bad: #ffa396;         /* trouble: a word */
 
-    --i: #c96a00;           /* the mark "came in" */
-    --o: #0b7c8f;           /* the mark "went out", and the focus */
-    --in: #8f4b00;          /* an amount that came in */
-    --out: #0a6b7c;         /* an amount that went out */
+    --i: #f3a52a;           /* the mark "came in" */
+    --o: #38b6ff;           /* the mark "went out", and the focus */
+    --in: #ffcf7b;          /* an amount that came in */
+    --out: #8fd3ff;         /* an amount that went out */
 
-    --edge-thin: rgba(14, 26, 30, 0.16);  /* around the bar */
-    --edge-phone: rgba(14, 26, 30, 0.28); /* around a phone */
-    --edge-plate: transparent;            /* around the plate: on dark ground only */
+    --edge-thin: rgba(255, 255, 255, 0.18);  /* around the bar */
+    --edge-phone: rgba(255, 255, 255, 0.34); /* around a phone */
+    --edge-plate: rgba(255, 255, 255, 0.12); /* around the plate: on dark ground only */
 
     /* The files come from src/app/layout.tsx. The second file of each holds the letters with marks. */
     --fd: var(--font-display-more), var(--font-display-file), system-ui, sans-serif;
@@ -45,34 +45,6 @@
 
     --pad: max(clamp(20px, 4.4vw, 56px), calc((100vw - 1168px) / 2));
     --move: cubic-bezier(0.3, 0, 0.1, 1);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --paper: #091316;
-      --card: #122226;
-      --plate: #16282d;
-      --ink: #edf5f6;
-      --soft: #a3b7bc;
-      --line: #22363b;
-      --edge: #6e858b;
-
-      --sun: #f3a52a;
-      --sun-pale: #231b0d;
-      --night: #115062;
-      --night-pale: #0e2127;
-      --bad-pale: #3b1814;
-      --bad: #ffa396;
-
-      --i: #ffb133;
-      --o: #6fd0e0;
-      --in: #ffc062;
-      --out: #7fd6e5;
-
-      --edge-thin: rgba(255, 255, 255, 0.18);
-      --edge-phone: rgba(255, 255, 255, 0.34);
-      --edge-plate: rgba(255, 255, 255, 0.12);
-    }
   }
 
   @media (max-width: 860px) {

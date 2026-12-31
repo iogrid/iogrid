@@ -20,6 +20,8 @@ struct Globe: View {
 
     @State private var scene = GlobeScene()
     @State private var isCalm = false
+    /// The system may end a gesture without a word; this goes back to false all the same.
+    @GestureState private var isPinched = false
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.scenePhase) private var life
 
@@ -38,12 +40,29 @@ struct Globe: View {
                 .onChanged { scene.drag(by: $0.translation) }
                 .onEnded { scene.release(with: $0.velocity) }
         )
+        .simultaneousGesture(
+            MagnifyGesture()
+                .updating($isPinched) { _, isPinched, _ in isPinched = true }
+                .onChanged { scene.pinch(by: $0.magnification, at: $0.startLocation) }
+        )
+        .onChange(of: isPinched) { if !$1 { scene.letGo() } }
         .simultaneousGesture(SpatialTapGesture().onEnded { tap in
             if let place = scene.place(at: tap.location) { pick(place) }
+        })
+        .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
+            if scene.place(at: tap.location) == nil { scene.look(closer: !scene.isClose, at: tap.location) }
         })
         .accessibilityElement()
         .accessibilityLabel(Text("Globe with \(places.count) places"))
         .accessibilityHint(Text("The same places are in the list below."))
+        .accessibilityZoomAction { scene.look(closer: $0.direction == .zoomIn) }
+        #if targetEnvironment(simulator)
+        .task { // for a picture, as if somebody had tapped twice
+            guard UserDefaults.standard.string(forKey: "scene") == "close" else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            scene.look(closer: true, at: chosen.flatMap(scene.where(is:)))
+        }
+        #endif
     }
 }
 
@@ -74,6 +93,14 @@ final class GlobeScene {
     private var speed = SIMD2(0.0, 0.0)
     private var goal: SIMD2<Double>?
     private var zoom = 0.94
+    /// How close somebody has come with two fingers: 1 is the whole earth.
+    private var near = 1.0
+    private var nearGoal = 1.0
+    private var nearAt: CGPoint?
+    /// Where the fingers began.
+    private var pinched: Double?
+    /// The rest of a drag in which two fingers were down: its jumps are not meant.
+    private var isStray = false
     private var warmth = 0.0
     /// How much of the way is drawn.
     private var way = 0.0
@@ -89,6 +116,11 @@ final class GlobeScene {
     private var aim = (cosX: 1.0, sinX: 0.0, cosY: 1.0, sinY: 0.0)
     private var center = CGPoint.zero
     private var radius = 1.0
+    /// The radius for the whole earth, and the point of the screen that stays when somebody comes closer.
+    private var base = 1.0
+    private var middle = CGPoint.zero
+    /// Whoever looks around close up is left alone for longer.
+    private var isLeft: Bool { now - touched > (abs(near - 1) > 0.15 ? 40 : 9) }
 
     // MARK: what goes on
 
@@ -113,7 +145,7 @@ final class GlobeScene {
         }
         if free != self.free || isIdle != self.isIdle {
             (self.free, self.isIdle) = (free, isIdle)
-            if now - touched > 9 { face() }
+            if isLeft { face() }
         }
         (self.flow, self.still) = (flow, still)
     }
@@ -130,24 +162,65 @@ final class GlobeScene {
             latitude += max(-14, min(14, (here.latitude - latitude) * 0.3))
         }
         // What is covered below is no place to look at.
-        let hidden = asin(max(0, min(0.7, 1 - (free.upperBound - free.lowerBound) / 2 / radius)))
+        let hidden = asin(max(0, min(0.7, 1 - (free.upperBound - free.lowerBound) / 2 / base)))
         goal = SIMD2(max(-1.0, min(1.0, latitude * .pi / 180 - hidden)), longitude * .pi / 180)
     }
 
     func drag(by all: CGSize) {
         let step = CGSize(width: all.width - dragged.width, height: all.height - dragged.height)
         dragged = all
+        if pinched != nil { isStray = true } else if !held { isStray = false }
         held = true
-        touched = now
-        goal = nil
-        turn.y -= step.width / radius
-        turn.x = max(-1.2, min(1.2, turn.x + step.height / radius))
-        speed = .zero
+        stay()
+        if !isStray { push(by: step) }
     }
 
     func release(with velocity: CGSize) {
         (held, dragged) = (false, .zero)
-        speed = SIMD2(velocity.height / radius, -velocity.width / radius) * 0.6
+        if !isStray { speed = SIMD2(velocity.height / radius, -velocity.width / radius) * 0.6 }
+    }
+
+    func pinch(by much: Double, at point: CGPoint) {
+        let start = pinched ?? near
+        pinched = start
+        stay()
+        come(to: max(0.6, min(4, start * much)), at: point)
+        nearGoal = near
+    }
+
+    func letGo() { pinched = nil }
+
+    var isClose: Bool { nearGoal > 1.5 }
+
+    /// Without two fingers: closer to a point, or back to the whole earth.
+    func look(closer: Bool, at point: CGPoint? = nil) {
+        stay()
+        (nearGoal, nearAt) = closer ? (2.6, point) : (1, nil)
+    }
+
+    func `where`(is place: Place) -> CGPoint? {
+        spots.first { $0.place == place }.map { project($0.at) }.map { CGPoint(x: $0.x, y: $0.y) }
+    }
+
+    /// Somebody has the globe in the hand: it does not turn by itself.
+    private func stay() {
+        touched = now
+        goal = nil
+        speed = .zero
+    }
+
+    private func push(by step: CGSize) {
+        turn.y -= step.width / radius
+        turn.x = max(-1.2, min(1.2, turn.x + step.height / radius))
+    }
+
+    /// What lies under the point stays there.
+    private func come(to new: Double, at point: CGPoint?) {
+        let k = new / near
+        near = new
+        center.y = middle.y + (center.y - middle.y) * k
+        radius *= k
+        if let point { push(by: CGSize(width: (point.x - middle.x) * (1 - k) / max(0.3, cos(turn.x)), height: (point.y - middle.y) * (1 - k))) }
     }
 
     func step(to time: Double) {
@@ -161,10 +234,16 @@ final class GlobeScene {
         follow(&warmth, isOn ? 1 : isGoing ? 0.45 : 0, 2.2)
         if isOn || isGoing { way = min(1, way + dt / (still ? 0.1 : 1.3)) } else { way = max(0, way - dt * 2.5) }
         sparks += dt * (0.18 + min(0.5, flow / 12_000_000))
-        isCalm = !held && abs(speed.x) + abs(speed.y) < 0.03
-        if held { return }
+        if pinched == nil, abs(nearGoal - near) > 0.001 {
+            var next = near
+            follow(&next, nearGoal, 6)
+            come(to: next, at: nearAt)
+        }
+        if !held, pinched == nil, isLeft { (nearGoal, nearAt) = (1, nil) }
+        isCalm = !held && pinched == nil && abs(nearGoal - near) < 0.01 && abs(speed.x) + abs(speed.y) < 0.03
+        if held || pinched != nil { return }
         if isIdle { return turn = SIMD2(turn.x + (0.35 - turn.x) * dt, turn.y + (still ? 0 : 0.09 * dt)) }
-        if goal == nil, now - touched > 9 { face() }
+        if goal == nil, isLeft { face() }
         if let goal {
             // A soft spring, over the shorter way round.
             var gap = SIMD2(goal.x - turn.x, (goal.y + (still ? 0 : 0.05 * sin(now * 0.3)) - turn.y).truncatingRemainder(dividingBy: 2 * .pi))
@@ -215,8 +294,10 @@ final class GlobeScene {
     }
 
     func draw(in context: GraphicsContext, size: CGSize) {
-        let radius = size.width * 0.54 * zoom
-        draw(in: context, center: CGPoint(x: size.width / 2, y: (top ?? free.lowerBound) + radius), radius: radius)
+        base = size.width * 0.54 * zoom
+        middle = CGPoint(x: size.width / 2, y: (free.lowerBound + free.upperBound) / 2)
+        draw(in: context, center: CGPoint(x: middle.x, y: middle.y + ((top ?? free.lowerBound) + base - middle.y) * near), radius: base * near)
+        names(in: context)
     }
 
     func draw(in context: GraphicsContext, center: CGPoint, radius: Double) {
@@ -247,7 +328,7 @@ final class GlobeScene {
     private func land(in context: GraphicsContext) {
         let sun = Self.sun(at: now)
         var shades = Array(repeating: Path(), count: 6)
-        let dot = max(1.4, radius * 0.0215)
+        let dot = max(1.4, radius * 0.0215 / max(1, near).squareRoot())
         for point in Self.land {
             let p = project(point)
             guard p.z > 0.02 else { continue }
@@ -278,6 +359,24 @@ final class GlobeScene {
                 let wave = (now * 0.9).truncatingRemainder(dividingBy: 1)
                 context.stroke(circle(at, 6 + 34 * wave), with: .color(.lamp.opacity((1 - wave) * edge)), lineWidth: 1.5)
             }
+        }
+    }
+
+    /// Close up, every light says which place it is.
+    private func names(in context: GraphicsContext) {
+        guard near > 1.5 else { return }
+        var context = context
+        context.opacity = min(1, (near - 1.5) * 2)
+        var taken: [CGRect] = []
+        for spot in spots.filter({ $0.place == chosen }) + spots.filter({ $0.place != chosen }) {
+            let p = project(spot.at)
+            guard p.z > 0.2, free.contains(p.y), context.clipBoundingRect.minX...context.clipBoundingRect.maxX ~= p.x else { continue }
+            let text = context.resolve(Text(spot.place.name).font(.footnote.weight(spot.place == chosen ? .semibold : .medium)).foregroundStyle(Color.ink))
+            let size = text.measure(in: CGSize(width: 180, height: 40))
+            let beside = CGRect(x: p.x + 9, y: p.y - size.height / 2, width: size.width, height: size.height)
+            guard let box = [beside, beside.offsetBy(dx: -size.width - 18, dy: 0)].first(where: { box in !taken.contains { $0.intersects(box) } }) else { continue }
+            taken.append(box)
+            context.draw(text, in: box)
         }
     }
 
