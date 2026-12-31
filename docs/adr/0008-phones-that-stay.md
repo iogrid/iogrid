@@ -61,6 +61,8 @@ An iPhone has the same four words: 375 by 667, with a Home button, 402 by 874, 4
 kept belongs to one (`demo-device/iphone_stay.go`): the next opening lays the same folders into the other model of the same iOS. Only the home screen of an iPad has a list
 of its own, which goes along beside that of the phone, so both are there on the way back. An iPhone behind a link keeps its one size, because the parts of the glass that are
 closed there are measured for that alone.
+Tried on a real Mac on 27 and 28 December 2026 (`demo-device/try/stay`): a phone of each kind went through all four, and each opening found the apps, their data, the look
+and the moved icon of the one before. One thing does not stay: an icon that its owner took off the home screen is there again after a time as a tablet.
 
 **Who may open it.** The owner's workspace, by sign-in. Whoever has a link that the owner made for this phone: a capability of 256
 random bits, stored as SHA-256, behind the `#`, as in ADR 0006, 4. A link has a name ("the designer"), an end or none, and a mark if it
