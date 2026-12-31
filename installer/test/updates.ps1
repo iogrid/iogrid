@@ -108,8 +108,8 @@ class Bad : ServiceBase {
 
 # --- what is looked at
 
-# Until the job says this of that version. Nothing else starts iogridd.exe meanwhile: the installer
-# would find a second one and change nothing.
+# Until the job says this of that version. Nothing else starts our program meanwhile: the installer
+# ends each one that runs.
 function Wait-Says([int]$minutes, [string]$version, [string]$word, [string]$when) {
     for ($until = (Get-Date).AddMinutes($minutes); (Get-Date) -lt $until; Start-Sleep 2) {
         $text = try { [IO.File]::ReadAllText($said) } catch { '' }
@@ -282,14 +282,25 @@ try {
     Wait-Quiet 'after the cut'
 
     Step "The next try: $new"
+    # Somebody without any rights runs a program of his own that has the name of ours.
+    $theirs = Join-Path $work 'of somebody else\iogridd.exe'
+    New-Item -ItemType Directory (Split-Path $theirs) | Out-Null
+    Set-Content (Join-Path $work 'theirs.cs') 'class P { static void Main() { System.Threading.Thread.Sleep(-1); } }' -Encoding ascii
+    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$theirs" (Join-Path $work 'theirs.cs') | Write-Host
+    if ($LASTEXITCODE -ne 0) { throw 'the program of somebody else could not be built' }
+    $other = Start-Process $theirs -PassThru -WindowStyle Hidden
     # It waits ten minutes before that.
     (Get-Item $said).LastWriteTime = (Get-Date).AddHours(-1)
     Wait-Says 25 $new 'done' 'the second try' | Out-Null
+    Same $other.HasExited $false 'the program of somebody else was ended'
+    Stop-Process $other -Force
+    # Also the try that was cut off has left something there.
+    Same (@(Get-Item "$folder.*") -join ' ') '' 'folders beside the program'
     Wait-Up $new 'after the second try'
     Wait-Quiet 'after the second try'
     Wait-Read 'current' $new
-    # The new version does the job, and nothing of the old one is left there.
-    $usual = 'iogridd.exe', 'iogridd.old.exe', 'iogrid-update.exe', 'update.json', 'update.log'
+    # The new version does the job, and nothing of the old one is left in the folder.
+    $usual = 'iogridd.exe', 'iogrid-update.exe', 'update.json', 'update.log'
     for ($i = 0; ; $i++) {
         $takes = Select-String -Path (Join-Path $folder 'update\update.log') -SimpleMatch "$new looks for new versions" -Quiet
         $left = Get-ChildItem $folder -Recurse -File | Where-Object Name -notin $usual

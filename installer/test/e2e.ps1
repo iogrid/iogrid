@@ -54,7 +54,10 @@ function Get-Aside {
     $all[0].FullName
 }
 function Get-Files { @('config.toml', 'cert.pem', 'key.pem' | ForEach-Object { (Get-FileHash (Join-Path $state $_)).Hash }) -join ' ' }
+# What the installer needs for the time of its work is gone after it.
+function Test-NothingBeside([string]$when) { Same (@(Get-Item "$folder.*") -join ' ') '' "folders beside the program $when" }
 function Test-Nothing {
+    Test-NothingBeside 'when nothing is installed'
     if ((Test-Path $program) -or (Test-Path $updater) -or (Test-Path $state) -or (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue)) { throw 'FAIL: something was installed' }
 }
 # Who can change this file or folder, beside the system, administrators and the installer of Windows.
@@ -274,14 +277,29 @@ class P {
     Wait-Up 'after a restart'
     Same (Get-ProviderId) $id 'provider id'
 
-    Step 'Update without a code: new program, same identity'
+    Step 'Somebody has opened the folder of the program to all, and the new one does not come up: all is as it was'
+    & icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+    $theirs = Join-Path $folder 'theirs.txt'
+    Set-Content $theirs 'of somebody else' -Encoding ascii
+    Offer $broken
+    Install-With
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    Wait-Up 'after going back'
+    Same (Test-Path $theirs) $true 'the file that was there'
+    Same (Get-FileHash $program).Hash (Get-FileHash $Iogridd).Hash 'installed program'
+    Test-NothingBeside 'after going back'
+
+    Step 'Update without a code: new program in a new folder, same identity'
     $second = Join-Path $work 'second.exe'
     [IO.File]::WriteAllBytes($second, [IO.File]::ReadAllBytes($Iogridd) + [byte]0)
     Offer $second
-    # Somebody has opened the folder to all: the installer closes it before the job gets there.
-    & icacls.exe $folder /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
     Install-With
     Same $rc 0 'exit code'
+    Same (Test-Path $theirs) $false 'the file of somebody else is beside the new program'
+    $away = @(Get-Item "$folder.*")
+    Same $away.Count 1 'program folders that were moved away'
+    Same (Test-Path (Join-Path $away[0].FullName 'theirs.txt')) $true 'the file in the folder that was moved away'
+    Remove-Item $away[0].FullName -Recurse -Force
     Wait-Up 'after the update'
     Test-TheJob 'after the update'
     Test-OnlyTheService 'after the update'
@@ -349,6 +367,8 @@ class P {
     Same (Get-FileHash $program).Hash (Get-FileHash $second).Hash 'installed program'
     Same (Get-ProviderId) $id 'provider id'
     Same (Get-Item (Join-Path $state 'key.pem')).LastWriteTimeUtc.Ticks $written 'time of the key'
+
+    Test-NothingBeside 'after going back'
 
     Step 'Started by hand, and the new program does not come up: it runs again'
     Start-ByHand 'run'
