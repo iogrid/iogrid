@@ -2018,7 +2018,7 @@ RETURNING owner_user_id;
 
 ## 11. New versions of the provider program
 
-A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). Publishing a release gives it to nobody who has the program already.
+A Mac gets a new version from us when we say so, and we choose how firmly ([ADR 0012](adr/0012-a-mac-gets-new-versions-from-us.md)). So does a computer with Linux where the install command has put a program that knows our key ([ADR 0029](adr/0029-a-linux-computer-updates-itself.md)); what this section says of Macs holds there too. Publishing a release gives it to nobody who has the program already.
 
 The page "Versions" of the admin console (in its foot, and from `Today`) shows and does what this section says. The same without a browser:
 
@@ -2064,7 +2064,7 @@ versions order -by $ME -version 0.1.8 -way offer -share 100 -what "Phones start 
 
 More than three Macs by name count as a share. The log keeps who has insisted. To stop is never refused.
 
-After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows, where the owner reads the command: nothing comes by itself there.
+After each step wait until `versions` shows the version on these Macs, state `current`, and that they have taken orders. The same share is always the same Macs, and a larger one holds the smaller one. Named Macs come on top. `-every-system` includes Linux and Windows; without it a share is one of Macs. Look first that the release has `iogridd.json.sig`: without it Linux says "fetching" with a reason, and with `must` it gets no orders. Windows, Alpine, the .deb and the .rpm get nothing by themselves: `versions` says "offered", and the owner reads what to do.
 
 ### 11.2 To stop it
 
@@ -2081,18 +2081,18 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
 | `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
-| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
+| `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed, on Linux 600), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
 | `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
 | `not there` | It has said nothing for five minutes |
 
 The version is what the program says of itself. Nothing proves what runs on somebody else's computer.
 
-On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did.
+On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/iogridd.log` what the job of root did. On Linux that is `journalctl -u iogrid-update`.
 
 ### 11.4 Settings
 
-`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, which is built into the program.
+`PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, and Linux what `iogridd.json` beside it names. That address is built into the program.
 
 ---
 

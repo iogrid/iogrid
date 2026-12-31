@@ -51,7 +51,8 @@ type ProgramOrder struct {
 	// Share of 100 machines, always the same ones; Machines come before them, by their id.
 	Share    int      `json:"share"`
 	Machines []string `json:"machines"`
-	// EverySystem: also Linux and Windows, where the owner runs the command of the installer.
+	// EverySystem: also Linux and Windows. Where nothing comes by itself, the owner runs the command of
+	// the installer.
 	EverySystem bool `json:"every_system"`
 	// Due and Now are for WayMust. Now: then it waits for no customer.
 	Due *time.Time `json:"due,omitempty"`
