@@ -51,28 +51,36 @@ mod door {
 
     /// Where the job calls.
     #[derive(Debug)]
-    pub struct Door(NamedPipeServer);
+    pub struct Door {
+        name: String,
+        pipe: NamedPipeServer,
+    }
 
     impl Door {
-        /// The name of the pipe is that of this process, and nobody else has taken it before. Whoever has
-        /// it, the job believes only this process.
+        /// Only the account of the service can make this pipe. Whoever has it, the job believes only
+        /// this process.
         pub fn open(_: &Path) -> io::Result<Self> {
-            Self::one(true).map(Self)
+            Self::at(pipe_of(std::process::id()))
         }
 
-        /// Everybody may read what it says, and nobody can write.
-        fn one(first: bool) -> io::Result<NamedPipeServer> {
-            let mut how = ServerOptions::new();
-            how.first_pipe_instance(first).access_inbound(false);
-            how.create(pipe_of(std::process::id()))
+        pub(super) fn at(name: String) -> io::Result<Self> {
+            let pipe = one(&name, true)?;
+            Ok(Self { name, pipe })
         }
 
         pub(super) async fn next(&mut self) -> io::Result<NamedPipeServer> {
             // One that has gone again already leaves a pipe that takes nobody else.
-            let came = self.0.connect().await;
-            let call = std::mem::replace(&mut self.0, Self::one(false)?);
+            let came = self.pipe.connect().await;
+            let call = std::mem::replace(&mut self.pipe, one(&self.name, false)?);
             came.map(|()| call)
         }
+    }
+
+    /// Everybody may read what it says, and nobody can write.
+    fn one(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+        let mut how = ServerOptions::new();
+        how.first_pipe_instance(first).access_inbound(false);
+        how.create(name)
     }
 }
 
@@ -119,6 +127,22 @@ mod tests {
     use super::*;
     use crate::renewal::Renewal;
 
+    #[cfg(target_os = "linux")]
+    fn open(state: &std::path::Path) -> Door {
+        Door::open(state).unwrap()
+    }
+
+    /// This test runs in another account than the service, so its pipe has another name.
+    #[cfg(windows)]
+    fn name() -> String {
+        format!(r"\\.\pipe\iogridd-test-{}", std::process::id())
+    }
+
+    #[cfg(windows)]
+    fn open(_: &std::path::Path) -> Door {
+        Door::at(name()).unwrap()
+    }
+
     /// As the job does it.
     #[cfg(target_os = "linux")]
     fn ask(state: &std::path::Path) -> Option<String> {
@@ -129,7 +153,7 @@ mod tests {
 
     #[cfg(windows)]
     fn ask(_: &std::path::Path) -> Option<String> {
-        iogrid_platform_windows::answer::ask(std::process::id())
+        iogrid_platform_windows::answer::ask_at(&name(), std::process::id())
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -138,7 +162,7 @@ mod tests {
         let program = Arc::new(Program::new(Arc::new(Renewal::new(Arc::default()))));
         // Twice: what the last one has left there is in nobody's way.
         for _ in 0..2 {
-            let door = Door::open(state.path()).unwrap();
+            let door = open(state.path());
             let runs = tokio::spawn(serve(door, program.clone()));
             // And one after the other.
             for _ in 0..3 {

@@ -8,15 +8,17 @@
 #   again, and the next try brings the new one.
 # - The uninstall leaves nothing.
 #
-#   updates.ps1 -ProvidersSvc <providers-svc.exe> -Key <key.pem> -First <iogridd.exe> -Second <iogridd.exe>
+#   updates.ps1 -ProvidersSvc <providers-svc.exe> -EdgeGo <edge.exe> -Key <key.pem> -First <iogridd.exe> -Second <iogridd.exe>
 #
 # The programs are two versions, the second one with a last number that is higher by four. They are
-# built for this test with a key of its own, as updates.sh says. It takes about half an hour.
+# built for this test with a key of its own, as updates.sh says. The edge is edge.go: without TLS in
+# front of our service iogridd says nothing to it. It takes about half an hour.
 #
 # Run it as administrator and only on a machine that can be thrown away. Git for Windows has the
 # bash and the openssl that make a release.
 param(
     [Parameter(Mandatory = $true)][string]$ProvidersSvc,
+    [Parameter(Mandatory = $true)][string]$EdgeGo,
     [Parameter(Mandatory = $true)][string]$Key,
     [Parameter(Mandatory = $true)][string]$First,
     [Parameter(Mandatory = $true)][string]$Second
@@ -31,6 +33,9 @@ $journal = Join-Path $folder 'update\job\journal'
 $state = Join-Path $env:ProgramData 'iogrid'
 $file = 'iogridd-windows-amd64.exe'
 $coordinator = 'http://127.0.0.1:18080'
+$tls = 'https://127.0.0.1:18443'
+# Where the account of the service may read it.
+$ca = Join-Path $env:ProgramData 'iogrid-updates-test.crt'
 $downloads = 'http://127.0.0.1:18090'
 $serviceToken = 'only-for-this-test'
 $owner = '00000000-0000-0000-0000-0000000e2e00'
@@ -103,8 +108,8 @@ class Bad : ServiceBase {
 
 # --- what is looked at
 
-# Until the job says this of that version. Nothing else starts iogridd.exe meanwhile: the installer
-# would find a second one and change nothing.
+# Until the job says this of that version. Nothing else starts our program meanwhile: the installer
+# ends each one that runs.
 function Wait-Says([int]$minutes, [string]$version, [string]$word, [string]$when) {
     for ($until = (Get-Date).AddMinutes($minutes); (Get-Date) -lt $until; Start-Sleep 2) {
         $text = try { [IO.File]::ReadAllText($said) } catch { '' }
@@ -176,12 +181,20 @@ New-Release $crashes (New-Bad $crashes $false) $Key
 New-Release $silent (New-Bad $silent $true) $Key
 New-Release $new $Second $Key
 
+Set-Content (Join-Path $work 'tls.conf') "[req]`ndistinguished_name=dn`nprompt=no`n[dn]`nCN=127.0.0.1" -Encoding ascii
+& $bash -c 'set -euo pipefail; cd "$0"; export MSYS_NO_PATHCONV=1; tls() { openssl req -x509 -config tls.conf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 "$@"; }; tls -subj "/CN=of this test" -addext basicConstraints=critical,CA:TRUE -keyout ca.key -out ca.crt; tls -CA ca.crt -CAkey ca.key -addext subjectAltName=IP:127.0.0.1 -addext basicConstraints=critical,CA:FALSE -keyout edge.key -out edge.crt' (Slash $work)
+if ($LASTEXITCODE -ne 0) { throw 'the certificate of this test could not be made' }
+[IO.File]::WriteAllText($ca, [IO.File]::ReadAllText((Join-Path $work 'ca.crt')))
+$env:EDGE_CERT = Join-Path $work 'edge.crt'
+$env:EDGE_KEY = Join-Path $work 'edge.key'
+
 $env:LISTEN_ADDR = '127.0.0.1:18080'
 $env:IOGRID_SERVICE_TOKEN = $serviceToken
 $env:PROGRAM_RELEASES = "$downloads/v"
 $servers = @(
     (Start-Process python -PassThru -WindowStyle Hidden -ArgumentList '-m', 'http.server', '18090', '--bind', '127.0.0.1', '--directory', $www),
-    (Start-Process $ProvidersSvc -PassThru -WindowStyle Hidden)
+    (Start-Process $ProvidersSvc -PassThru -WindowStyle Hidden),
+    (Start-Process $EdgeGo -PassThru -WindowStyle Hidden -ArgumentList '127.0.0.1:18443', $coordinator, 'http://127.0.0.1:9')
 )
 try {
     foreach ($url in "$downloads/install", "$coordinator/readyz") {
@@ -189,6 +202,12 @@ try {
             try { Invoke-WebRequest -UseBasicParsing $url | Out-Null; break } catch { if ($i -ge 30) { throw }; Start-Sleep 1 }
         }
     }
+    # Nobody who asks for a computer is let in without its credential.
+    $stranger = @{ Uri = "$tls/api/v1/providers/00000000-0000-0000-0000-000000000000/program"; Method = 'Post'; Body = '{}' }
+    for ($i = 0; ; $i++) {
+        try { $answer = Invoke-WebRequest @stranger -SkipCertificateCheck -SkipHttpErrorCheck; break } catch { if ($i -ge 30) { throw }; Start-Sleep 1 }
+    }
+    Same $answer.StatusCode 401 'the edge to a stranger'
 
     Step "A new computer, and the one command: $old"
     $code = (Invoke-Service '/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken' @{ owner_user_id = @{ value = $owner } }).pairingToken
@@ -203,10 +222,25 @@ try {
         "IOGRID_KIT_RELEASES=$downloads"
         "IOGRID_KIT_SERVICE=$coordinator/api/v1/providers/00000000-0000-0000-0000-000000000000/program"
     ) | Out-Null
-    Restart-Service iogrid-update
+    # As at every home, iogridd speaks with our service over TLS.
+    $config = Join-Path $state 'config.toml'
+    $text = [IO.File]::ReadAllText($config)
+    if (-not $text.Contains($coordinator)) { Fail "$config does not say $coordinator" }
+    [IO.File]::WriteAllText($config, $text.Replace($coordinator, $tls))
+    New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\iogridd' -Name Environment -PropertyType MultiString -Value "IOGRID_TEST_CA=$ca" | Out-Null
+    Restart-Service iogrid-update, iogridd
     Wait-Up $old 'after the installation'
     Wait-Quiet 'after the installation'
     Wait-Read 'current' $old
+
+    Step 'Nobody but the account of the service can make the pipe that the job asks'
+    # Microsoft describes this rule of Windows nowhere.
+    $pipe = 'ProtectedPrefix\LocalService\iogridd-'
+    $listens = [IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_.EndsWith("\$pipe$((Get-Entry 'iogridd').ProcessId)") }
+    Same (@($listens).Count) 1 'pipes of iogridd'
+    $can = $true
+    try { (New-Object IO.Pipes.NamedPipeServerStream "${pipe}1").Dispose() } catch { Write-Host "$_"; $can = $false }
+    Same $can $false 'an administrator can make one'
 
     Step "Somebody else has signed ${foreign}: it does not get in"
     $process = (Get-Entry 'iogridd').ProcessId
@@ -257,14 +291,25 @@ try {
     Wait-Quiet 'after the cut'
 
     Step "The next try: $new"
+    # Somebody without any rights runs a program of his own that has the name of ours.
+    $theirs = Join-Path $work 'of somebody else\iogridd.exe'
+    New-Item -ItemType Directory (Split-Path $theirs) | Out-Null
+    Set-Content (Join-Path $work 'theirs.cs') 'class P { static void Main() { System.Threading.Thread.Sleep(-1); } }' -Encoding ascii
+    & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo "/out:$theirs" (Join-Path $work 'theirs.cs') | Write-Host
+    if ($LASTEXITCODE -ne 0) { throw 'the program of somebody else could not be built' }
+    $other = Start-Process $theirs -PassThru -WindowStyle Hidden
     # It waits ten minutes before that.
     (Get-Item $said).LastWriteTime = (Get-Date).AddHours(-1)
     Wait-Says 25 $new 'done' 'the second try' | Out-Null
+    Same $other.HasExited $false 'the program of somebody else was ended'
+    Stop-Process $other -Force
+    # Also the try that was cut off has left something there.
+    Same (@(Get-Item "$folder.*") -join ' ') '' 'folders beside the program'
     Wait-Up $new 'after the second try'
     Wait-Quiet 'after the second try'
     Wait-Read 'current' $new
-    # The new version does the job, and nothing of the old one is left there.
-    $usual = 'iogridd.exe', 'iogridd.old.exe', 'iogrid-update.exe', 'update.json', 'update.log'
+    # The new version does the job, and nothing of the old one is left in the folder.
+    $usual = 'iogridd.exe', 'iogrid-update.exe', 'update.json', 'update.log'
     for ($i = 0; ; $i++) {
         $takes = Select-String -Path (Join-Path $folder 'update\update.log') -SimpleMatch "$new looks for new versions" -Quiet
         $left = Get-ChildItem $folder -Recurse -File | Where-Object Name -notin $usual
@@ -282,5 +327,5 @@ try {
     Write-Host "`nPASS"
 } finally {
     $servers | Stop-Process -Force -ErrorAction SilentlyContinue
-    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $work, $ca -Recurse -Force -ErrorAction SilentlyContinue
 }

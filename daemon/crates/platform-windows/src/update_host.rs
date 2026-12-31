@@ -18,7 +18,7 @@ pub use iogrid_update::ours::takes_updates;
 use iogrid_update::ours::{program_in, Ours};
 #[cfg(windows)]
 use iogrid_update::tools::own_folder;
-use iogrid_update::tools::{files_in, remove, rename, same, write_whole};
+use iogrid_update::tools::{files_in, remove, rename, same, words_of, write_whole};
 use iogrid_update::{
     by_its_installer, room, No, Not, Patience, Program, System, Version, Wish, PROGRAM,
 };
@@ -240,6 +240,18 @@ impl<W: Windows> System for Host<W> {
 
     fn own(&self) -> Version {
         self.own
+    }
+
+    /// A .msi changes only iogridd, so that may be newer than the job. The file says it: over the
+    /// pipe the account of iogridd says what it wants.
+    fn newest(&self) -> Version {
+        let mut asks = self.windows.call(&program_in(&self.programs));
+        asks.arg("version");
+        let words = words_of(asks, self.patience.answer).unwrap_or_default();
+        let version = words.strip_prefix("iogridd ");
+        // A trial version like 0.1.8-rc1 counts as 0.1.8.
+        let version = version.and_then(|it| it.split([' ', '-']).next()?.parse().ok());
+        version.map_or(self.own, |it| self.own.max(it))
     }
 
     fn patience(&self) -> Patience {
