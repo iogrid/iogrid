@@ -190,6 +190,11 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 			return nil, err
 		}
 		out.Workload.Labels["queue_position"], out.Workload.Labels["waiting_reason"] = strconv.Itoa(place), reason
+		if w.Program == nil {
+			if err := h.noneCan(ctx, w, out.Workload.Labels); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var attempts []*store.Assignment
 	if w.Status != store.StatusQueued || w.GivenBack > 0 {
@@ -214,15 +219,6 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 				return nil, err
 			}
 			out.Workload.Labels["builds_before"], out.Workload.Labels["builds_before_next"] = strconv.Itoa(before), strconv.Itoa(next)
-			if w.Status == store.StatusQueued {
-				none, err := h.Dispatcher.NoneCan(ctx, w)
-				if err != nil {
-					return nil, err
-				}
-				if none {
-					out.Workload.Labels["none_can"] = "true"
-				}
-			}
 		}
 		if w.Demo() && w.Status == store.StatusRunning {
 			renews, err := h.macRenews(ctx, w)
@@ -252,6 +248,20 @@ func (h *SubmissionHandler) buildState(ctx context.Context, w *store.Workload) (
 		}
 	}
 	return out, nil
+}
+
+// noneCan says of an order that waits when no connected computer can run it, and what kind of one could.
+func (h *SubmissionHandler) noneCan(ctx context.Context, w *store.Workload, labels map[string]string) error {
+	none, err := h.Dispatcher.NoneCan(ctx, w)
+	if err != nil || !none {
+		return err
+	}
+	labels["none_can"] = "true"
+	kind, err := h.Dispatcher.KindThatCould(ctx, w)
+	if err == nil && kind != "" {
+		labels["could_run"] = kind
+	}
+	return err
 }
 
 // macRenews: the owner of the Mac that has w has changed what it does for others. The Mac waits

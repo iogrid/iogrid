@@ -1,3 +1,4 @@
+import { whichCan } from "@/lib/demo/words";
 import { inMinutes, KIND, when } from "@/lib/phones";
 import type { Platform } from "@/lib/platform";
 
@@ -12,6 +13,10 @@ export interface Ordered {
   status: string;
   /** 1 for the build that is next. */
   queue_position?: number;
+  /** While it waits: no computer that is connected can run it. */
+  none_can?: boolean;
+  /** What kind of computer could: "a Mac with macOS 26 or newer". */
+  could_run?: string;
   /** Why it did not work. */
   failure?: string;
   submitted_at: string;
@@ -48,6 +53,10 @@ export const titleOf = (b: Ordered) => `${b.name || b.results[0]?.replace(/\.[a-
 export function became(b: Ordered): string {
   switch (b.status) {
     case "queued": {
+      if (b.none_can) {
+        const which = whichCan(b);
+        return `No connected ${b.platform === "android" ? "computer" : "Mac"} can build it right now.${which ? ` ${which}.` : ""} It begins by itself when one is there, and costs nothing until then.`;
+      }
       const before = (b.queue_position ?? 1) - 1;
       return before > 0 ? `It waits for a Mac, ${before === 1 ? "one build is" : `${before} builds are`} before it.` : "It waits for a Mac.";
     }

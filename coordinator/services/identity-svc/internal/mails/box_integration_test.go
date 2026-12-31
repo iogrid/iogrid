@@ -361,6 +361,11 @@ func TestTheMailGoesToWhoeverIsNamed(t *testing.T) {
 	e.tell(b, paid, news.Known)
 	e.all(b)
 	e.got("hers", "ann@example.org: Your GRID are here")
+	opens := news.Event{Kind: news.Opens, Name: "an opening", About: "an opening", User: ann, At: time.Now()}
+	e.tell(b, opens, news.Taken)
+	e.tell(b, opens, news.Known)
+	e.all(b)
+	e.got("she has asked for it, once", "ann@example.org: Your GRID are here", "ann@example.org: Your phone is opening")
 	paid.Workspace = team
 	if state, err := b.Tell(bg, paid); !errors.Is(err, ErrBad) {
 		t.Errorf("a person and a workspace: %q, %v", state, err)

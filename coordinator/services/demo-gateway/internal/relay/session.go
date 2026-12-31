@@ -134,7 +134,7 @@ func (s *session) loop() {
 	defer s.hub.forget(s)
 	tick := time.NewTicker(s.hub.Second / 2)
 	defer tick.Stop()
-	renew := time.Now().Add(s.hub.seconds(renewEvery))
+	renew := time.Now().Add(s.renews())
 	for {
 		var kicked bool
 		select {
@@ -158,7 +158,7 @@ func (s *session) loop() {
 		if !kicked && now.Before(renew) {
 			continue
 		}
-		renew = now.Add(s.hub.seconds(renewEvery))
+		renew = now.Add(s.renews())
 		if !kicked {
 			go s.fetch()
 		}
@@ -198,6 +198,16 @@ func (s *session) loop() {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// renews is after how long the next renewal comes.
+func (s *session) renews() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.State == control.Waiting {
+		return s.hub.seconds(lineEvery)
+	}
+	return s.hub.seconds(renewEvery)
 }
 
 // endsAlone is for a demo that has ended here while build-gateway does not answer. The visitor reads that it is over when it is true,

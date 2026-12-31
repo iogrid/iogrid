@@ -42,6 +42,7 @@ var examples = []struct {
 	{"paid-test", news.Paid, facts{Facts: news.Facts{Test: true}}, "Your GRID are here"},
 	{"paid-own", news.Paid, facts{In: balance{Workspace: somewhere, Name: "Ann", Own: true}}, "Your GRID are here"},
 	{"paid-team", news.Paid, facts{In: balance{Workspace: somewhere, Name: "Rocket <b>& Co"}}, "Your GRID are here"},
+	{"opens", news.Opens, facts{}, "Your phone is opening"},
 	{"invited", Invited, facts{}, "You are invited"},
 	{"opened", Opened, facts{What: "vpn", Page: "/vpn"}, "The VPN is open"},
 	{"leaves", Leaves, facts{At: time.Date(2027, 1, 8, 1, 20, 0, 0, time.FixedZone("", 4*3600))}, "Your account will be deleted"},

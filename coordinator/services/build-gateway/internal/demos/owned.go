@@ -195,6 +195,7 @@ INSERT INTO build_gateway_demos (id, link_id, workspace_id, person, viewer_key_s
 	}
 	if fresh {
 		s.log.Info("demo started", slog.String("demo_id", d.ID))
+		s.soon()
 	}
 	st, err := s.state(ctx, d.ID)
 	if err != nil {
@@ -215,6 +216,32 @@ func idleFor(ctx context.Context, tx pgx.Tx, link string, seconds int) error {
 // goes on meanwhile. It works while demos are switched off, too.
 func (s *Service) PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error {
 	return s.oneAtATime(ctx, func(tx pgx.Tx) error { return s.pause(ctx, tx, link, also) })
+}
+
+// TellOwned notes who gets a mail when the phone of an owned link begins, while no connected Mac can run it. Nobody else needs one:
+// he is at its page.
+func (s *Service) TellOwned(ctx context.Context, link, person string) error {
+	done, err := s.pool.Exec(ctx, `UPDATE build_gateway_demos SET tell = $2 WHERE link_id = $1 AND `+stuck, link, person)
+	if err == nil && done.RowsAffected() == 0 {
+		return ErrNoDemo
+	}
+	return err
+}
+
+// Begins is a phone that begins after somebody has asked for a mail about it.
+type Begins struct {
+	Demo, Person string
+	At           time.Time
+}
+
+// ToTell are those that have begun a moment ago. Later nobody can come any more, see expire.
+func (s *Service) ToTell(ctx context.Context) ([]Begins, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, tell, begun_at FROM build_gateway_demos WHERE tell <> '' AND status <> 'ended' AND begun_at > now() - $1::interval ORDER BY begun_at`, comesWithin)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Begins])
 }
 
 // EndOwned is PauseOwned for good: the link is over, nobody waits for a last save, and nothing keeps the app for it any more.

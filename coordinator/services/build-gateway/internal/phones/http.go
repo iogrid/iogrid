@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
@@ -54,6 +55,7 @@ const (
 //	DELETE .../phones/{id}/apps/{app}
 //	POST   .../phones/{id}/open         201 with a new opening, 200 with the one that goes on; the key for the page
 //	POST   .../phones/{id}/pause
+//	POST   .../phones/{id}/tell         a mail to this person when it begins, while no connected Mac can run it
 //	POST   .../phones/{id}/bring-back
 //
 // Those of the links that show an app to others are at mountLinks.
@@ -99,6 +101,7 @@ func (h HTTP) Mount(r chi.Router) {
 		r.Post("/{id}/pause", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return nil, h.Service.Pause(r.Context(), workspace, id)
 		}))
+		r.Post("/{id}/tell", h.tell)
 		r.Post("/{id}/bring-back", h.about(func(r *http.Request, workspace, id string) (any, error) {
 			return h.Service.BringBack(r.Context(), workspace, id)
 		}))
@@ -269,6 +272,18 @@ func (h HTTP) change(w http.ResponseWriter, r *http.Request) {
 	}
 	h.about(func(r *http.Request, workspace, id string) (any, error) {
 		return h.Service.Change(r.Context(), workspace, id, body.Name, body.Size)
+	})(w, r)
+}
+
+func (h HTTP) tell(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		User uuid.UUID `json:"user"`
+	}
+	if !read(w, r, &body) {
+		return
+	}
+	h.about(func(r *http.Request, workspace, id string) (any, error) {
+		return nil, h.Service.Tell(r.Context(), workspace, id, body.User.String())
 	})(w, r)
 }
 

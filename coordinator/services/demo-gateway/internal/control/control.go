@@ -74,9 +74,13 @@ type State struct {
 	Place   int    `json:"place,omitempty"`
 	Machine bool   `json:"machine,omitempty"`
 	Builds  *int   `json:"builds_before,omitempty"`
-	Waited  int    `json:"waited_seconds"`
-	UpTo    int    `json:"start_up_to_seconds,omitempty"`
-	Away    int    `json:"away_seconds,omitempty"` // 0: a closed page ends nothing
+	// NoneCan: no connected computer can run his phone. CouldRun says what kind of one could.
+	NoneCan  bool   `json:"none_can,omitempty"`
+	CouldRun string `json:"could_run,omitempty"`
+	Tells    bool   `json:"tells,omitempty"` // somebody gets a mail when it begins
+	Waited   int    `json:"waited_seconds"`
+	UpTo     int    `json:"start_up_to_seconds,omitempty"`
+	Away     int    `json:"away_seconds,omitempty"` // 0: a closed page ends nothing
 	// Platform is that of the phone. An older build-gateway does not say it.
 	Platform string `json:"platform,omitempty"`
 	// IdleSeconds is after how long without a touch the phone ends by itself. The page tells it whom that concerns.
@@ -85,6 +89,7 @@ type State struct {
 
 // Of State.
 const (
+	Waiting = "waiting" // no Mac has it yet
 	Running = "running" // it has shown its picture
 	Ended   = "ended"
 )

@@ -22,6 +22,7 @@ and the outbox (table `mails`). No other service gets an address or a login for 
 | `low` | the GRID last for 4 minutes more while a phone is open | in a day for a workspace | yes |
 | `kept` | the GRID do not suffice for what a phone keeps | in 7 days for a workspace | no: it is about money |
 | `paid` | GRID that somebody bought are in the balance. It goes to the person who placed the order, not to the others of a team; to the owner of the workspace when that account is deleted | for a payment | no: it is about money |
+| `opens` | a phone begins that no connected computer could run before. Only to whoever has pressed "Write me a mail" on its page meanwhile | for an opening | no: it was asked for |
 | `invited` | an operator has invited an address | for an invitation | no: it is about getting in |
 | `opened` | something opens that people have asked for | for a person and a thing, for ever | yes |
 | `leaves` | somebody who looks after ioGrid has set an account to be deleted. It goes to every proven address of the person, and not when they set it themselves | for an address and each time that it is set | no: it is about access |

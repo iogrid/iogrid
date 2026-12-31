@@ -51,6 +51,8 @@ type Demos interface {
 	StartOwned(ctx context.Context, link string, o demos.Opening) (*demos.Started, bool, error)
 	PauseOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
 	EndOwned(ctx context.Context, link string, also func(pgx.Tx) error) error
+	TellOwned(ctx context.Context, link, person string) error
+	ToTell(ctx context.Context) ([]demos.Begins, error)
 	StandOf(ctx context.Context, q demos.Reader, ids []string) (map[string]demos.Stand, error)
 	WithMachine(ctx context.Context, demo string, f func(pgx.Tx, *demos.Machine) error) error
 	SaveWithin() time.Duration
@@ -761,6 +763,15 @@ func (s *Service) Pause(ctx context.Context, workspaceID, id string) error {
 		return err
 	}
 	return s.demos.PauseOwned(ctx, p.link, func(pgx.Tx) error { return nil })
+}
+
+// Tell lets this person have a mail when the phone begins, for which no Mac is connected now.
+func (s *Service) Tell(ctx context.Context, workspaceID, id, user string) error {
+	p, err := s.find(ctx, workspaceID, id)
+	if err != nil {
+		return err
+	}
+	return s.demos.TellOwned(ctx, p.link, user)
 }
 
 // Change gives a phone another name, another size for its next opening, or both. What is empty stays as it is.

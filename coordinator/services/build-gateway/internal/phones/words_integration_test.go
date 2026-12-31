@@ -33,7 +33,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			build_gateway_demo_link_apps.id build_gateway_demo_link_apps.link_id build_gateway_demo_link_apps.why build_gateway_demo_links.app build_gateway_demo_links.artifact
 			build_gateway_demo_links.build_id build_gateway_demo_links.ended_why build_gateway_demo_links.id
 			build_gateway_demo_links.made_with build_gateway_demo_links.platform build_gateway_demo_links.reference_sha256 build_gateway_demo_links.size build_gateway_demo_links.workspace_id
-			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
+			build_gateway_demos.again_key_sha256 build_gateway_demos.apps build_gateway_demos.could_run build_gateway_demos.data_key_sha256 build_gateway_demos.data_url
 			build_gateway_demos.device_key_sha256 build_gateway_demos.ends_why build_gateway_demos.id build_gateway_demos.link_id build_gateway_demos.order_id
 			build_gateway_demos.phone_id build_gateway_demos.reason build_gateway_demos.relay build_gateway_demos.size build_gateway_demos.status
 			build_gateway_demos.viewer_key_sha256 build_gateway_demos.workspace_id build_gateway_files.build_id build_gateway_files.key build_gateway_files.place
@@ -71,7 +71,7 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			program_lines.key_hash program_lines.provider_id
 		`,
 		"goes with its workspace, or 90 days after it has ended. In the workspace of somebody else it is until then the id of a person who is gone, and leads to nobody": `
-			build_gateway_demo_links.made_by build_gateway_demos.person
+			build_gateway_demo_links.made_by build_gateway_demos.person build_gateway_demos.tell
 		`,
 		"goes: vpn.EndAll deletes the devices of the person, and what they have used": `
 			vpn_amounts.device_id vpn_amounts.id vpn_amounts.owner_id vpn_devices.computer_name vpn_devices.id vpn_devices.name vpn_devices.owner_id
