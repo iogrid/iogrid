@@ -631,6 +631,8 @@ pub struct Runner {
     paused: Pause,
     /// See [`Runner::sleeps_when`].
     may_sleep: Box<dyn Fn() -> bool + Send + Sync>,
+    /// See [`Runner::direct_when`].
+    direct: Box<dyn Fn() -> bool + Send + Sync>,
     /// See [`mac::only_dozes`], and when that was seen.
     dozes: Mutex<(Option<SystemTime>, bool)>,
     changes: Arc<dyn Changes>,
@@ -717,6 +719,7 @@ impl Runner {
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             paused: Box::new(|| None),
             may_sleep: Box::new(|| false),
+            direct: Box::new(|| true),
             dozes: Mutex::default(),
             changes: Arc::new(Never),
             tart: Tart::new(settings),
@@ -739,6 +742,14 @@ impl Runner {
     #[must_use]
     pub fn sleeps_when(mut self, may_sleep: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         self.may_sleep = Box::new(may_sleep);
+        self
+    }
+
+    /// Let the visitors of a demo connect straight to this Mac only while `direct` says so: they see the address
+    /// of its owner's home then. Each phone asks once, when it begins.
+    #[must_use]
+    pub fn direct_when(mut self, direct: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.direct = Box::new(direct);
         self
     }
 
@@ -968,8 +979,12 @@ impl Runner {
                 let mut place = None;
                 let mut end = {
                     let work = async {
-                        let ahead = build::Ahead::of(a, attempt, self.limits.ahead);
-                        let job = build::Job { a, attempt, ahead };
+                        let job = build::Job {
+                            a,
+                            attempt,
+                            ahead: build::Ahead::of(a, attempt, self.limits.ahead),
+                            direct: &self.direct,
+                        };
                         let start = self.tart.start(&image, size, &mut vm, logs);
                         let place = &*place.insert(start.await.map_err(End::NotBegun)?);
                         let patience = self.limits.measure;
@@ -1019,8 +1034,12 @@ impl Runner {
                     let work = async {
                         self.native.create(&dir).map_err(End::NotBegun)?;
                         let patience = self.limits.measure;
-                        let ahead = build::Ahead::default();
-                        let job = build::Job { a, attempt, ahead };
+                        let job = build::Job {
+                            a,
+                            attempt,
+                            ahead: build::Ahead::default(),
+                            direct: &self.direct,
+                        };
                         let steps = build::steps(&place, job, logs, &mut made, measured, patience);
                         self.while_there_is_space(&mut full, steps).await
                     };

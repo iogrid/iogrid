@@ -187,6 +187,10 @@ pub struct DaemonConfig {
     /// `keep_awake` does not say that, because every file has it.
     #[serde(default)]
     pub may_sleep: bool,
+    /// Visitors of a demo may connect straight to this Mac, and can then see the address of this home. Its owner
+    /// says no at this Mac, and nobody says it for him. A file from before this has no line for it: yes.
+    #[serde(default = "default_demo_direct")]
+    pub demo_direct: bool,
     /// VPN-542 (#542): VPN module configuration. `None` means
     /// disabled — pure SOCKS5 mode (the legacy default). The CLI
     /// flags `--vpn-svc / --vpn-listen-addr / --stun-server /
@@ -197,6 +201,9 @@ pub struct DaemonConfig {
 
 fn default_web_url() -> String {
     "https://iogrid.org".into()
+}
+fn default_demo_direct() -> bool {
+    true
 }
 fn default_ios_max_builds() -> usize {
     1
@@ -301,6 +308,7 @@ impl Default for DaemonConfig {
             ios_min_free_gb: default_ios_min_free_gb(),
             keep_awake: false,
             may_sleep: false,
+            demo_direct: default_demo_direct(),
             vpn: VpnConfig::default(),
         }
     }
@@ -339,6 +347,18 @@ impl DaemonConfig {
     pub fn stay_awake(&mut self, on: bool) {
         self.keep_awake = on;
         self.may_sleep = !on;
+    }
+
+    /// [`Self::demo_direct`] as it is stored now, so that a word of the owner counts without a new start. While
+    /// the settings are not to be read the address of his home stays hidden: that costs a visitor speed only.
+    fn demo_direct_now(state_dir: &Path) -> bool {
+        match Self::read(state_dir) {
+            Ok(config) => config.demo_direct,
+            Err(e) => {
+                tracing::warn!("the settings cannot be read, no visitor connects straight: {e:#}");
+                false
+            }
+        }
     }
 
     /// Whether it takes builds.
@@ -582,9 +602,12 @@ impl Supervisor {
         let changes = connector.clone();
         let awake = connector.awake().clone();
         let may_sleep = move || awake.may_sleep();
+        let settings_in = config.state_dir.clone();
+        let direct = move || DaemonConfig::demo_direct_now(&settings_in);
         let ios = ios.ok().map(|r| {
             r.pause_when(why)
                 .sleeps_when(may_sleep)
+                .direct_when(direct)
                 .with_changes(changes)
         });
         let builds = ios.as_ref().map(|r| r.workload_types());
@@ -1796,14 +1819,16 @@ mod tests {
         cfg.android_builds = true;
         cfg.share_connection = true;
         cfg.ios_max_builds = 2;
+        cfg.demo_direct = false;
         cfg.save().unwrap();
         let path = dir.path().join("config.toml");
         let body = std::fs::read_to_string(&path).unwrap();
         assert!(body.contains("ios_runner = \"native\"") && body.contains("keep_awake = true"));
+        assert!(!DaemonConfig::demo_direct_now(dir.path()));
         let old: String = body
             .lines()
             .filter(|l| {
-                let new = ["ios_", "android_", "keep_awake", "share_"];
+                let new = ["ios_", "android_", "keep_awake", "share_", "demo_"];
                 !new.iter().any(|begin| l.starts_with(begin))
             })
             .map(|l| format!("{l}\n"))
@@ -1816,6 +1841,9 @@ mod tests {
         assert_eq!(cfg.ios_runner, iogrid_workload_ios::RunnerChoice::Off);
         assert_eq!((cfg.ios_max_builds, cfg.ios_keep_images), (1, 2));
         assert!(!cfg.keep_awake && !cfg.android_builds && !cfg.share_connection);
+        assert!(cfg.demo_direct && DaemonConfig::demo_direct_now(dir.path()));
+        std::fs::write(&path, "demo_direct = \"what").unwrap();
+        assert!(!DaemonConfig::demo_direct_now(dir.path()));
     }
 
     #[tokio::test]
