@@ -378,7 +378,7 @@ CREATE TABLE IF NOT EXISTS build_gateway_demos (
     none_can           BOOLEAN NOT NULL DEFAULT FALSE, -- its order waits, and no connected Mac can run it
     could_run          TEXT NOT NULL DEFAULT '', -- what kind of computer could. '': none of that kind was here lately
     none_at            TIMESTAMPTZ, -- when that was so for the last time. NULL: it never was
-    tell               TEXT NOT NULL DEFAULT '', -- who gets a mail when it begins. '': nobody has asked for one
+    tell               TEXT NOT NULL DEFAULT '', -- who gets a mail when it begins. '': nobody has asked for one, or it was told
     order_done         BOOLEAN NOT NULL DEFAULT FALSE,
     claimed_until      TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- a pod makes the order
     refused_at         TIMESTAMPTZ NOT NULL DEFAULT '-infinity', -- its maker had too many builds, or no credit until one ends

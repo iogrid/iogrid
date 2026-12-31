@@ -231,6 +231,7 @@ UPDATE build_gateway_demos
        none_can = CASE WHEN $7 THEN $6 ELSE none_can END, could_run = CASE WHEN $7 THEN $8 ELSE could_run END,
        none_at = CASE WHEN $6 THEN now() ELSE none_at END,
        begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
+       tell = CASE WHEN NOT $4 AND begun_at < now() - interval '2 minutes' THEN '' ELSE tell END, -- its Mac is gone again, and the mail has left: package news looks once a minute
        status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
  WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
 				v.Status == builds.StatusDispatched && answers, // his Mac makes the machine
