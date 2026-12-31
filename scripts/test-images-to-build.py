@@ -24,7 +24,10 @@ spec.loader.exec_module(tool)
 LIST = yaml.safe_load((ROOT / tool.LIST).read_text())
 SERVICES = {image["service"] for image in LIST["coordinator-ci"]}
 
-# What the made-up programs import. Every program also has shared/log.
+# It has nothing of the shared packages, and its Dockerfile copies its own folder alone.
+ALONE = {"image-roller"}
+
+# What the made-up programs import. Every other program also has shared/log.
 SHARED, PB = "example.org/shared", "example.org/pb"
 IMPORTS = {
     "identity-svc/cmd/identity-svc": [f"{SHARED}/db", f"{PB}/people"],
@@ -76,8 +79,8 @@ def programs():
     for path, imports in IMPORTS.items():
         service = path.partition("/")[0]
         embeds = "migrations/*.sql" if path == "billing-svc/internal/store" else ""
-        files[f"coordinator/services/{path}/{path.rpartition('/')[2]}.go"] = package(path, [f"{SHARED}/log", *imports], embeds)
-        files[f"coordinator/services/{service}/go.mod"] = (
+        files[f"coordinator/services/{path}/{path.rpartition('/')[2]}.go"] = package(path, imports if service in ALONE else [f"{SHARED}/log", *imports], embeds)
+        files[f"coordinator/services/{service}/go.mod"] = f"module example.org/{service}\n\ngo 1.21\n" if service in ALONE else (
             f"module example.org/{service}\n\ngo 1.21\n\nrequire (\n\t{SHARED} v0.0.0\n\t{PB} v0.0.0\n)\n\n"
             f"replace (\n\t{SHARED} => ../../shared\n\t{PB} => ../../internal/pb\n)\n"
         )
@@ -207,6 +210,7 @@ class Images(unittest.TestCase):
         c, s = "coordinator", "coordinator/services"
         store = f"{s}/billing-svc/internal/store"
         every = SERVICES
+        sharing = SERVICES - ALONE
         for what, names, services in (
             ("its own program", [f"{s}/vpn-svc/cmd/vpn-svc/vpn-svc.go"], ["vpn-svc"]),
             ("a new file of its own", [f"{s}/billing-svc/internal/store/new.go"], ["billing-svc"]),
@@ -221,8 +225,8 @@ class Images(unittest.TestCase):
             ("a shared package, also through another", [f"{c}/shared/db/db.go"], ["identity-svc", "billing-svc", "telemetry-svc"]),
             ("a shared package that few have", [f"{c}/shared/mail/mail.go"], ["telemetry-svc"]),
             ("messages between services", [f"{c}/internal/pb/people/people.pb.go"], ["identity-svc", "gateway-bff"]),
-            ("a shared package that all have", [f"{c}/shared/log/log.go"], every),
-            ("the modules of the shared packages", [f"{c}/shared/go.mod"], every),
+            ("a shared package that all have", [f"{c}/shared/log/log.go"], sharing),
+            ("the modules of the shared packages", [f"{c}/shared/go.mod"], sharing),
             ("two changes", [f"{c}/shared/mail/mail.go", "demo-device/kit.sh"], ["telemetry-svc", "build-gateway"]),
             ("a shared package that no program has", [f"{c}/shared/old/old.go"], []),
             ("tests and what they read", [f"{c}/shared/log/log_test.go", f"{store}/testdata/answer.json", f"{s}/billing-svc/README.md"], []),
@@ -234,7 +238,7 @@ class Images(unittest.TestCase):
             # Nobody has said where these belong.
             ("a new folder", [f"{c}/new/new.go"], every),
             ("a new service that is not in the list", [f"{s}/new-svc/cmd/new-svc/main.go"], every),
-            ("an unknown file among the shared packages", [f"{c}/shared/settings.yaml"], every),
+            ("an unknown file among the shared packages", [f"{c}/shared/settings.yaml"], sharing),
             ("an unknown file of a service", [f"{s}/vpn-svc/settings.yaml"], ["vpn-svc"]),
         ):
             with self.subTest(what):
@@ -251,7 +255,7 @@ class Images(unittest.TestCase):
                 f"{s}/identity-svc/cmd/identity-svc/identity-svc.go": lambda text: text.replace(f'\t_ "{SHARED}/db"\n', ""),
                 f"{store}/store.go": lambda text: text.replace(f'\t_ "{SHARED}/db"\n', ""),
             })  # fmt: skip
-            self.expect(every, because="shared/db/db.go")  # nobody can say any more who had it
+            self.expect(sharing, because="shared/db/db.go")  # nobody can say any more who had it
             self.r.round()
         with self.subTest("the websites have not changed in all this"):
             self.expect([], "web-ci")
