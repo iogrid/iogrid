@@ -525,6 +525,8 @@ which not even our services at work could put the two together: that needs crypt
 come later without a change in the app's buttons.
 
 A month is sold only where `IOGRID_VPN_MONTH_SOLD` is `true`: while nobody measures the free share, it would buy nothing.
+Until then nobody is stopped at the free share either (the same variable in `vpn-svc`): it is counted and shown, and whoever
+cannot buy more does not stand before a closed door. Both services get the value at the same time.
 
 ## Before payouts are switched on: a record of its own
 

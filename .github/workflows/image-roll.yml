@@ -2,17 +2,31 @@ name: image-roll
 
 # The job that brings new images to the services, and the line that says whether
 # it does. The job itself runs outside GitHub, which has no access to the cluster.
+# And before it: which images a round on main builds, and how they get into the
+# manifests.
 on:
   push:
     branches: [main]
     paths:
       - 'scripts/*reroll*'
       - 'scripts/deploy-cron-heartbeat.sh'
+      - 'scripts/*images-to-build.py'
+      - '.github/images.yml'
+      - '**/Dockerfile*'
+      - '.github/workflows/coordinator-ci.yml'
+      - '.github/workflows/web-ci.yml'
+      - '.github/workflows/admin-ci.yml'
       - '.github/workflows/image-roll.yml'
   pull_request:
     paths:
       - 'scripts/*reroll*'
       - 'scripts/deploy-cron-heartbeat.sh'
+      - 'scripts/*images-to-build.py'
+      - '.github/images.yml'
+      - '**/Dockerfile*'
+      - '.github/workflows/coordinator-ci.yml'
+      - '.github/workflows/web-ci.yml'
+      - '.github/workflows/admin-ci.yml'
       - '.github/workflows/image-roll.yml'
 
 permissions:
@@ -26,3 +40,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: scripts/test-reroll-resolver.sh
       - run: scripts/test-reroll-cron.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: coordinator/go.work
+          cache: false # its modules are made up and need none
+      - run: scripts/test-images-to-build.py

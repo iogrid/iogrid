@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -37,6 +38,12 @@ func (f *told) Customers(context.Context, int) ([]store.Customer, error) {
 func (f *told) Days(_ context.Context, days int) ([]store.Day, error) {
 	f.days = days
 	return []store.Day{}, nil
+}
+func (f *told) Refusals(_ context.Context, days int) ([]store.Refusal, error) {
+	if days != f.days {
+		return nil, errors.New("other days than those of the traffic")
+	}
+	return []store.Refusal{{Region: "it-milan", Why: store.RefusedNoComputer, Times: 3}}, nil
 }
 
 func TestTraffic_AComputerReportsForItself(t *testing.T) {
@@ -90,8 +97,8 @@ func TestOperator_AsksForWhatIsNamed(t *testing.T) {
 	if strings.Count(body, `"began"`) != mostRows || !strings.Contains(body, `"more":true`) {
 		t.Errorf("a full page does not say that there are more")
 	}
-	if code, _ := get("traffic"); code != http.StatusOK || g.traffic.days != 30 {
-		t.Errorf("%d, %d days", code, g.traffic.days)
+	if code, body := get("traffic"); code != http.StatusOK || g.traffic.days != 30 || !strings.Contains(body, `"region":"it-milan","why":"no_peer","times":3`) {
+		t.Errorf("%d, %d days, %s", code, g.traffic.days, body)
 	}
 	for _, bad := range []string{"connections?customer=x", "connections?machine=x", "connections?before=today", "traffic?days=0", "traffic?days=93"} {
 		if code, _ := get(bad); code != http.StatusBadRequest {

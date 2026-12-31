@@ -78,6 +78,13 @@ suite no-reason services/a integration ''
 echo 'services/a TestIt' >"$TMP/no-reason/not-gated.txt"
 check no-reason 1 "needs '<package> <existing test> | <reason>'"
 
+# Each package is in one part, also one that no part names.
+suite part services/billing-svc/internal/a integration ''
+suite part services/new integration 't.Fatal("part 5")'
+PART=1 check part 0 'ok      services/billing-svc/internal/a: 1 tests passed'
+PART=5 check part 1 'part 5'
+PART=2 check part 1 'no integration-tagged test found'
+
 suite none-found services/unit unit ''
 check none-found 1 'no integration-tagged test found'
 

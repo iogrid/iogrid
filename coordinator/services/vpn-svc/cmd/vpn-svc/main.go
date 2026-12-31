@@ -134,6 +134,7 @@ func main() {
 		defer counts.Close()
 		access.Traffic = store.NewTraffic(counts)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
+		go store.ForgetEveryHour(ctx, counts, logger)
 	}
 	var validator server.APIKeyValidator
 	billingURL := os.Getenv("BILLING_SVC_URL")
@@ -143,6 +144,10 @@ func main() {
 		// tier) on its first connect instead of 401ing forever.
 		billing := server.NewBillingValidator(billingURL, nil)
 		validator = server.NewConsumerRegisteringValidator(billing, billingURL, nil)
+		if os.Getenv("IOGRID_VPN_MONTH_SOLD") != "true" {
+			validator = server.MonthNotSold{Keys: validator}
+			logger.Info("no month is sold, so the free share is counted and stops nobody")
+		}
 		// An account that was never used owns nothing to look at, so the
 		// other routes do not register it.
 		access.Customers = billing

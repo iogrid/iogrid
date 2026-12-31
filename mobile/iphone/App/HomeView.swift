@@ -20,9 +20,10 @@ struct HomeView: View {
 
     var body: some View {
         screen
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(.look)
             .tint(.sun)
-            .sheet(item: $sheet) { page($0).preferredColorScheme(.dark).tint(.sun) }
+            .preferredColorScheme(.look)
+            .sheet(item: $sheet) { page($0).preferredColorScheme(.look).tint(.sun) }
             .task(id: life) {
                 guard life == .active else { return vpn.watch(false) }
                 if !Pictures.isPlaying {
@@ -49,7 +50,7 @@ struct HomeView: View {
             LinearGradient(colors: [.night, Color.dusk.opacity(vpn.isOn ? 0.75 : 0.45), .night], startPoint: .top, endPoint: .bottom)
                 .animation(.easeInOut(duration: 1.2), value: vpn.isOn)
                 .ignoresSafeArea()
-            Globe(places: world.places, chosen: place, here: world.here, phase: vpn.phase, flow: vpn.speed.down + vpn.speed.up, free: free, isIdle: !choices.welcomed, pick: go)
+            Globe(places: world.places, chosen: place, over: through, here: world.here, phase: vpn.phase, flow: vpn.speed.down + vpn.speed.up, free: free, isIdle: !choices.welcomed, pick: go)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 top
@@ -122,7 +123,7 @@ struct HomeView: View {
 
     private var title: LocalizedStringKey {
         switch vpn.phase {
-        case .off: vpn.isKnown ? "You are visible" : " "
+        case .off: vpn.isKnown ? "Where to?" : " "
         case .connecting: "Going to \(vpn.place?.name ?? "")"
         case .on: "You are in \(vpn.place?.name ?? "")"
         case .moving: vpn.hasAsked ? "Moving to \(vpn.place?.name ?? "")" : "Looking for another way"
@@ -133,7 +134,7 @@ struct HomeView: View {
     @ViewBuilder
     private var subtitle: some View {
         switch vpn.phase {
-        case .off: Text(vpn.isKnown ? "Websites see where you really are" : " ")
+        case .off: Text(vpn.isKnown ? "Tap a light and browse from there" : " ")
         case .connecting: Text("One moment")
         case .moving: Text(vpn.hasAsked ? "You stay protected on the way" : "Until then nothing leaves your iPhone")
         case .leaving: Text("One moment")
@@ -213,9 +214,15 @@ struct HomeView: View {
         .accessibilityIdentifier("place")
     }
 
+    /// The first of two computers: the one that is there, or the one that would be taken.
+    private var through: Place? {
+        guard vpn.phase == .off else { return vpn.entry }
+        return choices.isDouble ? place.flatMap { world.entries(to: $0).first } : nil
+    }
+
     private func detail(_ place: Place) -> String {
         var parts = place.city.isEmpty ? [] : [place.countryName]
-        if let way = world.distance(to: place) { parts.append(wayText(way)) }
+        if let through { parts.append(String(localized: "through \(through.name)")) } else if let way = world.distance(to: place) { parts.append(wayText(way)) }
         return parts.joined(separator: " · ")
     }
 
@@ -240,7 +247,7 @@ struct HomeView: View {
                         Text(seen.address).foregroundStyle(Color.soft).lineLimit(1).truncationMode(.middle)
                     } else {
                         ProgressView().controlSize(.mini)
-                        Text("Looking what websites see").foregroundStyle(Color.soft)
+                        Text("Checking your connection").foregroundStyle(Color.soft)
                     }
                     Spacer()
                     Image(systemName: "chevron.forward").foregroundStyle(Color.soft)

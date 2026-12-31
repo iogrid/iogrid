@@ -1,0 +1,41 @@
+name: iphone-ci
+
+# What of the iPhone app can be tried without a Mac: the way through two countries (docs/adr/0026), with real WireGuard
+# at all three ends. The app itself is built and its own tests run by mobile/iphone/scripts/build.sh, on a Mac.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/**"
+      - ".github/workflows/iphone-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/**"
+      - ".github/workflows/iphone-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  entry:
+    name: Through two countries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/go.sum
+      # unsafeptr: the bridge gets its logger from Swift as a number, as upstream does.
+      - run: go vet -unsafeptr=false ./...
+      - run: go test -race ./entry

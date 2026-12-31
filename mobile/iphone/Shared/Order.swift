@@ -11,6 +11,21 @@ struct Order: Codable, Equatable, Sendable {
     /// Of WireGuard, in base64.
     var privateKey: String
     var publicKey: String
+    /// "Through two countries": in at one of these, the nearest first, and out at the place.
+    var entry: Entry?
+
+    struct Entry: Codable, Equatable, Sendable {
+        var places: [String]
+        /// Of its own, so that the two computers cannot tell that it is the same phone. The keys of the order itself are
+        /// not those of a way through one computer either.
+        var privateKey: String
+        var publicKey: String
+    }
+
+    /// The order for the first computer on the way.
+    func into(_ place: String, by entry: Entry) -> Order {
+        Order(place: place, shield: shield, account: account, customer: customer, privateKey: entry.privateKey, publicKey: entry.publicKey)
+    }
 
     static let key = "order"
 
@@ -21,9 +36,9 @@ struct Order: Codable, Equatable, Sendable {
         self = order
     }
 
-    init(place: String, shield: Shield, account: String, customer: String, privateKey: String, publicKey: String) {
+    init(place: String, shield: Shield, account: String, customer: String, privateKey: String, publicKey: String, entry: Entry? = nil) {
         (self.place, self.shield, self.account) = (place, shield, account)
-        (self.customer, self.privateKey, self.publicKey) = (customer, privateKey, publicKey)
+        (self.customer, self.privateKey, self.publicKey, self.entry) = (customer, privateKey, publicKey, entry)
     }
 
     /// iOS may start a tunnel with the values of an earlier start after they were saved anew, so the values of this
@@ -42,19 +57,23 @@ enum Message: Codable, Sendable {
 /// What a tunnel that runs says to the app.
 struct Report: Codable, Equatable, Sendable {
     var place: String
+    /// The first computer, where there are two.
+    var entry: String?
     var since: Date
     /// Bytes since the start, over every place.
     var received: UInt64
     var sent: UInt64
     /// The tunnel looks for another computer at this moment. Nothing gets out beside it.
     var moving: Bool
+    /// Both ends have mixed in a second key that a quantum computer does not open.
+    var hasSecondKey: Bool
     /// Why the last order was not carried out.
     var problem: Problem?
 }
 
 /// What can go wrong, as a person sees it. The numbers go through iOS from the tunnel to the app.
 enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, LocalizedError {
-    case nobodyThere = 1, shareUsed, noAnswer, offline, serviceDown, notAllowed, broken, locked, silent
+    case nobodyThere = 1, shareUsed, noAnswer, offline, serviceDown, notAllowed, broken, locked, silent, noEntry
 
     static let errorDomain = "io.iogrid.tunnel"
     var errorCode: Int { rawValue }
@@ -88,6 +107,7 @@ enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, Localized
         case .broken: String(localized: "That did not work")
         case .locked: String(localized: "Unlock your iPhone once")
         case .silent: String(localized: "No internet through this place")
+        case .noEntry: String(localized: "No first computer is there")
         }
     }
 
@@ -102,6 +122,7 @@ enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, Localized
         case .broken: String(localized: "Try once more. If it stays so, restart the iPhone.")
         case .locked: String(localized: "Then ioGrid can connect.")
         case .silent: String(localized: "Its computer is there and nothing comes back. Pick another place.")
+        case .noEntry: String(localized: "Try again in a minute, or switch “Through two countries” off under Protection.")
         }
     }
 

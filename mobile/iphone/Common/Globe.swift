@@ -6,6 +6,8 @@ enum Phase: Equatable { case off, connecting, on, moving, leaving }
 struct Globe: View {
     var places: [Place]
     var chosen: Place?
+    /// The first computer, when the way goes through two countries.
+    var over: Place?
     var here: Point?
     var phase: Phase
     /// Bytes in a second, for the sparks on the way.
@@ -24,7 +26,7 @@ struct Globe: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: isCalm ? 1 / 30 : 1 / 120, paused: life != .active)) { time in
             Canvas { context, size in
-                scene.show(places: places, chosen: chosen, here: here, phase: phase, flow: flow, free: free, isIdle: isIdle, still: still)
+                scene.show(places: places, chosen: chosen, over: over, here: here, phase: phase, flow: flow, free: free, isIdle: isIdle, still: still)
                 scene.step(to: time.date.timeIntervalSinceReferenceDate)
                 scene.draw(in: context, size: size)
             }
@@ -59,6 +61,7 @@ final class GlobeScene {
     private var spots: [Spot] = []
     private var chosen: Place?
     private var here: Point?
+    private var over: Place?
     private var phase = Phase.off
     private var flow = 0.0
     private var free = 0.0...1.0
@@ -89,7 +92,7 @@ final class GlobeScene {
 
     // MARK: what goes on
 
-    func show(places: [Place], chosen: Place?, here: Point?, phase: Phase, flow: Double, free: ClosedRange<Double>, isIdle: Bool, still: Bool) {
+    func show(places: [Place], chosen: Place?, over: Place?, here: Point?, phase: Phase, flow: Double, free: ClosedRange<Double>, isIdle: Bool, still: Bool) {
         if places.count != spots.count || places.first != spots.first?.place {
             spots = places.compactMap { place in place.point.map { Spot(place: place, at: Self.onEarth($0.latitude, $0.longitude)) } }
         }
@@ -99,6 +102,10 @@ final class GlobeScene {
             self.chosen = chosen
             self.phase = phase
             face()
+        }
+        if over != self.over {
+            self.over = over
+            way = 0
         }
         if self.here != here {
             self.here = here
@@ -224,7 +231,7 @@ final class GlobeScene {
             Gradient(stops: [.init(color: glow.opacity(0.26), location: 0.66), .init(color: glow.opacity(0.07), location: 0.8), .init(color: .clear, location: 1)]),
             center: center, startRadius: 0, endRadius: radius * 1.45))
         context.fill(disc, with: .radialGradient(
-            Gradient(colors: [Color(red: 0.05, green: 0.17, blue: 0.21), Color(red: 0.02, green: 0.06, blue: 0.08)]),
+            Gradient(colors: [Look.now.earthNear, Look.now.earthFar]),
             center: CGPoint(x: center.x - radius * 0.35, y: center.y - radius * 0.45), startRadius: 0, endRadius: radius * 1.7))
 
         land(in: context)
@@ -265,11 +272,11 @@ final class GlobeScene {
             let edge = min(1, p.z * 3)
             let at = CGPoint(x: p.x, y: p.y)
             context.fill(circle(at, halo), with: .radialGradient(
-                Gradient(colors: [.sun.opacity((isChosen ? 0.6 : 0.42) * edge), .clear]), center: at, startRadius: 0, endRadius: halo))
-            context.fill(circle(at, size), with: .color((isChosen ? Color.white : .sunLight).opacity(edge)))
+                Gradient(colors: [.lamp.opacity((isChosen ? 0.6 : 0.42) * edge), .clear]), center: at, startRadius: 0, endRadius: halo))
+            context.fill(circle(at, size), with: .color((isChosen ? Color.spark : Look.now.isLight ? .lamp : .lampLight).opacity(edge)))
             if isChosen, !still, phase == .connecting || phase == .moving {
                 let wave = (now * 0.9).truncatingRemainder(dividingBy: 1)
-                context.stroke(circle(at, 6 + 34 * wave), with: .color(.sun.opacity((1 - wave) * edge)), lineWidth: 1.5)
+                context.stroke(circle(at, 6 + 34 * wave), with: .color(.lamp.opacity((1 - wave) * edge)), lineWidth: 1.5)
             }
         }
     }
@@ -279,21 +286,37 @@ final class GlobeScene {
         let p = project(Self.onEarth(here.latitude, here.longitude))
         guard p.z > 0 else { return }
         let at = CGPoint(x: p.x, y: p.y)
-        context.stroke(circle(at, 5), with: .color(.white.opacity(min(1, p.z * 3))), lineWidth: 1.5)
-        context.fill(circle(at, 2), with: .color(.white.opacity(min(1, p.z * 3))))
+        context.stroke(circle(at, 5), with: .color(Color.spark.opacity(min(1, p.z * 3))), lineWidth: 1.5)
+        context.fill(circle(at, 2), with: .color(Color.spark.opacity(min(1, p.z * 3))))
+    }
+
+    /// One arc above the ground.
+    private struct Leg {
+        let from, to: SIMD3<Double>
+        let angle, height: Double
+
+        init?(from: SIMD3<Double>, to: SIMD3<Double>) {
+            angle = acos(max(-1, min(1, (from * to).sum())))
+            guard angle > 0.02 else { return nil }
+            (self.from, self.to) = (from, to)
+            // A way around the earth stays low: a high one would run through the words above the globe.
+            height = angle < 1.6 ? 0.07 + angle * 0.1 : max(0.035, 0.23 - (angle - 1.6) * 0.4)
+        }
+
+        func at(_ t: Double) -> SIMD3<Double> {
+            (from * sin((1 - t) * angle) + to * sin(t * angle)) / sin(angle) * (1 + height * sin(.pi * t))
+        }
     }
 
     /// The way from the phone to the place, above the ground, with a spark for what is under way.
     private func journey(in context: GraphicsContext) {
         guard let here, let there = chosen?.point else { return }
-        let (a, b) = (Self.onEarth(here.latitude, here.longitude), Self.onEarth(there.latitude, there.longitude))
-        let angle = acos(max(-1, min(1, (a * b).sum())))
-        guard angle > 0.02 else { return }
-        // A way around the earth stays low: a high one would run through the words above the globe.
-        let height = angle < 1.6 ? 0.07 + angle * 0.1 : max(0.035, 0.23 - (angle - 1.6) * 0.4)
+        let stops = [here, over?.point, there].compactMap { $0 }.map { Self.onEarth($0.latitude, $0.longitude) }
+        let legs = zip(stops, stops.dropFirst()).compactMap { Leg(from: $0, to: $1) }
+        guard !legs.isEmpty else { return }
         func on(_ t: Double) -> SIMD3<Double> {
-            let p = (a * sin((1 - t) * angle) + b * sin(t * angle)) / sin(angle)
-            return project(p * (1 + height * sin(.pi * t)))
+            let i = min(legs.count - 1, Int(t * Double(legs.count)))
+            return project(legs[i].at(t * Double(legs.count) - Double(i)))
         }
         func isSeen(_ p: SIMD3<Double>) -> Bool { p.z > 0 || hypot(p.x - center.x, p.y - center.y) > radius }
         let steps = 72
@@ -309,8 +332,8 @@ final class GlobeScene {
         }
         let (from, to) = (on(0), on(1))
         let shade = GraphicsContext.Shading.linearGradient(
-            Gradient(colors: [.white.opacity(0.75), .sun]), startPoint: CGPoint(x: from.x, y: from.y), endPoint: CGPoint(x: to.x, y: to.y))
-        context.stroke(line, with: .color(.sun.opacity(0.22)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+            Gradient(colors: [Color.spark.opacity(0.75), .lamp]), startPoint: CGPoint(x: from.x, y: from.y), endPoint: CGPoint(x: to.x, y: to.y))
+        context.stroke(line, with: .color(.lamp.opacity(0.22)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
         context.stroke(line, with: shade, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
         guard phase == .on, way >= 1, !still else { return }
         for i in 0..<4 {
@@ -319,8 +342,8 @@ final class GlobeScene {
             let p = on(t)
             guard isSeen(p) else { continue }
             let at = CGPoint(x: p.x, y: p.y)
-            context.fill(circle(at, 7), with: .radialGradient(Gradient(colors: [.white.opacity(0.8), .clear]), center: at, startRadius: 0, endRadius: 7))
-            context.fill(circle(at, 1.8), with: .color(.white))
+            context.fill(circle(at, 7), with: .radialGradient(Gradient(colors: [Color.spark.opacity(0.8), .clear]), center: at, startRadius: 0, endRadius: 7))
+            context.fill(circle(at, 1.8), with: .color(.spark))
         }
     }
 

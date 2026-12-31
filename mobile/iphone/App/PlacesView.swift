@@ -82,7 +82,7 @@ struct PlacesView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(choices.isFavourite(place) ? "Remove from favourites" : "Add to favourites")
         }
-        .listRowBackground(Color.white.opacity(0.06))
+        .listRowBackground(Color.veil.opacity(0.06))
         .sensoryFeedback(.selection, trigger: choices.isFavourite(place))
     }
 }

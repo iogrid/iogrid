@@ -21,6 +21,7 @@ type Traffic interface {
 	Connections(ctx context.Context, w store.Which) ([]store.Connection, error)
 	Customers(ctx context.Context, limit int) ([]store.Customer, error)
 	Days(ctx context.Context, days int) ([]store.Day, error)
+	Refusals(ctx context.Context, days int) ([]store.Refusal, error)
 }
 
 const (
@@ -81,7 +82,12 @@ func MountTraffic(h chi.Router, t Traffic) {
 			respondFault(w, r, err)
 			return
 		}
-		say(w, map[string]any{"at": time.Now().UTC(), "days": all})
+		refusals, err := t.Refusals(r.Context(), days)
+		if err != nil {
+			respondFault(w, r, err)
+			return
+		}
+		say(w, map[string]any{"at": time.Now().UTC(), "days": all, "refusals": refusals})
 	})
 }
 

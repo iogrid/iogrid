@@ -1,0 +1,190 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Connect ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "فعّل ${applicationName}",
+              "اذهب إلى ${place} مع ${applicationName}",
+              "وصّل ${applicationName}"
+            ]
+          }
+        },
+        "de": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName} verbinden",
+              "Verbinde ${applicationName}",
+              "Geh nach ${place} mit ${applicationName}",
+              "Schalte ${applicationName} ein"
+            ]
+          }
+        },
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Connect ${applicationName}",
+              "Go to ${place} with ${applicationName}",
+              "Switch ${applicationName} on"
+            ]
+          }
+        },
+        "es": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Conecta ${applicationName}",
+              "Conectar ${applicationName}",
+              "Ve a ${place} con ${applicationName}",
+              "Enciende ${applicationName}"
+            ]
+          }
+        },
+        "fr": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Connecte ${applicationName}",
+              "Connecter ${applicationName}",
+              "Va à ${place} avec ${applicationName}",
+              "Active ${applicationName}"
+            ]
+          }
+        },
+        "tr": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName} ile bağlan",
+              "${applicationName} bağlan",
+              "${applicationName} ile ${place} konumuna git",
+              "${applicationName} aç"
+            ]
+          }
+        }
+      }
+    },
+    "Disconnect ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "أوقف ${applicationName}",
+              "افصل ${applicationName}"
+            ]
+          }
+        },
+        "de": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName} trennen",
+              "Trenne ${applicationName}",
+              "Schalte ${applicationName} aus"
+            ]
+          }
+        },
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Disconnect ${applicationName}",
+              "Switch ${applicationName} off"
+            ]
+          }
+        },
+        "es": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Desconecta ${applicationName}",
+              "Desconectar ${applicationName}",
+              "Apaga ${applicationName}"
+            ]
+          }
+        },
+        "fr": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Déconnecte ${applicationName}",
+              "Déconnecter ${applicationName}",
+              "Désactive ${applicationName}"
+            ]
+          }
+        },
+        "tr": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName} bağlantısını kes",
+              "${applicationName} kapat"
+            ]
+          }
+        }
+      }
+    },
+    "Where am I with ${applicationName}": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "أين أنا مع ${applicationName}"
+            ]
+          }
+        },
+        "de": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Wo bin ich mit ${applicationName}"
+            ]
+          }
+        },
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Where am I with ${applicationName}"
+            ]
+          }
+        },
+        "es": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Dónde estoy con ${applicationName}"
+            ]
+          }
+        },
+        "fr": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Où suis-je avec ${applicationName}"
+            ]
+          }
+        },
+        "tr": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName} ile neredeyim"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

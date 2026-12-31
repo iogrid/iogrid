@@ -313,12 +313,16 @@ function Opens({ state, progress, happens, held, late, away, name, onStop }: Vie
   const kind = platformOf(state ?? {}) ?? phone?.platform;
   // The page looks each second, so this is as old as that.
   const waited = state?.state === "waiting" ? state.waited_seconds + (Date.now() - state.at) / 1000 : 0;
-  if (state?.state === "waiting" && (aheadOf(state) || waited > A_LINE))
+  if (state?.state === "waiting" && (state.none_can || aheadOf(state) || waited > A_LINE))
     return (
       <Told
         title={inLine(state)}
         tab={null} // the player says it
-        text={`${name} opens by itself. Keep this page open so long, it keeps your place. ${FREE_YET}`}
+        text={
+          state.none_can
+            ? `The one that can is off or asleep. Come back later, or keep this page open: ${name} opens by itself when it is back. ${FREE_YET}`
+            : `${name} opens by itself. Keep this page open so long, it keeps your place. ${FREE_YET}`
+        }
         after={
           <p className="small soft mt-4">
             You have been waiting for <Countdown from={state.waited_seconds} at={state.at} up />.{asleep(held)}

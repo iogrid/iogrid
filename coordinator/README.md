@@ -94,12 +94,12 @@ go vet ./...
 go test ./...
 ```
 
-Cross-arch container build (matches CI):
+Container build (matches CI, for amd64 only):
 
 ```
 docker buildx build \
   -f coordinator/services/identity-svc/Dockerfile \
-  --platform linux/amd64,linux/arm64 \
+  --platform linux/amd64 \
   --tag ghcr.io/iogrid/identity-svc:dev \
   .
 ```
@@ -139,11 +139,15 @@ controller is.
 
 1. **go-quality** — golangci-lint + per-module `go vet`, `go test`,
    `go build`.
-2. **docker** — matrix build (11 services + the antiabuse transparency-report
-   CronJob image, each multi-arch amd64 + arm64), pushed to both
-   `ghcr.io/iogrid/<svc>` and `harbor.openova.io/iogrid/<svc>` with SHA +
-   (on `main`) `latest` tags, then the matching `infra/k8s/base/<svc>`
-   manifest is rewritten with the fresh digest.
+2. **docker** — matrix build of the images in `.github/images.yml` for amd64. On
+   `main` only those are built that something changed for since the commit whose
+   image the manifest names (`scripts/images-to-build.py`: the Dockerfile, the
+   packages of the program, the workflow; in doubt, built). So the round after
+   one that was cancelled or failed makes up for it. They are pushed to both
+   `ghcr.io/iogrid/<svc>` and `harbor.openova.io/iogrid/<svc>` with the tags
+   `sha-<full commit>`, `main` and `latest`, then the matching
+   `infra/k8s/base/<svc>` manifest is rewritten with the fresh digest. A pull
+   request builds all of them and pushes none.
 
 `.github/workflows/coordinator-integration.yml` runs every test behind the
 `integration` build tag against a real Postgres (`scripts/go-integration.sh`).

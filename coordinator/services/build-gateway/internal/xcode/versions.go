@@ -66,7 +66,8 @@ const DefaultVersion = "latest"
 const Latest = "26.5"
 
 // others are taken for a build that names no version by a Mac that cannot have Latest, for
-// example because its macOS is older than that of the image.
+// example because its macOS is older than that of the image. Each has the same iOS as Latest: what a kept phone has
+// saved goes back into the same iOS or a newer one, and a phone is opened with any of these.
 var others = []string{"26.6"}
 
 // Image is a version with its Tart image.

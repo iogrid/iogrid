@@ -46,6 +46,10 @@ beforeEach(() => {
       sent.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
       return put;
     }
+    if (url.endsWith("/removal")) {
+      sent.push({ url, method: init?.method, body: init?.body });
+      return new Response(null, { status: 204 });
+    }
     if (url.endsWith("/programs")) return Response.json({ machines: [] });
     return earned(url);
   }));
@@ -87,7 +91,7 @@ describe("all machines", () => {
       expect.stringContaining("Waits for a yes."),
       expect.stringContaining("Waits for a yes."),
       expect.stringContaining("May not work with private apps."),
-      expect.stringContaining("Removed by its owner."),
+      expect.stringContaining("Taken out."),
       expect.stringContaining("Not yet: too old."),
       expect.stringContaining("May work."),
     ]);
@@ -193,6 +197,32 @@ describe("one machine", () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     await waitFor(() => expect(answer).not.toHaveAttribute("aria-busy", "true"));
     expect(screen.getByLabelText("What its owner reads")).toHaveValue("ok");
+  });
+
+  const silent = () => ({ lastSeenAt: new Date(Date.now() - 25 * 3_600_000).toISOString() });
+  const inSheet = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+
+  it("takes out one that nobody has heard of for a day", async () => {
+    macs = [mac(1, silent())];
+    await open();
+    fireEvent.click(button("Take it out"));
+    fireEvent.click(inSheet("Not now"));
+    expect(sent).toEqual([]);
+    fireEvent.click(button("Take it out"));
+    fireEvent.click(inSheet("Take it out"));
+    expect(await screen.findByText("Mac 1 is taken out.")).toBeInTheDocument();
+    expect(sent.map((s) => [s.method, s.url])).toEqual([["POST", `/api/v1/admin/providers/${id(1)}/removal`]]);
+  });
+
+  it("does not take out one that is there, or is back since the page was opened", async () => {
+    macs = [mac(1, silent())];
+    await open();
+    fireEvent.click(button("Take it out"));
+    macs = [mac(1, { lastSeenAt: new Date().toISOString() })];
+    fireEvent.click(inSheet("Take it out"));
+    expect(await screen.findByText("Mac 1 is back, so it stays.")).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Take it out" })).toBeNull());
   });
 
   it("leads to its owner by a number, and shows live what it is given to do", async () => {

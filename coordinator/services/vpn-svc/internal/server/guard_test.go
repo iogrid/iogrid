@@ -225,7 +225,7 @@ func TestGuard_LegitimateCallers(t *testing.T) {
 		// customer: CLI and SDK with a bearer key, iOS app with X-API-Key
 		{"GET", "/v1/vpn/sessions/{sessionID}", auth, own, ""},
 		{"GET", "/v1/vpn/sessions/{sessionID}", "X-API-Key", keyOne, ""},
-		{"POST", "/v1/vpn/sessions/{sessionID}/bind-customer-wg-key", auth, own, `{"customer_wg_public_key":"k2"}`},
+		{"POST", "/v1/vpn/sessions/{sessionID}/bind-customer-wg-key", auth, own, `{"customer_wg_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="}`},
 		{"POST", "/v1/vpn/sessions/{sessionID}/refresh", auth, own, `{"bytes_in":1}`},
 		{"POST", "/v1/vpn/sessions/{sessionID}/failover", auth, own, `{}`},
 		{"GET", "/v1/vpn/customers/{customerID}/sessions", auth, own, ""},
@@ -307,7 +307,7 @@ func TestCustomersGetPublicAddressesOfAProviderOnly(t *testing.T) {
 func TestGuard_SessionRequestNeedsAKey(t *testing.T) {
 	g := bootGuarded(t, twoKeys{}, svcToken)
 	body := func(key string) string {
-		return `{"customer_id":"` + uuid.NewString() + `","region":"us-east-1","client_public_key":"k","api_key":"` + key + `"}`
+		return `{"customer_id":"` + uuid.NewString() + `","region":"us-east-1","client_public_key":"cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4=","api_key":"` + key + `"}`
 	}
 	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile"} {
 		for _, key := range []string{"", "made-up"} {

@@ -4,13 +4,13 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 
-import { Button, ButtonLink, Facts, Head, Input, Section, Trouble } from "@/design";
+import { Button, ButtonLink, Details, Facts, Head, Input, Section, Trouble } from "@/design";
 import { formatBytes } from "@/lib/format";
 import { useNow } from "@/lib/look";
 import { ago, count } from "@/lib/words";
 
 import {
-  type Account, both, type Computer, type Connection, does, kindName, type Network as Net, pageOfComputer, pageOfCustomer, placeName, useAccounts,
+  type Account, both, type Computer, type Connection, does, kindName, type Network as Net, pageOfComputer, pageOfCustomer, placeName, type Refusal, useAccounts,
   useComputers, useConnections, useOrders, useVpnDays, useWorkDays, type VpnCustomer, whose, type WorkOrder,
 } from "./data";
 import { Days } from "./days";
@@ -33,9 +33,14 @@ export function Network() {
   return (
     <>
       <Head title="Network" lead="Who provides, who uses it, and what goes through.">
-        <ButtonLink href="/network/log" look="line">
-          What administrators did
-        </ButtonLink>
+        <div className="row">
+          <ButtonLink href="/network/reports" look="line">
+            Reports
+          </ButtonLink>
+          <ButtonLink href="/network/log" look="line">
+            What administrators did
+          </ButtonLink>
+        </div>
       </Head>
       <div className="sec end">
         {failed ? <Trouble>Not all of it could be loaded: {failed}</Trouble> : null}
@@ -107,12 +112,42 @@ function Flow() {
           <>
             <Days title="VPN traffic" days={vpn.data.days.map((d) => ({ day: d.day, value: d.bytes_in + d.bytes_out }))} words={formatBytes} />
             <Days title="VPN connections" days={vpn.data.days.map((d) => ({ day: d.day, value: d.connections }))} words={(n) => n.toLocaleString("en-US")} />
+            {vpn.data.refusals ? <Days title="Asked for the VPN and did not get it" days={vpn.data.refusals.map((r) => ({ day: r.day, value: r.times }))} words={(n) => n.toLocaleString("en-US")} /> : null}
           </>
         ) : null}
         {work.data ? <Days title="Orders of builds and programs" days={work.data.days.map((d) => ({ day: d.day, value: d.orders }))} words={(n) => n.toLocaleString("en-US")} /> : null}
         {work.data ? <Days title="Orders that failed" days={work.data.days.map((d) => ({ day: d.day, value: d.failed }))} words={(n) => n.toLocaleString("en-US")} /> : null}
       </div>
+      {vpn.data?.refusals?.length ? <Refused all={vpn.data.refusals} /> : null}
     </Section>
+  );
+}
+
+const NO: Record<string, string> = {
+  no_peer: "no computer was there",
+  share_used: "the free share of the month was used up",
+  internal_error: "a fault of ours",
+};
+
+/** Where and why somebody asked for the VPN and did not get it, the most frequent first. */
+function Refused({ all }: { all: Refusal[] }) {
+  const sums = new Map<string, Refusal>();
+  for (const r of all) {
+    const key = `${r.region} ${r.why}`;
+    sums.set(key, { ...r, times: (sums.get(key)?.times ?? 0) + r.times });
+  }
+  return (
+    <Details title="Where and why somebody did not get the VPN">
+      <Table label="Did not get the VPN" heads={["Place", "Why", "Times"]} ends={1}>
+        {[...sums.values()].sort((a, b) => b.times - a.times).map((r) => (
+          <tr key={`${r.region} ${r.why}`} data-testid="refusal">
+            <th scope="row">{placeName(r.region) || "a place that we do not have"}</th>
+            <td>{NO[r.why] ?? r.why.replace(/_/g, " ")}</td>
+            <td className="n">{r.times.toLocaleString("en-US")}</td>
+          </tr>
+        ))}
+      </Table>
+    </Details>
   );
 }
 
@@ -195,7 +230,7 @@ export function Connections({ all, names, accounts, now, none, without }: ListPr
       <Table label="Connections" heads={[...left(without, "Customer", "Computer"), "Place", "Began", "State", "Sent and received"]} ends={1}>
         {rows.map((c) => (
           <tr key={c.id} data-testid="connection">
-            {without === "customer" ? null : <td><Who id={c.customer} accounts={accounts} /></td>}
+            {without === "customer" ? null : <td>{c.customer ? <Who id={c.customer} accounts={accounts} /> : "Forgotten"}</td>}
             {without === "computer" ? null : <td><Where id={c.machine} names={names} /></td>}
             <td>{placeName(c.region)}</td>
             <td>{ago(c.began, now)}</td>

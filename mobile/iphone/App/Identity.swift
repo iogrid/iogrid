@@ -10,6 +10,14 @@ struct Identity {
     let customer: String
     let privateKey: String
     let publicKey: String
+    /// For the way through two computers, one for each: the first cannot tell the second whom it has, and the second
+    /// cannot tell that it has had this phone without the first one between.
+    let entry: Pair
+    let exit: Pair
+
+    struct Pair {
+        let privateKey, publicKey: String
+    }
 
     var shown: String { stride(from: 0, to: number.count, by: 4).map { String(number.dropFirst($0).prefix(4)) }.joined(separator: " ") }
 
@@ -29,20 +37,31 @@ struct Identity {
             number = Self.number(from: (0..<8).map { _ in UInt8.random(in: .min ... .max) })
             Keychain.keep(number, as: "iogrid.account.number")
         }
-        let place = "io.iogrid.device.wg.privateKey"
-        let key: Curve25519.KeyAgreement.PrivateKey
-        if let kept = UserDefaults.standard.string(forKey: place).flatMap({ Data(base64Encoded: $0) }),
-           let old = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: kept) {
-            key = old
-        } else {
-            key = .init()
-            UserDefaults.standard.set(key.rawRepresentation.base64EncodedString(), forKey: place)
-        }
+        let alone = try pair(at: "io.iogrid.device.wg.privateKey")
         let me = Identity(
-            number: number, customer: customer(of: number), privateKey: key.rawRepresentation.base64EncodedString(),
-            publicKey: key.publicKey.rawRepresentation.base64EncodedString())
+            number: number, customer: customer(of: number), privateKey: alone.privateKey, publicKey: alone.publicKey,
+            entry: try pair(at: "io.iogrid.device.wg.entryPrivateKey"), exit: try pair(at: "io.iogrid.device.wg.exitPrivateKey"))
         known = me
         return me
+    }
+
+    private static func pair(at place: String) throws -> Pair {
+        let key = try key(at: place)
+        return Pair(privateKey: key.rawRepresentation.base64EncodedString(), publicKey: key.publicKey.rawRepresentation.base64EncodedString())
+    }
+
+    /// The key that lies there, or a new one. The first version of the app kept its key in the settings, and those go
+    /// into a backup of the iPhone: from there it moves into the keychain.
+    private static func key(at place: String) throws -> Curve25519.KeyAgreement.PrivateKey {
+        let settings = UserDefaults.standard, inSettings = settings.string(forKey: place)
+        let kept = try Keychain.read(place) ?? inSettings
+        let old = kept.flatMap { Data(base64Encoded: $0) }.flatMap { try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: $0) }
+        let key = old ?? Curve25519.KeyAgreement.PrivateKey()
+        if old == nil || inSettings != nil {
+            Keychain.keep(key.rawRepresentation.base64EncodedString(), as: place)
+            settings.removeObject(forKey: place)
+        }
+        return key
     }
 
     static func number(from bytes: [UInt8]) -> String {

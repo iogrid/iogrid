@@ -82,6 +82,13 @@ func TestDemo_WholeWay(t *testing.T) {
 			t.Errorf("behind %d builds: %+v", n, st)
 		}
 	}
+	for _, none := range []bool{true, false} { // the Mac that can run it goes to sleep, and comes back
+		e.macs.SetState(order, workloadclient.State{Status: "queued", BuildsBefore: new(int), BuildsBeforeNext: new(int), NoneCan: none})
+		e.round()
+		if st := e.state(d); st.State != Waiting || st.NoneCan != none {
+			t.Errorf("no connected Mac can run it, %t: %+v", none, st)
+		}
+	}
 	// His Mac makes the machine: he waits for nobody any more. If it gives the order back, he does.
 	for _, c := range []struct {
 		status string

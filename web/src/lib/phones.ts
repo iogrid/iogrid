@@ -420,6 +420,7 @@ export function aheadOf({ machine, place, builds_before }: DemoState): number | 
 
 /** What he waits for, as a headline. */
 export function inLine(s: DemoState): string {
+  if (s.none_can) return `No connected ${s.platform === "android" ? "computer" : "Mac"} can open it right now.`;
   const n = aheadOf(s);
   if (n) return n === 1 ? "One is before you." : `${NUMBERS[n] ?? n} are before you.`;
   return s.machine ? "We wait for a free Mac." : "You are next.";

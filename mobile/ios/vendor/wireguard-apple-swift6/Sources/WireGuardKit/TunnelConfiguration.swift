@@ -7,6 +7,8 @@ public final class TunnelConfiguration {
     public var name: String?
     public var interface: InterfaceConfiguration
     public let peers: [PeerConfiguration]
+    /// iogrid: the tunnel to a first computer, through which this one goes. It has one address and one peer.
+    public var entry: TunnelConfiguration?
 
     public init(name: String?, interface: InterfaceConfiguration, peers: [PeerConfiguration]) {
         self.interface = interface
@@ -25,6 +27,7 @@ extension TunnelConfiguration: Equatable {
     public static func == (lhs: TunnelConfiguration, rhs: TunnelConfiguration) -> Bool {
         return lhs.name == rhs.name &&
             lhs.interface == rhs.interface &&
-            Set(lhs.peers) == Set(rhs.peers)
+            Set(lhs.peers) == Set(rhs.peers) &&
+            lhs.entry == rhs.entry
     }
 }

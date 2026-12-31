@@ -42,7 +42,8 @@ fi
     CONFIGURATION_BUILD_DIR="$out" CONFIGURATION_TEMP_DIR="$PWD/build/wireguard"
 } >build/wireguard.log 2>&1 &
 wireguard=$!
-xcrun --sdk macosx swiftc -o build/test Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Month.swift tests/main.swift
+tests=(Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Month.swift tests/main.swift)
+xcrun --sdk macosx swiftc -o build/test "${tests[@]}"
 build/test
 part "tests"
 wait $wireguard || { tail -n 30 build/wireguard.log; exit 1; }
@@ -57,15 +58,20 @@ says() { plutil -extract "$1" raw "$2/Info.plist"; }
 
 if [ "$what" = pictures ]; then
   wait $boot || { tail -n 20 build/simulator.log; exit 1; }
+  # Once more in the system of an iPhone: what this Mac is too old for is tried there.
+  xcrun --sdk iphonesimulator swiftc -target arm64-apple-ios18.0-simulator -o build/test-iphone "${tests[@]}"
+  xcrun simctl spawn "$phone" "$PWD/build/test-iphone"
+  part "tests on iOS"
   xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
   xcrun simctl install "$phone" "$app"
+  ditto -c -k --keepParent "$app" build/iogrid.app.zip # for a phone in the browser, on which somebody tries it
   part "simulator"
   xcrun simctl spawn "$phone" log stream --level error --predicate 'process == "iogrid"' >build/app.log 2>&1 &
   for scene in "${@:-off}"; do
-    IFS=: read -r name at tongue <<<"$scene"
-    started=$(SIMCTL_CHILD_TZ=Asia/Dubai xcrun simctl launch --terminate-running-process "$phone" io.iogrid.app -AppleLanguages "(${tongue:-en})" -AppleLocale "${tongue:-en}_OM" -scene "$name" -at "${at:-ch-zurich}" -recent "(fr-paris,jp-tokyo)" -favourites "(ch-zurich,us-california)")
+    IFS=: read -r name at tongue look <<<"$scene"
+    started=$(SIMCTL_CHILD_TZ=Asia/Dubai xcrun simctl launch --terminate-running-process "$phone" io.iogrid.app -AppleLanguages "(${tongue:-en})" -AppleLocale "${tongue:-en}_OM" -scene "$name" ${look:+-look "$look"} -at "${at:-ch-zurich}" -recent "(fr-paris,jp-tokyo)" -favourites "(ch-zurich,us-california)")
     sleep "${WAIT:-6}"
-    xcrun simctl io "$phone" screenshot --type=jpeg "build/$name${at:+-$at}${tongue:+-$tongue}.jpg" 2>/dev/null
+    xcrun simctl io "$phone" screenshot --type=jpeg "build/$name${at:+-$at}${tongue:+-$tongue}${look:+-look$look}.jpg" 2>/dev/null
     kill -0 "${started##*: }" || { echo "the app ended after its start: $started"; exit 1; }
   done
   part "pictures"

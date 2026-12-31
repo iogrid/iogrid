@@ -147,10 +147,55 @@ func (a *API) RemoveMachine(w http.ResponseWriter, r *http.Request) {
 		}
 		body["same_as"] = same.String()
 	}
-	id, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/removal", body)
+	if id, ok := a.changeOwnMachine(w, r, a.Clients.ProvidersRaw, "/removal", body); ok {
+		a.endWhatRuns(r, id)
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// RemoveComputer does so for an administrator, with a machine that is gone for good:
+//
+//	POST /api/v1/admin/providers/{id}/removal
+//	-> 204, also if it is removed already
+//
+// Who did it stands in the log of the administrators (Acts). Its owner can add the machine again.
+func (a *API) RemoveComputer(w http.ResponseWriter, r *http.Request) {
+	if !mustAdmin(w, r) {
+		return
+	}
+	machine, ok := parseUUIDParam(w, chi.URLParam(r, "id"), "id")
 	if !ok {
 		return
 	}
+	// providers-svc removes a machine for its owner, so it is asked first who that is.
+	path := "/internal/v1/providers/" + machine.String()
+	resp, err := callService(r.Context(), a.Clients.ProvidersRaw, http.MethodGet, path+"/build-trust", nil)
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
+	var it struct {
+		Owner string `json:"owner_user_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&it); err != nil {
+		writeFault(w, r, fmt.Errorf("whose machine it is: %w", err))
+		return
+	}
+	if a.changed(w, r, a.Clients.ProvidersRaw, path+"/removal", map[string]any{"by": it.Owner}) {
+		a.endWhatRuns(r, machine.String())
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// endWhatRuns ends the work on a machine that was removed. If the call fails, the next poll of the machine does it.
+func (a *API) endWhatRuns(r *http.Request, id string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
 	resp, err := callService(ctx, a.Clients.WorkloadsRaw, http.MethodPost, "/internal/v1/providers/"+id+"/release", nil)
@@ -164,7 +209,6 @@ func (a *API) RemoveMachine(w http.ResponseWriter, r *http.Request) {
 		a.Logger.WarnContext(ctx, "what runs on a removed machine ends with its next poll",
 			slog.String("provider_id", id), slog.String("error", err.Error()))
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // OtherComputer is the no to that question, so the page does not ask again:

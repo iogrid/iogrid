@@ -6,8 +6,10 @@ name: coordinator-ci
 # - test:     go test ./... in each module
 # - vet:      go vet ./... in each module
 # - build:    go build ./... per service (ensures cmd/<svc> compiles)
-# - docker:   multi-arch (amd64 + arm64) image build, pushed to ghcr.io
-#             tagged with the commit SHA and "latest" on main.
+# - docker:   the images that changed since the ones in the manifests on main
+#             (scripts/images-to-build.py), pushed to ghcr.io and Harbor, tagged
+#             with the commit SHA, "main" and "latest". A pull request builds
+#             all and pushes none.
 #
 # Triggers on any change under coordinator/ to avoid running on unrelated
 # pushes (docs, charts unrelated to coordinator, etc.), and under demo-device/:
@@ -19,6 +21,8 @@ on:
     paths:
       - 'coordinator/**'
       - 'demo-device/**'
+      - '.github/images.yml'
+      - 'scripts/images-to-build.py'
       - '.github/workflows/coordinator-ci.yml'
     # NOTE: `infra/**` is deliberately excluded from `paths`. The
     # deploy job below pushes a commit that rewrites
@@ -35,6 +39,8 @@ on:
       - 'demo-device/**'
       # What a Mac signs: the tests on both sides read it.
       - 'daemon/crates/workload-ios/testdata/**'
+      - '.github/images.yml'
+      - 'scripts/images-to-build.py'
       - '.github/workflows/coordinator-ci.yml'
 
 permissions:
@@ -57,8 +63,12 @@ jobs:
     name: Go quality (lint / vet / test / build)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      images: ${{ steps.images.outputs.images }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # for "Which images to build"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -136,69 +146,34 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Last, so that what earlier rounds wrote to main is seen.
+      - name: Which images to build
+        id: images
+        env:
+          ALL: ${{ github.event_name == 'pull_request' && '--all' || '' }}
+        run: |
+          git fetch --quiet origin main
+          images=$(python3 scripts/images-to-build.py coordinator-ci $ALL)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
   # --------------------------------------------------------------------------
-  # Multi-arch container build per microservice. Each service is a separate
-  # matrix entry so failures are isolated and parallelism is maximised.
+  # Container build per microservice. Each service is a separate matrix entry
+  # so failures are isolated and parallelism is maximised.
   # --------------------------------------------------------------------------
   docker:
     name: Docker (${{ matrix.service }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: go-quality
+    if: needs.go-quality.outputs.images != '[]'
     strategy:
       fail-fast: false
       matrix:
-        # Each entry declares:
-        #   service:    short name of the microservice (also the ghcr.io repo)
-        #   dockerfile: override for non-default Dockerfile path (optional)
-        #   manifest:   K8s deployment / cronjob YAML the deploy step rewrites
-        #               with the freshly built image digest. Defaults to
-        #               `infra/k8s/base/<service>/deployment.yaml`. Omit only
-        #               for services that have no live K8s manifest yet —
-        #               currently every coordinator service has one.
-        include:
-          - service: identity-svc
-            manifest: infra/k8s/base/identity-svc/deployment.yaml
-          - service: providers-svc
-            manifest: infra/k8s/base/providers-svc/deployment.yaml
-          - service: workloads-svc
-            manifest: infra/k8s/base/workloads-svc/deployment.yaml
-          - service: antiabuse-svc
-            manifest: infra/k8s/base/antiabuse-svc/deployment.yaml
-          # antiabuse-svc-transparency-report ships as a separate
-          # container (CronJob entrypoint, no HTTP server). It is
-          # built from the same module via the Dockerfile.transparency
-          # in coordinator/services/antiabuse-svc/. The K8s manifest is
-          # a CronJob, not a Deployment, but the rewrite logic is the
-          # same image/restartedAt anchoring.
-          - service: antiabuse-svc-transparency-report
-            dockerfile: coordinator/services/antiabuse-svc/Dockerfile.transparency
-            manifest: infra/k8s/base/antiabuse-svc/cronjob-transparency.yaml
-          - service: billing-svc
-            manifest: infra/k8s/base/billing-svc/deployment.yaml
-          - service: telemetry-svc
-            manifest: infra/k8s/base/telemetry-svc/deployment.yaml
-          - service: gateway-bff
-            manifest: infra/k8s/base/gateway-bff/deployment.yaml
-          - service: proxy-gateway
-            manifest: infra/k8s/base/proxy-gateway/deployment.yaml
-          # Its image has a second program, program-gateway, with a Deployment of its own (ADR 0015).
-          - service: build-gateway
-            manifest: infra/k8s/base/build-gateway/deployment.yaml
-            also: infra/k8s/base/program-gateway/deployment.yaml
-          - service: demo-gateway
-            manifest: infra/k8s/base/demo-gateway/deployment.yaml
-          - service: payout-svc
-            manifest: infra/k8s/base/payout-svc/deployment.yaml
-          - service: vpn-gateway
-            manifest: infra/k8s/base/vpn-gateway/deployment.yaml
-          - service: vpn-svc
-            manifest: infra/k8s/base/vpn-svc/deployment.yaml
+        # From .github/images.yml. The deploy step writes the digest of the new
+        # image into `manifest`, and into `also` where a second program is in it.
+        include: ${{ fromJSON(needs.go-quality.outputs.images) }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up QEMU (for arm64 cross-build)
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -231,7 +206,6 @@ jobs:
             harbor.openova.io/iogrid/${{ matrix.service }}
           tags: |
             type=sha,format=long
-            type=sha
             type=ref,event=branch
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
@@ -240,8 +214,15 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile || format('coordinator/services/{0}/Dockerfile', matrix.service) }}
-          platforms: linux/amd64,linux/arm64
+          file: ${{ matrix.dockerfile }}
+          # Our machines are amd64, and nobody can have run the arm64 images: they
+          # held the amd64 program. To have arm64 again, add linux/arm64 here and
+          # take the default off `ARG TARGETARCH` in the Dockerfiles.
+          platforms: linux/amd64
+          # Nothing of ours reads them, and each is one more entry in both
+          # registries for every image.
+          provenance: false
+          sbom: false
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -378,8 +359,8 @@ jobs:
                     indent = m.group(1)
                     injection = (
                         f'{m.group(0)}\n'
-                        f'{indent}# Bumped by .github/workflows/coordinator-ci.yml on every\n'
-                        f'{indent}# push to main so the rolling update fires even when the\n'
+                        f'{indent}# Bumped by .github/workflows/coordinator-ci.yml with each\n'
+                        f'{indent}# new image so the rolling update fires even when the\n'
                         f'{indent}# image digest is cache-identical. Treated as an opaque\n'
                         f'{indent}# ISO-8601 string by the deploy-bot — do not hand-edit\n'
                         f'{indent}# unless you intend to roll the pods. Refs #335.\n'
@@ -415,6 +396,7 @@ jobs:
           fi
 
           git add "${MANIFEST}" ${ALSO:+"${ALSO}"}
+          # The reroll and scripts/images-to-build.py read the first line.
           COMMIT_MSG="infra(${SERVICE}): deploy ${IMAGE} after CI ${COMMIT_SHA}
 
           Auto-generated by coordinator-ci on push to main. Pins the
@@ -428,7 +410,7 @@ jobs:
           # 4. Push with rebase loop — parallel matrix shards on the same
           # SHA can race each other (each one pushes a separate commit for
           # its own manifest). Founder rule §6: wrap in pull --rebase retry.
-          # 8 attempts because the matrix has 11 services that can collide.
+          # 8 attempts because all services of the matrix can collide.
           for attempt in 1 2 3 4 5 6 7 8; do
             if git push origin HEAD:main; then
               echo "Pushed deploy bump for ${SERVICE} on attempt ${attempt}."
