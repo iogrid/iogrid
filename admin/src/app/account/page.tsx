@@ -11,7 +11,7 @@ import { codeMessage } from "@/lib/code-message";
 import { googleSignInEnabled } from "@/lib/google-oauth";
 import { organizationButton } from "@/lib/organization";
 import { ownPath } from "@/lib/own-path";
-import { asked, askForCode, CODE_MINUTES, CodeRefused, forgetCode, noteUninvited, signsInByCode } from "@/lib/sign-in-code";
+import { asked, askForCode, CODE_MINUTES, CodeRefused, forgetCode, ledToFault, noteUninvited, signsInByCode } from "@/lib/sign-in-code";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 
 import { Door } from "./door";
@@ -89,8 +89,7 @@ export default async function SignInPage({
     let problem: string | undefined;
     try {
       const to = await signIn("code", { code: String(formData.get("code") ?? ""), redirectTo: next, redirect: false });
-      // For a fault of the settings NextAuth throws nothing: it leads back to this page.
-      if (/[?&]error\b/.test(String(to))) problem = "fault";
+      if (ledToFault(String(to))) problem = "fault";
       else await forgetCode();
     } catch (err) {
       problem = err instanceof CodeRefused ? err.code : "fault";

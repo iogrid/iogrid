@@ -6,8 +6,8 @@ import { cookies } from "next/headers";
 const DAYS = 180;
 
 /**
- * A browser that has signed in with an address before asks for codes on its own count at identity-svc: nobody
- * else can use up the codes of somebody. The cookie holds a day and our seal over the day and the address, so
+ * A browser that has signed in with an address before asks for codes on another count at identity-svc: whoever
+ * asks again and again for that address from elsewhere does not keep it out. The cookie holds a day and our seal over the day and the address, so
  * it says to nobody whose it is, and it opens nothing: the code in the mail does. web/ and admin/ have the same
  * copy, each with a cookie of its own (`name`).
  */

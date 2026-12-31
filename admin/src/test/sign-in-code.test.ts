@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { codeMessage } from "@/lib/code-message";
 import { authLogger } from "@/lib/auth-logger";
-import { askForCode, asked, digits, forgetCode, noteUninvited, redeemCode } from "@/lib/sign-in-code";
+import { askForCode, asked, digits, forgetCode, ledToFault, noteUninvited, redeemCode } from "@/lib/sign-in-code";
 
 const jar = vi.hoisted(() => ({
   set: [] as { name: string; value: string; options: Record<string, unknown> }[],
@@ -293,6 +293,18 @@ describe("whether there are codes", () => {
     expect(await (await fresh())()).toBe(false);
     expect(calls).toHaveLength(0);
   });
+});
+
+it.each([
+  ["https://iogrid.org/api/auth/callback/code?", true],
+  ["/api/auth/callback/code", true],
+  ["https://iogrid.org/account?error=Configuration", true],
+  ["https://iogrid.org/home", false],
+  ["/home?error=x", false],
+  ["https://iogrid.org/balance?a=1&error=x", false],
+  ["/account?callbackUrl=%2Fhome", false],
+])("knows where NextAuth leads after a fault of its settings: %s", (to, fault) => {
+  expect(ledToFault(to)).toBe(fault);
 });
 
 it("has its own sentence for each problem, and one for whatever else the address of the page says", () => {

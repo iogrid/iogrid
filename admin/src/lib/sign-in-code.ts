@@ -102,6 +102,15 @@ export async function redeemCode(typed: string): Promise<{ email: string } | { p
   return { problem: problems[status] ?? "away" };
 }
 
+/**
+ * Has NextAuth signed nobody in, without throwing? For a fault of its settings it leads to its own address,
+ * and for some others to the page for errors. The page that the person wanted may have any address.
+ */
+export function ledToFault(to: string): boolean {
+  const { pathname, searchParams } = new URL(to, "https://iogrid.org");
+  return pathname === "/api/auth/callback/code" || (pathname === "/account" && searchParams.has("error"));
+}
+
 /** Six digits, however somebody has typed or pasted them: "123 456", "123-456". */
 export function digits(typed: string): string | undefined {
   const code = typed.normalize("NFKC").replace(/[\s\p{Pd}\p{Cf}]/gu, "");
