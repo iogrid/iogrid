@@ -27,6 +27,8 @@ env:
   ANCHOR_VERSION: "0.31.1"
   NODE_VERSION: "20"
   CARGO_TERM_COLOR: always
+  # There is no Cargo.lock here, so take the newest versions that the Rust of these jobs can build.
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
   # `-D warnings` would fail on a handful of lints emitted from inside anchor-lang's
   # `#[program]` attribute macro on solana-program 2.x, which we can't fix without
   # forking anchor. Treat warnings as errors EXCEPT for those specific upstream
