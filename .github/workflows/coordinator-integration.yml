@@ -30,6 +30,7 @@ on:
       # tests/startup compares their grace time with what a service needs to stop.
       - 'infra/k8s/base/*/deployment.yaml'
       - 'scripts/*go-integration*'
+      - 'scripts/*old-code-on-new-tables.sh'
       - 'scripts/with-s3.sh'
       - '.github/workflows/coordinator-integration.yml'
 
@@ -103,3 +104,50 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: bash scripts/with-s3.sh bash scripts/go-integration.sh
+
+  # At a roll-out the version before works on the tables of the new one for a while, and so it does after a step back.
+  old-code:
+    name: The programs of main on the tables of this branch
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      valkey:
+        image: valkey/valkey:8.1
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # for main as it was before this branch
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: coordinator/go.work
+          cache: true
+          cache-dependency-path: |
+            coordinator/shared/go.sum
+            coordinator/services/*/go.sum
+            coordinator/tests/*/go.sum
+
+      - name: Self-test
+        run: bash scripts/test-old-code-on-new-tables.sh
+
+      - name: Integration tests of main, where a migration is new
+        run: bash scripts/old-code-on-new-tables.sh

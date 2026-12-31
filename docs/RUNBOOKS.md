@@ -775,6 +775,20 @@ Adding a new operator-facing env var to any coordinator service or to the Next.j
 5. Add a sealed-Secret mount in `infra/k8s/base/<svc>/deployment.yaml` (or values block) using the canonical name.
 6. If it is a secret, add it to `fileForm` or `names` (see "Secrets as files"). A test fails until it is there.
 
+### A new migration
+
+**It only adds.** A service is replaced while it answers: the new version changes the tables, and the one before still reads and writes them for a while. A step back runs the old version on the new tables.
+
+| Wanted | How |
+|---|---|
+| A new column | It may be empty, or it has a default |
+| A new index on a table that is there | Alone in a file with `-- +goose NO TRANSACTION` as its first line: `DROP INDEX CONCURRENTLY IF EXISTS <name>;`, then `CREATE INDEX CONCURRENTLY <name> ...`. One that was cut off stays there broken, and this makes it anew |
+| A new constraint on a table that is there | `NOT VALID`, and `VALIDATE CONSTRAINT` in a later file. It holds for each new row at once, so the version before must already write what it asks for |
+| Something goes away, or gets another name or type | Two releases: in the first no version reads or writes it any more, in the second it goes |
+| Rows that are there become others | The program does it, and understands both forms until the last one is changed |
+
+`scripts/check-migrations.py` reads what a branch adds and is red for anything else. Where the version before can live with it all the same, the file says why, in a line of its own: `-- not-only-adding: <reason>`. Then `scripts/old-code-on-new-tables.sh` runs the integration tests of `main`, with its programs, on the tables of the branch; no line in a file switches that off. Both run in each pull request with a new migration. Neither sees the tables that build-gateway makes in Go.
+
 ---
 
 ## 6. Network policies, one at a time

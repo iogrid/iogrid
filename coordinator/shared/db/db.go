@@ -221,8 +221,21 @@ func migrate(ctx context.Context, sqlDB *sql.DB, dir string) error {
 		return fmt.Errorf("migration lock: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext('goose'))`); err != nil {
-		return fmt.Errorf("migration lock: %w", err)
+	// It asks again and again, and does not wait in the database: CREATE INDEX CONCURRENTLY of the pod that
+	// has the lock waits for each older statement, so for this one, and both would wait for ever.
+	for {
+		var ours bool
+		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtext('goose'))`).Scan(&ours); err != nil {
+			return fmt.Errorf("migration lock: %w", err)
+		}
+		if ours {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("migration lock: %w", ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
 
 	if err := goose.SetDialect("postgres"); err != nil {
