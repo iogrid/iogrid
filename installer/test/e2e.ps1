@@ -169,10 +169,22 @@ try {
             $script:left = Test-Path $note
         }
         $script:given = $env:IOGRID_PAIR_CODE
-        [pscustomobject]@{ ExitCode = 0 }
+        [pscustomobject]@{ ExitCode = $ends }
     }
-    $env:IOGRID_PAIR_CODE = 'the-code-of-this-test'
-    Invoke-Expression $text.Replace($question, '$true')
+    # What the first window says when the other one has ended with this number.
+    function Get-Words([int]$ends) {
+        $env:IOGRID_PAIR_CODE = 'the-code-of-this-test'
+        try { Invoke-Expression $text.Replace($question, '$true') | Out-Null; '' } catch { "$_" }
+    }
+    Same ((Get-Words 1) -like 'iogrid was not installed.*') $true 'the words when nothing was installed'
+    Same ((Get-Words 4) -like '*the code was not used.*') $true 'the words when only the code was not used'
+    Same (Get-Words 0) '' 'the words when all is well'
+    # And with which number the other window ends.
+    $end = @($asked -split "`n" -like '$ends = 0; try *')[0]
+    foreach ($case in @('The program is up to date', 4), @('The program does not come up.', 1)) {
+        Invoke-Expression ($end -replace 'try \{ .*? \} catch', "try { throw '$($case[0])' } catch")
+        Same $ends $case[1] "the number for '$($case[0])'"
+    }
     Remove-Item function:Start-Process, Env:IOGRID_PAIR_CODE
     if ($asked -match 'the-code-of-this-test') { throw 'FAIL: others can read the code in the command line' }
     Same $given 'the-code-of-this-test' 'code in the new window'
@@ -323,6 +335,17 @@ class P {
     Install-With @{ IOGRID_PAIR_CODE = $code }
     Same $rc 0 'exit code'
     Same (Get-Machines) $id 'machines on the server'
+
+    Step 'A bad code on a paired machine: the update is done, and the end is an error that says so'
+    Offer $Iogridd
+    Install-With @{ IOGRID_PAIR_CODE = '0123456789abcdef' }
+    if ($rc -eq 0) { throw 'FAIL: it says that all is well' }
+    # The window breaks the lines of an error where it likes.
+    if (($out -replace '\s') -notmatch 'thecodewasnotused') { throw 'FAIL: it does not say that the code was not used' }
+    if ($out -match '\[iogrid\] Done') { throw 'FAIL: it says that all is done' }
+    Wait-Up 'after a bad code'
+    Same (Get-FileHash $program).Hash (Get-FileHash $Iogridd).Hash 'installed program'
+    Same (Get-ProviderId) $id 'provider id'
 
     Step 'A code of another account: nothing changes without an explicit word'
     $files = Get-Files
