@@ -197,6 +197,49 @@ func TestAndroidDemo(t *testing.T) {
 	}
 }
 
+// As on an iPhone, and also when the app does not start: he hears that once, and the next press is a new restart.
+func TestAndroidManyPressesAreOneRestart(t *testing.T) {
+	w := newGreen(t, theApp)
+	w.inJPEG()
+	w.until("the visitor has the phone", isState(running))
+	n := len(w.phone.Calls())
+	w.phone.Say("slow start", "500ms") // all presses come before the first restart is over
+	w.send(again, `{"t":"text","text":"abc"}`, again, `{"t":"key","key":"tab"}`, again, again, `{"t":"text","text":"d"}`, again)
+	if said := states(w.until("it runs", isState(running))); !slices.Equal(said, []string{launching, running}) {
+		t.Errorf("five presses: %q", said)
+	}
+	w.phone.Has("eye: text abc", "eye: key 61", "eye: text d")
+
+	w.phone.Say("start", "fails")
+	w.send(again, again, again)
+	if said := states(w.until("it does not start", isState(appStopped))); !slices.Equal(said, []string{launching, appStopped}) {
+		t.Errorf("three presses, and the app does not start: %q", said)
+	}
+	w.phone.Say("start", "")
+	w.send(again)
+	if said := states(w.until("it runs once more", isState(running))); !slices.Equal(said, []string{launching, running}) {
+		t.Errorf("the press after that: %q", said)
+	}
+	w.send(`{"t":"key","key":"escape"}`)
+	w.phone.Has("eye: key 111")
+
+	const anew = "adb shell am force-stop com.example.shop"
+	var did []string
+	for _, call := range w.phone.Calls()[n:] {
+		if strings.HasPrefix(call, anew) {
+			did = append(did, anew)
+		} else if strings.HasPrefix(call, "eye: text ") || strings.HasPrefix(call, "eye: key ") {
+			did = append(did, call)
+		}
+	}
+	if !slices.Equal(did, []string{anew, "eye: text abc", "eye: key 61", "eye: text d", anew, anew, "eye: key 111"}) {
+		t.Errorf("what was done: %q", did)
+	}
+	if err := w.end(); err != nil {
+		t.Error(err)
+	}
+}
+
 // Nothing of the app gets into the phone before the relay has taken the key.
 func TestAndroidWaitsForHello(t *testing.T) {
 	phone := madeup.New(t)
