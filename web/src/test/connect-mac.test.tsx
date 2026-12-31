@@ -46,6 +46,8 @@ let posts = 0;
 let asked: unknown;
 /** The machines of the account, or null: the server does not say. */
 let machines: string[] | null;
+/** The kinds of work that ioGrid holds these computers to, if it does. */
+let held: string[] | undefined;
 /** How many builds and phones run on MACHINE. */
 let runs = 0;
 /** What the Mac says to the server, once it has said something. */
@@ -84,6 +86,7 @@ beforeEach(() => {
   code = "x";
   posts = 0;
   machines = [MACHINE];
+  held = undefined;
   runs = 0;
   cannotBuild = undefined;
   vpn = { on: false };
@@ -96,7 +99,7 @@ beforeEach(() => {
       if (String(path).endsWith("/dashboard")) {
         if (!machines) return Response.json({ code: "x", message: "y" }, { status: 503 });
         return Response.json({
-          providers: machines.map((value) => ({ id: { value } })),
+          providers: machines.map((value) => ({ id: { value }, ...(held && { onlyKinds: { kinds: held } }) })),
           macs: cannotBuild === undefined ? {} : { [MACHINE]: { cannot_build: cannotBuild } },
           running: Array.from({ length: runs }, () => ({ provider_id: MACHINE })),
         });
@@ -368,6 +371,25 @@ describe("/connect", () => {
       await later(15_000);
       expect(screen.getByTestId("room")).toHaveTextContent(words);
     }
+  });
+
+  it("offers a Mac that was added for one kind of work no switch for another", async () => {
+    held = ["WORKLOAD_TYPE_IOS_BUILD"];
+    await open(facts({ machine: MACHINE }));
+    expect(screen.getByText(/^This Mac was added for iPhone builds and nothing else/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "iPhone builds" })).toBeEnabled();
+    const android = screen.getByRole("switch", { name: "Android builds" });
+    expect(android).toBeDisabled();
+    expect(android).toHaveAccessibleDescription("Not on this Mac: it was not added for that.");
+
+    // What was on before the limit can still be switched off.
+    await open(facts({ machine: MACHINE, android: "on" }));
+    expect(screen.getByRole("switch", { name: "Android builds" })).toBeEnabled();
+
+    held = [];
+    await open(facts({ machine: MACHINE }));
+    expect(screen.getByText(/^This Mac may do nothing for others/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "iPhone builds" })).toBeDisabled();
   });
 
   it("leaves the owner's own way of building as it is", async () => {

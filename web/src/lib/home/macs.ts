@@ -134,8 +134,11 @@ const WORK: Record<string, string> = {
 /** What ioGrid holds it to, and what lifts that. Undefined: there is no such limit. */
 export function limitOf(m: HomeMac): string | undefined {
   const { only } = m.about;
-  if (!only) return undefined;
-  const it = kind(m);
+  return only && limitWords(only, kind(m));
+}
+
+/** The same for a page that has only the limit. `it` is "Mac" or "computer". */
+export function limitWords(only: string[], it: string): string {
   const what = only.length > 0 ? `was added for ${listed(only.map((k) => WORK[k] ?? "other work"))} and nothing else, so nobody opens a phone on it` : "may do nothing for others";
   return `This ${it} ${what}. No switch here or on the ${it} changes that. To use it for more, write to us at support@iogrid.org.`;
 }
