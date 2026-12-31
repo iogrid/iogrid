@@ -54,7 +54,7 @@ export default defineConfig({
   use: {
     // The website is dark until somebody chooses. These tests come as somebody who has chosen to follow the computer, so
     // that `emulateMedia` shows them both looks.
-    storageState: { cookies: [], origins: [{ origin: new URL(BASE).origin, localStorage: [{ name: "iogrid-theme", value: "system" }] }] },
+    storageState: { cookies: [], origins: [{ origin: new URL(BASE).origin, localStorage: [{ name: "iogrid-look", value: "system" }] }] },
     baseURL: BASE,
     trace: "on-first-retry",
     screenshot: "only-on-failure",

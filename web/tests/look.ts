@@ -7,7 +7,7 @@ import type { BrowserContext } from "@playwright/test";
 export const followsTheDevice = (context: BrowserContext) =>
   context.addInitScript(() => {
     try {
-      localStorage["iogrid-theme"] ??= "system";
+      localStorage["iogrid-look"] ??= "system";
     } catch {
       // A page that keeps nothing, such as an empty one.
     }

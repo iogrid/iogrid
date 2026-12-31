@@ -16,9 +16,12 @@ import { ThemeProvider as NextThemesProvider } from "next-themes";
  *     chooses. With `enableSystem` one can also choose to follow the computer,
  *     and then we don't override the OS-level
  *     choice until the user picks an explicit value via the toggle.
- *   - `storageKey="iogrid-theme"` — namespaced localStorage key so a
+ *   - `storageKey="iogrid-look"` — namespaced localStorage key so a
  *     sibling app on the same origin (another console, future
  *     dashboards) can't collide.
+ *     Its name is new since 31 December: a choice made for the look before
+ *     it ("iogrid-theme") says nothing about this one, so everybody begins
+ *     in the blue and can choose again.
  *   - `disableTransitionOnChange={false}` — we DO want the brief
  *     150ms cross-fade defined in `globals.css` (.theme-transitioning)
  *     to smooth the swap; we only suppress transitions for the very
@@ -51,7 +54,7 @@ export function ThemeProvider({ children, ...rest }: ProviderProps) {
       attribute="class"
       defaultTheme="dark"
       enableSystem
-      storageKey="iogrid-theme"
+      storageKey="iogrid-look"
       disableTransitionOnChange={false}
       {...rest}
     >
