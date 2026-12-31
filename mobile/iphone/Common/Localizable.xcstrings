@@ -8134,31 +8134,31 @@
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "⁦“Hey Siri, connect ioGrid”⁩"
+      "value": "«يا Siri، فعّل ioGrid»"
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "„Hey Siri, connect ioGrid“"
+      "value": "„Hey Siri, ioGrid verbinden“"
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "«Hey Siri, connect ioGrid»"
+      "value": "«Oye Siri, conecta ioGrid»"
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "« Hey Siri, connect ioGrid »"
+      "value": "« Dis Siri, connecte ioGrid »"
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "“Hey Siri, connect ioGrid”"
+      "value": "“Hey Siri, ioGrid ile bağlan”"
      }
     }
    }
