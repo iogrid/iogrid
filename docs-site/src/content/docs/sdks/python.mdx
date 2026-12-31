@@ -1,117 +1,52 @@
 ---
 title: Python SDK
-description: The official iogrid SDK for Python 3.9+.
+description: One call works today, the one that opens a VPN connection. The SDK is not released yet.
 sidebar:
   label: Python
   order: 2
 ---
 
-import { Tabs, TabItem } from '@astrojs/starlight/components';
-
-`iogrid` on PyPI is the official Python SDK. Sync + async clients, typed
-models (Pydantic v2), works on Python 3.9+.
-
-- **PyPI:** [`iogrid`](https://pypi.org/project/iogrid/)
-- **Source:** [`github.com/iogrid/iogrid/tree/main/sdks/python`](https://github.com/iogrid/iogrid/tree/main/sdks/python)
-
-## Install
-
-<Tabs>
-  <TabItem label="pip">
+The Python SDK is not released yet. You can use it from
+[our repository](https://github.com/iogrid/iogrid/tree/main/sdks/python). It needs Python 3.10 or newer.
 
 ```bash
-pip install iogrid
+pip install "iogrid @ git+https://github.com/iogrid/iogrid#subdirectory=sdks/python"
 ```
 
-  </TabItem>
-  <TabItem label="uv">
+## The call that works today
 
-```bash
-uv add iogrid
-```
-
-  </TabItem>
-  <TabItem label="poetry">
-
-```bash
-poetry add iogrid
-```
-
-  </TabItem>
-</Tabs>
-
-## Example 1: a residential proxy session
+It opens a VPN connection. You need an [invitation](https://manassa.om/#contact), a key and the id of
+your workspace. Both are at [iogrid.org/builds](https://iogrid.org/builds).
 
 ```python
+import asyncio
 import os
+
 from iogrid import IogridClient
 
-client = IogridClient(api_key=os.environ["IOGRID_API_KEY"])
 
-session = client.proxy.sessions.create(
-    geo={"country": "DE"},
-    stickiness_seconds=1800,
-)
+async def main() -> None:
+    api_key = os.environ["IOGRID_API_KEY"]
+    async with IogridClient(api_key=api_key) as iogrid:
+        s = await iogrid.request_mobile_session({
+            "customer_id": os.environ["IOGRID_CUSTOMER_ID"],
+            "region": "auto",
+            "client_public_key": os.environ["WG_PUBLIC_KEY"],
+            "api_key": api_key,
+        })
+        print(s["peer_endpoint"], s["peer_public_key"], s["customer_inner_cidr"])
 
-print(f"proxy.iogrid.org:443 user={session.username} pass={session.password}")
+
+asyncio.run(main())
 ```
 
-## Example 2: submit a Docker workload and stream logs
+The answer has all that a WireGuard program needs for the connection.
 
-```python
-import os, sys
-from iogrid import IogridClient
+## What it cannot do yet
 
-client = IogridClient(api_key=os.environ["IOGRID_API_KEY"])
-
-job = client.workloads.create(
-    type="docker",
-    image="ghcr.io/myorg/etl:v1.4.2",
-    command=["python", "-m", "etl"],
-    resources={"cpu": 4, "memory_gb": 8, "time_limit_seconds": 1800},
-    category="batch",
-)
-
-for line in client.workloads.stream_logs(job.id):
-    sys.stdout.write(line)
-
-result = client.workloads.wait(job.id)
-print(f"exited with code {result.exit_code}")
-```
-
-## iOS builds
-
-The SDK does not submit iOS builds. They have
-[an API of their own](/workloads/ios-build/#submit-a-build).
-
-## Configuration
-
-```python
-client = IogridClient(
-    api_key=os.environ["IOGRID_API_KEY"],
-    base_url="https://sandbox.api.iogrid.org/v1",  # optional
-    timeout=30.0,                                   # seconds
-    max_retries=5,
-    user_agent="myapp/1.2.3",
-)
-```
-
-## Error handling
-
-```python
-from iogrid import IogridError
-
-try:
-    client.workloads.create(...)
-except IogridError as e:
-    if e.code == "RATE_LIMITED":
-        print(f"retry after {e.details['retry_after_seconds']}s")
-    else:
-        raise
-```
-
-## Where next
-
-- [API overview](/api/overview/)
-- [API reference](/api/reference/)
-- [Customer quickstart](/getting-started/quickstart/)
+- Workloads of the types `BANDWIDTH`, `DOCKER` and `GPU` are refused today: they are
+  [not open yet](/concepts/workloads/#not-open-yet).
+- The calls for keys, usage and invoices answer `404`. Your keys are under
+  [Builds](https://iogrid.org/builds), what you used is under [Balance](https://iogrid.org/balance).
+- Builds of apps have [an API of their own](/workloads/ios-build/#submit-a-build), and so has
+  [speech](/api/overview/#speech).

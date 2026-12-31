@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# live-vpn.sh — for the workflows that test the live VPN: a smoke that cannot test
-# anything ends as "not run", never as a pass, and not as a failure either.
+# live-vpn.sh — for the workflows that test the live VPN: a smoke that lacks what only
+# we can give it ends as "not run", never as a pass, and not as a failure either.
 #
 # Usage: live-vpn.sh look
-#          Writes to $GITHUB_OUTPUT: count=<machines that are online> and
+#          Writes to $GITHUB_OUTPUT: region=<where the smoke connects to> and
 #          missing=<what the smoke lacks, in plain words; empty: it can run>.
-#          An API that gives no answer is a failure.
+#          It is a failure, with credentials or without, when the API gives no answer and
+#          when no region has a machine online: then nobody can connect.
 #        live-vpn.sh not-run <what is missing>
 #          Says so and ends this run of the workflow as cancelled, the only end that
 #          GitHub shows neither green nor red. Needs GH_TOKEN with `actions: write`.
@@ -13,23 +14,26 @@
 # Tests: test-live-vpn.sh
 set -euo pipefail
 
-REGION=us-east-1 # the one that the smokes connect to
+PREFERRED=de-frankfurt # the same region every time, as long as it has a machine online
 
 case "${1:-}" in
 look)
-  answer="$(curl -fsS --max-time 10 --retry 2 "$COORDINATOR/v1/vpn/regions/$REGION/providers")"
-  count="$(jq -er '.count | numbers' <<<"$answer")" || {
-    echo "::error::no number of machines in the answer: $answer"
+  answer="$(curl -fsS --max-time 10 --retry 2 "$COORDINATOR/v1/vpn/regions")"
+  region="$(jq -er --arg preferred "$PREFERRED" '[.regions[] | select(.healthy_providers > 0).region]
+    | if any(. == $preferred) then $preferred else .[0] // "" end' <<<"$answer")" || {
+    echo "::error::no list of regions in the answer: $answer"
     exit 1
   }
+  if [ -z "$region" ]; then
+    echo "::error::no region has a VPN machine online: nobody can connect"
+    exit 1
+  fi
   missing=
-  if [ "$count" -eq 0 ]; then
-    missing="no VPN machine is online in $REGION"
-  elif [ "$CREDENTIALS" != true ]; then
+  if [ "$CREDENTIALS" != true ]; then
     missing="the secrets VPN_SMOKE_API_KEY and VPN_SMOKE_CUSTOMER_ID are not set"
   fi
-  echo "machines online in $REGION: $count${missing:+; $missing}"
-  printf 'count=%s\nmissing=%s\n' "$count" "$missing" >>"$GITHUB_OUTPUT"
+  echo "a VPN machine is online in $region${missing:+; $missing}"
+  printf 'region=%s\nmissing=%s\n' "$region" "$missing" >>"$GITHUB_OUTPUT"
   ;;
 not-run)
   text="NOT RUN: ${2:?}. Nobody has tested the live VPN with this run."

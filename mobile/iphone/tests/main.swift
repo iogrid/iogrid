@@ -49,7 +49,10 @@ func problem(_ body: String, _ status: Int) -> Problem? {
     do { _ = try Coordinator.read(Data(body.utf8), status: status) } catch { return error as? Problem }
     return nil
 }
-check("503: nobody is there", problem("{}", 503) == .nobodyThere)
+check("503 because nobody is there", problem(#"{"code":"no_provider","message":"x"}"#, 503) == .nobodyThere)
+check("503 because nobody is there, as the server said it before", problem(#"{"error":"no_peer_available","retry_after_sec":5}"#, 503) == .nobodyThere)
+check("503 for a fault: the server has a problem", problem(#"{"code":"unavailable","message":"x"}"#, 503) == .serviceDown)
+check("503 of what stands before the server: it has a problem", problem("no available server", 503) == .serviceDown)
 check("429: the free share is used up", problem("{}", 429) == .shareUsed)
 check("500: the server has a problem", problem("", 500) == .serviceDown)
 check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of: "203.0.113.7:51820", with: ""), 201) == .nobodyThere)

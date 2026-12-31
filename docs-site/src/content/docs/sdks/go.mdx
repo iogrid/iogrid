@@ -1,136 +1,52 @@
 ---
 title: Go SDK
-description: The official iogrid-go SDK with Connect-Go gRPC + REST clients.
+description: One call works today, the one that opens a VPN connection. The SDK is not released yet.
 sidebar:
   label: Go
   order: 3
 ---
 
-The Go SDK ships two transports against the same proto schema:
-
-- **REST client** (`iogrid.RESTClient`) — JSON, talks to `api.iogrid.org/v1/...`
-- **Connect-Go client** (`iogrid.ConnectClient`) — gRPC-on-HTTP/2, lower latency,
-  better for streaming workloads
-
-- **Source:** [`github.com/iogrid/iogrid/tree/main/sdks/go`](https://github.com/iogrid/iogrid/tree/main/sdks/go)
-- **Module:** `github.com/iogrid/iogrid-go`
-
-## Install
+The Go SDK is not released yet. You can use it from
+[our repository](https://github.com/iogrid/iogrid/tree/main/sdks/go). It needs Go 1.22 or newer.
 
 ```bash
-go get github.com/iogrid/iogrid-go@latest
+git clone https://github.com/iogrid/iogrid
+# in your module:
+go mod edit -replace github.com/iogrid/go-sdk=../iogrid/sdks/go
+go get github.com/iogrid/go-sdk
 ```
 
-Requires Go 1.22+.
+## The call that works today
 
-## Example 1: residential proxy session (REST)
-
-```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"os"
-
-	"github.com/iogrid/iogrid-go"
-)
-
-func main() {
-	client, err := iogrid.NewRESTClient(os.Getenv("IOGRID_API_KEY"))
-	if err != nil { panic(err) }
-	ctx := context.Background()
-
-	session, err := client.Proxy.Sessions.Create(ctx, &iogrid.ProxySessionCreate{
-		Geo:               &iogrid.Geo{Country: "DE"},
-		StickinessSeconds: 1800,
-	})
-	if err != nil { panic(err) }
-
-	fmt.Printf("proxy.iogrid.org:443 user=%s pass=%s\n",
-		session.Username, session.Password)
-}
-```
-
-## Example 2: Docker workload with log streaming (Connect-Go)
+It opens a VPN connection. You need an [invitation](https://manassa.om/#contact), a key and the id of
+your workspace. Both are at [iogrid.org/builds](https://iogrid.org/builds).
 
 ```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"io"
-	"os"
-
-	"github.com/iogrid/iogrid-go"
-)
-
-func main() {
-	client, _ := iogrid.NewConnectClient(os.Getenv("IOGRID_API_KEY"))
-	ctx := context.Background()
-
-	job, err := client.Workloads.Create(ctx, &iogrid.WorkloadCreate{
-		Type:    "docker",
-		Image:   "ghcr.io/myorg/etl:v1.4.2",
-		Command: []string{"python", "-m", "etl"},
-		Resources: &iogrid.Resources{
-			CPU:              4,
-			MemoryGB:         8,
-			TimeLimitSeconds: 1800,
-		},
-		Category: "batch",
-	})
-	if err != nil { panic(err) }
-
-	stream, err := client.Workloads.StreamLogs(ctx, job.ID)
-	if err != nil { panic(err) }
-	for {
-		line, err := stream.Recv()
-		if err == io.EOF { break }
-		if err != nil { panic(err) }
-		fmt.Print(line.Text)
-	}
-
-	result, _ := client.Workloads.Wait(ctx, job.ID)
-	fmt.Printf("exited with code %d\n", result.ExitCode)
-}
-```
-
-## iOS builds
-
-The SDK does not submit iOS builds. They have
-[an API of their own](/workloads/ios-build/#submit-a-build).
-
-## Configuration
-
-```go
-client, _ := iogrid.NewRESTClient(
-	apiKey,
-	iogrid.WithBaseURL("https://sandbox.api.iogrid.org/v1"),
-	iogrid.WithTimeout(30*time.Second),
-	iogrid.WithMaxRetries(5),
-	iogrid.WithUserAgent("myapp/1.2.3"),
-)
-```
-
-## Error handling
-
-```go
-job, err := client.Workloads.Create(ctx, &iogrid.WorkloadCreate{...})
+key := os.Getenv("IOGRID_API_KEY")
+c, err := iogrid.NewClient(iogrid.Options{APIKey: key})
 if err != nil {
-	var apiErr *iogrid.APIError
-	if errors.As(err, &apiErr) && apiErr.Code == "RATE_LIMITED" {
-		time.Sleep(time.Duration(apiErr.RetryAfterSeconds) * time.Second)
-		// retry
-	} else {
-		return err
-	}
+    log.Fatal(err)
 }
+
+s, err := c.RequestMobileSession(ctx, iogrid.RequestMobileSessionRequest{
+    CustomerID:      os.Getenv("IOGRID_CUSTOMER_ID"),
+    Region:          "auto",
+    ClientPublicKey: os.Getenv("WG_PUBLIC_KEY"),
+    APIKey:          key,
+})
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(s.PeerEndpoint, s.PeerPublicKey, s.CustomerInnerCIDR)
 ```
 
-## Where next
+The answer has all that a WireGuard program needs for the connection.
 
-- [API overview](/api/overview/)
-- [API reference](/api/reference/)
-- [Customer quickstart](/getting-started/quickstart/)
+## What it cannot do yet
+
+- Workloads of the types `BANDWIDTH`, `DOCKER` and `GPU` are refused today: they are
+  [not open yet](/concepts/workloads/#not-open-yet).
+- The calls for keys, usage and invoices answer `404`. Your keys are under
+  [Builds](https://iogrid.org/builds), what you used is under [Balance](https://iogrid.org/balance).
+- Builds of apps have [an API of their own](/workloads/ios-build/#submit-a-build), and so has
+  [speech](/api/overview/#speech).

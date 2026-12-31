@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
+import { VPN } from "@/content/products";
 
 export const metadata: Metadata = {
   title: { absolute: "iogrid mobile — end-user license agreement" },
@@ -15,7 +16,7 @@ export const metadata: Metadata = {
  */
 export default function MobileEulaPage() {
   return (
-    <LegalPage title="iogrid mobile — EULA" lastUpdated="2026-12-26">
+    <LegalPage title="iogrid mobile — EULA" lastUpdated="2026-12-31">
       <h2>Baseline: Apple&apos;s Standard EULA</h2>
       <p>
         Except where this document explicitly overrides a clause, your use of
@@ -33,9 +34,10 @@ export default function MobileEulaPage() {
 
       <h3>1. Service description</h3>
       <p>
-        iogrid is a peer-to-peer VPN: your network traffic exits via another
-        consumer&apos;s home internet connection (a &quot;provider&quot;).
-        You agree that:
+        iogrid is a VPN: your network traffic leaves from another computer (a
+        &quot;provider&quot;). Today these are iogrid&apos;s own computers.
+        The homes of other people are coming, each only after a yes of its
+        owner. You agree that:
       </p>
       <ul>
         <li>
@@ -54,21 +56,18 @@ export default function MobileEulaPage() {
         </li>
       </ul>
 
-      <h3>2. $GRID token payments</h3>
+      <h3>2. Price and $GRID</h3>
       <ul>
         <li>
+          {VPN.freeGB} GB a month are free. There is no price for more yet, and
+          the VPN takes nothing from your $GRID.
+        </li>
+        <li>
           $GRID is an SPL token on the Solana blockchain, today on a test
-          network and without value. You can buy $GRID via Phantom/Ping (USDC
-          or Apple Pay) or transfer it from another wallet.
+          network and without value. You can buy $GRID through Ping.
         </li>
         <li>
-          $GRID is burned at a metered rate proportional to bytes consumed
-          through the tunnel (~0.001 $GRID per GB at v1, subject to change
-          with 14-day in-app notice).
-        </li>
-        <li>
-          Refunds for $GRID balance issues are at iogrid&apos;s discretion;
-          tokens consumed for traffic already delivered are non-refundable.
+          Refunds for $GRID balance issues are at iogrid&apos;s discretion.
         </li>
         <li>
           Token price volatility is not iogrid&apos;s responsibility. We do
@@ -81,7 +80,7 @@ export default function MobileEulaPage() {
         The iogrid mobile app is currently <em>consumer-only</em> (VPN
         client). The provider daemon runs on macOS / Linux / Windows
         desktops. If you intend to share your home bandwidth, install the
-        desktop client at iogrid.org/downloads.
+        desktop client at iogrid.org/install.
       </p>
 
       <h3>4. Account loss</h3>
@@ -113,7 +112,7 @@ export default function MobileEulaPage() {
       <p>
         Material changes to this EULA will be announced in-app via a modal
         you must acknowledge before continuing to use the VPN. Last
-        updated: 2026-12-26.
+        updated: 2026-12-31.
       </p>
 
       <h2>Contact</h2>

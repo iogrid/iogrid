@@ -1,16 +1,18 @@
-// Package iogrid is the official Go SDK for the iogrid customer API.
+// Package iogrid is the Go SDK for the iogrid customer API.
 //
 // Quick start:
 //
-//	c, err := iogrid.NewClient(iogrid.Options{APIKey: os.Getenv("IOGRID_API_KEY")})
+//	c, err := iogrid.NewClient(iogrid.Options{APIKey: key})
 //	if err != nil { log.Fatal(err) }
 //
-//	w, err := c.CreateWorkload(ctx, iogrid.CreateWorkloadRequest{
-//	    Type: iogrid.WorkloadTypeBandwidth,
-//	    Bandwidth: &iogrid.BandwidthRequest{TargetURL: "https://example.com"},
+//	s, err := c.RequestMobileSession(ctx, iogrid.RequestMobileSessionRequest{
+//	    CustomerID:      customerID,
+//	    Region:          "auto",
+//	    ClientPublicKey: publicKey,
+//	    APIKey:          key,
 //	})
 //
-// Methods exposed:
+// This is the one call that works today. The server answers the others with 404:
 //
 //	CreateWorkload, GetWorkload, ListWorkloads, CancelWorkload,
 //	StreamWorkloadEvents (channel-based),

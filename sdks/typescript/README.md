@@ -1,138 +1,63 @@
 # @iogrid/sdk
 
-Official TypeScript SDK for the [iogrid](https://iogrid.org) customer API.
+TypeScript SDK for [ioGrid](https://iogrid.org). It is not on npm yet: use it from this repository.
 
-```
-npm install @iogrid/sdk
-# or
-pnpm add @iogrid/sdk
-# or
-yarn add @iogrid/sdk
-# or
-bun add @iogrid/sdk
+```bash
+git clone https://github.com/iogrid/iogrid
+(cd iogrid/sdks/typescript && pnpm install && pnpm build)
+npm install ./iogrid/sdks/typescript   # in your project
 ```
 
-Targets Node 18.17+, Bun, Deno, browsers, and edge runtimes. ESM-first with CJS dual-publish. TypeScript 5.x strict, ES2022 target.
+Node 18.17 or newer, Bun, Deno, browsers and edge runtimes. ES modules and CommonJS.
 
 ## Quick start
+
+One call works today: it opens a VPN connection. You need an [invitation](https://manassa.om/#contact),
+a key and the id of your workspace. Both are at [iogrid.org/builds](https://iogrid.org/builds).
 
 ```ts
 import { IogridClient } from '@iogrid/sdk';
 
-const iogrid = new IogridClient({ apiKey: process.env.IOGRID_API_KEY! });
+const apiKey = process.env.IOGRID_API_KEY!;
+const iogrid = new IogridClient({ apiKey });
 
-const w = await iogrid.createWorkload({
-  type: 'BANDWIDTH',
-  bandwidth: { targetUrl: 'https://example.com/page' },
+const s = await iogrid.requestMobileSession({
+  customer_id: process.env.IOGRID_CUSTOMER_ID!, // the id of your workspace
+  region: 'auto',
+  client_public_key: process.env.WG_PUBLIC_KEY!, // made with: wg genkey | tee private.key | wg pubkey
+  api_key: apiKey,
 });
-console.log(w.id, w.status);
+console.log(s.peer_endpoint, s.peer_public_key, s.customer_inner_cidr);
 ```
 
-## Examples
+The answer has all that a WireGuard program needs for the connection. 2 GB a month are free, and there is no
+price for more yet.
 
-### 1. Submit a bandwidth proxy workload
+## What is not open yet
 
-```ts
-const w = await iogrid.createWorkload({
-  type: 'BANDWIDTH',
-  priority: 'HIGH',
-  bandwidth: {
-    targetUrl: 'https://example.com/product/42',
-    method: 'GET',
-    preferredRegion: 'us-east-1',
-    category: 'e_commerce',
-  },
-  labels: { campaign: 'price-watch-q4' },
-});
-```
+The other methods are for what cannot be ordered yet, and the server answers them with `404`:
 
-### 2. Submit a Docker workload
+| Methods | State |
+|---|---|
+| `createWorkload` with `BANDWIDTH`, `DOCKER` or `GPU`, and `getWorkload`, `listWorkloads`, `cancelWorkload`, `streamWorkloadEvents` | refused today |
+| `createApiKey`, `listApiKeys`, `deleteApiKey` | not there yet: make and end keys at [iogrid.org/builds](https://iogrid.org/builds) |
+| `getUsage`, `getInvoices` | not there yet: see [iogrid.org/balance](https://iogrid.org/balance) |
 
-```ts
-const w = await iogrid.createWorkload({
-  type: 'DOCKER',
-  docker: {
-    image: 'ghcr.io/example/scraper@sha256:abc...',
-    command: ['./run.sh', '--target', 'amazon.com'],
-    env: { CONCURRENCY: '4' },
-    timeoutSeconds: 900,
-    minCpuCores: 2,
-    minMemoryMib: 1024,
-  },
-});
-```
-
-### 3. Stream a workload to completion
-
-```ts
-const w = await iogrid.createWorkload({
-  type: 'DOCKER',
-  docker: { image: 'ghcr.io/example/job:latest' },
-});
-
-for await (const ev of iogrid.streamWorkloadEvents(w.id)) {
-  console.log(`[${ev.occurredAt}] ${ev.newStatus} — ${ev.note ?? ''}`);
-}
-
-const { result } = await iogrid.getWorkload(w.id);
-console.log('done', result?.terminalStatus, 'cost:', result?.cost);
-```
-
-### 4. Mint and rotate API keys
-
-```ts
-const created = await iogrid.createApiKey({
-  name: 'ci-pipeline-2026',
-  scopes: ['workloads:submit'],
-});
-// The full secret is returned ONLY here — write it to your secret store now.
-const secret = created.secret;
-
-// List existing keys (metadata only):
-for (const k of await iogrid.listApiKeys()) {
-  console.log(k.id, k.name, k.prefix, k.lastUsedAt);
-}
-
-// Revoke an old key:
-await iogrid.deleteApiKey('00000000-0000-0000-0000-000000000000');
-```
-
-### 5. Pull usage and invoices for the billing dashboard
-
-```ts
-const usage = await iogrid.getUsage({
-  windowStart: '2026-01-01T00:00:00Z',
-  windowEnd:   '2026-02-01T00:00:00Z',
-  type: 'BANDWIDTH',
-  pageSize: 200,
-});
-const totalBytes = usage.reduce((acc, r) => acc + r.quantity, 0);
-console.log(`bandwidth in January: ${(totalBytes / 1e9).toFixed(2)} GB`);
-
-const invoices = await iogrid.getInvoices();
-for (const inv of invoices) {
-  console.log(inv.id, inv.status, inv.total.micros / 1e6, inv.total.currency);
-}
-```
+**Builds of iPhone and Android apps** can be ordered by invitation, with the tool `iogrid` or an API of their own, and
+not with this SDK: [how to](../../docs/how-to/submit-ios-build.md).
 
 ## Error handling
 
-The SDK throws `IogridError` on non-2xx responses. The `code` field is the stable machine-readable error code; switch on it rather than parsing the human message.
+The SDK throws `IogridError` when the server refuses. Decide by `status`, not by the text of the message.
 
 ```ts
-import { IogridClient, IogridError, retryAfterSeconds } from '@iogrid/sdk';
+import { IogridError } from '@iogrid/sdk';
 
 try {
-  await iogrid.createWorkload({ type: 'BANDWIDTH', bandwidth: { targetUrl: '' } });
+  await iogrid.requestMobileSession(request);
 } catch (err) {
-  if (err instanceof IogridError) {
-    if (err.code === 'INVALID_ARGUMENT') console.error('field:', err.fieldPath);
-    else if (err.code === 'ABUSE_RATE_LIMITED') {
-      const delay = retryAfterSeconds(err) ?? 5;
-      console.error(`rate-limited; retry in ${delay}s`);
-    } else {
-      console.error('iogrid error', err.code, err.message, 'reqId:', err.requestId);
-    }
+  if (err instanceof IogridError && err.status === 503) {
+    console.error('no computer is free in this region: try again in 15 seconds');
   } else {
     throw err;
   }
@@ -141,15 +66,7 @@ try {
 
 ## Cancellation and timeouts
 
-Every method accepts an optional `AbortSignal`. The constructor's `timeoutMs` (default 30s) applies a per-request timeout. Pass `timeoutMs: 0` to disable the default for long-lived streams.
-
-```ts
-const ctl = new AbortController();
-setTimeout(() => ctl.abort(), 60_000);
-for await (const ev of iogrid.streamWorkloadEvents(id, ctl.signal)) {
-  // ...
-}
-```
+Every method takes an `AbortSignal`. `timeoutMs` in the constructor (30 s) is the limit of each request; `0` switches it off.
 
 ## Configuration
 
