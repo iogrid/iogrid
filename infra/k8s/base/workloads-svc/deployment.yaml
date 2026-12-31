@@ -31,7 +31,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot — do not hand-edit unless you intend to roll the
         # pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2026-12-31T20:50:04Z"
+        kubectl.kubernetes.io/restartedAt: "2026-12-31T21:17:59Z"
         prometheus.io/port: "9090"
         prometheus.io/path: "/metrics"
     spec:
@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: workloads-svc
-          image: harbor.openova.io/iogrid/workloads-svc@sha256:3e4b1afed84c095bb374431ffc0f306384f08bd81ed52a0e639112b5892d4052
+          image: harbor.openova.io/iogrid/workloads-svc@sha256:62174a1508c2704aa8b939cc015327b4ffb1d0c0139a3f1b1281457f87c056d7
           imagePullPolicy: Always
           ports:
             - name: http
