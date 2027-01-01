@@ -241,8 +241,9 @@ describe("what a Mac says of itself", () => {
       "Mac mini is switched off.", /This Mac has 8 GB: it runs Android phones\./],
     ["small, and its phones are on", { ...small, capabilities: { androidBuildEnabled: true } }, { cannot_build: "" }, "Mac mini is ready.", /Nobody needs it right now/],
     ["with everything off", { capabilities: {} }, undefined, "Mac mini is switched off.", /Only you can switch that on, at the Mac itself/],
-    ["changing over", {}, { cannot_build: "", renews: true }, "Mac mini is changing over.", /The last work there goes to its end/],
+    ["changing over", {}, { cannot_build: "", renews: true }, "Mac mini is changing over.", /A build there goes to its end, and an open phone closes within some minutes\. Then it starts again/],
     ["taking a new version", {}, { cannot_build: UPDATES }, "Mac mini is changing over.", /Then it takes its new version/],
+    ["taking a new version, with its phones closing", {}, { cannot_build: UPDATES, renews: true }, "Mac mini is changing over.", /Then it takes its new version/],
     ["taking over a new choice", {}, { cannot_build: CHANGES }, "Mac mini is changing over.", /with what you have chosen/],
     ["no Mac", linux, undefined, "Mac mini is connected.", /need a Mac with an Apple chip, and this computer is none.*This computer/],
   ])("%s", async (_, more, says, words, text) => {
@@ -374,12 +375,14 @@ describe("a pause", () => {
   it("shows at once, and goes back when the server says no", async () => {
     let say: (e?: unknown) => void = () => {};
     post.mockImplementationOnce(() => new Promise((_, fails) => (say = fails)));
-    running = [order()];
+    running = [order({ phone: false }), order({ build_id: "2", phone: true })];
     await open();
     await share(false);
     expect(post).toHaveBeenCalledWith(`${AT}/pause`, { on: true });
     expect(headline()).toBe("Mac mini is paused.");
-    expect(page()).toHaveTextContent(/You paused it at \S+( PM)?\. What runs on it goes to its end, then it takes no work until you say so\./);
+    expect(page()).toHaveTextContent(
+      /You paused it at \S+( PM)?\. A build that runs there goes to its end\. A phone that is open there closes within some minutes\. It takes no work until you say so\./,
+    );
     await act(async () => say(new ApiError(503, "busy", "")));
     expect(headline()).toBe("Mac mini is earning.");
     expect(said()).toContain("That did not work, and nothing was changed. Try again in a moment.");
@@ -918,7 +921,7 @@ describe("a new version", () => {
 
   it("comes with one button, when nobody uses the Mac", async () => {
     await has({ state: "offered", wanted });
-    expect(box()).toHaveTextContent("Version 0.1.8 is there.Phones start faster. It takes over when nobody uses the Mac. Nothing is switched on by it.");
+    expect(box()).toHaveTextContent("Version 0.1.8 is there.Phones start faster. It takes over when nobody uses the Mac: a build goes to its end, an open phone closes for it. Nothing is switched on by it.");
     await press("Update Mac mini");
     expect(post).toHaveBeenCalledWith(`${AT}/program`, { version: "0.1.8" });
     expect(said()).toContain("Mac mini gets it, and takes it over when nobody uses it.");
@@ -927,7 +930,7 @@ describe("a new version", () => {
   it("comes to a Linux computer in the same way", async () => {
     providers = [mac({ displayName: "Office", hostInfo: { platform: "PLATFORM_LINUX", daemonVersion: "0.1.7" }, capabilities: {} })];
     await has({ platform: "linux", state: "offered", wanted });
-    expect(box()).toHaveTextContent("It takes over when nobody uses the computer.");
+    expect(box()).toHaveTextContent("It takes over when nobody uses the computer:");
     await press("Update Office");
     expect(post).toHaveBeenCalledWith(`${AT}/program`, { version: "0.1.8" });
     expect(screen.getByRole("switch", { name: "New versions of Office by themselves" })).toBeEnabled();

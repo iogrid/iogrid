@@ -19,6 +19,7 @@ jobs:
   publish:
     name: build + publish to npm
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write # OIDC token for npm provenance

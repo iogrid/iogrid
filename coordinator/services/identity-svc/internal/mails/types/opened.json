@@ -1,0 +1,18 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "what": {
+      "type": "string",
+      "pattern": "The VPN is open|There is work for small computers|Containers are open|Graphics power is open|Internet for companies is open"
+    },
+    "page": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "What you waited for is here",
+      "text": "{{what}}.\n\nYou asked us to tell you. This was the one mail about it.\n\nHave a look:\n{{page}}\n\nYou did not ask? Then do nothing.\n\nReplies to this mail are not read."
+    }
+  }
+}

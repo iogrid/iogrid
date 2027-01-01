@@ -152,7 +152,7 @@ func table(t *testing.T) []service {
 		{
 			name: "billing-svc", database: true, table: "goose_db_version", nats: true,
 			secrets: []string{token, "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "MOONPAY_API_KEY", "MOONPAY_WEBHOOK_SECRET",
-				"CASH_WEBHOOK_SECRET", "SMTP_USERNAME", "SMTP_PASSWORD", "SOLANA_RPC_URL"},
+				"CASH_WEBHOOK_SECRET", "SOLANA_RPC_URL"},
 			env: map[string]string{"GRID_TOKEN_MINT_ADDRESS": "So11111111111111111111111111111111111111112",
 				"IOGRID_GRID_WALLET": "11111111111111111111111111111111", "OFFRAMP_PROVIDERS": "moonpay,sociable-cash"},
 			larger: []string{"POST /v1/stripe/webhook", "POST /v1/offramp/webhook/moonpay", "POST /v1/credit/ping/events"},

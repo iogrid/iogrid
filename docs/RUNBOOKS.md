@@ -31,7 +31,7 @@ The image reroll ([`image-roller`](./operator/image-roller.md)) changes images o
 kubectl -n iogrid delete deployment/settlement-worker service/settlement-worker --ignore-not-found
 ```
 
-**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Take the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)): the one of this repository empties `IOGRID_ALARM_MAIL_TO` and opens port 587 to every address. Read the difference first: the image must not be in it.
+**2. `billing-svc` as the manifests have it, and who may call it.** After the reroll has brought its new image. Take the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)): the one of this repository empties what the installation has filled in. Read the difference first: the image must not be in it.
 
 ```bash
 kubectl kustomize ../installation | yq '
@@ -468,10 +468,10 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Shared inter-service bearer token | `IOGRID_SERVICE_TOKEN` | Next.js Route Handlers, gateway-bff auth middleware, identity-svc auth middleware, antiabuse-svc transparency-report; providers-svc, workloads-svc, vpn-svc, billing-svc for its ledger (refuse other services without it), build-gateway, proxy-gateway (send it) | Sealed-Secret material; same value mounted in every pod that calls another iogrid service with the `Authorization: Bearer <tok>` + `X-Iogrid-User-Id` shim. |
 | identity-svc base URL (server-side dial) | `IOGRID_IDENTITY_SVC_URL` | `web`: every sign-in, each mail with a sign-in link or a code and the first workspace; `admin`: each mail with a sign-in link or a code | Default in-cluster value: `http://identity-svc.iogrid.svc.cluster.local:8080`. |
 | Whether ioGrid is closed | `IOGRID_PRIVATE_BETA` | `identity-svc` (the lock), `web` | `true`: only invited addresses sign in ([Closed website](#closed-website)). The same in both. `identity-svc` does not start with a word that is neither true nor false; `web` takes such a word for closed. |
-| The login of the website at the mail server | `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD` | `web` | From the Secret `iogrid-smtp`, optional. `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT` and `EMAIL_FROM` stand in `web-config`. Without a login a mail server that asks for one takes no sign-in link; [ready links](#closed-website) need no mail. |
-| The service that mails sign-in codes | `IOGRID_NOTICE_URL`, `IOGRID_NOTICE_TOKEN_PATH` | `identity-svc` | [Sign-in codes](#sign-in-codes). `http(s)://<host>` of the platform's notification service; empty: there are no codes. The second is the file with the token of the pod for that service, by default `/var/run/secrets/notice/token`. |
+| The login of the website at the mail server | `EMAIL_SERVER_USER`, `EMAIL_SERVER_PASSWORD` | `web` | Only for sign-in links, so only where there are no [sign-in codes](#sign-in-codes). In the optional Secret `web-secrets`. `EMAIL_SERVER_HOST`, `EMAIL_SERVER_PORT` and `EMAIL_FROM` stand in `web-config`. Without a login a mail server that asks for one takes no sign-in link; [ready links](#closed-website) need no mail. |
+| The service that mails sign-in codes and what people need to know | `IOGRID_NOTICE_URL`, `IOGRID_NOTICE_TOKEN_PATH` | `identity-svc` | [Sign-in codes](#sign-in-codes). `http(s)://<host>` of the platform's notification service; empty: there are no codes and no [mails that people need](#mails-that-people-need). The second is the file with the token of the pod for that service, by default `/var/run/secrets/notice/token`. |
 | identity-svc base URL, in the coordinator | `IDENTITY_SVC_URL` | `gateway-bff`, `billing-svc`; `providers-svc` and `build-gateway`: where they tell what somebody [gets a mail about](#mails-that-people-need) | In the ConfigMap of each. Empty at the last two, or at `billing-svc`: the log says so and nothing is told. |
-| Whether people get mails about what they need to know | `IOGRID_MAILS` | `identity-svc` | [Mails that people need](#mails-that-people-need). `true`: they leave over `SMTP_HOST`. Everything else that is a word for false, or nothing: none is written and none is kept. |
+| Whether people get mails about what they need to know | `IOGRID_MAILS` | `identity-svc` | [Mails that people need](#mails-that-people-need). `true`: they leave through the service of `IOGRID_NOTICE_URL`. Everything else that is a word for false, or nothing: none is written and none is kept, but for those about a wallet and about alarms, which need no switch. |
 | The commit that the website is from | `IOGRID_COMMIT` | `web`: the header `x-iogrid-commit` of `/healthz` | Nobody sets it: `web-ci.yml` puts it into the image. [`website-is-current.yml`](../.github/workflows/website-is-current.yml) asks the live website once a day how old it is, and is red when a change of `web/` has been on main for more than 24 hours and is not live. Then roll the website out. |
 | Public address of the website | `AUTH_URL` (old name `NEXTAUTH_URL`) | `web`: sign-in links, and the address in commands, `robots.txt` and the sitemap; the script of the visitor count is loaded only when it is `https://iogrid.org` | Default `https://iogrid.org` for what the pages show. In `admin` it is admin's own address. |
 | Public address of the website, for others | `IOGRID_SITE_URL` | `admin`: the link on its sign-in page; `identity-svc`: the button in its mails | Default `https://iogrid.org`. |
@@ -480,7 +480,7 @@ The cure is a **canonical name per logical config item**, documented here, and a
 | Public address of the proxy | `PROXY_ENDPOINT` | `gateway-bff`: host and port in the answer to a new customer | Default `proxy.iogrid.org:443`. Empty: this installation has no proxy. |
 | Limits of the credit for iOS builds | `IOGRID_CREDIT_MINUTES_PER_DAY`, `IOGRID_CREDIT_OPEN_BUILDS`, `IOGRID_CREDIT_BUILDS_PER_HOUR`, `IOGRID_CREDIT_WORKSPACE_OPEN_BUILDS`, `IOGRID_CREDIT_GRANT_MAX`, `IOGRID_CREDIT_GRANTS_PER_DAY`, `IOGRID_CREDIT_BOOKED_PER_DAY` | `billing-svc` | [Section 8](#8-credit-for-ios-builds-and-alarms). The defaults are the values of `infra/k8s/base/billing-svc/configmap.yaml`. |
 | Our token and our wallet on the chain | `GRID_TOKEN_MINT_ADDRESS`, `IOGRID_GRID_WALLET`, `SOLANA_RPC_URL` | `billing-svc` | With the first two, what an operator writes down is checked against the chain ([section 8.1](#81-money-that-came-to-our-wallet)). Neither: it is not. Only one, or a wrong one: it is not either, and the log says so at the start. The third is the node, by default the public one of the test network; `billing-svc` may leave the cluster only on port 443. |
-| Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `billing-svc` | Empty: no mail, the alarm stands on `Today` of `admin` alone. |
+| Address of the operators for alarms | `IOGRID_ALARM_MAIL_TO` | `identity-svc` | One of the [mails that people need](#mails-that-people-need), whatever `IOGRID_MAILS` says. Empty, or no address: no mail, the alarm stands on `Today` of `admin` alone. |
 | Address of Ping, the payment service | `IOGRID_PING_URL` | `billing-svc` | Empty: tokens cannot be bought here ([section 8.2](#82-buying-credit-through-ping)). |
 | Wallet that receives what is paid through Ping | `IOGRID_PING_WALLET` | `billing-svc` | Its public address. A payment to any other one is cancelled. |
 | Whether a test payment through Ping gives tokens | `IOGRID_PING_SIMULATED` | `billing-svc` | `true` on the test network only, anything else is no. `billing-svc` does not start with it and a main network in `SOLANA_RPC_URL`. |
@@ -655,10 +655,11 @@ env:
 
 and in its network policy the way out to the pods of that service. The comparison of section 6 then names this rule as not in the table: that line is right and stays.
 
+- **Whose words.** At first `identity-svc` asks for the notice `sign-in-code` of the service itself. A newer service refuses that one to a product, because a product has notices of its own there. Then `identity-svc` registers its own, `code`, and uses it from then on, by itself and within the same question. An `identity-svc` that does not know this yet mails no code once the service is new: so it is rolled out before. **From the update of the platform on no older `identity-svc` may come back**, not by hand and not by the image reroll, which puts the image before back by itself when a new one does not start: nobody could sign in with a code. Before the platform is updated, look whether the new one really runs. Its log says at each start `the notification service has the types of our mails` or `no mail that people need can leave yet`; an older one says neither.
 - **It is on** when the log of `identity-svc` says `people can sign in at the website with a code by mail`. Within a minute `/in` asks for a code instead of a link. [Ready links](#closed-website) go on as before.
 - **Try it without a mail:** ask for a code for an address that is not invited, while the installation is closed. `We sent a code to …` says that the service is there and knows this pod: it was asked before the answer. `This does not work just now` says that it does not, and the log of `identity-svc` has the reason in the line `a call failed`: `401` is the token, `no answer` the network policy or the address.
 - **A person says that no code comes.** The page tells everybody the same. For an administrator who is not invited the log of `admin` says it. Look at `invited list`, then in the log for `a sign-in code was not sent`, which has the number of the mail and the word of the service. The spam folder is hers to look at. Five questions an hour for one mailbox are answered, without those whose code signed her in (twenty with them), and as many more in a browser where she has signed in before, a hundred codes an hour leave in all, and 30 questions an hour come from one internet address; whoever is over a limit reads that, and can use a ready link. For the last limit the log has the warning `a sign-in code is refused`. When a new code is no longer good after one wrong try, there were 25 wrong ones for that mailbox within a day: somebody else may be guessing. The next code works, typed right.
-- **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. The table `sign_in_codes` may stay; its rows are gone after a day.
+- **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_NOTICE_URL-`. Within a minute the page asks for a link again, where a mail server is set. When that server wants a login, first put `EMAIL_SERVER_USER` and `EMAIL_SERVER_PASSWORD` into the Secret `web-secrets` and restart `web`: the manifest does not take them from `iogrid-smtp` any more, and without them no link leaves. The table `sign_in_codes` may stay; its rows are gone after a day.
 
 ### A team, and deleting an account
 
@@ -722,13 +723,15 @@ ON CONFLICT (user_id) DO UPDATE SET ends_at = now(), next_at = now(), gives_up =
 
 ### Mails that people need
 
-`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, GRID that somebody bought are here, an address was invited, something has opened, one of us has set an account to be deleted ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`. They leave over the mail server of `SMTP_HOST`, `SMTP_FROM` and the login in `SMTP_USERNAME` and `SMTP_PASSWORD`.
+`identity-svc` can write a mail when somebody has to know something: a computer is ready or silent, the GRID are nearly used up, GRID that somebody bought are here, an address was invited, something has opened, one of us has set an account to be deleted, a wallet has come to an account or was taken away, an alarm stands in `admin` ([ADR 0017](adr/0017-mails-that-people-need.md)). It is off until `IOGRID_MAILS=true` stands at `identity-svc`, but for the mails about a wallet and about alarms: these hang on no switch. They leave through the notification service that mails the [sign-in codes](#sign-in-codes), with the same three things in the overlay. No login for a mail server is needed. Its words are files, `coordinator/services/identity-svc/internal/mails/types/*.json`. `identity-svc` registers them there itself; the service lets each product register its own, so this takes no right and no command.
 
-- **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, the mail server takes a mail of `SMTP_FROM`, and the domain of that address names this server in its SPF record and has a DKIM key.
-- **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.
-- **What became of them:** `kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc mails list`. It counts them, and names those that did not arrive, or perhaps not. `unsure` is a mail whose server was silent at the end: it is never sent again by itself. `refused` is an answer for good from the mail server, `late` a mail that was no news any more before it could leave.
-- **Something opens:** `identity-svc mails opened vpn` counts who waits for it, and the same with `--send` tells them, each once and for ever. With `--page /vpn` the button opens that page. `--everybody` adds the addresses that nobody has proven: mails to strangers harm the sender of the sign-in codes, so look at the number first.
-- **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_MAILS-`. What waits then stays in the table `mails` and is too old after a while.
+- **Before it is switched on:** the `web` that has the switches for the mails on the page `/you` runs, because each mail points there, and the sign-in codes arrive. `IOGRID_ALARM_MAIL_TO` at `identity-svc` is the address that hears of a new alarm.
+- **It is on** when the log of `identity-svc` says `people get mails about what they need to know`. **They leave** when it says `the notification service has the types of our mails`.
+- **The service of the platform is too old for own notices:** the log says once, for each start of a pod, `no mail that people need can leave yet`, and `why`. Nobody sees an error. `identity-svc` asks again every ten minutes, and when the platform has its new version the mails begin by themselves. What was news until then leaves, everything older never does: a mail about a silent computer is dropped after three hours, most others after a day. A mail about a wallet waits for seven days; after that an alarm says that its owner was not told. The alarms stay "not mailed" and come together in one mail. Of each of these the log says `a mail is kept until the notification service has the types of our mails`, and `mails list` shows it as `waiting`. Whoever invites somebody or sets an account to be deleted reads on the page that no mail leaves. The three services that know the events tell them within a minute; without `IDENTITY_SVC_URL` such a service says so in its log and tells nothing.
+- **In a release the services come in any order.** An `identity-svc` from before does not know the mails about a wallet and about alarms. Then `billing-svc` says each minute `news were not told, they are told again in a minute` or `nobody could be told of the new alarms`, and tells them until the new `identity-svc` is there: an alarm for as long as it is open, a wallet for 24 hours. If the lines stay, `identity-svc` was not renewed.
+- **What became of them:** `kubectl -n iogrid exec deploy/identity-svc -- /usr/local/bin/identity-svc mails list`. It counts them, and names those that did not arrive, or perhaps not. While the service does not answer, a mail is tried again for up to 23 hours and arrives once all the same, because the service knows its number for 24. `unsure` is one of which nobody knows after that whether it has arrived: it is never sent again by itself. `refused` is an answer for good, `late` a mail that was no news any more before it could leave.
+- **Something opens:** `identity-svc mails opened vpn` counts who waits for it, and the same with `--send` tells them, each once and for ever. With `--page /vpn` the button opens that page. `--everybody` adds the addresses that nobody has proven: mails to strangers harm the sender of the sign-in codes, so look at the number first. While no mail can leave `--send` tells nobody and says so.
+- **Way back:** `kubectl -n iogrid set env deploy/identity-svc IOGRID_MAILS-`. What waits then stays in the table `mails` and is too old after a while. The mails about a wallet and about alarms go on.
 
 ### Closed website
 
@@ -777,8 +780,9 @@ The file has mode 600 and the link is not shown. **Until it is used, the link is
 4. `invited add` for each address, then `invited list`. From here on these people can come in with a ready link.
 5. [Sign-in codes](#sign-in-codes) by mail need nothing at `web`. For links by mail, the login at the mail server and the way to it. The policy of `web` is applied as [section 6](#6-network-policies-one-at-a-time) says, with the mail server of the installation:
    ```bash
-   kubectl -n iogrid set env deploy/web --from=secret/iogrid-smtp --keys=EMAIL_SERVER_USER,EMAIL_SERVER_PASSWORD
+   kubectl -n iogrid set env deploy/web --from=secret/web-secrets --keys=EMAIL_SERVER_USER,EMAIL_SERVER_PASSWORD
    ```
+   The Secret `web-secrets` has them under these names. The manifest of `web` reads it whole, so the command is for a Deployment that is older.
 6. Try it. Ask for a link or a code for an address that is not on the list: the page says what it says to everybody, and no mail comes. Make a ready link for one that is, open it, press the button: `/customer` opens.
 
 **Way back.** `invited remove` for everybody: nobody signs in, and the public pages go on. If the website itself is broken, revert the merge; an older `identity-svc` works with the new table. **To open ioGrid to everybody** set the variable to `false` in both. The list stays and has no effect then.
@@ -866,7 +870,7 @@ kubectl get deployment,statefulset,daemonset,cronjob,configmap -A -o json | jq -
 
 Hold it against the rows of the table. A Redis, a NATS or a database for a service without such a row, a mail port other than 587, a chain address, a caller in another namespace: add the row and the rule first. So too when `admin` has a `GOOGLE_CLIENT_ID` that it is to use (443 to the internet). For an `IOGRID_OIDC_ISSUER` of `web` or `admin` only the rule, in the installation's own overlay (443 to the issuer, section 5). A mail server in this cluster is reached on the port of its pod, not of its Service: if that is not 587, the row and the rules need that port.
 
-**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `billing-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg`, `image-roller` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
+**The addresses in the policies.** Add the public addresses of the nodes to `except` before you apply `build-gateway` and `vpn-gateway`, the mail server before you apply `identity-svc`, `web` and `admin`, and the API server before you apply `iogrid-pg`, `image-roller` and the five that read its keys: only in the installation's own overlay, in a folder outside this repository.
 
 ```yaml
 # kustomization.yaml of the installation
@@ -885,8 +889,8 @@ patches:
   # before the mail server, because its patch may take a rule out.
   - target: {kind: NetworkPolicy, name: billing-svc-allow}
     patch: |-
-      - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
-      - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
+      - {op: test, path: /spec/egress/5/ports/0/port, value: 6443}
+      - {op: replace, path: /spec/egress/5, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
   - target: {kind: NetworkPolicy, name: identity-svc}
     patch: |-
       - {op: test, path: /spec/egress/5/ports/0/port, value: 6443}
@@ -903,21 +907,18 @@ patches:
     patch: |-
       - {op: test, path: /spec/egress/6/ports/0/port, value: 6443}
       - {op: replace, path: /spec/egress/6, value: {to: [{ipBlock: {cidr: 203.0.113.7/32}}], ports: [{protocol: TCP, port: 6443}]}}
-  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3},
-  # and /4 for billing-svc-allow
+  # FILL IN: the mail server, as in the file above. With `mail: none` the second line is {op: remove, path: /spec/egress/3}
   - target: {kind: NetworkPolicy, name: identity-svc}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
-  - target: {kind: NetworkPolicy, name: billing-svc-allow}
-    patch: |-
-      - {op: test, path: /spec/egress/4/ports/0/port, value: 587}
-      - {op: add, path: /spec/egress/4/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
   - target: {kind: NetworkPolicy, name: admin|web}
     patch: |-
       - {op: test, path: /spec/egress/3/ports/0/port, value: 587}
       - {op: add, path: /spec/egress/3/to, value: [{ipBlock: {cidr: 203.0.113.25/32}}]}
 ```
+
+**An overlay from before 2027 has two patches for `billing-svc` that nothing fits any more**, and then none of it can be applied: `/data/IOGRID_ALARM_MAIL_TO` of `billing-svc-config`, which is at `identity-svc-config` now, and the mail server at `/spec/egress/4` of `billing-svc-allow`. Take both out, and give the API server there the number 5 instead of 6, as above. Do it together with the update of this repository.
 
 For these, the `f` of the steps below is what the overlay makes, for example:
 
@@ -1092,7 +1093,7 @@ kubectl -n iogrid set env deploy/telemetry-svc -c telemetry-svc --from=secret/id
 | 6 | `antiabuse-svc`, `telemetry-svc` | Proxy connections (each one is checked first); the status page |
 | 7 | `antiabuse-svc-transparency-report`, `iogrid-pg-dump` | A Job that runs once a quarter, and one that runs every six hours. Start the dump once by hand, as in step 4, and look at the report after the first day of the quarter |
 | 8 | `vpn-gateway`, `vpn-svc`, `build-gateway`, `proxy-gateway` | New VPN sessions, iOS builds and their webhooks, proxy customers |
-| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering, payments with Stripe, credit and the mails about alarms. `billing-svc` may have a policy for its callers already: the new one adds the way out |
+| 9 | `workloads-svc`, `providers-svc`, `billing-svc` | Work for the provider machines, their heartbeats, metering, payments with Stripe, credit. `billing-svc` may have a policy for its callers already: the new one adds the way out |
 | 10 | `identity-svc`, `gateway-bff`, `admin`, `web` | Sign-in and its mails, the API, both websites |
 | - | `solana-validator`, `solana-grid-bootstrap`, `identity-svc-jwt-bootstrap` | Only where these run: `kubectl apply -f` the file before the Job. The two Jobs have the rule for the API server too, as `/spec/egress/1`: with `kubernetesApi` narrow it as that of `gateway-bff` above, or delete the policy together with the finished Job |
 
@@ -1577,10 +1578,10 @@ UPDATE build_gateway_phones SET version = 0, version_before = 0, data_key = NULL
 UPDATE build_gateway_phone_openings SET why = '' WHERE phone_id = '<id of the phone>';
 ```
 
-**Before a Mac is updated, restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes.
+**Before a Mac is restarted or switched off**, end what is open on it. Its program stops its machines without a warning, and a phone that keeps its data loses what came after its last save, up to five minutes. An update needs nothing of this: the installer and the update by itself do it.
 
-1. On the Mac: `iogridd pause`. It gets nothing new, and what runs goes on.
-2. In the database of `build-gateway`, with the id of the Mac. The pages say that it was for an update, and each phone is saved:
+1. On the Mac: `iogridd pause`. It gets nothing new, and a build goes to its end. The phones on it read that their machine is needed, end after 70 seconds as `moving` and are saved. Go on with step 3.
+2. Only with a program up to 0.1.19, where phones go on during a pause: in the database of `build-gateway`, with the id of the Mac. The pages say why, without a warning before, and each phone is saved:
 
    ```sql
    UPDATE build_gateway_demos d SET status = 'ended', reason = 'moving', ended_at = now()
@@ -1595,9 +1596,11 @@ UPDATE build_gateway_phone_openings SET why = '' WHERE phone_id = '<id of the ph
     WHERE b.record->>'provider_id' = '<id of the Mac>' AND NOT d.order_done;
    ```
 
-4. Update it, then `iogridd resume`.
+4. Restart it, then `iogridd resume`.
 
-An owner who switches off his Mac without this costs his customers those minutes. They read from when on. Nothing of this is needed when he only changes what his Mac does for others, at the Mac or under "Your machines": the Mac says so in its poll (`renews`), the phones on it end as `moving`, and the program starts again when nothing runs there ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)).
+An owner who switches off his Mac without this costs his customers those minutes. They read from when on. Nothing of this is needed either when he only changes what his Mac does for others, at the Mac or under "Your machines" ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)).
+
+**The release in which a phone hears that its machine is needed** goes in this order: `build-gateway`, which adds the column `moves_at` by itself; the website; `providers-svc`; then the new version of the program for the computers. `demo-gateway` stays as it is. Each part goes on as before with an older one beside it. With an older `build-gateway` phones end without the 70 seconds. With an older website the countdown says only that the phone ends soon, and it does not open again by itself.
 
 **After an update of `demo-gateway`** the old pod is gone within seconds. Its log says `demo released, the pod stops` for each phone, the one of the new pod `demo taken` and `the device of a demo is back`. The visitor sees a still picture for a moment. The same holds for a drain of its node. A pod that crashes, or `kubectl delete pod --force`: the phones are back as soon as the old lease is over, 30 seconds at most.
 
@@ -1641,7 +1644,7 @@ A workspace pays its iOS builds from a balance in test GRID ([ADR 0004](./adr/00
 
 Nothing checks that a workspace exists: a grant to a mistyped id stays there. The page says when nothing has ever happened with a balance of this number. Whoever opens a balance is written down: the log of `gateway-bff` has `an operator opens the history of a balance` with the operator and the workspace.
 
-**An alarm** stands on `Today`, the first page of `admin`, until somebody closes it there, and one mail about it goes to `IOGRID_ALARM_MAIL_TO`. A mail that fails is tried again after 1, 2, 4 and then up to 60 minutes, and the page says "not mailed" until then. A server that takes the mail and answers later than 30 seconds gets it several times: close the alarm.
+**An alarm** stands on `Today`, the first page of `admin`, until somebody closes it there, and a mail says to `IOGRID_ALARM_MAIL_TO` that there is one. `billing-svc` tells `identity-svc` within a minute, and that writes the mail, one of the [mails that people need](#mails-that-people-need): one for all that are new, at most one in ten minutes, and only with their number, because a mail lies open on its way. The page says "not mailed" of an alarm until its mail can leave.
 
 | Alarm | What it means, and what to do |
 |---|---|
@@ -1671,17 +1674,16 @@ Builds and phones that were ordered before are not charged. **The way back:** th
 
 **The ledger on a running system.** The image reroll brings the code and its migration. Until the manifests are applied as well, the ledger refuses every caller, and `Today` and the balances of `admin` say that they could not be loaded; everything else goes on.
 
-Set the mailbox for alarms in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), where the address of the mail server stands already:
+Set the mailbox for alarms in the installation's own overlay ([section 6](#6-network-policies-one-at-a-time)), and apply `identity-svc-config` and restart `identity-svc`:
 
 ```yaml
   # FILL IN: who gets the alarms
-  - target: {kind: ConfigMap, name: billing-svc-config}
+  - target: {kind: ConfigMap, name: identity-svc-config}
     patch: |-
       - {op: replace, path: /data/IOGRID_ALARM_MAIL_TO, value: alarms@example.com}
 ```
 
-Does `billing-svc` have a policy for its outgoing traffic yet? `kubectl -n iogrid get networkpolicy billing-svc-allow -o jsonpath='{.spec.policyTypes}'` names `Egress` then. If not, take the line with `NetworkPolicy` out of the command below and leave the policy to section 6, which proves each connection; the mails go out without it.
-
+Does `billing-svc` have a policy for its outgoing traffic yet? `kubectl -n iogrid get networkpolicy billing-svc-allow -o jsonpath='{.spec.policyTypes}'` names `Egress` then. If not, take the line with `NetworkPolicy` out of the command below and leave the policy to section 6, which proves each connection.
 
 ```bash
 kubectl kustomize ../installation | yq '
@@ -1692,8 +1694,8 @@ kubectl diff -f /dev/shm/billing.yaml      # the image must not be in it
 kubectl apply -f /dev/shm/billing.yaml
 kubectl -n iogrid rollout status deploy/billing-svc --timeout=2m
 
-# The proof: the page Balances of admin shows them, and this alarm stands on Today and arrives as a mail
-# within a minute or two. Then close it there.
+# The proof: the page Balances of admin shows them, and this alarm stands on Today and, where the mails
+# that people need are on, arrives as a mail within a minute or two. Then close it there.
 kubectl -n iogrid port-forward deploy/billing-svc 18080:8080 &
 kubectl -n iogrid get secret identity-svc-secrets -o jsonpath='{.data.IOGRID_SERVICE_TOKEN}' | base64 -d | sed 's/^/Authorization: Bearer /' |
   curl -s -w '\n%{http_code}\n' -H @- -d "{\"kind\":\"test\",\"reference\":\"$(date +%s)\",\"text\":\"A test of the alarms.\"}" localhost:18080/v1/alarms
@@ -2122,7 +2124,7 @@ Within a minute no Mac begins any more. One that is in the middle of the change 
 |---|---|
 | `needs the command once` | A program from before 0.1.7. It never asks: its owner runs the install command once more |
 | `offered` | Its owner has not said yes |
-| `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. After 24 hours the log has the warning `provider.update_waits`. A phone may stay for weeks: name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
+| `waits for 2` | So many customers are there. No new ones come. ioGrid's own models for AI count for a moment and leave by themselves. Phones that are open there are told, saved and closed, at once when its owner has pressed the update and after a day when it comes by itself. After 24 hours the log has the warning `provider.update_waits`. Name this Mac in an order with `-way must -now` if it cannot wait. If others must have the same version, that order would take the place of theirs, and says so: name them too, or wait until they have it |
 | `fetching` with a reason | It tries again after ten minutes: no room on the disk (1000 MB are needed, on Linux and Windows 600), or the download broke off. When the reason is what the installer says, something on that Mac is in its way (a port in use, for example): it tries twelve times, with longer pauses |
 | `failed` with a reason | The new version did not work there and the old one is back; the log has `provider.update_failed`. It is not tried again on this Mac: give out a higher number. If a lower one would do there, stop this one: it hides the lower one, also one with `must`, and the Mac gets no orders. "Not signed by us" is tried again after an hour, and then after longer pauses. "Not all of the old version is back" with a reason: a service of iogridd does not start there; it tries that again by itself, and a restart of the Mac helps. Until then no other version comes there; if it stays so, its owner runs the install command. **If several Macs say that, somebody may serve another file at `releases.iogrid.org`:** stop the order and look |
 | `gets no orders` | `must`, and the time has come |
@@ -2140,7 +2142,7 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 
 ## 12. Macs that their owners have paused on the website
 
-An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it: `says_paused` is what its program said of that with its last heartbeat.
+An owner pauses his Mac under **My computers** from any device, and lets it go on there. The time is `paused_at` in `providers`, the database of `providers-svc`; empty means that it is not paused. A pause that somebody made at the Mac itself (`iogridd pause`) is not in there, and nothing of this section ends it: `says_paused` is what its program said of that with its last heartbeat. With either pause a build goes to its end, and the phones that are open there end as `moving` (7.6).
 
 Either pause also ends new VPN connections: `vpn-svc` asks `providers-svc` before it gives a customer a computer, writes a paused one down as `stopped` in `vpn_providers`, and takes another. Connections that are open go to their end. The computer gets new ones again with its first report after the pause, within half a minute.
 

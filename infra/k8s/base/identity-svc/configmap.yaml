@@ -25,6 +25,9 @@ data:
   REDIS_URL: "redis://redis-client.iogrid.svc.cluster.local:6379/0"
   # It has the alarms for the operators: identity-svc tells it when sign-in codes are guessed.
   BILLING_SVC_URL: "http://billing-svc.iogrid.svc.cluster.local:8080"
+  # FILL IN per installation, in its overlay: the address that gets a mail when a new alarm stands in the
+  # admin console. Empty: nobody does.
+  IOGRID_ALARM_MAIL_TO: ""
   # An hour, for all callers together whose address the entry in front does not pass on
   # (infra/k8s/traefik/README.md). Whoever asks for an invitation asks for a sign-in code too, so
   # with the 300 of the program strangers would use up the codes of the invited. What the database

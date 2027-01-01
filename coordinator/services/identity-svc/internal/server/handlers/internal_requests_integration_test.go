@@ -4,7 +4,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -14,9 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
 	"github.com/iogrid/iogrid/coordinator/shared/kept"
-	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // A request about somebody's data from its arrival to its end, over the doors that gateway-bff uses.
@@ -161,24 +158,23 @@ func TestWhatOneOfUsSetsIsMailedAndCanBeTakenBack(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	office := &mail.MemorySender{}
-	box, err := mails.New(e.pool, office, "https://site.example", true, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	box, office := newBox(t, e.pool)
+	seen := 0
 	// post is what has left since it was asked last, "address: subject", in no order.
 	post := func(what string, want ...string) (texts string) {
 		t.Helper()
 		for some := true; some; {
+			var err error
 			if some, err = box.One(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var got []string
-		for _, m := range office.Inbox {
-			got, texts = append(got, m.To+": "+m.Subject), texts+m.TextBody
+		all := office.Mails()
+		for _, m := range all[seen:] {
+			got, texts = append(got, m.To+": "+m.Subject), texts+m.Text
 		}
-		office.Inbox = nil
+		seen = len(all)
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: the mails are %q, want %q", what, got, want)

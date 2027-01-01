@@ -712,7 +712,7 @@ func testSameComputer(t *testing.T, s Store) {
 			must(t, err)
 			hears, err := s.UpdateLastSeen(ctx, now.ID, now.PublicKey, time.Now().UTC().Add(-time.Hour), false)
 			must(t, err)
-			if now.Held() != held || now.Rests() != held || hears != held || it.HeldAt.IsZero() == held || (it.HeldWhy == why) != held || held && !it.HeldHere {
+			if now.Held() != held || now.Rests() != held || hears != (Hears{Paused: held}) || it.HeldAt.IsZero() == held || (it.HeldWhy == why) != held || held && !it.HeldHere {
 				t.Errorf("%s: held %v, its program hears %v, its owner reads %v %q; want %v", when, now.Held(), hears, it.HeldAt, it.HeldWhy, held)
 			}
 		}

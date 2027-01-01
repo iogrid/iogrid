@@ -14,19 +14,37 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice/standin"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
+
+// newBox is an outbox that is on, and the notification service that takes its mails.
+func newBox(t *testing.T, pool *pgxpool.Pool) (*mails.Box, *standin.Service) {
+	t.Helper()
+	office := standin.New(t)
+	post, err := notice.New(office.URL, office.TokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := mails.New(pool, mails.Setting{Site: "https://site.example", Writes: true, Post: post}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box, office
+}
 
 // What another service tells becomes one mail, however often it tells it, and so does the
 // invitation of an operator.
 func TestNews(t *testing.T) {
 	const token = "the-service-token"
 	ctx := context.Background()
-	svc, _, sender := newCallers(t)
+	svc, _, _ := newCallers(t)
 	svc.InvitedOnly = true
 	if _, _, err := svc.Invite(ctx, "ann@example.org"); err != nil {
 		t.Fatal(err)
@@ -35,10 +53,7 @@ func TestNews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	box, err := mails.New(svc.Store.Pool, sender, "https://site.example", true, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	box, office := newBox(t, svc.Store.Pool)
 	api := New(svc, svc.Store, nil)
 	r := chi.NewRouter()
 	r.Post(news.Path, api.InternalNews(token, nil))
@@ -68,7 +83,7 @@ func TestNews(t *testing.T) {
 			}
 		}
 		var got []string
-		for _, m := range sender.Inbox {
+		for _, m := range office.Mails() {
 			got = append(got, m.To+": "+m.Subject)
 		}
 		if strings.Join(got, "; ") != strings.Join(want, "; ") {

@@ -292,9 +292,6 @@ func TestWhereEarningsGo(t *testing.T) {
 	w := newWallet()
 	wallet := l.set(t, owner, w)
 	goes(ToWallet, true)
-	if n := l.count(t, `payout_wallet_mail WHERE text LIKE '%From then on your earnings go to this wallet.%'`); n != 1 {
-		t.Errorf("%d mails say where his earnings go, want 1", n)
-	}
 	l.chooses(t, owner, ToBalance)
 	goes(ToBalance, true)
 	l.hours(t, customer, owner, 1)
@@ -307,7 +304,7 @@ func TestWhereEarningsGo(t *testing.T) {
 	a := l.asked(t, owner, w)
 	sign := func() {
 		t.Helper()
-		if err := l.SetWallet(t.Context(), owner, w.address, a.Number, w.sign(a.Text), mailTo); err != nil {
+		if err := l.SetWallet(t.Context(), owner, w.address, a.Number, w.sign(a.Text)); err != nil {
 			t.Fatal(err)
 		}
 		if again := l.has1(t, owner, w.address); again.ID != wallet.ID {
@@ -347,7 +344,7 @@ func TestWhereEarningsGo(t *testing.T) {
 
 	// Without a wallet nothing can go to one.
 	l.chooses(t, owner, ToWallet)
-	if err := l.EndWallet(t.Context(), owner, wallet.ID, mailTo); err != nil {
+	if err := l.EndWallet(t.Context(), owner, wallet.ID); err != nil {
 		t.Fatal(err)
 	}
 	goes(ToBalance, false)
@@ -678,6 +675,6 @@ func TestWatchCreditsEarnings(t *testing.T) {
 	l.hours(t, customer, owner, 1)
 	ctx, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()
-	l.Watch(ctx, nil, nil, slog.New(slog.DiscardHandler))
+	l.Watch(ctx, nil, slog.New(slog.DiscardHandler))
 	l.holds(t, o.home[owner], owner, anHour, anHour)
 }

@@ -19,6 +19,23 @@ type phoneView struct {
 	State    string     `json:"state"` // paused, running, saving, deleted
 	Apps     []phoneApp `json:"apps"`
 	Cost     *phoneCost `json:"cost"` // when it was asked for, and there is a price
+	Trouble  string     `json:"trouble"`
+	Data     *struct {
+		SavedAt time.Time `json:"saved_at"`
+	} `json:"data"` // what it opens with. None: nothing is saved of it
+}
+
+// lost says that the last save did not work and what the phone opens with instead. "": nothing is lost.
+func (v *phoneView) lost() string {
+	switch v.Trouble {
+	case "", "other_system", "unreadable": // with the last two all is still there
+		return ""
+	}
+	if v.Data == nil {
+		return fmt.Sprintf("%s could not be saved the last time, and nothing is saved from before: what was done on it is lost", quote(v.Name))
+	}
+	return fmt.Sprintf("%s could not be saved the last time. It opens as it was at %s: what was done on it after that is lost",
+		quote(v.Name), v.Data.SavedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 }
 
 // phoneApp is an app that somebody has put on a phone.

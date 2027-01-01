@@ -186,8 +186,11 @@ func (l *phoneLine) next(ctx context.Context) (m heardOf, err error) {
 				l.runs, l.broken = false, false
 			}
 		case "warning":
-			if m.Reason == "no_credit" {
+			switch m.Reason {
+			case "no_credit":
 				l.says("the credit is nearly used up: the phone pauses itself in about %d seconds", m.Seconds)
+			case "moving":
+				l.says("the machine of the phone is needed: the phone pauses itself in about %d seconds. \"iogrid phone open\" then opens it on another one", m.Seconds)
 			}
 		}
 		return m, nil

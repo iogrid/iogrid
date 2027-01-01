@@ -920,7 +920,7 @@ func (d *D) queued(ctx context.Context) ([]*store.Workload, error) {
 }
 
 // Waiting tells the place of a queued build, 1 for the next one, and what it
-// waits for.
+// waits for. One before it that none of the Macs for it can run takes none of them, so it does not count.
 func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason string, err error) {
 	if w.Type == store.TypeProgram {
 		return d.waitingProgram(ctx, w)
@@ -929,13 +929,24 @@ func (d *D) Waiting(ctx context.Context, w *store.Workload) (place int, reason s
 	if err != nil {
 		return 0, "", err
 	}
-	f, err := d.inTheWay(ctx, w)
+	macs, loads, err := d.connected(ctx)
 	if err != nil {
 		return 0, "", err
 	}
+	reason, place = waitingFor(w, d.closest(macs, loads, w)), 1
+	forIt := slices.DeleteFunc(macs, func(m store.Mac) bool { return d.fits(m, w) != fits })
 	// A build that has just left the queue is not in it: then it was the first.
-	place = slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID }) + 1
-	return max(place, 1), waitingFor(w, f), nil
+	for _, q := range queue[:max(slices.IndexFunc(queue, func(q *store.Workload) bool { return q.ID == w.ID }), 0)] {
+		if d.runs(forIt, q) {
+			place++
+		}
+	}
+	return place, reason, nil
+}
+
+// runs says whether one of these Macs can run w. While there is none, nobody knows what the next one can.
+func (d *D) runs(macs []store.Mac, w *store.Workload) bool {
+	return len(macs) == 0 || slices.ContainsFunc(macs, func(m store.Mac) bool { return d.fits(m, w) == fits })
 }
 
 // fitsAfterBuilds is what fits says about one of the connected Macs, or phones if that one could
@@ -954,11 +965,15 @@ func (d *D) inTheWay(ctx context.Context, w *store.Workload) (fit, error) {
 	if err != nil {
 		return noMac, err
 	}
+	return d.closest(macs, loads, w), nil
+}
+
+func (d *D) closest(macs []store.Mac, loads map[string]load, w *store.Workload) fit {
 	best := noMac
 	for _, m := range macs {
 		best = max(best, d.fitsAfterBuilds(m, loads[m.ProviderID], w))
 	}
-	return best, nil
+	return best
 }
 
 // NoneCan says that none of the connected Macs can run w, whatever ends on them: whoever waits for it is not in a line.
@@ -1001,18 +1016,14 @@ func (d *D) BuildsBefore(ctx context.Context, w *store.Workload) (before, next i
 	if room > 0 {
 		forNext = free
 	}
-	// While there is no Mac for demos, nobody knows what the next one can run.
-	runs := func(macs []store.Mac, q *store.Workload) bool {
-		return len(macs) == 0 || slices.ContainsFunc(macs, func(m store.Mac) bool { return d.fits(m, q) == fits })
-	}
 	for i, q := range queue {
 		if q.Demo() {
 			continue
 		}
-		if runs(forNext, q) {
+		if d.runs(forNext, q) {
 			next++
 		}
-		if i < place && runs(forIt, q) {
+		if i < place && d.runs(forIt, q) {
 			before++
 		}
 	}

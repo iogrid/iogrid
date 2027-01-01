@@ -1,0 +1,22 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "where": {
+      "type": "string",
+      "pattern": "The receipt is in your balance\\.|They are in your own balance, and so is the receipt\\.|They are in the balance of \"[^\"]{1,60}\", and so is the receipt\\."
+    },
+    "how": {
+      "type": "string",
+      "pattern": "(It took [0-9]+ (minutes|hours) instead of one minute\\. Nothing was lost\\. ?)?(Your payment came after its time, and it counts all the same\\. ?)?(It was a test payment: nobody was charged\\.)?"
+    },
+    "page": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your GRID are here",
+      "text": "Your GRID are here.\n\n{{where}} {{how}}\n\nOpen the balance:\n{{page}}\n\nReplies to this mail are not read."
+    }
+  }
+}

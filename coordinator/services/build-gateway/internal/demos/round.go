@@ -159,11 +159,16 @@ func (s *Service) left(ctx context.Context, id string, seen time.Time) error {
 	return err
 }
 
+// toMove is how long a phone goes on when its Mac is needed. Whoever is at it has a minute to read that, after the
+// up to 10 seconds that demo-gateway takes to hear it. A Mac that cannot wait counts this time in: whoever changes
+// it changes GRACE in daemon/crates/core/src/program.rs too, or the last save has less than its three minutes.
+const toMove = 70 * time.Second
+
 // follow looks at the orders: how far they are, whether one has ended without its demo,
 // and whether one runs on after it. That of a phone may do so until its data is saved.
 func (s *Service) follow(ctx context.Context) error {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS NOT NULL, `+saving+`
+SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS NOT NULL, `+saving+`, COALESCE(moves_at <= now(), FALSE)
   FROM build_gateway_demos d WHERE order_id IS NOT NULL AND NOT order_done`, s.limits.SaveWithin)
 	if err != nil {
 		return err
@@ -174,6 +179,7 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 		Pictured             bool
 		Used                 bool // its machine was there and has shown its key
 		Saving               bool
+		Due                  bool // its Mac is needed, and whoever is at it had his time to read that
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[demo])
 	if err != nil {
@@ -216,13 +222,13 @@ SELECT id, workspace_id, order_id, status, picture_at IS NOT NULL, device_at IS 
 				return nil
 			}
 			v := s.builds.Views(ctx, b)[0]
-			answers := v.BuildsBefore != nil // the status alone does not say so: it is the same while workloads-svc is away
+			answers := v.BuildsBefore != nil || v.MacRenews // the status alone does not say so: it is the same while workloads-svc is away
 			if d.Used && takenBack(v) {
 				// Its machine was there before this question, and now no Mac has the order: that one is gone, or has lost the
 				// machine. A build begins anew on another one. A phone was in its machine, and a new one is not this phone.
 				return s.end(ctx, d.ID, DeviceLost)
 			}
-			if v.MacRenews {
+			if v.MacRenews && !d.Pictured || d.Due && (v.MacRenews || !answers) {
 				return s.end(ctx, d.ID, Moving) // what it holds is saved, and it opens on another Mac
 			}
 			_, err = s.pool.Exec(ctx, `
@@ -230,11 +236,13 @@ UPDATE build_gateway_demos
    SET builds_before = $2, builds_before_next = $3,
        none_can = CASE WHEN $7 THEN $6 ELSE none_can END, could_run = CASE WHEN $7 THEN $8 ELSE could_run END,
        none_at = CASE WHEN $6 THEN now() ELSE none_at END,
+       moves_at = CASE WHEN $9 THEN COALESCE(moves_at, now() + $10) WHEN $7 THEN NULL ELSE moves_at END,
        begun_at = CASE WHEN $4 THEN COALESCE(begun_at, now()) END,
+       tell = CASE WHEN NOT $4 AND begun_at < now() - interval '2 minutes' THEN '' ELSE tell END, -- its Mac is gone again, and the mail has left: package news looks once a minute
        status = CASE WHEN status = 'running' THEN status WHEN $4 OR $5 OR device_at IS NOT NULL THEN 'starting' ELSE 'waiting' END
  WHERE id = $1 AND status <> 'ended'`, d.ID, v.BuildsBefore, v.BuildsBeforeNext, v.Status == builds.StatusRunning,
 				v.Status == builds.StatusDispatched && answers, // his Mac makes the machine
-				v.NoneCan, answers, v.CouldRun)
+				v.NoneCan, answers, v.CouldRun, v.MacRenews, toMove)
 			return err
 		}())
 	}

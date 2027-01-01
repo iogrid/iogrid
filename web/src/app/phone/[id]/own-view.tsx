@@ -17,8 +17,8 @@ import { fromHomeScreen } from "@/lib/demo/full-screen";
 import { isOwnWindow } from "@/lib/demo/own-window";
 import { secondsLeft, STEPS, usualSeconds } from "@/lib/demo/progress";
 import { useVoice } from "@/lib/demo/voice";
-import { TELLS_YOU, whichCan } from "@/lib/demo/words";
-import { aheadOf, billingOf, forGood, inLine, inMinutes, type Phone } from "@/lib/phones";
+import { clock, TELLS_YOU, whichCan } from "@/lib/demo/words";
+import { aheadOf, billingOf, forGood, inLine, inMinutes, ITS_MAC, type Phone } from "@/lib/phones";
 import { anotherSize } from "@/lib/phone-size";
 import { platformOf } from "@/lib/platform";
 import { useSettled } from "@/lib/use-settled";
@@ -279,18 +279,22 @@ type Soon = ReturnType<typeof useSoon>;
 
 /** What happens then. */
 const after = ({ reason }: Pick<Soon, "reason">, phone?: Phone) => {
+  if (reason === "moving") {
+    if (phone?.stays === false) return `${ITS_MAC} Then this phone is gone, with what you did on it.`;
+    return `${ITS_MAC} ${phone?.keeps_data ? "It is saved first, then it opens again on another Mac." : "Then you can open it again on another Mac, and it starts fresh."}`;
+  }
   if (reason !== "no_credit") return "";
   if (phone?.stays === false) return "Then it is gone.";
   return phone?.keeps_data ? "Then it pauses, nothing is lost." : "Then it pauses.";
 };
 
-/** His GRID are nearly used up. That is one calm line, and he has some minutes. */
+/** His GRID are nearly used up, or its Mac has to go. That is one calm line, and he has some minutes. */
 function Low({ soon, phone, buy, flat, onClose }: { soon: Soon; phone?: Phone; buy: string; flat: boolean; onClose?(): void }) {
   const minutes = Math.ceil(soon.left / 60);
   return (
     <div className={cn("lowl", flat && "flat")}>
       <p>
-        <b role="timer">{minutes > 1 ? `${inMinutes(minutes)} left.` : "Less than a minute left."}</b> {after(soon, phone)}
+        <b role="timer">{soon.reason === "moving" ? `${clock(soon.left)} left.` : minutes > 1 ? `${inMinutes(minutes)} left.` : "Less than a minute left."}</b> {after(soon, phone)}
       </p>
       {soon.reason === "no_credit" ? (
         // Beside the phone, so that it stays.

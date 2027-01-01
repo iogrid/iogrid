@@ -133,8 +133,9 @@ def from_commit(image):
         raise NotSure(f"its manifests name {len(named)} images")
     ref = named.pop()
     says = f"deploy {ref} after CI "
-    subject = run("git", "log", "-1", "--format=%s", "--fixed-strings", f"--grep={says}", "origin/main").strip()
-    commit = re.search(re.escape(says) + r"([0-9a-f]{12,40})$", subject)
+    # Any line: a pull request that is merged as one commit has the lines of its commits below its own, or a number behind its only one.
+    message = run("git", "log", "-1", "--format=%B", "--fixed-strings", f"--grep={says}", "origin/main")
+    commit = re.search(re.escape(says) + r"([0-9a-f]{12,40})(?: \(#\d+\))?\s*$", message, re.M)
     if not commit:
         raise NotSure(f"no commit on main says where {ref[-12:]} is from")
     commit = run("git", "rev-parse", "--verify", f"{commit[1]}^{{commit}}").strip()
@@ -180,6 +181,12 @@ def main(workflow, everything):
         print(f"{image['service']}: {f'built, {why}' if why else 'as it is'}", file=sys.stderr)
         if why:
             build.append(image)
+    # A pull request pushes nothing, and the machine of ours that plays its workflows (with `act`) gives them no Docker.
+    if everything and os.environ.get("ACT"):
+        build = []
+    if not everything and build and os.environ.get("IMAGES_BUILT_AT") == "own":
+        print(f"::notice::For our own machine, not built here: {' '.join(image['service'] for image in build)}", file=sys.stderr)
+        build = []
     print(json.dumps(build))
 
 

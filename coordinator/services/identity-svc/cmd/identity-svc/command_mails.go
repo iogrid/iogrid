@@ -9,6 +9,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/mails"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
 )
 
@@ -56,13 +57,19 @@ func mailsCommand(args []string, out, errs io.Writer) int {
 		return fail(err)
 	}
 	defer pool.Close()
-	box, err := mails.New(pool, nil, cfg.SiteURL, cfg.Mails, slog.New(slog.NewTextHandler(errs, nil)))
+	var post mails.Post
+	if cfg.NoticeURL != "" {
+		if post, err = notice.New(cfg.NoticeURL, cfg.NoticeTokenPath); err != nil {
+			return fail(err)
+		}
+	}
+	box, err := mails.New(pool, mails.Setting{Site: cfg.SiteURL, Writes: cfg.Mails, Post: post}, slog.New(slog.NewTextHandler(errs, nil)))
 	if err != nil {
 		return fail(err)
 	}
 	if !box.On() {
 		defer func() {
-			_, _ = fmt.Fprintln(errs, "note: this installation writes no such mails (IOGRID_MAILS is not true)")
+			_, _ = fmt.Fprintln(errs, "note: this installation writes only the mails about a wallet and about alarms (IOGRID_MAILS is not true)")
 		}()
 	}
 
@@ -72,7 +79,7 @@ func mailsCommand(args []string, out, errs io.Writer) int {
 			return fail(err)
 		}
 		for _, c := range counts {
-			_, _ = fmt.Fprintf(out, "%-8s %-8s %d\n", c.Kind, c.State, c.Mails)
+			_, _ = fmt.Fprintf(out, "%-10s %-8s %d\n", c.Kind, c.State, c.Mails)
 		}
 		for _, t := range trouble {
 			whom := t.Address

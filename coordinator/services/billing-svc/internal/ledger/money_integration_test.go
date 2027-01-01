@@ -761,7 +761,7 @@ func TestWatchLooksAtLongChecks(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()
-	l.Watch(ctx, nil, nil, slog.New(slog.DiscardHandler))
+	l.Watch(ctx, nil, slog.New(slog.DiscardHandler))
 	if n := l.count(t, `alarm WHERE kind = 'ping_unchecked'`); n != 2 {
 		t.Errorf("%d alarms, want one of each kind", n)
 	}

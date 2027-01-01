@@ -77,17 +77,22 @@ top of [`install.sh`](./install.sh) and [`install.ps1`](./install.ps1).
 
 Good to know:
 
-- **Customers who are here now** (macOS and Linux). `iogridd status` says what runs for them and since
+- **Customers who are here now.** `iogridd status` says what runs for them and since
   when, without a name. The installer asks the program that runs with `iogridd free`: 0 means that nobody
   is here, 5 that somebody still is. Whoever asks that gets the machine for five minutes, and nothing
   new begins; when the installer asks no more, the machine works on by itself. Where somebody can
   answer it asks whether to wait, and otherwise it waits for at most 60 minutes and then changes
-  nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and ends what
-  runs. The macOS package asks in a window. A program up to 0.1.19 does not know the question: the
-  installer reads its status, and something new may begin there until it stops. A person at a phone
-  is told nothing yet, and a phone that stays for as long as its customer wants may outlast every wait
-  ([#951](https://github.com/iogrid/iogrid/issues/951)). Those who only use the connection of the
-  machine do not count: they lose it for seconds.
+  nothing. `IOGRID_WAIT=<minutes>` is another time, `IOGRID_WAIT=0` does not wait and cuts what
+  runs; on Windows that is `$env:IOGRID_WAIT='0';` in front of the command. The macOS package asks in
+  a window, with the same words. The package for Windows does not ask, and cuts what runs. While the installer waits, a build
+  goes on to its end, and a phone closes: its user reads that a good minute before, with the seconds,
+  and pays for nothing from its end on. What a phone that stays has is saved first, and it opens again
+  on another machine ([ADR 0008](../docs/adr/0008-phones-that-stay.md)). A cut (`IOGRID_WAIT=0`) saves
+  nothing: such a phone loses what was done since its last save, which is at most some five minutes.
+  A program that a customer lets run without an end may outlast every wait. A program up to 0.1.19 does
+  not know the question: the installer reads its status, tells no phone, and something new may begin
+  there until it stops. Those who only use the connection of the machine do not count: they lose it
+  for seconds.
 - **Which account does what.** Root works only in folders of root and in the state folder of
   a service of the system. What belongs to the person, the person's own account does, also
   when the installer runs with `sudo`: on Linux that is the whole of the user service. What
@@ -230,7 +235,7 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 
@@ -357,3 +362,7 @@ run them only on a machine that can be thrown away.
 another processor for about an hour. Run it by hand after a change of what gets new versions on Linux
 (`daemon/crates/update`, `update_host.rs` of `platform-linux`, the parts of `install.sh` for it).
 For Windows it does all of that by itself: the job `windows-updates` builds two versions and walks `test/updates.ps1`.
+
+The same Windows steps also run without GitHub: `test/windows_steps.py` takes them out of `installer-ci.yml`, the programs and
+the test programs are compiled on Linux, and `test/own-windows.ps1` runs them on a new Windows Server 2025 that turns itself off.
+A new step of these jobs comes along by itself, or `windows_steps.py` says that it does not know it.

@@ -93,6 +93,9 @@ pub struct DaemonStateView {
     pub state: String,
     /// Pause reason if state is paused.
     pub pause_reason: Option<String>,
+    /// See [`iogrid_scheduler::SchedulerHandle::wanted_back`]: open phones close then.
+    #[serde(default)]
+    pub wanted_back: bool,
     /// Daemon version (`CARGO_PKG_VERSION`).
     pub version: String,
     /// The identity this process runs with; empty while it is not paired.
@@ -467,6 +470,7 @@ async fn get_state(State(state): State<BridgeState>) -> Json<DaemonStateView> {
             iogrid_scheduler::State::Paused(r) => Some(r.slug().to_string()),
             _ => None,
         };
+        v.wanted_back = sched.wanted_back();
     }
     if let Some(here) = &state.here {
         v.here = here();

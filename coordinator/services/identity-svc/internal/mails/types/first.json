@@ -1,0 +1,17 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "page": {
+      "type": "link"
+    },
+    "choose": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your computer did its first work",
+      "text": "Your computer did its first work.\n\nWhat it brought you is in your balance.\n\nOpen my balance:\n{{page}}\n\nYou choose which of these mails you get:\n{{choose}}\n\nReplies to this mail are not read."
+    }
+  }
+}

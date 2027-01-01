@@ -1,0 +1,18 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "day": {
+      "type": "string",
+      "pattern": "[0-9]{1,2} [A-Z][a-z]+"
+    },
+    "page": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your phone is kept",
+      "text": "Your phone is kept until at least {{day}}.\n\nYour GRID are used up, so nothing is taken for what the phone keeps. With new GRID it goes on where it was.\n\nOpen the balance:\n{{page}}\n\nReplies to this mail are not read."
+    }
+  }
+}

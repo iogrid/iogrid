@@ -11,7 +11,8 @@ import (
 
 // The wallet an owner is paid to (ADR 0009, section 5). Whose it is and which address is told
 // about a change come from the login: a body that names either is refused, like any field that
-// is not listed here.
+// is not listed here. Only an older billing-svc reads mail_to, and it writes no mail
+// without it. The one of today tells identity-svc, which knows the address.
 
 const signInAgain = "Sign in again first, with the mail that we send you: where your money goes can be changed only in the first five minutes after that."
 

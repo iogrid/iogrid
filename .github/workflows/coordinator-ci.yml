@@ -166,6 +166,8 @@ jobs:
         id: images
         env:
           ALL: ${{ github.event_name == 'pull_request' && '--all' || '' }}
+          # With the word `own` a machine of ours builds the images of main, and this workflow none of them.
+          IMAGES_BUILT_AT: ${{ vars.IMAGES_BUILT_AT }}
         run: |
           git fetch --quiet origin main
           images=$(python3 scripts/images-to-build.py coordinator-ci $ALL)
@@ -192,6 +194,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to ghcr.io
         if: github.event_name == 'push'
@@ -242,208 +246,18 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,scope=${{ matrix.service }},mode=max
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max,ignore-error=true
 
-      # --------------------------------------------------------------------
-      # CD bump: rewrite the per-service K8s manifest to pin the freshly
-      # pushed image by digest + bump the kubectl.kubernetes.io/restartedAt
-      # annotation, then push the change back to main so Flux's
-      # kustomize-controller picks it up on the next 5m reconcile interval.
-      #
-      # Refs #335 — closes the gap where every coordinator-ci PR built+pushed
-      # a new image but the deployment kept serving `:scaffold`. Mirrors the
-      # proven web-ci.yml pattern (#332 / PR #334). The substitution is the
-      # same Python regex anchored on YAML keys so unrelated `image:` /
-      # `kubectl.kubernetes.io/` lines (sidecars, other annotations) are
-      # never touched.
-      #
-      # Dry-run on PRs: we still compute what the bumped values would be and
-      # echo a preview so reviewers can sanity-check the substitution logic
-      # without writing to the repo.
-      # --------------------------------------------------------------------
-      - name: Resolve digest + timestamp (${{ matrix.service }})
-        id: deploy-vars
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          # On PRs the docker step runs with push:false (no registry write,
-          # so build-push-action emits no digest). The dry-run preview step
-          # still wants to render the substitution — emit a placeholder.
-          # The main-only rewrite step is guarded on event==push so the
-          # placeholder never reaches a commit.
-          if [ -z "${DIGEST:-}" ]; then
-            if [ "${EVENT}" = "pull_request" ]; then
-              DIGEST="sha256:<resolved-on-merge-to-main>"
-            else
-              echo "::error::docker step did not emit a digest output on event=${EVENT}" >&2
-              exit 1
-            fi
-          fi
-          # Pin to harbor.openova.io — the cluster k3s pulls from there
-          # (ghcr.io/iogrid/* packages return 403 to unauthenticated
-          # cluster pulls; see #561). The substitution regex accepts
-          # either prefix so historic manifests don't need a separate
-          # bump pass; new ones land at harbor directly.
-          IMAGE="harbor.openova.io/iogrid/${{ matrix.service }}@${DIGEST}"
-          RESTARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          echo "image=${IMAGE}"             | tee -a "$GITHUB_OUTPUT"
-          echo "restartedAt=${RESTARTED_AT}" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Preview manifest bump (dry-run on PRs, ${{ matrix.service }})
-        if: github.event_name == 'pull_request'
-        env:
-          IMAGE: ${{ steps.deploy-vars.outputs.image }}
-          RESTARTED_AT: ${{ steps.deploy-vars.outputs.restartedAt }}
-          MANIFEST: ${{ matrix.manifest }}
-        run: |
-          set -euo pipefail
-          echo "── PR dry-run: coordinator-ci would rewrite ${MANIFEST} as ──"
-          echo "    image            -> ${IMAGE}"
-          echo "    restartedAt      -> ${RESTARTED_AT}"
-          echo "── (no commit will be pushed on PR builds) ──"
-
-      - name: Checkout main for manifest rewrite (${{ matrix.service }})
+      # The cluster follows the manifests on main. A checkout of its own, because main has moved on since this commit.
+      - name: Checkout main for the manifest (${{ matrix.service }})
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           fetch-depth: 0
-          # Persist the workflow-scoped token so the eventual `git push`
-          # below authenticates as github-actions[bot]. No new PAT secret
-          # per founder rule §6.
-          token: ${{ secrets.GITHUB_TOKEN }}
           path: deploy-bump
 
-      - name: Rewrite manifest + commit + push (main only, ${{ matrix.service }})
+      - name: Write the image into its manifest on main (${{ matrix.service }})
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: deploy-bump
-        env:
-          IMAGE: ${{ steps.deploy-vars.outputs.image }}
-          RESTARTED_AT: ${{ steps.deploy-vars.outputs.restartedAt }}
-          COMMIT_SHA: ${{ github.sha }}
-          SERVICE: ${{ matrix.service }}
-          MANIFEST: ${{ matrix.manifest }}
-          ALSO: ${{ matrix.also }}
-        run: |
-          set -euo pipefail
-
-          # 1. Rewrite the manifest. We anchor on the exact YAML keys to
-          # avoid clobbering unrelated `image:` or `kubectl.kubernetes.io/`
-          # lines that may appear elsewhere in the file (sidecars, init
-          # containers, other annotations).
-          #
-          # The image line we want is the one under the `${SERVICE}`
-          # container — currently `ghcr.io/iogrid/${SERVICE}:scaffold` or
-          # `ghcr.io/iogrid/${SERVICE}@sha256:...` after the first rewrite.
-          # We match `ghcr.io/iogrid/${SERVICE}[:@][^[:space:]]+` precisely.
-          python3 - <<PY
-          import os, re, sys, pathlib
-          svc = os.environ["SERVICE"]
-          img = os.environ["IMAGE"]
-          ts  = os.environ["RESTARTED_AT"]
-          for name in filter(None, (os.environ["MANIFEST"], os.environ["ALSO"])):
-            p = pathlib.Path(name)
-            src = p.read_text()
-
-            # image: ghcr.io/iogrid/<svc>... -> image: <img>
-            esc = re.escape(svc)
-            # Match either ghcr.io OR harbor.openova.io for the service image
-            # so the deploy-bot keeps working after the harbor-mirror cutover
-            # (Refs #473 — cluster pulls from harbor, ghcr push still lands
-            # as a backup). Every such line: image-roller has two containers with
-            # its image, and an annotation that tells its pods which one it is.
-            img_pat = re.compile(r'(\s(?:iogrid\.org/)?image:\s+)(?:ghcr\.io|harbor\.openova\.io)/iogrid/' + esc + r'[:@][^\s]+')
-            new_src, n_img = img_pat.subn(r'\g<1>' + img, src)
-            if n_img == 0:
-                print(f"::error::{p} has no image line for {svc}", file=sys.stderr)
-                sys.exit(1)
-
-            # kubectl.kubernetes.io/restartedAt: "..."  ->  ... <ts>
-            # Only Deployments use this annotation — CronJobs spawn fresh
-            # pods on schedule, so rolling-restart is a no-op for them.
-            # If the annotation is absent, we inject it for Deployments
-            # (anchored on the prometheus.io/scrape line every iogrid
-            # Deployment carries) and skip silently for CronJobs.
-            ts_pat = re.compile(r'(kubectl\.kubernetes\.io/restartedAt:\s+")[^"]*(")')
-            new_src, n_ts = ts_pat.subn(r'\g<1>' + ts + r'\g<2>', new_src, count=1)
-            if n_ts == 0:
-                inject_pat = re.compile(r'^(\s+)(prometheus\.io/scrape:\s+"true")', re.MULTILINE)
-                m = inject_pat.search(new_src)
-                if m:
-                    indent = m.group(1)
-                    injection = (
-                        f'{m.group(0)}\n'
-                        f'{indent}# Bumped by .github/workflows/coordinator-ci.yml with each\n'
-                        f'{indent}# new image so the rolling update fires even when the\n'
-                        f'{indent}# image digest is cache-identical. Treated as an opaque\n'
-                        f'{indent}# ISO-8601 string by the deploy-bot — do not hand-edit\n'
-                        f'{indent}# unless you intend to roll the pods. Refs #335.\n'
-                        f'{indent}kubectl.kubernetes.io/restartedAt: "{ts}"'
-                    )
-                    new_src = inject_pat.sub(injection, new_src, count=1)
-                    n_ts = 1
-                else:
-                    # No prometheus annotation anchor — this is a CronJob
-                    # (or another kind that doesn't need rolling-restart).
-                    # Skip silently. The image-digest bump above still
-                    # forces the next scheduled job to pull the new tag.
-                    print(f"no restartedAt anchor in {p} — assuming CronJob, skipping")
-                    n_ts = 1  # treat as success so the assertion below passes
-            if n_ts != 1:
-                print(f"::error::restartedAt substitution count={n_ts}, expected 1 for {svc}", file=sys.stderr)
-                sys.exit(1)
-
-            p.write_text(new_src)
-            print(f"Rewrote {p}: image={n_img} subs, restartedAt={n_ts} subs")
-          PY
-
-          # 2. Configure git identity for the deploy-bot commit.
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          # 3. No-op guard: if the manifest happens to be byte-identical to
-          # main (e.g. re-run on the same SHA where digest + minute haven't
-          # changed), skip the commit entirely.
-          if git diff --quiet "${MANIFEST}" ${ALSO:+"${ALSO}"}; then
-            echo "Manifest already matches the freshly built image — nothing to commit."
-            exit 0
-          fi
-
-          git add "${MANIFEST}" ${ALSO:+"${ALSO}"}
-          # The reroll and scripts/images-to-build.py read the first line.
-          COMMIT_MSG="infra(${SERVICE}): deploy ${IMAGE} after CI ${COMMIT_SHA}
-
-          Auto-generated by coordinator-ci on push to main. Pins the
-          ${SERVICE} manifest to the freshly built+pushed image digest so
-          Flux's kustomize-controller rolls the pods on the next reconcile
-          interval.
-
-          Refs #335."
-          git commit -m "${COMMIT_MSG}"
-
-          # 4. Push with rebase loop — parallel matrix shards on the same
-          # SHA can race each other (each one pushes a separate commit for
-          # its own manifest). Founder rule §6: wrap in pull --rebase retry.
-          # 8 attempts because all services of the matrix can collide.
-          for attempt in 1 2 3 4 5 6 7 8; do
-            if git push origin HEAD:main; then
-              echo "Pushed deploy bump for ${SERVICE} on attempt ${attempt}."
-              exit 0
-            fi
-            echo "Push attempt ${attempt} rejected — rebasing onto origin/main."
-            git fetch origin main
-            # Replay the deploy-bot commit on top of whatever else landed.
-            # If a manifest conflict surfaces (e.g. hand-edit on the same
-            # YAML mid-flight) the rebase will surface it and we'll fail
-            # loud rather than auto-resolve.
-            git rebase origin/main || {
-              echo "::error::rebase conflict on ${SERVICE} deploy-bot commit; aborting."
-              git rebase --abort || true
-              exit 1
-            }
-            sleep $((attempt * 2))
-          done
-          echo "::error::failed to push ${SERVICE} deploy bump after 8 attempts"
-          exit 1
+        run: python3 scripts/deploy-images.py --to-main ${{ matrix.service }} ${{ steps.build.outputs.digest }} ${{ github.sha }}

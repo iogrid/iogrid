@@ -2,12 +2,8 @@ package mail
 
 import (
 	"bufio"
-	"bytes"
 	"context"
-	"io"
-	"mime/quotedprintable"
 	"net"
-	"net/mail"
 	"net/textproto"
 	"strings"
 	"sync"
@@ -142,14 +138,18 @@ func TestSMTPSender_Send_RoundTripWithFakeServer(t *testing.T) {
 	}
 }
 
-func TestBuildMIME_WithoutHTMLIsPlainText(t *testing.T) {
-	body, err := buildMIME(Config{From: "x@x.x"}, Message{To: "y@y.y", Subject: "hi", TextBody: "two\r\nlines"})
+// The mails with a link have to arrive as they always did.
+func TestBuildMIME_TheWholeBody(t *testing.T) {
+	raw, err := buildMIME(Config{From: "no-reply@site.example"}, Message{To: "ann@example.org", Subject: "Sign in", TextBody: "?token=3D — once", HTMLBody: `<a href="?token=3D">`})
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, text, _ := strings.Cut(string(body), "\r\n\r\n")
-	if !strings.Contains(head, "Content-Type: text/plain") || strings.Contains(head, "multipart") || text != "two\r\nlines" {
-		t.Errorf("not a plain text mail:\n%s", body)
+	head, body, _ := strings.Cut(string(raw), "\r\n\r\n")
+	_, line, _ := strings.Cut(head, `boundary="`)
+	line = "--" + strings.TrimSuffix(line, `"`)
+	if want := line + "\r\nContent-Type: text/plain; charset=\"utf-8\"\r\n\r\n?token=3D — once\r\n" +
+		line + "\r\nContent-Type: text/html; charset=\"utf-8\"\r\n\r\n<a href=\"?token=3D\">\r\n" + line + "--\r\n"; body != want {
+		t.Errorf("a mail with a link has changed:\n%s", raw)
 	}
 }
 
@@ -210,33 +210,12 @@ func TestSMTPSender_HowLongAServerMayTake(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(t.Context(), c.within)
 			defer cancel()
-			err = sender.talk(ctx, ours, "y@y.y", []byte("hi"), nil)
+			err = sender.talk(ctx, ours, "y@y.y", []byte("hi"))
 			_ = ours.Close()
 			server.Wait()
 			if (err == nil) != c.want {
 				t.Errorf("a server that greets after %s, for a caller with %s: %v", c.greets, c.within, err)
 			}
 		})
-	}
-}
-
-func TestBuildMIME_ALongLineArrives(t *testing.T) {
-	long := strings.Repeat("ä ", 1000) + "end"
-	body, err := buildMIME(Config{From: "x@x.x"}, Message{To: "y@y.y", TextBody: long})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for line := range strings.SplitSeq(string(body), "\r\n") {
-		if len(line) > 998 || strings.ContainsFunc(line, func(r rune) bool { return r > 126 }) {
-			t.Fatalf("a server may refuse this line of %d bytes: %.60q", len(line), line)
-		}
-	}
-	m, err := mail.ReadMessage(bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text, err := io.ReadAll(quotedprintable.NewReader(m.Body))
-	if err != nil || string(text) != long || m.Header.Get("Content-Transfer-Encoding") != "quoted-printable" {
-		t.Errorf("%v, %d bytes arrive of %d", err, len(text), len(long))
 	}
 }

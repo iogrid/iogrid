@@ -3493,27 +3493,56 @@ async fn an_owner_who_pauses_his_mac_ends_the_first_start_too() {
 #[tokio::test]
 async fn a_pause_ends_the_question_that_waits() {
     let mac = Mac::new();
-    let paused = mac.path("paused");
+    let (paused, wanted) = (mac.path("paused"), mac.path("paused"));
     let why = move || paused.exists().then(|| "the owner has paused it".into());
-    let runner = Runner::new(RunnerKind::Tart, &mac.settings()).pause_when(why);
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings())
+        .pause_when(why)
+        .moves_when(move || wanted.exists());
     let service = Service::new(vec![]).await;
     let _program = mac.start_runner(runner, &service);
     service.more_polls(2).await;
     service.seen().poll_takes = Duration::from_secs(12);
     service.more_polls(1).await;
-    assert!(!service.last_poll().contains("cannot_build"));
+    let moves = || service.last_poll().contains("&renews=true");
+    assert!(!service.last_poll().contains("cannot_build") && !moves());
     let begun = Instant::now();
     mac.write("paused", "");
     let says = || service.last_poll().contains("&cannot_build=");
     wait_for("the pause", says).await;
+    assert!(moves(), "a phone here is not told of the pause");
     std::fs::remove_file(mac.path("paused")).unwrap();
     wait_for("the end of the pause", || !says()).await;
+    assert!(!moves());
     let took = begun.elapsed();
     assert!(took < Duration::from_secs(8), "{took:?}");
     // And while nothing changes the question stays open.
     let polls = service.seen().polls.len();
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert_eq!(service.seen().polls.len(), polls);
+}
+
+// An administrator can stop a Mac. It takes nothing new then, and whoever has a phone open there keeps it.
+#[tokio::test]
+async fn phones_move_only_when_its_owner_wants_his_mac_back() {
+    let mac = Mac::new();
+    let (stopped, wanted) = (mac.path("stopped"), mac.path("wanted-back"));
+    let why = move || stopped.exists().then(|| "ioGrid has stopped it".into());
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings())
+        .pause_when(why)
+        .moves_when(move || wanted.exists());
+    let service = Service::new(vec![]).await;
+    let _program = mac.start_runner(runner, &service);
+    let says = |word: &str| service.last_poll().contains(word);
+    mac.write("stopped", "");
+    wait_for("the stop", || says("&cannot_build=")).await;
+    service.more_polls(3).await;
+    assert!(!says("&renews=true"), "a stop closes the phones here");
+    mac.write("wanted-back", "");
+    wait_for("the word of its owner", || says("&renews=true")).await;
+    assert!(says("&cannot_build="));
+    std::fs::remove_file(mac.path("wanted-back")).unwrap();
+    wait_for("the end of that", || !says("&renews=true")).await;
+    assert!(says("&cannot_build="));
 }
 
 // A MacBook on its battery with the lid closed wakes for a minute now and then and sleeps

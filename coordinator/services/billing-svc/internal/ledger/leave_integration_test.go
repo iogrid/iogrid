@@ -102,9 +102,12 @@ func TestAnOwnerIsForgotten(t *testing.T) {
 	l := fresh(t, limits)
 	ws, owner, stays := l.funded(t, 10_000), uuid.New(), uuid.New()
 	for _, o := range []uuid.UUID{owner, stays} {
-		l.setUsable(t, o, newWallet())
+		w := newWallet()
+		l.setUsable(t, o, w)
 		l.asked(t, o, newWallet())
 		l.asksPing(t, o)
+		// As the version before this one left it.
+		l.exec(t, `INSERT INTO payout_wallet_mail (address, subject, text) VALUES ('ada@example.org', 's', $1)`, "The wallet "+w.address)
 		l.hours(t, ws, o, 2)
 	}
 	left := func(table string, o uuid.UUID) int {

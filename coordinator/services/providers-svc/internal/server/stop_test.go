@@ -45,8 +45,8 @@ func TestAComputerIsStopped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if paused, err := st.UpdateLastSeen(context.Background(), id, p.PublicKey, time.Now().UTC(), false); err != nil || paused != held {
-			t.Errorf("%s: its program hears %v, %v", when, paused, err)
+		if hears, err := st.UpdateLastSeen(context.Background(), id, p.PublicKey, time.Now().UTC(), false); err != nil || hears != (store.Hears{Paused: held}) {
+			t.Errorf("%s: its program hears %+v, %v", when, hears, err)
 		}
 	}
 	reads("at first", false, "")

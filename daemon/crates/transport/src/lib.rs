@@ -243,6 +243,8 @@ pub struct HeartbeatAck {
     pub config_changed: bool,
     /// If true, coordinator wants us to pause for operations reasons.
     pub operations_pause: bool,
+    /// The owner has paused this machine on the website. An older server does not say it.
+    pub paused_by_owner: bool,
 }
 
 /// Dispatch frame — one of the oneof arms in proto's `DispatchFrame`.
@@ -1123,8 +1125,8 @@ fn wait_of(backoff: Duration) -> Duration {
 /// a test channel.
 #[async_trait::async_trait]
 pub trait HeartbeatSink: Send + Sync {
-    /// Push one heartbeat. Returns the server ack.
-    async fn push(&self, hb: Heartbeat) -> Result<HeartbeatAck, TransportError>;
+    /// Push one heartbeat. `None`: the server's ack comes on another way, and until then the last one stands.
+    async fn push(&self, hb: Heartbeat) -> Result<Option<HeartbeatAck>, TransportError>;
 }
 
 /// In-memory heartbeat sink — used by tests.
@@ -1136,9 +1138,9 @@ pub struct MemSink {
 
 #[async_trait::async_trait]
 impl HeartbeatSink for MemSink {
-    async fn push(&self, hb: Heartbeat) -> Result<HeartbeatAck, TransportError> {
+    async fn push(&self, hb: Heartbeat) -> Result<Option<HeartbeatAck>, TransportError> {
         self.received.lock().push(hb);
-        Ok(HeartbeatAck::default())
+        Ok(Some(HeartbeatAck::default()))
     }
 }
 
@@ -1177,13 +1179,10 @@ pub fn spawn_heartbeat_pump<S: HeartbeatSink + 'static>(
                 emitted_at: chrono::Utc::now().to_rfc3339(),
             };
             match sink.push(hb).await {
-                Ok(ack) => {
-                    if ack.operations_pause {
-                        scheduler.set_operations_pause(true);
-                    } else {
-                        scheduler.set_operations_pause(false);
-                    }
+                Ok(Some(ack)) => {
+                    scheduler.set_operations_pause(ack.operations_pause, ack.paused_by_owner);
                 }
+                Ok(None) => {}
                 Err(err) => {
                     tracing::warn!(%err, "heartbeat push failed; will retry next tick");
                 }
@@ -1224,14 +1223,14 @@ pub struct GrpcHeartbeatSink {
 
 #[async_trait::async_trait]
 impl HeartbeatSink for GrpcHeartbeatSink {
-    async fn push(&self, hb: Heartbeat) -> Result<HeartbeatAck, TransportError> {
+    async fn push(&self, hb: Heartbeat) -> Result<Option<HeartbeatAck>, TransportError> {
         match self.tx.try_send(hb) {
-            Ok(()) => Ok(HeartbeatAck::default()),
+            Ok(()) => Ok(None),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 // Bridge stuck (reconnecting / slow). The next heartbeat
                 // is only 5s away — dropping is correct.
                 tracing::warn!("heartbeat sink full; dropping (bridge backlogged)");
-                Ok(HeartbeatAck::default())
+                Ok(None)
             }
             Err(mpsc::error::TrySendError::Closed(_)) => Err(TransportError::Unreachable(
                 "heartbeat bridge channel closed".into(),
@@ -1386,6 +1385,7 @@ async fn run_heartbeat_stream(
                 let ack = HeartbeatAck {
                     config_changed: pb_ack.config_changed,
                     operations_pause: pb_ack.operations_pause,
+                    paused_by_owner: pb_ack.paused_by_owner,
                 };
                 if ack_tx.send(ack).await.is_err() {
                     tracing::debug!("supervisor ack_rx closed; exiting heartbeat pump");
@@ -2347,6 +2347,23 @@ mod tests {
         let last = sink.received.lock().last().unwrap().clone();
         assert_eq!(last.cpu_pct, 10);
         assert_eq!(last.state, "active");
+    }
+
+    // The answer to a live heartbeat comes a moment after it. A pause that ended for that moment, at each
+    // beat, would begin the time of the open phones again and again.
+    #[tokio::test]
+    async fn a_pause_stands_until_the_next_answer() {
+        let h = iogrid_scheduler::SchedulerHandle::default();
+        h.set_operations_pause(true, true);
+        let (tx, mut beats) = mpsc::channel(8);
+        let sink = Arc::new(GrpcHeartbeatSink { tx });
+        let task = spawn_heartbeat_pump("id".into(), h.clone(), sink, Duration::from_millis(5));
+        for _ in 0..5 {
+            let beat = beats.recv().await.unwrap();
+            assert_eq!(beat.state, "paused_operations_pause");
+            assert!(h.wanted_back());
+        }
+        task.abort();
     }
 
     #[tokio::test]

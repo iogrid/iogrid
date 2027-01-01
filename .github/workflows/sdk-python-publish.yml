@@ -19,6 +19,7 @@ jobs:
   publish:
     name: build + publish to PyPI
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # The environment binds this workflow to the Trusted Publisher entry
     # configured on pypi.org. Required for OIDC publish.
     environment:

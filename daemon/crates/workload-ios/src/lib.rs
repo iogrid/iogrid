@@ -708,6 +708,8 @@ pub struct Runner {
     /// See [`RESERVE_GB`].
     reserve_gb: u64,
     paused: Pause,
+    /// See [`Runner::moves_when`].
+    wanted_back: Box<dyn Fn() -> bool + Send + Sync>,
     /// See [`Runner::sleeps_when`].
     may_sleep: Box<dyn Fn() -> bool + Send + Sync>,
     /// See [`Runner::direct_when`].
@@ -798,6 +800,7 @@ impl Runner {
             // Below what a build may start with, whatever the owner has set.
             reserve_gb: RESERVE_GB.min(settings.min_free_gb / 2),
             paused: Box::new(|| None),
+            wanted_back: Box::new(|| false),
             may_sleep: Box::new(|| false),
             direct: Box::new(|| true),
             dozes: Mutex::default(),
@@ -807,7 +810,7 @@ impl Runner {
         }
     }
 
-    /// Take no build while `paused` gives a reason. One that runs goes on to its end.
+    /// Take nothing new while `paused` gives a reason. What is open goes on, but see [`Runner::moves_when`].
     #[must_use]
     pub fn pause_when(
         mut self,
@@ -815,6 +818,19 @@ impl Runner {
     ) -> Self {
         self.paused = Box::new(paused);
         self
+    }
+
+    /// The phones here move to another Mac while the owner has `wanted_back` this one. When only ioGrid has stopped
+    /// it they stay: we have promised that to whoever stops it.
+    #[must_use]
+    pub fn moves_when(mut self, wanted_back: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.wanted_back = Box::new(wanted_back);
+        self
+    }
+
+    /// The phones here are to go on on another Mac: its owner has paused it, or changes something.
+    fn moves(&self) -> bool {
+        (self.wanted_back)() || self.changes.moves()
     }
 
     /// Do not hold the Mac awake between two orders while `may_sleep` says so: its owner wants that. One that

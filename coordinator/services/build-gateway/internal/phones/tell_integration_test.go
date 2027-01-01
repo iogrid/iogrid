@@ -68,12 +68,43 @@ func TestNews_APhoneOpensThatNoneCouldRun(t *testing.T) {
 	e.mac(order, builds.StatusRunning)
 	e.round(d)
 	first := begin(1)[0]
-	if first.Kind != news.Opens || first.User.String() != ann || first.Name != d.ID || first.About != d.ID || first.At.IsZero() || first.Facts != (news.Facts{}) {
+	if first.Kind != news.Opens || first.User.String() != ann || !strings.HasPrefix(first.Name, d.ID+" ") || first.About != d.ID || first.At.IsZero() || first.Facts != (news.Facts{}) {
 		t.Errorf("%+v", first)
 	}
 	if again := begin(1)[0]; again.Name != first.Name {
 		t.Error("another pod would send a second mail")
 	}
+
+	stuckAgain := func(after string) bool {
+		t.Helper()
+		e.sql(`UPDATE build_gateway_demos SET begun_at = begun_at - $2::interval WHERE id = $1`, d.ID, after)
+		e.macs.SetState(order, workloadclient.State{Status: "queued", BuildsBefore: new(int), BuildsBeforeNext: new(int), NoneCan: true})
+		e.round(d)
+		begin(0)
+		return e.get(p).Opening.Tells
+	}
+	begins := func() {
+		t.Helper()
+		e.macs.SetState(order, workloadclient.State{Status: "running"})
+		e.round(d)
+	}
+	if !stuckAgain("20 seconds") {
+		t.Error("its Mac was gone before the mail had to be on its way, and he hears nothing")
+	}
+	begins()
+	if next := begin(1)[0]; next.Name == first.Name {
+		t.Error("it begins once more, and nobody is told")
+	}
+	if stuckAgain("3 minutes") {
+		t.Error("he had his mail, and the page promises another one")
+	}
+	begins()
+	begin(0)
+	if stuckAgain("3 minutes"); asks(p, his) != http.StatusNoContent || !e.get(p).Opening.Tells {
+		t.Error("he may ask once more")
+	}
+	begins()
+	begin(1)
 	e.sql(`UPDATE build_gateway_demos SET begun_at = begun_at - interval '16 minutes' WHERE id = $1`, d.ID)
 	begin(0)
 }

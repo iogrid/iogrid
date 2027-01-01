@@ -1109,6 +1109,61 @@ func TestPhone_WhatTheServiceRefuses(t *testing.T) {
 	k.does(125, "no connection", "tap", aPhone, "0", "0")
 }
 
+// Its Mac was needed, or has gone, and the last save did not work. Nobody works on in an older version without knowing it.
+func TestPhone_TheLastSaveDidNotWork(t *testing.T) {
+	c, k := newCloud(t)
+	const older = "It opens as it was at 2026-12-31 23:10:05 UTC: what was done on it after that is lost"
+	is := func(more string) string {
+		return `[{"id":"` + aPhone + `","name":"Test phone","platform":"android",` + more + `}]`
+	}
+	const data = `,"data":{"version":6,"saved_at":"2026-12-31T23:10:05Z"}`
+	opened := func() (n int) {
+		c.set(func() {
+			for _, call := range c.calls {
+				if strings.Contains(call, "/open ") {
+					n++
+				}
+			}
+			c.calls = nil
+		})
+		return n
+	}
+	// While it waits the save ends without all of it.
+	ends := func(more string) {
+		c.set(func() {
+			c.phones = is(`"state":"paused"`)
+			c.opens = append(c.opens, func(w http.ResponseWriter) {
+				w.WriteHeader(409)
+				_, _ = io.WriteString(w, `{"error":"saving"}`)
+				c.phones = is(more)
+			})
+		})
+	}
+	ends(`"state":"paused","trouble":"cut_off"` + data)
+	k.does(4, older+`. "iogrid phone open `+aPhone+`" opens it all the same`, "open", "Test phone")
+	if n := opened(); n != 1 {
+		t.Errorf("it was opened %d times, want the one that was refused", n)
+	}
+	k.does(0, older, "open", aPhone) // he knows it now
+	k.does(0, "is open", "open", aPhone)
+
+	ends(`"state":"paused","trouble":"too_large"`)
+	k.does(4, "nothing is saved from before: what was done on it is lost", "open", aPhone)
+	for _, all := range []string{`"state":"paused"` + data, `"state":"paused","trouble":"other_system"` + data, `"state":"running","trouble":"cut_off"` + data} {
+		ends(all)
+		k.does(0, "is open", "open", aPhone)
+	}
+	ends(`"state":"deleted"`)
+	k.does(3, "is deleted", "open", aPhone)
+
+	// The service is not asked to open it before the end of the save.
+	c.set(func() { c.phones, c.calls = is(`"state":"saving"`), nil })
+	k.does(125, "was not ready after 50ms", "open", aPhone, "--max-wait", "50ms")
+	if n := opened(); n != 0 {
+		t.Errorf("it was opened %d times while it is saved", n)
+	}
+}
+
 func TestPhone_New(t *testing.T) {
 	c, k := newCloud(t)
 	dir := t.TempDir()
@@ -1258,6 +1313,13 @@ func TestPhone_TheLine(t *testing.T) {
 	k.does(0, "", "open", aPhone)
 	c.next(closes(4401))
 	k.does(4, "not open any more", "tap", aPhone, "0", "0")
+
+	// Its machine has to go: he hears it before.
+	k.does(0, "", "open", aPhone)
+	c.next(says(`{"t":"warning","reason":"moving","seconds":70}`, `{"t":"demo","state":"ended","reason":"moving"}`))
+	if all := k.does(4, "the machine of the phone is needed, so it is paused", "tap", aPhone, "0", "0"); !strings.Contains(all, "pauses itself in about 70 seconds") {
+		t.Errorf("he is not told before: %s", all)
+	}
 }
 
 // Nobody waits for the phone any more, so nobody pays for it.

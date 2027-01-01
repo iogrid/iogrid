@@ -4,7 +4,7 @@ its tunnel device.
 
     sudo python3 exit-rules-net.py <test program of iogrid-routing>
 
-daemon-ci.yml builds the program and runs this. It needs root, and works in
+daemon-other-systems.yml builds the program and runs this. It needs root, and works in
 network namespaces of its own; the network and the firewall of the machine stay
 as they are:
 

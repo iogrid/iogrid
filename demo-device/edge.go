@@ -67,7 +67,7 @@ func (d *demo) furtherIn(f *first, x, y float64) (float64, float64, bool) {
 		return x, y, false
 	}
 	d.mu.Lock()
-	wide, long := d.wide, d.phone.mayTurn
+	wide, long := d.onItsSide(), d.phone.mayTurn
 	d.mu.Unlock()
 	// On the glass. When the visitor has turned the phone, its top is on the right of his picture.
 	atX, atY, across, began := x, y, f.x, f.y

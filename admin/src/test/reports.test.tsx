@@ -14,6 +14,8 @@ let files: { name: string; text: string }[];
 let answer: (path: string, init?: RequestInit) => Response;
 
 beforeEach(() => {
+  // At noon: the days of the page are those of the moment in which it opens, and no test may depend on the hour it runs at.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T12:00:00Z") });
   asked = [];
   files = [];
   const blobs: Blob[] = [];
@@ -32,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -53,6 +56,18 @@ it("goes back page after page until the day, and no further", async () => {
   expect(lines[1]).toBe(`${id(1)},81111111,91111111,"Italy, Milan",${a},,,5,0`);
   expect(lines).toHaveLength(4);
   expect(files[0]!.name).toMatch(/^iogrid-vpn-connections-\d{4}-\d\d-\d\d-to-\d{4}-\d\d-\d\d\.csv$/);
+});
+
+it("reads the days that stand there, also when midnight has passed since the page was opened", async () => {
+  vi.setSystemTime(new Date("2026-12-31T23:59:59.900Z"));
+  const today = new Date().toISOString();
+  render(<Reports />);
+  vi.setSystemTime(new Date("2027-01-01T00:00:00.100Z"));
+  answer = () => Response.json({ connections: [{ id: id(1), customer: id(8), machine: id(9), region: "it-milan", began: today, open: true, bytes_in: 5, bytes_out: 0 }], more: false });
+  press("Connections of the VPN");
+  expect(await screen.findByText("1 line in the file.")).toBeInTheDocument();
+  expect(asked).toEqual([`/network/connections?before=${encodeURIComponent("2027-01-01T00:00:00.000Z")}`]);
+  expect(files[0]!.name).toBe("iogrid-vpn-connections-2026-12-01-to-2026-12-31.csv");
 });
 
 it("saves no half of a report when a page does not come", async () => {

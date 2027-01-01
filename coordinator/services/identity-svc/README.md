@@ -78,6 +78,7 @@ Tokens:
 | POST   | `/internal/v1/sign-in-mails`          | service token | Before a link is made: 204 and its mail is counted, 202 and it is asked about again after the answer, or 429; not published |
 | POST   | `/internal/v1/sign-in-mails/leaves`   | service token | After the answer, when it was 202: may the mail go out? 204 and it is counted, or 429; not published |
 | POST   | `/internal/v1/sign-in-mails/failed`   | service token | A counted mail did not go out and is given back; not published |
+| POST   | `/internal/v1/mails`                  | service token | Another service tells what somebody has to know; the answer says what becomes of it (`shared/news`); not published |
 | GET    | `/v1/sessions/`                       | bearer      | Lists live sessions for caller           |
 | DELETE | `/v1/sessions/{id}`                   | bearer      | Revokes one session                      |
 | GET    | `/v1/users/{id}`                      | bearer      | Returns user + identifiers               |
@@ -200,6 +201,7 @@ MAGIC_LINK_PER_EMAIL_PER_HOUR=3            # an address, and the other spellings
 MAGIC_LINK_PER_IP_PER_HOUR=30              # at each door; over it only addresses with an account
 MAGIC_LINK_UNKNOWN_IP_PER_HOUR=300         # the same, all callers without a known IP together
 
+# Only the magic links, the step-up links and the word that two accounts became one:
 SMTP_HOST=mail.openova.io
 SMTP_PORT=587
 SMTP_FROM=no-reply@iogrid.org
@@ -207,6 +209,13 @@ SMTP_FROM_NAME=iogrid
 SMTP_STARTTLS=true
 SMTP_USERNAME=                             # blank for internal Stalwart route
 SMTP_PASSWORD=
+
+# The notification service of the platform mails the sign-in codes and what people need to know (ADR 0017).
+IOGRID_NOTICE_URL=                         # http(s)://<host>; blank: neither of them
+IOGRID_NOTICE_TOKEN_PATH=/var/run/secrets/notice/token  # the token of the pod for that service
+IOGRID_MAILS=false                         # true: people get mails about what they need to know; about a wallet and alarms always
+IOGRID_SITE_URL=https://iogrid.org         # where the button in these mails goes
+IOGRID_ALARM_MAIL_TO=                      # who gets one about new alarms; blank: nobody
 
 ALLOWED_RETURN_HOSTS=iogrid.org                  # open-redirect allowlist
 ```

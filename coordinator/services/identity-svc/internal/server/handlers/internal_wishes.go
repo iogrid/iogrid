@@ -72,7 +72,7 @@ func (a *API) InternalInvite(serviceToken string, callers *workload.Receiver) ht
 			return err
 		}
 		a.Auth.Logger.Info("an operator has invited an address", slog.String("by", in.By), slog.Bool("new", isNew))
-		if isNew && a.Mails.On() {
+		if isNew && a.Mails.CanLeave() {
 			writeJSON(w, http.StatusOK, map[string]bool{"mailed": true})
 			return nil
 		}

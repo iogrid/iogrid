@@ -31,7 +31,7 @@ func testPause(t *testing.T, s Store) {
 		check(err)
 		heard, err := s.UpdateLastSeen(ctx, mac.ID, mac.PublicKey, time.Now().UTC(), false)
 		check(err)
-		if p.Paused() != paused || p.Rests() != paused || heard != paused || !it.PausedAt.Equal(p.PausedAt) || paused && time.Since(p.PausedAt).Abs() > time.Minute {
+		if p.Paused() != paused || p.Rests() != paused || heard != (Hears{Paused: paused, ByOwner: paused}) || !it.PausedAt.Equal(p.PausedAt) || paused && time.Since(p.PausedAt).Abs() > time.Minute {
 			t.Errorf("%s: %v since %v, the heartbeat hears %v, the owner reads %v; want %v", when, p.Paused(), p.PausedAt, heard, it.PausedAt, paused)
 		}
 		return p.PausedAt
@@ -77,7 +77,7 @@ func testPause(t *testing.T, s Store) {
 		check(put(ctx, s, p))
 		p, err = s.GetProvider(ctx, mac.ID)
 		check(err)
-		if heard || p.Paused() || p.Rests() != says {
+		if heard != (Hears{}) || p.Paused() || p.Rests() != says {
 			t.Errorf("its program says paused: %v; it rests: %v, the heartbeat hears %v, paused on the website %v", says, p.Rests(), heard, p.Paused())
 		}
 	}

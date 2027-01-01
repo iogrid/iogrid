@@ -135,6 +135,8 @@ jobs:
 
       - name: Install node deps
         run: |
+          # GitHub's machine has it, the image of our own machine not.
+          command -v yarn || npm install -g yarn@1.22.22
           if [ -f yarn.lock ]; then
             yarn install --frozen-lockfile
           else

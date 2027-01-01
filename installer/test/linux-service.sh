@@ -512,8 +512,8 @@ for how in me sudo; do
     printf '%s\n' "?" "a program since 14:05" "a program since 14:05" "an AI model since 14:07" >"$L/here"
     go "$how"
     same "$rc" 0 "$how: it waits for the end"
-    says "This computer works for customers right now: a program since 14:05. A new program ends that"
-    says "waits for the end, up to 60 minutes. Nothing new begins here meanwhile."
+    says "This computer works for customers right now: a program since 14:05. This waits until nothing of it runs, for up to 60 minutes. Nothing new begins here meanwhile. A phone tells its user and closes within some minutes, and everything else goes on to its end."
+    says "IOGRID_WAIT=0 in front of 'sh'. That cuts all of that, and what is not saved or finished is lost for them."
     says "Still running for customers: an AI model since 14:07."
     same "$(grep -c "since 14:05" "$work/out")" 1 "$how: how often it says the same"
     says "Nothing runs for a customer any more. The installation goes on."
@@ -536,7 +536,7 @@ for how in me sudo; do
     # The owner has said that it must not wait.
     go "$how" IOGRID_WAIT=0
     same "$rc" 0 "$how: it does not wait"
-    says "This ends what runs on this computer for customers: a program since 14:05."
+    says "This cuts what runs on this computer for customers: a program since 14:05."
     is_version 0.1.6 "that does not wait"
 
     # An older program only says how many there are.
@@ -547,6 +547,7 @@ for how in me sudo; do
     same "$rc" 0 "$how: an older program"
     says "right now: programs (2)."
     says "The program that runs can still take something new meanwhile."
+    ! grep -q "tells its user" "$work/out" || fail "$how: an older program tells nobody, and it says so"
     says "Still running for customers: programs (1)."
     is_version 0.1.7 "after an older one"
     rm "$L/older"
@@ -561,11 +562,12 @@ for typed in "" y n; do
     go me
     same "$rc" 0 "$how, '$typed'"
     same "$(grep -c "Wait? \[Y/n\]" "$L/terminal")" 1 "$how, '$typed': questions"
-    grep -q "a program since 14:05. A new program ends that" "$L/terminal" || fail "$how: it does not say what runs"
+    grep -q "right now: a program since 14:05.$" "$L/terminal" || fail "$how: it does not say what runs"
+    grep -q "^Not to wait cuts all of that, and what is not saved or finished is lost for them.$" "$L/terminal" || fail "$how: it does not say what a no does"
     if [ "$typed" = n ]; then
-        says "This ends what runs on this computer for customers: a program since 14:05."
+        says "This cuts what runs on this computer for customers: a program since 14:05."
     else
-        says "Waiting. Ctrl-C ends this and changes nothing."
+        says "Waiting. Ctrl-C ends this and changes nothing here."
         says "Nothing runs for a customer any more."
     fi
 done

@@ -24,7 +24,7 @@ func TestAMailHasNoContent(t *testing.T) {
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[Facts]()) {
 		has = append(has, f.Name+" "+f.Type.String())
 	}
-	if want := []string{"Minutes int", "Day string", "Late bool", "Test bool"}; !slices.Equal(has, want) {
+	if want := []string{"Minutes int", "Day string", "Late bool", "Test bool", "Alarms int"}; !slices.Equal(has, want) {
 		t.Errorf("an event has %q, want %q: what is new here stands in a mail", has, want)
 	}
 }
@@ -76,20 +76,33 @@ func TestTeller(t *testing.T) {
 	answers["b"], answers["c"] = "bad", Known
 	teller := New(site.URL+"/", "the-token", slog.New(slog.DiscardHandler), says("broken"), says("a", "b", "c"), says("d"))
 	round(teller, true, "a", "b", "c", "d")
-	round(teller, true)
+	round(teller, true, "b") // a newer identity-svc may take it
 	clear(teller.told)
 	status = http.StatusServiceUnavailable
 	round(teller, true, "a", "d")
 	status = http.StatusOK
 	round(teller, true, "a", "b", "c", "d")
 
-	// While no such mails are written it asks once in a round, and goes on asking.
+	// While no such mails are written it asks once for each look, and goes on asking.
 	answers["a"] = Off
 	teller = New(site.URL, "the-token", slog.New(slog.DiscardHandler), says("a", "c"), says("d"))
-	round(teller, false, "a")
+	round(teller, false, "a", "d")
 	round(teller, false, "a")
 	answers["a"] = Taken
-	round(teller, false, "a", "c", "d")
+	round(teller, false, "a", "c")
+
+	// No switch is about a wallet, so "off" comes from an identity-svc that does not know that. It is told until one does.
+	answers["w"], answers["x"] = Off, Off
+	teller = New(site.URL, "the-token", slog.New(slog.DiscardHandler), func(context.Context) (all []Event, err error) {
+		for _, n := range []string{"w", "x"} {
+			all = append(all, Event{Kind: Wallet, Name: n, About: n, User: uuid.New(), At: time.Now()})
+		}
+		return all, nil
+	})
+	round(teller, true, "w", "x")
+	answers["w"], answers["x"] = Waits, Taken
+	round(teller, false, "w", "x")
+	round(teller, false)
 
 	New("", "the-token", slog.New(slog.DiscardHandler), says("a")).Run(t.Context()) // returns at once
 }

@@ -96,23 +96,6 @@ spec:
                 secretKeyRef:
                   name: identity-svc-secrets
                   key: IOGRID_SERVICE_TOKEN
-            # The mail server for the alarms, the one that admin uses. Optional:
-            # without it an alarm stands on the first page of admin alone.
-            - name: SMTP_HOST
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: SMTP_HOST, optional: true}
-            - name: SMTP_PORT
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: SMTP_PORT, optional: true}
-            - name: SMTP_USERNAME
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: SMTP_USERNAME, optional: true}
-            - name: SMTP_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: SMTP_PASSWORD, optional: true}
-            - name: SMTP_FROM
-              valueFrom:
-                secretKeyRef: {name: iogrid-smtp, key: SMTP_FROM, optional: true}
           envFrom:
             - configMapRef:
                 name: billing-svc-config

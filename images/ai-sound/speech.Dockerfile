@@ -1,12 +1,12 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 # Text to speech: Piper with two voices in it, and ai-sound in front of it. It needs no graphics card and no
 # internet, and writes to /dev/shm only. How to build it: images/README.md.
-FROM golang:1.26-bookworm AS build
+FROM mirror.gcr.io/library/golang:1.26-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /ai-sound .
 
-FROM debian:bookworm-slim AS piper
+FROM mirror.gcr.io/library/debian:bookworm-slim AS piper
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992 \
   https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz /piper.tar.gz

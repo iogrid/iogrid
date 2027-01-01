@@ -91,9 +91,9 @@ again at the Mac later stays on. An older program does not know it. The page the
 and says that the switches come with an update.
 
 **A customer who works there is not cut off.** After a change, on or off, the Mac takes nothing
-new (`renews` in its poll). A build goes to its end. An open phone is saved and closed, and its
-customer opens it again on another Mac: a phone may stay open for weeks, and the program would
-wait as long. Then the program starts again with the new settings.
+new (`renews` in its poll). A build goes to its end. An open phone tells its customer, is saved and
+closed, and opens again on another Mac: a phone may stay open for weeks, and the program would
+wait as long ([ADR 0012](0012-a-mac-gets-new-versions-from-us.md#a-phone-that-has-to-go)). Then the program starts again with the new settings.
 
 **Large parts only after a yes, and gone after a no.** The package has the program and the icon.
 Tart, Softnet and, for Android, Apple's Rosetta belong to root, and the program is not root. A

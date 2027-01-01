@@ -116,7 +116,7 @@ func otherComputer(st store.Store) http.HandlerFunc {
 //
 //	{"by": "<user id>", "on": true}
 //
-// What runs there goes to its end. {"on": false} ends only what {"on": true} has begun: a pause that
+// A build there goes to its end, and an open phone closes. {"on": false} ends only what {"on": true} has begun: a pause that
 // somebody has made at the machine itself goes on until he ends it there.
 func pauseProvider(st store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
