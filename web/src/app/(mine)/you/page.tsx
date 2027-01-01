@@ -40,7 +40,7 @@ export default async function YouPage() {
             <h2>When we write to you</h2>
             <MailSwitches />
             <p className="soft small" style={{ marginTop: 10 }}>
-              These always come: the code to sign in, and a word when another way in is joined or when your wallet changes.
+              What always comes: the code to sign in, and a word when another way in is joined or when your wallet changes.
             </p>
           </div>
           <div id="look">

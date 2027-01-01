@@ -71,7 +71,7 @@ export function Keys({ workspace }: { workspace: string }) {
   return (
     <Section title="Keys">
       <p className="soft" style={{ margin: "6px 0 18px", maxWidth: "42rem" }}>
-        A key signs in a program instead of you. One is for {ADDRESSES_OPEN ? "opening an address through a home, and for the AI of ioGrid" : "the AI of ioGrid, which is not open to everybody yet"}. Another one is for builds: it orders them, sees how much GRID is there, and makes the links to install what was built.
+        A key signs in a program instead of you. One is for builds: it orders them, sees how much GRID is there, and makes the links to install what was built. Another one is for {ADDRESSES_OPEN ? "opening an address through a home, and for the AI of ioGrid" : "the AI of ioGrid"}.
       </p>
       {!value ? (
         <p role={failed ? "alert" : "status"} className="soft">
