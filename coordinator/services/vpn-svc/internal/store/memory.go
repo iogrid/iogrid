@@ -71,6 +71,20 @@ func (m *Memory) createSession(session *Session) error {
 		session.CreatedAt = off
 	}
 	m.sessions[session.ID] = session
+	if m.paidUntil(session.CustomerID).IsZero() {
+		return nil
+	}
+	var open []*Session
+	for _, s := range m.sessions {
+		if s.CustomerID == session.CustomerID && s.TerminatedAt == nil && s != session {
+			open = append(open, s)
+		}
+	}
+	slices.SortFunc(open, func(a, b *Session) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	now := time.Now()
+	for _, s := range open[min(len(open), MonthConnections-1):] {
+		s.TerminatedAt, s.ExitReason, s.State = &now, ExitReasonTooMany, pb.VpnSessionState_VPN_SESSION_STATE_TERMINATING
+	}
 	return nil
 }
 

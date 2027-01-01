@@ -27,7 +27,7 @@ func NewPostgres(pool *pgxpool.Pool) Store {
 // CreateSession implements Store.
 func (p *Postgres) CreateSession(ctx context.Context, session *Session) error {
 	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		if err := lockMonthsOf(ctx, tx, session.CustomerID, true); err != nil {
+		if err := lockMonthsOf(ctx, tx, session.CustomerID); err != nil {
 			return err
 		}
 		return insertSession(ctx, tx, session)
@@ -71,7 +71,7 @@ func insertSession(ctx context.Context, tx pgx.Tx, session *Session) error {
 	if len(session.PaymentAuthorization) > 0 {
 		paymentAuth = session.PaymentAuthorization
 	}
-	_, err := tx.Exec(ctx, query,
+	if _, err := tx.Exec(ctx, query,
 		session.ID,
 		session.CustomerID,
 		session.Region,
@@ -86,8 +86,10 @@ func insertSession(ctx context.Context, tx pgx.Tx, session *Session) error {
 		session.ExpiresAt,
 		paymentAuth,
 		session.SecondKeyAsk,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return endOldest(ctx, tx, session.CustomerID, session.ID)
 }
 
 // GetSession implements Store.
@@ -1046,7 +1048,7 @@ func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (E
 	provider := session.CurrentProvider
 	prefix := innerIPPrefix(provider)
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		if err := lockMonthsOf(ctx, tx, session.CustomerID, true); err != nil {
+		if err := lockMonthsOf(ctx, tx, session.CustomerID); err != nil {
 			return fmt.Errorf("lock months: %w", err)
 		}
 		device := session.CustomerID.String() + "/" + session.CustomerWgPublicKey

@@ -1,6 +1,6 @@
 -- +goose Up
 -- +goose StatementBegin
--- A paid month is for several devices (ADR 0004, section 10). Each has a row of its own, and used is then a fingerprint of
+-- A paid month is for five devices (ADR 0004, section 10). Each has a row of its own, and used is then a fingerprint of
 -- the secret and of the place, so no row says which other ones are of the same month. off_at is set when a device is
 -- taken off: its row stays, or the same month could be opened anew. kind is what the app calls itself ('iphone'), for the
 -- list from which somebody takes one off.

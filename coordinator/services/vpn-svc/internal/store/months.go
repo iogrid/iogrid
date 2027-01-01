@@ -24,10 +24,19 @@ const (
 	// MonthPlaces is how many different ones use it in all. A place is never given to another device: a hundred could
 	// take turns.
 	MonthPlaces = 10
+	// MonthConnections is how many a device on a paid month has at the same time. It has one, two on the way through two
+	// countries, and three while it changes between them. Whoever copies the number of a device to a hundred others
+	// has one place and these connections for all.
+	MonthConnections = 3
 )
 
-// ExitReasonTakenOff ends the sessions of a device that was taken off a paid month.
-const ExitReasonTakenOff = "month_taken_off"
+// Why a session ended.
+const (
+	// ExitReasonTakenOff: its device was taken off a paid month.
+	ExitReasonTakenOff = "month_taken_off"
+	// ExitReasonTooMany: its device has MonthConnections newer ones.
+	ExitReasonTooMany = "month_too_many"
+)
 
 // What JoinMonths says to a device that gets no place.
 var (
@@ -128,14 +137,22 @@ newest:
 	return write, on, err
 }
 
-// lockMonthsOf holds back every other change to what a customer has paid, and while a device is taken off also its new
-// sessions: shared is for whoever makes one. It comes after the locks of the months.
-func lockMonthsOf(ctx context.Context, tx pgx.Tx, customer uuid.UUID, shared bool) error {
-	lock := `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 11))`
-	if shared {
-		lock = `SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 11))`
-	}
-	_, err := tx.Exec(ctx, lock, customer)
+// lockMonthsOf holds back every other change to what a customer has paid, and his new sessions. It comes after the locks
+// of the months, and before all others.
+func lockMonthsOf(ctx context.Context, tx pgx.Tx, customer uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 11))`, customer)
+	return err
+}
+
+// endOldest leaves a customer on a paid month his newest sessions.
+func endOldest(ctx context.Context, tx pgx.Tx, customer, newest uuid.UUID) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE vpn_sessions SET terminated_at = now(), exit_reason = $3, state = 'TERMINATING', last_activity_at = now()
+		 WHERE id IN (SELECT id FROM vpn_sessions WHERE customer_id = $1 AND terminated_at IS NULL
+		               ORDER BY id = $2 DESC, created_at DESC OFFSET $4)
+		   AND EXISTS (SELECT 1 FROM vpn_months WHERE customer_id = $1 AND off_at IS NULL
+		                  AND (now() AT TIME ZONE 'UTC')::date BETWEEN ends_on - $5::int AND ends_on)`,
+		customer, newest, ExitReasonTooMany, MonthConnections, MonthDays)
 	return err
 }
 
@@ -211,7 +228,7 @@ func (p *Postgres) TakeOffMonths(ctx context.Context, months [][]string, which f
 		if found = len(used) > 0; !found {
 			return nil
 		}
-		if err := lockMonthsOf(ctx, tx, customer, false); err != nil {
+		if err := lockMonthsOf(ctx, tx, customer); err != nil {
 			return err
 		}
 		if off, err := tx.Exec(ctx, `UPDATE vpn_months SET off_at = clock_timestamp() WHERE used = ANY($1) AND off_at IS NULL`, used); err != nil || off.RowsAffected() == 0 {
@@ -238,7 +255,7 @@ func (p *Postgres) AddMonth(ctx context.Context, customerID uuid.UUID, used, aft
 			return err
 		}
 		// Two months of one customer at the same time would both follow the same one.
-		if err := lockMonthsOf(ctx, tx, customerID, false); err != nil {
+		if err := lockMonthsOf(ctx, tx, customerID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `

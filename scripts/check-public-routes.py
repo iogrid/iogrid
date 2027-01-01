@@ -110,7 +110,7 @@ PUBLISHED = {
             "confirm", "refresh", "terminate", "failover", "heartbeat", "bind-provider", "bind-customer-wg-key")),
         "/v1/vpn/customers/{id}/sessions",
         "/v1/vpn/customers/{id}/sessions/terminate-all",
-        "/v1/vpn/customers/{id}/plan", "/v1/vpn/months", # a month that is paid (ADR 0004, section 10)
+        "/v1/vpn/customers/{id}/plan", "/v1/vpn/months", "/v1/vpn/months/take-off", # a month that is paid (ADR 0004, section 10)
         *(f"/v1/vpn/providers/{{id}}/{m}" for m in (
             "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions", "traffic")),
         "/v1/vpn/way", "/v1/vpn/devices", # the direct way to one's own computer (ADR 0024)

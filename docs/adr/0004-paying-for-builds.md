@@ -493,14 +493,16 @@ test network they cost nobody anything.
 The balance also pays for the VPN: a month without a limit, 60 GRID (row `vpn_month` of `price`). The app makes a customer
 of the VPN by itself and asks for no name, and that stays so for whoever pays. So the payment and the VPN are kept apart:
 
-1. The app makes a secret of 32 random bytes and keeps it on the phone until the month is there.
+1. The app makes a secret of 32 bytes and keeps it on the phone. Until app 2.4 it was thrown away when the month was there;
+   now it is what several devices share (below).
 2. It makes a fingerprint of the secret, `open`, and pays with a fingerprint of that, `paid`, through `gateway-bff`, signed in. The ledger writes `vpn` with that
    reference, and a row of `vpn_month`. The same fingerprint again is the same month, and the buyer never pays more than the
    price that he has seen (`most`).
 3. It shows the secret to `vpn-svc`, with the key of the VPN and without the login. `vpn-svc` makes `open` of it and another
-   fingerprint, `claim`, of the secret and the customer together, and asks `billing-svc` to use the month that `open` opens. So
+   fingerprint of the secret, `claim`, and asks `billing-svc` to use the month that `open` opens. So
    whoever has read `paid`, in the ledger or on its way, can take no month with it. The first claim wins, the same one again gets
-   the same yes, and any other one is refused.
+   the same yes, and any other one is refused. Until January 2027 the customer was in `claim` as well; that form is still
+   asked second, for a phone that had no answer then.
 4. `vpn-svc` writes the month down under one more fingerprint, `used`, so it counts once. A month begins at the end of the last one.
 
 Each step can be repeated, so an answer that is lost costs nobody anything: a saga that only goes forward. What was paid and
@@ -514,11 +516,37 @@ PostgreSQL also keeps the number of the transaction with each row, one count for
 which the rows came. So `vpn-svc` writes its months anew every day, and `billing-svc` the keys of those customers, each table at
 once and in the order of the fingerprints.
 
+**One month, five devices.** Somebody takes his month to his other devices himself, as a code of 20 letters that he scans or
+types ([the contract](../contracts/vpn-month-v1.md)). The secret is made from the code, and whoever shows the secret is on the month:
+
+- A month has ten *places*, and five of them are in use at the same time. Each device that takes one is a row of its own in
+  `vpn_months`. The fingerprint of the first place is `used`; the others are made from the secret and the number of the place.
+  So no row says which other ones belong to the same month, and nobody finds them without the secret.
+- A place is never given to another device, also not when somebody is taken off: with five places that go round, a hundred
+  devices could take turns. And a device on a month has three connections at most, the newest ones: the number of a device
+  can be copied to a hundred others, and they would share one place.
+- Whoever has the secret takes off any device, his own as well. Its connections end, and it has its free share from then on. It
+  stays off, also in later months, until somebody enters the code on it again. Nobody is the owner of a month:
+  the one who knows would be a link between two devices. To put somebody out for good, pay the next month with a new code.
+- The secret of the next month is a fingerprint of the one before. So a device keeps one secret for ever, a month that one of
+  them pays is there for all, and two that pay at the same moment from one balance pay once. Every device gets the days of a month
+  on which it has a place, and none of the time before.
+- Whoever guesses codes has 2^100 of them before him, and each try is a call to us. With a million months that run and a
+  thousand million tries a second, the first hit takes 40 million years on average. So there is no limit of tries.
+  Whoever has stolen the database of `vpn-svc` can try at home: 2^99 tries for a given month, which would take the whole
+  Bitcoin network about 30 years, and for any one of a thousand months a thousandth of that.
+
+*Rejected:* a short code that our server keeps for ten minutes: it would have to keep the secret beside it, or one device
+would have to wait for the other, and it needs a limit of tries; a table of groups, which is the list of who belongs
+together that we do not want to have; one free share for all devices of a month, which needs the same list.
+
 What is left, for somebody who can read both databases:
 - the rows of the current day, until they are written anew;
 - the backups: they keep every change for 30 days, in its order;
 - a day on which one person paid and one customer began;
-- the time at which a connection began (`vpn_sessions`), where somebody connects at once after he has paid.
+- the time at which a connection began (`vpn_sessions`), where somebody connects at once after he has paid;
+- months that end on the same day: on a day on which only one month began, its devices stand out as one group. Who they are
+  the rows do not say.
 
 The two calls come from the same phone within seconds. The edge writes nothing down of the ones of the VPN, they have no trace,
 and PostgreSQL writes no values beside a slow statement (`scripts/check-public-routes.py` keeps the first).

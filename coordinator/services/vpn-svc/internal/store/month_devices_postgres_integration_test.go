@@ -261,3 +261,41 @@ func TestMonthDevices_TakenOffWhileItConnects(t *testing.T) {
 		}
 	}
 }
+
+// A number that was copied to others is one device still.
+func TestMonthDevices_OneNumberOnAHundred(t *testing.T) {
+	p, ann, bob, machine := newBusyPostgres(t), uuid.New(), uuid.New(), uuid.New()
+	if err := p.AddMonth(t.Context(), ann, aFingerprint(), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for n := range 100 {
+		wg.Go(func() {
+			one := &Session{ID: uuid.New(), CustomerID: ann, Region: "de-frankfurt", PrimaryProvider: machine, CurrentProvider: machine, CreatedAt: time.Now(), LastActivityAt: time.Now()}
+			if n%10 == 0 {
+				one.CustomerID = bob // who has no month, and no limit but his share
+			}
+			var err error
+			if n%2 == 0 {
+				one.CustomerWgPublicKey = one.ID.String()
+				_, err = p.CreateMobileSession(t.Context(), one)
+			} else {
+				err = p.CreateSession(t.Context(), one)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			if s, err := p.GetSession(t.Context(), one.ID); err != nil || s.TerminatedAt != nil && s.ExitReason != ExitReasonTooMany {
+				t.Errorf("%+v, %v", s, err)
+			}
+		})
+	}
+	wg.Wait()
+	var hers, his int
+	if err := p.pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE customer_id = $1), count(*) FILTER (WHERE customer_id = $2) FROM vpn_sessions WHERE terminated_at IS NULL`, ann, bob).Scan(&hers, &his); err != nil {
+		t.Fatal(err)
+	}
+	if hers != MonthConnections || his != 10 {
+		t.Errorf("%d connections on the month and %d without; want %d and 10", hers, his, MonthConnections)
+	}
+}
