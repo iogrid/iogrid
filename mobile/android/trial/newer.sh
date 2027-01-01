@@ -58,10 +58,10 @@ cp iogrid-vpn.apk latest/; tomorrow; front 3; offers; tail -5 stand-in.log; pic 
 stand_in -D; front 3; hand tap Connect; settle; words 600; pic 6-on; trace; load
 hand tap Protection; sleep 2; hand tap "Ads and trackers"; for _ in 1 2 3 4; do pic "7-changes-$(date +%S%N | cut -c1-4)"; words 300; done
 inside 'input keyevent KEYCODE_BACK'; sleep 2; settle; words; trace
-hand above Disconnect 190; sleep 3; pic 8-places; words 900; inside 'input keyevent KEYCODE_BACK'; sleep 1
+hand tap "Japan ·*"; sleep 3; pic 8-places; words 900; inside 'input keyevent KEYCODE_BACK'; sleep 1
 echo "== a tap on Install"
 front; hand tap Install; sleep 4; pic 9-asked; words 500
-hand has Settings >/dev/null && { hand tap Settings; sleep 3; pic 10-allow; words 400; hand tap "Allow from this source"; sleep 2; inside 'input keyevent KEYCODE_BACK'; sleep 3; pic 11-asked; words 400; }
+hand has Settings >/dev/null && { hand tap Settings; sleep 3; pic 10-allow; words 400; hand tap "Allow from this source"; sleep 3; pic 11-asked; words 400; }
 hand tap Update Install; for n in 1 2 3 4; do sleep 4; echo "-- $((n * 4)) s: $(words 200)"; done; pic 12-done; installed
 trace; front 4; settle 6; words 600; pic 13-after; trace; offers
 inside "ls -l /data/data/$app/files/newer"
