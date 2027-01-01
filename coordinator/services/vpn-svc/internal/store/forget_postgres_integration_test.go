@@ -28,8 +28,8 @@ func TestForget_AfterAMonthNobodyKnowsWhoseAConnectionWas(t *testing.T) {
 		id := connect(customer)
 		if _, err := p.pool.Exec(ctx, `UPDATE vpn_sessions SET created_at = $2, last_activity_at = $2, terminated_at = $3, expires_at = $4, bytes_out = 7,
 			customer_wg_public_key = $5::text, client_public_key = $5::text, inner_ip = $6, provider_wg_public_key = $7, payment_authorization = $8,
-			mlkem768_key = $5::text, mlkem768_answer = $5::text WHERE id = $1`,
-			id, began, ended, expires, "her key", fmt.Sprintf("10.66.0.%d", made), "its key", `{"a":1}`); err != nil {
+			mlkem768_key = $5::text, mlkem768_answer = $5::text, exit_reason = $9 WHERE id = $1`,
+			id, began, ended, expires, "her key", fmt.Sprintf("10.66.0.%d", made), "its key", `{"a":1}`, ExitReasonTakenOff); err != nil {
 			t.Fatal(err)
 		}
 		if heard != nil {
@@ -76,7 +76,7 @@ func TestForget_AfterAMonthNobodyKnowsWhoseAConnectionWas(t *testing.T) {
 		if err := p.pool.QueryRow(ctx, `SELECT customer_id, created_at, current_provider_id = $2 AND bytes_out = 7 AND provider_wg_public_key = $3 AND billed_at IS NOT NULL
 			AND terminated_at = created_at AND last_activity_at = created_at AND expires_at IS NULL
 			AND customer_wg_public_key IS NULL AND client_public_key IS NULL AND inner_ip IS NULL AND payment_authorization IS NULL
-			AND mlkem768_key IS NULL AND mlkem768_answer IS NULL
+			AND mlkem768_key IS NULL AND mlkem768_answer IS NULL AND exit_reason IS NULL
 			AND NOT EXISTS (SELECT FROM vpn_traffic v WHERE v.session_id = $1 AND (v.handshake_at IS NOT NULL OR v.bytes_in <> 5
 				OR v.first_at <> date_trunc($4, s.created_at, $5) OR v.last_at <> v.first_at))
 			FROM vpn_sessions s WHERE id = $1`, id, machine, "its key", "day", "UTC").Scan(&r.customer, &r.began, &kept); err != nil {
