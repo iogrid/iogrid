@@ -10,6 +10,7 @@
     <string name="looking_for_another_way">Looking for another way</string>
     <string name="one_moment">One moment</string>
     <string name="stay_protected">You stay protected on the way</string>
+    <string name="open_for_a_moment">Not protected for a moment</string>
     <string name="protected_">Protected</string>
     <string name="not_protected">Not protected right now</string>
     <string name="through">through %1$s</string>
@@ -135,7 +136,7 @@
     <string name="double_">Extra privacy</string>
     <string name="double_text">Your VPN is already encrypted. This adds a second stop.</string>
     <string name="always_on">Always on</string>
-    <string name="always_on_note">If this app stops by itself, nothing leaves your phone for the few seconds until the VPN is back. While the phone starts or the app is updated, only Android can see to that: tap the wheel beside ioGrid VPN there and switch both on.</string>
+    <string name="always_on_note">If the VPN falls, nothing leaves your phone until it is back. The app cannot see to that while the phone starts, while the app is updated, when Android ends the whole app (for a minute or longer, and the notification may still say “Protected”), and for a moment when you change what is blocked. Android can: tap the wheel beside ioGrid VPN there and switch both on.</string>
     <string name="add_tile">Add a switch to the quick settings</string>
     <string name="welcome_note">When you connect for the first time, Android asks whether ioGrid may set up a VPN. Choose OK.</string>
     <string name="nothing_found">No place with this name</string>

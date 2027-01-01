@@ -44,6 +44,7 @@ val Standing.line: Int
         Standing.OFFLINE -> R.string.goes_on
         Standing.OPEN -> R.string.not_protected
         Standing.MOVING -> R.string.stay_protected
+        Standing.CHANGING -> R.string.open_for_a_moment
         Standing.CHECKING -> R.string.checking
         Standing.PROTECTED -> R.string.protected_
         Standing.SILENT -> R.string.silent

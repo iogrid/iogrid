@@ -95,7 +95,7 @@ it("is where the stores and the pages about privacy look for it", () => {
     "On an iPhone they are kept in its keychain.",
     "no backup has them",
     "every quarter of an hour",
-    "It tells the app that address",
+    "The VPN does not write it down.",
     "The app for Android has no sign-in and no balance.",
     "it looks there once a day, when you open it, whether there is a newer one.",
   ]) expect(container).toHaveTextContent(fact);

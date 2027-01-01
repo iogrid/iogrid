@@ -39,9 +39,8 @@ export default function MobilePrivacyPage() {
           <strong>When you connect:</strong> your number, the place that you picked and the public keys of the phone. We
           choose a computer there and tell the two about each other. We store which computer it was, when it began and
           ended, and how much went through. That is how the free share of a month is counted. Our
-          server sees the address of your internet connection while it answers, as every website does. It tells the app
-          that address, so that the app can see whether websites get another one from the VPN. The VPN does not write it
-          down.
+          server sees the address of your internet connection while it answers, as every website does. The VPN does not
+          write it down.
         </li>
         <li>
           <strong>About a month after the end</strong>, and after 34 days at the latest, we take your number, your keys,

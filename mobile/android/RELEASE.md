@@ -56,7 +56,8 @@ has their number deleted (Google may take the number for an account; today that 
 - The number lies in the private folder of the app, sealed by a key of the Android Keystore, and not in the keychain. It is in no backup:
   who takes the app off has another number afterwards.
 - There are no trusted Wi-Fi networks, no sign-in and no GRID balance on Android.
-- Our server tells the phone which address it comes from, so that the app can tell whether a website sees another one. It is not kept.
+- Our server is to tell the phone which address it comes from, so that the app can tell whether a website sees another one. Today it
+  tells the address of our own entrance, which hides the callers, so the app cannot notice that yet.
 - Every quarter of an hour the app asks Cloudflare, through the VPN, which address a website sees.
 
 ## What has to be tried first

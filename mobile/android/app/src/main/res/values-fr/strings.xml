@@ -8,6 +8,7 @@
     <string name="looking_for_another_way">Recherche d’un autre chemin</string>
     <string name="one_moment">Un instant</string>
     <string name="stay_protected">Vous restez protégé en chemin</string>
+    <string name="open_for_a_moment">Pas protégé pendant un instant</string>
     <string name="protected_">Protégé</string>
     <string name="not_protected">Pas protégé en ce moment</string>
     <string name="through">via %1$s</string>
@@ -133,7 +134,7 @@
     <string name="double_">Confidentialité renforcée</string>
     <string name="double_text">Votre VPN est déjà chiffré. Ceci ajoute une deuxième étape.</string>
     <string name="always_on">Toujours actif</string>
-    <string name="always_on_note">Si l’app s’arrête, rien ne sort de votre téléphone pendant les quelques secondes où le VPN revient. Au démarrage du téléphone et lors d’une mise à jour de l’app, seul Android peut y veiller : touchez-y la roue à côté de ioGrid VPN et activez les deux options.</string>
+    <string name="always_on_note">Si le VPN tombe, rien ne sort de votre téléphone jusqu’à son retour. L’app ne peut pas y veiller au démarrage du téléphone, pendant une mise à jour de l’app, quand Android arrête toute l’app (une minute ou plus, et la notification dit peut-être encore « Protégé ») et, pendant un instant, quand vous changez ce qui est bloqué. Android le peut : touchez-y la roue à côté de ioGrid VPN et activez les deux options.</string>
     <string name="add_tile">Ajouter un bouton aux réglages rapides</string>
     <string name="welcome_note">À la première connexion, Android demande si ioGrid peut configurer un VPN. Choisissez OK.</string>
     <string name="nothing_found">Aucun lieu de ce nom</string>

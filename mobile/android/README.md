@@ -16,14 +16,17 @@ buying, no advertisement, no library that reports to anybody.
 - **Nothing goes past the tunnel.** It takes all of IPv4 and IPv6, and names are asked through it. The sockets of the engine and our
   own calls to our server go over the phone's network (`protect`, `Web.kt`).
 - **"Protected" has to be proven.** A website is asked over the tunnel whom it sees (`Web.look`, `core/Proof.kt`): the country that
-  the person asked for, whatever our server says, another address than that of the phone itself, and the tunnel has to have grown by
-  the answer. Until then it says "Checking your connection". It is asked anew after each change of the place or the network, when
-  somebody looks, and every quarter of an hour. `Standing` is the one word for it, and the page, the notification and the tile say
-  that one.
+  the person asked for, whatever our server says, and the tunnel has to have grown by the answer. Until then it says "Checking your
+  connection". It is asked anew after each change of the place or the network, when somebody looks, and every quarter of an hour.
+  `Standing` is the one word for it, and the page, the notification and the tile say that one.
+  A third check waits for our server: the website must not see the address of the phone itself (`your_address`). Today our entrance
+  hides the callers, so the server tells each phone the entrance's address, and this check can never say no. In the person's own
+  country it is therefore the tunnel's growth alone that tells the VPN from the open internet.
 - **One tunnel for as long as it is on.** While Android puts one tunnel in the place of another, the apps of the phone are in the open
   for a moment (measured: 0.3 seconds). So the tunnel always has the same address, and the engine puts the one that the computer has
   given in its place and back (`engine/inner/card.go`): another place, two computers instead of one and a new process need no other
   tunnel. Only another choice of what is blocked does, because Android sets the name servers once and for all when a tunnel is opened.
+  The app says "Not protected for a moment" then.
 - **Killed, it comes back.** A second small process (`tunnel/Keeper.kt`) knows of it at once and starts it again. It also has the tunnel
   open, so Android keeps it and everything ends in it, and gives it back to the new process, which looks for a computer for as long as
   it takes. Not closed without "Always-on VPN" and "Block connections without VPN" of Android: the start of the phone, an update of the

@@ -8,6 +8,7 @@
     <string name="looking_for_another_way">Başka bir yol aranıyor</string>
     <string name="one_moment">Bir saniye</string>
     <string name="stay_protected">Yol boyunca korunuyorsun</string>
+    <string name="open_for_a_moment">Kısa bir an korunmuyorsun</string>
     <string name="protected_">Korunuyorsun</string>
     <string name="not_protected">Şu anda korunmuyorsun</string>
     <string name="through">%1$s üzerinden</string>
@@ -133,7 +134,7 @@
     <string name="double_">Ek gizlilik</string>
     <string name="double_text">VPN’in zaten şifreli. Bu, ikinci bir durak ekler.</string>
     <string name="always_on">Her zaman açık</string>
-    <string name="always_on_note">Uygulama kendiliğinden durursa, VPN geri gelene kadar geçen birkaç saniyede telefonundan hiçbir şey çıkmaz. Telefon açılırken ya da uygulama güncellenirken bunu yalnızca Android sağlayabilir: Orada ioGrid VPN’in yanındaki çarka dokun ve ikisini de aç.</string>
+    <string name="always_on_note">VPN düşerse, geri gelene kadar telefonundan hiçbir şey çıkmaz. Uygulama bunu telefon açılırken, uygulama güncellenirken, Android uygulamanın tamamını kapattığında (bir dakika ya da daha uzun sürer ve bildirim hâlâ “Korunuyorsun” diyebilir) ve neyin engelleneceğini değiştirdiğinde kısa bir an için sağlayamaz. Android sağlayabilir: Orada ioGrid VPN’in yanındaki çarka dokun ve ikisini de aç.</string>
     <string name="add_tile">Hızlı ayarlara bir düğme ekle</string>
     <string name="welcome_note">İlk bağlantıda Android, ioGrid’in VPN kurmasına izin verip vermediğini sorar. Tamam’ı seç.</string>
     <string name="nothing_found">Bu adla bir yer yok</string>
