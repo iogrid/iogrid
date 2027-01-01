@@ -65,16 +65,21 @@ func dig(t *testing.T) *far {
 
 func (f *far) send(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) {
 	f.t.Helper()
-	b := make([]byte, 16+40)
+	if _, err := f.tun.Write([][]byte{append(make([]byte, 16), segment(from, to, flags, ack)...)}, 16); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// segment is a packet of TCP with nothing in it.
+func segment(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) []byte {
+	b := make([]byte, 40)
 	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
-	ip, tcp := header.IPv4(b[16:]), header.TCP(b[36:])
+	ip, tcp := header.IPv4(b), header.TCP(b[20:])
 	ip.Encode(&header.IPv4Fields{TotalLength: 40, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
 	ip.SetChecksum(^ip.CalculateChecksum())
 	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: 7, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
 	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, 20)))
-	if _, err := f.tun.Write([][]byte{b}, 16); err != nil {
-		f.t.Fatal(err)
-	}
+	return b
 }
 
 // comes waits for a packet of this computer that begins a connection, or takes one.

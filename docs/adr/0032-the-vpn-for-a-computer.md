@@ -72,6 +72,7 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | The service stands still for 20 s, as in a sleep, and the computer is in the hotel afterwards | it says so after 22 s; at home again, it is on at once |
 | Another account knocks at the socket twelve times at once, without an end | the person and root are heard each time, and it goes off. Where the socket was open to everybody, "off" did not reach the service |
 | The name servers that the person or the network has set, as another VPN copies them to put them back later | while the VPN is on they are as before: ours are an entry of their own, in memory |
+| Somebody in the same network sends packets for the address in the tunnel, and false answers to questions for names | nothing comes to a program, and the false answer does not count. macOS alone would take both: the first on a Mac that is a router for others, because it shares its internet or runs virtual machines, the second on every Mac |
 | Another person at the screen | off within five seconds; the one who switched it on may sign out and in again |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
 | An update over a service that hangs, and the new one does not start | it says so after about 10 s, and the network is as without a VPN |
@@ -90,6 +91,7 @@ how macOS itself starts the service before the network is there, and a network c
 |---|---|---|
 | another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: macOS does not let it connect. Hold the switch still by knocking without an end |
 | a program of the person at the screen | switch it on and off, and take this computer off its paid month, as the person can | give it a command, a path or an address; become administrator through it; read the code of the month |
+| somebody in the same network | see that this computer uses a VPN. Send something to a program that listens at the card, as without one | find the address in the tunnel, get into a connection there, or answer a question for a name |
 | a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. |
 | a network that means ill, and pretends to have a page to sign in | stop the tunnel, answer in the place of Apple's page, and then see what it would see without a VPN: names, addresses, and what is not encrypted. It can do that for as long as it goes on stopping the tunnel, and the menu says all that time that this Mac is not protected | do it unnoticed: the status says it first. Do it with a page alone: while the tunnel answers nothing opens, and when it answers again the VPN is back within a minute, also where the page stays. Get into the tunnel: its keys are not in this, and our server proves who it is by its certificate |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
