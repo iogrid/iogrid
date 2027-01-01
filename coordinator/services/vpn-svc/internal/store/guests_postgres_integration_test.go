@@ -174,11 +174,11 @@ func TestPostgresTheOwnersNoAndTheTimeOfSharing(t *testing.T) {
 			t.Errorf("%v, %v: it has to be %v", d, err, want)
 		}
 	}
-	since(20 * time.Hour) // two computers side by side are not longer there than one
+	since(22 * time.Hour)
 	if err := guests.Shared(ctx, account, home, 20*time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	since(24 * time.Hour) // a day has no more
+	since(26 * time.Hour) // a computer has no more than 24 hours in a day
 	if _, err := p.pool.Exec(ctx, `UPDATE vpn_way_shared SET day = day - 7 WHERE computer_id = $1`, home); err != nil {
 		t.Fatal(err)
 	}

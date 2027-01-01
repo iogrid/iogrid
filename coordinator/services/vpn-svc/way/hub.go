@@ -3,7 +3,8 @@
 //
 // What passes here is WireGuard's, between keys that never leave the two ends, so nobody here can read it. The
 // addresses of the two ends come sealed as well: this service passes them on without knowing them, and keeps and logs
-// none.
+// none. Of a home it knows from where its line comes, as long as that stands: homes behind the same address share the
+// time for which they are there for others.
 //
 // Everything lives in the memory of one process, like the lines themselves: after a restart both ends come back, and
 // a direct way between them does not notice.
@@ -66,6 +67,9 @@ type Config struct {
 	Guests Guests
 	// Held says whether a computer gets nothing new, because its owner has paused it or we have stopped it. nil: none.
 	Held func(ctx context.Context, id string) bool
+	// Visit goes out through a home with the connections that dial opens, and fails when it does not get out
+	// ([VisitWebsite]). nil: nobody looks, and no time is counted but that of a home that is full.
+	Visit func(ctx context.Context, dial Dial) error
 	// Uplink is what the internet connection of a computer counts as; false: nobody has said it. nil: that for all.
 	Uplink func(id string) (uplink.Uplink, bool)
 
@@ -88,6 +92,7 @@ type Hub struct {
 
 	relayed *prometheus.CounterVec
 	ways    *prometheus.CounterVec
+	visits  *prometheus.CounterVec
 	tries   limiters
 }
 
@@ -102,6 +107,8 @@ type line struct {
 	barred bool
 	// through is the computer that a guest goes out through. It is somebody else's, so a guest has no account here.
 	through string
+	// visitor: this guest is one of ours, who looks whether people get out there.
+	visitor bool
 
 	// Of a home, with the lock of the hub: how many guests it says it takes, how often its owner has said no elsewhere,
 	// how many it gets, whom it may have let in, for whom a place is kept, and whether the last ones could reach it only
@@ -114,6 +121,13 @@ type line struct {
 	expected           map[string]time.Time
 	byUs               bool
 	country            string
+
+	// address is where the line of a home comes from. since: the time before is counted; isOpen: somebody has got out
+	// through it; failed: how many of our visits since then have not; visitAt: when the next one is due.
+	address        string
+	since, visitAt time.Time
+	isOpen         bool
+	failed         int
 
 	// credential is what a home came with, to ask whether it still counts.
 	credential string
@@ -165,9 +179,11 @@ func New(cfg Config) *Hub {
 			Help: "Encrypted bytes passed on because no direct way was open."}, []string{"from"}),
 		ways: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_changes_total",
 			Help: "How often a home has said that its way to a device is now a direct one, or not."}, []string{"direct"}),
+		visits: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_visits_total",
+			Help: "Visits of ours to homes that are there for others, and whether they got out."}, []string{"out"}),
 	}
 	if cfg.Metrics != nil {
-		cfg.Metrics.MustRegister(h.relayed, h.ways, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		cfg.Metrics.MustRegister(h.relayed, h.ways, h.visits, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "vpn_way_homes", Help: "Homes that are here now."}, func() float64 { homes, _ := h.count(); return float64(homes) }),
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 				Name: "vpn_way_devices", Help: "Devices that are here now."}, func() float64 { _, devices := h.count(); return float64(devices) }),
@@ -199,7 +215,7 @@ func (h *Hub) sharing() (homes, guests int) {
 		}
 	}
 	for _, l := range h.devices {
-		if l.through != "" {
+		if l.through != "" && !l.visitor {
 			guests++
 		}
 	}
@@ -562,7 +578,7 @@ func (h *Hub) introduce(device *line, home string) {
 	id := h.last
 	h.meetings[id] = &meeting{home: to, device: device, since: time.Now()}
 	guest := device.through != ""
-	if guest && !slices.Contains(to.guests, device.id) {
+	if guest && !device.visitor && !slices.Contains(to.guests, device.id) {
 		to.guests = append(to.guests, device.id)
 	}
 	psk := base64.StdEncoding.EncodeToString(secret)

@@ -3,6 +3,7 @@ package way
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -75,16 +76,15 @@ func (p Postgres) Shared(ctx context.Context, account, computer string, d time.D
 		INSERT INTO vpn_way_shared AS s (account_id, computer_id, day, seconds)
 		VALUES ($1, $2, (now() AT TIME ZONE 'UTC')::date, LEAST($3::int, 86400))
 		ON CONFLICT (account_id, computer_id, day) DO UPDATE SET seconds = LEAST(s.seconds + EXCLUDED.seconds, 86400)`,
-		account, computer, int(d.Seconds()))
+		account, computer, int(math.Round(d.Seconds())))
 	return err
 }
 
 func (p Postgres) SharedSince(ctx context.Context, account string, days int) (time.Duration, error) {
 	var seconds int64
 	err := p.Pool.QueryRow(ctx, `
-		SELECT COALESCE(max(one), 0) FROM (
-			SELECT sum(seconds) AS one FROM vpn_way_shared
-			 WHERE account_id = $1 AND day > (now() AT TIME ZONE 'UTC')::date - $2::int GROUP BY computer_id) each`, account, days).Scan(&seconds)
+		SELECT COALESCE(sum(seconds), 0) FROM vpn_way_shared
+		 WHERE account_id = $1 AND day > (now() AT TIME ZONE 'UTC')::date - $2::int`, account, days).Scan(&seconds)
 	return time.Duration(seconds) * time.Second, err
 }
 
@@ -178,13 +178,13 @@ func (m *MemoryGuests) Shared(_ context.Context, account, computer string, d tim
 	return nil
 }
 
-func (m *MemoryGuests) SharedSince(_ context.Context, account string, _ int) (most time.Duration, _ error) {
+func (m *MemoryGuests) SharedSince(_ context.Context, account string, _ int) (all time.Duration, _ error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for who, d := range m.shared {
 		if who[0] == account {
-			most = max(most, d)
+			all += d
 		}
 	}
-	return most, nil
+	return all, nil
 }

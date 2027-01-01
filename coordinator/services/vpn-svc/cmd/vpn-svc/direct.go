@@ -66,6 +66,7 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 		cfg.Metrics = prometheus.DefaultRegisterer
 		if shared == "on" {
 			cfg.Guests, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, computers.HeldNow, computers.Uplink
+			cfg.Visit = way.VisitWebsite
 		}
 		hub := way.New(cfg)
 		if shared == "on" {

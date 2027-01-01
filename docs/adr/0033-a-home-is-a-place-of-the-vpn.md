@@ -56,6 +56,15 @@ The second one has everything that a home needs. What is missing is that it know
 9. **Whoever shares has the month of the VPN for nothing.** When a home of an account was there for 24 hours in the last seven days, the
    account's month costs 0, one in 30 days. It is the month of [ADR 0004, section 10](./0004-paying-for-builds.md#10-a-month-of-the-vpn), bought the same way with the same code, and it
    stays when the home goes. No second pass, and no payout.
+   *Time counts only while the home was really open.* Our server visits it as a guest of its own and opens the page of a large website there,
+   whose certificate nobody at the home can make up: when it opens, and then again after three to six hours, at no time that
+   somebody could know. So an honest home to which nobody came has its time, also that before the first visit, up to an hour. After a
+   visit that did not get out nothing counts until one does; we come again after a minute, then after two, and every ten in
+   the end. A full home has no place for a visit: there a guest who has stayed for five minutes is as good.
+   *Each hour counts once for a computer and once for a line.* Homes behind the same address share the time, and so do the computers of one
+   account. Ten accounts on one machine have the time of one home between them. So do ten honest homes behind one address, as
+   in a student hostel; for them the month takes longer, and that is the price. The address is the one that our server sees, kept in
+   memory as long as the line stands, and written nowhere. *Pattern: an active health check, and a quota for each shared resource.*
 10. **The guest's credential is a connection like any other.** Whoever may connect today may here: the same key, the same free share, the same
     stop by an administrator. It is a row of `vpn_sessions` and lasts a day. One customer has three at the same time, and a fourth ends
     the oldest: else one person could hold every place of every home. It stays at the home that it was made for: no failover brings it to
@@ -120,6 +129,7 @@ A letter about a line comes to its owner. Who was it?
 |---|---|---|
 | A guest who means ill | visit what a browser can, with the home's address, until their number is stopped; use up what the owner has allowed | reach the home, scan, send mail, flood somebody, or take more than the owner allows |
 | An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us |
+| An owner who wants the free month for nothing | let our visits out and not the guests, if they can tell them apart: a visit looks like any guest, but it always comes through us and is short. They win no more than an honest home at that line | count an hour twice, with more accounts or more computers; have a closed home counted |
 | Somebody who steals the owner's sign-in on the website | switch sharing off | switch it on: that needs somebody at the computer |
 | A false answer of our server | bring a guest whom we should not have brought | get past the guard: it asks nobody |
 | Somebody at the line to our server | nothing: the tunnel is between two keys that never leave the ends | |

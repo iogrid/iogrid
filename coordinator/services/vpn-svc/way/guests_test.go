@@ -439,7 +439,7 @@ func TestAHomeThatIsReachedOnlyThroughUsComesLast(t *testing.T) {
 
 // Whoever shares for a day has the month for nothing.
 func TestTheTimeOfSharingIsCounted(t *testing.T) {
-	w, guests := guestWorld(t, nil)
+	w, guests := guestWorld(t, func(c *Config) { c.Visit = getsOut })
 	w.shares("pc-1", "ann", 9, 5).next("welcome")
 	w.home("pc-2", "bob", 8).next("welcome")
 	shared := func(account string) map[string]any {
