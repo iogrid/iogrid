@@ -63,6 +63,15 @@ func (e *env) back(p *pod, line int) *end {
 	return d
 }
 
+// backToItsEnd is the same for a demo that is over: it may be sent away before it has said its second sentence.
+func (e *env) backToItsEnd(p *pod, line int) *end {
+	e.t.Helper()
+	d := e.deviceWith(p, secondKey)
+	d.send(helloOf(line))
+	_ = d.conn.Write(bg, websocket.MessageText, []byte(isRunning))
+	return d
+}
+
 // shows proves that both ways work: a picture gets to the visitor, and a tap to the device.
 func (e *env) shows(v, d *end, n uint32) {
 	e.t.Helper()
