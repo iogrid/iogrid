@@ -12,7 +12,7 @@ name: installer-ci
 
 on:
   push:
-    branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
+    branches: [main, "try/windows-waits"] # a branch is checked through its pull request; both would run every Mac job twice
     tags: ["provider-v*"]
     paths:
       - "installer/**"
@@ -78,72 +78,6 @@ jobs:
           echo "::warning title=This release does not update itself::$words"
           printf '## This release does not update itself\n\n%s\n' "$words" >>"$GITHUB_STEP_SUMMARY"
 
-  lint:
-    name: lint installers
-    runs-on: ubuntu-latest
-    timeout-minutes: 20 # its tests of an update alone take more than ten on a full machine
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: The website serves these installers
-        run: installer/sync-web.sh --check
-
-      - name: shellcheck
-        run: |
-          shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
-            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
-
-      - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
-        run: installer/test/old-shell.sh
-
-      - name: The protection of the home network from iOS builds is set up
-        run: installer/test/vm-tools.sh
-
-      - name: What install.sh does on Linux, and in which account, with stand-ins
-        run: installer/test/linux-service.sh
-
-      - name: The list of the programs of a release is right
-        run: installer/test/list.sh
-
-      - name: Only the programs that were sent come back with a signature
-        run: installer/test/same.py
-
-      - name: And only the package that was sent
-        run: installer/test/same_package.py
-
-      - name: And only what Apple has accepted gets out
-        run: |
-          python3 -m pip install --quiet pyyaml==6.0.2
-          installer/test/signed.py
-
-      - name: What install.sh does on a Mac, with stand-ins
-        run: installer/test/mac-service.sh
-
-      - name: PowerShell parses, and is plain ASCII
-        shell: pwsh
-        run: |
-          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/test/updates.ps1', 'installer/test/install-with.ps1', 'installer/test/own-windows.ps1', 'installer/windows/build.ps1') {
-            $errors = $null
-            [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
-            if ($errors) { throw "${file}: $errors" }
-          }
-          foreach ($file in 'installer/install.ps1', 'installer/test/own-windows.ps1') {
-            if ((Get-Content -Raw $file) -cmatch '[^\x00-\x7F]') { throw "$file is not plain ASCII" }
-          }
-
-      - name: The systemd unit is valid
-        run: |
-          sudo install -m 755 /bin/true /usr/local/bin/iogridd
-          mkdir unit
-          sh installer/install.sh user-unit >unit/iogridd.service
-          XDG_RUNTIME_DIR="$PWD/unit" systemd-analyze --user verify unit/iogridd.service
-          sudo install -m 755 /bin/true /usr/local/bin/iogrid-update
-          for kind in service path timer; do sh installer/install.sh "update-$kind" >"unit/iogrid-update.$kind"; done
-          systemd-analyze verify "$PWD"/unit/iogrid-update.*
-
-  # The files that are tested, packed and published below are the ones of this job.
-  # What a Mac puts into its image for Android orders. The program of a release names this file by its checksum; one that no tag
-  # made names none, because there is nothing to fetch.
   phone:
     name: the phone of Android orders
     runs-on: ubuntu-latest
@@ -184,13 +118,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest Ubuntu there is: the program needs the C library of the
-          # system that built it, or a newer one.
-          - { os: linux, arch: amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
-          - { os: linux, arch: arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04 }
-          # For Alpine: with its C library inside, so the program needs nothing of the system.
-          - { os: linux-musl, arch: amd64, target: x86_64-unknown-linux-musl, runner: ubuntu-22.04 }
-          - { os: linux-musl, arch: arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-22.04 }
           - { os: windows, arch: amd64, target: x86_64-pc-windows-msvc, runner: windows-latest }
     env: &build-env
       NAME: iogridd-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
@@ -223,11 +150,7 @@ jobs:
           CC_aarch64_unknown_linux_musl: clang
           VERGEN_GIT_SHA: ${{ github.sha }}    # "iogridd version" says it
           PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
-          # Whose the packages have to be that this program takes as its own new version. Without
-          # it, it takes none (docs/adr/0012).
           IOGRID_APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
-          # The public halves of the keys that sign a version for the others, the second one for the
-          # day when the key changes. Without any it takes none (docs/adr/0029).
           IOGRID_UPDATE_KEY: ${{ vars.UPDATE_KEY }}
           IOGRID_UPDATE_KEY_NEXT: ${{ vars.UPDATE_KEY_NEXT }}
         run: |
@@ -237,8 +160,6 @@ jobs:
             export IOGRID_PHONE_SHA256="$PHONE_SHA256"
             export IOGRID_PHONE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
           fi
-          # In this folder, so that the target goes to the toolchain that
-          # rust-toolchain.toml names.
           rustup target add ${{ matrix.target }}
           cargo build --release --locked --bin iogridd --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/iogridd${{ matrix.os == 'windows' && '.exe' || '' }} "../$NAME"
@@ -259,25 +180,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-mac:
-    name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
-    needs: phone
-    if: ${{ vars.MAC_FILES_FROM != 'iogrid' || !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    # Each half on a Mac of its own kind, and when the run is started again on one of the other kind:
-    # GitHub drops a job that got no Mac within 15 minutes, and on 30 December a release stood for
-    # hours because all of its jobs waited in the same line. Either kind builds for both.
-    runs-on: ${{ contains(fromJSON('["2", "4", "6", "8", "10"]'), github.run_attempt) && matrix.other || matrix.mac }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: darwin, arch: arm64, target: aarch64-apple-darwin, mac: macos-latest, other: macos-15-intel }
-          - { os: darwin, arch: amd64, target: x86_64-apple-darwin, mac: macos-15-intel, other: macos-latest }
-    env: *build-env
-    defaults: *bash
-    steps: *build
-
   e2e:
     name: install.sh and install.ps1 on ${{ matrix.runner }}
     needs: build
@@ -287,7 +189,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, file: iogridd-linux-amd64 }
           - { runner: windows-latest, file: iogridd-windows-amd64.exe }
     steps: &e2e
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -374,264 +275,15 @@ jobs:
         run: installer/test/updates.ps1 -ProvidersSvc (Resolve-Path providers-svc.exe) -EdgeGo (Resolve-Path edge.exe) -Key (Resolve-Path key.pem) -First (Resolve-Path first.exe) -Second (Resolve-Path second.exe)
 
   # Alpine starts its services with OpenRC and has another C library. A machine of its own, emulated.
-  alpine:
-    name: install.sh on a new Alpine
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: iogridd-linux-musl-arm64
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: coordinator/services/providers-svc/go.mod
-          cache-dependency-path: coordinator/services/providers-svc/go.sum
-      - name: Build providers-svc
-        working-directory: coordinator/services/providers-svc
-        env:
-          GOWORK: "off"
-        run: go build -o ../../../providers-svc ./cmd/providers-svc
-      - name: A machine in software
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64
-      - name: Install, crash, restart, update, uninstall
-        run: installer/test/alpine.sh iogridd-linux-musl-arm64 providers-svc
-
-  e2e-mac:
-    name: install.sh and install.ps1 on ${{ matrix.runner }}
-    needs: build-mac
-    runs-on: macos-latest
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        include:
-          - { runner: macos-latest, file: iogridd-darwin-arm64 }
-    steps: *e2e
-
-  linux-packages:
-    name: .deb and .rpm
-    needs: [version, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: iogridd-linux-*
-          path: bin
-          merge-multiple: true
-      - name: Install nfpm
-        run: |
-          curl -sSfLo "$RUNNER_TEMP/nfpm.tar.gz" \
-            https://github.com/goreleaser/nfpm/releases/download/v2.41.3/nfpm_2.41.3_Linux_x86_64.tar.gz
-          echo "22aa6d3bc2ec239d62d3d190bcb036a47f2b24e0c3c6edfccebb6a55fbb2078e  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c
-          sudo tar xzf "$RUNNER_TEMP/nfpm.tar.gz" -C /usr/local/bin nfpm
-      - name: Build
-        run: |
-          chmod +x bin/*
-          for arch in amd64 arm64; do
-            installer/linux/build.sh "$VERSION" "$arch" "bin/iogridd-linux-$arch" dist
-          done
-      - name: Install the .deb
-        run: |
-          sudo apt-get install -y ./dist/iogrid-linux-amd64.deb | tee out
-          grep -q iogrid.org/onboard out
-          iogridd version | grep -F "iogridd $VERSION "
-          XDG_RUNTIME_DIR="$PWD" systemd-analyze --user verify /usr/lib/systemd/user/iogridd.service
-      # Without it the job that signs is red, and with it the whole release.
-      - name: The public key is here
-        run: gpg --batch --show-keys installer/linux/iogrid.asc
-      - name: An update starts again what runs
-        run: installer/test/linux-restart.sh dist/iogrid-linux-amd64.deb
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: linux-unsigned
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 14
-      - name: The repositories for apt and dnf, on a new system of each kind
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
-          export GNUPGHOME="$RUNNER_TEMP/trial" URL=http://releases.iogrid.org:18080
-          mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --quiet --passphrase '' --quick-generate-key "a trial" rsa4096 sign 1d
-          gpg --batch --armor --export >trial.asc
-          printf '#!/bin/sh\necho "iogridd 0.0.1 (the version before)"\n' >before && chmod +x before
-          for arch in amd64 arm64; do installer/linux/build.sh 0.0.1 "$arch" before old; done
-          cp -r dist new
-          installer/linux/repo.sh old 0.0.1 trial.asc
-          installer/linux/repo.sh new "$VERSION" trial.asc
-          installer/test/linux-repo.sh old new trial.asc debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 \
-            rockylinux/rockylinux:9 rockylinux/rockylinux:10 almalinux:9 fedora:latest \
-            quay.io/centos/centos:stream10 amazonlinux:2023
-
-  # The key that signs what apt and dnf install as root on every machine is in an environment
-  # that only a tag of a release reaches. This job runs nothing that a package brings.
-  linux-repositories:
-    name: signed for apt and dnf
-    if: github.ref_type == 'tag'
-    needs: [version, linux-packages]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: linux-packages
-    permissions:
-      contents: read
-    # The actions by their commit, as beside every key: a tag can be moved.
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: linux-unsigned
-          path: dist
-      - name: The tools
-        run: sudo apt-get update -qq && sudo apt-get install -qy apt-utils createrepo-c rpm >/dev/null
-      - name: Sign
-        env:
-          KEY: ${{ secrets.LINUX_PACKAGES_KEY }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          export GNUPGHOME="$RUNNER_TEMP/keys"
-          mkdir -m 700 "$GNUPGHOME"
-          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
-          printf '%s\n' "$KEY" | gpg --batch --quiet --import
-          installer/linux/repo.sh dist "$VERSION" installer/linux/iogrid.asc
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: packages-linux
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 14
-
-  # One package for every Mac. It is not published: without Apple's signature macOS refuses
-  # to open a downloaded one. What the release gets are the two unsigned programs that go to
-  # the signing service, and mac-release.yml makes the package of them when they come back.
-  macos-package:
-    name: .pkg
-    needs: [version, build-mac]
-    # As for build-mac.
-    runs-on: ${{ contains(fromJSON('["2", "4", "6", "8", "10"]'), github.run_attempt) && 'macos-latest' || 'macos-15-intel' }}
-    timeout-minutes: 25
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: iogridd-darwin-*
-          path: bin
-          merge-multiple: true
-      - name: Build the programs
-        run: make -C installer/macos programs VERSION="$VERSION" ARM64="$PWD/bin/iogridd-darwin-arm64" AMD64="$PWD/bin/iogridd-darwin-amd64"
-      - name: Build the package
-        run: make -C installer/macos package VERSION="$VERSION"
-      - name: Install it
-        run: installer/test/mac-package.sh installer/macos/dist/iogrid.pkg
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mac-programs
-          path: installer/macos/dist/Mac.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mac-package-unsigned
-          path: |
-            installer/macos/dist/iogrid.pkg
-            installer/macos/dist/iogrid.pkg.order
-          if-no-files-found: error
-          retention-days: 14
-
-  # All of the three jobs for a Mac in one order: installer/test/on-a-mac.sh on a machine that is
-  # thrown away. Only what it leaves when all of that went well comes back, and only if one of our
-  # Macs has signed it as the result of this order.
-  # The key never meets the code of a pull request: no such run gets here, and what is not on main is
-  # not ordered.
-  mac:
-    name: the files for a Mac, from ioGrid
-    if: vars.MAC_FILES_FROM == 'iogrid' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
-    needs: [version, lint, phone]
-    runs-on: ubuntu-latest
-    timeout-minutes: 200
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0 # to see whether it is on main
-          persist-credentials: false
-      - name: It is on main
-        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - id: settings
-        name: What the program is built with
-        env:
-          PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
-          APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
-        run: |
-          test -n "$PHONE_SHA256"
-          test -n "$APPLE_TEAM"
-          {
-            echo "env<<END"
-            echo "APPLE_TEAM=$APPLE_TEAM"
-            if [ "$GITHUB_REF_TYPE" = tag ]; then
-              echo "PHONE_SHA256=$PHONE_SHA256"
-              echo "PHONE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
-            fi
-            echo END
-          } >>"$GITHUB_OUTPUT"
-      - uses: ./.github/actions/ios-build
-        with:
-          api-key: ${{ secrets.IOGRID_API_KEY }}
-          command: bash installer/test/on-a-mac.sh ${{ github.sha }}
-          env: ${{ steps.settings.outputs.env }}
-          results: |
-            build/iogridd-darwin-arm64
-            build/iogridd-darwin-amd64
-            build/Mac.tar.gz
-            build/iogrid.pkg
-            build/iogrid.pkg.order
-          signed-by: .github/our-macs.pub
-          # Made for tests, public in this repository, used nowhere else.
-          allow-key-files: |
-            coordinator/services/identity-svc/internal/auth/fixtures/jwt_test.key
-            infra/k8s/overlays/dev/certs/wildcard-tls.yaml
-          timeout: 1h30m
-          max-wait: 90m
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: iogridd-darwin-arm64
-          path: iogrid-results/iogridd-darwin-arm64
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: iogridd-darwin-amd64
-          path: iogrid-results/iogridd-darwin-amd64
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mac-programs
-          path: iogrid-results/Mac.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: mac-package-unsigned
-          path: |
-            iogrid-results/iogrid.pkg
-            iogrid-results/iogrid.pkg.order
-          if-no-files-found: error
-          retention-days: 14
-
   windows-package:
     name: .msi
     needs: [version, build]
     runs-on: windows-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         shell: pwsh
@@ -752,69 +404,94 @@ jobs:
           if ($other.HasExited) { throw "Windows Installer has ended the other program: $($other.ExitCode)" }
           $other.Kill()
           if ($code) { throw "msiexec /x: $code" }
+      - name: (try) Without the repair the same step is red
+        run: |
+          # The package without the two properties: the step above has to find it.
+          $wxs = 'installer/windows/iogrid.wxs'
+          $whole = Get-Content $wxs -Raw
+          Set-Content $wxs ($whole -replace '<Property Id="(MSIRESTARTMANAGERCONTROL|REBOOT)"[^>]*/>', '')
+          if ((Get-Content $wxs -Raw) -match 'MSIRESTARTMANAGERCONTROL') { throw 'it is still there' }
+          ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version ${{ needs.version.outputs.version }} -OutDir bare
+          Set-Content $wxs $whole
+          $msi = (Resolve-Path bare/iogrid-windows-x64.msi).Path
+          $code = ./installer/test/msi.ps1 /i $msi
+          if ($code) { throw "msiexec /i: $code" }
+          $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+          $open = Join-Path (Get-Location) 'open-bare.txt'
+          $words = "`$file = [IO.File]::Open('$program', 'Open', 'Read', 'Read, Delete'); Set-Content '$open' yes; Start-Sleep 300"
+          $other = Start-Process pwsh -PassThru -ArgumentList '-NoProfile', '-Command', "`"$words`""
+          $null = $other.Handle
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $open); $i++) { Start-Sleep 1 }
+          $code = ./installer/test/msi.ps1 /x $msi
+          Write-Host "THE OLD PACKAGE: msiexec ended with $code; the other program has ended: $($other.HasExited) $($other.ExitCode)"
+          if (-not $other.HasExited) { throw 'the step does not see the fault' }
+      - name: (try) An update with another program inside, while somebody has the old one open
+        if: always()
+        run: |
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path iogridd-windows-amd64.exe).Path)
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) 'other.exe'), $bytes + [byte[]](1..64))
+          $parts = '${{ needs.version.outputs.version }}'.Split('.')
+          ./installer/windows/build.ps1 -DaemonExe other.exe -Arch x64 -Version "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)" -OutDir otherone
+          $first = (Resolve-Path dist/iogrid-windows-x64.msi).Path
+          $newer = (Resolve-Path otherone/iogrid-windows-x64.msi).Path
+          $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+          foreach ($share in 'Read, Delete', 'Read') {
+            $code = ./installer/test/msi.ps1 /i $first
+            if ($code) { throw "msiexec /i: $code" }
+            $open = Join-Path (Get-Location) "open-$($share.Length).txt"
+            $words = "`$file = [IO.File]::Open('$program', 'Open', 'Read', '$share'); Set-Content '$open' yes; Start-Sleep 300"
+            $other = Start-Process pwsh -PassThru -ArgumentList '-NoProfile', '-Command', "`"$words`""
+            $null = $other.Handle
+            for ($i = 0; $i -lt 60 -and -not (Test-Path $open); $i++) { Start-Sleep 1 }
+            $code = ./installer/test/msi.ps1 /i $newer
+            $size = (Get-Item $program -ErrorAction SilentlyContinue).Length
+            $service = (Get-Service iogridd -ErrorAction SilentlyContinue).Status
+            $later = @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PendingFileRenameOperations | Where-Object { $_ }) -join ' | '
+            Write-Host "UPDATE with [$share]: msiexec ended with $code; the other program lives: $(-not $other.HasExited); the file has $size bytes, the old one $($bytes.Length), the new one $($bytes.Length + 64); service $service; at the next start: $later"
+            if (-not $other.HasExited) { $other.Kill(); $other.WaitForExit() }
+            $code = ./installer/test/msi.ps1 /x $newer
+            Write-Host "taken away: $code"
+            $code = ./installer/test/msi.ps1 /x $first
+          }
+          $global:LASTEXITCODE = 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: packages-windows
+          name: packages-windows-${{ matrix.machine }}
           path: dist/*.msi
           if-no-files-found: error
           retention-days: 14
 
-  publish:
-    name: publish
-    # The files for a Mac come one of the two ways, and the other way is skipped. What is red or was cancelled stops it.
-    if: >-
-      ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
-      && needs.linux-repositories.result == 'success'
-      && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
-    needs: [version, lint, build, e2e, windows-updates, alpine, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Two versions never write into provider-latest at the same time.
-    concurrency:
-      group: publish-provider-latest
-      cancel-in-progress: false
-    permissions:
-      contents: write
-      # For the statement about the programs for a Mac and the list of the others.
-      id-token: write
-      attestations: write
+
+  windows-waits:
+    name: (try) the tests of the pipe and of the service, many times
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: "{iogridd-*,packages-*,iogrid-phone}"
-          path: files
-          merge-multiple: true
-      # Our signature over it lets a computer take this version by itself (docs/adr/0029).
-      - name: The list of the programs
+      - uses: ./.github/actions/install-protoc
+      - name: Build and run once
+        working-directory: daemon
+        shell: bash
         run: |
-          installer/list.sh "${{ needs.version.outputs.version }}" files >iogridd.json
-          mv iogridd.json files/
-      - name: Checksums
-        working-directory: files
+          set -o pipefail
+          cargo test --locked -p iogrid-core --bin iogridd windows_service::
+          cargo test --locked -p iogrid-core --lib answer::
+          cargo test --locked -p iogrid-core --lib --no-run 2>&1 | tee built.txt
+          cp "$(sed -n 's/.*Executable.*(\(.*\))/\1/p' built.txt | tr '\\' '/')" answer.exe
+      - name: 300 times, four at once, each with an end after 40 seconds
+        working-directory: daemon
+        shell: pwsh
         run: |
-          sha256sum -- * >../SHA256SUMS
-          for file in *; do sha256sum -- "$file" >"../$file.sha256"; done
-          mv ../SHA256SUMS ../*.sha256 .
-          ls -l
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: installer/publish.sh "${{ needs.version.outputs.version }}" files
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: mac-programs
-          path: mac
-      # GitHub signs that this workflow has made it, of the commit of this tag, so that the signing service can ask for it.
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            mac/Mac.tar.gz
-            files/iogridd.json
-      - name: The Mac programs, for the signing service
-        working-directory: mac
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha256sum -- Mac.tar.gz >Mac.tar.gz.sha256
-          gh release upload "$GITHUB_REF_NAME" Mac.tar.gz Mac.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          $counts = 1..4 | ForEach-Object -Parallel {
+            for ($i = 0; $i -lt 75; $i++) {
+              $run = Start-Process (Resolve-Path answer.exe) -PassThru -ArgumentList 'answer::', '--test-threads=1' -RedirectStandardOutput "out-$_-$i.txt" -RedirectStandardError "err-$_-$i.txt"
+              $null = $run.Handle
+              if ($run.WaitForExit(40000)) { "exit $($run.ExitCode)" } else { $run.Kill(); "HUNG: $(Get-Content "out-$_-$i.txt" -Tail 1)" }
+              if ($run.HasExited -and $run.ExitCode) { Get-Content "out-$_-$i.txt" -Tail 12 | Out-Host }
+            }
+          } -ThrottleLimit 4
+          $counts | Group-Object | ForEach-Object { Write-Host "$($_.Count) times $($_.Name)" }
+          if (@($counts | Where-Object { $_ -ne 'exit 0' }).Count) { exit 1 }
