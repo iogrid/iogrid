@@ -92,14 +92,16 @@ export const PRODUCTS = {
 } as const satisfies Record<string, Product>;
 
 /**
- * The VPN is a thing of its own: an app for the iPhone, for invited people, and a package for the Mac once
- * there is an address for it (lib/hosts.ts, macVpnDownloadUrl). Nobody earns with it:
+ * The VPN is a thing of its own: an app for the iPhone, for invited people, and a package for the Mac and one for
+ * Android, each once there is an address for it (lib/hosts.ts). Nobody earns with it:
  * the places are computers of ours. When people share their own line, it becomes one of the products above.
  */
 export const VPN = {
   page: "/vpn",
   /** As installer/macos/vpn/distribution.xml asks for it. */
   macNeeds: "macOS 13 or later, with an Apple or an Intel chip.",
+  /** As mobile/android/app/build.gradle.kts asks for it. */
+  androidNeeds: "Android 10 or later.",
   /** What everybody has in a month without paying (vpn-svc has it). */
   freeGB: 2,
   /** What a month without a limit costs, in GRID (billing-svc has it, item vpn_month). */
@@ -148,9 +150,9 @@ export const MY_PHONES = "/phones";
  */
 export const SOON = {
   vpn: {
-    // The Mac is not named: whether it has the VPN is a setting, and /soon/vpn says it.
+    // The Mac and Android are not named: whether they have the VPN is a setting, and /soon/vpn says it.
     name: "VPN for more devices",
-    what: "Go online from another country on Windows, Android and Linux too.",
+    what: "Go online from another country on Windows and Linux too.",
     closed: "The VPN for more devices is not open yet.",
     opens: "the VPN opens for more devices",
     more: [

@@ -36,10 +36,10 @@ export default function DeleteNumberPage() {
           <Rows>
             <Row
               title="That somebody was connected to a computer"
-              more="When it was and how much went through, for its owner is paid by that. After 31 days, and 34 at the latest, only the day is left of the time."
+              more="When it was and how much went through: its owner gets his GRID by that. After 31 days, and 34 at the latest, only the day is left of the time."
             />
             <Row
-              title="A month that is paid and still runs"
+              title="A month that you have bought and that still runs"
               more="Until 31 days after its end. So nobody who has only read your number somewhere can take your month from you."
             />
             <Row title="A stop" more="If we have stopped the VPN for this number because of misuse: as long as the stop holds." />

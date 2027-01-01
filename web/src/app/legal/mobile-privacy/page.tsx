@@ -69,6 +69,11 @@ export default function MobilePrivacyPage() {
           does so every quarter of an hour while the VPN is on, and tells you when something is wrong.
         </li>
         <li>
+          <strong>GitHub</strong> keeps the newest Android app for us. If you have the app from our own page and not from a
+          store, it looks there once a day, when you open it, whether there is a newer one. GitHub sees then the address that
+          the question comes from, and that is the address of the VPN while it is on. Your number is not in it.
+        </li>
+        <li>
           <strong>Your internet provider</strong> sees that you use a VPN and not what you open.
         </li>
       </ul>

@@ -47,6 +47,11 @@ export function macVpnDownloadUrl(): string {
   return pressedOn("IOGRID_MAC_VPN_DOWNLOAD_URL");
 }
 
+/** The same of the app for Android without a store (mobile/android). */
+export function androidVpnDownloadUrl(): string {
+  return pressedOn("IOGRID_ANDROID_VPN_DOWNLOAD_URL");
+}
+
 /**
  * Whether the installers fetch a program with a switch for each service, which version 0.1.7 is the
  * first to have. Until that one is out the pages keep the sentences of src/content/before-switches.ts.

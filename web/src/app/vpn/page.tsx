@@ -5,18 +5,22 @@ import { NO_VALUE_TODAY } from "@/content/owner-yes";
 import { VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
-import { apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
-import { deviceOf, WHO_SEES_WHAT } from "@/lib/vpn";
+import { androidVpnDownloadUrl, apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
+import { guestOf, WHO_SEES_WHAT } from "@/lib/vpn";
+import { AndroidSteps } from "@/outside/android-steps";
 import { Shot } from "@/outside/cards";
 import { Outside } from "@/outside/frame";
-import { FirstButton, MacDownload } from "@/outside/mac-download";
 import { MacSteps } from "@/outside/mac-steps";
+import { AndroidDownload, FirstButton, MacDownload } from "@/outside/vpn-download";
 import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
 
-export const generateMetadata = (): Metadata => ({
-  title: "VPN: online from another country",
-  description: `Go online from another country with one tap: on the iPhone by invitation${macVpnDownloadUrl() ? ", on the Mac as a download" : " today"}.`,
-});
+export const generateMetadata = (): Metadata => {
+  const files = [macVpnDownloadUrl() && "on the Mac", androidVpnDownloadUrl() && "on Android"].filter(Boolean).join(" and ");
+  return {
+    title: "VPN: online from another country",
+    description: `Go online from another country with one tap: on the iPhone by invitation${files ? `, ${files} as a download` : " today"}.`,
+  };
+};
 
 const Coming = ({ os, name }: { os: Os; name: string }) => (
   <Row picture={<Device os={os} />} title={name} more="Coming.">
@@ -26,10 +30,11 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
   </Row>
 );
 
-/** /vpn: on which devices there is a VPN, how it comes onto a Mac, where one can go with it, and what holds for it today. */
+/** /vpn: on which devices there is a VPN, how it comes onto them, where one can go with it, and what holds for it today. */
 export default async function VpnPage() {
   const mac = macVpnDownloadUrl();
-  const device = deviceOf((await headers()).get("user-agent") ?? "");
+  const android = androidVpnDownloadUrl();
+  const device = guestOf((await headers()).get("user-agent") ?? "");
   return (
     <Outside>
       <LivePlaces api={apiUrl()}>
@@ -38,7 +43,7 @@ export default async function VpnPage() {
           <div className="words1">
             <h1>Be somewhere else, in one tap.</h1>
             <p className="lead">The VPN of ioGrid. Tap a light on the globe, and websites meet you there.</p>
-            <FirstButton guess={device} mac={mac} invite={ask("vpn")} />
+            <FirstButton guess={device} mac={mac} android={android} invite={ask("vpn")} />
             <HowMany />
           </div>
         </section>
@@ -60,13 +65,20 @@ export default async function VpnPage() {
                 <Coming os="mac" name="Mac" />
               )}
               <Coming os="win" name="Windows" />
-              <Coming os="android" name="Android" />
+              {android ? (
+                <Row picture={<Device os="android" />} title="Android" more={VPN.androidNeeds}>
+                  <AndroidDownload look="line" small href={android} />
+                </Row>
+              ) : (
+                <Coming os="android" name="Android" />
+              )}
               <Coming os="linux" name="Linux" />
             </Rows>
           </div>
         </section>
 
         {mac ? <MacSteps /> : null}
+        {android ? <AndroidSteps /> : null}
 
         <section className="sec">
           <div className="two mid app2">

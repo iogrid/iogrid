@@ -50,11 +50,18 @@ export function thisDevice({ userAgent, platform, maxTouchPoints }: Pick<Navigat
   return null;
 }
 
-/** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
-export const deviceOf = (userAgent: string) => thisDevice({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 });
+/** A device that /vpn may have a button of its own for. */
+export type Guest = Kind | "Android";
+const isAndroid = (userAgent: string) => (userAgent.includes("Android") ? "Android" : null);
+export const thisGuest = (): Guest | null => thisDevice() ?? isAndroid(navigator.userAgent);
 
-/** The place on /vpn with the three steps for a Mac. */
+/** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
+export const guestOf = (userAgent: string): Guest | null =>
+  thisDevice({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 }) ?? isAndroid(userAgent);
+
+/** The places on /vpn that say how it comes onto a Mac and onto an Android phone. */
 export const MAC_STEPS = "mac";
+export const ANDROID_STEPS = "android";
 /** The place there that says who sees what. The package for the Mac leads to it: it keeps this name. */
 export const WHO_SEES_WHAT = "who-sees-what";
 

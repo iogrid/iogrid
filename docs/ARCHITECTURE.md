@@ -897,7 +897,9 @@ identity and the settings stay. On any other machine it installs nothing and say
 package, and they do not pair the machine. The `.pkg` for a Mac, one for both processors, is published only with Apple's
 signature. At its end the owner's browser opens `/connect`, and there he connects the Mac
 ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). `IOGRID_MAC_DOWNLOAD_URL` of `web` offers it; empty, no page does.
-`IOGRID_MAC_VPN_DOWNLOAD_URL` does the same on `/vpn` for the small package with the VPN alone.
+`IOGRID_MAC_VPN_DOWNLOAD_URL` does the same on `/vpn` for the small package with the VPN alone, and
+`IOGRID_ANDROID_VPN_DOWNLOAD_URL` for the Android app without a store. That app finds its newer versions itself: it reads
+`iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app.
 
 ### 11.4 Settings of a machine
 
