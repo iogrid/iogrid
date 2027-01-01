@@ -21,7 +21,7 @@ unzip -qojd "$out" "$out/wintun.zip" wintun/bin/amd64/wintun.dll
 rm "$out/wintun.zip"
 
 # One file that Notepad opens.
-for file in ../LICENSE THIRD_PARTY.md licenses/*; do
+for file in THIRD_PARTY.md licenses/*; do
     printf '\n\n==== %s ====\n\n' "$(basename "$file")"
     cat "$file"
 done >"$out/Licences.txt"
