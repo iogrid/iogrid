@@ -1725,6 +1725,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
 		"region":      chosenRegion,
 		"quota_state": quota.String(),
+		// The address the phone comes from. The app says "Protected" only when a website sees another one.
+		"your_address": ipHint,
 	})
 }
 
