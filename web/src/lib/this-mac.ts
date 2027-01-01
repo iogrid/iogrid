@@ -24,6 +24,11 @@ export interface ThisMac {
   own?: "on" | "off";
   /** Whether it stays awake on its charger when it takes builds. Not there: a program up to 0.1.19, which cannot be told here. */
   awake?: "on" | "off";
+  /** Whether people at our VPN go out through it. Not there: a program of before, which knows nothing of it. */
+  share?: "on" | "off";
+  /** How fast they are at most, in Mbit/s, and how much they use in a month, in GB. */
+  mbits?: number;
+  gb?: number;
   /** Its program runs Android phones on a Mac that is too small for all else. One until 0.1.8 does not say it. */
   onlyPhones: boolean;
   /** Its id, if it is in an account already. */
@@ -89,6 +94,9 @@ export function readThisMac(hash: string): ThisMac | null {
     android,
     own: one("own", "on", "off"),
     awake: one("awake", "on", "off"),
+    share: one("share", "on", "off"),
+    mbits: number("mbits") ?? undefined,
+    gb: number("gb") ?? undefined,
     onlyPhones: text("only") === "phones",
     machine: part.machine,
   };
@@ -126,6 +134,10 @@ export interface Choice {
   own?: boolean;
   /** Whether it stays awake on its charger. Not there: the same. */
   awake?: boolean;
+  /** Whether people at our VPN go out through it, and how much. Not there: the same. */
+  share?: boolean;
+  mbits?: number;
+  gb?: number;
 }
 
 /** Only this program listens there, and only on the Mac itself. */
@@ -143,6 +155,13 @@ export function doorOf(mac: ThisMac, choice: Choice, token: string): string {
   if (mac.own && choice.own !== undefined) part.set("own", choice.own ? "on" : "off");
   // "Never said" stays that for somebody who has switched it to and fro.
   if (mac.awake && choice.awake !== undefined && choice.awake !== (mac.awake === "on")) part.set("awake", choice.awake ? "on" : "off");
+  if (mac.share) {
+    if (choice.share !== undefined) part.set("share", choice.share ? "on" : "off");
+    for (const name of ["mbits", "gb"] as const) {
+      const n = choice[name];
+      if (n !== undefined && n !== mac[name]) part.set(name, String(n));
+    }
+  }
   return `${DOOR}#${part}`;
 }
 

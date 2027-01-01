@@ -113,6 +113,10 @@ pub struct DaemonStateView {
     /// What runs here for customers now and since when, never whose. Empty: nothing.
     #[serde(default)]
     pub here: String,
+    /// Whether people at the VPN may go out through this home now, how many are here, and why not if not. Empty
+    /// without the owner's yes.
+    #[serde(default)]
+    pub sharing: String,
     /// A line about a newer version, if one is meant for this machine.
     #[serde(default)]
     pub update: String,

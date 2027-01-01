@@ -30,6 +30,7 @@ use sha2::{Digest, Sha256};
 use crate::awake::Awake;
 use crate::pair::run_pair;
 use crate::renewal::Renewal;
+use crate::sharing::{self, Limits, Wish};
 use crate::{status, DaemonConfig};
 
 /// So long the secret of an address counts. A Mac that is not connected gets a new one with
@@ -174,13 +175,22 @@ impl Connector {
             })?;
             *again |= changes;
         }
-        // These two count at once and need no new start.
+        // These three count at once and need no new start.
         self.awake.says(config.stays_awake());
         if let Some(yes) = order.own {
             own_devices::choose(&self.state_dir, yes)
                 .map_err(|e| format!("{THIS} could not store what you have chosen: {e}"))?;
         }
-        Ok(())
+        let wish = Wish {
+            share: order.share,
+            mbits: order.mbits,
+            month_gb: order.gb,
+            guests: None,
+        };
+        let state_dir = self.state_dir.clone();
+        tokio::task::spawn_blocking(move || wish.does(&state_dir, &sharing::System))
+            .await
+            .unwrap_or_else(|e| Err(format!("{THIS} could not look at its network: {e}")))
     }
 
     /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]), and customers' programs on
@@ -535,8 +545,12 @@ fn of_a_mac(config: &DaemonConfig, looks: &Looks) -> Vec<(&'static str, String)>
     if looks.only_phones {
         facts.push(("only", "phones".into()));
     }
-    // Whether the person's own phone goes out through here. A page that finds nothing here
-    // must not send a word about it: a program of before refuses the whole order then.
+    // "Share my internet" and the person's own phone. A page that finds nothing here must not
+    // send a word about it: a program of before refuses the whole order then.
+    let limits = Limits::read(&config.state_dir);
+    facts.push(("share", on_off(sharing::chosen(&config.state_dir))));
+    facts.push(("mbits", limits.mbits.to_string()));
+    facts.push(("gb", limits.month_gb.to_string()));
     let own = own_devices::chosen(&config.state_dir);
     facts.push(("own", on_off(own)));
     // The same with this one. Whoever has said nothing has a Mac that stays awake when it takes builds.
@@ -569,6 +583,9 @@ mod tests {
             android: None,
             own: None,
             awake: None,
+            share: None,
+            mbits: None,
+            gb: None,
         }
     }
 
@@ -605,7 +622,7 @@ mod tests {
         assert!(part.starts_with("v=1&s=abc&name="), "{part}");
         assert!(
             part.ends_with(
-                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212&own=off&awake=on"
+                "&apple=1&macos=26&memory=16&cpus=10&xcode=0&iphone=off&android=off&free=212&share=off&mbits=20&gb=100&own=off&awake=on"
             ),
             "{part}"
         );
@@ -620,7 +637,7 @@ mod tests {
         };
         let text = address(&config, Some(&small), "abc").unwrap();
         assert!(text.contains("&memory=8&"), "{text}");
-        assert!(text.contains("&free=212&only=phones&own=off&"), "{text}");
+        assert!(text.contains("&free=212&only=phones&share=off&"), "{text}");
 
         config.ios_runner = RunnerChoice::Native;
         config.android_builds = true;
@@ -850,6 +867,40 @@ mod tests {
             assert!(answer.ok && own_devices::chosen(dir.path()) == yes);
         }
         assert!(!renewal.is_due(), "nothing has to start again");
+    }
+
+    /// Yes needs a home whose router this computer recognises, and where the test runs there may be none.
+    #[tokio::test]
+    async fn the_internet_is_shared_from_the_click_on_or_the_page_says_why_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connected(&dir);
+        let says = async |share, mbits, gb| {
+            let secret = secret_in(&connector.address().await.unwrap());
+            let order = Order {
+                share,
+                mbits,
+                gb,
+                ..order(&secret, "")
+            };
+            let answer = connector.connect(order).await;
+            (answer, connector.address().await.unwrap())
+        };
+        let (answer, page) = says(Some(true), Some(50), Some(300)).await;
+        let on = sharing::chosen(dir.path());
+        assert_eq!(answer.ok, on, "{answer:?}");
+        let word = if on { "on" } else { "off" };
+        assert!(
+            page.contains(&format!("&share={word}&mbits=50&gb=300&")),
+            "{page}"
+        );
+        // Whoever says nothing about it changes nothing.
+        let (answer, same) = says(None, None, None).await;
+        assert!(answer.ok && same.contains(&format!("&share={word}&mbits=50&gb=300&")));
+        let (answer, _) = says(Some(true), Some(0), None).await;
+        assert!(!answer.ok && answer.words.contains("1 to 1000 Mbit/s"));
+        let (answer, page) = says(Some(false), None, Some(5)).await;
+        assert!(answer.ok && page.contains("&share=off&mbits=50&gb=5&"));
+        assert!(!sharing::chosen(dir.path()) && !renewal.is_due());
     }
 
     #[tokio::test]

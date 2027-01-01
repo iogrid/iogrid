@@ -6,7 +6,7 @@ import { MailSwitches } from "@/components/you/mail-switches";
 import { SignOut } from "@/components/you/sign-out";
 import { SignedIn } from "@/components/you/signed-in";
 import { WaysIn } from "@/components/you/ways-in";
-import { ButtonLink, Head, Row, Rows } from "@/design";
+import { ButtonLink, Head, PLACES, Row, Rows } from "@/design";
 import { signedIn } from "@/lib/signed-in";
 
 export const metadata: Metadata = { title: "You" };
@@ -26,18 +26,22 @@ export default async function YouPage() {
   return (
     <Place>
       <Head title={name || nameOf(email ?? "") || "You"} lead={email}>
-        <SignOut />
+        {/* What one can do is there. The way out is beside it, and is not the first thing that shines. */}
+        <div className="row" style={{ marginTop: 18 }}>
+          <ButtonLink small href={PLACES.home}>
+            To Home
+          </ButtonLink>
+          <SignOut />
+        </div>
       </Head>
       <section className="sec">
         <div className="two">
           <div id="mails">
             <h2>When we write to you</h2>
-            <Rows label="When we write to you">
-              <Row title="To sign in" more="Each time you ask for a code." />
-              <Row title="When another way in is joined" more="For example Google, once you sign in with it." />
-              <Row title="When your wallet changes" more="It was connected, undone or disconnected." />
-            </Rows>
             <MailSwitches />
+            <p className="soft small" style={{ marginTop: 10 }}>
+              What always comes: the code to sign in, and a word when another way in is joined or when your wallet changes.
+            </p>
           </div>
           <div id="look">
             <h2>Day or night</h2>

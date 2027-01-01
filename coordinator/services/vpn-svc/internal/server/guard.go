@@ -38,6 +38,8 @@ type Access struct {
 	Months Months
 	// Stops says whose VPN an administrator has stopped. nil: nobody's, and there are no such routes.
 	Stops Stops
+	// Homes are the homes of others that somebody can go out through. nil: there is no such route.
+	Homes *Homes
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -47,6 +49,7 @@ type Access struct {
 //	GET  regions                        anybody
 //	GET  regions/{region}/providers     anybody, but only the count
 //	POST sessions, sessions/mobile      API key in the body (checked there)
+//	POST sessions/home                  the same
 //	POST months, months/take-off        the same
 //	*    sessions/{id}...               the customer the session belongs to
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
@@ -75,6 +78,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if err == nil && access.Months != nil && validator != nil {
 			MountMonths(r, st, validator, access.Months, access.Stops, logger)
+		}
+		if err == nil && access.Homes != nil && validator != nil {
+			MountHomes(r, st, validator, *access.Homes, logger)
 		}
 		if access.Stops != nil {
 			MountStops(r, access.Stops)
@@ -108,7 +114,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		countProviders(w, r, st, p[1])
 		return false
 
-	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == pathMonths, r.URL.Path == pathTakeOff:
+	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == pathHomeSession, r.URL.Path == pathMonths, r.URL.Path == pathTakeOff:
 		if !keysChecked {
 			svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
 		}
@@ -121,6 +127,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			return false
 		}
 		var mine func(*store.Session) bool
+		looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
 		if len(p) == 3 && p[2] == "bind-provider" {
 			provider, ok := providerauth.Authenticate(w, r, a.ProviderKeys)
 			if !ok {
@@ -132,7 +139,6 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			if !ok {
 				return false
 			}
-			looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
 			if !looksOrEnds {
 				if err := mayConnect(r.Context(), a.Stops, key); err != nil {
 					respondFault(w, r, err)
@@ -149,6 +155,12 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		if err != nil || !mine(s) {
 			// The same answer for both, so that nobody can probe for ids.
 			svcauth.Error(w, http.StatusNotFound, "not_found", "session not found")
+			return false
+		}
+		if s.ThroughHome && !looksOrEnds {
+			// A failover would bring the guest to a home that our hub has not chosen, and the row would say no more
+			// where he was. The other calls are for the way through our own machines.
+			svcauth.Error(w, http.StatusConflict, "failed_precondition", "this connection goes through a home and stays there. Ask for a new one")
 			return false
 		}
 		return true

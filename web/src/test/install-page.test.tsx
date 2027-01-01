@@ -53,7 +53,10 @@ describe("/install", () => {
     };
     expect(await codes()).toHaveLength(1);
     expect(await page()).not.toContain("Docker");
+    expect((await page()).split("there is no work for it yet")).toHaveLength(3);
     vi.stubEnv("IOGRID_CONTAINER_FOLDER_URL", "https://releases.iogrid.org/latest");
+    // Linux has something to do then, and Windows has not.
+    expect((await page()).split("there is no work for it yet")).toHaveLength(2);
 
     const guide = readFileSync(path.resolve(__dirname, "../../../installer/README.md"), "utf8");
     const [load, run] = [...guide.split("\n## As a container\n")[1].matchAll(/```bash\n([^]*?)\n```/g)].map((block) => block[1].replace(/ \\\n */g, " ").split("\n"));

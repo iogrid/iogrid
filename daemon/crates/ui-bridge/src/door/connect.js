@@ -27,6 +27,7 @@ history.replaceState(null, "", location.pathname);
 
 // On, off, or as it is.
 const wish = (name) => ({ on: true, off: false })[part.get(name)];
+const number = (name) => (part.has(name) ? Number(part.get(name)) : undefined);
 
 async function connect() {
   const answer = await fetch("/connect", {
@@ -39,6 +40,9 @@ async function connect() {
       android: wish("android"),
       own: wish("own"),
       awake: wish("awake"),
+      share: wish("share"),
+      mbits: number("mbits"),
+      gb: number("gb"),
     }),
   });
   const said = await answer.json();

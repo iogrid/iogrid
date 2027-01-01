@@ -518,14 +518,26 @@ jobs:
           cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
       # The programs themselves are for the systems that have no package of ours.
       - name: Build the VPN for a whole computer
+        env:
+          UPDATE_KEY: ${{ vars.UPDATE_KEY }}
+          UPDATE_KEY_NEXT: ${{ vars.UPDATE_KEY_NEXT }}
         run: |
           for arch in amd64 arm64; do
-            for program in iogrid-vpn iogrid-vpn-app; do
-              CGO_ENABLED=0 GOARCH="$arch" GOWORK=off go build -C vpn -trimpath -ldflags "-X main.version=$VERSION" \
-                -o "$PWD/dist/$program-linux-$arch" "./cmd/$program"
-            done
+            CGO_ENABLED=0 GOARCH="$arch" GOWORK=off go build -C vpn -trimpath \
+              -ldflags "-X main.version=$VERSION -X main.updateKey=$UPDATE_KEY -X main.nextUpdateKey=$UPDATE_KEY_NEXT" \
+              -o "$PWD/dist/iogrid-vpn-linux-$arch" ./cmd/iogrid-vpn
+            CGO_ENABLED=0 GOARCH="$arch" GOWORK=off go build -C vpn -trimpath -ldflags "-X main.version=$VERSION" \
+              -o "$PWD/dist/iogrid-vpn-app-linux-$arch" ./cmd/iogrid-vpn-app
             installer/linux/build.sh "$VERSION" "$arch" "dist/iogrid-vpn-linux-$arch" dist vpn "dist/iogrid-vpn-app-linux-$arch"
           done
+      # Its trial in Docker and Podman is against the live VPN, so it is in vpn-computer-ci.yml, and a release does not wait for it.
+      - name: The same in an image for Docker and Podman, and look what is in it
+        run: |
+          for arch in amd64 arm64; do
+            installer/container/build.sh "$VERSION" "$arch" "dist/iogrid-vpn-linux-$arch" images vpn
+            installer/test/container-image.py "images/iogrid-vpn-container-$arch.tar.gz" "dist/iogrid-vpn-linux-$arch" "$VERSION" "$arch"
+          done
+          mv images/*.tar.gz dist/
       - name: Install the .deb
         run: |
           sudo apt-get install -y ./dist/iogrid-linux-amd64.deb | tee out

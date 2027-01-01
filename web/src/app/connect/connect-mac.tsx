@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { OwnDevicesSwitch } from "@/components/vpn/at-computer";
+import { ShareSwitch, ShareYes } from "@/components/vpn/share";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES, STAY_AWAKE, STAYS_AWAKE } from "@/content/owner-yes";
 import {
   CONNECTION_OF_A_MAC,
@@ -41,7 +42,7 @@ import {
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
 import { PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
-import { isWhereNotOffered, VPN_HOME, VPN_PAGE, type VpnHome } from "@/lib/vpn";
+import { isWhereNotOffered, VPN_HOME, VPN_PAGE, VPN_SHARES, type VpnHome, type VpnShares } from "@/lib/vpn";
 import { ConnectComputer } from "./connect-computer";
 import { type Account, AnotherAccount, errorText, isAnother, isIn, LEAVES_MS, OneMoment, SignInFirst, Status, theAccount } from "./parts";
 
@@ -288,6 +289,11 @@ function Choose({
   const offered = () => !isWhereNotOffered(vpn?.not_offered_in ?? []) && vpn?.computers?.find((c) => c.id === mac.machine)?.offered !== false;
   const asksOwn = !!mac.own && !!vpn?.on && (wasOwn || (leaves(only, "BANDWIDTH") && offered()));
 
+  // The same for people at our VPN.
+  const { value: shares } = useFresh<VpnShares>(VPN_SHARES);
+  const wasShare = !!mac.machine && mac.share === "on";
+  const share = choice.share ?? wasShare;
+
   const never = leaves(only, "IOS_BUILD") ? lacks && `it needs ${lacks}` : NOT_ADDED_FOR;
   const newerFirst = needsNewer(mac);
   const androidNever =
@@ -380,7 +386,7 @@ function Choose({
                   <Switch on={awake} label={STAY_AWAKE} onSwitch={(awake) => setChoice((c) => ({ ...c, awake }))} />
                 </Row>
               ) : null}
-              <Row title="Your internet, for others" more="Not open yet. It stays off until you switch it on yourself." />
+              <ShareSwitch mac={mac} shares={shares} may={leaves(only, "BANDWIDTH")} on={share} onSwitch={(share) => setChoice((c) => ({ ...c, share }))} />
               {asksOwn ? <OwnDevicesSwitch on={own} onSwitch={(own) => setChoice((c) => ({ ...c, own }))} /> : null}
             </Rows>
           </section>
@@ -407,6 +413,8 @@ function Choose({
               </ul>
             </section>
           ) : null}
+
+          {share ? <ShareYes mac={mac} was={wasShare} now={choice} onChange={(now) => setChoice((c) => ({ ...c, ...now }))} /> : null}
 
           <div className="mt-4">
             <Details title="What they are, and how it is counted">

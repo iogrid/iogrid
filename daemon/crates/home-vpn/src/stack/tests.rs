@@ -475,7 +475,7 @@ fn each_segment_behind_a_gap_has_its_answer() {
         sack_ok: true,
         ..Default::default()
     };
-    let mut tcp = Tcp::answer(1, &first, 1000, 5000, None);
+    let mut tcp = Tcp::answer(1, &first, 1000, 5000, None, 1 << 20);
     assert!(tcp.next(1).is_some());
     let at = |place: u32| Segment {
         seq: 100 + place,
@@ -578,6 +578,46 @@ fn either_end_can_break_it_off() {
         }
         w.run(1.0, |w| w.stack.len() == 0);
     }
+}
+
+/// A guest who opens all that he can, and reads nothing of it.
+#[test]
+fn the_connections_of_a_guest_share_their_memory() {
+    use crate::tcp::{Segment, ACK, OUT_LEAST, SYN};
+    let memory = 8 << 20;
+    let mut stack = Stack::small(memory);
+    let mut out = [0; 1500];
+    let (mut waits, mut may_send) = (0, 0);
+    for port in 1..=200 {
+        let to = "203.0.113.80:80".parse().unwrap();
+        let first = Segment {
+            seq: 99,
+            flags: SYN,
+            window: 65535,
+            mss: Some(1000),
+            scale: Some(7),
+            ..Default::default()
+        };
+        let mut packet = vec![0; 1500];
+        let from = std::net::SocketAddrV4::new(crate::packet::DEVICE, port);
+        let n = crate::packet::write_tcp(&mut packet, from, to, &first, (&[], &[]));
+        let Came::Open(id, _) = stack.came(1, &packet[..n]) else {
+            panic!("it is not opened");
+        };
+        assert!(stack.accept(id, 1));
+        let n = stack.next(1, &mut out).unwrap();
+        let ip = crate::packet::read(&out[..n]).unwrap();
+        let (_, _, greeting, _) = crate::packet::read_tcp(ip.body).unwrap();
+        assert!(greeting.flags & (SYN | ACK) == SYN | ACK);
+        let tcp = stack.flow(id).unwrap().tcp.as_mut().unwrap();
+        may_send += tcp.most.min(256 << 10);
+        let room = tcp.room().len();
+        tcp.written(room);
+        waits += room;
+    }
+    println!("{waits} bytes wait for him, and he may send {may_send}");
+    assert!(waits <= 200 * OUT_LEAST + memory, "{waits}");
+    assert!(may_send <= 4 * memory, "{may_send}");
 }
 
 /// Whatever a device sends, nothing panics and nothing grows without end.

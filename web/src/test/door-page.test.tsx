@@ -195,6 +195,12 @@ describe("somebody who is signed in asks for the app of the iPhone", () => {
     expect(screen.getByRole("link", { name: "Good" })).toHaveAttribute("href", "/home");
   });
 
+  it("hears of Windows too, once there is a package for it", async () => {
+    vi.stubEnv("IOGRID_WINDOWS_VPN_DOWNLOAD_URL", "https://releases.example.org/latest/iogrid-vpn-windows-x64.msi");
+    await open(AskPage, { for: "vpn" });
+    expect(screen.getByText(/^A Windows PC and a computer with Linux can have the VPN at once\./)).toBeVisible();
+  });
+
   it("hears it when it was not written down, and can try again", async () => {
     now.leaveWish.mockResolvedValue("away");
     await open(AskPage, { for: "vpn" });

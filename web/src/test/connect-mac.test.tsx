@@ -52,8 +52,9 @@ let held: string[] | undefined;
 let runs = 0;
 /** What the Mac says to the server, once it has said something. */
 let cannotBuild: string | undefined;
-/** What stands at /api/v1/vpn/home. */
+/** What stands at /api/v1/vpn/home, and at /api/v1/vpn/shares. */
 let vpn: object;
+let shares: object;
 const leave = vi.fn();
 
 const of = (email: string) => ({ id: `id of ${email}`, email });
@@ -90,6 +91,7 @@ beforeEach(() => {
   runs = 0;
   cannotBuild = undefined;
   vpn = { on: false };
+  shares = { on: false };
   leave.mockClear();
   refresh.mockClear();
   on("MacIntel");
@@ -105,6 +107,7 @@ beforeEach(() => {
         });
       }
       if (String(path).endsWith("/vpn/home")) return Response.json(vpn);
+      if (String(path).endsWith("/vpn/shares")) return Response.json(shares);
       if (init?.method !== "POST") {
         return Response.json({ state: "online", machine: { id: MACHINE, name: "Mac mini (2)" } });
       }
@@ -420,6 +423,74 @@ describe("/connect", () => {
     expect(screen.getByTestId("last-customers")).toHaveTextContent(
       /It stops when the last one on it has ended\. ?2 orders are still on\./,
     );
+  });
+
+  describe("shares his internet with people at our VPN", () => {
+    const NAME = "Share my internet";
+    const KNOWS = { share: "off", mbits: "20", gb: "100", machine: MACHINE };
+    const its = (more: object = {}) => ({ on: true, computers: [{ id: MACHINE, offered: true, state: "off", takes: 0, guests: 0, ...more }] });
+    const line = () => screen.getByText(NAME).closest("li")!;
+
+    it.each<[string, object, Record<string, string>, string | null, RegExp]>([
+      ["the program knows nothing of it", its(), { machine: MACHINE }, null, /needs the next version of the program/],
+      ["the Mac is not connected", its(), { share: "off", mbits: "20", gb: "100" }, null, /Connect this Mac first/],
+      ["the law there does not allow it", its({ offered: false }), KNOWS, null, /the law there forbids it or asks for a permit, or we do not know the country/],
+      ["we do not know this Mac yet", { on: true, computers: [] }, KNOWS, null, /We do not know yet where this Mac is/],
+      ["it was added for other work", { on: true, computers: [] }, KNOWS, "ANDROID_BUILD", /added for other work.*Not on this one/],
+    ])("not while %s", async (_, answer, more, kinds, words) => {
+      shares = answer;
+      if (kinds) held = [`WORKLOAD_TYPE_${kinds}`];
+      await open(facts(more));
+      expect(screen.queryByRole("switch", { name: NAME })).toBeNull();
+      expect(line()).toHaveTextContent(words);
+    });
+
+    it.each([["it is not open", { on: false }], ["nobody answers", { code: "x" }]])("and reads nothing of them while %s", async (_, answer) => {
+      shares = answer;
+      await open(facts(KNOWS));
+      expect(screen.queryByText(NAME)).toBeNull();
+      expect(document.body).not.toHaveTextContent("People at our VPN");
+      expect(screen.getByText("Your internet, for others").closest("li")).toHaveTextContent("Not open yet. It stays off until you switch it on yourself.");
+    });
+
+    it("only after he has read what it means, with the limits that he chooses", async () => {
+      shares = its();
+      await open(facts(KNOWS));
+      expect(screen.getByRole("switch", { name: NAME })).not.toBeChecked();
+      expect(screen.queryByText("Before you share your internet")).toBeNull();
+      fireEvent.click(screen.getByRole("switch", { name: NAME }));
+      const card = screen.getByText("Before you share your internet").closest("section")!;
+      expect(card).toHaveTextContent("Websites see the address of your home");
+      expect(card).toHaveTextContent("at most 20 Mbit/s and 100 GB in a month");
+      fireEvent.change(screen.getByLabelText("How much in a month"), { target: { value: "500" } });
+      expect(card).toHaveTextContent("at most 20 Mbit/s and 500 GB in a month");
+      await press("Save");
+      expect(wentTo().part).toMatchObject({ share: "on", gb: "500" });
+      expect(wentTo().part).not.toHaveProperty("mbits");
+    });
+
+    it("and nothing is said of it when he changes something else", async () => {
+      shares = its({ state: "on", takes: 5 });
+      await open(facts({ ...KNOWS, share: "on", mbits: "35" }));
+      expect(screen.getByRole("switch", { name: NAME })).toBeChecked();
+      expect(screen.getByLabelText("How fast, all of them together"), "one that was set in the command line").toHaveValue("35");
+      await press("Save");
+      for (const name of ["share", "mbits", "gb"]) expect(wentTo().part).not.toHaveProperty(name);
+    });
+
+    it("until he switches it off, also when it is offered no more", async () => {
+      await open(facts({ ...KNOWS, share: "on" }));
+      fireEvent.click(screen.getByRole("switch", { name: NAME }));
+      await press("Save");
+      expect(wentTo().part).toMatchObject({ share: "off" });
+    });
+
+    it("but not for the yes that somebody gave in another account", async () => {
+      shares = its();
+      machines = [];
+      await open(facts({ ...KNOWS, share: "on" }));
+      expect(screen.queryByRole("switch", { name: NAME })).toBeNull();
+    });
   });
 
   describe("lets his own iPhone out through it", () => {

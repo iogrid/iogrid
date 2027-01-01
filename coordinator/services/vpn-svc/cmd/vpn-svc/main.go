@@ -232,11 +232,13 @@ func main() {
 	}
 
 	// --- The direct way between a person's own devices and their own computer (ADR 0024) ---
-	direct, err := buildDirect(pool, serviceToken, logger)
+	direct, homes, err := buildDirect(pool, serviceToken, computers, logger)
 	if err != nil {
 		logger.Error("the direct way of the VPN cannot start", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+
+	access.Homes = homes
 
 	// --- HTTP server setup + run -------------------------------------------------
 	hr.MarkReady()

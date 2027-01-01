@@ -12,12 +12,14 @@ version=$1
 folder=$2
 
 files=
-for file in "$folder"/iogridd-*; do
+for file in "$folder"/iogridd-* "$folder"/iogrid-vpn-linux-{amd64,arm64}; do
+    [ -e "$file" ] || continue
     name=${file##*/}
     case "$name" in
         *.sha256 | iogridd-darwin-*) continue ;;
     esac
     system=${name#iogridd-}
+    system=${system#iogrid-} # the VPN for a container (docs/adr/0037) is vpn-linux-amd64
     system=${system%.exe}
     # Nothing here has to be escaped in JSON.
     [[ "$version $system" =~ ^[0-9a-z.+-]+\ [0-9a-z-]+$ && -s "$file" ]] || { echo "not a program of a version: $version, $file" >&2; exit 1; }

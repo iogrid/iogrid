@@ -7,6 +7,9 @@ import { LINE_IS_YOURS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import { countsAs, kind, never, osOf, press } from "@/lib/home/macs";
 import { leaves } from "@/lib/machine";
+import { useFresh } from "@/lib/use-while-seen";
+import { VPN_SHARES, type VpnShares } from "@/lib/vpn";
+import { SharedLine } from "@/components/vpn/share";
 import type { Pauses } from "@/lib/home/use-pauses";
 
 /**
@@ -55,6 +58,17 @@ export function InternetLine({ mac }: { mac: HomeMac }) {
   const { does, hears, only } = mac.about;
   const may = leaves(only, "BANDWIDTH");
   const counts = countsAs(mac);
+  const { value: shares, ask: again } = useFresh<VpnShares>(VPN_SHARES);
+  const its = shares?.on && !does.connection ? shares.computers?.find((c) => c.id === mac.id) : undefined;
+  if (its) {
+    return (
+      <div className="line1" data-testid="line">
+        <SharedLine mac={mac} its={its} month={shares?.month} again={again} />
+        {counts ? <p>{counts}</p> : null}
+        <p>{LINE_IS_YOURS}</p>
+      </div>
+    );
+  }
   return (
     <div className="line1" data-testid="line">
       <div className="t1">
