@@ -103,17 +103,17 @@ enum IogriddIPC {
     /// An answer is never longer.
     private static let longest = 64 * 1024
 
-    /// Ask, and wait for the whole answer. Not on the main thread. `yes`: what the person has pressed.
-    static func ask(_ command: String, yes pressed: Bool? = nil) -> Result<Reply, IPCError> {
-        func failed(_ call: String) -> String { "\(call): \(String(cString: strerror(errno)))" }
+    private static func failed(_ call: String) -> String { "\(call): \(String(cString: strerror(errno)))" }
 
+    /// A connection to a service of this Mac, for whoever closes it. `patience`: so many seconds for each word of
+    /// it, so that a service that hangs does not hang this app.
+    static func open(_ socketPath: String, patience seconds: Int) -> Result<Int32, IPCError> {
         let file = socket(AF_UNIX, SOCK_STREAM, 0)
         guard file >= 0 else { return .failure(.unreachable(failed("socket"))) }
-        defer { close(file) }
+        var isOpen = false
+        defer { if !isOpen { close(file) } }
 
-        // A service that hangs does not hang this app. It may first ask macOS whether this
-        // person is an administrator, and look at the Mac.
-        var patience = timeval(tv_sec: 15, tv_usec: 0)
+        var patience = timeval(tv_sec: seconds, tv_usec: 0)
         let size = socklen_t(MemoryLayout<timeval>.size)
         _ = setsockopt(file, SOL_SOCKET, SO_RCVTIMEO, &patience, size)
         _ = setsockopt(file, SOL_SOCKET, SO_SNDTIMEO, &patience, size)
@@ -135,6 +135,19 @@ enum IogriddIPC {
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(file, $0, length) }
         }
         guard connected == 0 else { return .failure(.unreachable(failed("connect"))) }
+        isOpen = true
+        return .success(file)
+    }
+
+    /// Ask, and wait for the whole answer. Not on the main thread. `yes`: what the person has pressed.
+    static func ask(_ command: String, yes pressed: Bool? = nil) -> Result<Reply, IPCError> {
+        let file: Int32
+        // It may first ask macOS whether this person is an administrator, and look at the Mac.
+        switch open(socketPath, patience: 15) {
+        case .success(let it): file = it
+        case .failure(let why): return .failure(why)
+        }
+        defer { close(file) }
 
         let more = pressed.map { ",\"yes\":\($0)" } ?? ""
         let question = Array("{\"cmd\":\"\(command)\"\(more)}\n".utf8)

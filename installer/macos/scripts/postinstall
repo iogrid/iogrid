@@ -46,7 +46,8 @@ if cd -P /usr/local/iogrid 2>/dev/null && [ "$(pwd -P)" = /usr/local/iogrid ]; t
     if [ ! -e iogridd ]; then
         cd /
         rmdir /usr/local/iogrid 2>/dev/null || true
-        rm -rf /Applications/iogridd.app
+        # The VPN has the same app at the top of the screen.
+        [ -e /Library/LaunchDaemons/io.iogrid.vpn.plist ] || rm -rf /Applications/iogridd.app
     fi
 fi
 cd /
