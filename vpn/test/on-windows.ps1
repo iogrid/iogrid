@@ -501,7 +501,8 @@ Check 'only the number is left' ((@(Get-ChildItem $home_ -Recurse -File | ForEac
 Show (& $new install 2>&1); Start-Sleep 1
 Check 'installed again: the same number, and off' ($was -and (Number) -eq $was -and (State) -eq 'off')
 Show (& $new install 2>&1); Check 'installed over it' ($LASTEXITCODE -eq 0 -and (Number) -eq $was)
-Show (& $new uninstall --forget 2>&1); Check 'uninstalled, with the number' ($LASTEXITCODE -eq 0)
+New-Item -ItemType Directory -Force "$dir\copy" | Out-Null; Copy-Item $new "$dir\copy"
+Show (& "$dir\copy\iogrid-vpn.exe" uninstall --forget 2>&1); Check 'uninstalled by a copy that lies alone in another folder, with the number' ($LASTEXITCODE -eq 0)
 Check 'no file is left' (-not (Test-Path $home_)); Show (Get-ChildItem $home_ -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
 Check 'no process and no service is left' (-not (Get-Process iogrid-vpn -ErrorAction SilentlyContinue) -and -not (Service_))
 Check 'no driver is left' (-not ((& pnputil.exe /enum-drivers) -match 'wintun'))

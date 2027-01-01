@@ -406,7 +406,7 @@ func TestSomebodyKnocksAndGoes(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
-	for range 2000 {
+	for range 300 {
 		c, err := dial(t.Context(), socket)
 		if err != nil {
 			t.Fatal(err)

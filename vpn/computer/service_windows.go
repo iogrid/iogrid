@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 	"unsafe"
 
@@ -144,6 +146,18 @@ func Uninstall(forget bool) error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errNotAdministrator
 	}
+	// The installed one takes itself away. Beside a copy in another folder anybody may have put a wintun.dll, and to take the
+	// driver away it would be run as administrator.
+	isInstalled := isThis(command)
+	if _, err := os.Stat(command); err == nil && !isInstalled {
+		words := []string{"uninstall"}
+		if forget {
+			words = append(words, "--forget")
+		}
+		c := exec.Command(command, words...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		return c.Run()
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -160,7 +174,7 @@ func Uninstall(forget bool) error {
 	}
 	// With the service everything it had changed has gone. The driver of the card stays in Windows until somebody takes it
 	// away; another program that has a card of this kind keeps it.
-	if _, err := os.Stat(library); err == nil {
+	if _, err := os.Stat(library); err == nil && isInstalled {
 		_ = wintun.Uninstall()
 	}
 	err = errors.Join(away(command), away(library), away(names), away(journal))
@@ -171,6 +185,17 @@ func Uninstall(forget bool) error {
 	}
 	_ = os.Remove(programs) // when nothing is left in it
 	return err
+}
+
+// isThis: it is the program that runs here.
+func isThis(file string) bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	a, err := os.Stat(self)
+	b, err2 := os.Stat(file)
+	return errors.Join(err, err2) == nil && os.SameFile(a, b)
 }
 
 // stop waits until the service has ended.
@@ -246,6 +271,9 @@ func (w worker) Execute(_ []string, asked <-chan svc.ChangeRequest, say chan<- s
 	}
 	defer func() { _ = to.Close() }()
 	if _, err := to.Seek(0, io.SeekEnd); err != nil {
+		return true, 2
+	}
+	if err := debug.SetCrashOutput(to, debug.CrashOptions{}); err != nil { // else its last words are nowhere
 		return true, 2
 	}
 	ctx, stop := context.WithCancel(w.ctx)
