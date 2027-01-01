@@ -54,14 +54,20 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | IPv6 | a program hears after 0.03 s that it is closed |
 | The account of ioGrid's program, TCP and UDP | the computer's own address; UDP keeps its port |
 | A route of the network for one address, a program that asks for the card, a question to the router's name server | refused, nothing goes out at the card |
+| A second card whose network leads to some of the internet | the VPN stays on, and nothing goes out there |
+| An address of a private network that is not this Mac's own | nothing for it arrives at the other end, and nobody there can answer for it |
+| A connection over QUIC that macOS runs outside its own network code, open when the VPN goes on | none begins at the card any more; one from before sent its last packets there in one trial, and nothing in three |
 | Somebody at the other end who wants to come in | gets no answer; without the rules he would |
 | Beside another VPN that has a way for half the internet | ours does not go on and says why; the other keeps its route |
 | The network away for seven seconds, and back | it says so, and is on again at the same address |
+| A made-up hotel, the VPN switched on there | it says so after three seconds, the page opens, and it goes on within five seconds after the sign-in |
+| The same hotel, when the VPN is on already and somebody uses the Mac | it says so after 19 s. In a network that stops only what goes out it took 52 s to more than a minute: websites repeat for a while what they have sent last, and that counts as an answer. Nothing goes past the VPN meanwhile |
+| Another person at the screen | off within five seconds; the one who switched it on may sign out and in again |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
 | Off, and uninstall while it is on | routes, names, firewall and cards as before |
 
 What the table does not name is not measured. Not tried at all: other versions of macOS, a Mac with an Intel processor,
-the disguise in a network that stops a VPN, a real restart of a Mac.
+the disguise in a network that stops a VPN, a real restart of a Mac, the page of a real hotel.
 
 ## What somebody could do
 

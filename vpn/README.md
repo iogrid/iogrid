@@ -69,11 +69,12 @@ The answers need a second rule. They come to the tunnel's address at the network
 
 - **It is no entry in the network settings of macOS.** That needs Apple's own framework, a signed app and the consent of the person.
 - **Devices at home with public addresses** (some universities) are not reached while it is on.
-- **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone.
+- **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone. macOS runs QUIC for some programs outside its own network code, where no firewall sees it. Such a connection does not go on either, and none begins at the card while our rules stand, but one from before may still say goodbye there, with the Mac's own address.
 - **Names that ioGrid's program asks for** are asked in the tunnel, because macOS asks for them in the name of all programs. Its connections are its own.
 - **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card. So ioGrid's program takes no builds and no phones meanwhile and tells the owner why; a build that runs when the VPN goes on ends, and its customer reads that the machine has no internet now. Nobody else hears that it is a VPN.
 - **When another program switches the firewall off or takes our rules away**, it is open for the few seconds until the service looks again. Then it puts them back, or says `no_way_beside`.
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
+- **When another person sits down at the Mac it goes off.** They have not asked for it, and the sign at the top of the screen is not in their account.
 - **After a restart of the Mac it is off**, as on the iPhone.
 
 ## Trying it
