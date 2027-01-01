@@ -259,7 +259,7 @@ check "the disk is its own again, and it runs" within 10 runs "$now off"
 lock() {
   sudo touch $app/Contents/locked; sudo chflags uchg $app/Contents/locked
   check "a file in the app is locked, also for root" not sudo perl -e 'exit !unlink shift' $app/Contents/locked
-  touch build/far; chflags uchg build/far; sudo ln -s "$PWD/build/far" $app/Contents/far
+  [ -e build/far ] || touch build/far; chflags uchg build/far; sudo ln -s "$PWD/build/far" $app/Contents/far
 }
 far_is_locked() { check "what a link in the app leads to is still locked" is "$(stat -f %Sf build/far)" uchg; }
 # The power goes: everything ends in the same moment, and what the firewall had is gone. A real restart would end this
