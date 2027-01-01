@@ -52,8 +52,9 @@ const CUSTOMER_TOS = [
     body: (
       <>
         The VPN leads what your device sends and receives through a computer of ioGrid, so that websites meet you at the place that you
-        choose. {VPN.freeGB} GB a month are free for each device. A paid month comes out of your balance and does not renew itself. The
-        computer that you go out through sees which servers you reach and from which address you come:{" "}
+        choose. {VPN.freeGB} GB a month are free for each device. A paid month comes out of your balance and does not renew itself. It
+        costs {VPN.monthPrice} GRID and is for five devices at the same time, for 30 days from when the first of them uses its code.
+        We do not have that code and cannot give it to you again: keep it. The computer that you go out through sees which servers you reach and from which address you come:{" "}
         <a href={`${VPN.page}#${WHO_SEES_WHAT}`}>who sees what</a>. The Acceptable Use Policy below holds for the VPN too.
       </>
     ),
