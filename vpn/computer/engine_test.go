@@ -582,13 +582,19 @@ func TestManyKnock(t *testing.T) {
 	if said, err := io.ReadAll(w.knock(t, 1, mostUnknown+1)); err != nil || len(said) > 0 {
 		t.Errorf("one account has more places than its own: %q, %v", said, err)
 	}
-	// Those of the same account that say nothing keep nobody out either.
+	// Those of the same account that stay and say nothing more keep nobody out either. One after the other: an account
+	// that comes more than mostUnknown times at once has used up its places for that moment.
 	for range mostAtOnce + 4 {
 		silent, err := net.Dial("unix", w.client.Socket)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = silent.Close() }()
+		_ = silent.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(silent, `{"do":"status"}`+"\n")
+		if _, err := bufio.NewReader(silent).ReadString('\n'); err != nil {
+			t.Fatal("who may ask gets no answer:", err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
