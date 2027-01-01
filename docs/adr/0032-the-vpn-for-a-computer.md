@@ -72,7 +72,7 @@ the disguise in a network that stops a VPN, a real restart of a Mac.
 | a network that means ill, and pretends to have a page to sign in | stop the tunnel, answer in the place of Apple's page, and then see what it would see without a VPN: names, addresses, and what is not encrypted. It can do that as long as the person stays. The menu says all the time that this Mac is not protected | do it unnoticed: the status says it first. Do it with a page alone: while the tunnel answers, nothing opens. Get into the tunnel: its keys are not in this, and our server proves who it is by its certificate |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
-| a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |
+| a false answer of our server | send the traffic to a computer of its choice on the internet | reach a device at home; run something: keys, addresses and lengths are checked, everything else is thrown away |
 
 ## What is not done
 

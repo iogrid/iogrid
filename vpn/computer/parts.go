@@ -91,6 +91,11 @@ func isPublic(p netip.Prefix) bool {
 	})
 }
 
+// isOut: one computer on the internet has this address.
+func isOut(a netip.Addr) bool {
+	return a.IsGlobalUnicast() && isPublic(netip.PrefixFrom(a, a.BitLen()))
+}
+
 func prefix(a uint32, bits int) string {
 	return netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(a >> 24), byte(a >> 16), byte(a >> 8), byte(a)}), bits).String()
 }

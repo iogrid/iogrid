@@ -313,6 +313,7 @@ func (w *world) start(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
+	w.engine.ours.isOut = func(netip.Addr) bool { return true }
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
 	w.client = Client{filepath.Join(w.folder, "s")}

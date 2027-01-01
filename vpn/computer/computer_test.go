@@ -7,6 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -223,6 +227,22 @@ func TestAnswersOfOurServer(t *testing.T) {
 	}
 	if got, err := readSession(201, []byte(with("ch-zurich", "../x")), "de-frankfurt"); err != nil || got.place != "de-frankfurt" {
 		t.Error("a place that is none", got.place, err)
+	}
+	// The other end is on the internet, never a device in the network of this computer.
+	var at string
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, with("203.0.113.9:51820", at)) }))
+	defer web.Close()
+	s := newServer(web.URL, new(net.Dialer).DialContext)
+	for address, want := range map[string]error{
+		"203.0.113.9:51820": nil, "[2001:db8::1]:51820": nil,
+		"192.168.1.1:53": NoAnswer, "10.66.0.1:51820": NoAnswer, "100.64.0.1:51820": NoAnswer, "127.0.0.1:22": NoAnswer, "169.254.169.254:80": NoAnswer,
+		"224.0.0.251:5353": NoAnswer, "255.255.255.255:67": NoAnswer, "0.0.0.0:53": NoAnswer, "[::1]:22": NoAnswer, "[fe80::1]:53": NoAnswer, "[fd00::1]:53": NoAnswer,
+		"[::ffff:192.168.1.1]:53": NoAnswer,
+	} {
+		at = address
+		if got, err := s.session(t.Context(), who{}, "de-frankfurt", ""); !errors.Is(err, want) {
+			t.Errorf("%s: %v %v, not %v", at, got.at, err, want)
+		}
 	}
 }
 
