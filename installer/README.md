@@ -198,9 +198,10 @@ Good to know:
   close the disk to the program as systemd does, so there only the rights of its account hold it. Alpine gets
   a program of its own (`iogridd-linux-musl-*`), and no programs of customers.
 - **With apt and dnf.** `releases.iogrid.org/latest` is also a repository for both, so that new
-  versions come with the updates of the system. Once, for Debian and Ubuntu:
+  versions come with the updates of the system. Once, for Debian and Ubuntu, where a new one may not have `curl` yet:
 
   ```sh
+  sudo apt update && sudo apt install -y curl
   sudo curl -fsSLo /etc/apt/sources.list.d/iogrid.sources https://releases.iogrid.org/latest/iogrid.sources
   sudo apt update && sudo apt install iogrid
   ```
@@ -242,7 +243,7 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `publish.sh` | puts the files of one version on GitHub |
 | `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
-| `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
+| `install-cli.sh` | another program: the command-line tool `iogrid`, which orders builds and phones |
 
 The packages for Windows and Linux install the program and the service and point to
 <https://iogrid.org/onboard>; they do not pair. The `.pkg` runs the same `install.sh`, and then
