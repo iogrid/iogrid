@@ -2207,18 +2207,18 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
    ```bash
    sudo installer -pkg iogrid-vpn.pkg -target / && iogrid-vpn version
    iogrid-vpn on && curl -s https://1.1.1.1/cdn-cgi/trace | grep ^ip=; iogrid-vpn off
-   sleep 60; sudo grep -o '"look":"[^"]*"' "/Library/Application Support/iogrid-vpn/state.json"
+   sleep 90; sudo grep -o '"look":"[^"]*"' "/Library/Application Support/iogrid-vpn/state.json"
    sudo cat /var/log/iogrid-vpn.log
    ```
 
    It says this version, a website sees another address than the Mac's own, and `look` is a time within the next four hours. Without `look`, or with `this program was built without our keys` in the log, it will never take a version.
 4. **`publish`.** If one of the three was not right, do not: repair it under a higher number. A list that is signed stays as it is.
-5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before, with the VPN on. Right after `publish` let it look at once:
+5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before. Right after `publish` let it look at once:
 
    ```bash
    sudo pkill -STOP -f 'io.iogrid.vpn serve'
    sudo sed -i '' -E 's/"look":"[^"]*"/"look":"2027-01-01T00:00:00Z"/' "/Library/Application Support/iogrid-vpn/state.json"
-   sudo pkill -KILL -f 'io.iogrid.vpn serve'
+   sudo pkill -KILL -f 'io.iogrid.vpn serve'; sleep 3; iogrid-vpn on
    sudo tail -f /var/log/iogrid-vpn.log
    ```
 
