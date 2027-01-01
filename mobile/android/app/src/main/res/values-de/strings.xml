@@ -97,6 +97,9 @@
     <string name="no_limit">Kein Limit</string>
     <string name="until">Bis %1$s</string>
     <string name="nothing_leaves">Bis dahin verlässt nichts dein Telefon</string>
+    <string name="on_hold">Dein Internet ist angehalten</string>
+    <string name="until_disconnect">Nichts verlässt dein Telefon, bis du trennst</string>
+    <string name="goes_on">Das VPN geht weiter, sobald das Internet zurück ist</string>
     <string name="not_allowed">Android braucht deine Erlaubnis</string>
     <string name="not_allowed_advice">Tippe noch einmal auf Verbinden und wähle „OK“.</string>
     <string name="broken_advice">Versuch es noch einmal. Wenn es so bleibt, starte das Telefon neu.</string>

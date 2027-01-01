@@ -29,7 +29,11 @@ object Notice {
             NotificationChannel(CHANNEL, context.getString(R.string.notice_channel), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
         val standing = Standing.of(report, Vpn.seen.value)
-        val detail = if (standing == Standing.CLOSED) context.getString(standing.line) else report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }
+        val detail = when (standing) {
+            Standing.CLOSED, Standing.OFFLINE -> context.getString(standing.line)
+            Standing.HELD -> report.problem?.let { context.getString(it.title) }
+            else -> report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }
+        }
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val end = PendingIntent.getBroadcast(context, 1, Intent(context, EndReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         // It is made for a service that is starting too, when there is nothing else to say yet.

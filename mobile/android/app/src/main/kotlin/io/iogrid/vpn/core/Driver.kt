@@ -230,8 +230,10 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         try {
             return way(to)
         } catch (error: Trouble) {
+            // It has said no, and then the computer lets nobody in either.
+            if (error.problem.isFinal) throw error
             // Back from two computers to the one of before: our server need not agree to that once more.
-            return single?.takeIf { isLost && it.order == to && it.ends > ground.clock() } ?: throw error
+            return single?.takeIf { isLost && it.order == to && it.ends > ground.clock() }?.copy(instead = error.problem) ?: throw error
         }
     }
 
@@ -348,7 +350,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             }
             delay(150)
         }
-        throw Trouble(if (ground.isOnline) Problem.NO_ANSWER else Problem.OFFLINE)
+        throw Trouble(if (ground.isOnline) way.instead ?: Problem.NO_ANSWER else Problem.OFFLINE)
     }
 
     private fun arrived(way: Way) {
@@ -371,10 +373,15 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         var pulse = Pulse()
         var pause = 5_000L
         var tick = -1
+        var away = 0
         while (scope.isActive) {
             if (++tick > 0) delay(1_000)
             count()
             if (isTorn || number <= 0 && tick % 5 == 0) mend()
+            // From one network to the next a phone has none for a moment.
+            away = if (ground.isOnline) 0 else away + 1
+            if (away == 3) told.update { it.copy(problem = Problem.OFFLINE) }
+            if (away == 0 && told.value.problem == Problem.OFFLINE) told.update { it.copy(problem = null) }
             if (!isLost && tick % 5 != 0) continue
             // An order is being carried out, or the phone itself has no internet.
             if (work?.isActive == true || !ground.isOnline) continue
@@ -388,6 +395,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
                 isLost = true
             }
             if (isLost) told.update { it.copy(phase = onTheWay) }
+            // Android takes no tunnel of ours any more, so there is nothing to hold.
+            if (told.value.problem == Problem.NOT_ALLOWED) return stop(Problem.NOT_ALLOWED)
             // Then only the person can do something about it. The phone stays closed: what is on goes off by his hand alone.
             if (isLost && told.value.problem?.isFinal == true) continue
             // Two computers that nobody wants any more: our server had no answer when somebody switched them off.

@@ -44,8 +44,11 @@ data class Session(
 /** One computer on the way. */
 data class Hop(val order: Order, val session: Session, val secondKey: String?)
 
-/** Everything for one order: the computer to go out at, and the one to go in at when there are two. */
-data class Way(val order: Order, val first: Hop?, val last: Hop, val ends: Long) {
+/**
+ * Everything for one order: the computer to go out at, and the one to go in at when there are two. [instead]: our server gave
+ * no new one for this reason, and this is the one of before.
+ */
+data class Way(val order: Order, val first: Hop?, val last: Hop, val ends: Long, val instead: Problem? = null) {
     val address: String get() = last.session.address.substringBefore('/')
 
     /**

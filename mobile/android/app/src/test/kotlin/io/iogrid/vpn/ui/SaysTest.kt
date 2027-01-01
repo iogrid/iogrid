@@ -42,6 +42,14 @@ class SaysTest {
     @Test fun lostWithoutATunnel() = says(on.copy(phase = Phase.MOVING, holds = false), japan, "Looking for another way", "Not protected right now", brief = "Not protected right now")
     @Test fun onTheWay() = says(on.copy(phase = Phase.MOVING, goal = "gb-london", isAsked = true), japan, "Moving to London", "You stay protected on the way", brief = "You stay protected on the way")
 
+    @Test fun usedUp() {
+        says(on.copy(phase = Phase.MOVING, problem = Problem.SHARE_USED), null, "Your internet is on hold", "Nothing leaves your phone until you disconnect", brief = "Your internet is on hold")
+        assertEquals(1, count("Your free 2 GB are used up"))
+        assertEquals("Your free 2 GB are used up", Notice.of(app, Vpn.report.value).extras.getCharSequence("android.text").toString())
+    }
+
+    @Test fun offline() = says(on.copy(problem = Problem.OFFLINE), japan, "You are offline", "The VPN goes on as soon as the internet is back", brief = "You are offline")
+
     private fun says(report: Report, seen: Seen?, title: String, line: String, brief: String) {
         Choices.of(app).change { it.copy(hasBegun = true, place = "jp-tokyo") }
         Vpn.told.value = report

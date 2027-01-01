@@ -27,6 +27,10 @@ enum class Standing {
     CLOSED,
     /** Nobody is at the other end, and Android has no tunnel of ours either. */
     OPEN,
+    /** The same, and no other try changes it. So nobody is looked for until the person does something. */
+    HELD,
+    /** The phone itself has no internet. */
+    OFFLINE,
     /** To another place, as somebody has asked. Nothing leaves the phone beside the tunnel. */
     MOVING,
     /** Somebody is at the other end, and no website has said yet whom it sees. */
@@ -40,18 +44,18 @@ enum class Standing {
     val isBad: Boolean get() = this == OPEN || this == SILENT || this == FAILED
 
     companion object {
-        fun of(report: Report, seen: Seen?): Standing = when (report.phase) {
-            Phase.OFF -> OFF
-            Phase.CONNECTING, Phase.MOVING -> when {
-                report.phase == Phase.CONNECTING && report.isAsked -> BEGINNING
-                !report.holds -> OPEN
-                else -> if (report.isAsked) MOVING else CLOSED
-            }
-            Phase.ON -> if (report.problem == Problem.SILENT) SILENT else when (Proof.of(report, seen)) {
+        fun of(report: Report, seen: Seen?): Standing = when {
+            report.phase == Phase.OFF -> OFF
+            report.phase == Phase.CONNECTING && report.isAsked -> BEGINNING
+            report.phase != Phase.ON && !report.holds -> OPEN
+            report.problem == Problem.OFFLINE -> OFFLINE
+            report.phase == Phase.ON -> if (report.problem == Problem.SILENT) SILENT else when (Proof.of(report, seen)) {
                 Proof.OPEN -> CHECKING
                 Proof.GOOD -> PROTECTED
                 Proof.FAILED -> FAILED
             }
+            report.isAsked -> MOVING
+            else -> if (report.problem?.isFinal == true) HELD else CLOSED
         }
     }
 }

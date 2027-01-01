@@ -175,9 +175,12 @@ fun App(go: (Place) -> Unit) = Theme {
                 val below: @Composable ColumnScope.() -> Unit = {
                     Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
                     Plate(Modifier.heightIn(max = most), report) {
-                        report.problem?.let { Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), go) }
+                        // That the phone is offline stands above already.
+                        if (standing != Standing.OFFLINE) report.problem?.let {
+                            Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), isLasting = standing == Standing.HELD, go)
+                        }
                         PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
-                        if (report.phase == Phase.ON) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
+                        if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
                         when (report.phase) {
                             Phase.OFF -> MainButton(stringResource(R.string.connect)) { go(place) }
                             Phase.CONNECTING -> MainButton(stringResource(R.string.cancel), isQuiet = true) { Vpn.leave() }
@@ -255,6 +258,7 @@ private fun Headline(report: Report, standing: Standing) {
     val goal = report.goalPlace.title(context)
     val title = when {
         standing == Standing.OFF -> stringResource(R.string.where_to)
+        standing == Standing.OFFLINE || standing == Standing.HELD -> stringResource(standing.brief)
         report.phase == Phase.CONNECTING -> stringResource(R.string.going_to, goal)
         standing == Standing.PROTECTED -> stringResource(R.string.you_are_in, Place(report.place).title(context))
         standing == Standing.CHECKING -> goal
@@ -372,7 +376,7 @@ private fun Figure(icon: Int, color: Color, text: String, says: String) {
 }
 
 @Composable
-private fun Trouble(problem: Problem, reason: String?, next: Place?, go: (Place) -> Unit) {
+private fun Trouble(problem: Problem, reason: String?, next: Place?, isLasting: Boolean, go: (Place) -> Unit) {
     val context = LocalContext.current
     val shown = if (reason != null) Problem.STOPPED else problem
     Row(
@@ -390,6 +394,6 @@ private fun Trouble(problem: Problem, reason: String?, next: Place?, go: (Place)
                 }
             }
         }
-        IconButton(Vpn::forget) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
+        if (!isLasting) IconButton(Vpn::forget) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
     }
 }

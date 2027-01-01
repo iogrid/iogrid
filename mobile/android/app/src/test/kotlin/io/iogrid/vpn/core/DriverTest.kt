@@ -30,6 +30,10 @@ class DriverTest {
         var says: String? = null
         var refusal: Problem? = null
         var lets = true
+        /** Somebody has allowed the VPN. */
+        var isAllowed = true
+        /** How often our server was asked. */
+        var asked = 0
         override var isOnline = true
 
         private val engines = mutableMapOf<Int, String>()
@@ -38,11 +42,13 @@ class DriverTest {
         val settings get() = engines.values.single()
 
         override fun open(address: String, servers: List<String>): Int {
+            if (!isAllowed) throw Trouble(Problem.NOT_ALLOWED)
             diary += "open $address"
             return 50
         }
         override fun protect(socket: Int): Boolean = lets.also { diary += "protect $socket" }
         override suspend fun ask(order: Order, question: String): Session {
+            asked++
             refusal?.let { throw Trouble(it) }
             if (order.place !in named) throw Trouble(Problem.NOBODY_THERE)
             val number = listOf("ch-zurich", "fr-paris", "it-milan", "de-frankfurt").indexOf(order.place)
@@ -233,6 +239,82 @@ class DriverTest {
         world.awake += "ch-zurich"
         pass(40)
         assertEquals(Phase.ON, driver.report.value.phase)
+        assertFalse("ended" in world.diary)
+    }
+
+    @Test fun `used up or stopped while it is on, it says so, stays closed and asks no more`() = trial { world, driver ->
+        for (why in listOf(Problem.SHARE_USED, Problem.STOPPED)) {
+            world.awake += "ch-zurich"
+            world.refusal = null
+            driver.go(order("ch-zurich"))
+            pass(10)
+            world.awake.clear()
+            world.refusal = why
+            pass(60)
+            val now = driver.report.value
+            assertEquals(why, now.problem)
+            assertEquals(Standing.HELD, Standing.of(now, null))
+            val asked = world.asked
+            pass(1200)
+            assertEquals(asked, world.asked)
+            assertEquals(now, driver.report.value.copy(sent = now.sent))
+            assertEquals(1, world.running.size)
+            // Another order is another try.
+            world.awake += "fr-paris"
+            world.refusal = null
+            driver.go(order("fr-paris"))
+            pass(5)
+            assertEquals(Phase.ON, driver.report.value.phase)
+            assertNull(driver.report.value.problem)
+            driver.stop()
+            pass(1)
+        }
+    }
+
+    @Test fun `when our server is silent too, that is the reason, and it goes on trying`() = trial { world, driver ->
+        driver.go(order("ch-zurich"))
+        pass(10)
+        world.awake.clear()
+        world.refusal = Problem.SERVICE_DOWN
+        pass(60)
+        assertEquals(Problem.SERVICE_DOWN, driver.report.value.problem)
+        assertEquals(Standing.CLOSED, Standing.of(driver.report.value, null))
+        // The computer is back, and our server is not: the way of before is good enough.
+        world.awake += "ch-zurich"
+        pass(40)
+        assertEquals(Phase.ON, driver.report.value.phase)
+        assertNull(driver.report.value.problem)
+    }
+
+    @Test fun `without a tunnel that Android allows there is nothing to hold`() = trial { world, driver ->
+        driver.go(order("ch-zurich"))
+        pass(10)
+        world.isAllowed = false
+        driver.torn()
+        pass(30)
+        assertEquals(Report(place = "ch-zurich", arrivals = 1, problem = Problem.NOT_ALLOWED), driver.report.value)
+        assertEquals("ended", world.diary.last())
+    }
+
+    @Test fun `offline it says so, asks nobody and goes on by itself`() = trial { world, driver ->
+        driver.go(order("ch-zurich"))
+        pass(10)
+        world.isOnline = false
+        world.awake.clear()
+        pass(1)
+        // From one network to the next.
+        assertNull(driver.report.value.problem)
+        pass(4)
+        assertEquals(Standing.OFFLINE, Standing.of(driver.report.value, null))
+        val asked = world.asked
+        pass(1200)
+        assertEquals(asked, world.asked)
+        assertEquals(Phase.ON, driver.report.value.phase)
+        world.isOnline = true
+        world.awake += "ch-zurich"
+        pass(2)
+        assertEquals(Phase.ON, driver.report.value.phase)
+        assertNull(driver.report.value.problem)
         assertFalse("ended" in world.diary)
     }
 

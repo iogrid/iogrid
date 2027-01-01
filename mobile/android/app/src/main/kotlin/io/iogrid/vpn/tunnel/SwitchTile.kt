@@ -24,7 +24,7 @@ class SwitchTile : TileService() {
 
     override fun onStartListening() {
         looking?.cancel()
-        looking = CoroutineScope(Dispatchers.Main.immediate).also { scope -> scope.launch { Vpn.sayings.collect { (standing, place) -> show(standing, place) } } }
+        looking = CoroutineScope(Dispatchers.Main.immediate).also { scope -> scope.launch { Vpn.sayings.collect { (standing, place, _) -> show(standing, place) } } }
         Vpn.lookIfOld()
     }
 

@@ -61,8 +61,8 @@ object Vpn {
     internal val standing: Standing get() = Standing.of(told.value, toldSeen.value)
 
     /** What the notification and the tile say, each time when it changes. */
-    internal val sayings: Flow<Pair<Standing, String>> =
-        combine(told, toldSeen) { report, seen -> Standing.of(report, seen) to report.place }.distinctUntilChanged()
+    internal val sayings: Flow<Triple<Standing, String, Problem?>> =
+        combine(told, toldSeen) { report, seen -> Triple(Standing.of(report, seen), report.place, report.problem) }.distinctUntilChanged()
 
     internal var running: TunnelService? = null
 
@@ -172,8 +172,8 @@ class TunnelService : VpnService(), Ground {
         scope.launch {
             var last = Report()
             driver.report.drop(1).collect { now ->
-                val isNew = now.arrivals != last.arrivals || now.phase == Phase.OFF
-                // What was seen at the last place says nothing about this one.
+                val isNew = now.arrivals != last.arrivals || now.phase == Phase.OFF || (now.problem == Problem.OFFLINE) != (last.problem == Problem.OFFLINE)
+                // What was seen at the last place, or in the last network, says nothing about this one.
                 if (isNew) unprove()
                 // Nobody has answered through this place, and the one before the change did not say so.
                 Vpn.told.value = if (now.problem == null && now.phase == Phase.ON && Vpn.told.value.problem == Problem.SILENT && now.arrivals == last.arrivals) {
@@ -250,7 +250,7 @@ class TunnelService : VpnService(), Ground {
     /** Asks a website whom it sees, until one has said it, and then once in a while. [isKept]: the last answer stands until the next one. */
     internal fun prove(isKept: Boolean = false) {
         if (isKept) proof?.cancel() else unprove()
-        if (driver.report.value.phase != Phase.ON) return
+        if (driver.report.value.phase != Phase.ON || driver.report.value.problem == Problem.OFFLINE) return
         proof = scope.launch {
             var tries = 0
             while (isActive) {

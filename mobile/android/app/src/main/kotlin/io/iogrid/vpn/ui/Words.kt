@@ -39,6 +39,8 @@ val Standing.line: Int
         Standing.OFF -> R.string.tap_a_light
         Standing.BEGINNING -> R.string.one_moment
         Standing.CLOSED -> R.string.nothing_leaves
+        Standing.HELD -> R.string.until_disconnect
+        Standing.OFFLINE -> R.string.goes_on
         Standing.OPEN -> R.string.not_protected
         Standing.MOVING -> R.string.stay_protected
         Standing.CHECKING -> R.string.checking
@@ -49,7 +51,12 @@ val Standing.line: Int
 
 /** The same where nothing stands above it: in the notification and in the tile. */
 val Standing.brief: Int
-    @StringRes get() = if (this == Standing.CLOSED) R.string.looking_for_another_way else line
+    @StringRes get() = when (this) {
+        Standing.CLOSED -> R.string.looking_for_another_way
+        Standing.HELD -> R.string.on_hold
+        Standing.OFFLINE -> R.string.offline
+        else -> line
+    }
 
 val Problem.title: Int
     @StringRes get() = when (this) {

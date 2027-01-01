@@ -97,6 +97,9 @@
     <string name="no_limit">بلا حد</string>
     <string name="until">حتى %1$s</string>
     <string name="nothing_leaves">حتى ذلك الحين لا يخرج شيء من هاتفك</string>
+    <string name="on_hold">الإنترنت لديك متوقف مؤقتًا</string>
+    <string name="until_disconnect">لا يخرج شيء من هاتفك حتى تقطع الاتصال</string>
+    <string name="goes_on">تواصل شبكة VPN العمل فور عودة الإنترنت</string>
     <string name="not_allowed">يحتاج Android إلى إذنك</string>
     <string name="not_allowed_advice">انقر «اتصال» مجددًا واختر «موافق».</string>
     <string name="broken_advice">حاول مرة أخرى. وإن بقي كذلك فأعد تشغيل الهاتف.</string>

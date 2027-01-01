@@ -97,6 +97,9 @@
     <string name="no_limit">Sınırsız</string>
     <string name="until">%1$s tarihine kadar</string>
     <string name="nothing_leaves">O zamana kadar telefonundan hiçbir şey çıkmaz</string>
+    <string name="on_hold">İnternetin duraklatıldı</string>
+    <string name="until_disconnect">Bağlantıyı kesene kadar telefonundan hiçbir şey çıkmaz</string>
+    <string name="goes_on">İnternet geri gelince VPN devam eder</string>
     <string name="not_allowed">Android’in iznine ihtiyacı var</string>
     <string name="not_allowed_advice">Yeniden Bağlan’a dokun ve Tamam’ı seç.</string>
     <string name="broken_advice">Bir daha dene. Böyle kalırsa telefonu yeniden başlat.</string>

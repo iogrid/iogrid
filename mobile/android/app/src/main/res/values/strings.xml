@@ -99,6 +99,9 @@
     <string name="no_limit">No limit</string>
     <string name="until">Until %1$s</string>
     <string name="nothing_leaves">Until then nothing leaves your phone</string>
+    <string name="on_hold">Your internet is on hold</string>
+    <string name="until_disconnect">Nothing leaves your phone until you disconnect</string>
+    <string name="goes_on">The VPN goes on as soon as the internet is back</string>
     <string name="not_allowed">Android needs your permission</string>
     <string name="not_allowed_advice">Tap Connect again and choose OK.</string>
     <string name="broken_advice">Try once more. If it stays so, restart the phone.</string>
