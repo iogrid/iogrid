@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 	"golang.zx2c4.com/wintun"
@@ -31,7 +32,12 @@ var (
 	// Folder keeps the number of this computer.
 	Folder  = filepath.Join(programs, "Data")
 	journal = filepath.Join(Folder, "service.log")
+	// iogridd shares this computer with ioGrid (installer/windows).
+	iogridd = filepath.Join(knownFolder(windows.FOLDERID_ProgramFiles), "iogrid", "iogridd.exe")
 )
+
+// packageKey is there while the program belongs to the .msi (installer/windows/vpn).
+const packageKey = `SOFTWARE\ioGrid VPN`
 
 // The library of Wintun 0.14.1 for the two kinds of computers, as its makers have signed it. It goes into the system, so no
 // other file is taken for it.
@@ -43,6 +49,9 @@ var wintuns = map[string]bool{
 var (
 	errNotAdministrator = errors.New("only an administrator can do that: right-click on \"Terminal\" or \"Command Prompt\", then \"Run as administrator\"")
 	errNoLibrary        = errors.New("wintun.dll has to lie beside iogrid-vpn.exe, as it comes from wintun.net (version 0.14.1)")
+	errPackaged         = errors.New("it came with its installer. A newer installer updates it, and in the settings of Windows, under \"Apps\", you take \"ioGrid VPN\" away")
+	errOldIogridd       = errors.New(`update ioGrid first. The one on this computer is an older version, which would have no internet while the VPN is on.
+In PowerShell: iwr -useb https://iogrid.org/install/win | iex`)
 )
 
 func knownFolder(id *windows.KNOWNFOLDERID) string {
@@ -80,6 +89,12 @@ func private(folder string) error {
 func Install() error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errNotAdministrator
+	}
+	if isPackaged() && !isThis(command) {
+		return errPackaged
+	}
+	if isOld(iogridd) {
+		return errOldIogridd
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -146,6 +161,9 @@ func Uninstall(forget bool) error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errNotAdministrator
 	}
+	if isPackaged() {
+		return errPackaged
+	}
 	// The installed one takes itself away. Beside a copy in another folder anybody may have put a wintun.dll, and to take the
 	// driver away it would be run as administrator.
 	isInstalled := isThis(command)
@@ -158,6 +176,24 @@ func Uninstall(forget bool) error {
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		return c.Run()
 	}
+	if err := leave(forget, isInstalled); err != nil {
+		return err
+	}
+	err := errors.Join(away(command), away(library))
+	_ = os.Remove(programs) // when nothing is left in it
+	return err
+}
+
+// Leave is Uninstall for the .msi, which takes the files that it has brought away itself.
+func Leave(forget bool) error {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errNotAdministrator
+	}
+	return leave(forget, isThis(command))
+}
+
+// leave takes away what the program has made itself: the service, the driver, and what it has written.
+func leave(forget, isInstalled bool) error {
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -177,14 +213,31 @@ func Uninstall(forget bool) error {
 	if _, err := os.Stat(library); err == nil && isInstalled {
 		_ = wintun.Uninstall()
 	}
-	err = errors.Join(away(command), away(library), away(names), away(journal))
+	err = errors.Join(away(names), away(journal))
 	if forget {
-		err = errors.Join(err, os.RemoveAll(Folder))
-	} else {
-		err = errors.Join(err, rest(Folder))
+		return errors.Join(err, os.RemoveAll(Folder))
 	}
-	_ = os.Remove(programs) // when nothing is left in it
-	return err
+	return errors.Join(err, rest(Folder))
+}
+
+func isPackaged() bool {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, packageKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = k.Close() }()
+	n, _, err := k.GetIntegerValue("package")
+	return err == nil && n == 1
+}
+
+// isOld: this iogridd sends at the card that Windows names, which is ours while the VPN is on. Since it finds its own one
+// (beside_vpn.rs), its file has a version, and it had none before (installer/windows/resources.sh).
+func isOld(iogridd string) bool {
+	if _, err := os.Stat(iogridd); err != nil {
+		return false
+	}
+	n, err := windows.GetFileVersionInfoSize(iogridd, nil)
+	return err != nil || n == 0
 }
 
 // isThis: it is the program that runs here.

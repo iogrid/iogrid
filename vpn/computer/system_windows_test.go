@@ -552,6 +552,22 @@ func TestAwayTakesAProgramThatRuns(t *testing.T) {
 	}
 }
 
+func TestAnIogriddWithoutAVersionIsOld(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]bool{
+		self: true, // go test gives it no version
+		filepath.Join(knownFolder(windows.FOLDERID_System), "kernel32.dll"): false,
+		filepath.Join(t.TempDir(), "iogridd.exe"):                           false,
+	} {
+		if got := isOld(file); got != want {
+			t.Errorf("%s: %v, want %v", file, got, want)
+		}
+	}
+}
+
 func TestAccountOf(t *testing.T) {
 	for name, want := range map[string]string{
 		"":                            "S-1-5-18",

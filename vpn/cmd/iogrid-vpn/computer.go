@@ -29,8 +29,14 @@ const computerUsage = `
                                takes it away again. A paid month belongs to the number of this computer, which
                                stays for the next time; --forget takes that away too`
 
+// orders are for the installer of a system, and no usage names them.
+var orders = map[string]func(args []string) error{}
+
 // whole are the commands for the VPN of the whole computer. They ask its service; only "serve" is the service itself.
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
+	if do, ok := orders[args[0]]; ok {
+		return true, do(args[1:])
+	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := computer.Client{Socket: computer.Socket}
 	isJSON, forget, isOff, isYes := false, false, false, false
