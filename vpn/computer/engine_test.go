@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -271,8 +270,24 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) start(t *testing.T) {
-	var err error
-	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", log.New(t.Output(), "", 0)); err != nil {
+	f, err := os.OpenFile(filepath.Join(w.folder, "log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Whatever a test does, the log does not say where somebody was.
+	t.Cleanup(func() {
+		said, err := os.ReadFile(f.Name())
+		if text := strings.ToLower(string(said)); err != nil || strings.Contains(text, "frankfurt") || strings.Contains(text, "zurich") || strings.Contains(text, "127.0.0.1") {
+			t.Error("the log: ", text, err)
+		}
+		t.Logf("the log:\n%s", said)
+		_ = f.Close()
+	})
+	l, err := NewLog(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", l); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

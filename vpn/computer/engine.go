@@ -262,7 +262,7 @@ func (e *Engine) step(ctx context.Context) {
 	case ctx.Err() != nil:
 		// Another wish, or the end.
 	default:
-		e.log.Print("not there: ", err)
+		e.log.Print("not there: ", fault(err))
 		if e.way == nil {
 			e.down() // the firewall knew of the tunnel already
 		}
@@ -344,7 +344,7 @@ func (e *Engine) seek(ctx context.Context, place string) error {
 }
 
 func (e *Engine) arrived(w wish) {
-	e.log.Printf("on: %s, second key: %t, in disguise: %t", e.way.place, e.way.isDouble, e.disguised)
+	e.log.Printf("on, second key: %t, in disguise: %t", e.way.isDouble, e.disguised) // not where
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.status.Since == "" {

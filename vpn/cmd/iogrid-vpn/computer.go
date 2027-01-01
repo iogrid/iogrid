@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"time"
 
@@ -104,7 +103,10 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 }
 
 func serve(ctx context.Context, server, folder string) error {
-	l := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
+	l, err := computer.NewLog(os.Stderr)
+	if err != nil {
+		return err
+	}
 	e, err := computer.New(server, folder, version, l)
 	if err != nil {
 		return err

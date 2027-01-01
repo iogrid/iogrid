@@ -65,6 +65,7 @@ part "install"
 sudo "build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)" install; echo "exit $?"; sleep 1; hash -r
 iogrid-vpn status --json; ls -l /var/run/iogrid-vpn.sock /usr/local/bin/iogrid-vpn
 check "it is off" is "$(field state)" off
+check "the log is for the system alone" is "$(stat -f '%Su %Lp' /var/log/iogrid-vpn.log)" "root 600"
 network >build/installed.txt
 check "nothing of the network has changed" diff build/before.txt build/installed.txt
 iogrid-vpn places | head -50
@@ -73,7 +74,7 @@ first=${1:-} second=${2:-}
 part "on"
 begun=$(now); iogrid-vpn on $first; rc=$?; echo "after $(since "$begun")"
 check "on" is $rc 0
-if [ $rc != 0 ]; then tail -n 30 /var/log/iogrid-vpn.log; network | diff build/before.txt - | head -40; exit 1; fi
+if [ $rc != 0 ]; then sudo tail -n 30 /var/log/iogrid-vpn.log; network | diff build/before.txt - | head -40; exit 1; fi
 sleep 1; iogrid-vpn status >/dev/null; sleep 2; iogrid-vpn status --json
 first=$(field place)
 read -r there in < <(asks "$me"); echo "a website sees $([ "$there" = "$home" ] && echo "the same address" || echo "another address"), in $in"
@@ -177,7 +178,7 @@ sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; 
 
 part "uninstall while it is on"
 number() { sudo sed -E 's/.*"number":"([0-9]*)".*/\1/' "/Library/Application Support/iogrid-vpn/state.json" | shasum; }
-was=$(number); iogrid-vpn on "$first"; cp /var/log/iogrid-vpn.log build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
+was=$(number); iogrid-vpn on "$first"; sudo cat /var/log/iogrid-vpn.log >build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/gone.txt; check "everything is as before" diff build/before.txt build/gone.txt
 check "only the number is left" is "$(sudo ls /Library/Application\ Support/iogrid-vpn)" state.json
@@ -190,6 +191,8 @@ check "no process is left" is "$(pgrep -f io.iogrid.vpn | wc -l | tr -d ' ')" 0
 
 part "what the service has said"
 cat build/service.log
+check "no place is in it" is "$(grep -c -E -- "$first|$second" build/service.log)" 0
+check "it does not repeat itself" is "$(awk '{$1 = $2 = ""; n += $0 == was; was = $0} END {print n + 0}' build/service.log)" 0
 part "$bad wrong"
 echo "$bad wrong" >build/result.txt
 [ "$bad" = 0 ]
