@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ioGrid VPN
+GenericName=VPN
+Comment=One click, and this computer goes out somewhere else
+Keywords=vpn;privacy;internet;security;
+Categories=Network;
+Icon=iogrid-vpn
+Exec=/usr/bin/iogrid-vpn-app
+TryExec=/usr/bin/iogrid-vpn-app
+Terminal=false
+StartupNotify=false

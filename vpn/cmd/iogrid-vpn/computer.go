@@ -20,8 +20,10 @@ import (
 var version = "dev"
 
 const computerUsage = `
-  iogrid-vpn on [place]        everything of this computer goes out at another one of ioGrid. A country is a
-                               place too: iogrid-vpn on de
+  iogrid-vpn on [place] [--yes]
+                               everything of this computer goes out at another one of ioGrid. A country is a
+                               place too: iogrid-vpn on de. When somebody is here over ssh it asks first,
+                               because that connection ends; with --yes it does not
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
@@ -45,7 +47,7 @@ func client() computer.Client {
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := client()
-	isJSON, forget, isOff := false, false, false
+	isJSON, forget, isOff, isYes := false, false, false, false
 	switch args[0] {
 	case "status", "places":
 		flags.BoolVar(&isJSON, "json", false, "for programs (docs/contracts/vpn-computer-v1.md)")
@@ -53,7 +55,9 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
 	case "put-back": // for what starts the service, after it has ended
 		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
-	case "on", "off", "month", "month-off", "version", "install":
+	case "on":
+		flags.BoolVar(&isYes, "yes", false, "do not ask, also over ssh")
+	case "off", "month", "month-off", "version", "install":
 	case "container":
 		return true, container(ctx, args)
 	case "serve":
@@ -67,15 +71,18 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	default:
 		return false, nil
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	which, err := parse(flags, args[1:], args[0] == "on" || args[0] == "month-off")
+	if err != nil {
 		return true, err
-	}
-	if flags.NArg() > 1 || flags.NArg() == 1 && args[0] != "on" && args[0] != "month-off" {
-		return true, errors.New(usage)
 	}
 	switch args[0] {
 	case "on":
-		return true, on(ctx, c, flags.Arg(0), out)
+		if !isYes {
+			if err := agree(ctx, c, signs{"/proc", loginctl}, os.Stdin, os.Stderr); err != nil {
+				return true, err
+			}
+		}
+		return true, on(ctx, c, which, out)
 	case "off":
 		return true, off(ctx, c, out)
 	case "status":
@@ -115,11 +122,11 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		}
 		return true, month(ctx, c, code, out)
 	case "month-off":
-		s, err := c.MonthOff(ctx, flags.Arg(0))
+		s, err := c.MonthOff(ctx, which)
 		if err != nil {
 			return true, err
 		}
-		if flags.Arg(0) != "" {
+		if which != "" {
 			return true, say(out, "That device is off the month.")
 		}
 		return true, say(out, here(s, "This computer is off the month.")+"\n"+paidOf(s))
@@ -153,6 +160,24 @@ func serve(ctx context.Context, server, folder string) error {
 	e.Run(ctx)
 	stop()
 	return <-ended
+}
+
+// parse reads the flags, and which place or which device where one may stand: before them or after them. It can be empty,
+// as a script hands it on that has none.
+func parse(flags *flag.FlagSet, args []string, hasOne bool) (which string, err error) {
+	if err := flags.Parse(args); err != nil {
+		return "", err
+	}
+	if hasOne && flags.NArg() > 0 {
+		which = flags.Arg(0)
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
+			return "", err
+		}
+	}
+	if flags.NArg() > 0 {
+		return "", errors.New(usage)
+	}
+	return which, nil
 }
 
 // patience is for a try that says nothing new.

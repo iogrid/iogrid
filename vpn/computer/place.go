@@ -91,6 +91,16 @@ func (a point) to(b point) float64 {
 	return math.Acos(min(1, max(-1, c)))
 }
 
+// Here is roughly where this computer is, in degrees.
+func Here() (north, east float64, isKnown bool) {
+	s, err := thisSystem(Folder)
+	if err != nil {
+		return 0, 0, false
+	}
+	p, isKnown := whereIs(s.zone())
+	return p.north, p.east, isKnown
+}
+
 // whereIs looks a time zone up in zone.tab, which every Unix has: "CH	+4723+00832	Europe/Zurich".
 func whereIs(zone, file string) (point, bool) {
 	f, err := os.Open(file)
