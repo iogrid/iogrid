@@ -114,6 +114,8 @@ struct VPNTrouble: Equatable {
             (title, advice) = ("Five devices use this month", "Take one of them off, then this Mac can use it.")
         case "month_worn_out":
             (title, advice) = ("This month takes no more devices", "Ten different ones have used it. The next month takes new ones.")
+        case "month_over":
+            (title, advice) = ("The paid month is over", "The next one counts here too, once it is paid. If it has a new code, enter that one.")
         case "taken_off":
             (title, advice) = ("This Mac was taken off the month", "To bring it back, enter the code again.")
         case Self.silent:
