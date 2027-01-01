@@ -1,11 +1,13 @@
 package computer
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/tun"
@@ -45,8 +47,13 @@ func newCard() (*tun.NativeTun, error) {
 // after that moment. One that it had no room for is never counted: so a while without any movement is enough too. False is
 // when not all came back.
 func settle(ours winipcfg.LUID, in uint64) bool {
+	// Windows also keeps what a program has not read yet, for up to two seconds (measured), or until its connection ends.
+	// Without the address no new one begins.
+	all, _ := addresses(ours)
+	_ = ours.FlushIPAddresses(windows.AF_INET)
+	hangUp(all)
 	var last uint64
-	for moved := time.Now(); time.Since(moved) < time.Second/2; time.Sleep(10 * time.Millisecond) {
+	for moved := time.Now(); time.Since(moved) < 2*time.Second; time.Sleep(10 * time.Millisecond) {
 		row, err := ours.Interface()
 		if err != nil {
 			return false // the card has gone already
@@ -60,6 +67,37 @@ func settle(ours winipcfg.LUID, in uint64) bool {
 		}
 	}
 	return false
+}
+
+var (
+	iphlpapi    = windows.NewLazySystemDLL("iphlpapi.dll")
+	getTCPTable = iphlpapi.NewProc("GetTcpTable")
+	setTCPEntry = iphlpapi.NewProc("SetTcpEntry")
+)
+
+// hangUp ends every TCP connection from these addresses. Its program hears of it at once.
+func hangUp(own []netip.Addr) {
+	type row struct{ state, local, localPort, remote, remotePort uint32 } // MIB_TCPROW
+	const end = 12                                                        // MIB_TCP_STATE_DELETE_TCB
+	var table []uint32
+	for size := uint32(1 << 14); ; {
+		table = make([]uint32, size/4+1)
+		code, _, _ := getTCPTable.Call(uintptr(unsafe.Pointer(&table[0])), uintptr(unsafe.Pointer(&size)), 0)
+		if code == 0 {
+			break
+		}
+		if windows.Errno(code) != windows.ERROR_INSUFFICIENT_BUFFER {
+			return
+		}
+	}
+	for _, c := range unsafe.Slice((*row)(unsafe.Pointer(&table[1])), table[0]) {
+		var ip [4]byte
+		binary.NativeEndian.PutUint32(ip[:], c.local)
+		if slices.Contains(own, netip.AddrFrom4(ip)) {
+			c.state = end
+			_, _, _ = setTCPEntry.Call(uintptr(unsafe.Pointer(&c)))
+		}
+	}
 }
 
 // known is what Windows knows about the card. That comes a moment after the card itself.

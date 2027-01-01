@@ -2,6 +2,7 @@ package computer
 
 import (
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -104,13 +105,19 @@ func addressesOf(t *testing.T) []netip.Addr {
 
 func (f *far) send(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) {
 	f.t.Helper()
-	b := make([]byte, 16+40)
+	f.segment(from, to, flags, 7, ack, 0)
+}
+
+// segment has this many bytes of a text.
+func (f *far) segment(from, to netip.AddrPort, flags header.TCPFlags, seq, ack uint32, text int) {
+	f.t.Helper()
+	b := make([]byte, 16+40+text)
 	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
 	ip, tcp := header.IPv4(b[16:]), header.TCP(b[36:])
-	ip.Encode(&header.IPv4Fields{TotalLength: 40, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
+	ip.Encode(&header.IPv4Fields{TotalLength: uint16(40 + text), TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
 	ip.SetChecksum(^ip.CalculateChecksum())
-	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: 7, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
-	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, 20)))
+	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: seq, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
+	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, uint16(20+text)))) // the text is all zero
 	if _, err := f.tun.Write([][]byte{b}, 16); err != nil {
 		f.t.Fatal(err)
 	}
@@ -246,27 +253,66 @@ func TestOnWindowsTheCardWaitsForItsPackets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	from, to := netip.MustParseAddrPort("192.0.2.1:443"), netip.AddrPortFrom(f.r.own, 50_000)
-	late := 0
-	for range 20 {
-		for range 500 {
-			f.send(from, to, header.TCPFlagAck, 1)
-		}
-		in := f.w.wire.in.Load()
-		if row, err := ours.Interface(); err != nil {
+	kept := func() int64 {
+		row, err := ours.Interface()
+		if err != nil {
 			t.Fatal(err)
-		} else if row.InUcastPkts+row.InErrors+row.InDiscards < in {
-			late++
 		}
+		return int64(f.w.wire.in.Load() - row.InUcastPkts - row.InErrors - row.InDiscards)
+	}
+	settles := func() {
+		t.Helper()
 		began := time.Now()
-		if !settle(ours, in) {
-			t.Fatal("not all packets came back")
+		if !settle(ours, f.w.wire.in.Load()) {
+			t.Error("not back: ", kept())
 		}
-		if took := time.Since(began); took > time.Second/2 {
-			t.Error("it waited for ", took)
+		took := time.Since(began)
+		if t.Log("all back after ", took); took > time.Second/2 {
+			t.Error("that is too long: nothing goes out meanwhile")
 		}
 	}
-	t.Logf("some were still under way %d times of 20", late)
+	from, to := netip.MustParseAddrPort("192.0.2.1:443"), netip.AddrPortFrom(f.r.own, 50_000)
+	for range 2000 {
+		f.send(from, to, header.TCPFlagAck, 1)
+	}
+	t.Log("under way: ", kept())
+	settles()
+
+	// A program does not read what has come.
+	if err := address(ours, f.r.own); err != nil {
+		t.Fatal(err)
+	}
+	dialed := make(chan net.Conn, 1)
+	go func() {
+		c, _ := net.DialTimeout("tcp4", from.String(), 20*time.Second)
+		dialed <- c
+	}()
+	first := f.comes(header.TCPFlagSyn, 20*time.Second)
+	if first == nil {
+		t.Fatal("no connection begins")
+	}
+	syn := header.TCP(first.Payload())
+	to = netip.AddrPortFrom(f.r.own, syn.SourcePort())
+	f.segment(from, to, header.TCPFlagSyn|header.TCPFlagAck, 7, syn.SequenceNumber()+1, 0)
+	c := <-dialed
+	if c == nil {
+		t.Fatal("no connection")
+	}
+	defer func() { _ = c.Close() }()
+	for i := range uint32(20) {
+		f.segment(from, to, header.TCPFlagAck, 8+1000*i, syn.SequenceNumber()+1, 1000)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if kept() == 0 {
+		t.Error("the control: nothing is kept of what is not read")
+	}
+	t.Log("not read, and kept: ", kept())
+	settles()
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.Copy(io.Discard, c); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("the program does not hear that its connection has gone: ", err)
+	}
+
 	if settle(ours, f.w.wire.in.Load()+1) {
 		t.Error("one that never comes back is not missed")
 	}
