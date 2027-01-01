@@ -1,0 +1,47 @@
+[Unit]
+Description=ioGrid: the VPN of this computer
+Documentation=https://iogrid.org
+After=network.target dbus.service systemd-resolved.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/iogrid-vpn serve
+# However it has ended: the computer is on its own internet again.
+ExecStopPost=/usr/bin/iogrid-vpn put-back
+Restart=always
+RestartSec=1
+StateDirectory=iogrid-vpn
+StateDirectoryMode=0700
+RuntimeDirectory=iogrid-vpn
+UMask=0077
+
+# It is root with one right: the cards, routes and firewall of the network. That keeps a fault small. It is no wall against
+# somebody who has taken the service over, for root may write in /etc.
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+ProtectSystem=strict
+# Where systemd-resolved does not run, /etc/resolv.conf changes its place with a file of ours, in one step.
+ReadWritePaths=/etc
+ProtectHome=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

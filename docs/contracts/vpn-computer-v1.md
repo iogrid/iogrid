@@ -2,11 +2,17 @@
 
 What a menu, a window or a script says to the VPN of the computer it runs on. The service runs as the system's own and does the work; whoever sits at the computer switches it. The code: `vpn/computer`, and `vpn/cmd/iogrid-vpn`.
 
-| | |
-|---|---|
-| Program | `/usr/local/bin/iogrid-vpn` |
-| Socket | `/var/run/iogrid-vpn.sock`, a stream of lines |
-| Who may use it | the person who sits at the screen, and the administrator (root). The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. On a Mac the socket belongs to the person at the screen, so anybody else does not even get a connection (`EACCES`): that means `not_allowed` too. A second after somebody else has sat down it is theirs |
+| | macOS | Linux |
+|---|---|---|
+| Program | `/usr/local/bin/iogrid-vpn` | `/usr/bin/iogrid-vpn` from the package, `/usr/local/bin/iogrid-vpn` after `iogrid-vpn install` |
+| Socket, a stream of lines | `/var/run/iogrid-vpn.sock` | `/run/iogrid-vpn/iogrid-vpn.sock` |
+| Folder, for the system alone | `/Library/Application Support/iogrid-vpn` | `/var/lib/iogrid-vpn` |
+| Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` |
+| Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself |
+
+The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. On a Mac the socket belongs to the person at the screen, so anybody else does not even get a connection (`EACCES`): that means `not_allowed` too. A second after somebody else has sat down it is theirs.
+
+Each account has places of its own, so nobody can take those of somebody else: at most 16 connections, then the one that has said nothing for the longest time ends, and at most 8 that wait for the system to say who they are, then one more ends without a word. Try again after a moment.
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 
@@ -42,7 +48,7 @@ Every field is always there.
 | `month_reason` | why that month does not count here (any more): `taken_off`, `month_full` or `month_worn_out`. Else empty |
 | `version` | of the service |
 
-**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `/Library/Application Support/iogrid-vpn/state.json`, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` leaves the file there with the number alone, and takes the key and the codes out of it. A month that is paid then goes on after a new installation. For a later one the code has to be entered again, and the device that paid shows it; whoever offers to remove the VPN says so before. Whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes the number away too. A file that cannot be read is kept beside the new one, and the log says so.
+**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` (on a Mac `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall`) leaves the file there with the number alone, and takes the key and the codes out of it. A month that is paid then goes on after a new installation. For a later one the code has to be entered again, and the device that paid shows it; whoever offers to remove the VPN says so before. Whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes the number away too, or `apt purge` of the package. A file that cannot be read is kept beside the new one, and the log says so.
 
 **The code of a paid month** lies in the same file. Nobody gets it back over the socket, and it never stands in the log. Our server gets a fingerprint of it. The service asks with it at its first look, then about once an hour, and when the free amount is used up. When a person enters another code, it keeps the one before as well, until our server has said that nothing more is paid with that one.
 
@@ -50,9 +56,9 @@ Every field is always there.
 
 **When nothing answers** and the computer is on its own connection already (a hotel whose page goes silent, our server away, a place where nobody is), the wish stays. The service tries again after 5 seconds, then after twice as long each time, at most every two minutes; in another network, after a sleep and when somebody asks for "on" at once. Only the person ends that, with `off`, or another person who sits down. The very first try of a person is the exception: when it does not work it is `failed`, and they decide. While the firewall is closed it stays closed.
 
-**When another person sits down** at the computer (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on.
+**When another person sits down** at a Mac (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on. On Linux the service does not look for that yet: there it stays on, and whoever sits down can switch it off.
 
-**The log**, `/var/log/iogrid-vpn.log`, is for the system alone and at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
+**The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
 ## The codes
 

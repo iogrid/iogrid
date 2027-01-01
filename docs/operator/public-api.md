@@ -176,6 +176,8 @@ else. Handlers are in
 | `POST /customer/billing/vpn-months` | workspace id | owner or admin of the workspace. 404 while no month is sold |
 | | `paid`, a fingerprint made by the app | the same one is the same month; of another workspace 409 |
 | | `most` | what the buyer has seen as the price: when a month costs more, 409 and nothing is taken |
+| `POST /customer/billing/vpn-months/paid` | workspace id | owner or admin of the workspace |
+| | `paid`, as above | yes or no: whether a month is paid with it. Not by whom, and not whether it is used |
 | `GET /customer/billing/sends` | workspace id | member of the workspace; who is not its owner gets an answer that nothing can be sent, an admin with `owner_only`. The rest is about the user himself: his last one, his limits |
 | `POST /customer/billing/sends` | workspace id | the owner of the workspace; an admin gets 403 `owner_only` |
 | | `id`, made by the page | the same id is the same transfer; with another amount, by somebody else or for another workspace 409 |

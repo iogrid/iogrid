@@ -52,6 +52,9 @@ const APP_PREFIXES = [
 /** Where Ping leads a buyer back to (docs/adr/0004-paying-for-builds.md, section 7). */
 const BILLING = "/balance";
 
+/** It has the code of a month of the VPN, which is as good as money: whoever reads it can use the month. */
+const MONTH = "/balance/vpn";
+
 /** It sends somebody without a session to the door by itself, with what went wrong before. */
 const ACCOUNT = "/account";
 
@@ -92,7 +95,7 @@ const gate = auth(function gate(req, _event: NextFetchEvent) {
  * (ADR 0008), and an app for an iPhone (ADR 0005); and the one that connects a Mac. Visitors are strangers to us, and so is the app. The page has a secret, the
  * reference of the link or the keys to a machine. So it runs only our own scripts, which carry a
  * number that is new for each answer, and it speaks to build-gateway only. `own`: whoever has the
- * phone is signed in, so the page also asks this website.
+ * phone is signed in, so the page also asks this website. The page with the code of a month asks nobody else.
  */
 function visitorPage(request: NextRequest, own = false): NextResponse {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
@@ -109,7 +112,7 @@ function visitorPage(request: NextRequest, own = false): NextResponse {
     "img-src 'self'",
     "font-src 'self'",
     "manifest-src 'self'",
-    `connect-src ${own ? "'self' " : ""}${origin}${socket}`,
+    `connect-src ${request.nextUrl.pathname === MONTH ? "'self'" : `${own ? "'self' " : ""}${origin}${socket}`}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
@@ -147,7 +150,8 @@ export default async function middleware(
   answer?.headers.delete("set-cookie");
   // Only for whoever is signed in; the others are on their way to do that. /connect/app gives a key away: it must
   // not stand in a frame of somebody else.
-  if ((pathname.startsWith("/phone/") || pathname === "/connect/app") && answer?.headers.get("x-middleware-next")) return visitorPage(request, true);
+  if ((pathname.startsWith("/phone/") || pathname === "/connect/app" || pathname === MONTH) && answer?.headers.get("x-middleware-next"))
+    return visitorPage(request, true);
   return answer;
 }
 

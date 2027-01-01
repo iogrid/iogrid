@@ -1,6 +1,6 @@
-# ADR 0032 — The VPN for a whole computer: a service of the system, first on the Mac
+# ADR 0032 — The VPN for a whole computer: a service of the system, on the Mac and on Linux
 
-Date: 2027-01-01. Refs #1199. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
+Date: 2027-01-01. Refs #1199, #1207. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
 [ADR 0025](./0025-a-second-key-for-the-vpn.md) (the second key) and [ADR 0028](./0028-a-vpn-in-disguise.md) (the disguise).
 
 ## Context
@@ -46,7 +46,45 @@ address of somebody else.
 12. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
 13. **When another person sits down at the computer, the VPN goes off.** The owner of the computer at the other end sees which websites are visited. Whoever has switched it on knows that; the next person at the same Mac has not been asked, and the sign at the top of the screen is only in the account that installed it. A sign for every account would tell them, and still decide for them.
 
+## What is different on Linux
+
+What is decided above is true there too: the same loop, the same lines over the socket, the same calls to our server. Only the
+pieces behind the interface `system` are others, and two of them do the work better.
+
+1. **Rules and a table of routes of our own, over netlink.** The default route and everything else of the person stays as it is. Before
+   our table come the exceptions: the mark of the tunnel's own sockets, the account of ioGrid's program, the addresses of the card and
+   those that an exit gives to others. What is for the local network goes on to the person's own routes, which our table does not know. A
+   route that a network sends along (TunnelVision) is never asked.
+2. **Tables of nftables that belong to the connection that made them** (`NFT_TABLE_F_OWNER`, Linux 5.12). No other program can
+   change or empty them, also not `nft flush ruleset`, and Linux takes them away when the process ends. So on Linux nothing of the firewall
+   can be left behind. *Pattern: a structured lifetime.* No `iptables`: it cannot do that, and Docker, firewalld and ufw keep their
+   own tables, which ours stand beside. A packet has to pass all of them. Whoever is in the same network hears nothing of the address in the
+   tunnel and cannot send to it: for Linux a packet belongs to a connection by its addresses, at whatever card it comes (CVE-2019-14899).
+3. **The network card is closed for everything that is not named,** and with it each other card behind which a network begins. The
+   containers of the person go into the tunnel by the same rules; the firewall answers their questions for names with our name server.
+4. **ioGrid's program is known by its service.** As a service of a person it runs under that person's account, and a rule for the
+   number would take the person along. The number of its own account is often 999, and so is that of many a program in a container. So the
+   firewall knows its control group, which systemd names after the service. The programs of customers (`iogrid-programs`) are a service too
+   and go straight out the same way. Only where services have no such groups (OpenRC) the account counts. The price: a program of a person
+   can take that name on purpose.
+5. **Names:** systemd-resolved is told over D-Bus that the card of the tunnel is for all names, and forgets it with the card. Without it
+   `/etc/resolv.conf` and a file of ours change their places in one step, and back: a link stays the same link. Ours is on the disk before
+   that, so a power cut leaves the one or the other and never an empty one. What another VPN writes there meanwhile does not take the place
+   of what the person had.
+6. **Two things can outlive the process, our rules and our `/etc/resolv.conf`.** Without our card the rules lead nowhere and the system
+   goes on with its own. `ExecStopPost` takes both away the moment the process is gone, and each start does it again.
+7. **Who may ask** is the person of an active session in front of the computer (logind), root, and who is in the group `iogrid-vpn`, for a
+   computer without a screen. Nobody is in it by itself. Each account has places of its own at the service, and logind is asked beside the
+   loop that lets connections in: nobody can keep root or the person at the screen out. *Pattern: bulkheads.*
+8. **`CAP_NET_ADMIN` is the only right of the service.** It can write in its own folder, in `/run` and in `/etc`, where the file of the name
+   servers changes its place. That keeps a fault small. It is no wall against somebody who has taken the service over, for root may write
+   in `/etc`.
+9. **A package of its own, `iogrid-vpn`,** in the same repositories for apt and dnf as `iogrid`. Removed, it leaves the number of the
+   computer, as the program does on a Mac. `apt purge` takes it, for that is the word of the system for it.
+
 ## What is measured
+
+### macOS
 
 On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live service, by [`on-a-mac.sh`](../../vpn/test/on-a-mac.sh):
 
@@ -67,8 +105,8 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | A made-up hotel, the VPN switched on there | it says so after three seconds, the page opens, and it goes on within five seconds after the sign-in |
 | The same hotel, when the VPN is on already and somebody uses the Mac | it says so after 19 s. In a network that stops only what goes out it took 52 s to more than a minute: websites repeat for a while what they have sent last, and that counts as an answer. Nothing goes past the VPN meanwhile |
 | A network that stops the tunnel once, and then only goes on answering in the place of Apple's page | the VPN is back after 25 s, while the page still answers |
-| The hotel says nothing any more for two minutes | the computer stays on its own connection, and the VPN goes on trying, with longer and longer pauses: back between one and 77 s after the network, in six trials. A website answers at once then; in two of the six it took 4 and 15 s more, and nobody knows why |
-| A network that says nothing at all for two minutes, without a page, while the VPN is on | it says so after 33 s and does not say "on" before somebody answers; the firewall stays closed. Back 3 s after the network |
+| The hotel says nothing any more for two minutes | the computer stays on its own connection, and the VPN goes on trying, with longer and longer pauses: back between one and 77 s after the network, in eight trials. In five a website answered at once then; in three it took 4, 15 and 16 s more, and nobody knows why yet |
+| A network that says nothing at all for two minutes, without a page, while the VPN is on | it says so after 33 s and does not say "on" before somebody answers; the firewall stays closed. Back 3 s after the network; once a website took 14 s more |
 | The service stands still for 20 s, as in a sleep, and the computer is in the hotel afterwards | it says so after 22 s; at home again, it is on at once |
 | Another account knocks at the socket twelve times at once, without an end | the person and root are heard each time, and it goes off. Where the socket was open to everybody, "off" did not reach the service |
 | The name servers that the person or the network has set, as another VPN copies them to put them back later | while the VPN is on they are as before: ours are an entry of their own, in memory |
@@ -85,16 +123,59 @@ the disguise in a network that stops a VPN, the page of a real hotel, and two th
 virtual one. macOS refuses to let it sleep ("Unable to sleep system"), and a restart ends the trial with it. So nobody has seen yet
 how macOS itself starts the service before the network is there, and a network card that comes back after a sleep.
 
+### Linux
+
+By [`on-linux.sh`](../../vpn/test/on-linux.sh) against the live service, in whole arm64 systems that are made in software
+([`on-qemu.sh`](../../vpn/test/on-qemu.sh)) and thrown away. Each line of the trial was right in the end, on each of them. Alpine has one line less: its kernel for
+arm64 cannot end an open connection of a program, so that one hangs after "off" until it gives up by itself.
+
+| System | Kernel | Names |
+|---|---|---|
+| Debian 13 | 6.12 | `/etc/resolv.conf` |
+| Ubuntu 22.04 | 5.15 | systemd-resolved |
+| Ubuntu 24.04 | 6.8 | systemd-resolved |
+| Ubuntu 26.04 | 7.0 | systemd-resolved |
+| AlmaLinux 9.9 | 5.14 | `/etc/resolv.conf` |
+| AlmaLinux 10.3 | 6.12 | `/etc/resolv.conf` |
+| Fedora 45 | 7.2 | systemd-resolved |
+| Alpine 3.25, OpenRC | 7.3 | `/etc/resolv.conf` |
+
+| What | Result |
+|---|---|
+| On, in another country | after one to three seconds |
+| 20 MB through the tunnel, a page by its name, 2 MB into a container | there |
+| Another place, asked without a pause | never the own address, at most four seconds between the two |
+| IPv6 | a program hears at once that it is closed |
+| ioGrid's program as a service of the system and of a person, and what it starts for customers | the computer's own address; UDP keeps its port. Another service of the same person goes into the tunnel (tried where systemd runs) |
+| A route of the network for one address, a program that asks for the card, a question to the router's name server | nothing goes out at the card |
+| Another program takes our rules and routes away, and empties the firewall | the rules are there again, our table stays, and nothing goes out at the card in between |
+| Somebody at the other end who wants to come in | gets no answer |
+| Who is not in front of the computer, and not in the group | may not switch it |
+| Beside another VPN that has the way out | ours does not go on and says why; the other keeps everything |
+| The network away for some seconds, and back | it says so, and is on again at the same address |
+| An update while it is on | the own address for one to nine seconds, then it goes on |
+| `kill -9` | the own internet after two to eleven seconds, then it goes on by itself; the second time it stays off |
+| Off, the folder deleted, and uninstall while it is on | routes, rules, names, firewall and cards as before, and nothing left but the number |
+
+The times are those of a computer in software, on a machine that had other work too. None is from a real computer.
+
+The packages: installed, renewed, taken away and purged on Debian 13, Ubuntu 22.04 and AlmaLinux 9, and from signed repositories in
+containers of Debian 12 and AlmaLinux 9.
+
+Not tried at all: a real computer, an amd64 one as root, Arch, a desktop with its real sign-in, a change between cable and Wi-Fi, the
+disguise in a network that stops a VPN, a real restart.
+
 ## What somebody could do
 
 | Who | can | cannot |
 |---|---|---|
-| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: macOS does not let it connect. Hold the switch still by knocking without an end |
+| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: macOS does not let it connect, and on Linux the service hears who it is from the system and ends the connection. Keep root or the person from the switch by knocking without an end |
 | a program of the person at the screen | switch it on and off, and take this computer off its paid month, as the person can | give it a command, a path or an address; become administrator through it; read the code of the month |
 | somebody in the same network | see that this computer uses a VPN. Send something to a program that listens at the card, as without one | find the address in the tunnel, get into a connection there, or answer a question for a name |
-| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. |
+| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own |
 | a network that means ill, and pretends to have a page to sign in | stop the tunnel, answer in the place of Apple's page, and then see what it would see without a VPN: names, addresses, and what is not encrypted. It can do that for as long as it goes on stopping the tunnel, and the menu says all that time that this Mac is not protected | do it unnoticed: the status says it first. Do it with a page alone: while the tunnel answers nothing opens, and when it answers again the VPN is back within a minute, also where the page stays. Get into the tunnel: its keys are not in this, and our server proves who it is by its certificate |
-| somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
+| somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools`. On Linux only root writes to the place of the program |
+| a program of a person on Linux | start itself as a service with the name of ioGrid's (`iogridd.service`), and go out past the tunnel | do that by accident, or from a container, also not with the number of ioGrid's account |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice on the internet | reach a device at home; run something: keys, addresses and lengths are checked, everything else is thrown away |
 
@@ -104,6 +185,7 @@ how macOS itself starts the service before the network is there, and a network c
   person. Whether ioGrid's account could be left out there is not looked into.
 - IPv6 is closed and not carried, as on the iPhone.
 - Two countries, and one plan for all devices of a person.
-- Windows and Linux: the program builds there and says that it is not on this system yet.
+- Windows: the program builds there and says that it is not on this system yet.
+- No switch on the desktop of Linux: only the command.
 
 **Status:** Accepted

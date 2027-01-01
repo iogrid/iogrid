@@ -1,0 +1,40 @@
+# The .deb and .rpm of the VPN alone: the program and its service of the system. It stands beside the
+# package iogrid, and neither needs the other. ../build.sh fills in the ${...} parts.
+
+name: iogrid-vpn
+arch: ${IOGRID_ARCH}
+platform: linux
+version: ${IOGRID_VERSION}
+section: net
+priority: optional
+maintainer: iogrid <eng@iogrid.org>
+description: |
+  The VPN of ioGrid for this computer.
+  While it is on, everything that this computer sends goes out through a
+  computer of ioGrid. That one can belong to a private person who shares their
+  connection. It sees which servers you reach, as your internet provider does
+  without a VPN. What you read and write on websites with a lock stays closed to
+  it: https://iogrid.org/vpn#who-sees-what
+  .
+  Switch it on with "iogrid-vpn on", and off with "iogrid-vpn off".
+vendor: iogrid
+homepage: https://iogrid.org
+license: Apache-2.0
+
+# The program needs no library and no other program.
+contents:
+  - src: ${IOGRID_BIN}
+    dst: /usr/bin/iogrid-vpn
+    file_info:
+      mode: 0755
+
+  # The same file that "iogrid-vpn install" takes: vpn/computer/iogrid-vpn.service.
+  - src: ${IOGRID_UNIT}
+    dst: /usr/lib/systemd/system/iogrid-vpn.service
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: vpn/postinstall.sh
+  preremove: vpn/preremove.sh
+  postremove: vpn/postremove.sh
