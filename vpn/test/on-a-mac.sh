@@ -36,12 +36,15 @@ network() {
   scutil --dns; sudo pfctl -s rules 2>/dev/null; sudo pfctl -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null
   sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s Tables 2>/dev/null; sudo pfctl -s info 2>/dev/null | awk '/^Status/{print $2}'; ifconfig -l
 }
-watch() { # <file> <filter>
-  sudo tcpdump -n -i "$card" -l "$2" >"build/$1" 2>build/tcpdump.txt &
+watch() { # <file> <filter> [card]
+  sudo tcpdump -n -tt -i "${3:-$card}" -l "$2" >"build/$1" 2>build/tcpdump.txt &
   for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; grep -q listening build/tcpdump.txt && return; done
   echo "tcpdump does not begin"
 }
 unwatch() { sleep 2; sudo pkill tcpdump; sleep 0.5; } # it gets its packets once a second
+# macOS runs the QUIC of some programs outside its own network code, and the firewall sees none of that. With our rules
+# there a program gets no new connection of that kind, but one from before can still say goodbye. So that is counted alone.
+begun_since() { grep -E ' (IP|ARP)' "build/$1" | grep -v -E 'quic, protected|api\.iogrid\.org'; }
 
 part "where"
 sw_vers; uname -m; echo "card $card router $router; the screen belongs to $(stat -f %Su /dev/console), this is $me"
@@ -99,8 +102,8 @@ check "IPv6 is closed" test $rc != 0
 curl -s -m 60 -o /dev/null -w '20 MB through the tunnel: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=20000000'
 ping -c 2 -t 4 "$router" >/dev/null; check "the router answers as before" is $? "$pings"
 unwatch
-check "no name is asked past the tunnel" is "$(grep ' IP' build/names.txt | grep -v -c api.iogrid.org)" 0; head -5 build/names.txt
-check "no connection begins beside the tunnel" is "$(grep -c Flags build/past.txt)" 0; head -5 build/past.txt
+check "no name is asked past the tunnel" is "$(begun_since names.txt | wc -l | tr -d ' ')" 0; head -5 build/names.txt
+check "no connection begins beside the tunnel" is "$(begun_since past.txt | wc -l | tr -d ' ')" 0; head -5 build/past.txt
 
 part "a network that means ill"
 sudo route -n add 1.0.0.1/32 "$router" >/dev/null; sleep 6
@@ -118,7 +121,9 @@ part "a second network card"
 sudo ifconfig bridge77 create; sudo ifconfig bridge77 inet 10.77.0.1 netmask 255.255.255.0 up
 sudo route -n add -net 198.51.100.0/24 10.77.0.2 >/dev/null; sleep 7
 check "its network leads to some of the internet, and it is on all the same" is "$(field state)" on
-curl -s -m 4 -o /dev/null https://198.51.100.1/; check "what would go out there: refused" is $? 7
+route -n get 198.51.100.1 | grep -E 'gateway|interface'; watch second.txt "host 198.51.100.1 or arp" bridge77
+curl -s -m 4 -o /dev/null https://198.51.100.1/; rc=$?; nc -u -w 1 198.51.100.1 443 </dev/null; unwatch; echo "a program there: exit $rc"
+check "nothing goes out there, not even the question for its router" is "$rc $(grep -c . build/second.txt)" "$((rc ? rc : 1)) 0"; head -5 build/second.txt
 check "the rules are for that card too" grep -q 'on bridge77' <(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)
 sudo route -n delete -net 198.51.100.0/24 >/dev/null; sudo ifconfig bridge77 destroy; sleep 7
 check "the card has gone, and it is on" is "$(field state)" on
@@ -135,8 +140,8 @@ sudo pfctl -f /etc/pf.conf 2>/dev/null; sleep 7
 check "Apple's again: on" is "$(field state)" on
 
 part "the account of ioGrid's program"
-sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt
-check "5 MB come to it" grep -q '200, 5000000 bytes' build/5mb.txt
+sudo -u _iogrid curl -s -m 30 -r 0-4999999 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz | tee build/5mb.txt
+check "5 MB come to it" grep -q '206, 5000000 bytes' build/5mb.txt
 watch port.txt "udp and host 8.8.8.8"
 sudo -u _iogrid dig -b 0.0.0.0#45678 +time=3 +tries=1 +short @8.8.8.8 example.com >build/dig.txt; sleep 1; unwatch
 check "UDP works for it" grep -q '^[0-9]' build/dig.txt
@@ -219,10 +224,15 @@ network >build/killed.txt; check "everything is as before" diff build/before.txt
 
 part "off, and a program that had a connection open all the time"
 swiftc -O -o build/open test/open.swift && { OWN=$home build/open 16 >build/open.txt & sleep 4; }
-iogrid-vpn on "$first"; watch open-past.txt "src host $(ipconfig getifaddr "$card") and port 443 and not host $router"
+ours=$(dig +short +time=3 api.iogrid.org | awk '/^[0-9.]+$/{printf " and not host %s", $1}')
+watch open-past.txt "src host $(ipconfig getifaddr "$card") and port 443 and not host $router$ours"
+iogrid-vpn on "$first"; begun=$(now)
 read -r there _ < <(asks "$me") && check "on once more" isnt "$there" "$home"
 sleep 4; unwatch; check "the program goes out there too" is "$(tail -1 build/open.txt | awk '{print $2}')" another
-check "nothing of a connection from before goes out at the card" is "$(grep ' IP' build/open-past.txt | grep -v -c api.iogrid.org)" 0; head -5 build/open-past.txt
+echo "at the card: $(grep -c ' IP' build/open-past.txt) packets, and of them after it was on:"
+awk -v on="$begun" '$1 > on {printf "%.2f s %s\n", $1 - on, $0}' build/open-past.txt | cut -d' ' -f1,2,4- | tee build/goodbye.txt | head -20
+check "a connection from before says no more than goodbye there" test "$(grep -c . build/goodbye.txt)" -lt 6
+check "and none begins there" is "$(grep -c -v 'quic, protected' build/goodbye.txt)" 0
 begun=$(now); iogrid-vpn off; echo "after $(since "$begun")"; sleep 5
 echo "what its website saw: $(looked build/open.txt)"; grep "a new connection" build/open.txt
 check "and is back at the own address" is "$(tail -1 build/open.txt | awk '{print $2}')" own
