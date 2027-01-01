@@ -194,7 +194,9 @@ class WordsTest {
 
     @Test fun `counters are the sum of both computers, and no handshake is none`() {
         assertEquals(Counters(3, 30, 7), Counters.of("rx_bytes=1\ntx_bytes=10\nlast_handshake_time_sec=7\nrx_bytes=2\ntx_bytes=20\n"))
-        assertNull(Counters.of("last_handshake_time_sec=0\nrx_bytes=1\n").handshake)
+        assertNull(Counters.of("last_handshake_time_sec=0\nrx_bytes=1\n")!!.handshake)
+        // Nobody is named, or the engine is closed.
+        assertNull(Counters.of(""))
     }
 
     @Test fun `quiet is not lost, nor are empty words that nobody answers`() {

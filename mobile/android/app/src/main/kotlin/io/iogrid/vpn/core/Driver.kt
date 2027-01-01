@@ -56,6 +56,8 @@ data class Report(
     val sent: Long = 0,
     /** Somebody has asked for another place. Without that, a tunnel that moves has lost its computer. */
     val isAsked: Boolean = false,
+    /** Android has a tunnel of ours, so nothing leaves the phone beside it, also while nobody is at its other end. */
+    val holds: Boolean = false,
     /** Both ends have mixed in a second key that a quantum computer does not open. */
     val hasSecondKey: Boolean = false,
     /** The network of the phone cannot tell that this is a VPN. */
@@ -80,6 +82,10 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private var number = 0
     /** What the tunnel of Android has now: another address or another name server needs a new one. */
     private var opened: Pair<String, List<String>>? = null
+    /** Somebody is at the other end, as far as WireGuard has been told. */
+    private var hasPeer = false
+    /** The tunnel of Android has gone under WireGuard. */
+    private var isTorn = false
     /** What was counted before WireGuard began anew. */
     private var before = Counters()
     private var ends = Long.MAX_VALUE
@@ -119,6 +125,15 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     /** The phone has another network. */
     fun moved() {
         scope.launch { if (number > 0) wire.moved(number) }
+    }
+
+    /** Android has no tunnel of ours any more, although nobody has ended it. */
+    fun torn() {
+        scope.launch {
+            if (number <= 0) return@launch
+            isTorn = true
+            if (watch != null) mend()
+        }
     }
 
     private suspend fun begin(to: Order, stubborn: Boolean) {
@@ -169,6 +184,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
                 isLost = true
                 untried = null
                 single?.let { wire.prepare(number, it.settings(false)) }
+                hasPeer = false
                 isStraight = false
             }
             val old = order
@@ -187,7 +203,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             // It is still where it was, or looks for a way back there.
             told.update { it.copy(problem = error.problem) }
         } finally {
-            told.update { it.copy(phase = if (isLost) Phase.MOVING else Phase.ON, isAsked = false) }
+            told.update { it.copy(phase = if (isLost || isTorn) Phase.MOVING else Phase.ON, isAsked = false) }
         }
     }
 
@@ -237,33 +253,57 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     /** Gives WireGuard another way. First nobody is named: only when Android has let its sockets out does it speak. */
     private fun take(way: Way) {
         val settings = way.settings(isDisguised)
-        val needs = way.address to way.order.shield.servers
-        if (number <= 0 || opened != needs) {
-            val descriptor = ground.open(way.address, way.order.shield.servers)
-            count()
-            val fresh = if (descriptor < 0) -1 else wire.start(descriptor)
-            if (fresh <= 0) {
-                isLost = true
-                throw Trouble(Problem.BROKEN)
-            }
-            val old = number
-            number = fresh
-            opened = needs
-            before = Counters(told.value.received, told.value.sent)
-            if (old > 0) wire.stop(old)
+        if (number <= 0 || isTorn || opened != way.address to way.order.shield.servers) {
+            raise(way.address, way.order.shield.servers)
         } else {
             count()
             before = Counters(told.value.received, told.value.sent)
         }
+        hasPeer = false
         val sockets = wire.prepare(number, settings)
         if (sockets == null || !sockets.all(ground::protect) || wire.set(number, settings) < 0) {
-            // The way before has gone all the same.
+            // The way before has gone all the same, and this engine may be at its end.
             isLost = true
+            isTorn = true
             untried = null
             throw Trouble(Problem.BROKEN)
         }
+        hasPeer = true
         isStraight = way.first == null
         if (isStraight) single = way
+    }
+
+    /** A tunnel with nobody at its other end: what the phone sends ends in it, and nothing goes past it. */
+    private fun raise(address: String, servers: List<String>) {
+        count()
+        val fresh = wire.start(ground.open(address, servers))
+        // Android has put it in the place of the one before, also when WireGuard does not take it. So the old one is over.
+        val old = number
+        number = fresh.coerceAtLeast(0)
+        opened = if (number > 0) address to servers else null
+        before = Counters(told.value.received, told.value.sent)
+        hasPeer = false
+        isTorn = false
+        isStraight = false
+        untried = null
+        if (old > 0) wire.stop(old)
+        told.update { it.copy(holds = number > 0) }
+        if (number <= 0) {
+            isLost = true
+            throw Trouble(Problem.BROKEN)
+        }
+    }
+
+    /** The phone is closed again at once, and then a way is looked for. */
+    private fun mend() {
+        isLost = true
+        told.update { it.copy(phase = Phase.MOVING) }
+        val (address, servers) = opened ?: (NOWHERE to (order ?: return).shield.servers)
+        try {
+            raise(address, servers)
+        } catch (error: Trouble) {
+            if (error.problem.isFinal) stop(error.problem)
+        }
     }
 
     /**
@@ -275,10 +315,14 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private suspend fun handshake(way: Way, within: Long) {
         val begun = ground.clock()
         val since = ground.time() - 2
+        val mine = number
         var spoken = begun
         var pause = 1_500L
         while (ground.clock() - begun < within) {
-            if ((counters()?.handshake ?: 0) > since) return
+            val proven = counters()?.handshake ?: 0
+            // Who answers now answers WireGuard, and the phone has no part in it any more.
+            if (isTorn || number != mine) throw Trouble(Problem.BROKEN)
+            if (proven > since) return
             if (ground.clock() - spoken > pause) {
                 if (!way.order.isDisguised) isDisguised = !isDisguised
                 if (wire.set(number, way.settings(isDisguised)) < 0) throw Trouble(Problem.BROKEN)
@@ -303,31 +347,33 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         }
     }
 
-    /** Always somebody at the other end. */
+    /** Always a tunnel, and always somebody at the other end. */
     private suspend fun keepWatch() {
         var pulse = Pulse()
         var pause = 5_000L
         var tick = 0
         while (scope.isActive) {
             delay(1_000)
+            tick++
             count()
-            if (++tick % 5 != 0) continue
+            if (isTorn || number <= 0 && tick % 5 == 0) mend()
+            if (tick % 5 != 0) continue
             // An order is being carried out, or the phone itself has no internet.
             if (work?.isActive == true || !ground.isOnline) continue
-            val now = counters() ?: continue
             val order = order ?: continue
+            val now = counters()
             val late = untried
-            if (isLost && now.handshake != null && late != null) {
+            if (isLost && now?.handshake != null && late != null) {
                 arrived(late)
                 pulse = Pulse()
-            } else if (pulse.isLost(now, ground.clock())) {
+            } else if (now != null && pulse.isLost(now, ground.clock())) {
                 isLost = true
             }
             if (isLost) told.update { it.copy(phase = Phase.MOVING) }
             // Two computers that nobody wants any more: our server had no answer when somebody switched them off.
             if (!isLost && ground.clock() <= ends && (order.entry != null || told.value.entry == null)) continue
             if (isLost) turn++
-            val search = scope.launch {
+            work = scope.launch {
                 pause = try {
                     move(order, isAsked = false)
                     pulse = Pulse()
@@ -337,8 +383,6 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
                     (pause * 2).coerceAtMost(20_000)
                 }
             }
-            work = search
-            search.join()
         }
     }
 
@@ -347,13 +391,21 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         told.update { it.copy(received = before.received + now.received, sent = before.sent + now.sent) }
     }
 
-    private fun counters(): Counters? = if (number > 0) wire.counters(number)?.let(Counters::of) else null
+    private fun counters(): Counters? {
+        val now = if (number > 0) wire.counters(number)?.let(Counters::of) else null
+        // WireGuard closes itself when it cannot read from the tunnel any more, and then its report names nobody.
+        if (now == null && hasPeer) isTorn = true
+        return now
+    }
 
     private fun close() {
         if (number > 0) wire.stop(number)
         number = 0
         opened = null
+        hasPeer = false
+        isTorn = false
         before = Counters()
+        told.update { it.copy(holds = false) }
     }
 
     private fun halt(why: Problem?) {
@@ -373,5 +425,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private companion object {
         /** A way is good for 24 hours at our server. */
         const val LASTS = 23 * 3_600_000L
+
+        /** The phone in a tunnel that leads nowhere yet. */
+        const val NOWHERE = "10.66.0.1"
     }
 }

@@ -3,8 +3,12 @@ package io.iogrid.vpn.core
 /** WireGuard's own counters, out of the text in which the engine gives them. */
 data class Counters(val received: Long = 0, val sent: Long = 0, val handshake: Long? = null) {
     companion object {
-        /** [handshake] is in seconds since 1970: when the other side last proved who it is. Never: null. */
-        fun of(text: String): Counters {
+        /**
+         * [handshake] is in seconds since 1970: when the other side last proved who it is. Never: null.
+         * No counters at all: nobody is at the other end, or the engine is closed.
+         */
+        fun of(text: String): Counters? {
+            if ("rx_bytes=" !in text) return null
             var received = 0L
             var sent = 0L
             var handshake: Long? = null

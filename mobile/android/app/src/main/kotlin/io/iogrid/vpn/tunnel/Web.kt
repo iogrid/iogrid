@@ -40,12 +40,15 @@ class Ways private constructor(context: Context) {
     /** null: the phone is offline. */
     val best: StateFlow<Network?> = told
 
-    private val tunnel = MutableStateFlow<Network?>(null)
+    private val toldTunnel = MutableStateFlow<Network?>(null)
 
     /**
      * The tunnel, as a network, from the moment when Android says that it can be used. It is the active one a fifth of a second
-     * sooner, and what is asked then goes past it. null: not in five seconds.
+     * sooner, and what is asked then goes past it.
      */
+    val tunnel: StateFlow<Network?> = toldTunnel
+
+    /** null: not in five seconds. */
     suspend fun inside(): Network? = withTimeoutOrNull(5_000) { tunnel.filterNotNull().first() }
 
     init {
@@ -58,8 +61,8 @@ class Ways private constructor(context: Context) {
         val inside = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_VPN)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
         manager.registerNetworkCallback(inside, object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { tunnel.value = network }
-            override fun onLost(network: Network) { tunnel.compareAndSet(network, null) }
+            override fun onAvailable(network: Network) { toldTunnel.value = network }
+            override fun onLost(network: Network) { toldTunnel.compareAndSet(network, null) }
         })
     }
 

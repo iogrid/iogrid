@@ -33,6 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -131,6 +132,14 @@ class TunnelService : VpnService(), Ground {
         Vpn.running = this
         bindService(Intent(this, Keeper::class.java).putExtras(Bundle().apply { putBinder(Keeper.LIFE, life) }), keeping, BIND_AUTO_CREATE)
         scope.launch { ways.best.filterNotNull().distinctUntilChanged().drop(1).collect { driver.moved() } }
+        scope.launch {
+            // While a new tunnel takes the place of the one before there may be none for a moment.
+            ways.tunnel.collectLatest { there ->
+                if (there != null || !driver.report.value.holds) return@collectLatest
+                delay(2_000)
+                driver.torn()
+            }
+        }
         scope.launch {
             var last = Report()
             driver.report.drop(1).collect { now ->
