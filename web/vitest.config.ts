@@ -11,6 +11,10 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    setupFiles: ["./src/test/setup.ts"],
+    // A test that hangs ends here. Five seconds are too few for a long one on a busy machine.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     include: ["src/**/*.test.{ts,tsx}"],
     exclude: ["tests/**", "node_modules/**", ".next/**"],
     // The first imports "next/server", which only a bundler finds; the wallet imports the

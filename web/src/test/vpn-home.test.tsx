@@ -69,6 +69,7 @@ beforeEach(() => {
   home = { on: true, not_offered_in: ["AE", "OM"], gb_a_day: 10, computers: [study()], devices: [] };
   vi.stubGlobal("fetch", fetched);
   on(IPHONE);
+  isAt("Europe/Berlin"); // whoever runs this can sit in a country of the list
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.open = true;
@@ -167,7 +168,7 @@ describe("the page", () => {
     await says("We do not offer the VPN where you are.");
     offersNothing();
     cleanup();
-    vi.restoreAllMocks();
+    isAt("Europe/Berlin");
     home!.computers = [study({ offered: false })];
     render(<ThroughHome />);
     await says("We do not offer the VPN where your computer is.");
