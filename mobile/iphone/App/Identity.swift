@@ -107,12 +107,12 @@ enum Keychain {
         SecItemUpdate(query(name) as CFDictionary, how as CFDictionary)
     }
 
+    /// What lay there stays until the new one is in its place: the app can end at any moment, and some of it is paid for.
     static func keep(_ text: String, as name: String) {
-        let add = query(name).merging([
-            kSecValueData: Data(text.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        ]) { $1 }
-        SecItemDelete(query(name) as CFDictionary)
-        SecItemAdd(add as CFDictionary, nil)
+        let new: [CFString: Any] = [kSecValueData: Data(text.utf8), kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if SecItemUpdate(query(name) as CFDictionary, new as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(query(name).merging(new) { $1 } as CFDictionary, nil)
+        }
     }
 
     static func remove(_ name: String) { SecItemDelete(query(name) as CFDictionary) }

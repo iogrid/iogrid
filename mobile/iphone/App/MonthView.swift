@@ -9,6 +9,7 @@ struct MonthCodeView: View {
     @State private var isCopied = false
     @State private var isAsking = false
     @State private var chosen: Plan.Device?
+    @State private var isRenewing = Pictures.scene == "month-new"
     @State private var trouble: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -33,13 +34,18 @@ struct MonthCodeView: View {
                 Section {
                     ForEach(devices) { one in
                         DeviceRow(device: one) {
-                            // Alone on the month, this iPhone would take the code with it.
+                            // Alone on the month, this iPhone would leave it to nobody.
                             if devices.count > 1 { Button("Take off") { (chosen, isAsking) = (one, true) } }
                         }
                     }
                 } header: { Text("\(devices.count) of 5 devices") } footer: {
                     if let trouble { Text(trouble).foregroundStyle(Color.trouble) } else {
                         Text("Show the code only to your own devices: whoever has it can use your month.")
+                    }
+                }
+                Section { Button("New code") { isRenewing = true }.disabled(pass.isRenewing) } footer: {
+                    if pass.isRenewing { Text("The next month that you pay has a new code. This month keeps the one above.") } else {
+                        Text("Does somebody have your code who should not? Then the next month that you pay can have a new one.")
                     }
                 }
             }
@@ -49,6 +55,9 @@ struct MonthCodeView: View {
         } message: { one in
             Text("\(one.name) \(one.mark): it then has its free 2 GB again. To bring it back, enter the code there.")
         }
+        .confirmationDialog("A new code for the next month?", isPresented: $isRenewing, titleVisibility: .visible) {
+            Button("New code") { do { try pass.renew() } catch { trouble = said(error) } }
+        } message: { Text("Your other devices need it when that month begins. This month keeps its code.") }
         .onChange(of: pass.code) { _, now in if now == nil { dismiss() } }
         .animation(.smooth, value: pass.plan)
         .sensoryFeedback(.success, trigger: pass.plan?.devices?.count ?? 0) { $1 > $0 }
@@ -92,13 +101,20 @@ struct MonthCodeView: View {
 /// Another device has it: here somebody enters its code.
 struct MonthEntryView: View {
     @State private var pass = Pass.shared
-    @State private var text = ""
+    /// A month was paid here with it, and this iPhone is not on that month.
+    private let own: MonthCode?
+    @State private var text: String
     @State private var isBusy = false
     @State private var isScanning = false
     @State private var trouble: String?
     /// Who is on the month, when there is no place for this one.
     @State private var full = Pictures.scene == "month-full" ? Pass.shared.plan?.devices ?? [] : []
     @Environment(\.dismiss) private var dismiss
+
+    init(own: MonthCode? = nil) {
+        self.own = own
+        _text = State(initialValue: own?.shown ?? "")
+    }
 
     var body: some View {
         Panel(title: "Your month") {
@@ -114,7 +130,9 @@ struct MonthEntryView: View {
                 }
                 .disabled(MonthCode(text) == nil || isBusy)
             } footer: {
-                if let trouble { Text(trouble).foregroundStyle(Color.trouble) } else {
+                if let trouble { Text(trouble).foregroundStyle(Color.trouble) } else if own != nil {
+                    Text("You keep this code, also when somebody takes this iPhone off the month.")
+                } else {
                     Text("The device that has the month shows its code: open the wallet there, and choose “Use this month on another device”.")
                 }
             }
