@@ -126,10 +126,9 @@ func (c monthCode) secrets() []string {
 	return all
 }
 
-// device is what the other devices of a month call this one. It is the same in all months of one code.
-func (c monthCode) device(customer uuid.UUID) string {
-	return fingerprint("device", customer.String(), string(c))[:16]
-}
+// nameOf is what the devices of a month call the one that has this place. It is not made from the customer: his number has
+// 16 digits, so somebody who knows all the rest of a fingerprint tries them all, and the number is all that his VPN asks for.
+func nameOf(place string) string { return fingerprint("device", place)[:16] }
 
 // opened is under which fingerprint a month is opened: that of its first place.
 func opened(secret string) string { return fingerprint("used", secret) }
@@ -187,8 +186,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 	// Whoever hangs up now would have a month that is used up and not written down.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
-	code := monthCode(in.Secret)
-	secrets := code.secrets()
+	secrets := monthCode(in.Secret).secrets()
 	var first []string
 	for _, secret := range secrets {
 		first = append(first, opened(secret))
@@ -203,7 +201,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		if n > 0 {
 			// Before it opens another one: whoever has no place here does not get the first one there.
 			if on, err = m.st.JoinMonths(ctx, customer, placesOf(secrets[:n]), in.Kind, in.Back); err != nil {
-				m.noPlace(w, r, err, code.list(on, customer))
+				m.noPlace(w, r, err, listOf(on, customer))
 				return
 			}
 		}
@@ -235,7 +233,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		respondFault(w, r, fmt.Errorf("a paid month is not written down: %w", err))
 		return
 	}
-	m.answer(w, r, customer, &monthAnswer{Months: n, Devices: code.list(on, customer)})
+	m.answer(w, r, customer, &monthAnswer{Months: n, Devices: listOf(on, customer)})
 }
 
 // open opens one month, if it is paid, and it follows the one that after names.
@@ -258,11 +256,12 @@ func (m monthRoutes) takeOff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	code := monthCode(in.Secret)
-	if in.Device == "" {
-		in.Device = code.device(customer)
-	}
-	found, err := m.st.TakeOffMonths(r.Context(), placesOf(code.secrets()), func(one uuid.UUID) bool { return code.device(one) == in.Device })
+	found, err := m.st.TakeOffMonths(r.Context(), placesOf(monthCode(in.Secret).secrets()), func(one store.MonthDevice) bool {
+		if in.Device == "" {
+			return one.Customer == customer
+		}
+		return nameOf(one.Place) == in.Device
+	})
 	switch {
 	case err != nil:
 		respondFault(w, r, err)
@@ -305,10 +304,10 @@ type listedDevice struct {
 	This   bool   `json:"this"` // the one that asks
 }
 
-func (c monthCode) list(on []store.MonthDevice, customer uuid.UUID) []listedDevice {
+func listOf(on []store.MonthDevice, customer uuid.UUID) []listedDevice {
 	all := make([]listedDevice, 0, len(on))
 	for _, one := range on {
-		all = append(all, listedDevice{c.device(one.Customer), one.Kind, one.Customer == customer})
+		all = append(all, listedDevice{nameOf(one.Place), one.Kind, one.Customer == customer})
 	}
 	return all
 }

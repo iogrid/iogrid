@@ -26,7 +26,7 @@ Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_
 
 | Answer | Meaning |
 |---|---|
-| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `devices`: `[{"device", "kind", "this"}]` |
+| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it |
 | `404` | Nobody has paid a month with this code |
 | `409` `taken_off` | This device was taken off. Drop the code. When a person enters it again, send `"back": true` |
 | `409` `month_full` | Five use it. `devices` says which: let the person choose one to take off, then ask again |

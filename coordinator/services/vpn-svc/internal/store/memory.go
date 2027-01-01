@@ -636,27 +636,32 @@ func (m *Memory) JoinMonths(_ context.Context, customer uuid.UUID, months [][]st
 }
 
 // TakeOffMonths implements Store.
-func (m *Memory) TakeOffMonths(_ context.Context, months [][]string, which func(customer uuid.UUID) bool) (found bool, err error) {
+func (m *Memory) TakeOffMonths(_ context.Context, months [][]string, which func(MonthDevice) bool) (found bool, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now, off := time.Now(), uuid.Nil
-	for _, places := range months {
-		for _, used := range places {
-			one, known := m.months[used]
-			if !known || !which(one.customer) || one.endsOn.Before(utcToday()) {
-				continue
-			}
-			if found = true; one.off == nil {
-				one.off, off = &now, one.customer
-				m.months[used] = one
-			}
+	all := slices.Concat(months...)
+	var customer uuid.UUID
+	for _, used := range all {
+		if one, known := m.months[used]; known && which(one.device()) {
+			customer = one.customer
 		}
 	}
-	if off == uuid.Nil || !m.paidUntil(off).IsZero() {
+	now, off := time.Now(), false
+	for _, used := range all {
+		one, known := m.months[used]
+		if !known || one.customer != customer || one.endsOn.Before(utcToday()) {
+			continue
+		}
+		if found = true; one.off == nil {
+			one.off, off = &now, true
+			m.months[used] = one
+		}
+	}
+	if !off || !m.paidUntil(customer).IsZero() {
 		return found, nil
 	}
 	for _, s := range m.sessions {
-		if s.CustomerID == off && s.TerminatedAt == nil {
+		if s.CustomerID == customer && s.TerminatedAt == nil {
 			s.TerminatedAt, s.ExitReason, s.State = &now, ExitReasonTakenOff, pb.VpnSessionState_VPN_SESSION_STATE_TERMINATING
 		}
 	}

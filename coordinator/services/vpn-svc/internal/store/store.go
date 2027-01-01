@@ -281,8 +281,9 @@ type Store interface {
 	// off gets ErrTakenOff, unless it is to come back.
 	JoinMonths(ctx context.Context, customer uuid.UUID, months [][]string, kind string, back bool) ([]MonthDevice, error)
 
-	// TakeOffMonths takes a device off the same months and ends its connections. found is false when it has no place there.
-	TakeOffMonths(ctx context.Context, months [][]string, which func(customer uuid.UUID) bool) (found bool, err error)
+	// TakeOffMonths takes a device off all of the same months and ends its connections. which knows it by one of its
+	// places. found is false when it has none there.
+	TakeOffMonths(ctx context.Context, months [][]string, which func(MonthDevice) bool) (found bool, err error)
 
 	// TakeSecondKey returns what the provider has answered to SecondKeyAsk, "" if it has not. In both cases nobody asks
 	// any more, so an answer that comes later is refused, and nothing of the question or the answer is kept.

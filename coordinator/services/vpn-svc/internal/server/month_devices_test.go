@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 )
 
@@ -21,6 +19,16 @@ type onMonth struct {
 	Used      uint64         `json:"used_bytes"`
 	Months    int            `json:"months"`
 	Devices   []listedDevice `json:"devices"`
+}
+
+// mine is what the others call the one that has asked.
+func (o onMonth) mine() string {
+	for _, one := range o.Devices {
+		if one.This {
+			return one.Device
+		}
+	}
+	return ""
 }
 
 func (m months) ask(t *testing.T, path string, body map[string]any, want int) (out onMonth) {
@@ -135,11 +143,11 @@ func TestMonthDevices_AMonthThatOneBuysIsThereForAll(t *testing.T) {
 	m.pay(aSecret)
 	first := m.join(t, aDevice(0), http.StatusOK)
 	m.join(t, aDevice(1), http.StatusOK)
-	m.join(t, aDevice(2), http.StatusOK)
+	third := m.join(t, aDevice(2), http.StatusOK).mine()
 
 	m.pay(fingerprint("next", aSecret))
 	// The third one has the secret still, but nobody there wants it to go on.
-	m.ask(t, pathTakeOff, map[string]any{"api_key": aDevice(0), "secret": aSecret, "device": monthCode(aSecret).device(m.customer(t, aDevice(2)))}, http.StatusNoContent)
+	m.ask(t, pathTakeOff, map[string]any{"api_key": aDevice(0), "secret": aSecret, "device": third}, http.StatusNoContent)
 	for _, n := range []int{1, 0} {
 		got := m.join(t, aDevice(n), http.StatusOK)
 		if got.Months != 2 || !got.PaidUntil.Equal(first.PaidUntil.AddDate(0, 0, store.MonthDays)) {
@@ -154,16 +162,25 @@ func TestMonthDevices_AMonthThatOneBuysIsThereForAll(t *testing.T) {
 	if late.PaidUntil != nil {
 		t.Errorf("a month that begins later gives the days before it: until %v", late.PaidUntil)
 	}
+	// Whoever is taken off the one that runs is off the next one, where he has another name.
+	second := m.join(t, aDevice(1), http.StatusOK).mine()
+	m.ask(t, pathTakeOff, map[string]any{"api_key": aDevice(0), "secret": aSecret, "device": second}, http.StatusNoContent)
+	if off := m.ask(t, pathMonths, map[string]any{"api_key": aDevice(1), "secret": fingerprint("next", aSecret)}, http.StatusConflict); off.Code != codeTakenOff {
+		t.Errorf("taken off this month, and on the next one: %+v", off)
+	}
 }
 
-// customer is whose key it is.
-func (m months) customer(t *testing.T, key string) uuid.UUID {
-	t.Helper()
-	got, err := m.keys.Validate(context.Background(), key)
-	if err != nil {
-		t.Fatal(err)
+// Whoever reads the list has the secret as well. So two customers on the same place of the same month have the same name.
+func TestMonthDevices_ANameSaysNothingOfWhoseItIs(t *testing.T) {
+	var names [2]string
+	for i := range names {
+		m := bootMonths(t)
+		m.pay(aSecret)
+		names[i] = m.join(t, aDevice(i), http.StatusOK).mine()
 	}
-	return uuid.MustParse(got.Customer)
+	if names[0] == "" || names[0] != names[1] {
+		t.Errorf("the name of a device follows from its customer: %q", names)
+	}
 }
 
 // Whoever began under the old claim and had no answer finishes, and nobody else does it for him.
@@ -237,7 +254,7 @@ func TestMonthDevices_WhatIsRefused(t *testing.T) {
 	m.join(t, keyOne, http.StatusOK)
 	m.ask(t, pathMonths, map[string]any{"api_key": keyOne, "secret": aSecret, "kind": "Ann's phone"}, http.StatusBadRequest)
 	m.ask(t, pathTakeOff, map[string]any{"api_key": keyTwo, "secret": aSecret}, http.StatusNotFound)
-	m.ask(t, pathTakeOff, map[string]any{"api_key": keyTwo, "secret": fingerprint("other", aSecret), "device": monthCode(aSecret).device(m.one)}, http.StatusNotFound)
+	m.ask(t, pathTakeOff, map[string]any{"api_key": keyTwo, "secret": fingerprint("other", aSecret), "device": nameOf(opened(aSecret))}, http.StatusNotFound)
 	m.ask(t, pathTakeOff, map[string]any{"api_key": "made-up", "secret": aSecret}, http.StatusUnauthorized)
 	m.ask(t, pathTakeOff, map[string]any{"secret": aSecret}, http.StatusBadRequest)
 	m.join(t, keyOne, http.StatusOK)

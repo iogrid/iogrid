@@ -48,7 +48,6 @@ type months struct {
 	url  string
 	st   store.Store
 	paid paidMonths
-	keys APIKeyValidator
 	one  uuid.UUID
 }
 
@@ -71,7 +70,6 @@ func bootMonthsOn(t *testing.T, between func(store.Store) store.Store) months {
 	for n := range 20 {
 		v.valid[aDevice(n)] = free(uuid.New())
 	}
-	m.keys = v
 	r := chi.NewRouter()
 	if err := MountGuarded(r, between(m.st), slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil,
 		Access{ServiceToken: svcToken, Customers: v, Months: m.paid}); err != nil {

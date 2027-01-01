@@ -90,7 +90,7 @@ func TestMonthDevices_FiveOfManyWhileOthersAreTakenOff(t *testing.T) {
 					if err != nil && !errors.Is(err, ErrMonthFull) || len(on) > MonthDevices {
 						t.Errorf("%d devices on the month, %v", len(on), err)
 					}
-					if _, err := p.TakeOffMonths(t.Context(), months, func(one uuid.UUID) bool { return one == device }); err != nil {
+					if _, err := p.TakeOffMonths(t.Context(), months, func(one MonthDevice) bool { return one.Customer == device }); err != nil {
 						t.Error(err)
 					}
 				}
@@ -108,7 +108,7 @@ func TestMonthDevices_FiveOfManyWhileOthersAreTakenOff(t *testing.T) {
 		if _, err := p.JoinMonths(t.Context(), device, months, "", true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.TakeOffMonths(t.Context(), months, func(one uuid.UUID) bool { return one == device }); err != nil {
+		if _, err := p.TakeOffMonths(t.Context(), months, func(one MonthDevice) bool { return one.Customer == device }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -162,7 +162,7 @@ func TestMonthDevices_MonthsThatFollowEachOther(t *testing.T) {
 		t.Errorf("a month that begins in 30 days is paid until %v now", until)
 	}
 	// Off the first one is off the second one too, and off what comes after, until somebody brings the device back.
-	if found, err := p.TakeOffMonths(t.Context(), months, func(one uuid.UUID) bool { return one == ann }); err != nil || !found {
+	if found, err := p.TakeOffMonths(t.Context(), months, func(one MonthDevice) bool { return one.Place == first[0] }); err != nil || !found {
 		t.Fatalf("taken off: %v, %v", found, err)
 	}
 	if err := p.AddMonth(t.Context(), bob, first[2], first[1], ""); err != nil {
@@ -191,7 +191,7 @@ func TestMonthDevices_TakenOff(t *testing.T) {
 	}
 	hers, his := connect(ann), connect(bob)
 	add(t, tr, machine, uuid.New(), 1, Measured{SessionID: hers, BytesIn: 100})
-	isBob := func(one uuid.UUID) bool { return one == bob }
+	isBob := func(one MonthDevice) bool { return one.Customer == bob }
 	add(t, tr, machine, uuid.New(), 1, Measured{SessionID: his, BytesIn: 1000})
 	if found, err := p.TakeOffMonths(t.Context(), months, isBob); err != nil || !found {
 		t.Fatalf("taken off: %v, %v", found, err)
@@ -240,7 +240,7 @@ func TestMonthDevices_TakenOffWhileItConnects(t *testing.T) {
 			wg.Go(func() { ids[i] = connect(ann) })
 		}
 		wg.Go(func() {
-			if found, err := p.TakeOffMonths(t.Context(), months, func(one uuid.UUID) bool { return one == ann }); err != nil || !found {
+			if found, err := p.TakeOffMonths(t.Context(), months, func(one MonthDevice) bool { return one.Customer == ann }); err != nil || !found {
 				t.Errorf("taken off: %v, %v", found, err)
 			}
 		})

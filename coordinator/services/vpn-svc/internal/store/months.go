@@ -49,6 +49,7 @@ var (
 type MonthDevice struct {
 	Customer uuid.UUID
 	Kind     string
+	Place    string // its fingerprint
 }
 
 // monthRow is one device on one paid month.
@@ -59,6 +60,8 @@ type monthRow struct {
 	off      *time.Time // since when the device is taken off
 	kind     string
 }
+
+func (r monthRow) device() MonthDevice { return MonthDevice{r.customer, r.kind, r.used} }
 
 func utcToday() time.Time { return time.Now().UTC().Truncate(24 * time.Hour) }
 
@@ -111,7 +114,7 @@ newest:
 				mine = row
 			}
 			if taken && row.off == nil {
-				devices = append(devices, MonthDevice{row.customer, row.kind})
+				devices = append(devices, row.device())
 			}
 		}
 		var no error
@@ -124,7 +127,7 @@ newest:
 		}
 		if no == nil && (mine.off != nil || kind != "" && kind != mine.kind) {
 			if mine.off != nil {
-				devices = append(devices, MonthDevice{customer, kind})
+				devices = append(devices, MonthDevice{customer, kind, mine.used})
 			}
 			mine.off, mine.kind = nil, kind
 			write = append(write, mine)
@@ -216,13 +219,18 @@ func (p *Postgres) JoinMonths(ctx context.Context, customer uuid.UUID, months []
 }
 
 // TakeOffMonths implements Store.
-func (p *Postgres) TakeOffMonths(ctx context.Context, months [][]string, which func(customer uuid.UUID) bool) (found bool, err error) {
+func (p *Postgres) TakeOffMonths(ctx context.Context, months [][]string, which func(MonthDevice) bool) (found bool, err error) {
 	err = p.inMonths(ctx, months, func(tx pgx.Tx, rows map[string]monthRow) error {
-		var used []string
 		var customer uuid.UUID
 		for _, r := range rows {
-			if which(r.customer) && !r.endsOn.Before(utcToday()) {
-				used, customer = append(used, r.used), r.customer
+			if which(r.device()) {
+				customer = r.customer
+			}
+		}
+		var used []string
+		for _, r := range rows {
+			if r.customer == customer && !r.endsOn.Before(utcToday()) {
+				used = append(used, r.used)
 			}
 		}
 		if found = len(used) > 0; !found {
