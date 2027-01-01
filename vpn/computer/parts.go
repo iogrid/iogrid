@@ -50,22 +50,24 @@ type line struct {
 }
 
 // stands: the table leads the whole internet into the tunnel. A network may send routes along that are narrower than
-// ours, and so may another VPN. Those to the card of the computer do not count: there the firewall lets nothing out.
-func stands(table []line, turn, tunnel, card int) bool {
+// ours, and so may another VPN. Those to the cards of the computer do not count: there the firewall lets nothing out.
+func stands(table []line, turn, tunnel int, cards ...int) bool {
 	v4, v6 := parts(turn)
 	missing := map[netip.Prefix]bool{}
 	for _, text := range append(v4, v6...) {
 		missing[netip.MustParsePrefix(text)] = true
 	}
 	for _, l := range table {
-		switch {
-		case l.card == tunnel:
+		if l.card == tunnel {
 			delete(missing, l.to)
-		case l.card != card && isPublic(l.to):
-			return false
 		}
 	}
-	return len(missing) == 0
+	return len(missing) == 0 && isFree(table, append(cards, tunnel)...)
+}
+
+// isFree: no other card than these has a way for some of the internet.
+func isFree(table []line, cards ...int) bool {
+	return !slices.ContainsFunc(table, func(l line) bool { return !slices.Contains(cards, l.card) && isPublic(l.to) })
 }
 
 // ofCard are the parts that lead to this card. Another VPN may have the same ones, and those are not ours to delete.
@@ -98,6 +100,11 @@ func isPublic(p netip.Prefix) bool {
 		l := netip.MustParsePrefix(text)
 		return l.Bits() <= p.Bits() && l.Contains(p.Addr())
 	})
+}
+
+// isOut: one computer on the internet has this address.
+func isOut(a netip.Addr) bool {
+	return a.IsGlobalUnicast() && isPublic(netip.PrefixFrom(a, a.BitLen()))
 }
 
 func prefix(a uint32, bits int) string {
