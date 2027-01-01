@@ -17,6 +17,7 @@ function Invoke-Msi([string]$what, [string]$msi, [string]$why) {
     $null = $run.Handle
     $ended = $run.WaitForExit(90000)
     Copy-Item logs\now.log "logs\$Round-$script:n.log" -ErrorAction SilentlyContinue
+    Get-ChildItem $env:ProgramData\iogrid -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName "logs\$Round-$script:n-$($_.Name)" -ErrorAction SilentlyContinue }
     Write-Host "$([DateTime]::UtcNow.ToString('HH:mm:ss')) ${name}: $(if ($ended) { "ended with $($run.ExitCode)" } else { 'DID NOT END' }) after $([int]$clock.Elapsed.TotalSeconds) s"
     if (-not $ended) {
         throw "$name did not end"
@@ -60,7 +61,7 @@ $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
 Set-Phase "round $Round asks for the status"
 for ($i = 0; $i -lt 30; $i++) { & $program status | Out-Null; if ($LASTEXITCODE -eq 4) { break }; Start-Sleep 1 }
 if ($LASTEXITCODE -ne 4) { throw 'it does not run' }
-if ($env:KIND -eq 'ours') {
+if ($env:KIND -ne 'standin') {
 $updater = Join-Path $env:ProgramFiles 'iogrid\iogrid-update.exe'
 Copy-Item $program $updater
 Set-Phase "round $Round starts the job for new versions"

@@ -2,13 +2,13 @@
 # and which of our processes are there. The other one stops Windows itself with a memory dump when a phase lasts
 # too long. What was seen is handed in after the next start of the machine (try/boot.ps1).
 if (-not ('Watch.It' -as [type])) {
-    Add-Type -ReferencedAssemblies System.Net.Http, System.Net.Primitives, System.Linq, System.Diagnostics.Process, System.ComponentModel.Primitives, System.Collections, System.Threading, System.Runtime, System.Runtime.InteropServices, System.Console, System.Private.Uri -TypeDefinition @'
+    Add-Type -TypeDefinition @'
 using System; using System.Diagnostics; using System.IO; using System.Linq; using System.Net.Http; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 namespace Watch {
 public static class It {
     [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, bool on, bool thread, out bool before);
     [DllImport("ntdll.dll")] static extern int NtRaiseHardError(uint status, uint n, uint mask, IntPtr parameters, uint option, out uint response);
-    static volatile string phase = "begins"; static long since = Environment.TickCount64; static int limit;
+    static long net = Environment.TickCount64; static volatile string phase = "begins"; static long since = Environment.TickCount64; static int limit;
     static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
     static string E(string name) { return Environment.GetEnvironmentVariable(name); }
     // Says it at once, and waits for no answer.
@@ -32,7 +32,8 @@ public static class It {
                     now = string.Join(" ", Process.GetProcesses().Where(p => p.ProcessName.StartsWith("iogrid") || p.ProcessName == "msiexec" || p.ProcessName == "answer" || p.ProcessName == "powershell")
                         .Select(p => { try { return p.ProcessName + ":" + p.Id + ":" + p.Threads.Count; } catch { return p.ProcessName + ":" + p.Id; } }));
                 } catch (Exception e) { now = e.Message; }
-                var line = phase + " | " + now;
+                var dark = Environment.TickCount64 - Interlocked.Read(ref net);
+                var line = phase + " | " + now + (dark > 12000 ? " | NO NETWORK for " + dark / 5000 * 5 + " s" : "");
                 var bytes = Encoding.UTF8.GetBytes(DateTime.UtcNow.ToString("HH:mm:ss.fff") + " " + (line == last ? "=" : line) + "\n");
                 last = line;
                 to.Write(bytes, 0, bytes.Length); to.Flush(true);
@@ -40,7 +41,14 @@ public static class It {
             }
         });
         writes.IsBackground = true; writes.Priority = ThreadPriority.Highest; writes.Start();
-        var ends = new Thread(() => { while (true) { Thread.Sleep(1000); if (For() > limit * 1000L) Fall(); } });
+        var calls = new Thread(() => { while (true) {
+            try {
+                using (var s = new System.Net.Sockets.TcpClient()) { if (s.ConnectAsync("api.github.com", 443).Wait(5000)) Interlocked.Exchange(ref net, Environment.TickCount64); }
+            } catch { }
+            Thread.Sleep(3000);
+        } });
+        calls.IsBackground = true; calls.Start();
+        var ends = new Thread(() => { while (true) { Thread.Sleep(1000); if (For() > limit * 1000L || Environment.TickCount64 - Interlocked.Read(ref net) > 60000) Fall(); } });
         ends.IsBackground = true; ends.Priority = ThreadPriority.Highest; ends.Start();
     }
 }}

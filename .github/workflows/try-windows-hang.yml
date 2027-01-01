@@ -23,18 +23,18 @@ jobs:
           - { leg: none-4, kind: none }
           - { leg: none-5, kind: none }
           - { leg: none-6, kind: none }
-          - { leg: none-7, kind: none }
-          - { leg: none-8, kind: none }
-          - { leg: none-9, kind: none }
-          - { leg: none-10, kind: none }
-          - { leg: none-11, kind: none }
-          - { leg: none-12, kind: none }
           - { leg: standin-1, kind: standin }
           - { leg: standin-2, kind: standin }
           - { leg: standin-3, kind: standin }
           - { leg: standin-4, kind: standin }
           - { leg: standin-5, kind: standin }
           - { leg: standin-6, kind: standin }
+          - { leg: ours-1, kind: ours }
+          - { leg: ours-2, kind: ours }
+          - { leg: ours-3, kind: ours }
+          - { leg: offline-1, kind: offline }
+          - { leg: offline-2, kind: offline }
+          - { leg: offline-3, kind: offline }
     defaults: { run: { shell: pwsh } }
     env:
       LEG: ${{ matrix.leg }}
@@ -44,13 +44,13 @@ jobs:
       - name: Prepare
         run: try/boot.ps1 -Prepare
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.kind == 'ours'
+        if: matrix.kind == 'ours' || matrix.kind == 'offline'
         with:
           name: iogridd-windows-amd64.exe
           run-id: "53062643636"
           github-token: ${{ github.token }}
       - name: A stand-in for our program
-        if: matrix.kind != 'ours'
+        if: matrix.kind == 'none' || matrix.kind == 'standin'
         run: |
           & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /platform:x64 /r:System.ServiceProcess.dll /out:iogridd-windows-amd64.exe try\standin.cs
       - name: WiX
@@ -63,6 +63,13 @@ jobs:
         run: |
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.20 -OutDir dist
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.21 -OutDir next
+      - name: Our program may not speak to the outside
+        if: matrix.kind == 'offline'
+        run: |
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled True -DefaultOutboundAction Allow
+          foreach ($name in 'iogridd.exe', 'iogrid-update.exe') {
+            New-NetFirewallRule -DisplayName $name -Direction Outbound -Program "C:\Program Files\iogrid\$name" -Action Block | Out-Null
+          }
       - name: Idle
         if: matrix.kind == 'none'
         env: { SAYS: "true" }
