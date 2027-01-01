@@ -28,13 +28,14 @@ Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_
 
 | Answer | Meaning |
 |---|---|
-| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `complete`: `false` while we do not know whether one more is paid; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it |
+| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `complete`: `false` while we do not know whether one more is paid; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it. No `paid_until` and an empty `devices`: the month of this code is over, and whoever enters it has to hear that |
 | `404` | Nobody has paid a month with this code |
 | `409` `taken_off` | This device was taken off. Stop using the code; only whoever has paid with it keeps it. When a person enters it again, send `"back": true` |
 | `409` `month_full` | Five use it. `devices` says which: let the person choose one to take off, then ask again |
 | `409` `month_worn_out` | Ten different ones have been on this month. The next month takes new ones |
+| `503` `too_many_new` | The key is new, and too many others from the same network have begun just now. Nothing is wrong with the phone or the code. Say: "Many are joining right now. Try again in a few minutes, or from another network." A paid month is not refused this way, except for a code with which a program makes keys without end. `POST /v1/vpn/sessions/mobile` has the same answer |
 
-Each `409` also has a `message` to show. The same call again changes nothing.
+Each refusal is JSON with a `code`, and a `message` to show. That of the `404` is `not_found`; a `404` without it is not ours and says nothing about the month. The same call again changes nothing.
 
 **`POST /v1/vpn/months/take-off`** `{"api_key", "secret": s1, "device"}`: takes that one off, and without `device` the one that asks. `204`, also when it was off already; `404`: it was never on this month. Its connections end at once.
 

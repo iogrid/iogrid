@@ -6,10 +6,13 @@ import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
 import { androidVpnDownloadUrl, apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
-import { guestOf, WHO_SEES_WHAT } from "@/lib/vpn";
+import { whoIsHere } from "@/lib/has-session";
+import { listed } from "@/lib/machine";
+import { deviceOf, LINUX_PAGE, LINUX_STEPS, WHO_SEES_WHAT } from "@/lib/vpn";
 import { AndroidSteps } from "@/outside/android-steps";
 import { Shot } from "@/outside/cards";
 import { Outside } from "@/outside/frame";
+import { LinuxSteps } from "@/outside/linux-steps";
 import { MacSteps } from "@/outside/mac-steps";
 import { AndroidDownload, FirstButton, MacDownload } from "@/outside/vpn-download";
 import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
@@ -18,7 +21,7 @@ export const generateMetadata = (): Metadata => {
   const files = [macVpnDownloadUrl() && "on the Mac", androidVpnDownloadUrl() && "on Android"].filter(Boolean).join(" and ");
   return {
     title: "VPN: online from another country",
-    description: `Go online from another country with one tap: on the iPhone by invitation${files ? `, ${files} as a download` : " today"}.`,
+    description: `Go online from another country: on the iPhone by invitation, ${files ? `${files} as a download, ` : ""}on Linux from our signed repository.`,
   };
 };
 
@@ -30,11 +33,18 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
   </Row>
 );
 
-/** /vpn: on which devices there is a VPN, how it comes onto them, where one can go with it, and what holds for it today. */
-export default async function VpnPage() {
+/**
+ * /vpn: on which devices there is a VPN, how it comes onto them, where one can go with it, and what holds for it today.
+ * The command for Linux is for whoever sits at a Linux computer, and for `?on=linux`: others have one line.
+ */
+export default async function VpnPage({ searchParams }: { searchParams: Promise<{ on?: string | string[] }> }) {
   const mac = macVpnDownloadUrl();
   const android = androidVpnDownloadUrl();
-  const device = guestOf((await headers()).get("user-agent") ?? "");
+  const device = deviceOf((await headers()).get("user-agent") ?? "");
+  const withMonth = listed(["the iPhone", mac && MAC_USES_MONTH ? "the Mac" : "", android && "Android", "Linux"].filter(Boolean));
+  const linux = device === "Linux" || (await searchParams).on === "linux";
+  // Who is signed in is invited already: for the iPhone he asks for the app.
+  const asks = (await whoIsHere()) ? "Ask for the app" : "Ask for an invitation";
   return (
     <Outside>
       <LivePlaces api={apiUrl()}>
@@ -43,7 +53,7 @@ export default async function VpnPage() {
           <div className="words1">
             <h1>Be somewhere else, in one tap.</h1>
             <p className="lead">The VPN of ioGrid. Tap a light on the globe, and websites meet you there.</p>
-            <FirstButton guess={device} mac={mac} android={android} invite={ask("vpn")} />
+            <FirstButton guess={device} mac={mac} android={android} invite={ask("vpn")} asks={asks} />
             <HowMany />
           </div>
         </section>
@@ -54,7 +64,7 @@ export default async function VpnPage() {
             <Rows className="devices">
               <Row picture={<Device os="ios" />} title="iPhone" more="By invitation today.">
                 <ButtonLink look="line" small href={ask("vpn")}>
-                  Ask for an invitation
+                  {asks}
                 </ButtonLink>
               </Row>
               {mac ? (
@@ -64,6 +74,11 @@ export default async function VpnPage() {
               ) : (
                 <Coming os="mac" name="Mac" />
               )}
+              <Row picture={<Device os="linux" />} title="Linux" more={VPN.linuxNeeds}>
+                <ButtonLink look="line" small href={linux ? `#${LINUX_STEPS}` : LINUX_PAGE} about="the VPN comes onto Linux">
+                  See how
+                </ButtonLink>
+              </Row>
               <Coming os="win" name="Windows" />
               {android ? (
                 <Row picture={<Device os="android" />} title="Android" more={VPN.androidNeeds}>
@@ -72,11 +87,11 @@ export default async function VpnPage() {
               ) : (
                 <Coming os="android" name="Android" />
               )}
-              <Coming os="linux" name="Linux" />
             </Rows>
           </div>
         </section>
 
+        {linux ? <LinuxSteps /> : null}
         {mac ? <MacSteps /> : null}
         {android ? <AndroidSteps /> : null}
 
@@ -137,7 +152,7 @@ export default async function VpnPage() {
             <Row title={`${VPN.freeGB} GB a month are free`} more="On each of your devices." />
             <Row
               title="One paid month counts for five devices"
-              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
+              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app, and use it on ${withMonth} with one code. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
             >
               <ButtonLink plain look="line" small href="/balance/vpn">
                 Buy a month

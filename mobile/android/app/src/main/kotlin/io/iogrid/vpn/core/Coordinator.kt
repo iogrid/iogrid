@@ -40,7 +40,7 @@ object Coordinator {
             // it had a code.
             503 -> throw Trouble(
                 if (json.optString("code") == "no_provider" || json.optString("error") == "no_peer_available") Problem.NOBODY_THERE
-                else Problem.SERVICE_DOWN,
+                else noAnswer(json),
             )
             else -> throw Trouble(Problem.SERVICE_DOWN)
         }
@@ -90,7 +90,7 @@ object Coordinator {
     fun month(answer: Answer): Plan {
         val json = read(answer.text)
         if (answer.status == 200) return plan(json)
-        if (answer.status != 404 && answer.status != 409) throw Trouble(Problem.SERVICE_DOWN)
+        if (answer.status != 404 && answer.status != 409) throw Trouble(noAnswer(json))
         val why = when (json.optString("code")) {
             "month_full" -> Refusal.Why.FULL
             "month_worn_out" -> Refusal.Why.WORN_OUT
@@ -104,6 +104,9 @@ object Coordinator {
         // 404: another one was faster.
         if (answer.status != 204 && answer.status != 404) throw Trouble(Problem.SERVICE_DOWN)
     }
+
+    /** Our server takes only so many new numbers at once from one network, and each phone begins with one. */
+    private fun noAnswer(json: JSONObject) = if (json.optString("code") == "too_many_new") Problem.MANY_NEW else Problem.SERVICE_DOWN
 
     private fun read(text: String) = try { JSONObject(text) } catch (_: JSONException) { JSONObject() }
 

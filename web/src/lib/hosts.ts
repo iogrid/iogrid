@@ -52,6 +52,11 @@ export function androidVpnDownloadUrl(): string {
   return pressedOn("IOGRID_ANDROID_VPN_DOWNLOAD_URL");
 }
 
+/** The folder with the images for Docker and Podman (installer/container), with a slash at the end. Empty: no page speaks of them. */
+export function containerFolderUrl(): string {
+  return pressedOn("IOGRID_CONTAINER_FOLDER_URL").replace(/([^/])\/*$/, "$1/");
+}
+
 /**
  * Whether the installers fetch a program with a switch for each service, which version 0.1.7 is the
  * first to have. Until that one is out the pages keep the sentences of src/content/before-switches.ts.

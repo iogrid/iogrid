@@ -43,6 +43,8 @@
     <string name="no_entry">Aucun premier ordinateur n’est là</string>
     <string name="stopped">Nous avons arrêté votre VPN</string>
     <string name="stopped_advice">Des questions ? Écrivez à support@iogrid.org.</string>
+    <string name="many_new">Beaucoup de monde arrive</string>
+    <string name="many_new_advice">Réessayez dans quelques minutes, ou passez du Wi-Fi aux données mobiles ou l’inverse.</string>
     <string name="suggested">Suggéré</string>
     <string name="nearest_hub">Nœud le plus proche</string>
     <string name="kind_home">domicile</string>

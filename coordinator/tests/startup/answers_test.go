@@ -221,7 +221,7 @@ func startAll(t *testing.T, w *world, as string, before ...func(*all)) *all {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret)
 	a.names = map[string]string{"{key}": base64.StdEncoding.EncodeToString(public), "{secret}": base64.RawURLEncoding.EncodeToString(secret),
-		"{name}": "App.ipa", "{...}": "a/b", "{userID}": other, "{requestID}": somebody, "{providerName}": "moonpay",
+		"{name}": "App.ipa", "{what}": "box", "{...}": "a/b", "{userID}": other, "{requestID}": somebody, "{providerName}": "moonpay",
 		"{request}": other, "{machine}": other, "{workspace}": other, "{customer}": other, "{today}": time.Now().UTC().Format(time.DateOnly),
 		"{link}": "0123456789abcdef0123456789abcdef", "{app}": "0123456789abcdef0123456789abcdef", "{visit}": "0123456789abcdef0123456789abcdef", "{number}": "7", "{address}": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"}
 	a.settle(t)

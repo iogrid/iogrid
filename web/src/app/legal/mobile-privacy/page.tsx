@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
+import { EXITS_ARE } from "@/content/products";
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid VPN for iPhone and Android: what it knows about you" },
@@ -40,8 +41,8 @@ export default function MobilePrivacyPage() {
           choose a computer there and tell the two about each other. We store which computer it was, when it began and
           ended, and how much went through. That is how the free share of a month is counted. Our
           server sees the address of your internet connection while it answers, as every website does. The VPN does not
-          write it down. It only counts, until the day is over, how many new numbers come from one address, so that no
-          program can make thousands of them.
+          write it down. It only counts how many new numbers come from one address, so that no program can make them
+          without end, and forgets that within two hours.
         </li>
         <li>
           <strong>About a month after the end</strong>, and after 34 days at the latest, we take your number, your keys,
@@ -58,8 +59,8 @@ export default function MobilePrivacyPage() {
       <h2>What others see</h2>
       <ul>
         <li>
-          <strong>The computer that you go out through</strong> belongs to somebody in the ioGrid network, and some
-          are our own. It sees the address of your internet connection and which servers you reach, as your internet provider does without a VPN.
+          <strong>The computer that you go out through</strong> is {EXITS_ARE} It sees the address of your internet
+          connection and which servers you reach, as your internet provider does without a VPN.
           What you read and write on websites with a lock stays closed to it.
         </li>
         <li>
@@ -80,9 +81,9 @@ export default function MobilePrivacyPage() {
 
       <h2>GRID, on the iPhone</h2>
       <p>
-        The app for Android has no sign-in and no balance. On an iPhone you can open your balance with your mail address
-        and a code. That is your ioGrid account, and what we keep for
-        it is on our page about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
+        The app for Android has no sign-in and no balance. On an iPhone you sign in with your mail address and a code when
+        you want to see your balance. That is your ioGrid account, and what we keep for it is on our page
+        about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
         month of the VPN with GRID, the app makes up a random word for it and hands that in under your number: our books say
         that a month was sold and not to which number.
       </p>

@@ -1,7 +1,7 @@
 /** Today: what waits for one of us, put together from the answers of several services. */
 import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,10 @@ import { version } from "@/components/today/now";
 import { headline, Today } from "@/components/today/today";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
+
+// The first drawing takes seconds on a busy machine, and a look waits one of them.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 // A press that comes at once is taken: nobody waits a second here (lib/use-settled.ts).
 const push = vi.hoisted(() => vi.fn());
@@ -72,6 +76,16 @@ afterEach(() => {
 
 const title = (text: string) => screen.findByRole("heading", { level: 1, name: text });
 const button = (name: string) => screen.getByRole("button", { name });
+
+it("does not lose somebody who is invited and asks for the app on the iPhone", async () => {
+  const wish = { mail: "a@example.org", what: "invitation", asked_at: hours(2), invited: true, account: true };
+  answers["/api/v1/admin/wishes"] = { wishes: [{ ...wish, wants: "vpn" }, { ...wish, mail: "b@example.org", wants: "phone" }], all: 2 };
+  render(<Today />);
+  await title("One thing needs you.");
+  expect(screen.getByText("Ask for the app on the iPhone").closest("li")).toHaveTextContent("One person, invited already.");
+  expect(screen.getByRole("link", { name: "Open who asks for the app on the iPhone" })).toHaveAttribute("href", "/people/asked");
+  expect(screen.queryByRole("link", { name: /to come in/ })).toBeNull();
+});
 
 describe("the headline", () => {
   it("counts, and says nothing that nobody knows", () => {

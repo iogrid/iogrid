@@ -23,6 +23,7 @@ case "$1:${2:-}" in
     configure: | 1:*)
         systemctl enable --quiet "$service"
         echo "[iogrid] The VPN is installed, and off. To switch it on: iogrid-vpn on"
+        echo "[iogrid] On a desktop: open \"ioGrid VPN\" from the list of programs. After the next sign-in it is beside the clock."
         echo "[iogrid] Who sees what while it is on: https://iogrid.org/vpn#who-sees-what"
         ;;
 esac

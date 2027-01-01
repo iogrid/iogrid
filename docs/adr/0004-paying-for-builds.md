@@ -579,9 +579,13 @@ and whoever has read that number once has as much. So the deletion and what was 
   deletes nothing of it earlier.
 - Two steps, first `billing-svc`, then `vpn-svc`, each in one transaction and each good to repeat: a saga that only goes forward. Until both
   are done the answer is an error and the page says that it has to be tried again.
-- It gives a new free share, as a new number does. So that no program makes them by the thousand, 200 new numbers a day can
-  connect from one network, and 5,000 from all whose network nobody can tell. `vpn-svc` counts that in memory and writes nothing
-  of it down. The answer is 503, for the apps read 429 as a free share that is used up.
+- It gives a new free share, as a new number does. So that no program makes them without end, each network has a store of 200 new
+  numbers that fills again with two a minute (a token bucket, `VPN_NEW_FROM_ONE_NETWORK`), and all whose network nobody can tell
+  have one of 5,000. Thousands of phones share one address of a phone company and come over some hours: about 3,000 a day
+  get in, and whoever finds the store empty waits for minutes and not for tomorrow. Rejected: a limit that grows with what is normal for a
+  network. It needs a list of networks over many days, which we promise not to keep, and a program would raise it by itself.
+  `vpn-svc` counts in memory, writes nothing down and forgets a network within two hours. Who shows the code of a paid month does
+  not count for the network. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
 - Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop
   of that one reaches nobody: who it was has a number that nobody knows any more.
 
