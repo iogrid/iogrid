@@ -37,7 +37,7 @@ const CUSTOMER_TOS = [
   },
   {
     h: "C3. Availability",
-    body: "ioGrid is new and open by invitation only. We do not promise that it is always available.",
+    body: "ioGrid is new, and most of it is open by invitation only. We do not promise that it is always available.",
   },
   {
     h: "C4. Data",
