@@ -1,6 +1,6 @@
-# ADR 0032 — The VPN for a whole computer: a service of the system, first on the Mac
+# ADR 0032 — The VPN for a whole computer: a service of the system, on the Mac, on Linux and on Windows
 
-Date: 2027-01-01. Refs #1199, #1206. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
+Date: 2027-01-01. Refs #1199, #1206, #1207. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
 [ADR 0025](./0025-a-second-key-for-the-vpn.md) (the second key) and [ADR 0028](./0028-a-vpn-in-disguise.md) (the disguise).
 
 ## Context
@@ -35,9 +35,45 @@ address of somebody else.
 10. **Another VPN is left alone.** When it has a way for some of the internet, ours does not go on, says why, and deletes nothing of it.
 11. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
 
+## What is different on Linux
+
+What is decided above is true there too: the same loop, the same lines over the socket, the same calls to our server. Only the
+pieces behind the interface `system` are others, and two of them do the work better.
+
+1. **Rules and a table of routes of our own, over netlink.** The default route and everything else of the person stays as it is. Before
+   our table come the exceptions: the mark of the tunnel's own sockets, the account of ioGrid's program, the addresses of the card and
+   those that an exit gives to others. What is for the local network goes on to the person's own routes, which our table does not know. A
+   route that a network sends along (TunnelVision) is never asked.
+2. **Tables of nftables that belong to the connection that made them** (`NFT_TABLE_F_OWNER`, Linux 5.12). No other program can
+   change or empty them, also not `nft flush ruleset`, and Linux takes them away when the process ends. So on Linux nothing of the firewall
+   can be left behind. *Pattern: a structured lifetime.* No `iptables`: it cannot do that, and Docker, firewalld and ufw keep their
+   own tables, which ours stand beside. A packet has to pass all of them. Whoever is in the same network hears nothing of the address in the
+   tunnel and cannot send to it: for Linux a packet belongs to a connection by its addresses, at whatever card it comes (CVE-2019-14899).
+3. **The network card is closed for everything that is not named,** and with it each other card behind which a network begins. The
+   containers of the person go into the tunnel by the same rules; the firewall answers their questions for names with our name server.
+4. **ioGrid's program is known by its service.** As a service of a person it runs under that person's account, and a rule for the
+   number would take the person along. The number of its own account is often 999, and so is that of many a program in a container. So the
+   firewall knows its control group, which systemd names after the service. The programs of customers (`iogrid-programs`) are a service too
+   and go straight out the same way. Only where services have no such groups (OpenRC) the account counts. The price: a program of a person
+   can take that name on purpose.
+5. **Names:** systemd-resolved is told over D-Bus that the card of the tunnel is for all names, and forgets it with the card. Without it
+   `/etc/resolv.conf` and a file of ours change their places in one step, and back: a link stays the same link. Ours is on the disk before
+   that, so a power cut leaves the one or the other and never an empty one. What another VPN writes there meanwhile does not take the place
+   of what the person had.
+6. **Two things can outlive the process, our rules and our `/etc/resolv.conf`.** Without our card the rules lead nowhere and the system
+   goes on with its own. `ExecStopPost` takes both away the moment the process is gone, and each start does it again.
+7. **Who may ask** is the person of an active session in front of the computer (logind), root, and who is in the group `iogrid-vpn`, for a
+   computer without a screen. Nobody is in it by itself. Each account has places of its own at the service, and logind is asked beside the
+   loop that lets connections in: nobody can keep root or the person at the screen out. *Pattern: bulkheads.*
+8. **`CAP_NET_ADMIN` is the only right of the service.** It can write in its own folder, in `/run` and in `/etc`, where the file of the name
+   servers changes its place. That keeps a fault small. It is no wall against somebody who has taken the service over, for root may write
+   in `/etc`.
+9. **A package of its own, `iogrid-vpn`,** in the same repositories for apt and dnf as `iogrid`. Removed, it leaves the number of the
+   computer, as the program does on a Mac. `apt purge` takes it, for that is the word of the system for it.
+
 ## What is different on Windows
 
-Everything above holds there too. The engine is the same, and only `system_windows.go` and what belongs to it is new.
+What is decided at the top holds there too. The engine is the same, and only `system_windows.go` and what belongs to it is new.
 
 | | On the Mac | On Windows, and why |
 |---|---|---|
@@ -48,10 +84,12 @@ Everything above holds there too. The engine is the same, and only `system_windo
 | IPv6 | routes into the tunnel, and closed there | The filters alone, at every card. The tunnel's card has no IPv6, and a route into nothing would only make programs wait |
 | The default route | not touched | A second one, at the tunnel's card: by that Windows sees that there is internet, and tells the programs |
 | ioGrid's program | the firewall turns its packets round | **`iogridd` chooses the card itself** (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it past, by its file and its account together. Turning packets round takes a driver of our own on Windows; choosing the route by program exists only in the newest versions, and only after a switch for the whole computer. So each new place in `iogridd` that opens a connection has to think of it. What keeps customers from the wrong address is the filter: at the tunnel's card `iogridd` is refused, so a place that is forgotten, or an older `iogridd`, has no connection while the VPN is on |
-| Who asks | the peer of the socket | The account behind the pipe, which the service asks Windows for, for each line. The pipe has a name that only administrators can make |
+| Who asks | the peer of the socket | The account behind the pipe, which the service asks Windows for, for each line. The pipe has a name that only administrators can make. Each account has places of its own, as on Linux |
 | The number and the log | `/Library`, `/var/log` | In one folder of the program, for the system and administrators. `ProgramData` is not taken: there anybody can make the folder first |
 
 ## What is measured
+
+### macOS
 
 On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live service, by [`on-a-mac.sh`](../../vpn/test/on-a-mac.sh):
 
@@ -71,6 +109,50 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 
 What the table does not name is not measured. Not tried at all: other versions of macOS, a Mac with an Intel processor,
 the disguise in a network that stops a VPN, a real restart of a Mac.
+
+### Linux
+
+By [`on-linux.sh`](../../vpn/test/on-linux.sh) against the live service, in whole arm64 systems that are made in software
+([`on-qemu.sh`](../../vpn/test/on-qemu.sh)) and thrown away. Each line of the trial was right in the end, on each of them. Alpine has one line less: its kernel for
+arm64 cannot end an open connection of a program, so that one hangs after "off" until it gives up by itself.
+
+| System | Kernel | Names |
+|---|---|---|
+| Debian 13 | 6.12 | `/etc/resolv.conf` |
+| Ubuntu 22.04 | 5.15 | systemd-resolved |
+| Ubuntu 24.04 | 6.8 | systemd-resolved |
+| Ubuntu 26.04 | 7.0 | systemd-resolved |
+| AlmaLinux 9.9 | 5.14 | `/etc/resolv.conf` |
+| AlmaLinux 10.3 | 6.12 | `/etc/resolv.conf` |
+| Fedora 45 | 7.2 | systemd-resolved |
+| Alpine 3.25, OpenRC | 7.3 | `/etc/resolv.conf` |
+
+| What | Result |
+|---|---|
+| On, in another country | after one to three seconds |
+| 20 MB through the tunnel, a page by its name, 2 MB into a container | there |
+| Another place, asked without a pause | never the own address, at most four seconds between the two |
+| IPv6 | a program hears at once that it is closed |
+| ioGrid's program as a service of the system and of a person, and what it starts for customers | the computer's own address; UDP keeps its port. Another service of the same person goes into the tunnel (tried where systemd runs) |
+| A route of the network for one address, a program that asks for the card, a question to the router's name server | nothing goes out at the card |
+| Another program takes our rules and routes away, and empties the firewall | the rules are there again, our table stays, and nothing goes out at the card in between |
+| Somebody at the other end who wants to come in | gets no answer |
+| Who is not in front of the computer, and not in the group | may not switch it |
+| Beside another VPN that has the way out | ours does not go on and says why; the other keeps everything |
+| The network away for some seconds, and back | it says so, and is on again at the same address |
+| An update while it is on | the own address for one to nine seconds, then it goes on |
+| `kill -9` | the own internet after two to eleven seconds, then it goes on by itself; the second time it stays off |
+| Off, the folder deleted, and uninstall while it is on | routes, rules, names, firewall and cards as before, and nothing left but the number |
+
+The times are those of a computer in software, on a machine that had other work too. None is from a real computer.
+
+The packages: installed, renewed, taken away and purged on Debian 13, Ubuntu 22.04 and AlmaLinux 9, and from signed repositories in
+containers of Debian 12 and AlmaLinux 9.
+
+Not tried at all: a real computer, an amd64 one as root, Arch, a desktop with its real sign-in, a change between cable and Wi-Fi, the
+disguise in a network that stops a VPN, a real restart.
+
+### Windows
 
 On Windows Server 2025 (build 26100, x64, the same base as Windows 11 24H2), on a machine that is thrown away, against the live
 service, by [`on-windows.ps1`](../../vpn/test/on-windows.ps1). Each look at the network card first had to see a name, a connection and IPv6
@@ -108,10 +190,11 @@ Microsoft's signature. So: take the next signed Wintun as soon as it is out.
 
 | Who | can | cannot |
 |---|---|---|
-| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
+| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection. Keep the person from the switch by knocking without an end |
 | a program of the person at the screen | switch it on and off, as the person can | give it a command, a path or an address; become administrator through it |
-| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
-| somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
+| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception. On Linux also not find out our address in the tunnel, or speak into what goes through it, and nobody else in that network can |
+| somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools`. On Linux only root writes to the place of the program |
+| a program of a person on Linux | start itself as a service with the name of ioGrid's (`iogridd.service`), and go out past the tunnel | do that by accident, or from a container, also not with the number of ioGrid's account |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |
 
@@ -125,9 +208,9 @@ five seconds and puts it back, but until then something can go past.
   person. Whether ioGrid's account could be left out there is not looked into.
 - IPv6 is closed and not carried, as on the iPhone.
 - Two countries, and one plan for all devices of a person.
-- Linux: the program builds there and says that it is not on this system yet.
 - For Windows there is the service and its command, and no window, no installer and no signature of ours on the program yet.
 - On Windows a word without a dot is asked in the local network, as before: that is how a printer is found by its name. Who sits in the
   same network can see such a word.
+- No switch on the desktop of Linux: only the command.
 
 **Status:** Accepted

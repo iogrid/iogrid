@@ -2,20 +2,20 @@
 
 What a menu, a window or a script says to the VPN of the computer it runs on. The service runs as the system's own and does the work; whoever sits at the computer switches it. The code: `vpn/computer`, and `vpn/cmd/iogrid-vpn`.
 
-| | On a Mac | On Windows |
-|---|---|---|
-| Program | `/usr/local/bin/iogrid-vpn` | `C:\Program Files\ioGrid VPN\iogrid-vpn.exe` |
-| Where it listens | the socket `/var/run/iogrid-vpn.sock` | the pipe `\\.\pipe\ProtectedPrefix\Administrators\iogrid-vpn` |
-| The administrator | root | a program that runs as administrator |
-| The number of the computer | `/Library/Application Support/iogrid-vpn/state.json` | `C:\Program Files\ioGrid VPN\Data\state.json` |
-| The log | `/var/log/iogrid-vpn.log` | `C:\Program Files\ioGrid VPN\Data\service.log` |
-| To take it away | `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` | `"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" uninstall`, as administrator |
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Program | `/usr/local/bin/iogrid-vpn` | `/usr/bin/iogrid-vpn` from the package, `/usr/local/bin/iogrid-vpn` after `iogrid-vpn install` | `C:\Program Files\ioGrid VPN\iogrid-vpn.exe` |
+| Where it listens, to a stream of lines | the socket `/var/run/iogrid-vpn.sock` | the socket `/run/iogrid-vpn/iogrid-vpn.sock` | the pipe `\\.\pipe\ProtectedPrefix\Administrators\iogrid-vpn` |
+| Folder, for the system alone | `/Library/Application Support/iogrid-vpn` | `/var/lib/iogrid-vpn` | `C:\Program Files\ioGrid VPN\Data`, for administrators too |
+| Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` | `service.log` in that folder |
+| Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself | the person whose session is shown on a screen now, also over remote desktop, and a program that runs as administrator |
+| To take it away | `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` | the package, or after `install`: `sudo iogrid-vpn uninstall` | `"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" uninstall`, as administrator |
 
 Windows can have the folder for programs in another place: ask it for `FOLDERID_ProgramFiles`.
 
-**Who may use it:** the person who sits at the screen, and the administrator. The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. On Windows everybody is at the screen whose session is shown on one now, also over remote desktop.
+The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. Each account has places of its own, so nobody can take those of somebody else: at most 16 connections, then the one that has said nothing for the longest time ends, and at most 8 that wait for the system to say who they are, then one more ends without a word. Try again after a moment.
 
-Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. With more than 16 connections it ends the one that has said nothing for the longest time. No connection: the service is not installed or is just starting, so try again after a second.
+Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 
 **On Windows a program lets the service see who it is,** or it hears `not_allowed`: `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` for `CreateFile`, with the rights `0x12019b` (to read and to write). In .NET:
 
@@ -53,9 +53,9 @@ Every field is always there.
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
 | `version` | of the service |
 
-**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in a file for the system alone (`state.json`, above; on Windows administrators can read it too). Without that file it is a new computer, and the paid month is lost to it. So `uninstall` leaves it there, and whoever installs or removes the service must not delete the folder. Only `uninstall --forget` takes it away. A file that cannot be read is kept beside the new one, and the log says so.
+**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` leaves it there, and whoever installs or removes the service must not delete the folder. Only `uninstall --forget` takes it away, or `apt purge` of the package. A file that cannot be read is kept beside the new one, and the log says so.
 
-**The log** is for the same eyes and at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
+**The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
 ## The codes
 

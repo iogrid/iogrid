@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What a person does with our repositories, on a new system of each kind: add ours, install,
 # and get the next version with the updates of the system. Lists that a stranger has signed are refused.
+# iogrid and iogrid-vpn are both there, and one goes without the other.
 #
 #   linux-repo.sh <folder with the old version> <folder with the new one> <public key> <image of a system>...
 #
@@ -43,8 +44,10 @@ if command -v apt-get >/dev/null; then
     apt-get -qqy install curl ca-certificates >/dev/null
     curl -fsSLo /etc/apt/sources.list.d/iogrid.sources "$url/latest/iogrid.sources"
     lists() { apt-get -q update; }
-    first() { apt-get -qy install iogrid; }
-    next() { apt-get -qy install --only-upgrade iogrid; }
+    first() { apt-get -qy install iogrid iogrid-vpn; }
+    next() { apt-get -qy install --only-upgrade iogrid iogrid-vpn; }
+    gone() { apt-get -qy remove iogrid-vpn; }
+    forgotten() { apt-get -qy purge iogrid-vpn; }
 else
     # Rocky Linux asks a service of its own for its mirrors. On a day when that names none, its main server has the same
     # files: it is our repository that is tried here, and not that service.
@@ -55,8 +58,10 @@ else
     command -v curl >/dev/null || dnf -qy install curl
     curl -fsSLo /etc/yum.repos.d/iogrid.repo "$url/latest/iogrid.repo"
     lists() { dnf -y --refresh makecache; }
-    first() { dnf -y install iogrid; }
-    next() { dnf -y upgrade iogrid; }
+    first() { dnf -y install iogrid iogrid-vpn; }
+    next() { dnf -y upgrade iogrid iogrid-vpn; }
+    gone() { dnf -y remove iogrid-vpn; }
+    forgotten() { rm -r /var/lib/iogrid-vpn; }
 fi
 
 # The new version comes out after this computer has read the lists. Its system installs all the same.
@@ -77,6 +82,16 @@ lists >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
 next >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
 is "$NEW" "after the update"
 if grep iogrid.org/onboard /tmp/said; then echo "an update asks to pair again" >&2; exit 1; fi
+[ "$(iogrid-vpn version)" = "$NEW" ] || { cat /tmp/said; echo "iogrid-vpn is not version $NEW after the update" >&2; exit 1; }
+
+# No service runs in here, so the number that it would have made is put there by hand.
+grep -q "^iogrid-vpn:" /etc/group || { echo "the group is not there" >&2; exit 1; }
+mkdir -p /var/lib/iogrid-vpn && echo {} >/var/lib/iogrid-vpn/state.json
+gone >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+[ ! -e /usr/bin/iogrid-vpn ] && [ -e /var/lib/iogrid-vpn/state.json ] || { cat /tmp/said; echo "taken away: the program is still there, or the number is not" >&2; exit 1; }
+is "$NEW" "without iogrid-vpn"
+forgotten >/tmp/said 2>&1 || { cat /tmp/said; exit 1; }
+[ ! -e /var/lib/iogrid-vpn ] || { cat /tmp/said; echo "the number is still there" >&2; exit 1; }
 EOF
 
 version() { sed -n 's/^Version: //p' "$1/Packages" | head -n 1; }

@@ -7,10 +7,9 @@ import (
 	"errors"
 	"net"
 	"os"
+	"syscall"
+	"time"
 )
-
-// Socket is where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there.
-const Socket = "/var/run/iogrid-vpn.sock"
 
 func listen(socket string) (net.Listener, error) {
 	// What an earlier run has left. Only the system can write in this folder.
@@ -28,8 +27,19 @@ func listen(socket string) (net.Listener, error) {
 	return l, nil
 }
 
+// dial waits while so many knock that the system has no place for one more.
 func dial(ctx context.Context, socket string) (net.Conn, error) {
-	return new(net.Dialer).DialContext(ctx, "unix", socket)
+	for {
+		c, err := new(net.Dialer).DialContext(ctx, "unix", socket)
+		if !errors.Is(err, syscall.EAGAIN) {
+			return c, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // private makes a folder for the system alone.

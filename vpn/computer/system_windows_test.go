@@ -451,17 +451,8 @@ func TestWhoIsAtTheOtherEnd(t *testing.T) {
 	c := <-came
 	defer func() { _ = c.Close() }()
 	// Also before it has said anything.
-	who, err := whoAsks(c.(interface{ Handle() windows.Handle }).Handle())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = who.Close() }()
-	person, err := who.GetTokenUser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := person.User.Sid.String(); got != itself().account {
-		t.Errorf("it is %s, and this is %s", got, itself().account)
+	if got := new(win).account(c); got != itself().account {
+		t.Errorf("it is %q, and this is %s", got, itself().account)
 	}
 	// This thread is itself again.
 	var t2 windows.Token

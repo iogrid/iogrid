@@ -80,13 +80,23 @@ type pipeName string
 func (pipeName) Network() string  { return "pipe" }
 func (n pipeName) String() string { return string(n) }
 
+// account is the number that Windows gives an account.
+func (w *win) account(c net.Conn) string {
+	who, err := whoAsks(c)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = who.Close() }()
+	person, err := who.GetTokenUser()
+	if err != nil {
+		return ""
+	}
+	return person.User.Sid.String()
+}
+
 // mayAsk: Windows says who is at the other end, and who sits at the screen.
 func (w *win) mayAsk(c net.Conn) bool {
-	p, ok := c.(interface{ Handle() windows.Handle })
-	if !ok {
-		return false
-	}
-	who, err := whoAsks(p.Handle())
+	who, err := whoAsks(c)
 	if err != nil {
 		return false
 	}
@@ -105,10 +115,14 @@ func (w *win) mayAsk(c net.Conn) bool {
 var impersonate = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
 
 // whoAsks is the account of the program at the other end of the pipe.
-func whoAsks(pipe windows.Handle) (who windows.Token, err error) {
+func whoAsks(c net.Conn) (who windows.Token, err error) {
+	p, ok := c.(interface{ Handle() windows.Handle })
+	if !ok {
+		return 0, windows.ERROR_INVALID_HANDLE
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if is, _, err := impersonate.Call(uintptr(pipe)); is == 0 {
+	if is, _, err := impersonate.Call(uintptr(p.Handle())); is == 0 {
 		return 0, err
 	}
 	err = windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &who)
