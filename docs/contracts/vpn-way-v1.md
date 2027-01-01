@@ -46,7 +46,7 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 | `device` | device, guest | `v` = 1, `hide` | Its first words. `hide` = true: it keeps its address from the home (section 7), so that it comes through us says nothing about the home |
 | `welcome` | us | `stun`; to a home `devices`, `guests`, perhaps `why` and `shares`, to a device `homes` | `devices`, `guests`: the ids of all that may come in; whoever is not among them is out at once, also directly. `why` = `not_offered`: this home is brought to nobody, because of where it stands. `shares` = true: a home that `takes` guests gets some; missing: we bring nobody to any home yet, or not to this one. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer. A `welcome` may come again at any time |
 | `homes` | us → device | `homes` | It has changed |
-| `connect` | device | `home`; without it the only one | Introduce me. It may come right behind the first words |
+| `connect` | device | `home`; without it the only one | Introduce me. It may come right behind the first words. Where its owner has several computers and has named none, a phone takes the one of last time, or else the first one by its `id`, and then stays there |
 | `meet` | us → both | `conn`, `key`, `psk`; to the home `device` and `name`, or `device` and `guest` = true, to the device `home` | The introduction, section 3 |
 | `no` | us → device | `why`: `home_away`, `refused`, `not_offered` | `not_offered`: the computer stands in one of the countries above |
 | `no` | home | `conn`, `why` | It does not let this one in |

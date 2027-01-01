@@ -63,8 +63,6 @@ type events struct {
 type line struct {
 	url        string
 	credential string
-	// home is which computer to be introduced to at once.
-	home string
 	// hide tells our server that this device will never find a direct way.
 	hide    bool
 	client  *http.Client
@@ -75,7 +73,9 @@ type line struct {
 	heard, sent atomic.Int64
 	sends       chan struct{}
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// home is which computer to be introduced to at once.
+	home    string
 	words   [][]byte
 	queue   [][]byte
 	waiting int
@@ -110,6 +110,19 @@ func ourClient(at []netip.Addr) *http.Client {
 func newLine(server, credential, home string, hide bool, client *http.Client, on events) *line {
 	return &line{url: strings.TrimSuffix(server, "/") + "/v1/vpn/way", credential: credential, home: home, hide: hide, client: client, on: on,
 		restart: make(chan struct{}, 1), sends: make(chan struct{}, 1), ready: make(chan struct{}, 1), room: make(chan struct{})}
+}
+
+// wishFor is which computer the next line asks for with its first words.
+func (l *line) wishFor(home string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.home = home
+}
+
+func (l *line) wish() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.home
 }
 
 // errRemoved: our server does not know this device any more. Trying again makes no sense.
@@ -189,7 +202,7 @@ func (l *line) once(ctx context.Context) error {
 	}
 	socket.SetReadLimit(mostRead)
 	// The wish comes with the first words, so that it does not cost another way there and back.
-	for _, w := range []said{{T: "device", V: 1, Hide: l.hide}, {T: "connect", Home: l.home}} {
+	for _, w := range []said{{T: "device", V: 1, Hide: l.hide}, {T: "connect", Home: l.wish()}} {
 		b, _ := json.Marshal(w)
 		if err := socket.Write(ctx, websocket.MessageText, b); err != nil {
 			return err

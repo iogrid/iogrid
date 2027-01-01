@@ -29,6 +29,8 @@ type settings struct {
 	Credential string `json:"credential"`
 	Key        []byte `json:"key"`
 	Home       string `json:"home"`
+	// Any: another computer of the same account will do as well.
+	Any bool `json:"any"`
 	// Hide keeps every address of this phone from the home.
 	Hide bool `json:"hide"`
 	// At are our server's addresses. While nobody is at the other end of the tunnel, a phone cannot ask for its name.
@@ -76,7 +78,7 @@ func iogridVPNStart(text *C.char, descriptor C.int) C.int {
 	if r.homes == nil {
 		r.homes = map[string][]byte{}
 	}
-	if r.tunnel, err = way.Start(way.Config{Server: s.Server, Credential: s.Credential, Key: [32]byte(s.Key), At: s.At, HomeID: s.Home, Hide: s.Hide, Knows: r.knows}, device); err != nil {
+	if r.tunnel, err = way.Start(way.Config{Server: s.Server, Credential: s.Credential, Key: [32]byte(s.Key), At: s.At, HomeID: s.Home, Any: s.Any, Hide: s.Hide, Knows: r.knows}, device); err != nil {
 		_ = device.Close()
 		return -3
 	}
