@@ -43,6 +43,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "iogrid-updates-$PID"
 $www = Join-Path $work 'www'
 $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
 
+. (Join-Path $PSScriptRoot 'install-with.ps1')
 function Step([string]$text) { Write-Host "`n=== $(Get-Date -Format HH:mm) $text" }
 function Fail([string]$text) {
     foreach ($name in $said, $journal) { Get-Content $name -ErrorAction SilentlyContinue | Write-Host }
@@ -215,13 +216,9 @@ try {
 
     Step "A new computer, and the one command: $old"
     $code = (Invoke-Service '/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken' @{ owner_user_id = @{ value = $owner } }).pairingToken
-    # In its environment and not in the text of the command, see Install-With in e2e.ps1.
-    $given = @{ IOGRID_RELEASE_URL = $downloads; IOGRID_COORDINATOR_URL = $coordinator; IOGRID_PAIR_CODE = $code }
-    foreach ($name in $given.Keys) { if (-not $given[$name]) { Fail "$name is empty" }; Set-Item "Env:$name" $given[$name] }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb $downloads/install | iex" | Tee-Object -Variable words | Write-Host
-    Same $LASTEXITCODE 0 'exit code of the command'
-    foreach ($name in $given.Keys) { Remove-Item "Env:$name" }
-    if ("$words" -notmatch 'new versions come by themselves') { Fail 'the installer does not say that new versions come by themselves' }
+    Install-With @{ IOGRID_PAIR_CODE = $code }
+    Same $rc 0 'exit code of the command'
+    if ($out -notmatch 'new versions come by themselves') { Fail 'the installer does not say that new versions come by themselves' }
     $id = Get-ProviderId
     # Where the versions of this test are, for the job.
     New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\iogrid-update' -Name Environment -PropertyType MultiString -Value @(
@@ -331,6 +328,9 @@ try {
     foreach ($name in 'iogridd', 'iogrid-update') { if (Get-Entry $name) { Fail "the service $name is still there" } }
     foreach ($path in $updater, (Join-Path $folder 'update'), $state) { if (Test-Path $path) { Fail "$path is still there" } }
     Write-Host "`nPASS"
+} catch {
+    Write-Host "The last installer ran as: $line"
+    throw
 } finally {
     $servers | Stop-Process -Force -ErrorAction SilentlyContinue
     Remove-Item $work, $ca -Recurse -Force -ErrorAction SilentlyContinue
