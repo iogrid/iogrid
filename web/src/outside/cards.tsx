@@ -2,7 +2,6 @@ import * as React from "react";
 
 import { FIRST_MINUTES, GRID_DOLLARS, MINUTE_GRID, VPN } from "@/content/products";
 import { ButtonLink } from "@/design";
-import { macVpnDownloadUrl } from "@/lib/hosts";
 import type { Service, ServiceKey } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { FIVE } from "@/outside/five";
@@ -14,7 +13,7 @@ const CENTS = `${MINUTE_GRID} GRID, ${MINUTE_GRID * GRID_DOLLARS * 100} cents,`;
 
 /** What one can do with each, and the one thing to know before. */
 const SAYS: Record<ServiceKey, [title: string, more: string]> = {
-  vpn: ["Go online from another country.", `Tap a light on the globe of the iPhone app, and you are there. ${VPN.freeGB} GB a month are free.`],
+  vpn: ["Go online from another country.", `Choose a place, and websites meet you there. ${VPN.freeGB} GB a month are free on each device.`],
   phones: ["An iPhone or Android in your browser.", `${CENTS} for each of the first ${FIRST_MINUTES} minutes of a day. Then nearly nothing.`],
   builds: ["Your code becomes a finished app.", `${CENTS} for each minute that it takes.`],
   computers: ["A home for your website or bot.", "Day and night, on somebody else’s computer."],
@@ -38,8 +37,7 @@ const One = ({ s }: { s: Service }) => {
     <li id={s.key} className={cn("one1", `is-${s.key}`, s.runs && "runs")}>
       <div className="tx">
         <p className="st">
-          {/* Whoever has a Mac needs no invitation once its package is there. */}
-          <b>{s.name}</b> <span>{s.key === "vpn" && macVpnDownloadUrl() ? "Runs today" : s.today}</span>
+          <b>{s.name}</b> <span>{s.today}</span>
         </p>
         <h3>{title}</h3>
         <p>

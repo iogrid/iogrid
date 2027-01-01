@@ -56,7 +56,8 @@ export const SERVICES: readonly Service[] = [
   { key: "computers", name: "Computers", use: "A website, a bot, my AI assistant", gives: ["Runs a website", "on any computer"], on: ANY, ...sold("containers", "/programs", "box") },
   { key: "models", name: "AI models", use: "Answers, pictures, speech", gives: ["Runs an AI model", "on a graphics chip"], on: ANY, ...sold("gpu", PRODUCTS.gpu.page, "gpu") },
   // It runs on computers of our own (content/products.ts, VPN): what people share is still to come.
-  { key: "vpn", name: "VPN", use: "Online from another country", gives: ["Shares its internet", "only if I say yes"], on: ANY, shares: false, runs: true, today: "Runs today, by invitation", page: VPN.page },
+  // On Linux it needs no invitation, nor on the Mac once its package is there; the iPhone says at its own button that it does.
+  { key: "vpn", name: "VPN", use: "Online from another country", gives: ["Shares its internet", "only if I say yes"], on: ANY, shares: false, runs: true, today: "Runs today", page: VPN.page },
 ];
 
 /** The line of the VPN for whoever is signed in, once the way through one's own home is open. Others get nothing of it. */

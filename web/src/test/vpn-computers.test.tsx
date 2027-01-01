@@ -1,0 +1,127 @@
+/** The VPN on a computer, as /vpn and /balance/vpn say it: word for word what our repositories and programs have. */
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import InstallPage from "@/app/install/page";
+import SoonPage from "@/app/soon/[what]/page";
+import VpnPage from "@/app/vpn/page";
+import { UseIt } from "@/components/balance/works";
+import { deviceOf, whatIsHere } from "@/lib/vpn";
+import { LinuxSteps } from "@/outside/linux-steps";
+import { MacSteps } from "@/outside/mac-steps";
+
+vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ getAll: () => [] }) }));
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+
+const repo = (file: string) => readFileSync(path.join(process.cwd(), "..", file), "utf8");
+const README = repo("installer/README.md");
+const TRIED = repo("installer/test/linux-repo.sh");
+const VPN = repo("vpn/README.md");
+const blocks = (page: Element) => [...page.querySelectorAll("pre")].map((pre) => pre.textContent!);
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("the command for Linux", () => {
+  it("takes our signed repository as the installer's README has it, and as its test tries it", () => {
+    const [debian, fedora, on, ...more] = blocks(render(<LinuxSteps />).container);
+    expect(more).toEqual([]);
+    for (const [block, file, name] of [
+      [debian!, "/etc/apt/sources.list.d/iogrid.sources", "iogrid.sources"],
+      [fedora!, "/etc/yum.repos.d/iogrid.repo", "iogrid.repo"],
+    ]) {
+      const line = `sudo curl -fsSLo ${file} https://releases.iogrid.org/latest/${name}`;
+      expect(block).toContain(`${line} &&\n`);
+      expect(README).toContain(line);
+      expect(TRIED).toContain(`curl -fsSLo ${file} "$url/latest/${name}"`);
+    }
+    for (const [block, line] of [[debian!, "sudo apt install iogrid-vpn"], [fedora!, "sudo dnf install iogrid-vpn"]]) {
+      expect(block!.endsWith(line!)).toBe(true);
+      expect(README).toContain(line);
+      expect(VPN).toContain("iogrid-vpn");
+    }
+    // The lists are read after the file with our address is there.
+    expect(debian!.lastIndexOf("sudo apt update")).toBeGreaterThan(debian!.indexOf("curl -fsSLo"));
+    expect(on).toBe("iogrid-vpn on");
+  });
+
+  // A line that is copied alone would take the next one for the answer to a question for a password.
+  it("is one command in each block", () => {
+    for (const block of blocks(render(<LinuxSteps />).container)) {
+      for (const line of block.split("\n").slice(0, -1)) expect(line, block).toMatch(/ &&$/);
+    }
+  });
+
+  it("has the fingerprint of our key, the same as the README", () => {
+    const page = render(<LinuxSteps />).container.textContent!;
+    const key = /(?:[0-9A-F]{4} ){9}[0-9A-F]{4}/.exec(page)![0];
+    expect(README.replaceAll(/\s/g, "")).toContain(key.replaceAll(" ", ""));
+  });
+
+  it("uses only words that the program knows, and says what it is today", () => {
+    const page = render(<LinuxSteps />).container;
+    const words = [...page.textContent!.matchAll(/iogrid-vpn (on|off|places|month|status)\b/g)].map(([, word]) => word);
+    expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
+    for (const word of words) expect(VPN).toMatch(new RegExp(`\`${word}\``));
+    expect(page).toHaveTextContent("It is a command today. The switch on the desktop comes next.");
+  });
+
+  it("is copied with one click, and says so", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...window.navigator, clipboard: { writeText } });
+    const page = render(<LinuxSteps />).container;
+    fireEvent.click(within(page).getByRole("button", { name: /^Copy.*Fedora and Red Hat/ }));
+    expect(await screen.findByText("Copied.")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(blocks(page)[1]);
+  });
+});
+
+describe("who sees it", () => {
+  const open = async (query: { on?: string }) => render(await VpnPage({ searchParams: Promise.resolve(query) })).container;
+
+  it("is whoever asks for it; all others have one line that leads there", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const others = await open({});
+    expect(others.querySelector("#linux")).toBeNull();
+    expect(others).not.toHaveTextContent("iogrid-vpn");
+    expect(within(others).getAllByRole("link", { name: /Linux/ }).map((a) => a.getAttribute("href"))).toEqual(["/vpn?on=linux#linux"]);
+    cleanup();
+    expect((await open({ on: "linux" })).querySelector("#linux")).toHaveTextContent("iogrid-vpn on");
+    cleanup();
+
+    const install = render(await InstallPage({ searchParams: Promise.resolve({}) })).container;
+    expect(within(install.querySelector<HTMLElement>("#linux")!).getByRole("link", { name: /small package/ })).toHaveAttribute("href", "/vpn?on=linux#linux");
+    cleanup();
+    render(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }));
+    expect(screen.getByRole("link", { name: /^See how the VPN comes onto Linux|^See how.*Linux/ })).toHaveAttribute("href", "/vpn?on=linux#linux");
+  });
+
+  it.each([
+    ["Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Linux"],
+    ["Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/141.0 Safari/537.36", "Linux"],
+    ["Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36", null],
+    ["Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/141.0 Safari/537.36", null],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", null],
+    ["", null],
+  ])("knows a computer with Linux by its request: %j", (agent, device) => expect(deviceOf(agent)).toBe(device));
+
+  it("takes a laptop with Linux and a touch screen for what it is", () => {
+    expect(whatIsHere({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", platform: "Linux x86_64", maxTouchPoints: 10 })).toBe("Linux");
+  });
+});
+
+it("names the buttons of the Mac as its menu does", () => {
+  const panel = repo("installer/macos/statusbar/Sources/IogriddStatusbar/Panel.swift");
+  const button = "I have a month on another device";
+  expect(panel).toContain(`Text("${button}")`);
+  expect(panel).toContain("The code of your month");
+  expect(render(<MacSteps />).container).toHaveTextContent(`choose “${button}”, and paste the code of your month.`);
+  cleanup();
+  render(<UseIt works={[{ name: "Mac", here: true }]} />);
+  expect(screen.getByText("This Mac").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
+});

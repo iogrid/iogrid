@@ -8,7 +8,7 @@ import { Button, ButtonLink, Head, Row, Rows, Section, Trouble } from "@/design"
 import { useNow } from "@/lib/look";
 import { ago, numberWord } from "@/lib/words";
 
-import { people, useWishes } from "../asked/people";
+import { askingForApp, people, useWishes } from "../asked/people";
 import { ASKING, PersonRow } from "../asked/row";
 import { useMacs, usePrograms, waiting } from "../macs/macs";
 import { NEW_MACS, NewMacs } from "../macs/new-macs";
@@ -68,6 +68,7 @@ function Parts() {
   const [most, setMost] = React.useState(FIRST);
 
   const everybody = wishes.data && people(wishes.data.wishes);
+  const forApp = everybody && askingForApp(everybody).length;
   const looks = [alarms, receipts, money, macs, wishes, requests, misuse];
   const answers = requests.data && needing(requests.data.requests).length;
   const misused = misuse.data && misuse.data.reports.length;
@@ -79,6 +80,7 @@ function Parts() {
       money.data && Math.max(money.data.all, money.data.money.length),
       macs.data && waiting(macs.data.macs).length,
       ask.places && Math.min(1, ask.open),
+      forApp && 1,
       answers,
       misused,
     ],
@@ -174,6 +176,15 @@ function Parts() {
                   {ask.open > most ? `All ${ask.open} who ask` : "All who left an address"}
                 </ButtonLink>
               </div>
+              {forApp ? (
+                <Rows>
+                  <Row title="Ask for the app on the iPhone" more={`${numberWord(forApp)} ${forApp === 1 ? "person" : "people"}, invited already.`}>
+                    <ButtonLink href="/people/asked" look="line" small about="who asks for the app on the iPhone">
+                      Open
+                    </ButtonLink>
+                  </Row>
+                </Rows>
+              ) : null}
             </Section>
             <Section title="Now">
               <Now programs={programs} macs={macs} balances={balances} everybody={everybody} />

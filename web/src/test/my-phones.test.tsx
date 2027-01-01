@@ -441,6 +441,16 @@ describe("a new phone", () => {
     expect(screen.getByText("Shop.zip")).toBeVisible();
   });
 
+  it.each(["wrong.txt", "Shop", "photo.apk.jpg"])("says at once that %s is no app, and sends nothing", async (name) => {
+    await show();
+    await choose(new File(["Hello, phone."], name));
+    expect(screen.getByRole("alert")).toHaveTextContent(`There is no app for this phone in “${name}”.For an Android it is a file that ends in .apk.`);
+    expect(screen.queryByText(/goes on it first/)).toBeNull();
+    await press(OPEN);
+    expect(calls("POST")).toEqual([]);
+    expect(Upload.all).toEqual([]);
+  });
+
   it("says of a file for a real iPhone and one for the Play Store what is needed instead", async () => {
     await show();
     await choose(new File(["x"], "Shop.ipa"));
