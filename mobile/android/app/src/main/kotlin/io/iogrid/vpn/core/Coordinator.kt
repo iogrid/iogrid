@@ -58,23 +58,56 @@ object Coordinator {
 
     /** null: there is no answer that says it. */
     fun plan(answer: Answer): Plan? = when (answer.status) {
-        200 -> read(answer.text).let { json ->
-            Plan(
-                usedBytes = json.optLong("used_bytes"), freeBytes = json.optLong("free_bytes"),
-                paidUntil = if (json.isNull("paid_until")) null else json.optString("paid_until").ifEmpty { null },
-                stopped = json.optJSONObject("stopped")?.optString("reason"),
-            )
-        }
+        200 -> plan(read(answer.text))
         // A phone that has never connected: our server does not know it yet.
         401 -> Plan.UNUSED
         else -> null
+    }
+
+    private fun plan(json: JSONObject) = Plan(
+        usedBytes = json.optLong("used_bytes"), freeBytes = json.optLong("free_bytes"),
+        paidUntil = if (json.isNull("paid_until")) null else json.optString("paid_until").ifEmpty { null },
+        stopped = json.optJSONObject("stopped")?.optString("reason"), isComplete = json.optBoolean("complete"),
+    )
+
+    /** [isBack]: a person has entered the code, so a phone that was taken off comes back. [off]: who is to go. */
+    fun monthBody(number: String, code: MonthCode, isBack: Boolean = false, off: Device? = null): String = JSONObject().apply {
+        put("api_key", number)
+        put("secret", code.secret)
+        put("kind", "android")
+        if (isBack) put("back", true)
+        if (off != null) put("device", off.id)
+    }.toString()
+
+    /** What this phone has with the month of a code. */
+    fun month(answer: Answer): Plan {
+        val json = read(answer.text)
+        if (answer.status == 200) return plan(json)
+        if (answer.status != 404 && answer.status != 409) throw Trouble(Problem.SERVICE_DOWN)
+        val why = when (json.optString("code")) {
+            "month_full" -> Refusal.Why.FULL
+            "month_worn_out" -> Refusal.Why.WORN_OUT
+            "taken_off" -> Refusal.Why.TAKEN_OFF
+            else -> Refusal.Why.UNKNOWN
+        }
+        val rows = json.optJSONArray("devices")
+        throw Refusal(why, (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }.map { Device(it.optString("device"), it.optString("kind")) })
+    }
+
+    fun takenOff(answer: Answer) {
+        // 404: another one was faster.
+        if (answer.status != 204 && answer.status != 404) throw Trouble(Problem.SERVICE_DOWN)
     }
 
     private fun read(text: String) = try { JSONObject(text) } catch (_: JSONException) { JSONObject() }
 }
 
 /** What this phone has: a part of what is free, or a month without a limit that somebody has paid elsewhere. */
-data class Plan(val usedBytes: Long, val freeBytes: Long, val paidUntil: String? = null, val stopped: String? = null) {
+data class Plan(
+    val usedBytes: Long, val freeBytes: Long, val paidUntil: String? = null, val stopped: String? = null,
+    /** With a code: nobody has paid another month of it that our server does not know yet. */
+    val isComplete: Boolean = false,
+) {
     val left: Long get() = (freeBytes - usedBytes).coerceAtLeast(0)
     val share: Double get() = if (freeBytes <= 0) 0.0 else left.toDouble() / freeBytes
 

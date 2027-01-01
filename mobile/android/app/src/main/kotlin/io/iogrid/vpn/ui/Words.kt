@@ -12,6 +12,7 @@ import androidx.annotation.StringRes
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Refusal
 import io.iogrid.vpn.core.Standing
 import java.util.Date
 import kotlin.math.roundToInt
@@ -70,6 +71,7 @@ val Problem.title: Int
         Problem.SILENT -> R.string.silent
         Problem.NO_ENTRY -> R.string.no_entry
         Problem.STOPPED -> R.string.stopped
+        Problem.NO_KEY -> R.string.no_key
         Problem.TAKEN -> R.string.taken
     }
 
@@ -85,7 +87,16 @@ val Problem.advice: Int
         Problem.SILENT -> R.string.silent_advice
         Problem.NO_ENTRY -> R.string.no_entry_advice
         Problem.STOPPED -> R.string.stopped_advice
+        Problem.NO_KEY -> R.string.no_key_advice
         Problem.TAKEN -> R.string.taken_advice
+    }
+
+val Refusal.Why.words: Int
+    @StringRes get() = when (this) {
+        Refusal.Why.UNKNOWN -> R.string.month_unknown
+        Refusal.Why.FULL -> R.string.month_full
+        Refusal.Why.WORN_OUT -> R.string.month_worn_out
+        Refusal.Why.TAKEN_OFF -> R.string.taken_off
     }
 
 private fun digits(most: Int) = NumberFormat.getInstance().apply {

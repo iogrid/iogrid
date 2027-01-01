@@ -19,6 +19,7 @@ import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.tunnel.Choices
+import io.iogrid.vpn.tunnel.Pass
 import io.iogrid.vpn.tunnel.Vpn
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,7 +52,8 @@ class ReadableTest(private val setting: String) {
     @Test fun trouble() = readable(atLeast = 8, report = Report(problem = Problem.NOBODY_THERE, place = "jp-tokyo"))
     @Test fun places() = readable(atLeast = 6) { PlacesPage(choices, places, chosen, on, false, {}) {} }
     @Test fun protection() = readable(atLeast = 15) { ProtectionPage(choices, chosen) {} }
-    @Test fun share() = readable(atLeast = 2) { SharePage(Plan(734_000_000, 2_147_483_648)) {} }
+    @Test fun share() = readable(atLeast = 3) { SharePage(Plan(734_000_000, 2_147_483_648), {}) {} }
+    @Test fun month() = readable(atLeast = 4) { MonthPage(Pass.of(RuntimeEnvironment.getApplication())) {} }
     @Test fun proof() = readable(atLeast = 8) { ProofPage(on, japan) {} }
     @Test fun failedProof() = readable(atLeast = 8) { ProofPage(on, ireland) {} }
 

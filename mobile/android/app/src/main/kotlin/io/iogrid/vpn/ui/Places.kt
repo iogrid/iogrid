@@ -21,7 +21,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -91,10 +89,7 @@ fun PlacesPage(choices: Choices, places: List<Place>, chosen: Chosen, report: Re
             placeholder = { Text(stringResource(R.string.city_or_country)) }, leadingIcon = { Sign(R.drawable.ic_search, Look.soft) },
             trailingIcon = { if (search.isNotEmpty()) IconButton({ search = "" }) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.clear)) } },
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Search),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Look.veil.copy(alpha = 0.1f), unfocusedContainerColor = Look.veil.copy(alpha = 0.08f),
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-            ),
+            colors = fieldColors(),
         )
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (search.isBlank()) {

@@ -6,6 +6,9 @@ import java.io.IOException
 enum class Problem {
     NOBODY_THERE, SHARE_USED, NO_ANSWER, OFFLINE, SERVICE_DOWN, NOT_ALLOWED, BROKEN, SILENT, NO_ENTRY, STOPPED,
 
+    /** The Keystore of Android does not open the number of this phone. */
+    NO_KEY,
+
     /** Another VPN is on now. Android has only one at a time. */
     TAKEN;
 

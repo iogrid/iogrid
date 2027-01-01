@@ -210,8 +210,8 @@ class TunnelService : VpnService(), Ground {
             if (!isAsked && driver.report.value.phase != Phase.OFF) return@launch
             try {
                 driver.go(choices.order(), isStubborn)
-            } catch (error: Trouble) {
-                driver.stop(error.problem)
+            } catch (error: Exception) {
+                driver.stop(Problem.of(error))
             }
         }
         return START_STICKY

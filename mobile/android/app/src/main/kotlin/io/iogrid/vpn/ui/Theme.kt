@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.ripple
@@ -112,6 +113,12 @@ fun Bead(onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null
 fun Sign(@DrawableRes id: Int, color: Color = Look.sun, size: Dp = 22.dp, says: String? = null) {
     Icon(painterResource(id), contentDescription = says, modifier = Modifier.size(size), tint = color)
 }
+
+@Composable
+fun fieldColors() = TextFieldDefaults.colors(
+    focusedContainerColor = Look.veil.copy(alpha = 0.1f), unfocusedContainerColor = Look.veil.copy(alpha = 0.08f),
+    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+)
 
 /** The one button that decides. */
 @Composable

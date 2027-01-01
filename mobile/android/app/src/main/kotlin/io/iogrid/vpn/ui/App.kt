@@ -74,6 +74,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Free
 import io.iogrid.vpn.core.Meter
+import io.iogrid.vpn.core.News
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
@@ -86,17 +87,15 @@ import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.core.Trouble
 import io.iogrid.vpn.core.suggested
 import io.iogrid.vpn.tunnel.Choices
-import io.iogrid.vpn.tunnel.Identity
+import io.iogrid.vpn.tunnel.Pass
 import io.iogrid.vpn.tunnel.Vpn
 import io.iogrid.vpn.tunnel.Ways
 import io.iogrid.vpn.tunnel.Web
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.withContext
 import java.time.Instant
 
-private enum class Page { PLACES, PROTECTION, SHARE, PROOF }
+private enum class Page { PLACES, PROTECTION, SHARE, MONTH, PROOF }
 
 @Composable
 fun App(go: (Place) -> Unit) = Theme {
@@ -108,14 +107,13 @@ fun App(go: (Place) -> Unit) = Theme {
     val seen by Vpn.seen.collectAsStateWithLifecycle()
     val standing = Standing.of(report, seen)
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
-    var plan by remember { mutableStateOf<Plan?>(null) }
+    val pass = remember { Pass.of(context) }
+    val plan by pass.plan.collectAsStateWithLifecycle()
+    val news by pass.news.collectAsStateWithLifecycle()
     var isLate by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(emptyList<Speed>()) }
     val owner = LocalLifecycleOwner.current
 
-    suspend fun look() {
-        plan = plan(Web(context), withContext(Dispatchers.IO) { runCatching { Identity.mine(context) }.getOrNull() }) ?: plan
-    }
     LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             Vpn.lookIfOld()
@@ -127,12 +125,12 @@ fun App(go: (Place) -> Unit) = Theme {
                 } catch (_: Trouble) {
                     true
                 }
-                look()
+                pass.refresh()
             }
         }
     }
     // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why.
-    LaunchedEffect(report.problem, report.phase == Phase.ON) { look() }
+    LaunchedEffect(report.problem, report.phase == Phase.ON) { pass.refresh() }
     LaunchedEffect(owner) {
         val meter = Meter()
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -175,9 +173,10 @@ fun App(go: (Place) -> Unit) = Theme {
                 val below: @Composable ColumnScope.() -> Unit = {
                     Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
                     Plate(Modifier.heightIn(max = most), report) {
+                        news?.let { NewsBox(it, pass::forget) { page = Page.MONTH } }
                         // That the phone is offline stands above already.
                         if (standing != Standing.OFFLINE) report.problem?.let {
-                            Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), isLasting = standing == Standing.HELD, go)
+                            Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), isLasting = standing == Standing.HELD, go) { page = Page.MONTH }
                         }
                         PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
                         if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
@@ -215,17 +214,11 @@ fun App(go: (Place) -> Unit) = Theme {
             go(it)
         }
         Page.PROTECTION -> ProtectionPage(choices, chosen) { page = null }
-        Page.SHARE -> SharePage(plan) { page = null }
+        Page.SHARE -> SharePage(plan, openMonth = { page = Page.MONTH }) { page = null }
+        Page.MONTH -> MonthPage(pass) { page = null }
         Page.PROOF -> ProofPage(report, seen) { page = null }
         null -> Unit
     }
-}
-
-private suspend fun plan(web: Web, me: Identity?): Plan? = try {
-    // A number that our server has never heard of has used nothing.
-    me?.let { web.plan(it.customer, it.number) ?: Plan.UNUSED }
-} catch (_: Trouble) {
-    null
 }
 
 /** One tap to the places one needs: the favourites, the last ones, the nearest crossing, the large ones. */
@@ -376,24 +369,45 @@ private fun Figure(icon: Int, color: Color, text: String, says: String) {
 }
 
 @Composable
-private fun Trouble(problem: Problem, reason: String?, next: Place?, isLasting: Boolean, go: (Place) -> Unit) {
-    val context = LocalContext.current
+private fun Trouble(problem: Problem, reason: String?, next: Place?, isLasting: Boolean, go: (Place) -> Unit, openMonth: () -> Unit) {
     val shown = if (reason != null) Problem.STOPPED else problem
+    val context = LocalContext.current
+    Word(stringResource(shown.title), stringResource(shown.advice), if (isLasting) null else Vpn::forget, reason) {
+        if (shown.elsewhere && next != null) Way(stringResource(R.string.go_instead, next.title(context))) { go(next) }
+        if (shown == Problem.SHARE_USED) Way(stringResource(R.string.month_elsewhere), openMonth)
+    }
+}
+
+@Composable
+private fun NewsBox(news: News, forget: () -> Unit, openMonth: () -> Unit) {
+    val (title, advice) = when (news) {
+        News.NEW_NUMBER -> R.string.new_number to R.string.new_number_advice
+        News.TAKEN_OFF -> R.string.taken_off to R.string.taken_off_advice
+    }
+    Word(stringResource(title), stringResource(advice), forget) { Way(stringResource(R.string.enter_code), openMonth) }
+}
+
+/** [close] null: it stays as long as it is so. */
+@Composable
+private fun Word(title: String, advice: String, close: (() -> Unit)?, reason: String? = null, ways: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Look.trouble.copy(alpha = 0.12f)).padding(start = 12.dp, top = 12.dp, bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Sign(R.drawable.ic_warning, Look.trouble)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(stringResource(shown.title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             if (reason != null) Text(reason, fontSize = 13.sp)
-            Text(stringResource(shown.advice), color = Look.soft, fontSize = 13.sp)
-            if (shown.elsewhere && next != null) {
-                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { go(next) }, contentAlignment = Alignment.CenterStart) {
-                    Text(stringResource(R.string.go_instead, next.title(context)), color = Look.sun, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            Text(advice, color = Look.soft, fontSize = 13.sp)
+            ways()
         }
-        if (!isLasting) IconButton(Vpn::forget) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
+        if (close != null) IconButton(close) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
+    }
+}
+
+@Composable
+private fun Way(text: String, go: () -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = go), contentAlignment = Alignment.CenterStart) {
+        Text(text, color = Look.sun, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }

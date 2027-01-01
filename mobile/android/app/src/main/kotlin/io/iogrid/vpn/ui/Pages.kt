@@ -34,12 +34,15 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,31 +70,41 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.iogrid.vpn.BuildConfig
 import io.iogrid.vpn.R
+import io.iogrid.vpn.core.Device
 import io.iogrid.vpn.core.Free
 import io.iogrid.vpn.core.Meter
+import io.iogrid.vpn.core.MonthCode
 import io.iogrid.vpn.core.Numbers
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
+import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Refusal
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Shield
 import io.iogrid.vpn.core.Speed
 import io.iogrid.vpn.core.Standing
+import io.iogrid.vpn.core.Trouble
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Chosen
 import io.iogrid.vpn.tunnel.Identity
+import io.iogrid.vpn.tunnel.Pass
 import io.iogrid.vpn.tunnel.SwitchTile
 import io.iogrid.vpn.tunnel.Vpn
 import kotlinx.coroutines.Dispatchers
@@ -167,7 +181,7 @@ fun SpeedLines(history: List<Speed>, modifier: Modifier) {
 }
 
 @Composable
-fun SharePage(plan: Plan?, close: () -> Unit) = Page(stringResource(R.string.free_this_month), close) {
+fun SharePage(plan: Plan?, openMonth: () -> Unit, close: () -> Unit) = Page(stringResource(R.string.free_this_month), close) {
     val until = plan?.paidUntil?.takeIf { plan.isPaid(Instant.now()) }?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
     Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding().padding(top = 12.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (until != null) {
@@ -184,6 +198,68 @@ fun SharePage(plan: Plan?, close: () -> Unit) = Page(stringResource(R.string.fre
                 }
             }
             Text(stringResource(R.string.share_used_advice), color = Look.soft, fontSize = 15.sp)
+            MainButton(stringResource(R.string.month_elsewhere), isQuiet = true, onClick = openMonth)
+        }
+    }
+}
+
+/** Another device of the same person has a month without a limit: here somebody enters its code. */
+@Composable
+fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your_month), close) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by rememberSaveable { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+    var trouble by remember { mutableStateOf<Int?>(null) }
+    var devices by remember { mutableStateOf(emptyList<Device>()) }
+    val code = MonthCode.of(text)
+    fun enter(insteadOf: Device? = null) {
+        if (code == null || isBusy) return
+        isBusy = true
+        scope.launch {
+            try {
+                pass.enter(code, insteadOf)
+                // It stands still because the free share was used up.
+                if (Vpn.report.value.problem == Problem.SHARE_USED) {
+                    Vpn.forget()
+                    Vpn.adopt(context)
+                }
+                close()
+            } catch (refusal: Refusal) {
+                trouble = refusal.why.words
+                devices = refusal.devices
+            } catch (error: Trouble) {
+                trouble = if (error.problem == Problem.SERVICE_DOWN) R.string.nothing_lost else error.problem.title
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+    Scrolled {
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(stringResource(R.string.month_where), color = Look.soft, fontSize = 15.sp, lineHeight = 21.sp)
+            TextField(
+                text, { text = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text(stringResource(R.string.month_code)) },
+                // So no keyboard learns it.
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { enter() }), colors = fieldColors(),
+            )
+            trouble?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Look.trouble, fontSize = 15.sp, lineHeight = 21.sp) }
+            if (devices.isEmpty()) {
+                MainButton(stringResource(R.string.use_month), isQuiet = code == null || isBusy, isReady = code != null && !isBusy) { enter() }
+            }
+        }
+        if (devices.isNotEmpty()) {
+            Group {
+                devices.forEach { one ->
+                    Line(R.drawable.ic_computer, "${one.name} ${one.mark}") {
+                        Box(Modifier.heightIn(min = 48.dp).clickable(enabled = !isBusy, role = Role.Button) { enter(insteadOf = one) }, contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.take_off), color = Look.trouble, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            Note(stringResource(R.string.month_full_advice))
         }
     }
 }
@@ -191,7 +267,7 @@ fun SharePage(plan: Plan?, close: () -> Unit) = Page(stringResource(R.string.fre
 @Composable
 fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
     val context = LocalContext.current
-    val number by produceState("") { value = withContext(Dispatchers.IO) { runCatching { Numbers.shown(Identity.mine(context).number) }.getOrDefault("") } }
+    val number by produceState("") { value = withContext(Dispatchers.IO) { runCatching { Numbers.shown(Identity.number(context)) }.getOrDefault("") } }
     fun change(how: (Chosen) -> Chosen) {
         choices.change(how)
         Vpn.adopt(context)

@@ -8,7 +8,6 @@ import android.net.NetworkRequest
 import io.iogrid.vpn.core.Answer
 import io.iogrid.vpn.core.Coordinator
 import io.iogrid.vpn.core.Order
-import io.iogrid.vpn.core.Plan
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Seen
@@ -90,9 +89,7 @@ class Web(context: Context) {
     suspend fun session(order: Order, question: String): Session =
         Coordinator.session(ask("sessions/mobile", body = Coordinator.sessionBody(order, question)))
 
-    suspend fun plan(customer: String, number: String): Plan? = Coordinator.plan(ask("customers/$customer/plan", key = number))
-
-    private suspend fun ask(path: String, body: String? = null, key: String? = null): Answer {
+    suspend fun ask(path: String, body: String? = null, key: String? = null): Answer {
         val way = ways.best.value ?: throw Trouble(Problem.OFFLINE)
         try {
             return carry(body) {
