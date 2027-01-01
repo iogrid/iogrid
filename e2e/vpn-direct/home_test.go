@@ -325,7 +325,7 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration, change
 	s := &scene{t: t, w: w, guests: &server.MemoryGuests{}, clocks: make(chan map[string]step, 1)}
 	s.computer(ownhome.Computer{Owner: "ann", Country: "DE"})
 	cfg := server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
-		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond, Guests: s.guests,
+		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond, Guests: s.guests, Hosts: []string{server.Everybody},
 		Home:     func(_ context.Context, credential string) (string, error) { return credential, nil },
 		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }}
 	for _, change := range changes {
