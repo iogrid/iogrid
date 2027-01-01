@@ -1,6 +1,8 @@
 package computer
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"sync"
@@ -17,6 +19,7 @@ type shared struct {
 	now atomic.Pointer[plug] // whose packets these are
 	in  atomic.Uint64        // how many packets it was given for this computer
 	end chan struct{}        // the card is gone
+	why error                // and this is why, as soon as it is
 
 	mu    sync.Mutex
 	plugs map[*plug]bool
@@ -37,6 +40,7 @@ func (s *shared) pump() {
 		*b = (*b)[:cap(*b)]
 		_, err := s.Device.Read([][]byte{*b}, sizes, 0)
 		if err != nil {
+			s.why = err
 			return
 		}
 		*b = (*b)[:sizes[0]]
@@ -51,21 +55,33 @@ func (s *shared) pump() {
 	}
 }
 
+// hasGone: somebody else has taken the card away.
+func (s *shared) hasGone() bool {
+	select {
+	case <-s.end:
+		return true
+	default:
+		return false
+	}
+}
+
 // Close ends the card, and with it all its plugs.
 func (s *shared) Close() error {
+	var early error
+	if s.hasGone() {
+		early = fmt.Errorf("the card of the tunnel had gone already: %w", s.why)
+	}
 	err := s.Device.Close()
 	<-s.end
-	return err
+	return errors.Join(early, err)
 }
 
 // join gives one more plug for the card, or nil when the card has gone.
 func (s *shared) join(own netip.Addr, turn int) *plug {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	select {
-	case <-s.end:
+	if s.hasGone() {
 		return nil
-	default:
 	}
 	p := &plug{shared: s, own: own, turn: turn, came: make(chan *[]byte, 256), ended: make(chan struct{}), events: make(chan tun.Event)}
 	s.plugs[p] = true

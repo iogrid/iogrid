@@ -73,7 +73,7 @@ function Network { AllOfIt | Where-Object { $_ -notmatch '^(route|address|card|n
 function AtCard {
     Get-NetIPAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '192.0.0.8' } | ForEach-Object { "address $($_.IPAddress)" }
     Get-NetRoute -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -notmatch '^(224\.0\.0\.0/4|(255\.255\.255\.255|192\.0\.0\.8)/32)$' } | ForEach-Object { "route $($_.DestinationPrefix)" }
-    (Get-DnsClientServerAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | ForEach-Object { "names $_" }
+    (Get-DnsClientServerAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | Where-Object { $_ } | ForEach-Object { "names $_" }
 }
 function HasCard { [bool](Get-NetAdapter -IncludeHidden -Name 'ioGrid VPN' -ErrorAction SilentlyContinue) }
 function AllOfIt {

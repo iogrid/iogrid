@@ -178,3 +178,19 @@ func TestTheCardGoes(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestACardThatHasGoneSaysWhy(t *testing.T) {
+	card := &paper{out: make(chan []byte), end: make(chan struct{})}
+	s := share(card)
+	if s.hasGone() {
+		t.Error("it has gone at once")
+	}
+	_ = card.Close()
+	<-s.end
+	if s.join(netip.Addr{}, 1) != nil {
+		t.Error("it is given to one more tunnel")
+	}
+	if err := s.Close(); !errors.Is(err, os.ErrClosed) {
+		t.Error("it does not say why it has gone: ", err)
+	}
+}

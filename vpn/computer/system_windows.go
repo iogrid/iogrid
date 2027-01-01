@@ -182,7 +182,7 @@ func (w *win) close(ours winipcfg.LUID, number int, own netip.Addr) error {
 // release leaves the card there for the next time, where it changes nothing: see Close.
 func (w *win) release() error {
 	var err error
-	if w.wire != nil && w.empty() != nil {
+	if w.wire != nil && (w.wire.hasGone() || w.empty() != nil) {
 		err = w.Close() // and with it goes what is still at it
 	}
 	if w.gate != nil {
