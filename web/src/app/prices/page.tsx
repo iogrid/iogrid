@@ -1,7 +1,7 @@
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 
-import { MAX_DAY, OWNER_PERCENT, ownerDay, TEST_MONEY } from "@/content/products";
+import { MAX_DAY, OWNER_PERCENT, ownerDay, TEST_MONEY, VPN, VPN_MONTH } from "@/content/products";
 import { Receipt } from "@/design";
 import { isClosed } from "@/lib/closed";
 import { ask, MY } from "@/lib/door";
@@ -38,6 +38,15 @@ export default function PricesPage() {
               <Link href={(closed ? ask("mac") : MY.newMac) as Route}>
                 {closed ? "Ask for an invitation with my Mac" : "Share my Mac"}
               </Link>
+            </p>
+          </div>
+        </div>
+        <div className="two" style={{ marginTop: 44 }}>
+          <h2 className="h1">What the VPN costs</h2>
+          <div>
+            <p className="lead">{VPN.freeGB} GB a month are free on each device.</p>
+            <p style={{ marginTop: 14 }}>
+              {VPN_MONTH}, for five devices. It does not renew itself. <Link href={VPN.page as Route}>See the VPN</Link>
             </p>
           </div>
         </div>

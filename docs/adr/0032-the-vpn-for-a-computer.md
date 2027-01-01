@@ -187,6 +187,6 @@ disguise in a network that stops a VPN, a real restart.
 - IPv6 is closed and not carried, as on the iPhone.
 - Two countries, and one plan for all devices of a person.
 - Windows: the program builds there and says that it is not on this system yet.
-- No switch on the desktop of Linux: only the command.
+- A plain GNOME shows no sign beside the clock: there the list of programs opens the panel.
 
 **Status:** Accepted

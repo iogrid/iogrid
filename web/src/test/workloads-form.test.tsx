@@ -7,7 +7,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("offers and sends the residential proxy only: nothing else can be ordered", async () => {
+it("offers and sends a request through a home only: nothing else can be ordered", async () => {
   localStorage.setItem("iogrid_workspace_id", "ws-1");
   const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
     Response.json({ workspace_id: "ws-1", workloads: [], workloadId: { value: "w-1" } }),
@@ -18,9 +18,9 @@ it("offers and sends the residential proxy only: nothing else can be ordered", a
   const submit = await screen.findByRole("button", { name: "Send the request" });
   const form = container.querySelector("form")!;
   expect(form.textContent).not.toMatch(/docker|container|gpu|ios/i);
-  expect(form.querySelectorAll("select")).toHaveLength(0);
+  expect(form.querySelectorAll("input")).toHaveLength(1);
 
-  fireEvent.change(form.querySelectorAll("input")[1], { target: { value: "example.com" } });
+  fireEvent.change(form.querySelector("input")!, { target: { value: "example.com" } });
   fireEvent.click(submit);
   const sent = () =>
     fetch.mock.calls.find(([url, init]) => url.endsWith("/customer/workloads") && init?.body);

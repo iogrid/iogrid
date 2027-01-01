@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NewProgram } from "@/components/programs/new-program";
 import { OneProgram } from "@/components/programs/one-program";
 import { Programs } from "@/components/programs/programs";
+import { SOON } from "@/content/products";
 import { Said } from "@/design";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
@@ -122,10 +123,13 @@ describe("while programs are not switched on", () => {
     expect(screen.queryByRole("link", { name: "Start a program" })).toBeNull();
   });
 
-  it("the form can be read with its prices, and orders nothing", async () => {
+  it("the form can be read, names no price as /soon/box names none, and orders nothing", async () => {
     await show(<NewProgram />);
     expect(main()).toHaveTextContent("ioGrid does not take programs yet. You see here how it will be, and nothing can be started or paid.");
-    expect(main()).toHaveTextContent("So much it will cost: 0.002 GRID a minute, 2.88 a day.");
+    expect(main()).toHaveTextContent("What it costs will stand here before you start it.");
+    fireEvent.click(screen.getByRole("radio", { name: /^It goes on when one goes off/ }));
+    expect(main()).not.toHaveTextContent(/GRID a (?:minute|day)|\d a day/);
+    expect(SOON.box.more).toContainEqual(["No price and no date yet", "We say both before they open."]);
     fill("Its image", "ghcr.io/example/app:1");
     const button = screen.getByRole("button", { name: "Not open yet" });
     expect(button).toBeDisabled();

@@ -5,16 +5,16 @@ import type { ReactNode } from "react";
 import { Button, ButtonLink, TopLine } from "@/design";
 import { auth, signIn } from "@/lib/auth";
 import { closedMessage, isClosed } from "@/lib/closed";
-import { after, door, isWants, wanted } from "@/lib/door";
-import { siteUrl } from "@/lib/hosts";
+import { after, door, isWants, MY, wanted, type Wants } from "@/lib/door";
+import { macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
 import { START } from "@/lib/landing";
 import { organizationButton } from "@/lib/organization";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { signInKeys } from "@/lib/sign-in-keys";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
 import { Globe } from "@/outside/world/world";
-import { anotherAddress, joinList, sendCode, signInWithCode } from "./actions";
-import { Door } from "./door";
+import { anotherAddress, askForApp, joinList, sendCode, signInWithCode } from "./actions";
+import { AskForApp, Door } from "./door";
 import { AppleButton, GoogleButton } from "./provider-buttons";
 
 type Word = string | string[] | undefined;
@@ -30,6 +30,9 @@ export interface DoorQuery {
   for?: string;
 }
 
+/** Where somebody who is signed in finds what others ask for. */
+const HAS: Record<Wants, string> = { phone: MY.phones, mac: MY.newMac, vpn: "/vpn" };
+
 const Frame = ({ children }: { children: ReactNode }) => (
   <div className="io dark outside">
     <TopLine bare />
@@ -42,10 +45,22 @@ const Frame = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-/** `/in` and `/ask`: one door. While ioGrid is closed both lead to the same step (ADR 0010). */
+/**
+ * `/in` and `/ask`: one door. While ioGrid is closed both lead to the same step (ADR 0010). Who is signed in goes on to what
+ * he wanted, and only the app for the iPhone is asked for here by him too.
+ */
 export async function doorPage(way: "in" | "ask", query: DoorQuery) {
   const next = wanted(query.to ?? query.callbackUrl);
-  if ((await auth())?.user) redirect(next as Route);
+  const person = (await auth())?.user;
+  // Who is in already asks for no invitation, but the app for the iPhone has a list of its own.
+  if (person?.email && way === "ask" && query.for === "vpn") {
+    return (
+      <Frame>
+        <AskForApp mail={person.email} others={macVpnDownloadUrl() ? "A Mac and a computer with Linux" : "A computer with Linux"} askForApp={askForApp} />
+      </Frame>
+    );
+  }
+  if (person) redirect((way === "ask" && isWants(query.for) ? HAS[query.for] : next) as Route);
   const closed = isClosed();
   if (way === "ask" && !closed) redirect(door(next === START ? undefined : next) as Route);
   if (way === "in" && query.type === "email" && !query.error) return <LinkSent />;

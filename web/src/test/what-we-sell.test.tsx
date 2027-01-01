@@ -630,7 +630,8 @@ describe("work that cannot be ordered is not sold", () => {
     const main = body.querySelector("main")!;
     expect(main.querySelector("h1")!.textContent).toMatch(/ not open yet\.$/);
     expect([...main.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Tell me when"]);
-    expect(main.querySelectorAll("a,pre")).toHaveLength(0);
+    // The VPN is there for some devices: only these links lead away.
+    expect([...main.querySelectorAll("a,pre")].map((a) => a.getAttribute("href"))).toEqual(key === "vpn" ? ["/vpn?on=linux#linux"] : []);
     expect(main.textContent).not.toMatch(/\d/); // no price and no day
   }, 60_000);
 

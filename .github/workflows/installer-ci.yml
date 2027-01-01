@@ -92,7 +92,8 @@ jobs:
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh installer/linux/vpn/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh \
-            installer/macos/vpn/*.sh installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall
+            installer/macos/vpn/*.sh installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall \
+            installer/container/*.sh
 
       - name: The VPN of the Mac has the places of the iPhone
         run: |
@@ -406,6 +407,65 @@ jobs:
       - name: Install, crash, restart, update, uninstall
         run: installer/test/alpine.sh iogridd-linux-musl-arm64 providers-svc
 
+  # The images around the programs that are published, and all of their life in a real Docker and a real Podman. The
+  # versions that come by themselves in this trial are built here, with a key of this run.
+  container:
+    name: ioGrid in Docker and Podman
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: iogridd-linux-musl-*
+          path: bin
+          merge-multiple: true
+      - name: Build the images, and look what is in them
+        run: |
+          for arch in amd64 arm64; do
+            installer/container/build.sh "$VERSION" "$arch" "bin/iogridd-linux-musl-$arch" images
+            installer/test/container-image.py "images/iogrid-container-$arch.tar.gz" "bin/iogridd-linux-musl-$arch" "$VERSION" "$arch"
+          done
+      - uses: ./.github/actions/install-protoc
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: coordinator/services/vpn-svc/go.mod
+          cache: false # these are three modules, and a release takes no cache
+      - name: What the trial needs
+        run: |
+          (cd daemon && rustup target add x86_64-unknown-linux-musl)
+          mkdir kit
+          cp images/iogrid-container-amd64.* kit/
+          installer/test/container-kit.sh amd64 kit
+          tar -cf container-kit.tar kit installer
+      # For the same trial on a machine of our own, which needs nothing but this file: unpack it there.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: container-kit
+          path: container-kit.tar
+          if-no-files-found: error
+          retention-days: 3
+      - name: Docker
+        run: installer/test/container.sh docker kit
+      # While Docker runs, it keeps the containers of root's Podman from the internet.
+      - name: Podman as root
+        run: |
+          sudo systemctl stop docker.socket docker
+          sudo iptables -P FORWARD ACCEPT
+          sudo installer/test/container.sh podman kit way
+      - name: Podman as a person
+        run: installer/test/container.sh podman kit way
+      # The job that publishes writes the sums itself.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages-container
+          path: images/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
   e2e-mac:
     name: install.sh and install.ps1 on ${{ matrix.runner }}
     needs: build-mac
@@ -452,9 +512,11 @@ jobs:
       - name: Build the VPN for a whole computer
         run: |
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOARCH="$arch" GOWORK=off go build -C vpn -trimpath -ldflags "-X main.version=$VERSION" \
-              -o "$PWD/dist/iogrid-vpn-linux-$arch" ./cmd/iogrid-vpn
-            installer/linux/build.sh "$VERSION" "$arch" "dist/iogrid-vpn-linux-$arch" dist vpn
+            for program in iogrid-vpn iogrid-vpn-app; do
+              CGO_ENABLED=0 GOARCH="$arch" GOWORK=off go build -C vpn -trimpath -ldflags "-X main.version=$VERSION" \
+                -o "$PWD/dist/$program-linux-$arch" "./cmd/$program"
+            done
+            installer/linux/build.sh "$VERSION" "$arch" "dist/iogrid-vpn-linux-$arch" dist vpn "dist/iogrid-vpn-app-linux-$arch"
           done
       - name: Install the .deb
         run: |
@@ -486,7 +548,7 @@ jobs:
           printf '#!/bin/sh\necho "iogridd 0.0.1 (the version before)"\n' >before && chmod +x before
           for arch in amd64 arm64; do
             installer/linux/build.sh 0.0.1 "$arch" before old
-            installer/linux/build.sh 0.0.1 "$arch" before old vpn
+            installer/linux/build.sh 0.0.1 "$arch" before old vpn before
           done
           cp -r dist new
           installer/linux/repo.sh old 0.0.1 trial.asc
@@ -817,7 +879,7 @@ jobs:
       ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
       && needs.linux-repositories.result == 'success'
       && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
-    needs: [version, lint, build, e2e, windows-updates, alpine, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
+    needs: [version, lint, build, e2e, windows-updates, alpine, container, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.

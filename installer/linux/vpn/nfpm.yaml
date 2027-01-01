@@ -1,5 +1,5 @@
-# The .deb and .rpm of the VPN alone: the program and its service of the system. It stands beside the
-# package iogrid, and neither needs the other. ../build.sh fills in the ${...} parts.
+# The .deb and .rpm of the VPN alone: the program, its service of the system, and the switch for a desktop. It stands
+# beside the package iogrid, and neither needs the other. ../build.sh fills in the ${...} parts.
 
 name: iogrid-vpn
 arch: ${IOGRID_ARCH}
@@ -16,13 +16,15 @@ description: |
   without a VPN. What you read and write on websites with a lock stays closed to
   it: https://iogrid.org/vpn#who-sees-what
   .
-  Switch it on with "iogrid-vpn on", and off with "iogrid-vpn off".
+  On a desktop the switch is "ioGrid VPN" in the list of programs, and from the
+  next sign-in on beside the clock. In a terminal: "iogrid-vpn on" and
+  "iogrid-vpn off".
 vendor: iogrid
 homepage: https://iogrid.org
 license: Apache-2.0
 
-# The program needs no library and no other program. Only the step after the installation does: groupadd makes the
-# group, and a small system (Amazon Linux in a container) comes without it.
+# The programs need no library and no other program: the switch opens its panel in the browser that is there. Only the step
+# after the installation does: groupadd makes the group, and a small system (Amazon Linux in a container) comes without it.
 overrides:
   deb:
     depends:
@@ -40,6 +42,34 @@ contents:
   # The same file that "iogrid-vpn install" takes: vpn/computer/iogrid-vpn.service.
   - src: ${IOGRID_UNIT}
     dst: /usr/lib/systemd/system/iogrid-vpn.service
+    file_info:
+      mode: 0644
+
+  # The switch. Only a desktop starts it, and it does nothing without a screen.
+  - src: ${IOGRID_APP}
+    dst: /usr/bin/iogrid-vpn-app
+    file_info:
+      mode: 0755
+  - src: vpn/iogrid-vpn.desktop
+    dst: /usr/share/applications/iogrid-vpn.desktop
+    file_info:
+      mode: 0644
+  - src: vpn/autostart.desktop
+    dst: /etc/xdg/autostart/iogrid-vpn.desktop
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: ../../vpn/app/panel/icon.png
+    dst: /usr/share/icons/hicolor/256x256/apps/iogrid-vpn.png
+    file_info:
+      mode: 0644
+
+  - src: ../../vpn/THIRD_PARTY.md
+    dst: /usr/share/doc/iogrid-vpn/THIRD_PARTY.md
+    file_info:
+      mode: 0644
+  - src: ../../vpn/licenses/*.txt
+    dst: /usr/share/doc/iogrid-vpn/licenses/
     file_info:
       mode: 0644
 
