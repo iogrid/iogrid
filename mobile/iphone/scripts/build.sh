@@ -37,7 +37,8 @@ print(([d for d in all if d[\"name\"].endswith(\"Pro\")] or all)[-1][\"udid\"])"
 fi
 {
   command -v go || brew install go
-  make -C ../ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo PLATFORM_NAME=$kind ARCHS=arm64 \
+  (cd engine && go env GOVERSION)
+  make -C ../ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo ENGINE="$PWD/engine" PLATFORM_NAME=$kind ARCHS=arm64 \
     DEPLOYMENT_TARGET_CLANG_FLAG_NAME=$oldest DEPLOYMENT_TARGET_CLANG_ENV_NAME=IPHONEOS_DEPLOYMENT_TARGET IPHONEOS_DEPLOYMENT_TARGET=18.0 \
     CONFIGURATION_BUILD_DIR="$out" CONFIGURATION_TEMP_DIR="$PWD/build/wireguard"
 } >build/wireguard.log 2>&1 &
