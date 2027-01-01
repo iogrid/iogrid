@@ -34,4 +34,6 @@ Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_
 
 Each `409` also has a `message` to show. The same call again changes nothing.
 
-**`POST /v1/vpn/months/take-off`** `{"api_key", "secret": s1, "device"}`: takes that one off, and without `device` the one that asks. `204`; `404`: it is not on this month. Its connections end at once.
+**`POST /v1/vpn/months/take-off`** `{"api_key", "secret": s1, "device"}`: takes that one off, and without `device` the one that asks. `204`, also when it was off already; `404`: it was never on this month. Its connections end at once.
+
+A device on a month has three connections at most. With a fourth one the oldest ends.

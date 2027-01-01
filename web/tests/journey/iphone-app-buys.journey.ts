@@ -329,7 +329,8 @@ test("the month is for five iPhones, and one that is taken off makes room", asyn
   const first = (await useMonth(others[0])).answer.devices.find((one: { this: boolean }) => one.this).device;
   expect(sixth.answer.devices.map((one: { device: string }) => one.device)).toContain(first);
   expect((await takeOff(others[4]!, first)).status).toBe(204);
-  expect((await takeOff(others[4]!, first)).status).toBe(404);
+  expect((await takeOff(others[4]!, first)).status).toBe(204); // the answer was lost
+  expect((await takeOff(others[4]!, "0".repeat(16))).status).toBe(404);
   expect((await useMonth(others[4], { back: true })).status).toBe(200);
   expect((await plan(others[0])).answer).not.toHaveProperty("paid_until");
   refused("taken_off", await useMonth(others[0]), 409, "taken_off");
