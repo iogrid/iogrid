@@ -102,11 +102,20 @@ func MountGuarded(deps Deps, serviceToken string) func(chi.Router) {
 					svcauth.Error(w, a.Status, a.Code, a.Message)
 					return
 				}
+				answer := providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests(), Limits: true, OnlyKinds: p.OnlyKinds}
+				if book, ok := deps.Store.(store.AddressBook); ok {
+					// No computer is kept out because this cannot be read.
+					if uplinks, err := book.Uplinks(r.Context(), p.ID); err != nil {
+						deps.Log.Warn("the uplink of a computer was not read", slog.String("error", err.Error()))
+					} else if u, ok := uplinks[p.ID]; ok {
+						answer.Uplink = &u
+					}
+				}
 				w.Header().Set("Content-Type", "application/json")
 				if p.Removed() {
 					w.WriteHeader(http.StatusGone) // for providerauth.RemoteLeavers alone
 				}
-				_ = json.NewEncoder(w).Encode(providerauth.PublicKey{PublicKey: p.PublicKey, Held: p.Rests(), Limits: true, OnlyKinds: p.OnlyKinds})
+				_ = json.NewEncoder(w).Encode(answer)
 			})
 		})
 	}

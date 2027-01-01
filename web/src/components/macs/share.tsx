@@ -5,7 +5,7 @@ import * as React from "react";
 import { ButtonLink, Switch, Tag } from "@/design";
 import { LINE_IS_YOURS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
-import { kind, never, press } from "@/lib/home/macs";
+import { countsAs, kind, never, press } from "@/lib/home/macs";
 import { leaves } from "@/lib/machine";
 import type { Pauses } from "@/lib/home/use-pauses";
 
@@ -51,6 +51,7 @@ export function ShareSwitch({ mac, pauses }: { mac: HomeMac; pauses: Pauses }) {
 export function InternetLine({ mac }: { mac: HomeMac }) {
   const { does, hears, only } = mac.about;
   const may = leaves(only, "BANDWIDTH");
+  const counts = countsAs(mac);
   return (
     <div className="line1" data-testid="line">
       <div className="t1">
@@ -74,6 +75,7 @@ export function InternetLine({ mac }: { mac: HomeMac }) {
           `This ${kind(mac)} was added for other work, so nobody uses its internet.`
         )}
       </p>
+      {counts ? <p>{counts}</p> : null}
       <p>{LINE_IS_YOURS}</p>
     </div>
   );

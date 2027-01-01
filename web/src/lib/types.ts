@@ -598,6 +598,8 @@ export interface MachineProgram {
   /** Since when ioGrid has stopped it, and the reason. There is no reason where it was stopped in another account. */
   stopped_at?: string;
   stopped_why?: string;
+  /** What its internet connection counts as, measured by our server. Undefined: that server is from before this. */
+  uplink?: { kind: "home" | "datacenter" | "unknown"; address: "fixed" | "changing" | "unknown" };
 }
 
 export interface MacSays {
