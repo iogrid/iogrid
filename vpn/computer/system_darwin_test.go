@@ -1,11 +1,14 @@
 package computer
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +155,34 @@ func TestOnAMacTheNameServersOfTheNetwork(t *testing.T) {
 	}
 	if now := f.m.nameServers(f.r.card); len(before) == 0 || !slices.Equal(now, before) {
 		t.Errorf("before %v, now %v", before, now)
+	}
+}
+
+// The service ended before it knew its token: the next start gives it back all the same.
+func TestOnAMacATokenThatNobodyHasKept(t *testing.T) {
+	f := dig(t)
+	c := exec.Command("/sbin/pfctl", "-E")
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(c.Process.Pid)
+	said, err := output("", "/sbin/pfctl", "-s", "References")
+	if err != nil || tokenOf(pid) == "" {
+		t.Fatalf("no token of %s: %v\n%s", pid, err, said)
+	}
+	next := &mac{left: filepath.Join(t.TempDir(), "firewall"), isLeft: true}
+	if err := errors.Join(write(next.left, []byte(asked+pid)), next.release()); err != nil {
+		t.Fatal(err)
+	}
+	if tokenOf(pid) != "" {
+		t.Error("its token is still there")
+	}
+	// The one that is on has its own.
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(f.m.left); err != nil || f.m.token == "" || string(kept) != f.m.token || !f.m.holds(f.r) {
+		t.Errorf("%q, not %q: %v", kept, f.m.token, err)
 	}
 }
 

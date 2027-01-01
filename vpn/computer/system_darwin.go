@@ -341,32 +341,62 @@ func (m *mac) put(rules string) error {
 	if err := isAsked(); err != nil {
 		return err
 	}
-	if !m.isLeft {
-		if err := write(m.left, nil); err != nil {
-			return err
-		}
-		m.isLeft = true
+	var err error
+	if m.token != "" && isEnabled() {
+		err = run(rules, "/sbin/pfctl", "-a", anchor, "-f", "-")
+	} else {
+		err = m.enable(rules) // whoever switches it off for everybody makes each token worthless
 	}
-	if err := run(rules, "/sbin/pfctl", "-a", anchor, "-f", "-"); err != nil {
+	if err != nil {
 		return err
 	}
 	m.rules = rules
-	// Whoever switches it off for everybody makes each token worthless.
-	if m.token == "" || !isEnabled() {
-		said, err := output("", "/sbin/pfctl", "-E")
-		if err != nil {
-			return err
-		}
-		_, after, _ := strings.Cut(said, "Token : ")
-		m.token, _, _ = strings.Cut(after, "\n")
-		m.token = strings.TrimSpace(m.token)
-		if err := write(m.left, []byte(m.token)); err != nil {
-			return err
-		}
-	}
-	var err error
 	m.stood, err = standing()
 	return err
+}
+
+// enable gives the firewall the rules and switches it on. Its token is known only afterwards, but pf lists each with the
+// number of the program that has asked. So the file says that number before the program has its rules, and with them
+// begins: wherever this service ends in between, the next start finds the token.
+func (m *mac) enable(rules string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "/sbin/pfctl", "-a", anchor, "-E", "-f", "-")
+	var said bytes.Buffer
+	c.Env, c.Stdout, c.Stderr = []string{"LC_ALL=C"}, &said, &said
+	in, err := c.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	m.isLeft = true
+	if err = write(m.left, []byte(asked+strconv.Itoa(c.Process.Pid))); err != nil {
+		cancel()
+	} else {
+		_, err = io.WriteString(in, rules)
+	}
+	if err = errors.Join(err, in.Close(), c.Wait()); err != nil {
+		return fmt.Errorf("the firewall: %w: %s", err, bytes.TrimSpace(said.Bytes()))
+	}
+	_, after, _ := strings.Cut(said.String(), "Token : ")
+	m.token, _, _ = strings.Cut(after, "\n")
+	m.token = strings.TrimSpace(m.token)
+	return write(m.left, []byte(m.token))
+}
+
+const asked = "pfctl "
+
+// tokenOf finds the token that the pfctl with this number has got.
+func tokenOf(pid string) string {
+	said, _ := output("", "/sbin/pfctl", "-s", "References")
+	for line := range strings.Lines(said) {
+		if f := strings.Fields(line); len(f) > 2 && f[0] == pid && f[1] == "pfctl" {
+			return f[2]
+		}
+	}
+	return ""
 }
 
 // standing is what the firewall itself says that it has of us. Another program can take it away at any time.
@@ -426,9 +456,13 @@ func (m *mac) release() error {
 		return err
 	}
 	_ = run("", "/sbin/pfctl", "-a", anchor, "-F", "all")
-	if _, err := strconv.ParseUint(string(token), 10, 64); err == nil {
+	mine := string(token)
+	if pid, ok := strings.CutPrefix(mine, asked); ok {
+		mine = tokenOf(pid)
+	}
+	if _, err := strconv.ParseUint(mine, 10, 64); err == nil {
 		// After a restart of the computer nobody knows it any more.
-		_ = run("", "/sbin/pfctl", "-X", string(token))
+		_ = run("", "/sbin/pfctl", "-X", mine)
 	}
 	m.token, m.rules = "", ""
 	if err := os.Remove(m.left); err != nil && !errors.Is(err, os.ErrNotExist) {
