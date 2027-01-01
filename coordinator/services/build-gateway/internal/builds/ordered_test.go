@@ -2,6 +2,7 @@ package builds_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,61 @@ func TestOrdered_TheNameOfARepository(t *testing.T) {
 		}
 		if got, err := svc.Ordered(t.Context(), ws); err != nil || len(got) != 1 || got[0].Name != want {
 			t.Errorf("%s: %+v, %v; want %q", address, got, err, want)
+		}
+	}
+}
+
+// The page of one build shows the film and the pictures of its tests, also when they have failed, and nothing else of its files.
+func TestOneOrdered(t *testing.T) {
+	st := store.NewInMemory(nil)
+	svc := builds.NewService(builds.Options{Store: st, Dispatcher: workloadclient.NewInMemory(nil), Credit: credittest.New()})
+	now := time.Now().UTC().Truncate(time.Second)
+	files := []builds.Artifact{{Name: "tests.mp4", SizeBytes: 7}, {Name: "Demo.ipa"}, {Name: "1 Start.PNG", SizeBytes: 3}, {Name: "report.html"}, {Name: "drawing.svg"}}
+	ios := func(j builds.Job) builds.Job {
+		j.Platform = "ios"
+		return j
+	}
+	for _, b := range []builds.Build{
+		{ID: "done", Status: builds.StatusSucceeded, Job: ios(builds.Job{Source: builds.SourceUpload, Artifacts: files})},
+		{ID: "failed", Status: builds.StatusFailed, Job: ios(builds.Job{Source: builds.SourceUpload, ArtifactsOnFailure: files})},
+		{ID: "running", Status: builds.StatusRunning, Job: ios(builds.Job{Source: builds.SourceUpload, ArtifactsOnFailure: files})},
+		{ID: "gone", Status: builds.StatusFailed, Job: ios(builds.Job{Source: builds.SourceUpload, ArtifactsOnFailure: files, PurgedAt: &now})},
+		{ID: "going", Status: builds.StatusSucceeded, Job: ios(builds.Job{Source: builds.SourceUpload, Artifacts: files, Purging: true})},
+		{ID: "a phone", Status: builds.StatusSucceeded, Job: ios(builds.Job{Source: builds.SourceUpload, DemoID: "d", Artifacts: files})},
+		{ID: "a file", Status: builds.StatusSucceeded, Job: ios(builds.Job{Source: builds.SourceDevice, Artifacts: files})},
+	} {
+		b.WorkspaceID, b.SubmittedAt = "ws", now
+		if b.Status.Terminal() {
+			b.FinishedAt = &now
+		}
+		if err := st.Create(t.Context(), &b, 5); err != nil {
+			t.Fatal(b.ID, err)
+		}
+	}
+	for id, there := range map[string]bool{"done": true, "failed": true, "running": false, "gone": false, "going": false} {
+		o, err := svc.OneOrdered(t.Context(), "ws", id)
+		if err != nil || o.ID != id {
+			t.Fatalf("%s: %+v, %v", id, o, err)
+		}
+		if there != (len(o.Shown) == 2) || there != (o.ShownUntil != nil) || o.Shown == nil {
+			t.Fatalf("%s: %+v until %v", id, o.Shown, o.ShownUntil)
+		}
+		if there && (o.Shown[0] != builds.Shown{Name: "tests.mp4", Type: "video/mp4", SizeBytes: 7} || o.Shown[1] != builds.Shown{Name: "1 Start.PNG", Type: "image/png", SizeBytes: 3}) {
+			t.Errorf("%s: %+v", id, o.Shown)
+		}
+		if _, _, err := svc.OpenShown(t.Context(), "ws", id, "Demo.ipa"); !errors.Is(err, builds.ErrNoSuchFile) {
+			t.Errorf("%s: the app: %v", id, err)
+		}
+		if _, _, err := svc.OpenShown(t.Context(), "ws", id, "tests.mp4"); !there && !errors.Is(err, builds.ErrNoSuchFile) {
+			t.Errorf("%s: the film: %v", id, err)
+		}
+	}
+	for _, c := range [][2]string{{"ws", "a phone"}, {"ws", "a file"}, {"ws", "none"}, {"other", "done"}} {
+		if o, err := svc.OneOrdered(t.Context(), c[0], c[1]); !errors.Is(err, builds.ErrNotFound) {
+			t.Errorf("%q: %+v, %v", c, o, err)
+		}
+		if _, _, err := svc.OpenShown(t.Context(), c[0], c[1], "tests.mp4"); !errors.Is(err, builds.ErrNotFound) {
+			t.Errorf("the film of %q: %v", c, err)
 		}
 	}
 }

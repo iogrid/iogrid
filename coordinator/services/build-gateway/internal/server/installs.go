@@ -104,6 +104,16 @@ func (h *handlers) mountInstalls(r chi.Router, limit func(http.Handler) http.Han
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"builds": ordered})
 		})
+		r.With(onlyIDs, limit).Get("/{id}", func(w http.ResponseWriter, r *http.Request) {
+			one, err := h.deps.Service.OneOrdered(r.Context(), chi.URLParam(r, "workspace"), chi.URLParam(r, "id"))
+			if err != nil {
+				h.serviceError(w, r, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, one)
+		})
+		r.With(onlyIDs, idle).Get("/{id}/shown/{name}", h.getShown)
+		h.testFlightRoutes(r.With(h.needTestFlight, onlyIDs, limit), signedInAs)
 		h.linkRoutes(r.With(h.needInstalls, onlyIDs, limit), frontWaits, func(r *http.Request) string { return chi.URLParam(r, "workspace") })
 	})
 }
@@ -139,12 +149,12 @@ func oneFile(query string) (string, bool) {
 	return q["file"][0], true
 }
 
-// noStoreForLinks is noStore for the paths of linkRoutes. It stands in front of the sign-in,
+// noStoreForLinks is noStore for the paths of linkRoutes and testFlightRoutes. It stands in front of the sign-in,
 // which refuses as well.
 func noStoreForLinks(next http.Handler) http.Handler {
 	noStored := noStore(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/install-links") {
+		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/testflight") {
 			noStored.ServeHTTP(w, r)
 			return
 		}

@@ -32,11 +32,12 @@ const (
 
 // Exit codes of "iogrid build" besides the one of the build command.
 const (
-	exitUsage     = 2
-	exitUnproven  = 123 // the files are not signed as --signed-by wants it
-	exitTimeout   = 124
-	exitService   = 125 // ioGrid could not do its part, or the tool could not
-	exitCancelled = 130
+	exitUsage      = 2
+	exitTestFlight = 122 // the app is not ready in TestFlight, and it is known why
+	exitUnproven   = 123 // the files are not signed as --signed-by wants it
+	exitTimeout    = 124
+	exitService    = 125 // ioGrid could not do its part, or the tool could not
+	exitCancelled  = 130
 )
 
 const buildUsage = `iogrid build — build an app for the iPhone or for Android and get the result back
@@ -46,6 +47,8 @@ Usage:
   iogrid build --test SCHEME [--device NAME] [options]
   iogrid build --attach BUILD_ID [--out DIR] [--signed-by KEY --nonce VALUE]
   iogrid build verify --signed-by KEY [DIR]    ("iogrid build verify --help")
+  iogrid build testflight BUILD_ID             ("iogrid build testflight --help")
+  iogrid build apple-key                       ("iogrid build apple-key --help")
 
 It packs the present folder without what .gitignore names, sends it to a trusted Mac
 (for Android to a Linux machine on one), shows the log, and downloads the results. If
@@ -101,6 +104,10 @@ Options:
   --secret NAME         a secret for the build. Its value comes from your environment,
                         never from the command line; *** stands for it in the log. Not for
                         the key that signs an Android app: sign the result at home
+  --testflight          when the build has succeeded, send its app to TestFlight in your own
+                        Apple account, and wait until Apple has decided. ioGrid needs an
+                        Apple key of yours for that: "iogrid build apple-key --help"
+  --no-wait             with --testflight: end as soon as the app is on its way
   --timeout DURATION    limit for the build, from its begin to its results, 1m to 2h (default: 1h)
   --max-wait DURATION   cancel if no machine has begun by then (default: 24h). With --attach
                         only the tool ends
@@ -122,8 +129,9 @@ Environment:
                         the same as the options, one entry in each line; a secret may
                         be NAME=VALUE there
 
-Exit code: that of the command. 123: the results are not signed as --signed-by wants
-it. 124: it ran out of time. 125: ioGrid could not do its part. 130: cancelled.
+Exit code: that of the command. 122: the build is good, but its app is not ready in
+TestFlight (--testflight). 123: the results are not signed as --signed-by wants it. 124:
+it ran out of time. 125: ioGrid could not do its part. 130: cancelled.
 2: wrong use.
 `
 
@@ -146,6 +154,7 @@ type buildOptions struct {
 	results, onFailure, allow        listFlag
 	env, secrets                     map[string]string
 	noResults, detach                bool
+	testFlight, noWait               bool
 	inGitHub                         bool // the output is read by a runner of GitHub
 	timeout, maxWait                 time.Duration
 	signedBy                         []macKey
@@ -181,6 +190,9 @@ func (o *buildOptions) attachTo(id string) string {
 	}
 	if len(o.signedBy) > 0 {
 		line += " --signed-by KEY --nonce " + cmp.Or(o.nonce, noNonce)
+	}
+	if o.testFlight {
+		line += " --testflight"
 	}
 	return line
 }
@@ -264,6 +276,8 @@ func parseBuild(args []string) (*buildOptions, error) {
 	fs.StringVar(&o.nonce, "nonce", "", "")
 	fs.BoolVar(&o.noResults, "no-results", false, "")
 	fs.BoolVar(&o.detach, "detach", false, "")
+	fs.BoolVar(&o.testFlight, "testflight", false, "")
+	fs.BoolVar(&o.noWait, "no-wait", false, "")
 	fs.DurationVar(&o.timeout, "timeout", 0, "")
 	fs.DurationVar(&o.maxWait, "max-wait", 0, "")
 	if err := fs.Parse(args); err != nil {
@@ -295,10 +309,23 @@ func parseBuild(args []string) (*buildOptions, error) {
 		return nil, usagef("--detach and --attach exclude each other")
 	case o.detach && o.maxWait != 0:
 		return nil, usagef("--max-wait needs the tool, and --detach ends it")
+	case o.detach && o.testFlight:
+		return nil, usagef("--testflight needs the tool, and --detach ends it. Send the app when the build has ended: iogrid build testflight BUILD_ID")
+	case o.noWait && !o.testFlight:
+		return nil, usagef("--no-wait goes with --testflight. To end the tool as soon as the source is sent: --detach")
 	case o.attach != "" && len(o.signedBy) > 0:
 		return o, o.readNonce()
 	case o.attach != "":
 		return o, nil
+	}
+	switch {
+	case !o.testFlight:
+	case o.platform == android:
+		return nil, usagef("--testflight is for the iPhone")
+	case scheme != "":
+		return nil, usagef("--testflight sends an app, and --test makes none")
+	case o.noResults:
+		return nil, usagef("--testflight and --no-results exclude each other: the app is a result")
 	}
 	switch given := strings.TrimSpace(o.command) != ""; {
 	case scheme != "" && given:
@@ -462,8 +489,13 @@ func (o *buildOptions) readNonce() error {
 
 // cmdBuild returns the exit code.
 func cmdBuild(args []string) int {
-	if len(args) > 0 && args[0] == "verify" {
-		return cmdVerify(args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "verify":
+			return cmdVerify(args[1:])
+		case "testflight", "apple-key":
+			return cmdTestFlight(args[0], args[1:])
+		}
 	}
 	hide()
 	inGitHub := os.Getenv("GITHUB_ACTIONS") == "true"
@@ -525,6 +557,11 @@ func stopCommands(log io.Writer) (resume func()) {
 
 func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Writer) int {
 	var id string
+	if o.testFlight {
+		if code := c.needAppleKey(ctx); code != 0 {
+			return code
+		}
+	}
 	if len(o.signedBy) > 0 && !o.detach {
 		var err error
 		if o.last, err = makeRoom(o.out); err == nil && len(o.onFailure) > 0 {
@@ -628,6 +665,9 @@ func runBuild(ctx context.Context, c *buildClient, o *buildOptions, log io.Write
 	case "succeeded":
 		if len(o.signedBy) > 0 {
 			sayOpen(c.say, o.expected().open())
+		}
+		if o.testFlight {
+			return c.toTestFlight(ctx, id, "", o.noWait)
 		}
 		return 0
 	case "timed_out":

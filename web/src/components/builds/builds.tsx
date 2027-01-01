@@ -1,5 +1,7 @@
 "use client";
 
+import type { Route } from "next";
+import Link from "next/link";
 import * as React from "react";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
@@ -10,7 +12,7 @@ import { showOf } from "@/lib/links";
 import { listApps, phonesOf, type PhoneApp } from "@/lib/phones";
 import { useLate } from "@/lib/use-late";
 import { useFresh } from "@/lib/use-while-seen";
-import { useWorkspace } from "@/lib/use-workspace";
+import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 
 import { Keys } from "./keys";
 
@@ -35,6 +37,7 @@ export function Builds() {
 function Mine({ workspace }: { workspace: string }) {
   const { value, failed, ask } = useFresh<{ builds: Ordered[] }>(buildsAt(workspace));
   const late = useLate(!value && !failed);
+  const link = useWorkspaceLink();
   const [all, setAll] = React.useState(false);
   /** What goes on a phone. Without an answer there is no button, and everything else stands. */
   const [here, setHere] = React.useState<PhoneApp[]>([]);
@@ -79,7 +82,11 @@ function Mine({ workspace }: { workspace: string }) {
                   <Row
                     key={b.id}
                     picture={<AppSign name={titleOf(b)} os={b.platform} />}
-                    title={titleOf(b)}
+                    title={
+                      <Link className="txt" href={link(`/builds/${b.id}`) as Route}>
+                        {titleOf(b)}
+                      </Link>
+                    }
                     more={
                       <>
                         {became(b)} <span className="soft">{ordered(b)}</span>

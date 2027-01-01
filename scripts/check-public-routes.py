@@ -130,6 +130,7 @@ PUBLISHED = {
         "/v1/builds/{id}/lease", "/v1/builds/{id}/artifacts/{name}", "/v1/builds/{id}/install-links",
         "/v1/builds/{id}/artifacts-on-failure/{name}", # what a build that failed has made
         "/v1/builds/{id}/signed/{name}", "/v1/install-links/download",
+        "/v1/builds/{id}/testflight", "/v1/apple-key", # to the customer's own TestFlight (ADR 0031)
         "/v1/install-files/{secret}/{name}", # for Android: whoever has the address has the file, for ten minutes
         "/v1/builds/{id}/install-links/{link}", # its id: the link itself stands in no address
         "/v1/install-links/lookup", "/v1/installs", "/v1/installs/current/app", "/v1/installs/current/rights",

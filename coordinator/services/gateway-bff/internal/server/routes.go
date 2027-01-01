@@ -320,6 +320,14 @@ func Mount(deps Deps) func(chi.Router) {
 				// The prepaid credit that builds and phones draw on (ADR 0004).
 				r.Get("/credit", api.CustomerCredit)
 				r.Get("/builds", api.Builds)
+				// The page of one build, and the way of its app to the customer's own TestFlight (ADR 0031).
+				r.Get("/builds/{id}", api.OneBuild)
+				r.Get("/builds/{id}/shown/{name}", api.BuildShown)
+				r.Get("/builds/{id}/testflight", api.BuildUploads)
+				r.Post("/builds/{id}/testflight", api.SendToTestFlight)
+				r.Get("/apple-key", api.AppleKey)
+				r.Put("/apple-key", api.SetAppleKey)
+				r.Delete("/apple-key", api.AppleKey)
 				// The links that install the app of a build on an iPhone (ADR 0005).
 				r.Post("/builds/{id}/install-links", api.CreateInstallLink)
 				r.Get("/builds/{id}/install-links", api.InstallLinks)

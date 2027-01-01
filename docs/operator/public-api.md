@@ -159,6 +159,8 @@ else. Handlers are in
 | | who orders | ignored, set by us |
 | `GET /customer/builds` | workspace id | member of the workspace; for anybody else it is not there (404). Without the address of the code, the command and the settings of an order |
 | | build id, name of a result, id of a link | build-gateway answers only for builds and links of that workspace, anything else gets 404 |
+| `GET /customer/builds/{id}`, `…/shown/{name}` | workspace id | member of the workspace; for anybody else it is not there (404). `shown` gives films and pictures only, never the app |
+| `GET`, `POST /customer/builds/{id}/testflight`, `GET`, `PUT`, `DELETE /customer/apple-key` | workspace id | member of the workspace to see how it stands; its owner or an admin to send an app and to give or delete the Apple key ([ADR 0031](../adr/0031-to-the-customers-own-testflight.md)). The key itself is in no answer. **Nothing at the edge may keep the body of the `PUT`** |
 | `GET`, `POST /customer/api-keys` | workspace id | member of the workspace to see them; its owner or an admin to make one. identity-svc writes down who makes it before anybody gets it |
 | `DELETE /customer/api-keys/{id}` | workspace id, key id | owner or admin of the workspace, and the key is one of its newest 200 |
 | `GET /customer/credit`, `/customer/billing/balance` | workspace id | member of the workspace; to which wallet something was sent, with which transfer and why it came back only its owner or admin |
@@ -265,6 +267,8 @@ else. Handlers are in
 | | `PUT /v1/phones/apps/{id}` | a permit that gateway-bff gave to somebody who is signed in, or this service to a program with an API key: for one file of this size, in his workspace, good for 15 minutes. From a web page only the website's own, by its `Origin` ([ADR 0008](../adr/0008-phones-that-stay.md)) |
 | | `/v1/phones/{phone}/openings/{number}/begin`, `…/data`, `…/apps`, `…/done` | the key that the order of this one opening brings to its machine, good for `begin` once; then a key that the machine has made itself. Both end with the opening ([the contract](../contracts/phones-v1/README.md)) |
 | | `POST`, `GET`, `DELETE /v1/builds/{id}/install-links`, `DELETE …/{link}` | the same API key, builds and links of its workspace only |
+| | `POST`, `GET /v1/builds/{id}/testflight` | the same API key: sends a finished app of its workspace to TestFlight with the workspace's own Apple key, and says how it stands ([ADR 0031](../adr/0031-to-the-customers-own-testflight.md)) |
+| | `GET`, `PUT`, `DELETE /v1/apple-key` | the same API key. `PUT` takes the Apple key, at most 10 in a minute for a workspace; no answer ever has it, only its ID. **Nothing at the edge may keep the body** |
 | | `PUT /v1/builds/{id}/signed/{result}` | the same API key. The body has to be the result of that build with a signature added, else 422 ([the contract](../contracts/builds-v1/README.md#7-the-install-link)) |
 | | `POST /v1/install-links/download` | no account: the reference of a link for an Android app, in the body, as in the next row. It gives five addresses in 24 hours. Only the origin of the website may read the answer in a browser |
 | | `GET`, `HEAD /v1/install-files/{secret}/{name}.apk` | the address itself: 256 random bits, one file, ten minutes. The browser of a phone sends no key with a download, so this one right stands in the path. It is in no log and no trace of ours. **Do not switch on an access log at the edge for these paths.** 300 requests per address and minute |

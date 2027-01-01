@@ -424,7 +424,8 @@ spec:
 # Customer-facing iOS-build CI API: POST /v1/builds (Authorization: Bearer
 # <api_key> or X-Iogrid-Api-Key), PUT .../source (the customer's archive), GET
 # and DELETE /v1/builds/{id}, GET .../logs (SSE), DELETE .../lease, GET
-# .../artifacts/{name} and .../artifacts-on-failure/{name} (the file itself).
+# .../artifacts/{name} and .../artifacts-on-failure/{name} (the file itself), .../testflight
+# and /v1/apple-key (an app to the customer's own TestFlight, ADR 0031).
 # An iPhone comes without an API key (ADR 0005): POST /v1/install-links/lookup and
 # /v1/installs with a link in the body; with its own key GET and DELETE /v1/installs/current, GET
 # .../current/app and .../current/rights, POST /v1/installs/events.
@@ -456,7 +457,8 @@ spec:
   - kind: Rule
     match: >-
       Host(`build.iogrid.org`) && (
-      PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?)?)?$`)
+      PathRegexp(`^/v1/builds(/[^/]+(/logs|/source|/lease|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/demo-links(/[^/]+)?|/install-links(/[0-9a-f]{32})?|/testflight)?)?$`)
+      || Path(`/v1/apple-key`)
       || PathRegexp(`^/v1/demos(/[^/]+(/state)?)?$`)
       || PathRegexp(`^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$`)
       || Path(`/v1/xcode-versions`)

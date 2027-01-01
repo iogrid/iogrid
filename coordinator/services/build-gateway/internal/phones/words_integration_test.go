@@ -12,6 +12,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/signinhelp"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/store"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/testflight"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/vpn"
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
 )
@@ -21,12 +22,14 @@ import (
 func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 	pool := newEnv(t).pool
 	if err := errors.Join(programs.NewTables(pool).EnsureAll(t.Context()), line.NewStore(pool).EnsureSchema(t.Context()), device.NewTables(pool).EnsureSchema(t.Context()),
-		vpn.NewTable(pool).EnsureSchema(t.Context()), signinhelp.NewStore(pool).EnsureSchema(t.Context()), ai.NewTally(pool).EnsureSchema(t.Context())); err != nil {
+		vpn.NewTable(pool).EnsureSchema(t.Context()), signinhelp.NewStore(pool).EnsureSchema(t.Context()), ai.NewTally(pool).EnsureSchema(t.Context()),
+		testflight.NewTables(pool).EnsureSchema(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	erasetest.Shows(t, pool, store.Kept, store.NotKept,
-		// The fingerprint of a certificate that is in every copy of an app, whether a key has made a phone, and the name of a key.
-		"build_gateway_app_certificates.sha256 build_gateway_phones.with_key programs.key_name")
+		// The fingerprint of a certificate that is in every copy of an app, whether a key has made a phone, the name of a key, and what
+		// Apple calls one.
+		"build_gateway_app_certificates.sha256 build_gateway_phones.with_key programs.key_name build_gateway_apple_keys.key_id build_gateway_testflight.key_id")
 	erasetest.Words(t, pool, map[string]string{
 		"goes: a round deletes the row of a closed workspace, or the row that it hangs on": `
 			build_gateway_app_certificates.app build_gateway_app_certificates.sha256 build_gateway_app_certificates.workspace_id build_gateway_demo_gaps.demo_id
@@ -67,6 +70,13 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"goes with its workspace, with the person who has answered, or an hour after its time is over": `
 			build_gateway_asks.client build_gateway_asks.code_hash build_gateway_asks.name build_gateway_asks.scope build_gateway_asks.state
 			build_gateway_asks.user_code build_gateway_asks.user_id build_gateway_asks.workspace_id
+		`,
+		"goes: testflight.EndWorkspace deletes the row of a closed workspace, and testflight.EndPerson the key that the person gave and the name of who sent an app": `
+			build_gateway_apple_keys.key_id build_gateway_apple_keys.kind build_gateway_apple_keys.sealed build_gateway_apple_keys.user_id build_gateway_apple_keys.workspace_id
+			build_gateway_testflight.apple_file build_gateway_testflight.apple_says build_gateway_testflight.apple_upload build_gateway_testflight.build_id
+			build_gateway_testflight.build_number build_gateway_testflight.bundle_id build_gateway_testflight.file build_gateway_testflight.key_id build_gateway_testflight.lease
+			build_gateway_testflight.md5 build_gateway_testflight.reason build_gateway_testflight.sha256 build_gateway_testflight.state build_gateway_testflight.user_id
+			build_gateway_testflight.version build_gateway_testflight.workspace_id
 		`,
 		"stays: the number of a computer, and the hash of a key that opens nothing for one that was given back": `
 			program_lines.key_hash program_lines.provider_id

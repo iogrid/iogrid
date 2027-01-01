@@ -43,6 +43,10 @@ var Kept = []kept.Table{
 	{Name: "build_gateway_phone_files", What: "The saved data of your phones, without the data itself", Whose: inTheirs, Without: "place sha256"},
 	{Name: "build_gateway_asks", What: "Programs that you have let into your account", Whose: inTheirs + ` OR x.user_id` + byThem, Without: "code_hash user_code",
 		Instead: kept.OnlyTheirs("user_id")},
+	{Name: "build_gateway_apple_keys", What: "Your key for App Store Connect, without the key itself", Whose: inTheirs + ` OR x.user_id` + byThem, Without: "sealed",
+		Instead: kept.OnlyTheirs("user_id")},
+	{Name: "build_gateway_testflight", What: "Your apps that we have sent to TestFlight", Whose: inTheirs + ` OR x.user_id` + byThem, Newest: "started_at",
+		Without: "sha256 md5 apple_upload apple_file parts_done silent_since tries refusals next_at lease busy_until", Instead: kept.OnlyTheirs("user_id")},
 	{Name: "build_gateway_closed_workspaces", What: "Your workspaces that are closed", Whose: inTheirs},
 	{Name: "programs", What: "Programs that you have started", Whose: inTheirs + ` OR x.user_id` + byThem, Without: "sealed order_key order_print", Newest: "created_at",
 		Instead: kept.OnlyTheirs("user_id")},
@@ -71,5 +75,5 @@ func KeptBy(pool *pgxpool.Pool) http.HandlerFunc {
 		"The text, the files and the results of your builds and programs: you find them on the page of each build, as long as we have them.",
 		"The data on your phones: it is encrypted, and only your phone opens it.",
 		"Who else of your workspace has ordered or made something: the file says when and what, not who.",
-		"Secrets and settings that you have given to a build or a program: we keep them encrypted and show them to nobody.")
+		"Secrets and settings that you have given to a build or a program, and your Apple key: we keep them encrypted and show them to nobody.")
 }
