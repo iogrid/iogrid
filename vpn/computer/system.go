@@ -36,6 +36,9 @@ type system interface {
 	zone() (name, list string)
 }
 
+// sitter is a system that knows whom the screen belongs to now. Empty: nobody, as while somebody signs in.
+type sitter interface{ sits() string }
+
 // card is a network card, and the router behind it. Some have none: another VPN, a modem.
 type card struct {
 	name   string

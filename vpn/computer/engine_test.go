@@ -42,6 +42,7 @@ type pretend struct {
 	tunnels  map[string]*named
 	refuses  bool
 	stranger bool
+	sitting  string
 	run      string
 	moved    chan struct{}
 }
@@ -109,6 +110,11 @@ func (p *pretend) mayAsk(*net.UnixConn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.stranger
+}
+func (p *pretend) sits() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sitting
 }
 func (p *pretend) boot() string           { return p.run }
 func (p *pretend) zone() (string, string) { return "", "" }
@@ -533,6 +539,39 @@ func TestTheServiceStartsAgain(t *testing.T) {
 	if s := w.until(t, Off, "de-frankfurt", time.Second); s.Reason != "" {
 		t.Errorf("%+v", s)
 	}
+}
+
+func TestAnotherPersonSitsDown(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sits := func(who string) {
+		w.pretend.mu.Lock()
+		w.sitting = who
+		w.pretend.mu.Unlock()
+		w.moved <- struct{}{}
+	}
+	sits("501")
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 10*time.Second)
+	// The same person signs out and in again.
+	sits("")
+	sits("501")
+	time.Sleep(200 * time.Millisecond)
+	w.until(t, On, "de-frankfurt", time.Second)
+	// Another one has not asked for it.
+	sits("")
+	sits("502")
+	if s := w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != OtherPerson || s.Since != "" {
+		t.Errorf("%+v", s)
+	}
+	if got := w.reads(t.Context()); got != "the open internet" {
+		t.Error(got)
+	}
+	// They can have it as well, and then it is theirs.
+	w.on(t, "")
+	w.until(t, On, "de-frankfurt", 10*time.Second)
+	sits("501")
+	w.until(t, Failed, "de-frankfurt", 10*time.Second)
 }
 
 func TestTheSocket(t *testing.T) {

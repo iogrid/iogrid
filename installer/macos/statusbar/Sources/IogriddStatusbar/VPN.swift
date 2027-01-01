@@ -84,6 +84,8 @@ struct VPNTrouble: Equatable {
             (title, advice) = ("The VPN cannot protect this Mac", "Another VPN or a firewall is in the way. Switch it off, then try again.")
         case Self.signIn:
             (title, advice) = ("This network wants a sign-in first", "Sign in on its page, as in a hotel. After that the VPN goes on by itself.")
+        case "other_person":
+            (title, advice) = ("Another person sat down at this Mac", "So the VPN has gone off. Switch it on if you want it.")
         case "interrupted":
             (title, advice) = ("The VPN has stopped by itself", "You are on your own connection now. Switch it on again.")
         case "not_allowed":

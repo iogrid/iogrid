@@ -48,6 +48,8 @@ Every field is always there.
 
 **A network with a page to sign in, as in a hotel** (`sign_in`, always with `connecting`). When the tunnel gets no answer, the service asks at the network card for the page with which macOS looks for such a network, `http://captive.apple.com/hotspot-detect.html`. When something else answers in its place, nobody gets out before they have signed in: the service takes its routes, names and firewall back, looks again every five seconds, and goes on by itself as soon as the network lets the computer out. A menu opens the same address in the browser; the network answers with its own page.
 
+**When another person sits down** at the computer (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on.
+
 **The log**, `/var/log/iogrid-vpn.log`, is for the system alone and at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
 ## The codes
@@ -64,6 +66,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `service_down` | ioGrid does not answer. Try again in a minute. |
 | `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
 | `sign_in` | This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself. |
+| `other_person` | Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it. |
 | `interrupted` | The VPN has stopped by itself. You are on your own connection now. Switch it on again. |
 | `no_month` | No paid month has this code. Please look at it again. |
 | `month_full` | Five devices use this month already. Take one of them off, then this one can use it. |

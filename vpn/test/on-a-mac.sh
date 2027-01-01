@@ -147,6 +147,14 @@ for who in _iogrid nobody; do sudo -u $who iogrid-vpn off; check "$who may not s
 check "it is still on" is "$(field state)" on
 printf '{"do":"on","place":"../x"}\n{"do":"x"}\n' | nc -U -w 2 /var/run/iogrid-vpn.sock
 
+part "another person at the screen"
+screen=$(stat -f %Su /dev/console)
+sudo chown nobody /dev/console; sleep 7; sudo iogrid-vpn status --json | tee build/person.txt
+check "it goes off for them" grep -q '"state":"failed".*"reason":"other_person"' build/person.txt
+sudo chown "$me" /dev/console; iogrid-vpn on "$first"; check "the first one is back, and switches it on" is "$? $(field state)" "0 on"
+sudo chown root /dev/console; sleep 7; check "signed out: it stays on" grep -q '"state":"on"' <(sudo iogrid-vpn status --json)
+sudo chown "$screen" /dev/console
+
 look() { # one line for each request, as fast as they come: whose address a website sees
   while [ ! -e build/stop ]; do
     a=$(curl -s -m 2 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}')

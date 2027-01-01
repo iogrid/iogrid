@@ -19,6 +19,8 @@ const (
 	SignIn Problem = "sign_in"
 	// Interrupted: the service has ended by itself twice in a short time.
 	Interrupted Problem = "interrupted"
+	// OtherPerson: somebody else sits at the computer now than the one who has switched it on.
+	OtherPerson Problem = "other_person"
 	// These are about a paid month.
 	NoMonth      Problem = "no_month"
 	MonthFull    Problem = "month_full"
@@ -41,6 +43,7 @@ var words = map[Problem]string{
 	NoWayBeside:   "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
 	SignIn:        "This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself.",
 	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
+	OtherPerson:   "Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it.",
 	NoMonth:       "No paid month has this code. Please look at it again.",
 	MonthFull:     "Five devices use this month already. Take one of them off, then this one can use it.",
 	MonthWornOut:  "Ten different devices have used this month, and it takes no more. The next month does.",

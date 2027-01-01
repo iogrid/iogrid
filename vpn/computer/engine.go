@@ -159,11 +159,12 @@ func (e *Engine) on(place string) Status {
 	if place == "" {
 		place = e.memory.Place
 	}
-	if e.status.Reason = ""; e.wish.isOn && e.wish.place == place {
+	who := e.sits()
+	if e.status.Reason = ""; e.wish.isOn && e.wish.place == place && e.memory.For == who {
 		return e.status // it is there, or on its way
 	}
 	e.want(true, place)
-	e.memory.On, e.memory.Place, e.memory.Boot, e.memory.Resumed = true, place, e.sys.boot(), time.Time{}
+	e.memory.On, e.memory.Place, e.memory.Boot, e.memory.For, e.memory.Resumed = true, place, e.sys.boot(), who, time.Time{}
 	e.keep()
 	return e.status
 }
@@ -192,6 +193,25 @@ func (e *Engine) want(isOn bool, place string) {
 	case e.poke <- struct{}{}:
 	default:
 	}
+}
+
+func (e *Engine) sits() string {
+	if s, ok := e.sys.(sitter); ok {
+		return s.sits()
+	}
+	return ""
+}
+
+// isForAnother: the one who sits here now has not asked for it, and would not know through whose computer everything goes.
+func (e *Engine) isForAnother() bool {
+	now := e.sits()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if now != "" && e.memory.For == "" { // nobody sat here when it was switched on
+		e.memory.For = now
+		e.keep()
+	}
+	return now != "" && e.memory.For != now
 }
 
 // keep needs mu.
@@ -243,6 +263,12 @@ func (e *Engine) step(ctx context.Context) {
 	if !want.isOn {
 		e.shut = time.Time{}
 		e.down()
+		return
+	}
+	if e.isForAnother() {
+		e.shut = time.Time{}
+		e.down()
+		e.failed(want, OtherPerson)
 		return
 	}
 	if e.waits(ctx, want) {

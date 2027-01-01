@@ -40,6 +40,7 @@ address of somebody else.
     says it before the firewall opens, the menu says "Not protected now", and it goes on by itself. The firewall opens whole and not for
     one page: such a page brings parts from elsewhere, a payment or the sign-in of another company, and nobody knows from where.
 12. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
+13. **When another person sits down at the computer, the VPN goes off.** The owner of the computer at the other end sees which websites are visited. Whoever has switched it on knows that; the next person at the same Mac has not been asked, and the sign at the top of the screen is only in the account that installed it. A sign for every account would tell them, and still decide for them.
 
 ## What is measured
 

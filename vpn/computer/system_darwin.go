@@ -520,8 +520,16 @@ func (m *mac) mayAsk(c *net.UnixConn) bool {
 	if out != nil || err != nil {
 		return false
 	}
+	return who.Uid == 0 || strconv.Itoa(int(who.Uid)) == m.sits()
+}
+
+// sits: the screen belongs to the system while nobody is signed in, or somebody is just doing it.
+func (m *mac) sits() string {
 	var screen unix.Stat_t
-	return who.Uid == 0 || unix.Stat("/dev/console", &screen) == nil && who.Uid == screen.Uid
+	if unix.Stat("/dev/console", &screen) != nil || screen.Uid == 0 {
+		return ""
+	}
+	return strconv.Itoa(int(screen.Uid))
 }
 
 func (m *mac) boot() string {

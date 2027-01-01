@@ -63,6 +63,8 @@ type memory struct {
 	// of the computer the VPN is off, as on an iPhone.
 	On   bool   `json:"on,omitempty"`
 	Boot string `json:"boot,omitempty"`
+	// For is who sat at the computer then.
+	For string `json:"for,omitempty"`
 	// Resumed is when the service last went on by itself after it had ended without being asked.
 	Resumed time.Time `json:"resumed,omitzero"`
 	// Month is the code of the paid month in use, Before are codes that may still have something paid, and MonthReason is
