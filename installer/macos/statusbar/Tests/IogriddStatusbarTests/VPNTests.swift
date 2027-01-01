@@ -1,0 +1,175 @@
+// The VPN in the menu: its words, its switch against the stand-in of the service (STAND_IN is that program), and
+// pictures of the panel (PICTURES is the folder for them). ../../../test/mac-menu.sh starts them with both.
+
+import SwiftUI
+import XCTest
+
+@testable import IogriddStatusbar
+
+final class VPNTests: XCTestCase {
+    private func status(_ more: [String: Any] = [:]) -> VPNStatus {
+        VPNStatus(["state": "off", "place": "gb-london", "since": "", "reason": "", "used_bytes": 912_680_550, "free_bytes": 2_147_483_648, "paid_until": "", "version": "1"]
+            .merging(more) { $1 })!
+    }
+
+    private let places = ["ae-dubai", "ch-zurich", "de-frankfurt", "es-zaragoza", "fr-paris", "gb-london", "it-milan", "jp-tokyo", "se-stockholm", "us-virginia", "za-cape-town"]
+        .map(Place.init(id:))
+    private let athens = Point(latitude: 38, longitude: 23.7)
+
+    // MARK: what the service says
+
+    func testEveryCodeOfTheServiceHasWords() {
+        let plain = VPNTrouble("no such code")!
+        for code in ["nobody_there", "no_answer", "share_used", "stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent"] {
+            XCTAssertNotEqual(VPNTrouble(code), plain, code)
+        }
+        XCTAssertEqual(VPNTrouble("broken"), plain)
+        XCTAssertNil(VPNTrouble(""))
+        // Only here somebody hears that a month can be bought.
+        XCTAssertTrue(VPNTrouble("share_used")!.advice.contains("Or buy a month in the iPhone app."))
+    }
+
+    func testAnAnswerWithLessInItIsStillAnAnswer() {
+        XCTAssertEqual(VPNStatus(["state": "on"])?.place, "")
+        XCTAssertNil(VPNStatus(["state": "sleeping"]))
+        XCTAssertNil(VPNStatus([:]))
+        let on = status(["state": "on", "since": "2027-01-01T12:00:00Z"])
+        XCTAssertEqual(on.since?.timeIntervalSince1970, 1_798_804_800)
+        XCTAssertNotNil(status(["since": "2027-01-01T12:00:00.25Z"]).since)
+    }
+
+    func testWhatIsLeft() {
+        XCTAssertEqual("\(sizeText(status().left)) of \(sizeText(status().free))", "1.15 GB of 2 GB")
+        XCTAssertEqual(status(["used_bytes": 3_000_000_000]).left, 0)
+        XCTAssertEqual(sizeText(0), "0 GB")
+        // The last day that is paid for the whole world, and nothing once it is over.
+        let paid = status(["paid_until": "2027-02-04T00:00:00Z"])
+        XCTAssertEqual(paid.lastDay(at: Date(timeIntervalSince1970: 1_798_804_800)), "3 February")
+        XCTAssertNil(paid.lastDay(at: Date(timeIntervalSince1970: 1_830_000_000)))
+    }
+
+    func testTheNearestLargeCrossingIsSuggested() {
+        XCTAssertEqual(VPN(here: athens, places: places).suggested?.id, "it-milan")
+        XCTAssertNil(VPN(here: athens).suggested)
+        XCTAssertEqual(VPN(here: nil, places: [Place(id: "ae-dubai")]).suggested?.id, "ae-dubai")
+        // What the service says comes first.
+        XCTAssertEqual(VPN(here: athens, places: places, status: status()).place?.id, "gb-london")
+        XCTAssertEqual(VPN(here: athens, places: places, status: status(["place": ""])).place?.id, "it-milan")
+    }
+
+    func testAPlaceIsFoundByCityOrCountry() {
+        let vpn = VPN(here: nil, places: places)
+        XCTAssertEqual(vpn.places(for: " tok").map(\.id), ["jp-tokyo"])
+        XCTAssertEqual(vpn.places(for: "CH").map(\.id), ["ch-zurich"])
+        XCTAssertEqual(vpn.places(for: "").count, places.count)
+    }
+
+    func testWhereAClockIs() {
+        let table = "# a table\nCH\t+4723+00832\tEurope/Zurich\nBR\t-235150-0463700\tAmerica/Sao_Paulo\teast\n"
+        XCTAssertEqual(Zone.point(of: "Europe/Zurich", in: table)!.latitude, 47.383, accuracy: 0.01)
+        XCTAssertEqual(Zone.point(of: "America/Sao_Paulo", in: table)!.longitude, -46.616, accuracy: 0.01)
+        XCTAssertNil(Zone.point(of: "Nowhere", in: table))
+        XCTAssertNotNil(try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8), "every Mac has the table")
+    }
+
+    // MARK: the switch, against the stand-in
+
+    private func until(_ what: String, _ seconds: Double = 8, _ isSo: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while !isSo(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(isSo(), what)
+    }
+
+    func testTheSwitchFollowsTheService() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let socket = NSTemporaryDirectory() + "vpn.sock"
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: program)
+        service.arguments = ["serve", "--socket", socket]
+
+        let vpn = VPN(socket: socket, here: athens)
+        vpn.isThere = true
+        vpn.isOpen = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertNil(vpn.status, "nobody answers yet")
+        XCTAssertNil(vpn.trouble, "and that is no trouble yet")
+
+        try service.run()
+        defer { service.terminate() }
+        until("it is off") { vpn.status?.state == .off }
+        vpn.findPlaces()
+        until("there are places") { vpn.places.count == 6 }
+        XCTAssertEqual(vpn.place?.id, "de-frankfurt")
+
+        vpn.go()
+        XCTAssertEqual(vpn.status?.state, .off, "a click alone changes nothing")
+        XCTAssertTrue(vpn.isAsking)
+        until("it is on the way") { vpn.status?.state == .connecting }
+        until("it is on") { vpn.status?.state == .on }
+        XCTAssertNotNil(vpn.status?.since)
+
+        vpn.go(to: Place(id: "us-ohio"))
+        until("nobody is there") { vpn.status?.state == .failed }
+        XCTAssertEqual(vpn.trouble?.title, "Nobody is there right now")
+        vpn.go(to: Place(id: "gb-london"))
+        until("it is on again") { vpn.status?.state == .on && vpn.trouble == nil }
+        vpn.leave()
+        until("it is off again") { vpn.status?.state == .off }
+
+        if case .failure(let why) = VPNService.ask("dance", at: socket) { XCTAssertEqual(why.code, "not_understood") } else { XCTFail() }
+        service.terminate()
+        until("it has gone") { vpn.status == nil }
+        vpn.isThere = false
+    }
+
+    // MARK: pictures
+
+    @MainActor
+    func testPictures() throws {
+        guard let folder = ProcessInfo.processInfo.environment["PICTURES"] else { throw XCTSkip("no folder for pictures") }
+        let day = ISO8601DateFormatter()
+        let soon = day.string(from: Date().addingTimeInterval(20 * 86400)), now = day.string(from: Date())
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (title, isOn) in [("Account: al…@example.com", false), ("For others: iPhone, Android", false), ("Choose what this Mac does for others", true), ("What this Mac does…", true),
+                              ("Help with signing in…", true), ("Open iogrid.org", true), ("About iogrid 0.1.21", true), ("Quit iogrid", true)] {
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = isOn
+        }
+        let scenes: [(String, VPN, Bool)] = [
+            ("off", VPN(here: athens, places: places, status: status(["place": "", "used_bytes": 0])), false),
+            ("connecting", VPN(here: athens, places: places, status: status(["state": "connecting"])), false),
+            ("on", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), false),
+            ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon])), false),
+            ("failed", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "nobody_there"])), false),
+            ("used-up", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "share_used", "used_bytes": 2_147_483_648])), false),
+            ("silent", VPN(here: athens, places: places, refused: "silent"), false),
+            ("whole", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), true),
+        ]
+        for (name, vpn, isWhole) in scenes {
+            let today = Today()
+            if isWhole { today.show(menu) }
+            for scheme in [ColorScheme.dark, .light] {
+                let picture = ImageRenderer(content: Panel(vpn: vpn, today: today, ways: PanelWays(), stands: true).environment(\.colorScheme, scheme))
+                picture.scale = 2
+                try write(NSBitmapImageRep(cgImage: XCTUnwrap(picture.cgImage)), "\(folder)/\(name)-\(scheme == .dark ? "dark" : "light").png")
+            }
+        }
+        // The list has parts that only a window draws.
+        for scheme in [NSAppearance.Name.darkAqua, .aqua] {
+            let view = NSHostingView(rootView: Panel(vpn: VPN(here: athens, places: places, status: status(["state": "on"])), today: Today(), ways: PanelWays(), stands: true, isChoosing: true))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: scheme)
+            window.contentView = view
+            window.orderFront(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+            let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: picture)
+            try write(picture, "\(folder)/places-\(scheme == .aqua ? "light" : "dark").png")
+            window.orderOut(nil)
+        }
+    }
+
+    private func write(_ picture: NSBitmapImageRep, _ file: String) throws {
+        try XCTUnwrap(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: file))
+    }
+}

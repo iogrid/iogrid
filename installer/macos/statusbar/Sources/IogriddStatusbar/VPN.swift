@@ -1,0 +1,299 @@
+// The VPN of this Mac, as its menu sees it. The service `iogrid-vpn` does the work and runs without this
+// app. What is said at its socket is written in docs/contracts/vpn-computer-v1.md.
+//
+// The switch shows what the service says and never what was clicked. So everything here comes from an answer.
+
+import Foundation
+
+struct VPNStatus: Equatable {
+    enum State: String { case off, connecting, on, failed }
+
+    var state = State.off
+    /// Where it goes out or is on the way to; while it is off, the last one. Empty: none yet.
+    var place = ""
+    /// Since when the person is protected.
+    var since: Date?
+    /// A code of `VPNTrouble`.
+    var reason = ""
+    var used: UInt64 = 0
+    /// Of each month. 0 with `used` 0: not known yet.
+    var free: UInt64 = 0
+    var paidUntil: Date?
+
+    /// nil: another program answers there.
+    init?(_ fields: [String: Any]) {
+        guard let word = fields["state"] as? String, let state = State(rawValue: word) else { return nil }
+        self.state = state
+        place = fields["place"] as? String ?? ""
+        since = Self.date(fields["since"])
+        reason = fields["reason"] as? String ?? ""
+        used = (fields["used_bytes"] as? NSNumber)?.uint64Value ?? 0
+        free = (fields["free_bytes"] as? NSNumber)?.uint64Value ?? 0
+        paidUntil = Self.date(fields["paid_until"])
+    }
+
+    var left: UInt64 { free > used ? free - used : 0 }
+    var share: Double { free == 0 ? 1 : Double(left) / Double(free) }
+
+    /// The last day that is paid for the whole world, as the iPhone app counts it.
+    func lastDay(at now: Date = Date()) -> String? {
+        guard let until = paidUntil, until > now else { return nil }
+        var style = Date.FormatStyle(locale: Locale(identifier: "en_GB")).day().month(.wide)
+        style.timeZone = TimeZone(secondsFromGMT: 0)!
+        return until.addingTimeInterval(-1).formatted(style)
+    }
+
+    private static func date(_ field: Any?) -> Date? {
+        guard let text = field as? String, !text.isEmpty else { return nil }
+        let reader = ISO8601DateFormatter()
+        if let date = reader.date(from: text) { return date }
+        reader.formatOptions.insert(.withFractionalSeconds)
+        return reader.date(from: text)
+    }
+}
+
+/// Why it does not work, in the words of the iPhone app.
+struct VPNTrouble: Equatable {
+    let title: String
+    let advice: String
+
+    init?(_ code: String) {
+        switch code {
+        case "": return nil
+        case "nobody_there":
+            (title, advice) = ("Nobody is there right now", "The computer in this place is switched off. Pick another one.")
+        case "no_answer":
+            (title, advice) = ("This place does not answer", "Pick another place, or try once more.")
+        case "share_used":
+            (title, advice) = ("Your free 2 GB are used up", "They begin anew on the first of the month. Or buy a month in the iPhone app.")
+        case "stopped":
+            (title, advice) = ("We have stopped your VPN", "Questions? Write to support@iogrid.org.")
+        case "offline":
+            (title, advice) = ("You are offline", "Look at your network, then try again.")
+        case "service_down":
+            (title, advice) = ("ioGrid does not answer", "Try again in a minute.")
+        case "no_way_beside":
+            (title, advice) = ("The VPN cannot share this Mac with ioGrid", "Another program has changed its firewall. Restart the Mac, then try again.")
+        case "interrupted":
+            (title, advice) = ("The VPN has stopped by itself", "You are on your own connection now. Switch it on again.")
+        case "not_allowed":
+            (title, advice) = ("Somebody else sits at this Mac", "Only the person at the screen can switch the VPN.")
+        case Self.silent:
+            (title, advice) = ("The VPN does not run", "It starts again by itself. If it stays so, restart the Mac.")
+        default:
+            (title, advice) = ("That did not work", "Try once more. If it stays so, restart the Mac.")
+        }
+    }
+
+    /// Ours, for a service that does not answer.
+    static let silent = "silent"
+}
+
+enum VPNService {
+    /// Is it on this Mac at all?
+    static var isThere: Bool { FileManager.default.fileExists(atPath: "/usr/local/bin/iogrid-vpn") }
+
+    /// Anything but an answer: a code of `VPNTrouble`.
+    struct Refusal: Error, Equatable { let code: String }
+
+    /// Ask, and wait for the one line of the answer. Not on the main thread.
+    static func ask(_ what: String, place: String? = nil, at socket: String = "/var/run/iogrid-vpn.sock") -> Result<[String: Any], Refusal> {
+        let silent = Result<[String: Any], Refusal>.failure(Refusal(code: VPNTrouble.silent))
+        // The list of the places may take 15 seconds on a bad network.
+        guard case .success(let file) = IogriddIPC.open(socket, patience: 20) else { return silent }
+        defer { close(file) }
+        var order = ["do": what]
+        order["place"] = place
+        guard var line = try? JSONSerialization.data(withJSONObject: order) else { return silent }
+        line.append(UInt8(ascii: "\n"))
+        // Whoever may not ask hears so, also when the other end has closed already. So a failed write is no answer yet.
+        _ = line.withUnsafeBytes { write(file, $0.baseAddress, $0.count) }
+        var heard = Data()
+        var part = [UInt8](repeating: 0, count: 4096)
+        while heard.count < 64 * 1024, !heard.contains(UInt8(ascii: "\n")) {
+            let count = read(file, &part, part.count)
+            guard count > 0 else { break }
+            heard.append(contentsOf: part[0..<count])
+        }
+        guard let end = heard.firstIndex(of: UInt8(ascii: "\n")),
+              let fields = (try? JSONSerialization.jsonObject(with: heard[..<end])) as? [String: Any]
+        else { return silent }
+        if let code = fields["error"] as? String { return .failure(Refusal(code: code)) }
+        return .success(fields)
+    }
+}
+
+/// What the panel shows. Used on the main thread only; the socket is asked beside it.
+final class VPN: ObservableObject {
+    /// The last answer. nil: none yet, or the service does not run.
+    @Published private(set) var status: VPNStatus?
+    /// Where a computer is on now, by country and city.
+    @Published private(set) var places: [Place]
+    /// An order is under way, and a second click would be one too many.
+    @Published private(set) var isAsking = false
+    /// Of the last order or the last look, besides what the status says itself.
+    @Published private(set) var refused = ""
+    /// Of the list.
+    @Published private(set) var placesRefused = ""
+
+    /// It is on this Mac.
+    var isThere = false { didSet { isThere ? look() : next?.cancel() } }
+    /// Somebody looks at it.
+    var isOpen = false { didSet { if isOpen { look(); findPlaces() } } }
+    /// The sign at the top of the screen follows it.
+    var changed: () -> Void = {}
+
+    /// Roughly where this Mac is: the city that its clock is set to. Nobody is asked for the location.
+    let here: Point?
+    private let socket: String
+    private let queue = DispatchQueue(label: "org.iogrid.statusbar.vpn", qos: .userInitiated)
+    private var next: DispatchWorkItem?
+    private var silentSince: Date?
+
+    init(socket: String = "/var/run/iogrid-vpn.sock", here: Point? = Zone.here, places: [Place] = [], status: VPNStatus? = nil, refused: String = "") {
+        self.socket = socket
+        self.here = here
+        self.places = places
+        self.status = status
+        self.refused = refused
+    }
+
+    var trouble: VPNTrouble? { VPNTrouble(refused.isEmpty ? status?.reason ?? "" : refused) }
+
+    /// What the service says, or for somebody who has not chosen yet the nearest of the large crossings. The service
+    /// chooses in the same way.
+    var place: Place? {
+        if let id = status?.place, !id.isEmpty { return Place(id: id) }
+        return suggested
+    }
+
+    var suggested: Place? {
+        let hubs = places.filter(\.isHub)
+        guard let here else { return hubs.first ?? places.first }
+        return hubs.min { far($0, here) < far($1, here) } ?? places.first
+    }
+
+    private func far(_ place: Place, _ here: Point) -> Double { place.point.map(here.distance) ?? .infinity }
+
+    /// The places of a search: city, country, or the two letters of the country.
+    func places(for search: String) -> [Place] {
+        let words = search.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return places }
+        return places.filter {
+            $0.name.localizedStandardContains(words) || $0.countryName.localizedStandardContains(words)
+                || $0.country.caseInsensitiveCompare(words) == .orderedSame
+        }
+    }
+
+    func look() {
+        ask("status", nil)
+    }
+
+    /// Without a place: where the panel says.
+    func go(to place: Place? = nil) {
+        isAsking = true
+        ask("on", (place ?? self.place)?.id)
+    }
+
+    func leave() {
+        isAsking = true
+        ask("off", nil)
+    }
+
+    /// For the end of this app: an order that waits for its answer, a few seconds at most.
+    func leaveNow() {
+        queue.sync { _ = VPNService.ask("off", at: socket) }
+    }
+
+    private func ask(_ what: String, _ place: String?) {
+        next?.cancel()
+        queue.async { [weak self, socket] in
+            let answer = VPNService.ask(what, place: place, at: socket)
+            DispatchQueue.main.async { self?.take(answer, isOrder: what != "status") }
+        }
+    }
+
+    private func take(_ answer: Result<[String: Any], VPNService.Refusal>, isOrder: Bool) {
+        if isOrder { isAsking = false }
+        switch answer {
+        case .success(let fields):
+            silentSince = nil
+            status = VPNStatus(fields)
+            refused = status == nil ? "broken" : ""
+        case .failure(let why) where why.code == VPNTrouble.silent:
+            // It is just starting, or an update puts a new one there. That is no trouble yet.
+            let since = silentSince ?? Date()
+            silentSince = since
+            status = nil
+            refused = Date().timeIntervalSince(since) > 15 ? why.code : ""
+        case .failure(let why):
+            refused = why.code
+        }
+        changed()
+        lookLater()
+    }
+
+    /// Nobody tells this app when something changes. While the VPN is off and nobody looks, it hardly ever asks: each
+    /// question may make the service ask ours.
+    private func lookLater() {
+        next?.cancel()
+        guard isThere else { return }
+        let pause: Double
+        switch (status?.state, isOpen) {
+        case (.connecting, _): pause = 0.5
+        case (nil, _): pause = refused.isEmpty || isOpen ? 2 : 20
+        case (_, true): pause = 1.5
+        case (.on, false): pause = 10
+        default: pause = 300
+        }
+        let work = DispatchWorkItem { [weak self] in self?.look() }
+        next = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + pause, execute: work)
+    }
+
+    func findPlaces() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, socket] in
+            let answer = VPNService.ask("places", at: socket)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch answer {
+                case .success(let fields):
+                    let all = (fields["places"] as? [[String: Any]] ?? []).filter { ($0["computers"] as? Int ?? 1) > 0 }
+                    self.places = all.compactMap { $0["id"] as? String }.map(Place.init(id:))
+                        .sorted { ($0.countryName, $0.name) < ($1.countryName, $1.name) }
+                    self.placesRefused = ""
+                case .failure(let why):
+                    // The list of the last time stays.
+                    self.placesRefused = why.code
+                }
+            }
+        }
+    }
+}
+
+enum Zone {
+    /// From the table that every Mac has: "CH	+4723+00832	Europe/Zurich".
+    static let here: Point? = {
+        guard let table = try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8) else { return nil }
+        return point(of: TimeZone.current.identifier, in: table)
+    }()
+
+    static func point(of zone: String, in table: String) -> Point? {
+        for line in table.split(separator: "\n") where !line.hasPrefix("#") {
+            let parts = line.split(separator: "\t")
+            guard parts.count > 2, parts[2] == zone else { continue }
+            guard let middle = parts[1].dropFirst().firstIndex(where: { "+-".contains($0) }),
+                  let north = degrees(parts[1][..<middle], digits: 2), let east = degrees(parts[1][middle...], digits: 3)
+            else { return nil }
+            return Point(latitude: north, longitude: east)
+        }
+        return nil
+    }
+
+    /// "+4723" or "+472300", and "-0711" with three digits for the degrees.
+    private static func degrees(_ text: Substring, digits: Int) -> Double? {
+        let number = text.dropFirst()
+        guard let whole = Double(number.prefix(digits)), let minutes = Double(number.dropFirst(digits).prefix(2)) else { return nil }
+        return (text.hasPrefix("-") ? -1 : 1) * (whole + minutes / 60)
+    }
+}
