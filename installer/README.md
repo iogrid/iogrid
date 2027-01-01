@@ -321,7 +321,7 @@ already it opens nothing and asks nothing.
    one. `publish.sh` refuses that, and what has to change gets a new version. It asks GitHub first who made the file, as for `Mac.tar.gz`:
 
    ```bash
-   gh attestation verify iogridd.json --repo iogrid/iogrid --source-ref refs/tags/provider-v0.1.20 \
+   gh attestation verify iogridd.json --repo iogrid/iogrid --source-ref refs/tags/provider-v0.1.21 \
      --source-digest <the commit of the tag, 40 digits> \
      --signer-workflow iogrid/iogrid/.github/workflows/installer-ci.yml
    ```

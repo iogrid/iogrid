@@ -68,7 +68,7 @@ function Invoke-Step([string]$file, [string]$log) {
 # The next job begins as on a new machine. A red step may have left anything.
 function Clear-Machine {
     Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'iogrid' } |
-        ForEach-Object { Start-Process msiexec.exe -Wait -ArgumentList '/x', $_.PSChildName, '/qn' }
+        ForEach-Object { try { & "$PSScriptRoot\msi.ps1" /x $_.PSChildName } catch { "$_" } }
     foreach ($name in 'iogrid-update', 'iogridd') {
         if (-not (Get-Service $name -ErrorAction SilentlyContinue)) { continue }
         & sc.exe config $name start= disabled | Out-Null

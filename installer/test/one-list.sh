@@ -44,7 +44,7 @@ grep -q "publish a new version" "$work/said" || fail "it does not say what to do
 [ "$(cat "$work/there/iogridd.json")" = "the first list" ] || fail "the first list is gone"
 [ "$(cat "$work/there/program")" = "the program" ] || fail "programs of another list are there"
 
-# A release that was made without a list, as before 0.1.20, may get one.
+# A release that was made without a list, as before 0.1.21, may get one.
 rm "$work/there/iogridd.json"
 publish || fail "a release without a list does not take one"
 echo "one list for each version"

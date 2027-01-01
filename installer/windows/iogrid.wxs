@@ -29,6 +29,14 @@
             DowngradeErrorMessage="A newer version of iogrid is already installed. Setup will now exit."
             AllowSameVersionUpgrades="yes"/>
 
+        <!-- Without this, Windows ends every program that has one of our files open when somebody
+             updates or removes this package with /qn, and asks nobody. On the machines of GitHub
+             that is their own agent, and the machine is lost. Our service is stopped below. -->
+        <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+        <!-- A file that is still open then goes at the next start of the computer. Without this,
+             Windows would start the computer again at once. -->
+        <Property Id="REBOOT" Value="ReallySuppress"/>
+
         <StandardDirectory Id="ProgramFiles64Folder">
             <Directory Id="INSTALLDIR" Name="iogrid">
 

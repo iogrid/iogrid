@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::tools::{heard, remove, write_whole};
+use crate::tools::{heard, output_of, remove, write_whole};
 use crate::{said, Said, Step, Version, Wish};
 
 /// Why something ended without the new version.
@@ -197,12 +197,12 @@ pub fn by_its_installer<S: System>(
     let before = asked(system);
     let mut ask = Command::new(program);
     ask.arg("installer").current_dir("/").stdin(Stdio::null());
-    let out = ask.output().map_err(not_yet)?;
-    if !out.status.success() || !out.stdout.starts_with(begins.as_bytes()) {
+    let (code, installer) = output_of(ask, system.patience().answer).map_err(not_yet)?;
+    if code != Some(0) || !installer.starts_with(begins.as_bytes()) {
         return Err(Not::Begun("the new program has no installer".into()));
     }
     let script = system.file(name);
-    write_whole(&script, &out.stdout).map_err(not_yet)?;
+    write_whole(&script, &installer).map_err(not_yet)?;
     let said = heard(shell(&script), system.patience().install);
     let (code, said) = said.map_err(|e| Not::Done(e.to_string()))?;
     println!("{said}");

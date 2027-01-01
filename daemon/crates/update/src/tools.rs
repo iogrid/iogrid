@@ -3,13 +3,16 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::No;
 
 /// Where nothing stays.
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// So long a program may take to go that was ended, and the tool that ends it.
+const END: Duration = Duration::from_secs(10);
 
 /// Run it, and hear its words and its exit code. `None`: it took too long.
 pub fn heard(command: Command, patience: Duration) -> io::Result<(Option<i32>, String)> {
@@ -22,31 +25,44 @@ fn heard_while(
     patience: Duration,
     may: impl Fn() -> bool,
 ) -> io::Result<(Option<i32>, String)> {
-    let (mut from, to) = io::pipe()?;
+    let (from, to) = io::pipe()?;
+    command.stdout(to.try_clone()?).stderr(to);
+    let (code, words) = all_while(command, from, patience, may)?;
+    // The last ones say what went wrong.
+    let words = &words[words.len().saturating_sub(64 * 1024)..];
+    Ok((code, String::from_utf8_lossy(words).into_owned()))
+}
+
+/// Run it, and get all that it writes to its standard output. `None`: it took too long.
+pub fn output_of(mut command: Command, patience: Duration) -> io::Result<(Option<i32>, Vec<u8>)> {
+    let (from, to) = io::pipe()?;
+    command.stdout(to).stderr(Stdio::null());
+    all_while(command, from, patience, || true)
+}
+
+/// Run it, and hear all that comes out of `from`.
+fn all_while(
+    mut command: Command,
+    mut from: io::PipeReader,
+    patience: Duration,
+    may: impl Fn() -> bool,
+) -> io::Result<(Option<i32>, Vec<u8>)> {
     // Its own group, so that nothing of it stays when it takes too long.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.stdout(to.try_clone()?).stderr(to).spawn()?;
+    let mut child = command.spawn()?;
     // This holds the other end of the pipe too.
     drop(command);
     let words = std::thread::spawn(move || {
         let mut words = Vec::new();
-        // The last ones say what went wrong.
         let _ = from.read_to_end(&mut words);
-        String::from_utf8_lossy(&words[words.len().saturating_sub(64 * 1024)..]).into_owned()
+        words
     });
-    let until = Instant::now() + patience;
-    let code = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status.code().unwrap_or(-1));
-        }
-        if Instant::now() > until || !may() {
-            end_all(&mut child);
-            child.wait()?;
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let code = code_of(&mut child, patience, may)?;
+    if code.is_none() {
+        end_all(&mut child);
+        code_of(&mut child, END, || true)?;
+    }
     // What it has left in the background may hold the pipe.
     let until = Instant::now() + Duration::from_secs(5);
     while !words.is_finished() && Instant::now() < until {
@@ -56,18 +72,52 @@ fn heard_while(
     Ok((code, words.unwrap_or_default()))
 }
 
+/// Its exit code. `None`: it still runs after this time, or `may` says no.
+fn code_of(
+    child: &mut Child,
+    patience: Duration,
+    may: impl Fn() -> bool,
+) -> io::Result<Option<i32>> {
+    let until = Instant::now() + patience;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status.code().unwrap_or(-1)));
+        }
+        if Instant::now() > until || !may() {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// It, and what it has started.
 fn end_all(child: &mut Child) {
     #[cfg(unix)]
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{}", child.id())])
-        .status();
-    #[cfg(windows)]
     {
-        let _ = Command::new(of_windows("taskkill.exe"))
-            .args(["/F", "/T", "/PID", &child.id().to_string()])
-            .status();
-        let _ = child.kill();
+        let mut kill = Command::new("/bin/kill");
+        kill.args(["-KILL", "--", &format!("-{}", child.id())]);
+        briefly(kill);
+    }
+    #[cfg(windows)]
+    end_process(child.id());
+    let _ = child.kill();
+}
+
+/// A process of Windows, and what it has started.
+#[cfg(windows)]
+pub fn end_process(process: u32) {
+    let mut kill = Command::new(of_windows("taskkill.exe"));
+    kill.args(["/F", "/T", "/PID", &process.to_string()]);
+    briefly(kill);
+}
+
+/// Run a tool of the system. One that hangs holds up nobody.
+fn briefly(mut tool: Command) {
+    let Ok(mut it) = tool.stdin(Stdio::null()).spawn() else {
+        return;
+    };
+    if matches!(code_of(&mut it, END, || true), Ok(None)) {
+        let _ = it.kill();
     }
 }
 
@@ -269,4 +319,34 @@ pub fn same(one: &Path, other: &Path) -> bool {
 pub fn files_in(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries.map(|entry| entry.path()).collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn shell(script: &str) -> Command {
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", script]);
+        shell
+    }
+
+    #[test]
+    fn what_hangs_is_ended() {
+        let from = Instant::now();
+        let hangs = || shell("trap '' TERM HUP; echo begins; sleep 60; sleep 60");
+        let patience = Duration::from_millis(500);
+        assert_eq!(heard(hangs(), patience).unwrap(), (None, "begins\n".into()));
+        let said = output_of(hangs(), patience).unwrap();
+        assert_eq!(said, (None, b"begins\n".to_vec()));
+        assert!(from.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn the_output_comes_whole_and_alone() {
+        let long = shell("echo first; echo no >&2; head -c 200000 /dev/zero; exit 3");
+        let (code, said) = output_of(long, Duration::from_secs(30)).unwrap();
+        assert_eq!((code, said.len()), (Some(3), 200_006));
+        assert!(said.starts_with(b"first\n"));
+    }
 }

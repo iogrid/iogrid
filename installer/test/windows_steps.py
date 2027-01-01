@@ -44,7 +44,7 @@ for group, job, title in JOBS:
 
 (tests,) = [s for s in jobs["windows-updates"]["steps"] if s.get("name") == TESTS]
 for line in tests["run"].strip().split("\n"):
-    known = re.fullmatch(r"cargo test --locked((?: -p [\w-]+| --lib)+)((?: [\w:]+)*)", line.strip())
+    known = re.fullmatch(r"cargo test --locked((?: -p [\w-]+| --lib| --bin [\w-]+)+)((?: [\w:]+)*)", line.strip())
     if not known:
         sys.exit(f"{TESTS}: not known: {line}")
     print(known[1].strip(), known[2].strip(), sep="\t")
