@@ -3,8 +3,10 @@
 //	iogrid-vpn join <code>       once, with the code from the owner's page
 //	iogrid-vpn up                until it is ended with Ctrl-C
 //
-// It needs no administrator and changes nothing in the system: a browser or another program is told to use the address
+// This needs no administrator and changes nothing in the system: a browser or another program is told to use the address
 // 127.0.0.1:1080, as SOCKS5 or as HTTP proxy.
+//
+// It is also the VPN for a whole computer, out through another one of the ioGrid network: computer.go.
 package main
 
 import (
@@ -51,11 +53,16 @@ func main() {
 	}
 }
 
-const usage = "iogrid-vpn join <code>, or iogrid-vpn up"
+const usage = `iogrid-vpn join <code>       once, with the code from your page: the way home from the road
+  iogrid-vpn up                until it is ended with Ctrl-C
+` + computerUsage
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if isOne, err := whole(ctx, args, out); isOne {
+		return err
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	folder, _ := os.UserConfigDir()

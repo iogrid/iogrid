@@ -14,9 +14,10 @@ import (
 const KnownFor = 31 * 24 * time.Hour
 
 // Forget takes out of the connections that ended long ago whose they were: the number of the customer, the keys, the
-// address in the tunnel, and the time. The next connection of a phone ends the one before it, so with the times of the
-// two somebody could go from a row without a name to the one that has it. Which computer it was, on which day and how
-// much stays, and vpn_traffic_hours says for each hour what a computer has passed on.
+// address in the tunnel, why it ended, and the time. vpn_months and vpn_stops say when somebody was taken off a month or
+// stopped, so the reason would lead from there to the connections of that day. The next connection of a phone ends the
+// one before it, so with the times of the two somebody could go from a row without a name to the one that has it. Which
+// computer it was, on which day and how much stays, and vpn_traffic_hours says for each hour what a computer has passed on.
 //
 // A connection ended when it was said, or when it expired, or with the last word of the phone that its computer has
 // measured, if that was later: nothing ends a tunnel when it expires.
@@ -43,7 +44,7 @@ func Forget(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 		)
 		UPDATE vpn_sessions s
 		   SET customer_id = gone.number, customer_wg_public_key = NULL, client_public_key = NULL, inner_ip = NULL,
-		       payment_authorization = NULL, mlkem768_key = NULL, mlkem768_answer = NULL, forgotten_at = now(),
+		       payment_authorization = NULL, mlkem768_key = NULL, mlkem768_answer = NULL, exit_reason = NULL, forgotten_at = now(),
 		       created_at = gone.at, last_activity_at = gone.at, terminated_at = gone.at, expires_at = NULL,
 		       billed_at = COALESCE(s.billed_at, now())
 		  FROM gone WHERE s.id = gone.id`, KnownFor, "day", "UTC", time.Second)

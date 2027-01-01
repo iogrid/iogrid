@@ -177,6 +177,44 @@
   .panel .comps .add .pic {
     font-size: 26px;
   }
+  .panel .uses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 18px;
+    padding: 0;
+    list-style: none;
+  }
+  .panel .says ~ .uses,
+  .panel h2 + .uses {
+    margin: 18px 0;
+  }
+  .panel .uses a {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 16px 8px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    font-size: 0.9375rem;
+    text-decoration: none;
+  }
+  .panel .uses a:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .panel .uses svg {
+    width: 20px;
+    height: 20px;
+  }
+  .panel .uses .soon b {
+    font-weight: 500;
+    opacity: 0.75;
+  }
+  .panel .uses small {
+    opacity: 0.75;
+  }
   .panel .shelf {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

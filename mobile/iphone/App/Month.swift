@@ -8,12 +8,19 @@ struct Month: Equatable, Sendable {
     /// 32 bytes, as 64 letters.
     let secret: String
 
-    init() { secret = Self.hex((0..<32).map { _ in UInt8.random(in: .min ... .max) }) }
+    private init(secret: String) { self.secret = secret }
 
+    /// As version 2.4 has left it.
     init?(kept secret: String?) {
         guard let secret, secret.count == 64 else { return nil }
         self.secret = secret
     }
+
+    /// The first one of a code.
+    init(of code: MonthCode) { secret = Self.print("code", code.text) }
+
+    /// The one that is paid after this one. So each device of a code finds what any other of them has paid.
+    var next: Month { Month(secret: Self.print("next", secret)) }
 
     /// What is paid: a fingerprint of the one that opens the month, so whoever reads this can do nothing with it. Our
     /// server makes the same (vpn-svc, internal/server/month.go).
@@ -22,6 +29,60 @@ struct Month: Equatable, Sendable {
     private static func print(_ what: String, _ of: String) -> String { hex(SHA256.hash(data: Data("ioGrid VPN month, \(what)\n\(of)".utf8))) }
 
     private static func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
+}
+
+/// What a person carries from one device to the other, so that both have the month (docs/contracts/vpn-month-v1.md).
+struct MonthCode: Equatable, Sendable {
+    /// 20 of these letters: 100 bits. Without I, L, O and U, which somebody would take for another one.
+    private static let letters = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+    private static let alike: [Character: Character] = ["I": "1", "L": "1", "O": "0"]
+    private static let start = "iogrid-month:"
+
+    let text: String
+
+    init() { text = String((0..<20).map { _ in Self.letters.randomElement()! }) }
+
+    /// As somebody types it, or as a camera reads it.
+    init?(_ said: String?) {
+        guard let said else { return nil }
+        let letters = (said.hasPrefix(Self.start) ? said.dropFirst(Self.start.count) : said[...]).uppercased()
+            .filter { !$0.isWhitespace && $0 != "-" }.map { Self.alike[$0] ?? $0 }
+        guard letters.count == 20, letters.allSatisfy(Self.letters.contains) else { return nil }
+        text = String(letters)
+    }
+
+    var shown: String { stride(from: 0, to: text.count, by: 4).map { String(text.dropFirst($0).prefix(4)) }.joined(separator: "-") }
+    var scanned: String { Self.start + text }
+
+    /// The months that follow from it, the first one is 1. Our server knows no more than 120.
+    func month(_ number: Int) -> Month? {
+        (1...120).contains(number) ? (1..<number).reduce(Month(of: self)) { month, _ in month.next } : nil
+    }
+}
+
+/// The codes that this iPhone keeps. Whoever enters another one may have paid a month with the one before, and the answer
+/// was lost: so that one stays too, until our server says that nothing is left in it.
+struct MonthCodes: Equatable, Sendable {
+    private(set) var now: MonthCode?
+    private(set) var before: [MonthCode]
+
+    /// One text, so that it is always kept whole. The first word is the code of now.
+    init(_ kept: String?) {
+        let words = (kept ?? "").split(separator: " ").map { MonthCode(String($0)) }
+        (now, before) = (words.first ?? nil, words.dropFirst().compactMap { $0 })
+    }
+
+    var text: String { ([now?.text ?? "-"] + before.map(\.text)).joined(separator: " ") }
+
+    mutating func enter(_ code: MonthCode) {
+        if let now, now != code { before.append(now) }
+        drop(code)
+        now = code
+    }
+
+    mutating func leave() { now = nil }
+
+    mutating func drop(_ code: MonthCode) { before.removeAll { $0 == code } }
 }
 
 /// What this iPhone has: a paid month, or a part of what is free (GET /v1/vpn/customers/{id}/plan).
@@ -34,8 +95,30 @@ struct Plan: Decodable, Equatable, Sendable {
     let free_bytes: UInt64
     /// We have stopped the VPN of this iPhone.
     var stopped: Stop? = nil
+    /// Only for whoever shows a code: how many months are paid of it, and who is on the one that runs.
+    var months: Int? = nil
+    /// Not true: one more may be paid, and our server does not know it yet.
+    var complete: Bool? = nil
+    var devices: [Device]? = nil
 
     struct Stop: Decodable, Equatable, Sendable { let reason: String }
+
+    struct Device: Decodable, Equatable, Sendable, Identifiable {
+        let device: String
+        let kind: String
+        /// The one that asks.
+        let this: Bool
+
+        var id: String { device }
+        /// Tells two iPhones apart: both show the same of each other.
+        var mark: String { String(device.prefix(4)).uppercased() }
+        var name: String {
+            ["iphone": "iPhone", "ipad": "iPad", "mac": "Mac", "windows": "Windows", "android": "Android", "linux": "Linux"][kind] ?? "ioGrid"
+        }
+        var icon: String {
+            ["iphone": "iphone", "ipad": "ipad", "mac": "laptopcomputer", "windows": "pc", "android": "candybarphone", "linux": "terminal"][kind] ?? "desktopcomputer"
+        }
+    }
 
     var until: Date? { paid_until.flatMap(Date.init(server:)).flatMap { $0 > .now ? $0 : nil } }
     /// The last day that is paid for the whole world.
