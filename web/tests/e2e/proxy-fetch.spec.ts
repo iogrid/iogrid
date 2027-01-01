@@ -67,9 +67,9 @@ test.describe("/install + proxy onboarding surface", () => {
     await vpn.getByRole("link", { name: /^See the VPN/ }).click();
     await expect(page).toHaveURL(/\/vpn$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Be somewhere else, in one tap.");
-    await page.getByRole("link", { name: /^Tell me when/ }).click();
+    await page.getByRole("link", { name: "Tell me when the VPN opens for Android" }).click();
     await expect(page).toHaveURL(/\/soon\/vpn$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The VPN for Android and computers is not open yet.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The VPN for more devices is not open yet.");
   });
 
   test("non-existent page returns a 404 not a server crash", async ({

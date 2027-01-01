@@ -83,9 +83,9 @@ for such words in the answers.
 | **program-gateway** | | build-gateway `cmd/program-gateway` |
 | WebSocket `GET /v1/line` | daemon `line/src/lib.rs` | provider credential, in the `Authorization` of the upgrade. Then the line carries only our requests to the programs that run there ([the contract](../contracts/line-v1.md)). 503 while programs are off |
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
-| `GET /regions` | iOS app, CLI | open: region names and counts |
+| `GET /regions` | iOS app, CLI | open: region names and counts, and in `kinds` how many of the computers that are on are in a home and how many in a data center ([what an internet connection counts as](../ARCHITECTURE.md#114-settings-of-a-machine)) |
 | `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 |
-| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body. A phone may send `mlkem768_key` and hears `mlkem768_answer` ([ADR 0025](../adr/0025-a-second-key-for-the-vpn.md)) |
+| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body. `"kind": "home"` or `"datacenter"` takes only such a computer, now and at a failover; without it any. None there: 503, never the other kind. A phone may send `mlkem768_key` and hears `mlkem768_answer` ([ADR 0025](../adr/0025-a-second-key-for-the-vpn.md)) |
 | `POST /sessions/home` | nobody yet; the apps | API key in the body, as for `/sessions/mobile`. The answer is a credential for the line `/way`, for one day and for one home that is somebody else's ([ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md)). 405 while `VPN_HOMES` is off |
 | `GET /sessions/{id}`; `confirm`, `refresh`, `terminate`, `failover`, `bind-customer-wg-key` | iOS app, CLI, Go SDK | API key of the session's customer |
 | `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer |

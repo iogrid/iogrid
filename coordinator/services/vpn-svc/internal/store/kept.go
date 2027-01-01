@@ -17,7 +17,7 @@ const (
 
 // keptOf is what this service keeps about a person, for the file that they get when they ask to see it.
 var keptOf = []kept.Table{
-	{Name: "vpn_sessions", What: "Your VPN connections: when, how long, how much, and the region you chose", Whose: theirs, Newest: "created_at",
+	{Name: "vpn_sessions", What: "Your VPN connections: when, how long, how much, and the region and the kind of place you chose", Whose: theirs, Newest: "created_at",
 		Without: "primary_provider_id current_provider_id client_public_key customer_wg_public_key provider_wg_public_key inner_ip mlkem768_key mlkem768_answer payment_authorization"},
 	{Name: "vpn_traffic", What: "How much went through each of them", Whose: ofTheirSession, Without: "provider_id run", Newest: "first_at"},
 	{Name: "vpn_months", What: "The paid months of the VPN that your device uses", Whose: theirs, Without: "used"},

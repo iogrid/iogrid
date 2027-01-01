@@ -9,6 +9,7 @@ import (
 // Why a phone that asked could not be connected.
 const (
 	RefusedNoComputer = "no_peer"
+	RefusedNoKind     = "no_kind" // none of the kind that was asked for
 	RefusedShareUsed  = "share_used"
 	RefusedStopped    = "stopped"
 	RefusedFault      = "internal_error"

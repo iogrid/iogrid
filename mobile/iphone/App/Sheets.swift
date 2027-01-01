@@ -62,10 +62,10 @@ struct ProtectionView: View {
                 }
             }
             Section {
-                Toggle(isOn: $choices.isDouble) { Label("Through two countries", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill") }
+                Toggle(isOn: $choices.isDouble) { Label("Extra privacy", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill") }
                     .tint(.sun)
             } footer: {
-                Text("In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.")
+                Text("Your VPN is already encrypted. This adds a second stop. In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.")
             }
             Section {
                 Toggle(isOn: $choices.isDisguised) { Label("Always in disguise", systemImage: "theatermasks.fill") }

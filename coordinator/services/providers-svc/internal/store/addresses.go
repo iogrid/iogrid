@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // addressKept is how long an address stays written down after the computer has another one: as long as vpn-svc knows
@@ -30,6 +32,8 @@ type AddressBook interface {
 	// HadAddress returns the computers that had the address at any time between from and to, the newest first. Of an IPv6
 	// address the network of the home counts: a computer changes the rest by itself.
 	HadAddress(ctx context.Context, address netip.Addr, from, to time.Time) ([]HadAddress, error)
+	// Uplinks returns what the internet connections of these computers count as, for each one that there is.
+	Uplinks(ctx context.Context, providerIDs ...string) (map[string]uplink.Uplink, error)
 	// ForgetAddresses deletes what is older than we keep it.
 	ForgetAddresses(ctx context.Context) error
 }

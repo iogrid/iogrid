@@ -53,7 +53,8 @@ export default function HelpPage() {
               Open it once more. A phone that did not open costs nothing.
             </Details>
             <Details title="The VPN does not connect">
-              Tap another light on the globe. If none connects, try it once without the WLAN: some networks let no VPN through.{" "}
+              Tap another light on the globe. If none connects, try it once without the WLAN: some networks let no VPN through.
+              In a hotel with a login page, sign in there first, then switch the VPN on.{" "}
               <Link href={"/vpn" as Route}>What the VPN does</Link>
             </Details>
             <Details title="The code does not come">

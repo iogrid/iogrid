@@ -15,6 +15,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/kept"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // Access says who may call vpn-svc.
@@ -27,6 +28,8 @@ type Access struct {
 	// holding. HeldNow asks for that before a customer gets it. nil: nobody is held.
 	Held    func(providerID string) bool
 	HeldNow func(ctx context.Context, providerID string) bool
+	// Uplink says of such a provider what its internet connection counts as, and false when it is not told. nil: of none.
+	Uplink func(providerID string) (uplink.Uplink, bool)
 	// Customers checks a customer's API key. nil refuses all customers.
 	Customers APIKeyValidator
 	// Traffic takes what the computers measure and answers the operator. nil: there are no such routes.
@@ -70,7 +73,7 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held, access.HeldNow}, logger, validator, escrow); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {

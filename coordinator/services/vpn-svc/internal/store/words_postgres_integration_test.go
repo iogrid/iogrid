@@ -31,7 +31,7 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		`,
 		"stays: a key that a device made for one connection, and how that went; no name and no address of a home": `
 			vpn_sessions.client_public_key vpn_sessions.customer_wg_public_key vpn_sessions.exit_reason vpn_sessions.inner_ip vpn_sessions.payment_authorization
-			vpn_sessions.provider_wg_public_key vpn_sessions.region vpn_sessions.state
+			vpn_sessions.asked_kind vpn_sessions.provider_wg_public_key vpn_sessions.region vpn_sessions.state
 		`,
 		"goes: the question of a phone for a second key and the answer; TakeSecondKey empties both when the phone has it": `
 			vpn_sessions.mlkem768_answer vpn_sessions.mlkem768_key
@@ -63,7 +63,7 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 			vpn_stops.reason vpn_stops.stopped_by vpn_stops.ended_by
 		`,
 		"stays: a computer that carries others, under its number": `
-			vpn_providers.region vpn_providers.status vpn_providers.wg_public_key
+			vpn_providers.region vpn_providers.status vpn_providers.uplink_address vpn_providers.uplink_kind vpn_providers.wg_public_key
 		`,
 	})
 }
