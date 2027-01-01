@@ -94,7 +94,7 @@ if [ "$engine" = docker ] || [ "$(id -u)" = 0 ]; then way_here=(--add-host "$nam
 trial+=("${way_here[@]}")
 
 # ------------------------------------------------------------------ what each step asks
-the_command() { sed -n '/^docker run -d /,/[^\\]$/p' "$installer/README.md"; }
+the_command() { sed -n '/^docker run -d --name iogrid /,/[^\\]$/p' "$installer/README.md"; }
 load() {
     (cd "$1" && sha256sum -c iogrid-container-*.tar.gz.sha256 && docker load -i iogrid-container-*.tar.gz)
     command "$engine" run --rm --cap-drop ALL --entrypoint curl "$image" -4 -fsS -m 30 -o /dev/null "$page" ||
@@ -152,7 +152,7 @@ ends_cleanly() {
 }
 away() {
     # shellcheck disable=SC2016 # these are the quotes of the README
-    eval "$(sed -n 's/^- \*\*Away again:\*\* `\([^`]*\)`.*/\1/p' "$installer/README.md")"
+    eval "$(sed -n 's/^- \*\*Away again:\*\* `\(docker rm -f iogrid [^`]*\)`.*/\1/p' "$installer/README.md")"
     if { docker container ls -a && docker volume ls && docker image ls -a; } | grep iogrid; then fail "that is still there"; fi
 }
 

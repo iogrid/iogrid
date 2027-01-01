@@ -49,7 +49,16 @@ export function macVpnDownloadUrl(): string {
 
 /** The folder with the images for Docker and Podman (installer/container), with a slash at the end. Empty: no page speaks of them. */
 export function containerFolderUrl(): string {
-  return pressedOn("IOGRID_CONTAINER_FOLDER_URL").replace(/([^/])\/*$/, "$1/");
+  return folder("IOGRID_CONTAINER_FOLDER_URL");
+}
+
+/** The same for the images with the VPN alone. */
+export function vpnContainerFolderUrl(): string {
+  return folder("IOGRID_VPN_CONTAINER_FOLDER_URL");
+}
+
+function folder(setting: string): string {
+  return pressedOn(setting).replace(/([^/])\/*$/, "$1/");
 }
 
 /**
