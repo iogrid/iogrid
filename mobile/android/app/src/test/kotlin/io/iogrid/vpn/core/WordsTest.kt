@@ -195,8 +195,9 @@ class WordsTest {
         assertTrue("preshared_key=$hex\n" in one)
         assertTrue("allowed_ip=0.0.0.0/0\nallowed_ip=::/0\n" in one)
         val two = Way(order, hop(order, "10.66.0.9"), hop(order, "10.66.0.2"), 0)
-        assertEquals("10.66.0.2", two.address)
         val (last, first) = two.settings(true).split("entry=10.66.0.9\n")
+        assertTrue(last.startsWith("address=10.66.1.1 10.66.0.2\nprivate_key="))
+        assertFalse("address=" in first)
         assertTrue("disguise=\n" in last)
         assertTrue("disguise=$hex\n" in first)
     }

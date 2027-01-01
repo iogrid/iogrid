@@ -9,6 +9,7 @@ data class Answer(val status: Int, val text: String)
 /** What the app asks our server, and how it reads the answers. Who carries the question is Android's part (Web). */
 object Coordinator {
     const val BASE = "https://api.iogrid.org/v1/vpn/"
+    private val address = Regex("""\d{1,3}(\.\d{1,3}){3}(/32)?""")
 
     fun sessionBody(order: Order, question: String): String = JSONObject().apply {
         put("api_key", order.account)
@@ -29,7 +30,7 @@ object Coordinator {
                 )
                 if (session.peerKey.isEmpty() || session.peerEndpoint.isEmpty() || session.address.isEmpty()) throw Trouble(Problem.NOBODY_THERE)
                 // The engine reads one setting in each line.
-                if ((session.peerEndpoint + session.address).any(Char::isISOControl)) throw Trouble(Problem.SERVICE_DOWN)
+                if (session.peerEndpoint.any(Char::isISOControl) || !address.matches(session.address)) throw Trouble(Problem.SERVICE_DOWN)
                 return session
             }
             403 -> throw Trouble(if (json.optString("code") == "vpn_stopped") Problem.STOPPED else Problem.SERVICE_DOWN)

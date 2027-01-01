@@ -6,6 +6,7 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -62,6 +63,21 @@ class KeeperTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Keeper.LONGEST))
         assertSame(new, Keeper.held)
         assertFalse(isSaid)
+    }
+
+    /** Between two tunnels Android lets everything past for a moment, so the next process goes on with this one. */
+    @Test fun whoComesBackGetsTheSameTunnelAndItsNames() {
+        fun ask(what: Int, question: Parcel = Parcel.obtain()) = Parcel.obtain().also { keeper.get().onBind(Intent()).transact(what, question, it, 0) }
+        assertEquals(0, ask(Keeper.GIVE).dataAvail())
+        val ends = ParcelFileDescriptor.createPipe()
+        ask(Keeper.HOLD, Parcel.obtain().apply {
+            writeFileDescriptor(ends[1].fileDescriptor)
+            writeStringList(listOf("9.9.9.9"))
+        })
+        val answer = ask(Keeper.GIVE)
+        ParcelFileDescriptor.AutoCloseOutputStream(answer.readFileDescriptor()).use { it.write(7) }
+        assertEquals(7, ParcelFileDescriptor.AutoCloseInputStream(ends[0]).read())
+        assertEquals(listOf("9.9.9.9"), answer.createStringArrayList())
     }
 
     @Test fun whenNobodyComesThePhoneIsOpenedAgain() {

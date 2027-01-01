@@ -45,7 +45,7 @@ class HoldTest {
         /** Seconds without a tunnel. */
         fun inTheOpen(): Long { tunnel(isOpen); return open / 1000 }
 
-        override fun open(address: String, servers: List<String>): Int { note("open"); tunnel(true); isDead = false; return 50 }
+        override fun open(servers: List<String>): Int { note("open"); tunnel(true); isDead = false; return 50 }
         override fun protect(socket: Int) = true
         override suspend fun ask(order: Order, question: String): Session {
             refusal?.let { throw Trouble(it) }
@@ -200,9 +200,9 @@ class HoldTest {
 
     @Test fun `a change whose engine does not start leaves no open phone behind`() = trial { world, driver ->
         val before = on(world, driver)
-        // "Extra privacy" has another address, so another tunnel. Android takes the old one away as soon as there is the new one.
+        // Other name servers need another tunnel. Android takes the old one away as soon as there is the new one.
         world.starts = false
-        driver.go(order("ch-zurich", entries = listOf("de-frankfurt")))
+        driver.go(order("ch-zurich").copy(shield = Shield.ADS))
         pass(1)
         assertEquals(Phase.MOVING, driver.report.value.phase)
         assertEquals(Problem.BROKEN, driver.report.value.problem)

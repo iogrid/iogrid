@@ -45,17 +45,23 @@ data class Session(
 data class Hop(val order: Order, val session: Session, val secondKey: String?)
 
 /**
+ * The address of the phone in the tunnel, always the same one. Each computer gives it another, and the engine changes that
+ * (card.go): with another address Android needs another tunnel, and between two of them the phone is open for a moment.
+ * Our server gives none that begins like this one, and the computers have 10.66.0.1: what comes from there has to arrive too.
+ */
+const val HERE = "10.66.1.1"
+
+/**
  * Everything for one order: the computer to go out at, and the one to go in at when there are two. [instead]: our server gave
  * no new one for this reason, and this is the one of before.
  */
 data class Way(val order: Order, val first: Hop?, val last: Hop, val ends: Long, val instead: Problem? = null) {
-    val address: String get() = last.session.address.substringBefore('/')
-
     /**
-     * The words of the engine (entry.go). Of two computers only the way to the first one is in the network of the phone, so
-     * that one alone is in disguise.
+     * The words of the engine (main.go, entry.go). Of two computers only the way to the first one is in the network of the
+     * phone, so that one alone is in disguise.
      */
     fun settings(isDisguised: Boolean): String = buildString {
+        append("address=").append(HERE).append(' ').append(last.session.address.substringBefore('/')).append('\n')
         append(part(last, isDisguised && first == null))
         if (first == null) {
             append("entry=\n")

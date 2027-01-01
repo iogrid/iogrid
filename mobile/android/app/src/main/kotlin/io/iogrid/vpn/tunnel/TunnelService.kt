@@ -21,6 +21,7 @@ import androidx.core.app.ServiceCompat
 import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.core.Driver
 import io.iogrid.vpn.core.Ground
+import io.iogrid.vpn.core.HERE
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Problem
@@ -30,6 +31,7 @@ import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Session
 import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.core.Trouble
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -144,12 +146,22 @@ class TunnelService : VpnService(), Ground {
     private val life = Binder()
     private var keeper: IBinder? = null
     private val keeping = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) = tell(service)
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            fetch(service)
+            tell(service)
+        }
         override fun onServiceDisconnected(name: ComponentName) = tell(null)
     }
 
     /** The tunnel, besides the one that the engine has: for the Keeper, which holds it when this process falls. */
     private var tunnel: ParcelFileDescriptor? = null
+    private var names = emptyList<String>()
+
+    /** It is the one of before a fall, and no engine has it yet. */
+    private var isLeft = false
+
+    /** The Keeper has said what it has. */
+    private val met = CompletableDeferred<Unit>()
 
     /** Nobody wants the VPN any more. Until then what the Keeper has of an earlier process stays as it is. */
     private var isOver = false
@@ -213,8 +225,13 @@ class TunnelService : VpnService(), Ground {
         val isStubborn = !isByHand || isAlwaysOn
         scope.launch {
             heard = startId
-            // A fresh start of the app does not know the network yet. Who is behind a tunnel first does not have to know.
-            if (!isStubborn) withTimeoutOrNull(1_000) { ways.best.filterNotNull().first() }
+            if (!isStubborn) {
+                // A fresh start of the app does not know the network yet. Who is behind a tunnel first does not have to know.
+                withTimeoutOrNull(1_000) { ways.best.filterNotNull().first() }
+            } else if (ways.isInside) {
+                // After a fall. Until the Keeper has given it back, everything ends in the tunnel all the same.
+                withTimeoutOrNull(1_000) { met.await() }
+            }
             // Android and the Keeper both start it after a kill, and one of them is enough.
             if (!isByHand && driver.report.value.phase != Phase.OFF) return@launch
             isAsked = isByHand
@@ -291,12 +308,13 @@ class TunnelService : VpnService(), Ground {
 
     // What the driver needs of the phone.
 
-    override fun open(address: String, servers: List<String>): Int {
+    override fun open(servers: List<String>): Int {
+        takeUp(servers)?.let { return it }
         val settings = Intent(this, MainActivity::class.java)
         val descriptor = try {
             Builder().setSession("ioGrid").setMtu(1280).setBlocking(false).setMetered(false)
                 .setConfigureIntent(PendingIntent.getActivity(this, 0, settings, PendingIntent.FLAG_IMMUTABLE))
-                .addAddress(address, 32).addRoute("0.0.0.0", 0)
+                .addAddress(HERE, 32).addRoute("0.0.0.0", 0)
                 // The second one is only for the phone itself, so that it has IPv6 in the tunnel and takes none beside it. It is
                 // of the private kind: a server that has both is asked over IPv4 first (RFC 6724).
                 .addAddress("fd69:6f67:7269:6400::2", 128).addRoute("::", 0)
@@ -307,17 +325,48 @@ class TunnelService : VpnService(), Ground {
             throw Trouble(Problem.BROKEN)
         }
         // null: somebody has taken the permission back.
-        return hold(descriptor ?: throw Trouble(Problem.NOT_ALLOWED))
+        return hold(descriptor ?: throw Trouble(Problem.NOT_ALLOWED), servers)
     }
 
     /** What the engine gets is one of its own: it closes it. */
     @Synchronized
-    private fun hold(fresh: ParcelFileDescriptor): Int {
+    private fun hold(fresh: ParcelFileDescriptor, servers: List<String>): Int {
         tunnel?.close()
         tunnel = fresh
+        names = servers
+        isLeft = false
         isOver = false
         tell(keeper)
         return fresh.dup().detachFd()
+    }
+
+    /** After a fall the Keeper still has the tunnel. Who goes on with that one leaves the phone open at no time. */
+    @Synchronized
+    private fun fetch(from: IBinder) {
+        val question = Parcel.obtain()
+        val answer = Parcel.obtain()
+        try {
+            if (tunnel == null && !isOver && from.transact(Keeper.GIVE, question, answer, 0) && answer.dataAvail() > 0) {
+                tunnel = answer.readFileDescriptor()
+                names = answer.createStringArrayList().orEmpty()
+                isLeft = true
+            }
+        } catch (error: RemoteException) {
+            Log.w("ioGrid", "the Keeper is not there", error)
+        } finally {
+            question.recycle()
+            answer.recycle()
+        }
+        met.complete(Unit)
+    }
+
+    /** null: another one is needed. Somebody else may have the VPN by now, and then this one leads nowhere. */
+    @Synchronized
+    private fun takeUp(servers: List<String>): Int? {
+        val old = tunnel
+        if (!isLeft || old == null || names != servers || !ways.isInside) return null
+        isLeft = false
+        return old.dup().detachFd()
     }
 
     @Synchronized
@@ -335,7 +384,10 @@ class TunnelService : VpnService(), Ground {
         if (whom == null || tunnel == null && !isOver) return
         val words = Parcel.obtain()
         try {
-            tunnel?.let { words.writeFileDescriptor(it.fileDescriptor) }
+            tunnel?.let {
+                words.writeFileDescriptor(it.fileDescriptor)
+                words.writeStringList(names)
+            }
             whom.transact(if (tunnel != null) Keeper.HOLD else Keeper.LET_GO, words, null, 0)
         } catch (error: RemoteException) {
             // It has fallen, and what it had with it. Android starts it again, and then it is told anew.

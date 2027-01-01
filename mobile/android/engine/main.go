@@ -24,10 +24,15 @@ import (
 var (
 	mu      sync.Mutex
 	last    C.int
-	devices = map[C.int]*entry.Device{}
+	devices = map[C.int]*engine{}
 )
 
-func find(number C.int) *entry.Device {
+type engine struct {
+	*entry.Device
+	card *inner.Card
+}
+
+func find(number C.int) *engine {
 	mu.Lock()
 	defer mu.Unlock()
 	return devices[number]
@@ -47,12 +52,13 @@ func iogridStart(descriptor C.int) C.int {
 		_ = unix.Close(int(descriptor))
 		return -1
 	}
-	card, _, err := tun.CreateUnmonitoredTUNFromFD(int(descriptor))
+	tunnel, _, err := tun.CreateUnmonitoredTUNFromFD(int(descriptor))
 	if err != nil {
 		// Go has the descriptor by now and closes it. A second time it could be that of somebody else.
 		say("the tunnel: %v", err)
 		return -1
 	}
+	card := &inner.Card{Device: tunnel}
 	d := entry.NewDevice(card, &device.Logger{Verbosef: device.DiscardLogf, Errorf: say})
 	if err := d.Up(); err != nil {
 		say("the start: %v", err)
@@ -62,7 +68,7 @@ func iogridStart(descriptor C.int) C.int {
 	mu.Lock()
 	defer mu.Unlock()
 	last++
-	devices[last] = d
+	devices[last] = &engine{d, card}
 	return last
 }
 
@@ -75,7 +81,7 @@ func iogridPrepare(number C.int, settings *C.char, sockets *C.int, room C.int) C
 	if d == nil {
 		return -1
 	}
-	if err := d.IpcSet(inner.Quiet(C.GoString(settings))); err != nil {
+	if err := d.IpcSet(inner.Quiet(d.card.Take(C.GoString(settings)))); err != nil {
 		say("nobody: %v", err)
 		return -1
 	}
@@ -98,7 +104,7 @@ func iogridSet(number C.int, settings *C.char) C.int {
 	if d == nil {
 		return -1
 	}
-	if err := d.IpcSet(C.GoString(settings)); err != nil {
+	if err := d.IpcSet(d.card.Take(C.GoString(settings))); err != nil {
 		say("the settings: %v", err)
 		return -1
 	}

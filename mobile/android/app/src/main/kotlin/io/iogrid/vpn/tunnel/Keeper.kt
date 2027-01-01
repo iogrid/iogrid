@@ -14,8 +14,9 @@ import android.os.SystemClock
 /**
  * A small second process of the app. It knows at once when the one with the tunnel is killed, and starts it again.
  *
- * Until that one has a new tunnel, this process has the old one. Android keeps a tunnel as long as anybody has it open, and
- * everything goes into it. Nobody reads from it here, so nothing leaves the phone meanwhile.
+ * Until that one is there again, this process has the tunnel. Android keeps a tunnel as long as anybody has it open, and
+ * everything goes into it. Nobody reads from it here, so nothing leaves the phone meanwhile, and the next process goes on with
+ * the same one.
  *
  * Whoever ends the app in the settings of the phone ends this process too, and it stays off.
  */
@@ -28,8 +29,9 @@ class Keeper : Service() {
     private class Ear : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
             when (code) {
-                HOLD -> hold(data.readFileDescriptor())
+                HOLD -> hold(data.readFileDescriptor(), data.createStringArrayList().orEmpty())
                 LET_GO -> hold(null)
+                GIVE -> reply?.let(::give)
                 else -> return super.onTransact(code, data, reply, flags)
             }
             return true
@@ -82,6 +84,7 @@ class Keeper : Service() {
         const val LIFE = "life"
         const val HOLD = IBinder.FIRST_CALL_TRANSACTION
         const val LET_GO = HOLD + 1
+        const val GIVE = HOLD + 2
         const val SHORTEST = 10_000L
 
         /** Android lets a process sleep ten seconds after nobody needs it any more, and then it could not let go. */
@@ -94,11 +97,23 @@ class Keeper : Service() {
         internal var held: ParcelFileDescriptor? = null
             private set
 
+        /** The name servers of that tunnel. */
+        private var names = emptyList<String>()
+
         @Synchronized
-        internal fun hold(tunnel: ParcelFileDescriptor?) {
+        internal fun hold(tunnel: ParcelFileDescriptor?, servers: List<String> = emptyList()) {
             heard++
             held?.close()
             held = tunnel
+            names = servers
+        }
+
+        /** An empty answer: there is none. */
+        @Synchronized
+        private fun give(to: Parcel) {
+            val tunnel = held ?: return
+            to.writeFileDescriptor(tunnel.fileDescriptor)
+            to.writeStringList(names)
         }
     }
 }

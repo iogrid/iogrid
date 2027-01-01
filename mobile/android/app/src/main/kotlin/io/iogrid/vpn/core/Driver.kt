@@ -27,8 +27,8 @@ interface Wire {
 
 /** What the driver needs of the phone. */
 interface Ground {
-    /** A tunnel that takes everything of the phone. A new one takes the place of the one before without a gap. */
-    fun open(address: String, servers: List<String>): Int
+    /** A tunnel that takes everything of the phone. Where there is one already, the phone is open for a moment. */
+    fun open(servers: List<String>): Int
     /** Lets a socket pass beside the tunnel. */
     fun protect(socket: Int): Boolean
     suspend fun ask(order: Order, question: String): Session
@@ -87,8 +87,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
 
     private var order: Order? = null
     private var number = 0
-    /** What the tunnel of Android has now: another address or another name server needs a new one. */
-    private var opened: Pair<String, List<String>>? = null
+    /** The name servers of the tunnel of Android: others need a new one. */
+    private var opened: List<String>? = null
     /** Somebody is at the other end, as far as WireGuard has been told. */
     private var hasPeer = false
     /** The tunnel of Android has gone under WireGuard. */
@@ -275,8 +275,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     /** Gives WireGuard another way. First nobody is named: only when Android has let its sockets out does it speak. */
     private fun take(way: Way) {
         val settings = way.settings(isDisguised)
-        if (number <= 0 || isTorn || opened != way.address to way.order.shield.servers) {
-            raise(way.address, way.order.shield.servers)
+        if (number <= 0 || isTorn || opened != way.order.shield.servers) {
+            raise(way.order.shield.servers)
         } else {
             count()
             before = Counters(told.value.received, told.value.sent)
@@ -296,13 +296,13 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     }
 
     /** A tunnel with nobody at its other end: what the phone sends ends in it, and nothing goes past it. */
-    private fun raise(address: String, servers: List<String>) {
+    private fun raise(servers: List<String>) {
         count()
-        val fresh = wire.start(ground.open(address, servers))
+        val fresh = wire.start(ground.open(servers))
         // Android has put it in the place of the one before, also when WireGuard does not take it. So the old one is over.
         val old = number
         number = fresh.coerceAtLeast(0)
-        opened = if (number > 0) address to servers else null
+        opened = if (number > 0) servers else null
         before = Counters(told.value.received, told.value.sent)
         hasPeer = false
         isTorn = false
@@ -320,9 +320,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private fun mend() {
         isLost = true
         told.update { it.copy(phase = onTheWay) }
-        val (address, servers) = opened ?: (NOWHERE to (order ?: return).shield.servers)
         try {
-            raise(address, servers)
+            raise(opened ?: (order ?: return).shield.servers)
         } catch (error: Trouble) {
             if (error.problem.isFinal) stop(error.problem)
         }
@@ -459,8 +458,5 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private companion object {
         /** A way is good for 24 hours at our server. */
         const val LASTS = 23 * 3_600_000L
-
-        /** The phone in a tunnel that leads nowhere yet. */
-        const val NOWHERE = "10.66.0.1"
     }
 }

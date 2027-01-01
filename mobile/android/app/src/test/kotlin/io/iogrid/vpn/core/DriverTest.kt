@@ -44,9 +44,9 @@ class DriverTest {
         val running get() = engines.keys.toSet()
         val settings get() = engines.values.single()
 
-        override fun open(address: String, servers: List<String>): Int {
+        override fun open(servers: List<String>): Int {
             if (!isAllowed) throw Trouble(Problem.NOT_ALLOWED)
-            diary += "open $address"
+            diary += "open"
             return 50
         }
         override fun protect(socket: Int): Boolean = lets.also { diary += "protect $socket" }
@@ -55,10 +55,11 @@ class DriverTest {
             refusal?.let { throw Trouble(it) }
             if (order.place !in named) throw Trouble(Problem.NOBODY_THERE)
             val number = listOf("ch-zurich", "fr-paris", "it-milan", "de-frankfurt").indexOf(order.place)
-            // Another place, another computer; the same phone keeps its address, as at our server.
+            // Another place, another computer; the same key keeps its address, as at our server.
             val place = says ?: order.place
             val theirs = if (order.place in sameAsZurich) key else Base64.getEncoder().encodeToString(ByteArray(32) { (number + 1).toByte() })
-            return Session(theirs, "203.0.113.$number:51820", if (order.keys.publicKey == "in") "10.66.0.9/32" else "10.66.0.2/32", place, if (order.place == "ch-zurich") "sealed" else "", "198.51.100.4")
+            val address = mapOf("alone" to "10.66.0.2/32", "out" to "10.66.0.3/32", "in" to "10.66.0.9/32").getValue(order.keys.publicKey)
+            return Session(theirs, "203.0.113.$number:51820", address, place, if (order.place == "ch-zurich") "sealed" else "", "198.51.100.4")
         }
         override fun ended() { diary += "ended" }
         override fun clock() = test.testScheduler.currentTime
@@ -112,7 +113,7 @@ class DriverTest {
         driver.go(order("ch-zurich"))
         pass(1)
         assertEquals(Phase.CONNECTING, driver.report.value.phase)
-        assertEquals(listOf("second seed sealed alone", "open 10.66.0.2", "start 1", "prepare", "protect 7", "protect 8", "set"), world.diary)
+        assertEquals(listOf("second seed sealed alone", "open", "start 1", "prepare", "protect 7", "protect 8", "set"), world.diary)
         world.awake += "ch-zurich"
         pass(1)
         val now = driver.report.value
@@ -206,6 +207,23 @@ class DriverTest {
         assertEquals(1, world.running.size)
     }
 
+    /** Two computers give another address than one. Between two tunnels Android lets everything past for a moment. */
+    @Test fun `to two computers and back the tunnel stays open, also after a kill`() = trial { world, driver ->
+        driver.go(order("ch-zurich"), stubborn = true)
+        pass(3)
+        assertEquals(1, world.diary.count { it == "open" })
+        world.diary.clear()
+        for ((to, address) in listOf(order("ch-zurich", entries = listOf("de-frankfurt")) to "10.66.0.3", order("ch-zurich") to "10.66.0.2")) {
+            driver.go(to)
+            pass(3)
+            assertEquals(Phase.ON, driver.report.value.phase)
+            assertEquals(to.entry?.places?.first(), driver.report.value.entry)
+            assertTrue(world.settings.startsWith("address=10.66.1.1 $address\n"))
+        }
+        assertFalse("open" in world.diary)
+        assertEquals(1, world.running.size)
+    }
+
     @Test fun `another name server needs a new tunnel, and the old one ends after it`() = trial { world, driver ->
         driver.go(order("ch-zurich"))
         pass(3)
@@ -213,7 +231,7 @@ class DriverTest {
         world.diary.clear()
         driver.go(order("ch-zurich", shield = Shield.ADS))
         pass(2)
-        assertEquals(listOf("second seed sealed alone", "open 10.66.0.2", "start 2", "stop 1", "prepare", "protect 7", "protect 8", "set"), world.diary)
+        assertEquals(listOf("second seed sealed alone", "open", "start 2", "stop 1", "prepare", "protect 7", "protect 8", "set"), world.diary)
         assertEquals(setOf(2), world.running)
         assertTrue(driver.report.value.received >= before.received)
         assertEquals(before.since, driver.report.value.since)

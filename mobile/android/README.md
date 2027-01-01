@@ -20,11 +20,15 @@ buying, no advertisement, no library that reports to anybody.
   the answer. Until then it says "Checking your connection". It is asked anew after each change of the place or the network, when
   somebody looks, and every quarter of an hour. `Standing` is the one word for it, and the page, the notification and the tile say
   that one.
+- **One tunnel for as long as it is on.** While Android puts one tunnel in the place of another, the apps of the phone are in the open
+  for a moment (measured: 0.3 seconds). So the tunnel always has the same address, and the engine puts the one that the computer has
+  given in its place and back (`engine/inner/card.go`): another place, two computers instead of one and a new process need no other
+  tunnel. Only another choice of what is blocked does, because Android sets the name servers once and for all when a tunnel is opened.
 - **Killed, it comes back.** A second small process (`tunnel/Keeper.kt`) knows of it at once and starts it again. It also has the tunnel
-  open, so Android keeps it and everything ends in it until the new process has its own. That one opens a tunnel without an exit first
-  and then looks for a computer, for as long as it takes. Not closed without "Always-on VPN" and "Block connections without VPN" of
-  Android: the start of the phone, an update of the app, and when both processes end at once. After an update it goes on by itself.
-  Where it cannot come back, a notification says that it is off.
+  open, so Android keeps it and everything ends in it, and gives it back to the new process, which looks for a computer for as long as
+  it takes. Not closed without "Always-on VPN" and "Block connections without VPN" of Android: the start of the phone, an update of the
+  app, and when both processes end at once. After an update it goes on by itself. Where it cannot come back, a notification says that
+  it is off.
 - **It looks for another computer only while that can help.** With the free part used up, with the VPN stopped by us or without
   Android's yes, it says so and waits for the person. Nothing leaves the phone meanwhile.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.

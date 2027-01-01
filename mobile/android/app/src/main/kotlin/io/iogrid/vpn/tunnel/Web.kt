@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import io.iogrid.vpn.core.Answer
 import io.iogrid.vpn.core.Coordinator
+import io.iogrid.vpn.core.HERE
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
@@ -48,6 +49,10 @@ class Ways private constructor(context: Context) {
      * sooner, and what is asked then goes past it.
      */
     val tunnel: StateFlow<Network?> = toldTunnel
+
+    /** Android has a tunnel of ours. This is a question and no message, so it also holds right after the start. */
+    val isInside: Boolean get() =
+        manager.getLinkProperties(manager.activeNetwork)?.linkAddresses.orEmpty().any { it.address.hostAddress == HERE }
 
     /** null: not in five seconds. */
     suspend fun inside(): Network? = withTimeoutOrNull(5_000) { tunnel.filterNotNull().first() }
