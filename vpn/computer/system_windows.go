@@ -124,7 +124,7 @@ func (w *win) take(r routes) error {
 	if isBeside(lines, number, r.card.index) {
 		return errors.Join(NoWayBeside, errors.New("another program has routes of its own"))
 	}
-	if err := w.close(ours, r.own); err != nil {
+	if err := w.close(ours, number, r.own); err != nil {
 		return err
 	}
 	if w.wire == nil || !w.wire.give(r.turn) {
@@ -152,7 +152,7 @@ func (w *win) take(r routes) error {
 
 func (w *win) holds(r routes) bool {
 	ours, number, err := ourCard()
-	if err != nil || w.wire == nil || !w.wire.has(r.turn) || !asks(ours) || w.gate == nil || w.gate.of != layoutOf(ours, r.own) || !w.gate.stands() {
+	if err != nil || w.wire == nil || !w.wire.has(r.turn) || !asks(ours) || w.gate == nil || w.gate.of != layoutOf(ours, number, r.own) || !w.gate.stands() {
 		return false
 	}
 	if a, err := addresses(ours); err != nil || !slices.Equal(a, []netip.Addr{r.own}) {
@@ -163,8 +163,8 @@ func (w *win) holds(r routes) bool {
 }
 
 // close puts the filters there, if they are not. The ones before go after them, so that there is never a moment without.
-func (w *win) close(ours winipcfg.LUID, own netip.Addr) error {
-	l := layoutOf(ours, own)
+func (w *win) close(ours winipcfg.LUID, number int, own netip.Addr) error {
+	l := layoutOf(ours, number, own)
 	if w.gate != nil && w.gate.of == l && w.gate.stands() {
 		return nil
 	}
@@ -179,18 +179,50 @@ func (w *win) close(ours winipcfg.LUID, own netip.Addr) error {
 	return nil
 }
 
+// release leaves the card there for the next time, with nothing at it: see Close.
 func (w *win) release() error {
 	var err error
-	if w.wire != nil {
-		if ours, err := winipcfg.LUIDFromGUID(&adapterID); err == nil {
-			settle(ours, w.wire.in.Load())
-		}
-		err, w.wire = w.wire.Close(), nil
+	if w.wire != nil && w.empty() != nil {
+		err = w.Close() // and with it goes what is still at it
 	}
 	if w.gate != nil {
 		err, w.gate = errors.Join(err, w.gate.end()), nil
 	}
 	return err
+}
+
+func (w *win) empty() error {
+	w.wire.give(0)
+	ours, _, err := ourCard()
+	if err != nil {
+		return err
+	}
+	own, err := addresses(ours)
+	if err != nil {
+		return err
+	}
+	hangUp(own)
+	for _, part := range ways() {
+		if err := ours.DeleteRoute(netip.MustParsePrefix(part), netip.IPv4Unspecified()); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+			return err
+		}
+	}
+	return errors.Join(ours.FlushDNS(windows.AF_INET), ours.FlushIPAddresses(windows.AF_INET))
+}
+
+// Close takes the card away. In that moment the driver can stop the whole computer (see settle), so it comes once, when the
+// service ends, and not each time that somebody switches off.
+func (w *win) Close() error {
+	if w.wire == nil {
+		return nil
+	}
+	var early error
+	if ours, err := winipcfg.LUIDFromGUID(&adapterID); err == nil && !settle(ours, w.wire.in.Load()) {
+		early = errors.New("the card of the tunnel went before Windows had given back all its packets")
+	}
+	err := w.wire.Close()
+	w.wire = nil
+	return errors.Join(early, err)
 }
 
 func ourCard() (luid winipcfg.LUID, number int, err error) {
@@ -214,13 +246,17 @@ func asks(ours winipcfg.LUID) bool {
 // lead adds the routes into the tunnel. The default route alone would not be enough, for another card can have one that
 // counts as much; but by it Windows sees that there is internet at this card, and tells the programs.
 func lead(ours winipcfg.LUID) error {
-	v4, _ := parts(1)
-	for _, part := range append(v4, "0.0.0.0/0") {
+	for _, part := range ways() {
 		if err := ours.AddRoute(netip.MustParsePrefix(part), netip.IPv4Unspecified(), 0); err != nil && !errors.Is(err, windows.ERROR_OBJECT_ALREADY_EXISTS) {
 			return err
 		}
 	}
 	return nil
+}
+
+func ways() []string {
+	v4, _ := parts(1)
+	return append(v4, "0.0.0.0/0")
 }
 
 // table is the one Windows goes by. Left out is what a card has for the network that it is in itself. IPv6 has no way

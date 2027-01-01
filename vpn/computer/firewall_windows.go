@@ -24,6 +24,7 @@ const resolver = "S-1-5-80-859482183-879914841-863379149-1145462774-2388618682"
 // layout is what the filters depend on.
 type layout struct {
 	card         winipcfg.LUID
+	number       int // of the same card
 	own          netip.Addr
 	self, iogrid program
 }
@@ -31,8 +32,8 @@ type layout struct {
 // program is a file together with the account that it runs under. A person could start the same file.
 type program struct{ file, account string }
 
-func layoutOf(ours winipcfg.LUID, own netip.Addr) layout {
-	return layout{card: ours, own: own, self: itself(), iogrid: iogridd()}
+func layoutOf(ours winipcfg.LUID, number int, own netip.Addr) layout {
+	return layout{card: ours, number: number, own: own, self: itself(), iogrid: iogridd()}
 }
 
 func itself() program {
@@ -199,6 +200,7 @@ func rulesOf(l layout) ([]*wf.Rule, error) {
 		both6      = append(out6, wf.LayerALEAuthRecvAcceptV6)
 		both       = append(both4, both6...)
 		out        = append(out4, out6...)
+		packets4   = []wf.LayerID{wf.LayerInboundIPPacketV4}
 		through4   = []wf.LayerID{wf.LayerIPForwardV4}
 		through6   = []wf.LayerID{wf.LayerIPForwardV6}
 		tunnel     = is(wf.FieldIPLocalInterface, uint64(l.card))
@@ -206,6 +208,15 @@ func rulesOf(l layout) ([]*wf.Rule, error) {
 		_, v6      = parts(1)
 	)
 	add("inside this computer", yes, both, []*wf.Match{{Field: wf.FieldFlags, Op: wf.MatchTypeFlagsAllSet, Value: wf.ConditionFlagIsLoopback}})
+
+	// While a computer hands packets on for others, as with Internet sharing, Windows takes one for any of its addresses at any
+	// card. Somebody in the same network would speak into the connections in the tunnel. The layers below do not see that: they
+	// are asked when a connection begins. The number is that of the card where the packet came in; the "local interface" of this
+	// layer is the one that has the address. Measured.
+	add("our address at another card", no, packets4, own, []*wf.Match{
+		{Field: wf.FieldInterfaceIndex, Op: wf.MatchTypeNotEqual, Value: uint32(l.number)},
+		{Field: wf.FieldFlags, Op: wf.MatchTypeFlagsNoneSet, Value: wf.ConditionFlagIsLoopback},
+	})
 
 	// In the tunnel. Out goes what has our address, and in comes only the answer to it: at the other end is somebody's
 	// computer, and no router stands between that one and what listens here. That computer also has no business with what
@@ -226,10 +237,15 @@ func rulesOf(l layout) ([]*wf.Rule, error) {
 	// Windows asks the name servers of all cards at the same time, over https too if they can do that.
 	add("names", no, out, is(wf.FieldIPRemotePort, uint16(53), uint16(853)))
 	add("names over https", no, out, names, is(wf.FieldIPProtocol, wf.IPProtoTCP))
-	// A network can send routes along that are narrower than ours, and a program can ask for the card.
-	add("the local network", yes, both4, isOneOf(wf.FieldIPRemoteAddress, local))
-	add("the internet", no, both4)
+	// A network can send routes along that are narrower than ours, and a program can ask for the card. It can also name a proxy
+	// of its own, and browsers would take everything there. So the local network is open only where the person has told Windows
+	// that it is theirs.
+	const public, private, domain = uint32(1), uint32(2), uint32(3)
+	add("the local network", yes, both4, isOneOf(wf.FieldIPRemoteAddress, local), is(wf.FieldCurrentProfileID, private, domain))
+	add("the internet", no, both4) // and a public network
 	add("the internet", no, both6, isOneOf(wf.FieldIPRemoteAddress, v6))
+	add("an address from the router", yes, both6, is(wf.FieldIPProtocol, wf.IPProtoUDP), is(wf.FieldIPLocalPort, uint16(546)), is(wf.FieldIPRemotePort, uint16(547)))
+	add("a public network", no, both6, is(wf.FieldIPProtocol, wf.IPProtoUDP, wf.IPProtoTCP), is(wf.FieldCurrentProfileID, public))
 
 	// What only passes through this computer, as from a virtual machine.
 	add("through this computer", yes, through4, is(wf.FieldIPForwardInterface, uint64(l.card)))

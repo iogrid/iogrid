@@ -17,8 +17,15 @@ $env:ON_A_WINDOWS_TO_THROW_AWAY = '1'
 . (Join-Path $here 'test\helpers.ps1')
 $data = Join-Path $home_ 'Data'
 
-# Everything about the network that the VPN might change.
-function Network {
+# Everything about the network that the VPN might change. Its own card may stay, with nothing at it: see AtCard.
+function Network { AllOfIt | Where-Object { $_ -notmatch '^(route|address|card|names|adapter) .*ioGrid VPN' } }
+function AtCard {
+    Get-NetIPAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { "address $($_.IPAddress)" }
+    Get-NetRoute -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -notmatch '^(224\.0\.0\.0/4|255\.255\.255\.255/32)$' } | ForEach-Object { "route $($_.DestinationPrefix)" }
+    (Get-DnsClientServerAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | ForEach-Object { "names $_" }
+}
+function HasCard { [bool](Get-NetAdapter -IncludeHidden -Name 'ioGrid VPN' -ErrorAction SilentlyContinue) }
+function AllOfIt {
     Get-NetRoute | ForEach-Object { "route $($_.DestinationPrefix) $($_.NextHop) $($_.InterfaceAlias) $($_.RouteMetric)" } | Sort-Object
     Get-NetIPAddress | ForEach-Object { "address $($_.IPAddress) $($_.InterfaceAlias)" } | Sort-Object
     Get-NetIPInterface | ForEach-Object { "card $($_.InterfaceAlias) $($_.AddressFamily) $($_.InterfaceMetric) $($_.AutomaticMetric) $($_.NlMtu) $($_.Forwarding)" } | Sort-Object
@@ -32,9 +39,9 @@ function Filters {
     @(Select-String -Path "$dir\filters.xml" -Pattern 'ioGrid VPN: ' -SimpleMatch).Count
 }
 function AsBefore($what = 'everything is as before') {
-    $d = @(Compare-Object $before @(Network))
+    $d = @(Compare-Object $before @(Network) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) + @(AtCard | ForEach-Object { "at the card of the tunnel: $_" })
     Check $what ($d.Count -eq 0)
-    Show ($d | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+    Show $d
 }
 
 # What goes out at the card itself. The tunnel's own card has no number of this kind.
@@ -119,6 +126,13 @@ $asked = @((Get-DnsClientServerAddress -InterfaceIndex $card -AddressFamily IPv4
 $services = @(Resolve-DnsName api.iogrid.org -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
 $at = Seen; $own = $at.ip
 Say "this computer goes out in $($at.country)"
+# As somebody who has told Windows that this is their network. Windows itself calls a new one public.
+function Call($name) { Set-NetConnectionProfile -InterfaceIndex $card -NetworkCategory $name }
+Say "LOOK Windows calls this network $((Get-NetConnectionProfile -InterfaceIndex $card).NetworkCategory)"
+Call 'Private'
+# Somebody who answers in the local network of every computer that we rent.
+function Beside { & curl.exe -s -m 4 -o NUL http://169.254.169.254/; $LASTEXITCODE -eq 0 }
+Check 'somebody answers in the local network' (Beside)
 Check 'there is internet' ($own -ne '')
 $ping = Test-Connection $router -Count 2 -Quiet
 Say "the router answers a ping: $ping"
@@ -180,7 +194,7 @@ Start-Sleep 2
 $before = @(Network)
 
 Part 'what needs a tunnel of the test''s own'
-OwnTest 'nobody comes in through the tunnel, and the rest of system_windows_test.go' 'OnWindows'
+OwnTest 'nobody comes in through the tunnel, and the rest of system_windows_test.go' 'OnWindows' 'InternetSharing'
 AsBefore
 Part 'the tests of the folder, on Windows'
 OwnTest 'they pass' 'Test([^O]|O[^n]|On[^W])' '^TestSecondKey$|^TestTheSocket$/^the_contract$' # these read files of the repository
@@ -283,6 +297,14 @@ Check 'nor does a name go there over https' ($past.Count -eq 0); Show $past 8
 Set-DnsClientDohServerAddress -ServerAddress 8.8.8.8 -AutoUpgrade $false -AllowFallbackToUdp $false
 Set-DnsClientServerAddress -InterfaceIndex $card -ResetServerAddresses
 
+Part 'a network that nobody has called their own'
+Check 'in the own network somebody else there answers' (Beside)
+Call 'Public'; Start-Sleep 2
+Check 'then nobody there is reached' (-not (Beside) -and -not (Test-Connection $router -Count 2 -Quiet))
+Check 'and the VPN goes on' ((State) -eq 'on' -and (Seen).ip -eq $there)
+Call 'Private'; Start-Sleep 2
+Check 'called the own one again: reached again' (Beside)
+
 Part 'somebody takes the card of the tunnel away'
 $l = Begin $looker 'card.txt' @($own, $there)
 Disable-NetAdapter -Name 'ioGrid VPN' -Confirm:$false
@@ -377,6 +399,7 @@ Show (& $vpn on $First 2>&1); Check 'on' ($LASTEXITCODE -eq 0)
 Stop-Service iogrid-vpn
 Check 'the own address at once' ((Seen).ip -eq $own)
 AsBefore
+Check 'and the card has gone with it' (-not (HasCard))
 Start-Service iogrid-vpn
 Check 'it goes on by itself' (Until 'on' 30)
 Show (& $vpn off 2>&1)
@@ -458,6 +481,7 @@ $was = Number; Copy-Item "$data\service.log" "$dir\service.log"
 $began = Get-Date; Show (& $vpn uninstall 2>&1); Check 'uninstalled' ($LASTEXITCODE -eq 0); Say "after $(Since $began)"
 Check 'the own address' ((Seen).ip -eq $own)
 AsBefore
+Check 'no card is left' (-not (HasCard))
 Check 'only the number is left' ((@(Get-ChildItem $home_ -Recurse -File | ForEach-Object { $_.Name }) -join ' ') -eq 'state.json')
 Show (& $new install 2>&1); Start-Sleep 1
 Check 'installed again: the same number, and off' ($was -and (Number) -eq $was -and (State) -eq 'off')
@@ -476,4 +500,7 @@ Check 'no place is in it' (-not ($log | Where-Object { $_ -match "$First|$Second
 $again = 0; $was = ''
 foreach ($l in $log) { $text = ($l -split ' ', 3)[-1]; if ($text -eq $was) { $again++ }; $was = $text }
 Check "it does not repeat itself: $again" ($again -le 2)
+
+Part 'somebody beside, while this computer shares its internet'
+OwnTest 'nobody speaks into the tunnel' 'InternetSharing'
 Write-Output 'ENDED'

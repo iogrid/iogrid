@@ -136,7 +136,9 @@ func serve(ctx context.Context, server, folder string, to *os.File) error {
 	}()
 	e.Run(ctx)
 	stop()
-	return <-ended
+	err = <-ended
+	e.Close()
+	return err
 }
 
 // parse reads the flags, and the one place where there may be one: before them or after them. It can be empty, as a script
