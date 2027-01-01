@@ -1,18 +1,31 @@
 #!/bin/sh
 # Takes the VPN off this Mac. The menu starts it ("Remove the VPN from this Mac"), or an administrator in the Terminal:
 #
-#   sudo "/Library/Application Support/iogrid-vpn/uninstall"
+#   sudo "/Library/Application Support/iogrid-vpn/uninstall" [--forget]
+#
+# The number of this Mac stays, in a file for the system alone: a paid month belongs to it, and the VPN has it again when
+# it is installed again. --forget takes it too, and the month with it.
 set -eu
 [ "$(id -u)" = 0 ] || {
     echo "Only an administrator can do that: sudo \"$0\"" >&2
     exit 1
 }
+case "${1:-}" in
+    "" | --forget) ;;
+    *)
+        echo "usage: sudo \"$0\" [--forget]" >&2
+        exit 2
+        ;;
+esac
 cd /
 
-# The service puts the network back as it was and removes its own files, and the folder that this script lies in.
+# The service puts the network back as it was and removes its own files. The folder goes when nothing else is in it.
 program=/Library/PrivilegedHelperTools/io.iogrid.vpn
-[ ! -x "$program" ] || "$program" uninstall
-rm -rf "/Library/Application Support/iogrid-vpn"
+folder="/Library/Application Support/iogrid-vpn"
+[ ! -x "$program" ] || "$program" uninstall ${1:+"$1"}
+rm -rf "$folder/package" "$folder/uninstall"
+[ -z "${1:-}" ] || rm -rf "$folder"
+rmdir "$folder" 2>/dev/null || true
 pkgutil --forget io.iogrid.vpn >/dev/null 2>&1 || true
 
 # The sign at the top of the screen and its app are also those of the whole ioGrid. The last one takes them along.

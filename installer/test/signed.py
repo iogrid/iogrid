@@ -203,6 +203,8 @@ class Release:
         self.texts = texts
         self.put(f"{name}-unsigned.pkg", package(texts))
         self.put(self.programs, b'{"commit": "the programs"}')
+        if name == "iogrid-vpn":
+            self.put("programs.json", b'{"commit": "the app"}')
         self.put(f"{name}-signed.pkg", package(texts, keys["ours"][2]))
         self.sum = sha256(self.get(f"{name}-signed.pkg"))
         self.told = {
@@ -253,7 +255,10 @@ class Release:
         assert not more or lines.pop(0) == ["version", "0.1.7"]
         assert lines.pop(0)[1] == f"{self.name}.pkg"
         # The program is no text: what was said of it is in vpn.json.
-        return {name.split("/")[-1]: its for its, name in lines if name != "io.iogrid.vpn"}
+        sums = {name.split("/")[-1]: its for its, name in lines if name != "io.iogrid.vpn"}
+        if more:  # and of its app in programs.json, which is sealed too
+            sums["programs.json"] = sha256(self.get("programs.json"))
+        return sums
 
     def seal(self, whose="ours", **other):
         """The signing service writes down what it has signed, and signs that."""
@@ -418,6 +423,10 @@ def checks(new):
         one = new()
         one.put(name, one.get(name) + b" ")
         refused(one, "check", "sha256")
+    if one.name == "iogrid-vpn":  # the app of another release
+        one = new()
+        one.put("programs.json", one.get("programs.json") + b" ")
+        refused(one, "check", "says of files")
     one = new()
     (one.source / "installer" / {"iogrid": "install.sh", "iogrid-vpn": "macos/vpn/uninstall"}[one.name]).write_text("another one")
     refused(one, "check", "says of files")

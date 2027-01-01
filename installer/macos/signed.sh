@@ -176,6 +176,8 @@ check_package() {
     for one in "$package-signed.pkg" "$package-signed.json" "$package-signed.json.p7s" "$package-unsigned.pkg" "$told"; do
         get "$one"
     done
+    # The app in the small package was signed for the other one.
+    [ "$told" = programs.json ] || get programs.json
     signed_by_us "$pkg"
     python3 "$here/sealed.py" "$work" "$SOURCE" "${SHA256:-}" "$package" || fail "this is not the package that was ordered"
     # It holds what was sent, and nothing else. Not unpacked any further: owners and rights are in

@@ -26,8 +26,8 @@ final class VPNTests: XCTestCase {
         }
         XCTAssertEqual(VPNTrouble("broken"), plain)
         XCTAssertNil(VPNTrouble(""))
-        // Only here somebody hears that a month can be bought.
-        XCTAssertTrue(VPNTrouble("share_used")!.advice.contains("Or buy a month in the iPhone app."))
+        // A month of the iPhone app cannot be brought to a Mac yet, so nobody is sent to buy one there.
+        XCTAssertFalse(VPNTrouble("share_used")!.advice.contains("buy"))
     }
 
     func testAnAnswerWithLessInItIsStillAnAnswer() {

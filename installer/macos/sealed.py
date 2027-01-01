@@ -12,7 +12,8 @@
     programs.json            what the signing service said of the order for the two programs
 
 With the fourth word it is the package of vpn/: its files begin with iogrid-vpn, and vpn.json is
-what the service said of the order for its program.
+what the service said of the order for its program. Its app is the one that was signed for the
+package iogrid, so programs.json of the same release is sealed among the files of this one too.
 
 Whoever can change a file of a release can change all of them, but he has not the key. signed.sh
 has asked macOS before that the package is signed by our own account at Apple, so the certificate
@@ -119,6 +120,8 @@ def main(folder, source, ordered, name="iogrid"):
         file: sha256(script_of(macos / path) if file == "Distribution.js" else (macos / path).read_bytes())
         for file, path in written.items()
     }
+    if name == "iogrid-vpn":
+        files["programs.json"] = sha256((folder / "programs.json").read_bytes())
     ours = {
         "commit": commit.stdout.strip(),
         "package_sha256": sha256((folder / f"{name}-unsigned.pkg").read_bytes()),

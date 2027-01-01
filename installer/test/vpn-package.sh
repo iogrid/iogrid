@@ -63,6 +63,9 @@ left() {
         \( -iname '*iogrid*' -o -iname '*statusbar*' \) -print 2>/dev/null |
         grep -v -e '/SwiftPM/' -e '/org.swift.swiftpm/' -e '/Logs/DiagnosticReports/' || true
 }
+# What a paid month belongs to. Never print it. The stand-in has none.
+its_number() { sudo plutil -extract number raw "$folder/state.json" 2>/dev/null || true; }
+only_the_number_is_there() { [ "$(sudo ls -A "$folder" 2>/dev/null)" = state.json ] && [ "$(sudo stat -f %Su:%Lp "$folder/state.json")" = root:600 ]; }
 # The menu notes that once.
 has_opened() { [ "$(defaults read org.iogrid.statusbar opened 2>/dev/null)" = 1 ]; }
 
@@ -117,10 +120,17 @@ says status
 says on
 
 part "take it away"
+was=$(its_number)
 sudo "$folder/uninstall"
 check "this Mac goes out as before" goes_out_at_home
 sleep 2
-left >"$out/after.txt"
+if [ -n "${ARM64:-}" ]; then
+    check "the number of this Mac stays" [ -n "$was" ]
+    check "alone there, and for the system alone" only_the_number_is_there
+else
+    check "the folder is gone" not sudo test -e "$folder"
+fi
+left | grep -v -F "$folder" >"$out/after.txt" || true
 check "nothing is left" diff "$out/before.txt" "$out/after.txt"
 check "the sign is gone" not sign_runs
 check "the service is gone" not vpn_is_known
@@ -130,6 +140,7 @@ check "nor what the menu has kept" not has_settings
 part "first the small one, then the big one"
 curl -fsSL --retry 3 -o build/iogrid.pkg "$release/iogrid.pkg"
 put installer/macos/vpn/dist/iogrid-vpn.pkg
+check "the VPN has the number that it had" [ "$(its_number)" = "$was" ]
 put build/iogrid.pkg
 check "ioGrid runs" soon big_runs
 check "the VPN too" soon vpn_runs
@@ -156,9 +167,10 @@ check "ioGrid runs" soon big_runs
 check "the VPN too" soon vpn_runs
 check "it is off" soon state_is off
 check "and one sign" soon sign_runs
-sudo "$folder/uninstall"
+sudo "$folder/uninstall" --forget
 check "without the VPN ioGrid still runs" big_runs
 check "and has its sign" sign_runs
+check "and nothing of the VPN stays when it is asked to forget" not sudo test -e "$folder"
 
 echo
 [ "$bad" = 0 ] || { echo "== $bad WRONG"; exit 1; }

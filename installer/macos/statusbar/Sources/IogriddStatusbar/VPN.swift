@@ -65,7 +65,7 @@ struct VPNTrouble: Equatable {
         case "no_answer":
             (title, advice) = ("This place does not answer", "Pick another place, or try once more.")
         case "share_used":
-            (title, advice) = ("Your free 2 GB are used up", "They begin anew on the first of the month. Or buy a month in the iPhone app.")
+            (title, advice) = ("Your free 2 GB are used up", "They begin anew on the first of the month.")
         case "stopped":
             (title, advice) = ("We have stopped your VPN", "Questions? Write to support@iogrid.org.")
         case "offline":
@@ -73,7 +73,7 @@ struct VPNTrouble: Equatable {
         case "service_down":
             (title, advice) = ("ioGrid does not answer", "Try again in a minute.")
         case "no_way_beside":
-            (title, advice) = ("The VPN cannot share this Mac with ioGrid", "Another program has changed its firewall. Restart the Mac, then try again.")
+            (title, advice) = ("The VPN cannot protect this Mac", "Another VPN or a firewall is in the way. Switch it off, then try again.")
         case "interrupted":
             (title, advice) = ("The VPN has stopped by itself", "You are on your own connection now. Switch it on again.")
         case "not_allowed":
