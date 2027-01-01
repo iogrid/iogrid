@@ -69,7 +69,7 @@ export function Keys({ workspace }: { workspace: string }) {
   return (
     <Section title="Keys">
       <p className="soft" style={{ margin: "6px 0 18px", maxWidth: "42rem" }}>
-        A key signs in a program instead of you. One is for the program of the VPN, which some people test, and for the AI of ioGrid. Another one is for builds: it orders them, sees how much GRID is there, and makes the links to install what was built.
+        A key signs in a program instead of you. One is for the program that opens an address through a home, which some people test, and for the AI of ioGrid. Another one is for builds: it orders them, sees how much GRID is there, and makes the links to install what was built.
       </p>
       {!value ? (
         <p role={failed ? "alert" : "status"} className="soft">
@@ -114,7 +114,7 @@ export function Keys({ workspace }: { workspace: string }) {
       >
         <Input label="What is the new key for?" hint="A name, so that you know it again." value={name} maxLength={80} autoComplete="off" mistake={mistake} onChange={(e) => setName(e.target.value)} />
         <Choices label="What it may do" className="mt-3.5">
-          <Choice name="for" value="all" title="The VPN and the AI" checked={!builds} onChange={() => setBuilds(false)} />
+          <Choice name="for" value="all" title="An address through a home, and the AI" checked={!builds} onChange={() => setBuilds(false)} />
           <Choice name="for" value="builds" title="Order builds" more="For a repository or a tool. Your GRID pays for them." checked={builds} onChange={() => setBuilds(true)} />
         </Choices>
         {builds ? (
@@ -137,7 +137,7 @@ export function Keys({ workspace }: { workspace: string }) {
         </p>
       </form>
       <div style={{ maxWidth: "42rem" }}>
-        <p style={{ marginBottom: 10 }}>The program of the VPN for Linux is signed in with this line. Your key stands in place of KEY:</p>
+        <p style={{ marginBottom: 10 }}>The program for Linux that opens an address through a home is signed in with this line. Your key stands in place of KEY. The VPN needs no key:</p>
         <CodeLine>{`iogrid login --api-key=KEY --customer-id=${workspace}`}</CodeLine>
         <p style={{ marginTop: 18 }}>
           <ButtonLink look="word" href={link("/builds/addresses")}>

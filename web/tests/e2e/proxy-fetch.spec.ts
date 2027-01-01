@@ -63,7 +63,7 @@ test.describe("/install + proxy onboarding surface", () => {
   test("the public page leads to the VPN, and that page to a mail for the devices that it is not there for", async ({ page }) => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
     const vpn = page.getByRole("list", { name: "The five services" }).getByRole("listitem").filter({ hasText: "Go online from another country." });
-    await expect(vpn).toContainText("Runs today, by invitation");
+    await expect(vpn).toContainText("Runs today");
     await vpn.getByRole("link", { name: /^See the VPN/ }).click();
     await expect(page).toHaveURL(/\/vpn$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Be somewhere else, in one tap.");

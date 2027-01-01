@@ -92,7 +92,7 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
   if (service.runs) {
     return (
       <ButtonLink look="line" small href={service.page === VPN.page ? service.page : link(service.page)}>
-        {service.key === "computers" ? "My programs" : service.key !== "vpn" ? "Build an app" : service.shares ? "Add a device" : "See the app"}
+        {service.key === "computers" ? "My programs" : service.key !== "vpn" ? "Build an app" : service.shares ? "Add a device" : "See the VPN"}
       </ButtonLink>
     );
   }

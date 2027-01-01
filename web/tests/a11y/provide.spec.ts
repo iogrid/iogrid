@@ -75,6 +75,7 @@ const ROUTES: Array<{ path: string; label: string }> = [
   { path: "/", label: "home" },
   { path: "/install", label: "install" },
   { path: "/vpn", label: "vpn" },
+  { path: "/vpn?on=linux", label: "vpn on linux" },
   { path: "/providers", label: "owners of a computer" },
   { path: "/soon/vpn", label: "vpn elsewhere" },
 ];
@@ -427,7 +428,7 @@ for (const [path, problem] of [
 test("keyboard nav — every public shell route exposes a <main> landmark", async ({
   page,
 }) => {
-  for (const route of ["/", "/vpn", "/providers", "/install", "/in", "/ask", "/soon/vpn"]) {
+  for (const route of ["/", "/vpn", "/vpn?on=linux", "/providers", "/install", "/in", "/ask", "/soon/vpn"]) {
     await page.goto(route, { waitUntil: "domcontentloaded" });
     await page
       .locator("main")

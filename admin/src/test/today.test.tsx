@@ -73,6 +73,16 @@ afterEach(() => {
 const title = (text: string) => screen.findByRole("heading", { level: 1, name: text });
 const button = (name: string) => screen.getByRole("button", { name });
 
+it("does not lose somebody who is invited and asks for the app on the iPhone", async () => {
+  const wish = { mail: "a@example.org", what: "invitation", asked_at: hours(2), invited: true, account: true };
+  answers["/api/v1/admin/wishes"] = { wishes: [{ ...wish, wants: "vpn" }, { ...wish, mail: "b@example.org", wants: "phone" }], all: 2 };
+  render(<Today />);
+  await title("One thing needs you.");
+  expect(screen.getByText("Ask for the app on the iPhone").closest("li")).toHaveTextContent("One person, invited already.");
+  expect(screen.getByRole("link", { name: "Open who asks for the app on the iPhone" })).toHaveAttribute("href", "/people/asked");
+  expect(screen.queryByRole("link", { name: /to come in/ })).toBeNull();
+});
+
 describe("the headline", () => {
   it("counts, and says nothing that nobody knows", () => {
     expect(headline([0, 0], false)).toBe("Nothing needs you.");

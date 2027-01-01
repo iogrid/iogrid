@@ -57,7 +57,7 @@ describe("the public page", () => {
     for (const li of five) {
       const service = SERVICES.find((s) => s.key === li.id)!;
       const inside = within(li);
-      expect(li.querySelector(".st"), service.name).toHaveTextContent(`${service.name} ${service.runs ? "Runs today, by invitation" : COMING}`);
+      expect(li.querySelector(".st"), service.name).toHaveTextContent(`${service.name} ${service.key === "vpn" ? "Runs today" : service.runs ? "Runs today, by invitation" : COMING}`);
       expect(inside.getAllByRole("img"), "one picture, with words for whoever does not see it").toHaveLength(1);
       expect(inside.getAllByRole("link")).toHaveLength(1);
       // What does not run has neither a price nor a number.

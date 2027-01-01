@@ -5,7 +5,7 @@ import { ButtonLink, CodeLine, Head, Section } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
 import { apiUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
-import { MAC_STEPS } from "@/lib/vpn";
+import { LINUX_PAGE, MAC_STEPS } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
 
 /**
@@ -106,10 +106,10 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
               </ul>
             </>
           ) : null}
-          {s.id === "mac" && macVpnDownloadUrl() ? (
+          {s.id === "linux" || (s.id === "mac" && macVpnDownloadUrl()) ? (
             <p className="soft mt-5">
               You only want the VPN, and share nothing?{" "}
-              <ButtonLink look="word" href={`/vpn#${MAC_STEPS}`}>
+              <ButtonLink look="word" href={s.id === "linux" ? LINUX_PAGE : `/vpn#${MAC_STEPS}`} about={`for ${s.label}`}>
                 There is a small package for that
               </ButtonLink>
             </p>

@@ -544,7 +544,7 @@ describe("the five services", () => {
     answers = { ...EMPTY, [VPN]: { on: false } } as typeof answers;
     await open();
     expect(five()[4]).toHaveTextContent("Shares its internet is coming");
-    expect(within(five()[4]!).getByRole("link", { name: "See the app" })).toHaveAttribute("href", "/vpn");
+    expect(within(five()[4]!).getByRole("link", { name: "See the VPN" })).toHaveAttribute("href", "/vpn");
     cleanup();
     answers[VPN] = { on: true };
     await open();

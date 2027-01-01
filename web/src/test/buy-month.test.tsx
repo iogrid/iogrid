@@ -10,6 +10,7 @@ import { BuyMonth } from "@/components/balance/month";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import { grouped, monthPlace, paidWith, readMonth } from "@/lib/month";
+import type { Here } from "@/lib/vpn";
 import { WalletProvider } from "@/lib/wallet";
 import { withHome } from "./home-answer";
 
@@ -112,10 +113,10 @@ afterEach(() => {
   for (const f of [sent, copied, signedOut]) f.mockReset();
 });
 
-const open = (mac = false, person = PERSON) =>
+const open = (mac = false, person = PERSON, device: Here | null = null) =>
   render(
     <WalletProvider>
-      <BuyMonth person={person} mac={mac} />
+      <BuyMonth person={person} mac={mac} device={device} />
     </WalletProvider>,
   );
 const press = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
@@ -123,6 +124,8 @@ const heading = (name: string) => screen.findByRole("heading", { level: 1, name 
 const noPay = () => expect(screen.queryByRole("button", { name: /^Pay/ })).toBeNull();
 /** A button that has just come takes no press in its first moment. */
 const settled = () => waitFor(() => expect(screen.getByRole("button", { name: /^Pay/ }).closest("[aria-disabled]")).toBeNull(), { timeout: 2_000 });
+/** Where it says that a month works, in its order. */
+const places = () => within(screen.getByTestId("today")).getAllByRole("listitem").map((li) => li.querySelector("b")!.textContent);
 const keep = (month: object) => window.localStorage.setItem(PLACE, JSON.stringify(month));
 
 describe("a month of the VPN on the website", () => {
@@ -152,8 +155,15 @@ describe("a month of the VPN on the website", () => {
     expect(readMonth(PLACE)).toMatchObject({ code, kept: true, paid: 1, sent: undefined });
     expect(screen.getByTestId("month-code")).toHaveTextContent(grouped(code));
     expect(screen.getByRole("img", { name: /QR code/ })).toBeInTheDocument();
-    for (const name of ["iPhone", "Mac"]) expect(screen.getByText(name)).toBeInTheDocument();
-    for (const name of [/Windows/, /Linux/, /Android/]) expect(document.body).not.toHaveTextContent(name);
+    for (const [title, way, href] of [
+      ["Mac", "Get the app for the Mac", "/vpn#mac"],
+      ["Linux", "Get the command for Linux", "/vpn?on=linux#linux"],
+      ["iPhone", "Ask for the app for the iPhone", "/ask?for=vpn"],
+    ]) {
+      expect(screen.getByText(title!)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: way })).toHaveAttribute("href", href);
+    }
+    for (const name of [/Windows/, /Android/]) expect(document.body).not.toHaveTextContent(name);
   });
 
   it("never sends the code, nor what a device opens a month with", async () => {
@@ -527,18 +537,40 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
       expect(screen.getByTestId("today").compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     let one = open();
     before(await screen.findByRole("button", { name: "Get my code" }));
-    expect(screen.getByTestId("today")).toHaveTextContent(
-      "Today a month works on the iPhone with the ioGrid app, which is by invitation. Mac, Windows, Android and Linux follow.",
-    );
-    expect(page()).not.toHaveTextContent(/your Macs/);
+    expect(places()).toEqual(["Linux", "iPhone"]);
+    expect(screen.getByTestId("today")).toHaveTextContent("Not on the Mac, Windows and Android yet.");
     one.unmount();
     one = open(true);
     before(await screen.findByRole("button", { name: "Get my code" }));
-    expect(screen.getByTestId("today")).toHaveTextContent("by invitation, and on the Mac. Windows, Android and Linux follow.");
+    expect(places()).toEqual(["Mac", "Linux", "iPhone"]);
+    expect(screen.getByTestId("today")).toHaveTextContent("Not on Windows and Android yet.");
+    expect(screen.getByTestId("today")).toHaveTextContent("With the ioGrid app, which is by invitation.");
     one.unmount();
     has = 12n * GRID;
     open();
     before(await screen.findByRole("link", { name: "Buy GRID" }));
+  });
+
+  it.each([
+    ["Mac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "MacIntel", 0, ["This Mac", "Linux", "iPhone"]],
+    ["Linux", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "Linux x86_64", 0, ["This computer with Linux", "Mac", "iPhone"]],
+    ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)", "iPhone", 5, ["This iPhone", "Mac", "Linux"]],
+    [null, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0, ["Mac", "Linux", "iPhone"]],
+  ] as const)("has the way for the device in front first: %s", async (device, userAgent, platform, maxTouchPoints, order) => {
+    for (const [name, value] of Object.entries({ userAgent, platform, maxTouchPoints })) Object.defineProperty(window.navigator, name, { value, configurable: true });
+    open(true, PERSON, device);
+    await screen.findByRole("button", { name: "Get my code" });
+    expect(places()).toEqual(order);
+    for (const name of ["userAgent", "platform", "maxTouchPoints"]) Reflect.deleteProperty(window.navigator, name);
+  });
+
+  it("says it once more beside the button that pays", async () => {
+    keep({ code: CODE, kept: true, paid: 0 });
+    open(true);
+    await settled();
+    const works = screen.getByTestId("works");
+    expect(works).toHaveTextContent("It works today on the Mac and on Linux, and on the iPhone with the ioGrid app, which is by invitation.");
+    expect(works.compareDocumentPosition(screen.getByRole("button", { name: /^Pay/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("names the team wherever its balance pays", async () => {
