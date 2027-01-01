@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
         // The app is dark, whatever the phone is set to.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContent { App(go = ::go) }
+        Vpn.resume(this)
         if (savedInstanceState == null) begin(intent)
         // Not before it is of use: the notification says where one is, and ends the VPN.
         lifecycleScope.launch {

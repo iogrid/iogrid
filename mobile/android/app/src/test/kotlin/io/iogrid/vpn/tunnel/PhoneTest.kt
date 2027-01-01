@@ -1,8 +1,12 @@
 package io.iogrid.vpn.tunnel
 
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Intent
 import io.iogrid.vpn.MainActivity
+import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
+import io.iogrid.vpn.core.Report
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -41,6 +45,31 @@ class PhoneTest {
         assertNull(Vpn.running)
         EndReceiver().onReceive(app, Intent())
         assertFalse(Choices.of(app).isWanted)
+    }
+
+    /** Both processes have ended at once: nobody of ours is there, and the last notification says "Protected". */
+    @Test fun whatWasOnGoesOnWhenThePageIsOpenedAndByTheClockOfAndroid() {
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        fun look(): String? {
+            shadowOf(app).clearStartedServices()
+            BackReceiver().onReceive(app, Intent(BackReceiver.LOOK))
+            return shadowOf(app).nextStartedService?.action
+        }
+        Choices.of(app).isWanted = true
+        assertEquals(TunnelService.AGAIN, startedBy(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java)))
+        BackReceiver.begin(app)
+        assertEquals(TunnelService.AGAIN, look())
+        assertEquals(1, alarms.scheduledAlarms.size)
+        Choices.of(app).isWanted = false
+        assertNull(look())
+        assertEquals(0, alarms.scheduledAlarms.size)
+    }
+
+    @Test fun whoeverSaysThatItIsOffTakesProtectedAway() {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.notify(Notice.ID, Notice.of(app, Report(Phase.ON, "jp-tokyo")))
+        Notice.off(app)
+        assertEquals(listOf(Notice.OFF), manager.activeNotifications.map { it.id })
     }
 
     @Test fun noOtherAppSwitchesItOn() {

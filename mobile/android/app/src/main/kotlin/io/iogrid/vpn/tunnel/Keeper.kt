@@ -18,7 +18,7 @@ import android.os.SystemClock
  * everything goes into it. Nobody reads from it here, so nothing leaves the phone meanwhile, and the next process goes on with
  * the same one.
  *
- * Whoever ends the app in the settings of the phone ends this process too, and it stays off.
+ * Whoever ends the app in the settings of the phone ends this process too, and it stays off until somebody opens the app.
  */
 class Keeper : Service() {
     private var life: IBinder? = null

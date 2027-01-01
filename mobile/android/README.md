@@ -27,8 +27,9 @@ buying, no advertisement, no library that reports to anybody.
 - **Killed, it comes back.** A second small process (`tunnel/Keeper.kt`) knows of it at once and starts it again. It also has the tunnel
   open, so Android keeps it and everything ends in it, and gives it back to the new process, which looks for a computer for as long as
   it takes. Not closed without "Always-on VPN" and "Block connections without VPN" of Android: the start of the phone, an update of the
-  app, and when both processes end at once. After an update it goes on by itself. Where it cannot come back, a notification says that
-  it is off.
+  app, and when both processes end at once. After an update it goes on by itself. When both have ended, Android's clock brings it back
+  after about a minute, and so does somebody who opens the app (`BackReceiver`). Where it cannot come back, a notification says that it
+  is off.
 - **It looks for another computer only while that can help.** With the free part used up, with the VPN stopped by us or without
   Android's yes, it says so and waits for the person. Nothing leaves the phone meanwhile.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.

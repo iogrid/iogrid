@@ -1,5 +1,6 @@
 package io.iogrid.vpn.tunnel
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.R
@@ -57,11 +59,12 @@ object Notice {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(OFF_CHANNEL, context.getString(R.string.vpn_is_off), NotificationManager.IMPORTANCE_DEFAULT))
         val connect = PendingIntent.getActivity(context, 3, MainActivity.connect(context), PendingIntent.FLAG_IMMUTABLE)
-        manager.notify(
-            OFF,
-            NotificationCompat.Builder(context, OFF_CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(R.string.vpn_is_off))
-                .setContentText(context.getString(why?.title ?: R.string.tap_to_connect)).setContentIntent(connect).setAutoCancel(true).build(),
-        )
+        val note = NotificationCompat.Builder(context, OFF_CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(R.string.vpn_is_off))
+            .setContentText(context.getString(why?.title ?: R.string.tap_to_connect)).setContentIntent(connect).setAutoCancel(true)
+        // What a service has said last can outlive it, and Android lets nobody take that away. Another text in its place it takes.
+        manager.notify(ID, note.setSilent(true).build())
+        manager.cancel(ID)
+        manager.notify(OFF, note.setSilent(false).build())
     }
 
     fun on(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(OFF)
@@ -72,10 +75,26 @@ class EndReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = Vpn.leave(context)
 }
 
-/** An update of the app ends it, and Android starts only the "always-on VPN" again. */
-class UpdateReceiver : BroadcastReceiver() {
+/**
+ * When nothing of the app is left, only Android can bring it back. After an update it tells us. When both processes have ended at
+ * once it tells nobody, starts nothing and lets the last notification stand, which said "Protected". So its clock looks here once
+ * a minute for as long as the VPN is to be on. It wakes no phone that is asleep.
+ */
+class BackReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED || !Choices.of(context).isWanted) return
-        if (!TunnelService.again(context)) Notice.off(context)
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED || intent.action == LOOK) Vpn.resume(context)
+    }
+
+    companion object {
+        internal const val LOOK = "io.iogrid.vpn.LOOK"
+        private const val MINUTE = 60_000L
+
+        private fun look(context: Context) =
+            PendingIntent.getBroadcast(context, 4, Intent(context, BackReceiver::class.java).setAction(LOOK), PendingIntent.FLAG_IMMUTABLE)
+
+        fun begin(context: Context) = context.getSystemService(AlarmManager::class.java)
+            .setInexactRepeating(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + MINUTE, MINUTE, look(context))
+
+        fun end(context: Context) = context.getSystemService(AlarmManager::class.java).cancel(look(context))
     }
 }

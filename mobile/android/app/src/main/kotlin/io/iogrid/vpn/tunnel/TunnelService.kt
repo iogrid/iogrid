@@ -84,6 +84,16 @@ object Vpn {
         context.getSystemService(NotificationManager::class.java).cancel(Notice.ID)
     }
 
+    /** Goes on where nobody has switched it off and nothing of it is there any more. */
+    fun resume(context: Context) {
+        if (running != null) return
+        if (Choices.of(context).isWanted) {
+            if (TunnelService.again(context)) return
+            Notice.off(context)
+        }
+        BackReceiver.end(context)
+    }
+
     /** Asks once more whom a website sees. */
     fun lookAgain() {
         running?.prove()
@@ -221,6 +231,7 @@ class TunnelService : VpnService(), Ground {
             return START_NOT_STICKY
         }
         choices.isWanted = true
+        BackReceiver.begin(this)
         Notice.on(this)
         val isStubborn = !isByHand || isAlwaysOn
         scope.launch {

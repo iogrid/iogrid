@@ -78,7 +78,7 @@
             android:exported="false" />
 
         <receiver
-            android:name=".tunnel.UpdateReceiver"
+            android:name=".tunnel.BackReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
