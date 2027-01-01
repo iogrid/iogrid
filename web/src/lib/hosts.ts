@@ -42,6 +42,11 @@ export function macDownloadUrl(): string {
   return pressedOn("IOGRID_MAC_DOWNLOAD_URL");
 }
 
+/** The same of the small package with the VPN alone (installer/macos/vpn). Empty: the pages say that it is coming. */
+export function macVpnDownloadUrl(): string {
+  return pressedOn("IOGRID_MAC_VPN_DOWNLOAD_URL");
+}
+
 /**
  * Whether the installers fetch a program with a switch for each service, which version 0.1.7 is the
  * first to have. Until that one is out the pages keep the sentences of src/content/before-switches.ts.

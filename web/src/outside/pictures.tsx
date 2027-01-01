@@ -135,6 +135,78 @@ const builds = (
   </>
 );
 
+const MacWindow = ({ children }: { children: React.ReactNode }) => (
+  <>
+    <rect x="30" y="14" width="260" height="176" rx="16" fill={WHITE} />
+    <path d="M30 44V30a16 16 0 0 1 16-16h228a16 16 0 0 1 16 16v14z" fill={PALE} />
+    {[48, 64, 80].map((x) => (
+      <circle key={x} cx={x} cy="29" r="5" fill={TEAL} />
+    ))}
+    {children}
+  </>
+);
+
+const Arrow = ({ x, y }: { x: number; y: number }) => (
+  <path d="M0 0v25l6-5.5 4 9 5-2.2-4-8.8h8.5z" transform={`translate(${x} ${y})`} fill={INK} stroke={WHITE} strokeWidth="2.5" strokeLinejoin="round" />
+);
+
+/** What a Mac shows while the VPN comes onto it: the file, the button, and the sign with the switch. The words beside them say the same. */
+const MAC = [
+  <MacWindow key="file">
+    <path d="M114 82l46-20 46 20-46 20z" fill="#fde3b4" />
+    <path d="M114 82v42l46 20v-42z" fill={SUN} />
+    <path d="M206 82v42l-46 20v-42z" fill="#e0902a" />
+    <path d="M137 72l46 20v16l-9-4v-8l-46-20z" fill={WHITE} opacity="0.85" />
+    <rect x="98" y="154" width="124" height="24" rx="8" fill={TEAL} />
+    <text x="160" y="171" textAnchor="middle" fill={WHITE} fontSize="14" fontWeight="600">
+      iogrid-vpn.pkg
+    </text>
+    <Arrow x={188} y={112} />
+  </MacWindow>,
+  <MacWindow key="button">
+    <text x="52" y="76" fill={INK} fontSize="20" fontWeight="700">
+      ioGrid VPN
+    </text>
+    <Bar x={52} y={92} w={196} h={8} />
+    <Bar x={52} y={108} w={164} h={8} />
+    <Bar x={52} y={124} w={180} h={8} />
+    <rect x="100" y="148" width="76" height="28" rx="8" fill={PALE} />
+    <rect x="184" y="148" width="88" height="28" rx="8" fill={TEAL} />
+    <text x="228" y="167" textAnchor="middle" fill={WHITE} fontSize="14" fontWeight="600">
+      Continue
+    </text>
+    <Arrow x={260} y={164} />
+  </MacWindow>,
+  <React.Fragment key="switch">
+    <rect x="30" y="14" width="260" height="28" rx="9" fill={PALE} />
+    <Bar x={42} y={24} w={44} h={8} />
+    <Bar x={228} y={24} w={20} h={8} />
+    <Bar x={256} y={24} w={24} h={8} />
+    <rect x="183" y="16" width="34" height="24" rx="7" fill={SUN} />
+    <circle cx="200" cy="28" r="8.5" fill="none" stroke={INK} strokeWidth="1.8" />
+    <path d="M1-5.2l-4.6 6h3.8L-1 5.2l4.6-6H-.2z" transform="translate(200 28) rotate(90)" fill={INK} />
+    <path d="M192 54l8-8 8 8z" fill={WHITE} />
+    <rect x="122" y="53" width="156" height="137" rx="16" fill={WHITE} />
+    <circle cx="200" cy="94" r="32" fill={TEAL} />
+    <g fill={SUN}>
+      {[[186, 82], [206, 76], [217, 93], [193, 104], [208, 112]].map(([x, y]) => (
+        <circle key={x} cx={x} cy={y} r="3.2" />
+      ))}
+    </g>
+    <text x="200" y="148" textAnchor="middle" fill={INK} fontSize="16" fontWeight="700">
+      Where to?
+    </text>
+    <rect x="178" y="156" width="44" height="24" rx="12" fill={SUN} />
+    <circle cx="210" cy="168" r="9.5" fill={WHITE} />
+  </React.Fragment>,
+] as const;
+
+export const MacPicture = ({ step }: { step: 0 | 1 | 2 }) => (
+  <svg className="pict" viewBox="24 8 272 188" aria-hidden="true">
+    {MAC[step]}
+  </svg>
+);
+
 /** Each picture, and what it shows, for whoever does not see it. The VPN has one of its app instead. */
 const PICTURES: Record<Exclude<ServiceKey, "vpn">, [React.ReactElement, says: string]> = {
   computers: [computers, "A website in a browser, with bread and coffee"],

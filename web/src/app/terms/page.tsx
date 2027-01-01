@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { ownerTerms, ownerTermsVersion } from "@/content/owner-terms";
 import { programHasSwitches } from "@/lib/hosts";
-import { KEEPING_PRICE, KEPT_DAYS, PRODUCTS } from "@/content/products";
+import { KEEPING_PRICE, KEPT_DAYS, PRODUCTS, VPN } from "@/content/products";
+import { WHO_SEES_WHAT } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
 import { Head } from "@/design";
 
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 // /terms (Closes #463): the one page with the terms. /legal/tos and /legal/aup lead here.
 
 /** The texts below; the one for owners has its own date. */
-const LAST_UPDATED = "2026-12-28";
+const LAST_UPDATED = "2027-01-01";
 
 /** What the signs of others ask for (design/os.tsx, web/THIRD_PARTY.md). The sentence about the robot is Google's own. */
 const SIGNS = [
@@ -36,7 +37,7 @@ const CUSTOMER_TOS = [
   },
   {
     h: "C3. Availability",
-    body: "ioGrid is new and open by invitation only. We do not promise that it is always available.",
+    body: "ioGrid is new, and most of it is open by invitation only. We do not promise that it is always available.",
   },
   {
     h: "C4. Data",
@@ -45,6 +46,17 @@ const CUSTOMER_TOS = [
   {
     h: "C5. Termination",
     body: "You can stop at any time and ask us to delete your account: write to support@iogrid.org. /privacy says what we keep, and for how long.",
+  },
+  {
+    h: "C6. The VPN",
+    body: (
+      <>
+        The VPN leads what your device sends and receives through a computer of ioGrid, so that websites meet you at the place that you
+        choose. {VPN.freeGB} GB a month are free for each device. A paid month comes out of your balance and does not renew itself. The
+        computer that you go out through sees which servers you reach and from which address you come:{" "}
+        <a href={`${VPN.page}#${WHO_SEES_WHAT}`}>who sees what</a>. The Acceptable Use Policy below holds for the VPN too.
+      </>
+    ),
   },
 ];
 

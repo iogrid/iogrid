@@ -1,0 +1,235 @@
+/** /vpn and the pages that lead to it: what each device gets, with the package for the Mac and without it. */
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import InstallPage from "@/app/install/page";
+import PrivacyPage from "@/app/privacy/page";
+import SoonPage from "@/app/soon/[what]/page";
+import TermsPage from "@/app/terms/page";
+import TodayPage from "@/app/today/page";
+import VpnPage, { generateMetadata } from "@/app/vpn/page";
+import { macVpnDownloadUrl } from "@/lib/hosts";
+import { Cards } from "@/outside/cards";
+
+const asked = vi.hoisted(() => ({ agent: "" }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": asked.agent }), cookies: async () => ({ getAll: () => [] }) }));
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+
+const PKG = "https://releases.example.org/latest/iogrid-vpn.pkg";
+const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 0 };
+const IPAD = { ...MAC, maxTouchPoints: 5 };
+const IPHONE = { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)", platform: "iPhone", maxTouchPoints: 5 };
+const WINDOWS = { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32", maxTouchPoints: 0 };
+
+/** The page as the server sends it to this device. */
+async function fromTheServer(device: typeof MAC) {
+  asked.agent = device.userAgent;
+  const html = document.createElement("div");
+  html.innerHTML = renderToStaticMarkup(await VpnPage());
+  return html;
+}
+/** And as the browser of this device has it in the end. */
+async function open(device = WINDOWS) {
+  vi.stubGlobal("navigator", device);
+  asked.agent = device.userAgent;
+  return render(await VpnPage()).container;
+}
+const hero = (page: Element) => page.querySelector<HTMLElement>(".hero")!;
+const first = (page: Element) => hero(page).querySelector(".row a")!;
+const part = (page: Element, id: string) => page.querySelector<HTMLElement>(`#${id}`)!;
+/** What the card of the VPN on the first page says of it. */
+const onTheFront = () => render(<Cards />).container.querySelector("#vpn .st")!.textContent;
+const row = (page: Element, name: string) => within(part(page, "devices")).getByText(name, { selector: "b" }).closest("li")!;
+
+beforeEach(() => vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline"))));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("the package for the Mac", () => {
+  it("has only an address that a browser can load from safely", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const [value, url] of [
+      ["", ""],
+      [PKG, PKG],
+      ["http://releases.example.org/latest/iogrid-vpn.pkg", ""],
+      ["https://somebody:secret@releases.example.org/iogrid-vpn.pkg", ""],
+      ["/latest/iogrid-vpn.pkg", ""],
+      ["javascript:alert(1)", ""],
+    ]) {
+      vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", value);
+      expect(macVpnDownloadUrl(), value).toBe(url);
+    }
+  });
+
+  it("is on no page while there is no address for it, also when there is one of the big package", async () => {
+    vi.stubEnv("IOGRID_MAC_DOWNLOAD_URL", "https://releases.example.org/latest/iogrid.pkg");
+    const page = await open(MAC);
+    expect(page.innerHTML).not.toMatch(/\.pkg|#mac\b|Download/);
+    expect(part(page, "mac")).toBeNull();
+    expect(row(page, "Mac")).toHaveTextContent(/Coming\.\s*Tell me when/);
+    expect(within(row(page, "Mac")).getByRole("link")).toHaveAttribute("href", "/soon/vpn");
+    expect(page).not.toHaveTextContent(/A Mac cannot use it|on the Mac as a download/);
+    expect(generateMetadata().description).toBe("Go online from another country with one tap: on the iPhone by invitation today.");
+
+    expect(renderToStaticMarkup(await InstallPage({ searchParams: Promise.resolve({}) }))).not.toContain("small package");
+    expect(renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }))).toMatch(/The Mac too/);
+    const today = renderToStaticMarkup(<TodayPage />);
+    expect(today).not.toContain("iPhone and Mac");
+    expect(today).toContain("All of it by invitation.");
+    expect(onTheFront()).toBe("VPN Runs today, by invitation");
+  });
+
+  it("is on all of them once there is one", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    const page = await open();
+    expect(within(row(page, "Mac")).getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", PKG);
+    expect(row(page, "Mac")).toHaveTextContent("macOS 13 or later, with an Apple or an Intel chip.");
+    expect(page).toHaveTextContent("A Mac cannot use it yet.");
+    expect(generateMetadata()).toEqual({
+      title: "VPN: online from another country",
+      description: "Go online from another country with one tap: on the iPhone by invitation, on the Mac as a download.",
+    });
+
+    const install = document.createElement("div");
+    install.innerHTML = renderToStaticMarkup(await InstallPage({ searchParams: Promise.resolve({}) }));
+    expect(within(install.querySelector<HTMLElement>("#mac")!).getByRole("link", { name: "There is a small package for that" })).toHaveAttribute("href", "/vpn#mac");
+    const soon = renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }));
+    expect(soon).toContain('href="/vpn#mac"');
+    expect(soon).not.toContain("The Mac too");
+    const today = renderToStaticMarkup(<TodayPage />);
+    expect(today).toContain("The VPN on your iPhone and Mac");
+    expect(today).toContain("The VPN on a Mac is open for everybody, the rest is by invitation.");
+    expect(onTheFront()).toBe("VPN Runs today");
+  });
+
+  it("asks for what the page says", () => {
+    const asks = readFileSync(path.join(process.cwd(), "../installer/macos/vpn/distribution.xml"), "utf8");
+    expect(asks).toContain('<os-version min="13.0"/>');
+    expect(asks).toContain('hostArchitectures="arm64,x86_64"');
+  });
+});
+
+describe("the first button", () => {
+  it.each([
+    ["a Mac", MAC, "Download for Mac", PKG, "macOS 13 or later, with an Apple or an Intel chip."],
+    ["an iPhone", IPHONE, "Ask for an invitation", "/ask?for=vpn", "For the iPhone, by invitation today."],
+    ["Windows", WINDOWS, "See your device", "#devices", "For the Mac, and for the iPhone by invitation."],
+  ])("is that of %s, in the page that the server sends and after it", async (_, device, word, href, note) => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    for (const page of [await fromTheServer(device), await open(device)]) {
+      expect(first(page)).toHaveTextContent(word);
+      expect(first(page)).toHaveAttribute("href", href);
+      expect(hero(page)).toHaveTextContent(note);
+    }
+  });
+
+  it("gives no iPad a file for a Mac, though it says that it is one", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    const page = await open(IPAD);
+    await waitFor(() => expect(first(page)).toHaveTextContent("See your device"));
+    expect(hero(page).innerHTML).not.toContain(".pkg");
+  });
+
+  it("leads a Mac to its line while there is no package", async () => {
+    const page = await open(MAC);
+    expect(first(page)).toHaveAttribute("href", "#devices");
+    expect(hero(page)).toHaveTextContent("For the iPhone, by invitation today.");
+    expect(part(page, "devices")).toBeInTheDocument();
+  });
+});
+
+describe("the page", () => {
+  it("has a line for each device, and one mail for each that is coming", async () => {
+    const page = await open();
+    const rows = within(part(page, "devices")).getAllByRole("listitem");
+    expect(rows.map((li) => li.querySelector("b")!.textContent)).toEqual(["iPhone", "Mac", "Windows", "Android", "Linux"]);
+    for (const li of rows) expect(li.querySelector(".os.dev svg")).toBeInTheDocument();
+    for (const li of rows.slice(1)) expect(within(li).getByRole("link", { name: /^Tell me when the VPN opens for / })).toHaveAttribute("href", "/soon/vpn");
+  });
+
+  it("goes to the three steps after the click, and does not keep the file from coming", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    const page = await open(MAC);
+    const steps = part(page, "mac");
+    const scrolled = vi.fn();
+    steps.scrollIntoView = scrolled;
+    for (const link of within(page).getAllByRole("link", { name: "Download for Mac" })) {
+      // jsdom cannot load it; the handlers of the page come first.
+      let kept = true;
+      window.addEventListener("click", (e) => { kept = e.defaultPrevented; e.preventDefault(); }, { once: true });
+      fireEvent.click(link);
+      expect(kept).toBe(false);
+      expect(within(steps).getByRole("heading", { level: 2 })).toHaveFocus();
+    }
+    expect(scrolled).toHaveBeenCalledTimes(2);
+    expect([...steps.querySelectorAll("ol h3")].map((h) => h.textContent)).toEqual(["Open the file", "Press “Continue”", "Switch it on"]);
+  });
+
+  it("speaks of the package as the package does", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    const steps = part(await open(MAC), "mac");
+    const itself = ["Welcome", "Conclusion"].map((name) => readFileSync(path.join(process.cwd(), `../installer/macos/vpn/Resources/${name}.html`), "utf8")).join("");
+    for (const words of ["a lightning bolt in a circle", "click the sign, then the three dots, then “Remove the VPN from this Mac…”", "all of its internet goes through the VPN while it is on"]) {
+      expect(itself.toLowerCase()).toContain(words.toLowerCase());
+      expect(steps.textContent!.toLowerCase()).toContain(words.toLowerCase());
+    }
+    // What only the whole ioGrid does, and where it stands. Never a price.
+    expect(steps).toHaveTextContent("Sharing your internet and your graphics card is coming");
+    expect(within(steps).getByRole("link", { name: "Share your Mac" })).toHaveAttribute("href", "/providers");
+    expect(steps).not.toHaveTextContent(/GRID\b(?!.*package)|\d\s?%/);
+  });
+
+  // The package for the Mac links to this place (https://iogrid.org/vpn#who-sees-what): the name is fixed.
+  it.each(["", PKG])("says at #who-sees-what who sees what, with the setting %j", async (value) => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", value);
+    const place = part(await open(), "who-sees-what");
+    expect(within(place).getByRole("heading", { name: "Who sees what." })).toBeInTheDocument();
+    for (const fact of [
+      "It sees which servers you reach and from which address you come, as your internet provider does without a VPN.",
+      "What you read and write on websites with a lock stays closed to it.",
+      "Today they are ioGrid’s own, in data centers.",
+      "each only after a yes of its owner",
+      "It knows a number and no name, and counts how much goes through, not what.",
+    ]) expect(place).toHaveTextContent(fact);
+  });
+
+  it("says what holds: the free share, a paid month, a second stop, a hotel, and what the places are", async () => {
+    const page = await open();
+    for (const fact of [
+      "2 GB a month are free On each of your devices.",
+      "One paid month counts for five devices",
+      "Your VPN is already encrypted. This adds a second stop.",
+      "Off by default.",
+      "Sign in there first, then switch the VPN on.",
+    ]) expect(page.textContent!.replace(/free(?=On)/, "free ")).toContain(fact);
+    expect(part(page, "places")).toHaveTextContent("Each of these places is a data center today, and the computers in it are ioGrid’s own.");
+  });
+});
+
+it("the terms know the VPN, and lead to who sees what", () => {
+  const { container } = render(<TermsPage />);
+  const vpn = screen.getByText("C6. The VPN").parentElement!;
+  expect(vpn).toHaveTextContent("2 GB a month are free for each device. A paid month comes out of your balance and does not renew itself.");
+  expect(vpn).toHaveTextContent("The Acceptable Use Policy below holds for the VPN too.");
+  expect(within(vpn).getByRole("link", { name: "who sees what" })).toHaveAttribute("href", "/vpn#who-sees-what");
+  expect(container).toHaveTextContent("Last updated 2027-01-01.");
+});
+
+it("the privacy notice has the same facts, and says who looks up the names", () => {
+  const { container } = render(<PrivacyPage />);
+  for (const fact of [
+    "For the VPN you are a number and no name to us, and we count how much goes through, not what.",
+    "one of our own in a data center today",
+    "sees which servers you reach and from which address you come, as your internet provider does without a VPN.",
+    "with the address of the computer that you go out through, and not with yours.",
+  ]) expect(container).toHaveTextContent(fact);
+});
