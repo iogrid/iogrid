@@ -89,6 +89,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     /** What was counted before WireGuard began anew. */
     private var before = Counters()
     private var ends = Long.MAX_VALUE
+    /** Somebody has answered since the start. */
+    private var hasArrived = false
     /** The old way is gone, and nobody has answered on a new one. */
     private var isLost = false
     /** The way that WireGuard has and that has not answered yet. It may still do so. */
@@ -102,8 +104,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private var turn = 0
 
     /**
-     * The last order counts: the one before gives up. [stubborn]: nobody is there to press the button again, because Android has
-     * switched the VPN on by itself. Then the driver goes on until somebody answers.
+     * The last order counts: the one before gives up. [stubborn]: nobody is there to press the button again, because the VPN was
+     * on and fell, or Android has switched it on by itself. Then the phone is closed first, and stays so until somebody answers.
      */
     fun go(to: Order, stubborn: Boolean = false) {
         val earlier = work
@@ -137,23 +139,23 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     }
 
     private suspend fun begin(to: Order, stubborn: Boolean) {
-        told.value = Report(phase = Phase.CONNECTING, place = to.place, isAsked = true, arrivals = told.value.arrivals)
-        var pause = 3_000L
-        while (true) {
+        told.value = Report(phase = Phase.CONNECTING, place = to.place, isAsked = true, holds = number > 0, arrivals = told.value.arrivals)
+        if (stubborn) {
+            order = to
+            // The watch takes the next first computer with each try, and this is its first one.
+            turn--
+            mend()
+        } else {
             try {
                 connect(to)
-                break
             } catch (error: Trouble) {
-                if (!stubborn || error.problem.isFinal) return halt(error.problem)
-                told.update { it.copy(problem = error.problem) }
-                close()
-                delay(pause)
-                pause = (pause * 2).coerceAtMost(60_000)
+                return halt(error.problem)
             }
         }
-        told.update { it.copy(since = ground.clock()) }
         watch = scope.launch { keepWatch() }
     }
+
+    private val onTheWay get() = if (hasArrived) Phase.MOVING else Phase.CONNECTING
 
     private suspend fun connect(to: Order) {
         // Our server may still name a first computer that has gone a moment ago.
@@ -175,7 +177,9 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
 
     /** From one place to another. The tunnel stays up the whole time, so nothing leaves the phone beside it. */
     private suspend fun move(to: Order, isAsked: Boolean) {
-        told.update { it.copy(phase = Phase.MOVING, isAsked = isAsked, problem = if (isAsked) null else it.problem) }
+        // There is no place to go back to yet.
+        if (!hasArrived) order = to
+        told.update { it.copy(phase = onTheWay, place = if (hasArrived) it.place else to.place, isAsked = isAsked, problem = if (isAsked) null else it.problem) }
         try {
             if (to.entry != null && isStraight) {
                 // Whoever asks for two computers does not want one any more, also when no way through two is found. So this is
@@ -203,7 +207,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             // It is still where it was, or looks for a way back there.
             told.update { it.copy(problem = error.problem) }
         } finally {
-            told.update { it.copy(phase = if (isLost || isTorn) Phase.MOVING else Phase.ON, isAsked = false) }
+            told.update { it.copy(phase = if (isLost || isTorn) onTheWay else Phase.ON, isAsked = false) }
         }
     }
 
@@ -297,7 +301,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     /** The phone is closed again at once, and then a way is looked for. */
     private fun mend() {
         isLost = true
-        told.update { it.copy(phase = Phase.MOVING) }
+        told.update { it.copy(phase = onTheWay) }
         val (address, servers) = opened ?: (NOWHERE to (order ?: return).shield.servers)
         try {
             raise(address, servers)
@@ -342,22 +346,23 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         told.update {
             it.copy(
                 phase = Phase.ON, place = way.last.session.place.ifEmpty { way.order.place }, entry = way.first?.let { f -> f.session.place.ifEmpty { f.order.place } },
+                since = if (hasArrived) it.since else ground.clock(),
                 isAsked = false, hasSecondKey = way.last.secondKey != null, isDisguised = isDisguised, arrivals = it.arrivals + 1, problem = null,
             )
         }
+        hasArrived = true
     }
 
     /** Always a tunnel, and always somebody at the other end. */
     private suspend fun keepWatch() {
         var pulse = Pulse()
         var pause = 5_000L
-        var tick = 0
+        var tick = -1
         while (scope.isActive) {
-            delay(1_000)
-            tick++
+            if (++tick > 0) delay(1_000)
             count()
             if (isTorn || number <= 0 && tick % 5 == 0) mend()
-            if (tick % 5 != 0) continue
+            if (!isLost && tick % 5 != 0) continue
             // An order is being carried out, or the phone itself has no internet.
             if (work?.isActive == true || !ground.isOnline) continue
             val order = order ?: continue
@@ -369,7 +374,9 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             } else if (now != null && pulse.isLost(now, ground.clock())) {
                 isLost = true
             }
-            if (isLost) told.update { it.copy(phase = Phase.MOVING) }
+            if (isLost) told.update { it.copy(phase = onTheWay) }
+            // Then only the person can do something about it. The phone stays closed: what is on goes off by his hand alone.
+            if (isLost && told.value.problem?.isFinal == true) continue
             // Two computers that nobody wants any more: our server had no answer when somebody switched them off.
             if (!isLost && ground.clock() <= ends && (order.entry != null || told.value.entry == null)) continue
             if (isLost) turn++
@@ -378,7 +385,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
                     move(order, isAsked = false)
                     pulse = Pulse()
                     5_000L
-                } catch (_: Trouble) {
+                } catch (error: Trouble) {
+                    if (isLost) told.update { it.copy(problem = error.problem) }
                     delay(pause)
                     (pause * 2).coerceAtMost(20_000)
                 }
@@ -416,6 +424,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         single = null
         untried = null
         isStraight = false
+        hasArrived = false
         isLost = false
         isDisguised = false
         told.update { Report(place = it.place, arrivals = it.arrivals, problem = why) }

@@ -107,7 +107,7 @@
     <string name="double_">Extra privacy</string>
     <string name="double_text">Your VPN is already encrypted. This adds a second stop.</string>
     <string name="always_on">Always on</string>
-    <string name="always_on_note">Android can keep the VPN on by itself and stop everything beside it. Tap the wheel beside ioGrid VPN there.</string>
+    <string name="always_on_note">If this app stops by itself, nothing leaves your phone for the few seconds until the VPN is back. While the phone starts or the app is updated, only Android can see to that: tap the wheel beside ioGrid VPN there and switch both on.</string>
     <string name="add_tile">Add a switch to the quick settings</string>
     <string name="welcome_note">When you connect for the first time, Android asks whether ioGrid may set up a VPN. Choose OK.</string>
     <string name="nothing_found">No place with this name</string>

@@ -105,7 +105,7 @@
     <string name="double_">Ek gizlilik</string>
     <string name="double_text">VPN’in zaten şifreli. Bu, ikinci bir durak ekler.</string>
     <string name="always_on">Her zaman açık</string>
-    <string name="always_on_note">Android VPN’i kendiliğinden açık tutabilir ve dışındaki her şeyi durdurabilir. Orada ioGrid VPN’in yanındaki çarka dokun.</string>
+    <string name="always_on_note">Uygulama kendiliğinden durursa, VPN geri gelene kadar geçen birkaç saniyede telefonundan hiçbir şey çıkmaz. Telefon açılırken ya da uygulama güncellenirken bunu yalnızca Android sağlayabilir: Orada ioGrid VPN’in yanındaki çarka dokun ve ikisini de aç.</string>
     <string name="add_tile">Hızlı ayarlara bir düğme ekle</string>
     <string name="welcome_note">İlk bağlantıda Android, ioGrid’in VPN kurmasına izin verip vermediğini sorar. Tamam’ı seç.</string>
     <string name="nothing_found">Bu adla bir yer yok</string>

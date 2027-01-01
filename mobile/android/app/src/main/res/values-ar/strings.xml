@@ -105,7 +105,7 @@
     <string name="double_">خصوصية إضافية</string>
     <string name="double_text">شبكتك الخاصة مشفّرة بالفعل. هذا يضيف محطة ثانية.</string>
     <string name="always_on">دائم التشغيل</string>
-    <string name="always_on_note">يستطيع Android إبقاء الشبكة قيد التشغيل وحده ومنع كل ما هو خارجها. انقر هناك رمز الترس بجانب ioGrid VPN.</string>
+    <string name="always_on_note">إذا توقف التطبيق من تلقاء نفسه فلا يخرج شيء من هاتفك في الثواني القليلة حتى تعود الشبكة. عند بدء تشغيل الهاتف أو تحديث التطبيق لا يضمن ذلك إلا Android: انقر هناك رمز الترس بجانب ioGrid VPN وشغّل الخيارين.</string>
     <string name="add_tile">أضف زرًا إلى الإعدادات السريعة</string>
     <string name="welcome_note">عند أول اتصال يسألك Android هل يُسمح لـ ioGrid بإعداد VPN. اختر «موافق».</string>
     <string name="nothing_found">لا يوجد مكان بهذا الاسم</string>

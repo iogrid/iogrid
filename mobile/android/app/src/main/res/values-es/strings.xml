@@ -105,7 +105,7 @@
     <string name="double_">Privacidad extra</string>
     <string name="double_text">Tu VPN ya está cifrada. Esto añade una segunda parada.</string>
     <string name="always_on">Siempre activa</string>
-    <string name="always_on_note">Android puede mantener la VPN activa por sí solo y bloquear todo lo demás. Toca allí la rueda junto a ioGrid VPN.</string>
+    <string name="always_on_note">Si la app se detiene, nada sale de tu teléfono en los segundos hasta que la VPN vuelve. Cuando el teléfono arranca o la app se actualiza, solo Android puede encargarse: toca allí la rueda junto a ioGrid VPN y activa las dos opciones.</string>
     <string name="add_tile">Añadir un interruptor a los ajustes rápidos</string>
     <string name="welcome_note">La primera vez, Android pregunta si ioGrid puede configurar una VPN. Elige Aceptar.</string>
     <string name="nothing_found">Ningún lugar con ese nombre</string>

@@ -105,7 +105,7 @@
     <string name="double_">Mehr Privatsphäre</string>
     <string name="double_text">Dein VPN ist schon verschlüsselt. Das hier fügt eine zweite Station hinzu.</string>
     <string name="always_on">Immer an</string>
-    <string name="always_on_note">Android kann das VPN von selbst anlassen und alles daneben sperren. Tippe dort auf das Zahnrad neben ioGrid VPN.</string>
+    <string name="always_on_note">Fällt die App aus, verlässt nichts dein Handy in den paar Sekunden, bis das VPN wieder da ist. Beim Start des Handys und bei einem Update der App kann nur Android dafür sorgen: Tippe dort auf das Zahnrad neben ioGrid VPN und schalte beides ein.</string>
     <string name="add_tile">Schalter in die Schnelleinstellungen legen</string>
     <string name="welcome_note">Beim ersten Verbinden fragt Android, ob ioGrid ein VPN einrichten darf. Wähle „OK“.</string>
     <string name="nothing_found">Kein Ort mit diesem Namen</string>

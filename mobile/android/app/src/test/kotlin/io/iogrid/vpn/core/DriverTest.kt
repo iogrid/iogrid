@@ -140,19 +140,16 @@ class DriverTest {
         driver.go(order("ch-zurich"), stubborn = true)
         pass(20)
         assertEquals(Phase.CONNECTING, driver.report.value.phase)
-        assertEquals(Problem.OFFLINE, driver.report.value.problem)
         world.isOnline = true
-        pass(60)
+        pass(3)
         assertEquals(Phase.ON, driver.report.value.phase)
         assertNull(driver.report.value.problem)
     }
 
-    @Test fun `always-on ends where no other try helps`() = trial { world, driver ->
-        world.refusal = Problem.SHARE_USED
-        driver.go(order("ch-zurich"), stubborn = true)
-        pass(1)
-        assertEquals(Phase.OFF, driver.report.value.phase)
-        assertEquals(Problem.SHARE_USED, driver.report.value.problem)
+    @Test fun `always-on begins with the nearest first computer`() = trial { world, driver ->
+        driver.go(order("ch-zurich", entries = listOf("it-milan", "de-frankfurt")), stubborn = true)
+        pass(3)
+        assertEquals("it-milan", driver.report.value.entry)
     }
 
     @Test fun `it hides where the network stops a VPN`() = trial { world, driver ->

@@ -94,6 +94,53 @@ class HoldTest {
         return world.inTheOpen()
     }
 
+    // After a kill nobody is there to press the button.
+
+    @Test fun `while our server is silent the phone is closed after a kill`() = trial { world, driver ->
+        world.refusal = Problem.SERVICE_DOWN
+        driver.go(order("ch-zurich"), stubborn = true)
+        pass(600)
+        assertEquals(0, world.inTheOpen())
+        assertEquals(1, world.times("open"))
+        assertEquals(Report(Phase.CONNECTING, "ch-zurich", holds = true, problem = Problem.SERVICE_DOWN), driver.report.value)
+        world.refusal = null
+        pass(25)
+        assertEquals(Phase.ON, driver.report.value.phase)
+        assertEquals(0, world.inTheOpen())
+    }
+
+    @Test fun `a computer that does not answer does not open the phone`() = trial { world, driver ->
+        world.isAwake = false
+        driver.go(order("ch-zurich"), stubborn = true)
+        pass(600)
+        assertEquals(0, world.inTheOpen())
+        assertEquals(Problem.NO_ANSWER, driver.report.value.problem)
+    }
+
+    @Test fun `another order after a kill does not open the phone either`() = trial { world, driver ->
+        world.isAwake = false
+        driver.go(order("ch-zurich"), stubborn = true)
+        pass(30)
+        driver.go(order("fr-paris"))
+        pass(60)
+        assertEquals(0, world.inTheOpen())
+        driver.stop()
+        pass(1)
+        assertFalse(world.isOpen)
+        assertEquals(Phase.OFF, driver.report.value.phase)
+    }
+
+    @Test fun `after a kill a used up share is said, and the phone stays closed until somebody ends it`() = trial { world, driver ->
+        world.refusal = Problem.SHARE_USED
+        driver.go(order("ch-zurich"), stubborn = true)
+        pass(600)
+        assertEquals(Report(Phase.CONNECTING, "ch-zurich", holds = true, problem = Problem.SHARE_USED), driver.report.value)
+        assertEquals(0, world.inTheOpen())
+        driver.stop()
+        pass(1)
+        assertFalse(world.isOpen)
+    }
+
     // The tunnel is gone under WireGuard.
 
     @Test fun `an engine that has closed itself is missed within a second`() = trial { world, driver ->

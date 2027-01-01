@@ -4,8 +4,14 @@ import android.content.Intent
 import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,7 +41,31 @@ class KeeperTest {
 
     private fun holdFor(milliseconds: Long) {
         keeper.get().onBind(Intent().putExtras(Bundle().apply { putBinder(Keeper.LIFE, life) }))
+        Keeper.hold(ParcelFileDescriptor.createPipe()[0])
         ShadowSystemClock.advanceBy(Duration.ofMillis(milliseconds))
+    }
+
+    @After fun nothingIsHeld() = Keeper.hold(null)
+
+    @Test fun theTunnelIsHeldUntilTheNewOneIsThere() {
+        holdFor(60_000)
+        val old = Keeper.held!!
+        life.dies()
+        keeper.destroy()
+        assertSame(old, Keeper.held)
+        assertTrue(old.fileDescriptor.valid())
+        val new = ParcelFileDescriptor.createPipe()[0]
+        Keeper.hold(new)
+        assertFalse(old.fileDescriptor.valid())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Keeper.LONGEST))
+        assertSame(new, Keeper.held)
+    }
+
+    @Test fun whenNobodyComesThePhoneIsOpenedAgain() {
+        holdFor(60_000)
+        life.dies()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Keeper.LONGEST))
+        assertNull(Keeper.held)
     }
 
     @Test fun aKilledTunnelStartsAgainOnce() {
@@ -58,11 +88,13 @@ class KeeperTest {
         keeper.destroy()
         life.dies()
         assertNull(started)
+        assertNull(Keeper.held)
     }
 
     @Test fun whatFallsAtOnceStaysDown() {
         holdFor(Keeper.SHORTEST - 1)
         life.dies()
         assertNull(started)
+        assertNull(Keeper.held)
     }
 }

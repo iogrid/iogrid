@@ -17,8 +17,10 @@ buying, no advertisement, no library that reports to anybody.
   own calls to our server go over the phone's network (`protect`, `Web.kt`).
 - **"Protected" has to be proven.** A website is asked over the tunnel where it sees the phone (`Web.look`, `core/Proof.kt`). Another
   country than the chosen one is a failed check, and the page, the notification and the tile say so.
-- **Killed, it comes back.** Android does not start a VPN again whose process it has killed. A second small process (`tunnel/Keeper.kt`) knows
-  of it at once and does. For about a second the other apps are without the VPN then, unless "Block connections without VPN" is on.
+- **Killed, it comes back.** A second small process (`tunnel/Keeper.kt`) knows of it at once and starts it again. It also has the tunnel
+  open, so Android keeps it and everything ends in it until the new process has its own. That one opens a tunnel without an exit first
+  and then looks for a computer, for as long as it takes. Not closed without "Always-on VPN" and "Block connections without VPN" of
+  Android: the start of the phone, an update of the app, and when both processes end at once.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.
 - **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android
   Keystore, and no backup takes it along (`tunnel/Identity.kt`).

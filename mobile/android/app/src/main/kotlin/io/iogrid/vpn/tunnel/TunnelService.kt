@@ -11,6 +11,9 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Parcel
+import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
@@ -118,10 +121,17 @@ class TunnelService : VpnService(), Ground {
 
     /** The other process holds this one. It ends with this process, in whatever way. */
     private val life = Binder()
+    private var keeper: IBinder? = null
     private val keeping = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
-        override fun onServiceDisconnected(name: ComponentName) = Unit
+        override fun onServiceConnected(name: ComponentName, service: IBinder) = tell(service)
+        override fun onServiceDisconnected(name: ComponentName) = tell(null)
     }
+
+    /** The tunnel, besides the one that the engine has: for the Keeper, which holds it when this process falls. */
+    private var tunnel: ParcelFileDescriptor? = null
+
+    /** Nobody wants the VPN any more. Until then what the Keeper has of an earlier process stays as it is. */
+    private var isOver = false
 
     override fun onCreate() {
         super.onCreate()
@@ -169,17 +179,21 @@ class TunnelService : VpnService(), Ground {
         ServiceCompat.startForeground(this, Notice.ID, Notice.of(this, Vpn.report.value), type)
         // Without an order of a person: the app was ended and is started again, by Android or by the Keeper.
         if ((intent == null || intent.action == AGAIN) && !choices.isWanted && !isAlwaysOn) {
+            letGo()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         choices.isWanted = true
+        val isStubborn = !isAsked || isAlwaysOn
         scope.launch {
             heard = startId
-            // A fresh start of the app does not know the network yet.
-            withTimeoutOrNull(1_000) { ways.best.filterNotNull().first() }
+            // A fresh start of the app does not know the network yet. Who is behind a tunnel first does not have to know.
+            if (!isStubborn) withTimeoutOrNull(1_000) { ways.best.filterNotNull().first() }
+            // Android and the Keeper both start it after a kill, and one of them is enough.
+            if (!isAsked && driver.report.value.phase != Phase.OFF) return@launch
             try {
-                driver.go(choices.order(), stubborn = !isAsked || isAlwaysOn)
+                driver.go(choices.order(), isStubborn)
             } catch (error: Trouble) {
                 driver.stop(error.problem)
             }
@@ -196,6 +210,8 @@ class TunnelService : VpnService(), Ground {
     }
 
     override fun ended() {
+        // Before anything else: Android does not let a service go that has a tunnel, and the phone would have no internet.
+        letGo()
         // Not when somebody has just switched it on again.
         if (!stopSelfResult(heard)) return
         choices.isWanted = false
@@ -204,6 +220,7 @@ class TunnelService : VpnService(), Ground {
 
     override fun onDestroy() {
         scope.cancel()
+        letGo()
         unbindService(keeping)
         if (Vpn.running === this) Vpn.over(driver.report.value)
         super.onDestroy()
@@ -253,7 +270,42 @@ class TunnelService : VpnService(), Ground {
             throw Trouble(Problem.BROKEN)
         }
         // null: somebody has taken the permission back.
-        return (descriptor ?: throw Trouble(Problem.NOT_ALLOWED)).detachFd()
+        return hold(descriptor ?: throw Trouble(Problem.NOT_ALLOWED))
+    }
+
+    /** What the engine gets is one of its own: it closes it. */
+    @Synchronized
+    private fun hold(fresh: ParcelFileDescriptor): Int {
+        tunnel?.close()
+        tunnel = fresh
+        isOver = false
+        tell(keeper)
+        return fresh.dup().detachFd()
+    }
+
+    @Synchronized
+    private fun letGo() {
+        tunnel?.close()
+        tunnel = null
+        isOver = true
+        tell(keeper)
+    }
+
+    /** The Keeper has what this process has. */
+    @Synchronized
+    private fun tell(whom: IBinder?) {
+        keeper = whom
+        if (whom == null || tunnel == null && !isOver) return
+        val words = Parcel.obtain()
+        try {
+            tunnel?.let { words.writeFileDescriptor(it.fileDescriptor) }
+            whom.transact(if (tunnel != null) Keeper.HOLD else Keeper.LET_GO, words, null, 0)
+        } catch (error: RemoteException) {
+            // It has fallen, and what it had with it. Android starts it again, and then it is told anew.
+            Log.w("ioGrid", "the Keeper is not there", error)
+        } finally {
+            words.recycle()
+        }
     }
 
     // VpnService has it already, and its name is the same: protect(socket).
