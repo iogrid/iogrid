@@ -1,0 +1,398 @@
+package computer
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/net/route"
+	"golang.org/x/sys/unix"
+	"golang.zx2c4.com/wireguard/tun"
+)
+
+// mac is macOS. What it changes hangs on this process wherever that is possible, so that the system itself takes it back
+// when the process ends, in whatever way:
+//
+//   - The routes lead to our card, and the card goes with the process. They are more special than the default route of the
+//     person, which stays as it is.
+//   - The name servers are a temporary entry of a scutil that we hold open. It ends with us, and its entry with it.
+//   - Only the rules of the firewall stay. They have a place of their own, and a file says that they are there before they
+//     are: the next start takes them away first.
+type mac struct {
+	left   string // that file
+	isLeft bool
+	token  string // pf counts who wants it on
+	names  *held
+	led    string // the tunnel that the routes lead into
+}
+
+func thisSystem(folder string) (system, error) {
+	// An earlier run may have left something: the first release looks.
+	return &mac{left: filepath.Join(folder, "firewall"), isLeft: true}, nil
+}
+
+// The account under which the program of ioGrid works on this computer (installer/install.sh).
+const provider = "_iogrid"
+
+// Rules under com.apple/ are read by the ones that macOS starts with, so those do not have to be changed.
+const anchor = "com.apple/iogrid-vpn"
+
+func (m *mac) card() (card, error) {
+	table, err := route.FetchRIB(unix.AF_INET, route.RIBTypeRoute, 0)
+	if err != nil {
+		return card{}, err
+	}
+	all, err := route.ParseRIB(route.RIBTypeRoute, table)
+	if err != nil {
+		return card{}, err
+	}
+	for _, one := range all {
+		r, ok := one.(*route.RouteMessage)
+		// The default route of the whole system. Each card may have one of its own too, for those who ask for the card.
+		if !ok || r.Flags&unix.RTF_UP == 0 || r.Flags&unix.RTF_IFSCOPE != 0 || !isDefault(r.Addrs) {
+			continue
+		}
+		i, err := net.InterfaceByIndex(r.Index)
+		if err != nil {
+			return card{}, err
+		}
+		c := card{name: i.Name, index: i.Index}
+		if router, ok := r.Addrs[unix.RTAX_GATEWAY].(*route.Inet4Addr); ok && r.Flags&unix.RTF_GATEWAY != 0 {
+			c.router = netip.AddrFrom4(router.IP)
+		}
+		return c, nil
+	}
+	return card{}, errNoCard
+}
+
+func isDefault(a []route.Addr) bool {
+	if len(a) <= unix.RTAX_NETMASK {
+		return false
+	}
+	to, ok := a[unix.RTAX_DST].(*route.Inet4Addr)
+	if mask, is := a[unix.RTAX_NETMASK].(*route.Inet4Addr); is && mask.IP != [4]byte{} {
+		return false
+	}
+	return ok && to.IP == [4]byte{}
+}
+
+func (m *mac) tie(c card) control {
+	return func(network, _ string, s syscall.RawConn) error {
+		var err error
+		out := s.Control(func(fd uintptr) {
+			if strings.HasSuffix(network, "6") {
+				err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, c.index)
+			} else {
+				err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, c.index)
+			}
+		})
+		return errors.Join(out, err)
+	}
+}
+
+func (m *mac) tunnel(own netip.Addr, turn int) (tun.Device, error) {
+	t, err := tun.CreateTUN("utun", mtu)
+	if err != nil {
+		return nil, err
+	}
+	name, err := t.Name()
+	if err == nil {
+		err = errors.Join(
+			run("", "/sbin/ifconfig", name, "inet", own.String(), own.String(), "netmask", "255.255.255.255", "mtu", strconv.Itoa(mtu), "up"),
+			// The same as on the iPhone. Two tunnels side by side cannot have the same one.
+			run("", "/sbin/ifconfig", name, "inet6", fmt.Sprintf("fd69:6f67:7269:6400::%d", 2+turn%2), "prefixlen", "128"))
+	}
+	if err != nil {
+		return nil, errors.Join(err, t.Close())
+	}
+	return t, nil
+}
+
+// halves are the whole internet in parts. The tunnels take turns with larger and smaller ones, so the routes of the next
+// tunnel can stand beside those of the one before.
+func halves(turn int) (v4, v6 []string) {
+	if turn%2 == 1 {
+		return []string{"0.0.0.0/1", "128.0.0.0/1"}, []string{"::/1", "8000::/1"}
+	}
+	return []string{"0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2"}, []string{"::/2", "4000::/2", "8000::/2", "c000::/2"}
+}
+
+func lead(how, tunnel string, turn int) error {
+	var all error
+	v4, v6 := halves(turn)
+	for _, part := range v4 {
+		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet", part, "-interface", tunnel))
+	}
+	for _, part := range v6 {
+		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet6", part, "-interface", tunnel))
+	}
+	return all
+}
+
+func (m *mac) take(r routes) error {
+	if err := m.wall(r); err != nil {
+		return err
+	}
+	if m.names == nil || m.names.hasEnded() {
+		var err error
+		if m.names, err = holdNames(); err != nil {
+			return err
+		}
+	}
+	// route complains about what is there already. Whether it is right is looked at below.
+	err := lead("add", r.tunnel, r.turn)
+	if m.led != "" && m.led != r.tunnel {
+		_ = lead("delete", m.led, r.turn+1)
+	}
+	m.led = r.tunnel
+	if !m.holds(r) {
+		return errors.Join(errors.New("the routes do not lead into the tunnel"), err)
+	}
+	return nil
+}
+
+func (m *mac) holds(r routes) bool {
+	if m.names == nil || m.names.hasEnded() {
+		return false
+	}
+	// One address in each part. To "connect" like this sends nothing; the system only chooses the way.
+	for _, to := range []string{"1.1.1.1:53", "65.0.0.1:53", "129.0.0.1:53", "193.0.0.1:53"} {
+		c, err := net.Dial("udp4", to)
+		if err != nil {
+			return false
+		}
+		own := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+		_ = c.Close()
+		if own != r.own {
+			return false
+		}
+	}
+	return true
+}
+
+// wall are the rules of the firewall.
+func (m *mac) wall(r routes) error {
+	var rules strings.Builder
+	if u, err := user.Lookup(provider); err == nil {
+		id, err := strconv.ParseUint(u.Uid, 10, 32)
+		if err != nil {
+			return err
+		}
+		for _, kind := range []string{"nat", "rules"} {
+			if said, err := output("", "/sbin/pfctl", "-s", kind); err != nil || !strings.Contains(said, `anchor "com.apple/*"`) {
+				return errors.Join(NoWayBeside, err)
+			}
+		}
+		out := r.card.name
+		if r.card.router.IsValid() {
+			out += " " + r.card.router.String()
+		}
+		// What the program of ioGrid sends has chosen our card already when the firewall sees it, with our address in it. It
+		// goes back to the card of the computer, and gets its address there. It keeps its port: others reach it by that.
+		fmt.Fprintf(&rules, "nat on %s inet from %s to any -> (%s) static-port\n", r.card.name, r.own, r.card.name)
+		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state\n", r.tunnel, out, id)
+	}
+	// A connection from before would go on for minutes without an answer. Like this it hears at once that its way has gone.
+	// IPv6 has no way through the tunnel: a program hears that at once, and takes IPv4.
+	fmt.Fprintf(&rules, "block return out quick on %s inet from ! %s to any\nblock return out quick on %s inet6 all\n", r.tunnel, r.own, r.tunnel)
+	if !m.isLeft {
+		if err := write(m.left, nil); err != nil {
+			return err
+		}
+		m.isLeft = true
+	}
+	if err := run(rules.String(), "/sbin/pfctl", "-a", anchor, "-f", "-"); err != nil {
+		return err
+	}
+	if m.token != "" {
+		return nil
+	}
+	said, err := output("", "/sbin/pfctl", "-E")
+	if err != nil {
+		return err
+	}
+	_, after, _ := strings.Cut(said, "Token : ")
+	m.token, _, _ = strings.Cut(after, "\n")
+	m.token = strings.TrimSpace(m.token)
+	return write(m.left, []byte(m.token))
+}
+
+func (m *mac) release() error {
+	if m.led != "" {
+		// They would go with the card too, but a moment later than the rest.
+		_ = errors.Join(lead("delete", m.led, 1), lead("delete", m.led, 2))
+		m.led = ""
+	}
+	if m.names != nil {
+		m.names.end()
+		m.names = nil
+	}
+	if !m.isLeft {
+		return nil
+	}
+	token, err := os.ReadFile(m.left)
+	if errors.Is(err, os.ErrNotExist) {
+		m.isLeft = false
+		return nil
+	}
+	if err := errors.Join(err, run("", "/sbin/pfctl", "-a", anchor, "-F", "all")); err != nil {
+		return err
+	}
+	if _, err := strconv.ParseUint(string(token), 10, 64); err == nil {
+		// After a restart of the computer nobody knows it any more.
+		_ = run("", "/sbin/pfctl", "-X", string(token))
+	}
+	m.token = ""
+	if err := os.Remove(m.left); err != nil {
+		return err
+	}
+	m.isLeft = false
+	return nil
+}
+
+func (m *mac) changes(ctx context.Context) <-chan struct{} {
+	said := make(chan struct{}, 1)
+	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
+	if err == nil {
+		err = unix.SetNonblock(fd, true)
+	}
+	if err != nil {
+		return said // the engine looks every few seconds too
+	}
+	f := os.NewFile(uintptr(fd), "route")
+	context.AfterFunc(ctx, func() { _ = f.Close() })
+	go func() {
+		b := make([]byte, 4096)
+		for {
+			if _, err := f.Read(b); err != nil && !errors.Is(err, unix.ENOBUFS) {
+				return
+			}
+			// They come in heaps, and the network needs a moment.
+			time.Sleep(time.Second)
+			select {
+			case said <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	return said
+}
+
+// mayAsk: the system says who is at the other end, and whom the screen belongs to.
+func (m *mac) mayAsk(c *net.UnixConn) bool {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var who *unix.Xucred
+	out := raw.Control(func(fd uintptr) { who, err = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED) })
+	if out != nil || err != nil {
+		return false
+	}
+	var screen unix.Stat_t
+	return who.Uid == 0 || unix.Stat("/dev/console", &screen) == nil && who.Uid == screen.Uid
+}
+
+func (m *mac) boot() string {
+	id, _ := unix.Sysctl("kern.bootsessionuuid")
+	return id
+}
+
+func (m *mac) zone() (name, list string) {
+	link, _ := os.Readlink("/etc/localtime")
+	_, name, _ = strings.Cut(link, "zoneinfo/")
+	return name, "/usr/share/zoneinfo/zone.tab"
+}
+
+// held is a program that keeps something up as long as it runs.
+type held struct {
+	in    io.Closer
+	cmd   *exec.Cmd
+	ended chan struct{}
+}
+
+// holdNames sends all questions for names to the name servers in the tunnel. An entry for every name ("") comes before the
+// name servers of the network, and those stay as they are.
+func holdNames() (*held, error) {
+	const key = "State:/Network/Service/io.iogrid.vpn/DNS"
+	servers := make([]string, len(nameServers))
+	for i, s := range nameServers {
+		servers[i] = s.String()
+	}
+	c := exec.Command("/usr/sbin/scutil")
+	in, err := c.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Start(); err != nil {
+		return nil, err
+	}
+	h := &held{in: in, cmd: c, ended: make(chan struct{})}
+	go func() {
+		_ = c.Wait()
+		close(h.ended)
+	}()
+	if _, err := fmt.Fprintf(in, "open\nd.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nadd %s temporary\n",
+		strings.Join(servers, " "), key); err != nil {
+		h.end()
+		return nil, err
+	}
+	// Until it stands, questions would still go past the tunnel.
+	for range 40 {
+		if said, _ := output("show "+key+"\n", "/usr/sbin/scutil"); strings.Contains(said, servers[0]) {
+			return h, nil
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	h.end()
+	return nil, errors.New("the name servers are not taken")
+}
+
+func (h *held) hasEnded() bool {
+	select {
+	case <-h.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *held) end() {
+	_ = h.in.Close()
+	select {
+	case <-h.ended:
+	case <-time.After(time.Second):
+		_ = h.cmd.Process.Kill()
+		<-h.ended
+	}
+}
+
+func run(in, program string, args ...string) error {
+	_, err := output(in, program, args...)
+	return err
+}
+
+// output runs a program of the system, by its full path and with nothing of the person's settings.
+func output(in, program string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, program, args...)
+	c.Env, c.Stdin = []string{"LC_ALL=C"}, strings.NewReader(in)
+	said, err := c.CombinedOutput()
+	if err != nil {
+		err = fmt.Errorf("%s %s: %w: %s", filepath.Base(program), args[0], err, bytes.TrimSpace(said))
+	}
+	return string(said), err
+}

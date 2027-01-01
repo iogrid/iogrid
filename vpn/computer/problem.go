@@ -1,0 +1,54 @@
+package computer
+
+import "errors"
+
+// Problem is what can go wrong, by the code that programs know it by (docs/contracts/vpn-computer-v1.md).
+type Problem string
+
+const (
+	NobodyThere Problem = "nobody_there"
+	ShareUsed   Problem = "share_used"
+	NoAnswer    Problem = "no_answer"
+	Offline     Problem = "offline"
+	ServiceDown Problem = "service_down"
+	Broken      Problem = "broken"
+	Stopped     Problem = "stopped"
+	// NoWayBeside: the program of ioGrid would use the VPN of the person, and the traffic of customers with it.
+	NoWayBeside Problem = "no_way_beside"
+	// Interrupted: the service has ended by itself twice in a short time.
+	Interrupted Problem = "interrupted"
+	// These two are about what was asked.
+	NotAllowed    Problem = "not_allowed"
+	NotUnderstood Problem = "not_understood"
+)
+
+// The words are those of the iPhone app (mobile/iphone/Shared/Order.swift).
+var words = map[Problem]string{
+	NobodyThere:   "Nobody is there right now. The computer in this place is switched off. Pick another one.",
+	ShareUsed:     "Your free 2 GB are used up. They begin anew on the first of the month.",
+	NoAnswer:      "This place does not answer. Pick another place, or try once more.",
+	Offline:       "You are offline. Look at your network, then try again.",
+	ServiceDown:   "ioGrid does not answer. Try again in a minute.",
+	Broken:        "That did not work. Try once more. If it stays so, restart the computer.",
+	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
+	NoWayBeside:   "The VPN cannot share this computer with ioGrid. Another program has changed its firewall. Restart the computer, then try again.",
+	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
+	NotAllowed:    "Only the person who sits at this computer can do that.",
+	NotUnderstood: "The VPN does not know that.",
+}
+
+func (p Problem) Error() string {
+	if w, ok := words[p]; ok {
+		return w
+	}
+	return words[Broken]
+}
+
+// problem makes one of them out of whatever went wrong.
+func problem(err error) Problem {
+	var p Problem
+	if errors.As(err, &p) {
+		return p
+	}
+	return Broken
+}
