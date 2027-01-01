@@ -331,6 +331,41 @@
     }
    }
   },
+  "A new code for the next month?": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "رمز جديد للشهر التالي؟"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ein neuer Code für den nächsten Monat?"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "¿Un código nuevo para el próximo mes?"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un nouveau code pour le prochain mois ?"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Gelecek ay için yeni bir kod mu?"
+     }
+    }
+   }
+  },
   "A phone in the browser": {
    "extractionState": "manual",
    "localizations": {
@@ -1985,6 +2020,41 @@
     }
    }
   },
+  "Does somebody have your code who should not? Then the next month that you pay can have a new one.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "هل لدى شخص رمزك ولا ينبغي أن يكون لديه؟ يمكن أن يكون للشهر التالي الذي تدفعه رمز جديد."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hat jemand deinen Code, der ihn nicht haben soll? Dann kann der nächste Monat, den du bezahlst, einen neuen haben."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "¿Alguien tiene tu código y no debería? El próximo mes que pagues puede tener uno nuevo."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Quelqu’un a votre code et ne devrait pas l’avoir ? Le prochain mois que vous payez peut en avoir un nouveau."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kodun olmaması gereken birinde mi? O zaman ödeyeceğin bir sonraki ayın yeni bir kodu olabilir."
+     }
+    }
+   }
+  },
   "Download": {
    "extractionState": "manual",
    "localizations": {
@@ -2296,6 +2366,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Her yerde"
+     }
+    }
+   }
+  },
+  "Extra privacy": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "خصوصية إضافية"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Mehr Privatsphäre"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Privacidad extra"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Confidentialité renforcée"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ek gizlilik"
      }
     }
    }
@@ -3008,41 +3113,6 @@
      "stringUnit": {
       "state": "translated",
       "value": "Giriş %@: %@ konumundaki bilgisayar adresini görmez"
-     }
-    }
-   }
-  },
-  "In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "الدخول عبر حاسوب قريب منك والخروج حيث تختار. هكذا لا يعرف أي حاسوب في الطريق من أنت وإلى أين تذهب معًا. أبطأ قليلًا، وما يمر يُحسب مرتين."
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Hinein bei einem Computer in deiner Nähe, hinaus, wo du möchtest. So kennt kein Computer auf dem Weg beides, dich und dein Ziel. Es ist etwas langsamer, und die Datenmenge zählt doppelt."
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Entras por un ordenador cerca de ti y sales donde eliges. Así, ningún ordenador del camino sabe a la vez quién eres y adónde vas. Es un poco más lento y los datos cuentan doble."
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Entrée par un ordinateur près de vous, sortie où vous voulez. Ainsi, aucun ordinateur en chemin ne sait à la fois qui vous êtes et où vous allez. C’est un peu plus lent, et les données comptent double."
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Yakınındaki bir bilgisayardan gir, istediğin yerden çık. Böylece yoldaki hiçbir bilgisayar hem seni hem nereye gittiğini bilmez. Biraz daha yavaştır ve veriler iki kez sayılır."
      }
     }
    }
@@ -3813,6 +3883,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "En yakın merkez"
+     }
+    }
+   }
+  },
+  "New code": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "رمز جديد"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Neuer Code"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Código nuevo"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Nouveau code"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Yeni kod"
      }
     }
    }
@@ -7002,6 +7107,41 @@
     }
    }
   },
+  "The next month that you pay has a new code. This month keeps the one above.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الشهر التالي الذي تدفعه سيكون له رمز جديد. ويحتفظ هذا الشهر بالرمز أعلاه."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Der nächste Monat, den du bezahlst, hat einen neuen Code. Dieser Monat behält den Code oben."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "El próximo mes que pagues tendrá un código nuevo. Este mes conserva el de arriba."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Le prochain mois que vous payez aura un nouveau code. Ce mois garde celui du dessus."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ödeyeceğin bir sonraki ayın yeni bir kodu olur. Bu ay yukarıdaki kodu korur."
+     }
+    }
+   }
+  },
   "The places on the buttons.": {
    "extractionState": "manual",
    "localizations": {
@@ -7492,41 +7632,6 @@
     }
    }
   },
-  "Through two countries": {
-   "extractionState": "manual",
-   "localizations": {
-    "ar": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "عبر بلدين"
-     }
-    },
-    "de": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "Durch zwei Länder"
-     }
-    },
-    "es": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "A través de dos países"
-     }
-    },
-    "fr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "En passant par deux pays"
-     }
-    },
-    "tr": {
-     "stringUnit": {
-      "state": "translated",
-      "value": "İki ülke üzerinden"
-     }
-    }
-   }
-  },
   "To the internet and back": {
    "extractionState": "manual",
    "localizations": {
@@ -7702,37 +7807,37 @@
     }
    }
   },
-  "Try again in a minute, or switch “Through two countries” off under Protection.": {
+  "Try again in a minute, or switch “Extra privacy” off under Protection.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "حاول بعد دقيقة، أو أوقف «عبر بلدين» ضمن الحماية."
+      "value": "حاول بعد دقيقة، أو أوقف «خصوصية إضافية» ضمن الحماية."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "Versuche es in einer Minute noch einmal oder schalte „Durch zwei Länder“ unter Schutz aus."
+      "value": "Versuche es in einer Minute noch einmal oder schalte „Mehr Privatsphäre“ unter Schutz aus."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "Inténtalo en un minuto o desactiva «A través de dos países» en Protección."
+      "value": "Inténtalo en un minuto o desactiva «Privacidad extra» en Protección."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Réessayez dans une minute, ou désactivez « En passant par deux pays » dans Protection."
+      "value": "Réessayez dans une minute, ou désactivez « Confidentialité renforcée » dans Protection."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "Bir dakika sonra yeniden dene ya da Koruma altında “İki ülke üzerinden” seçeneğini kapat."
+      "value": "Bir dakika sonra yeniden dene ya da Koruma altında “Ek gizlilik” seçeneğini kapat."
      }
     }
    }
@@ -8822,6 +8927,41 @@
     }
    }
   },
+  "You keep this code, also when somebody takes this iPhone off the month.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "يبقى هذا الرمز لديك حتى لو أزال أحدهم هذا الـ iPhone من الشهر."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Diesen Code behältst du, auch wenn jemand dieses iPhone aus dem Monat entfernt."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Conservas este código aunque alguien quite este iPhone del mes."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Vous gardez ce code, même si quelqu’un retire cet iPhone du mois."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Biri bu iPhone’u aydan çıkarsa bile bu kod sende kalır."
+     }
+    }
+   }
+  },
   "You pay on the page of Ping. ioGrid never sees your card.": {
    "extractionState": "manual",
    "localizations": {
@@ -8923,6 +9063,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "GRID’lerin şu anda kullanılamıyor. Bize yaz, nedenini söyleyelim."
+     }
+    }
+   }
+  },
+  "Your VPN is already encrypted. This adds a second stop. In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الـ VPN لديك مشفّر أصلًا. هذا يضيف محطة ثانية. الدخول عبر حاسوب قريب منك والخروج حيث تختار. هكذا لا يعرف أي حاسوب في الطريق من أنت وإلى أين تذهب معًا. أبطأ قليلًا، وما يمر يُحسب مرتين."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dein VPN ist schon verschlüsselt. Das fügt einen zweiten Halt hinzu. Hinein bei einem Computer in deiner Nähe, hinaus, wo du möchtest. So kennt kein Computer auf dem Weg beides, dich und dein Ziel. Es ist etwas langsamer, und die Datenmenge zählt doppelt."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu VPN ya está cifrada. Esto añade una segunda parada. Entras por un ordenador cerca de ti y sales donde eliges. Así, ningún ordenador del camino sabe a la vez quién eres y adónde vas. Es un poco más lento y los datos cuentan doble."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre VPN est déjà chiffré. Ceci ajoute une deuxième étape. Entrée par un ordinateur près de vous, sortie où vous voulez. Ainsi, aucun ordinateur en chemin ne sait à la fois qui vous êtes et où vous allez. C’est un peu plus lent, et les données comptent double."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "VPN’in zaten şifreli. Bu, ikinci bir durak ekler. Yakınındaki bir bilgisayardan gir, istediğin yerden çık. Böylece yoldaki hiçbir bilgisayar hem seni hem nereye gittiğini bilmez. Biraz daha yavaştır ve veriler iki kez sayılır."
      }
     }
    }
@@ -9098,6 +9273,76 @@
      "stringUnit": {
       "state": "translated",
       "value": "Numaran"
+     }
+    }
+   }
+  },
+  "Your other devices need it when that month begins. This month keeps its code.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ستحتاج إليه أجهزتك الأخرى عندما يبدأ ذلك الشهر. ويحتفظ هذا الشهر برمزه."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Deine anderen Geräte brauchen ihn, wenn jener Monat beginnt. Dieser Monat behält seinen Code."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tus otros dispositivos lo necesitan cuando empiece ese mes. Este mes conserva su código."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Vos autres appareils en ont besoin quand ce mois-là commence. Le mois en cours garde son code."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "O ay başladığında diğer cihazlarının ona ihtiyacı olur. Bu ay kendi kodunu korur."
+     }
+    }
+   }
+  },
+  "Your own code": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "رمزك الخاص"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dein eigener Code"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu propio código"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre propre code"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kendi kodun"
      }
     }
    }

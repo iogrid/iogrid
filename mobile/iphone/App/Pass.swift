@@ -16,6 +16,11 @@ final class Pass {
 
     /// For the next device. nil: there is no month that one could take along.
     var code: MonthCode? { plan?.until != nil && plan?.devices != nil ? kept.now : nil }
+    /// A month was paid here with this one, and it is not the code of the month in use: somebody has taken this iPhone
+    /// off, it is on the month of somebody else, or the next month has a new code.
+    var own: MonthCode? { kept.own.last { $0 != code && ($0 != kept.now || plan?.devices?.isEmpty == false) } }
+    /// The next month that is paid here has a new code.
+    var isRenewing: Bool { kept.coming != nil }
     /// A month of version 2.4, which has no code.
     var isAlone: Bool { plan?.until != nil && kept.now == nil }
 
@@ -28,8 +33,14 @@ final class Pass {
     func refresh() async {
         if let month = Month(kept: Keychain.text(Self.old)), (try? await use(month)) == true { return }
         kept = MonthCodes(Keychain.text(Self.place))
-        for code in kept.before { await finish(code) }
-        if let code = kept.now, (try? await join(code)) == true { return }
+        // The answer to a payment was lost.
+        if let coming = kept.coming, (try? await join(coming)) == true { try? settle() }
+        var isKnown = false
+        if let code = kept.now { isKnown = (try? await join(code)) == true }
+        for code in kept.own where code != kept.now {
+            if await look(code) { isKnown = true }
+        }
+        if isKnown { return }
         guard let me = try? Identity.mine(), let (data, status) = try? await ask("GET", "customers/\(me.customer)/plan", nil, key: me.number) else { return }
         switch status {
         case 200: adopt(data)
@@ -47,24 +58,38 @@ final class Pass {
             if try await use(month) { return nil }
             Keychain.remove(Self.old)
         }
-        var paid = 0
-        let code: MonthCode
         kept = MonthCodes(try Keychain.read(Self.place))
-        if let mine = kept.now {
-            code = mine
-            if try await join(mine) { paid = plan?.months ?? 0 }
+        if let coming = kept.coming {
+            if try await join(coming) {
+                try settle()
+                return nil
+            }
+        } else if let mine = kept.now {
+            let paid = try await join(mine) ? plan?.months ?? 0 : 0
             if paid > shown { return nil }
+            guard let month = mine.month(paid + 1) else { throw Refusal(status: 409, code: "not_possible") }
+            try change { $0.pay() }
+            return (month, paid + 1)
         } else {
-            code = MonthCode()
-            try keep(code)
+            try renew()
         }
-        guard let month = code.month(paid + 1) else { throw Refusal(status: 409, code: "not_possible") }
-        return (month, paid + 1)
+        guard let month = kept.coming?.month(1) else { throw Problem.locked }
+        return (month, 1)
+    }
+
+    /// The next month that is paid here gets a new code. The one that runs keeps its own.
+    func renew() throws { try change { $0.renew() } }
+
+    private func settle() throws {
+        try change { $0.settle() }
+        isTakenOff = false
     }
 
     /// Opens what was paid just now.
     func open(_ number: Int) async throws {
-        guard let code = MonthCodes(try Keychain.read(Self.place)).now, try await join(code), (plan?.months ?? 0) >= number else { throw Refusal(status: 503) }
+        let codes = MonthCodes(try Keychain.read(Self.place))
+        guard let code = codes.coming ?? codes.now, try await join(code), (plan?.months ?? 0) >= number else { throw Refusal(status: 503) }
+        if codes.coming != nil { try settle() }
     }
 
     /// The month of another device. A person has entered its code, so an iPhone that was taken off is on it again.
@@ -72,10 +97,11 @@ final class Pass {
     func enter(_ code: MonthCode, insteadOf device: Plan.Device? = nil) async throws {
         kept = MonthCodes(try Keychain.read(Self.place))
         // A month that was paid here, and the answer was lost: then this iPhone needs no place on another one.
-        if let mine = kept.now, mine != code, (try? await join(mine)) == true, self.code != nil { return }
+        if let coming = kept.coming, (try? await join(coming)) == true { return try settle() }
         if let device { try await takeOff(device, of: code) }
         guard try await join(code, back: true) else { throw Refusal(status: 404) }
-        try keep(code)
+        try change { $0.enter(code) }
+        isTakenOff = false
     }
 
     /// Takes a device off a month, also while it is connected.
@@ -84,11 +110,6 @@ final class Pass {
         // 404: another one was faster.
         guard status == 204 || status == 404 else { throw Refusal(status: status) }
         if device.this { forget() }
-    }
-
-    private func keep(_ code: MonthCode) throws {
-        try change { $0.enter(code) }
-        isTakenOff = false
     }
 
     private func forget() {
@@ -104,14 +125,22 @@ final class Pass {
         kept = codes
     }
 
-    /// Opens what was paid with a code before this one. Without a clear answer it stays for the next time.
-    private func finish(_ code: MonthCode) async {
-        do {
-            if let data = try await tell(code), try JSONDecoder().decode(Plan.self, from: data).complete != true { return }
-        } catch {
-            guard (error as? Refusal)?.code == "taken_off" else { return }
+    /// Opens what was paid with a code that is not in use. True: this iPhone was on no month, and now it is on this one.
+    private func look(_ code: MonthCode) async -> Bool {
+        // Without a clear answer it stays, and also when somebody has taken this iPhone off: whoever paid keeps his code.
+        let data: Data?
+        do { data = try await tell(code) } catch { return false }
+        if let data {
+            guard let said = try? JSONDecoder().decode(Plan.self, from: data) else { return false }
+            if !said.isOver {
+                guard kept.now == nil else { return false }
+                try? change { $0.enter(code) }
+                adopt(data)
+                return true
+            }
         }
         try? change { $0.drop(code) }
+        return false
     }
 
     /// False: nobody has paid a month with this code.
@@ -184,8 +213,10 @@ final class Pass {
     }
 
     #if targetEnvironment(simulator)
-    func play(isPaid: Bool, stopped: String? = nil, devices: [String] = []) {
+    func play(isPaid: Bool, stopped: String? = nil, devices: [String] = [], isTakenOff: Bool = false) {
         plan = Plan(paid_until: isPaid ? Date.now.addingTimeInterval(30 * 86_400).formatted(.iso8601) : nil, used_bytes: 1_310_000_000, free_bytes: Plan.unused.free_bytes, stopped: stopped.map(Plan.Stop.init))
+        self.isTakenOff = isTakenOff
+        if isTakenOff { kept = MonthCodes("- - 7K3M9QWX2ABT4HNRZ5E8") }
         guard !devices.isEmpty else { return }
         kept = MonthCodes("7K3M9QWX2ABT4HNRZ5E8")
         plan?.devices = devices.enumerated().map { Plan.Device(device: ["3f2a", "b41c", "07de", "9a55", "e860"][$0.offset], kind: $0.element, this: $0.offset == 0 && isPaid) }

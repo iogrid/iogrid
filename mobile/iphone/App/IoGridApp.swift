@@ -74,6 +74,10 @@ enum Pictures {
             Wallet.shared.play(email: "you@example.org")
             Pass.shared.play(isPaid: ["month", "month-code"].contains(name), devices: ["month": all, "month-code": Array(all.prefix(3)), "month-full": all][name] ?? [])
             open(.wallet)
+        case "month-own":
+            Wallet.shared.play(email: "you@example.org")
+            Pass.shared.play(isPaid: false, isTakenOff: true)
+            open(.wallet)
         case "signin":
             Pass.shared.play(isPaid: false)
             open(.wallet)
