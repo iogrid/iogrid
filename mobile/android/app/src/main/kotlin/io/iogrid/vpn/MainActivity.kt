@@ -1,6 +1,7 @@
 package io.iogrid.vpn
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -54,9 +55,10 @@ class MainActivity : ComponentActivity() {
         begin(intent)
     }
 
-    /** From the tile, when Android has not been asked yet. */
     private fun begin(intent: Intent) {
-        if (intent.action == CONNECT && Vpn.report.value.phase == Phase.OFF) go(Choices.of(this).goal)
+        // Who comes back from the list of the open apps has asked for nothing.
+        val isAsked = intent.component?.className == CONNECT && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        if (isAsked && Vpn.report.value.phase == Phase.OFF) go(Choices.of(this).goal)
     }
 
     private fun go(to: Place) {
@@ -68,6 +70,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val CONNECT = "io.iogrid.vpn.CONNECT"
+        private const val CONNECT = "io.iogrid.vpn.Connect"
+
+        /** Opens the page, and the VPN goes on: where Android has to ask the person first, only a page can do it. */
+        fun connect(context: Context): Intent = Intent().setClassName(context, CONNECT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

@@ -33,6 +33,12 @@
             </intent-filter>
         </activity>
 
+        <!-- The only way to the page that switches the VPN on. Every app may open the page itself. -->
+        <activity-alias
+            android:name=".Connect"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <!-- Android lets an app that may set up a VPN have this type. Lint knows only the apps with exact alarms. -->
         <service
             android:name=".tunnel.TunnelService"
