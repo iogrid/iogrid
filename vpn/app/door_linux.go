@@ -2,6 +2,9 @@ package app
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -35,6 +38,7 @@ const (
 //   - the host must be ours, against a name of somebody else that points here; and who asks must be our own page;
 //   - and the other way round: once this has ended, any account can have its port, and the page that is still open would
 //     believe it. So the page gets a secret when it opens, and each answer proves for its own question that it knows it.
+//     An order with the code of a month comes sealed with it.
 type door struct {
 	panel  http.Handler
 	uid    int
@@ -134,11 +138,27 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(proof, question)
 			w.Header().Set("Iogrid-Proof", hex.EncodeToString(proof.Sum(nil)))
 		}
+		if r.Header.Get("Iogrid-Sealed") != "" {
+			r.Body = io.NopCloser(bytes.NewReader(unseal(secret, r.Body)))
+		}
 		d.panel.ServeHTTP(w, r)
 		if r.URL.Path == "/" {
 			_, _ = fmt.Fprintf(w, "<data id=\"secret\" value=\"%s\" hidden></data>\n", secret)
 		}
 	}
+}
+
+// unseal opens an order that only we may read. nil: it is not sealed with the secret of this page.
+func unseal(secret string, body io.Reader) []byte {
+	key := sha256.Sum256([]byte(secret))
+	b, _ := aes.NewCipher(key[:])
+	box, _ := cipher.NewGCM(b)
+	all, _ := io.ReadAll(io.LimitReader(body, 1024))
+	if len(all) < box.NonceSize() {
+		return nil
+	}
+	line, _ := box.Open(nil, all[:box.NonceSize()], all[box.NonceSize():], nil)
+	return line
 }
 
 // ours takes connections of our own account only. Nobody else gets one byte.

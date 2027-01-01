@@ -63,7 +63,7 @@ async function play(page, state) {
     await route.fulfill({ json, headers: { 'iogrid-proof': real.headers()['iogrid-proof'] } })
   }
   await page.route('**/ask', (route) => {
-    const order = route.request().postDataJSON()
+    const order = route.request().headers()['iogrid-sealed'] ? { do: 'month' } : route.request().postDataJSON() // only the code is sealed
     if (state.status === 'abort') return route.abort()
     const answer = order.do === 'places' ? state.places ?? { places: places.map((id) => ({ id, computers: 1 })) }
       : order.do === 'month' ? state.month : state.status
@@ -102,6 +102,18 @@ check('the field for the search has the keys', await page.evaluate(() => documen
 await page.keyboard.press('Escape')
 check('Escape goes back to where one was', await page.evaluate(() => document.activeElement.id) === 'choice')
 check('the page has nothing to complain about', complaints.length === 0, complaints)
+
+// MARK: a page that has come without its last line, which has the secret
+const cut = await first.newPage()
+await cut.route(own + '/', async (route) => {
+  const real = await route.fetch(), all = await real.text()
+  check('the page has a secret', all.includes('<data id="secret"'))
+  await route.fulfill({ response: real, body: all.replace(/<data id="secret".*/, '') })
+})
+await cut.goto(own + '/')
+const isOver = await cut.waitForFunction(() => document.getElementById('title').textContent === 'This page has ended', null, { timeout: 15000 }).catch(() => null)
+check('it believes nobody', !!isOver, await cut.textContent('#title'))
+await cut.close()
 
 // MARK: a hostile website in the same browser, at another port and at another name
 const server = createServer((request, response) => {
