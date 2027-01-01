@@ -225,6 +225,8 @@ Check 'on' ($rc -eq 0)
 if ($rc) {
     Show (Get-Content "$data\service.log" | Select-Object -Last 60) 60
     Show (Compare-Object $before @(Network) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+    # What Windows itself has done to cards meanwhile.
+    Show (Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Kernel-PnP/Configuration', 'Microsoft-Windows-DeviceSetupManager/Admin', 'System'; StartTime = $began.AddSeconds(-30) } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.ProviderName) $($_.Id) $($_.Message -replace '\s+', ' ' -replace '^(.{300}).*', '$1')" }) 80
     Write-Output 'ENDED'; exit 1
 }
 Start-Sleep 3

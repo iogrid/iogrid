@@ -251,8 +251,10 @@ func TestOnWindowsTheTunnelStaysAtTheCard(t *testing.T) {
 	}
 }
 
-// looks are for a printer, a television, or whoever is there: a program sends them out and names no card.
-var looks = []string{"224.0.0.251:5353", "239.255.255.250:1900", "255.255.255.255:9", "169.254.1.1:9", "[ff02::fb]:5353", "[ff05::c]:1900"}
+// looks are for a printer, a television, or whoever is there: a program sends them out and names no card. Not among them is an
+// address of 169.254 without a route: Windows takes it to the card when it has only one, and to none as soon as it has two,
+// whatever the second one is. Measured.
+var looks = []string{"224.0.0.251:5353", "239.255.255.250:1900", "255.255.255.255:9", "[ff02::fb]:5353", "[ff05::c]:1900"}
 
 // look gives the address at whose card it goes out, or why it goes out at none.
 func look(to string) string {
