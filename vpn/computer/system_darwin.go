@@ -339,7 +339,7 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 	// router stands between that one and what listens here. A connection from before hears that its way has gone.
 	// An address that nobody has on the internet is not at the other end either: whoever sits there could answer for the
 	// server of a company, or for another network at home.
-	fmt.Fprintf(&rules, "block return out quick on %s inet from any to <local>\n", r.tunnel)
+	fmt.Fprintf(&rules, "block drop out quick on %s inet from any to <local>\n", r.tunnel)
 	fmt.Fprintf(&rules, "pass out quick on %s inet from %s to any keep state (if-bound)\n", r.tunnel, r.own)
 	fmt.Fprintf(&rules, "block return out quick on %s all\nblock in quick on %s all\n", r.tunnel, r.tunnel)
 	return rules.String(), nil

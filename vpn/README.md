@@ -29,7 +29,7 @@ sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the 
 | Names | asked in the tunnel, at 1.1.1.1 and 1.0.0.1 |
 | IPv6 | closed, as on the iPhone. A program hears that at once and takes IPv4 |
 | Printer, router and other devices at home | as before |
-| Private addresses outside the Mac's own network (a company's servers behind its router) | refused at once. At the other end of the tunnel somebody could answer for them |
+| Private addresses outside the Mac's own network (a company's servers behind its router) | no answer. At the other end of the tunnel somebody could answer for them, so nothing for them goes there |
 | What comes in through the tunnel | only answers to what this Mac has asked. Nobody at the other end reaches what listens here |
 | ioGrid's own program on this Mac | out at this Mac's own address, see below |
 | A computer that goes silent | the next one in the same place takes over. Until it does, nothing leaves the Mac past the VPN |

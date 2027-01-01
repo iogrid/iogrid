@@ -174,13 +174,25 @@ func TestOnAMacNobodyAnswersForAnotherNetwork(t *testing.T) {
 	if err := f.m.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	for _, address := range []string{"10.88.1.1:80", "192.168.222.1:80", "172.30.1.1:80", "100.99.1.1:80"} {
-		if _, err := net.DialTimeout("tcp4", address, time.Second); !errors.Is(err, unix.ECONNREFUSED) {
-			t.Error(address, err)
+	const outside = "203.0.113.9" // the last one, and it has to come
+	came := map[string]bool{}
+	for _, address := range []string{"10.88.1.1", "192.168.222.1", "172.30.1.1", "100.99.1.1", outside} {
+		if c, err := net.DialTimeout("tcp4", address+":80", 300*time.Millisecond); err == nil {
+			t.Error("somebody answers at ", address)
+			_ = c.Close()
 		}
 	}
-	if f.comes(header.TCPFlagSyn, time.Second) != nil {
-		t.Error("the other end is asked for it")
+	for !came[outside] {
+		ip := f.comes(header.TCPFlagSyn, 3*time.Second)
+		if ip == nil {
+			t.Fatal("nothing comes to the other end")
+		}
+		came[ip.DestinationAddress().String()] = true
+	}
+	for address := range came {
+		if netip.MustParseAddr(address).IsPrivate() || address == "100.99.1.1" {
+			t.Error("the other end is asked for ", address)
+		}
 	}
 }
 

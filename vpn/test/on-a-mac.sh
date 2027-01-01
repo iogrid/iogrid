@@ -219,8 +219,10 @@ network >build/killed.txt; check "everything is as before" diff build/before.txt
 
 part "off, and a program that had a connection open all the time"
 swiftc -O -o build/open test/open.swift && { OWN=$home build/open 16 >build/open.txt & sleep 4; }
-iogrid-vpn on "$first" && read -r there _ < <(asks "$me") && check "on once more" isnt "$there" "$home"
-sleep 4; check "the program goes out there too" is "$(tail -1 build/open.txt | awk '{print $2}')" another
+iogrid-vpn on "$first"; watch open-past.txt "src host $(ipconfig getifaddr "$card") and port 443 and not host $router"
+read -r there _ < <(asks "$me") && check "on once more" isnt "$there" "$home"
+sleep 4; unwatch; check "the program goes out there too" is "$(tail -1 build/open.txt | awk '{print $2}')" another
+check "nothing of a connection from before goes out at the card" is "$(grep ' IP' build/open-past.txt | grep -v -c api.iogrid.org)" 0; head -5 build/open-past.txt
 begun=$(now); iogrid-vpn off; echo "after $(since "$begun")"; sleep 5
 echo "what its website saw: $(looked build/open.txt)"; grep "a new connection" build/open.txt
 check "and is back at the own address" is "$(tail -1 build/open.txt | awk '{print $2}')" own
