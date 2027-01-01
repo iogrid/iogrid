@@ -1503,8 +1503,13 @@ put "$2" "$3" -xjf "$new/archive"
 put "$4" "$5" --strip-components=1 -xzf "$new/archive" bin/containerd bin/ctr
 rm -f "$new/containerd-shim-runsc-v1"
 printf "%s\n" "$6" >"$new/made-of"
-chown -R root:root "$new"
+[ "$(id -u)" != 0 ] || chown -R root:root "$new"
 chmod -R u=rwX,go=rX "$new"'
+
+fetch_place() {
+    download "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/$cpu/gvisor.tar.bz2" "$WORK/gvisor" \
+        && download "https://github.com/containerd/containerd/releases/download/v$CONTAINERD/containerd-static-$CONTAINERD-linux-$ARCH.tar.gz" "$WORK/containerd"
+}
 
 # Before the old program stops: a download may need minutes. The tools that are there stay until then.
 get_place() {
@@ -1513,8 +1518,7 @@ get_place() {
     choose_place
     [ "$(cat "$PLACE_TOOLS/made-of" 2>/dev/null)" != "$(made_place)" ] || return 0
     say "Getting what locks the programs of customers in: gVisor and containerd, 120 MB"
-    if ! { download "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/$cpu/gvisor.tar.bz2" "$WORK/gvisor" \
-        && download "https://github.com/containerd/containerd/releases/download/v$CONTAINERD/containerd-static-$CONTAINERD-linux-$ARCH.tar.gz" "$WORK/containerd"; }; then
+    if ! fetch_place; then
         die 2 "The download of gVisor or containerd failed. Nothing was changed."
     fi
     NEW_PLACE=1
@@ -1567,6 +1571,18 @@ place_tools() {
     trap 'rm -rf "$WORK"' EXIT
     get_place
     swap_place
+}
+
+# place-files <amd64|arm64> <new folder>: for the package iogrid-programs. It says the version of that package, and needs
+# no root: the package says whose the files are.
+place_files() {
+    ARCH=$1
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    choose_place
+    fetch_place || die 2 "The download of gVisor or containerd failed."
+    sh -c "$PUT_PLACE" - "$2" "$WORK/gvisor" "$GVISOR_SUM" "$WORK/containerd" "$CONTAINERD_SUM" "$(made_place)" || die 2 "There is no $2 now."
+    echo "$GVISOR+$CONTAINERD"
 }
 
 start_place() {
@@ -2153,6 +2169,7 @@ WantedBy=default.target
 EOF
 }
 
+# systemd_unit [more lines for the service]
 systemd_unit() {
     cat <<EOF
 [Unit]
@@ -2187,6 +2204,7 @@ EOF
     else
         echo 'CapabilityBoundingSet='
     fi
+    [ -z "${1:-}" ] || printf '%s\n' "$1"
     cat <<EOF
 
 [Install]
@@ -3173,6 +3191,17 @@ main() {
         user_unit
         exit 0
     fi
+    if [ "${1:-}" = system-unit ]; then
+        # The packages carry this one too, and it is off: 'iogrid-vpn earn' switches it on
+        # (docs/adr/0036). The socket is how the application of the VPN asks it.
+        PROGRAM=/usr/local/bin/iogridd
+        STATE=/var/lib/iogrid
+        VPN=0
+        systemd_unit "StateDirectory=iogrid
+StateDirectoryMode=0700
+RuntimeDirectory=iogrid"
+        exit 0
+    fi
     if [ "${1:-}" = place-unit ]; then
         STATE=/var/lib/iogrid
         place_unit
@@ -3193,6 +3222,11 @@ main() {
     esac
     if [ "${1:-}" = place-tools ]; then
         place_tools
+        exit 0
+    fi
+    if [ "${1:-}" = place-files ]; then
+        umask 022
+        place_files "${2:-}" "${3:-}"
         exit 0
     fi
     if [ "${1:-}" = vm-tools ]; then

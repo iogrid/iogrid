@@ -1,5 +1,4 @@
-# The .deb and .rpm: the program and its user service, nothing else. build.sh
-# fills in the ${...} parts.
+# The .deb and .rpm: the program and its services. build.sh fills in the ${...} parts.
 
 name: iogrid
 arch: ${IOGRID_ARCH}
@@ -48,5 +47,17 @@ contents:
     file_info:
       mode: 0644
 
+  # Two for the whole system, and both are off: "iogrid-vpn earn" switches them on (docs/adr/0036). Written by
+  # "installer/install.sh system-unit" and "place-unit".
+  - src: ${IOGRID_WORK}/system-unit
+    dst: /usr/lib/systemd/system/iogridd.service
+    file_info:
+      mode: 0644
+  - src: ${IOGRID_WORK}/place-unit
+    dst: /usr/lib/systemd/system/iogrid-programs.service
+    file_info:
+      mode: 0644
+
 scripts:
   postinstall: scripts/postinstall.sh
+  preremove: scripts/preremove.sh

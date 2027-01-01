@@ -18,17 +18,7 @@ trap '[ -z "$server" ] || kill "$server"; rm -rf "$work"' EXIT
 
 # The new version, right in everything but the signatures of its lists. Refused here and
 # taken with the right ones means: refused for its signature.
-cp -r "$new" "$work/stranger"
-mkdir -m 700 "$work/keys"
-(
-    cd "$work/stranger"
-    export GNUPGHOME=$work/keys
-    gpg --batch --quiet --passphrase '' --quick-generate-key "a stranger" rsa4096 sign 1d
-    gpg --batch --yes --quiet --clearsign --output InRelease Release
-    gpg --batch --yes --quiet --armor --detach-sign --output Release.gpg Release
-    gpg --batch --yes --quiet --armor --detach-sign --output repomd.xml.asc repomd.xml
-    gpgconf --kill all
-)
+"$here/as-a-stranger.sh" "$new" "$work/stranger"
 python3 "$here/repo-server.py" 18080 "$public" "$old" "$new" "$work/stranger" &
 server=$!
 
