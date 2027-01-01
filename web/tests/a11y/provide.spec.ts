@@ -75,8 +75,11 @@ const ROUTES: Array<{ path: string; label: string }> = [
   { path: "/", label: "home" },
   { path: "/install", label: "install" },
   { path: "/vpn", label: "vpn" },
+  { path: "/vpn?on=linux", label: "vpn on linux" },
   { path: "/providers", label: "owners of a computer" },
   { path: "/soon/vpn", label: "vpn elsewhere" },
+  // Always dark, also for whoever has chosen Day: the browser of this test asks for light.
+  ...["/terms", "/privacy", "/legal/mobile-eula", "/legal/mobile-privacy", "/help", "/prices", "/today", "/phone"].map((path) => ({ path, label: path })),
 ];
 
 for (const route of ROUTES) {
@@ -427,7 +430,7 @@ for (const [path, problem] of [
 test("keyboard nav — every public shell route exposes a <main> landmark", async ({
   page,
 }) => {
-  for (const route of ["/", "/vpn", "/providers", "/install", "/in", "/ask", "/soon/vpn"]) {
+  for (const route of ["/", "/vpn", "/vpn?on=linux", "/providers", "/install", "/in", "/ask", "/soon/vpn"]) {
     await page.goto(route, { waitUntil: "domcontentloaded" });
     await page
       .locator("main")

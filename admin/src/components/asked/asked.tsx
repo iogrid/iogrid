@@ -27,10 +27,15 @@ function Panel() {
   const { look } = standing;
   const list = look.data;
   const everybody = standing.places?.map(answered) ?? [];
-  const groups = [
+  const groups: { name: string; how?: string; rows: Place<Person>[] }[] = [
     { name: "They ask to come in", rows: everybody.filter(({ first: p }) => !p.invited && p.wantsIn) },
+    {
+      name: "Ask for the app on the iPhone",
+      how: "Invite them to the app at Apple, then delete the wish here. They can sign in already, and stay invited.",
+      rows: everybody.filter(({ first: p }) => p.invited && p.wantsApp),
+    },
     { name: "Want to hear when something opens", rows: everybody.filter(({ first: p }) => !p.invited && !p.wantsIn) },
-    { name: "Are invited", rows: everybody.filter(({ first: p }) => p.invited) },
+    { name: "Are invited", rows: everybody.filter(({ first: p }) => p.invited && !p.wantsApp) },
   ];
 
   return (
@@ -43,8 +48,9 @@ function Panel() {
         </p>
       ) : null}
       {list
-        ? groups.map(({ name, rows }) => (
+        ? groups.map(({ name, how, rows }) => (
             <Section key={name} title={name} more={<span className="soft">{rows.filter((p) => p.line === null).length}</span>}>
+              {how && rows.length > 0 ? <p className="soft">{how}</p> : null}
               {rows.length === 0 ? (
                 <p className="soft none">Nobody.</p>
               ) : (

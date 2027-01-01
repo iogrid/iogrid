@@ -3,36 +3,54 @@
 import * as React from "react";
 import Link from "next/link";
 
+import type { SoonKey } from "@/content/products";
 import { Button, ButtonLink, Input } from "@/design";
+import { useWishes } from "@/lib/use-wishes";
 import type { Told } from "./actions";
 
-/** "Tell me when": one address, one mail on the day it opens. Who is signed in types none. */
-export function TellMe({
-  thing,
-  title,
-  lead,
-  mail,
-  tellMe,
-}: {
-  thing: string;
+interface Props {
+  thing: SoonKey;
   title: string;
   lead: string;
   mail?: string;
   /** The step on the server, which the page passes. */
   tellMe: (form: FormData) => Promise<Told>;
-}) {
-  const [told, setTold] = React.useState<Told>();
+}
+
+const AWAY = "This does not work just now. Try it again in a minute.";
+
+/** "Tell me when": one address, one mail on the day it opens. Who is signed in types none, and can take it back. */
+export const TellMe = (props: Props) => (props.mail ? <Mine {...props} /> : <Ask {...props} />);
+
+function Mine(props: Props) {
+  const wishes = useWishes();
+  return <Ask {...props} waits={wishes.has(props.thing)} takeBack={() => wishes.takeBack(props.thing)} />;
+}
+
+function Ask({ thing, title, lead, mail, tellMe, waits, takeBack }: Props & { waits?: boolean; takeBack?: () => Promise<void> }) {
+  const [now, setTold] = React.useState<Told>();
+  const told = now ?? (waits ? { mail, at: 0 } : undefined);
   const [busy, setBusy] = React.useState(false);
   const heading = React.useRef<HTMLHeadingElement>(null);
+  // Only after a step of his own: what ioGrid knew already takes nobody from where he is.
   React.useEffect(() => {
-    if (told?.mail) heading.current?.focus();
-  }, [told]);
+    if (now && !now.problem) heading.current?.focus();
+  }, [now]);
   async function send(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
-    setTold(await tellMe(form).catch((): Told => ({ problem: "This does not work just now. Try it again in a minute.", at: Date.now() })));
+    setTold(await tellMe(form).catch((): Told => ({ problem: AWAY, at: Date.now() })));
+    setBusy(false);
+  }
+  async function back(go: () => Promise<void>) {
+    setBusy(true);
+    const problem = await go().then(
+      () => undefined,
+      () => AWAY,
+    );
+    setTold({ ...(problem ? { mail: told?.mail, problem } : {}), at: Date.now() });
     setBusy(false);
   }
   return (
@@ -50,12 +68,20 @@ export function TellMe({
         )}
       </p>
       {told?.mail ? (
-        <div className="row" style={{ marginTop: 24 }}>
-          <ButtonLink href="/">Good</ButtonLink>
-          <Link className="txt" href="/today">
-            What works today
-          </Link>
-        </div>
+        <>
+          <div className="row" style={{ marginTop: 24 }}>
+            <ButtonLink href="/">Good</ButtonLink>
+            <Link className="txt" href="/today">
+              What works today
+            </Link>
+            {takeBack ? (
+              <Button look="word" busy={busy} onClick={() => void back(takeBack)}>
+                Do not write to me
+              </Button>
+            ) : null}
+          </div>
+          <Trouble told={told} />
+        </>
       ) : (
         <form action={tellMe as never} onSubmit={send} className="tell">
           <input type="hidden" name="what" value={thing} />
@@ -63,13 +89,16 @@ export function TellMe({
           <Button type="submit" busy={busy}>
             Tell me when
           </Button>
-          {told?.problem ? (
-            <p key={told.at} className="mistake" role="alert">
-              {told.problem}
-            </p>
-          ) : null}
+          <Trouble told={told} />
         </form>
       )}
     </div>
   );
 }
+
+const Trouble = ({ told }: { told?: Told }) =>
+  told?.problem ? (
+    <p key={told.at} className="mistake" role="alert">
+      {told.problem}
+    </p>
+  ) : null;

@@ -369,12 +369,6 @@
   .shots > .shot + .shot {
     margin: 48px 0 -48px -28px;
   }
-  /* Narrow and wide ones stand in the same place. */
-  .devices .os {
-    width: 3.5rem;
-    justify-content: center;
-    font-size: 2.75rem;
-  }
 
   @media (max-width: 1000px) {
     .one1,
