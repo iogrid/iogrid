@@ -100,8 +100,8 @@
     <string name="not_allowed_advice">Touchez encore Se connecter et choisissez OK.</string>
     <string name="broken_advice">Réessayez. Si rien ne change, redémarrez le téléphone.</string>
     <string name="no_entry_advice">Réessayez dans une minute, ou désactivez « Confidentialité renforcée » dans Protection.</string>
-    <string name="taken">Un autre VPN est actif</string>
-    <string name="taken_advice">Un téléphone n’en a qu’un à la fois. Touchez Se connecter pour reprendre celui-ci.</string>
+    <string name="taken">Le téléphone a arrêté ce VPN</string>
+    <string name="taken_advice">Un autre VPN a été activé, ou celui-ci a été retiré dans les réglages. Touchez Se connecter pour le reprendre.</string>
     <string name="double_">Confidentialité renforcée</string>
     <string name="double_text">Votre VPN est déjà chiffré. Ceci ajoute une deuxième étape.</string>
     <string name="always_on">Toujours actif</string>

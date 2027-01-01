@@ -100,8 +100,8 @@
     <string name="not_allowed_advice">انقر «اتصال» مجددًا واختر «موافق».</string>
     <string name="broken_advice">حاول مرة أخرى. وإن بقي كذلك فأعد تشغيل الهاتف.</string>
     <string name="no_entry_advice">حاول بعد دقيقة، أو أوقف «خصوصية إضافية» ضمن الحماية.</string>
-    <string name="taken">شبكة VPN أخرى تعمل الآن</string>
-    <string name="taken_advice">للهاتف شبكة واحدة في كل مرة. انقر «اتصال» للعودة إلى هذه.</string>
+    <string name="taken">أنهى الهاتف شبكة VPN هذه</string>
+    <string name="taken_advice">شُغّلت شبكة VPN أخرى، أو أُزيلت هذه من الإعدادات. انقر «اتصال» للعودة إليها.</string>
     <string name="double_">خصوصية إضافية</string>
     <string name="double_text">شبكتك الخاصة مشفّرة بالفعل. هذا يضيف محطة ثانية.</string>
     <string name="always_on">دائم التشغيل</string>

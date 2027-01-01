@@ -100,8 +100,8 @@
     <string name="not_allowed_advice">Yeniden Bağlan’a dokun ve Tamam’ı seç.</string>
     <string name="broken_advice">Bir daha dene. Böyle kalırsa telefonu yeniden başlat.</string>
     <string name="no_entry_advice">Bir dakika sonra yeniden dene ya da Koruma altında “Ek gizlilik” seçeneğini kapat.</string>
-    <string name="taken">Şimdi başka bir VPN açık</string>
-    <string name="taken_advice">Bir telefonda aynı anda tek VPN olur. Buna dönmek için Bağlan’a dokun.</string>
+    <string name="taken">Telefon bu VPN’i kapattı</string>
+    <string name="taken_advice">Başka bir VPN açıldı ya da bu VPN ayarlardan kaldırıldı. Yeniden kullanmak için Bağlan’a dokun.</string>
     <string name="double_">Ek gizlilik</string>
     <string name="double_text">VPN’in zaten şifreli. Bu, ikinci bir durak ekler.</string>
     <string name="always_on">Her zaman açık</string>

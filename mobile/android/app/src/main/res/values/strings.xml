@@ -102,8 +102,8 @@
     <string name="not_allowed_advice">Tap Connect again and choose OK.</string>
     <string name="broken_advice">Try once more. If it stays so, restart the phone.</string>
     <string name="no_entry_advice">Try again in a minute, or switch “Extra privacy” off under Protection.</string>
-    <string name="taken">Another VPN is on now</string>
-    <string name="taken_advice">A phone has one at a time. Tap Connect to take this one again.</string>
+    <string name="taken">The phone has ended this VPN</string>
+    <string name="taken_advice">Another VPN was switched on, or this one was removed in the settings. Tap Connect to take it again.</string>
     <string name="double_">Extra privacy</string>
     <string name="double_text">Your VPN is already encrypted. This adds a second stop.</string>
     <string name="always_on">Always on</string>

@@ -100,8 +100,8 @@
     <string name="not_allowed_advice">Tippe noch einmal auf Verbinden und wähle „OK“.</string>
     <string name="broken_advice">Versuch es noch einmal. Wenn es so bleibt, starte das Telefon neu.</string>
     <string name="no_entry_advice">Versuche es in einer Minute noch einmal oder schalte „Mehr Privatsphäre“ unter Schutz aus.</string>
-    <string name="taken">Jetzt ist ein anderes VPN an</string>
-    <string name="taken_advice">Ein Telefon hat immer nur eines. Tippe auf Verbinden, um wieder dieses zu nehmen.</string>
+    <string name="taken">Das Telefon hat dieses VPN beendet</string>
+    <string name="taken_advice">Ein anderes VPN wurde eingeschaltet, oder dieses wurde in den Einstellungen entfernt. Tippe auf Verbinden, um es wieder zu nehmen.</string>
     <string name="double_">Mehr Privatsphäre</string>
     <string name="double_text">Dein VPN ist schon verschlüsselt. Das hier fügt eine zweite Station hinzu.</string>
     <string name="always_on">Immer an</string>

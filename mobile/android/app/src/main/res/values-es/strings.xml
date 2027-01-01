@@ -100,8 +100,8 @@
     <string name="not_allowed_advice">Toca Conectar otra vez y elige Aceptar.</string>
     <string name="broken_advice">Inténtalo otra vez. Si sigue igual, reinicia el teléfono.</string>
     <string name="no_entry_advice">Inténtalo en un minuto o desactiva «Privacidad extra» en Protección.</string>
-    <string name="taken">Ahora hay otra VPN activa</string>
-    <string name="taken_advice">Un teléfono solo tiene una a la vez. Toca Conectar para volver a esta.</string>
+    <string name="taken">El teléfono ha cerrado esta VPN</string>
+    <string name="taken_advice">Se activó otra VPN, o esta se quitó en los ajustes. Toca Conectar para volver a usarla.</string>
     <string name="double_">Privacidad extra</string>
     <string name="double_text">Tu VPN ya está cifrada. Esto añade una segunda parada.</string>
     <string name="always_on">Siempre activa</string>

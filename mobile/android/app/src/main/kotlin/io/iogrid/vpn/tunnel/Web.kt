@@ -19,6 +19,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -38,16 +40,13 @@ class Ways private constructor(context: Context) {
     /** null: the phone is offline. */
     val best: StateFlow<Network?> = told
 
-    /** The tunnel, as a network. Android leads the app into a new one a little later than it opens. null: not in five seconds. */
-    suspend fun inside(): Network? = withTimeoutOrNull(5_000) {
-        fun now() = manager.activeNetwork?.takeIf { manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
-        var tunnel = now()
-        while (tunnel == null) {
-            delay(50)
-            tunnel = now()
-        }
-        tunnel
-    }
+    private val tunnel = MutableStateFlow<Network?>(null)
+
+    /**
+     * The tunnel, as a network, from the moment when Android says that it can be used. It is the active one a fifth of a second
+     * sooner, and what is asked then goes past it. null: not in five seconds.
+     */
+    suspend fun inside(): Network? = withTimeoutOrNull(5_000) { tunnel.filterNotNull().first() }
 
     init {
         val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -55,6 +54,12 @@ class Ways private constructor(context: Context) {
         manager.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = change { all[network] = capabilities }
             override fun onLost(network: Network) = change { all.remove(network) }
+        })
+        val inside = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+        manager.registerNetworkCallback(inside, object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { tunnel.value = network }
+            override fun onLost(network: Network) { tunnel.compareAndSet(network, null) }
         })
     }
 
