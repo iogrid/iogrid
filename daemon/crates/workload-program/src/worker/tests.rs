@@ -55,12 +55,20 @@ struct Office {
     away: usize,
     /// The service takes no report at all.
     gone: bool,
+    /// It answers no question.
+    silent: bool,
 }
 
 type Shared = Arc<Mutex<Office>>;
 
-async fn poll(State(o): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+async fn poll(
+    State(o): State<Shared>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
     let mut o = o.lock();
+    if o.silent {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
     let takes = q["program_cpus"] != "0";
     o.polls.push(q);
     let orders = if takes {
@@ -73,7 +81,7 @@ async fn poll(State(o): State<Shared>, Query(q): Query<HashMap<String, String>>)
             .push(order["attempt_id"].as_str().unwrap().into());
     }
     let active = o.active.clone().unwrap_or(o.handed_out.clone());
-    Json(json!({"assignments": orders, "active": active}))
+    Ok(Json(json!({"assignments": orders, "active": active})))
 }
 
 async fn status(
@@ -412,6 +420,29 @@ async fn the_owner_takes_his_computer_back() {
         }
     };
     timeout(Duration::from_secs(20), wait).await.unwrap();
+}
+
+/// Without an answer no program can come, and the owner does not read that all is well.
+#[tokio::test]
+async fn it_is_not_ready_while_nobody_answers() {
+    let office = Office {
+        silent: true,
+        ..Office::default()
+    };
+    let it = begin(Duration::ZERO, office).await;
+    let says = async |words: &str| {
+        let is = |now: &Now| now.state.starts_with(words);
+        let wait = async {
+            while !it.states.lock().last().is_some_and(is) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(30), wait).await.unwrap();
+    };
+    says("not now: ioGrid gives no answer").await;
+    it.office.lock().silent = false;
+    says("ready").await;
+    assert_eq!(it.states.lock().len(), 2);
 }
 
 /// ioGrid's own models leave for a new version of iogridd, and what a customer has begun ends by itself.
