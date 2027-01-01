@@ -35,7 +35,8 @@ runs() { # <what>
     done
     fail "$1: it does not run"
 }
-same() { [ "$(sha256sum <"$number")" = "$was" ] || fail "$1: it is another computer now"; }
+who() { grep -o '"number": *"[0-9]\{16\}"' "$number"; }
+same() { [ "$(who)" = "$was" ] || fail "$1: it is another computer now"; }
 
 put
 runs "after the installation"
@@ -43,7 +44,7 @@ iogrid-vpn version
 systemctl is-enabled --quiet "$service" || fail "it does not start with the computer"
 [ "$(getent group iogrid-vpn | cut -d : -f 4)" = "" ] || fail "somebody is in the group"
 [ "$(stat -c '%U %a' "$number")" = "root 600" ] || fail "the number is for others too"
-was=$(sha256sum <"$number")
+was=$(who)
 if runuser -u nobody -- iogrid-vpn off; then fail "anybody may switch it"; fi
 
 before=$(process)
@@ -62,6 +63,7 @@ take
 if pgrep -x iogrid-vpn; then fail "it runs still"; fi
 if [ -e /usr/bin/iogrid-vpn ] || [ -e /run/iogrid-vpn ]; then fail "something has stayed"; fi
 same "taken away"
+if grep -q '"key"\|"month"' "$number"; then fail "taken away: more than the number has stayed"; fi
 put
 if [ "${package%.deb}" = "$package" ]; then systemctl is-enabled --quiet "$service" || fail "it does not start with the computer"; fi
 runs "back again"
@@ -77,7 +79,7 @@ if /root/by-hand install 2>"$said"; then fail "a second one beside the package";
 take
 /root/by-hand install
 runs "by hand"
-was=$(sha256sum <"$number")
+was=$(who)
 put
 runs "the package over it"
 same "the package over it"

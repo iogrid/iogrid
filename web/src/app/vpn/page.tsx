@@ -5,13 +5,14 @@ import { NO_VALUE_TODAY } from "@/content/owner-yes";
 import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
-import { apiUrl, linuxVpnHasSign, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { apiUrl, linuxVpnHasSign, macVpnDownloadUrl, vpnContainerFolderUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { whoIsHere } from "@/lib/has-session";
 import { all, deviceOf, LINUX_PAGE, LINUX_STEPS, WHO_SEES_WHAT } from "@/lib/vpn";
 import { Shot } from "@/outside/cards";
 import { Outside } from "@/outside/frame";
 import { LinuxSteps } from "@/outside/linux-steps";
 import { MacSteps } from "@/outside/mac-steps";
+import { VpnInAContainer } from "@/outside/vpn-container";
 import { FirstButton, MacDownload, WindowsDownload } from "@/outside/vpn-download";
 import { WindowsSteps } from "@/outside/windows-steps";
 import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
@@ -40,6 +41,7 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
 export default async function VpnPage({ searchParams }: { searchParams: Promise<{ on?: string | string[] }> }) {
   const mac = macVpnDownloadUrl();
   const windows = windowsVpnDownloadUrl();
+  const containers = vpnContainerFolderUrl();
   const device = deviceOf((await headers()).get("user-agent") ?? "");
   const { on } = await searchParams;
   const linux = device === "Linux" || on === "linux";
@@ -95,6 +97,8 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
         {linux ? <LinuxSteps sign={linuxVpnHasSign()} /> : null}
         {pc ? <WindowsSteps /> : null}
         {mac ? <MacSteps /> : null}
+
+        {containers ? <VpnInAContainer folder={containers} /> : null}
 
         <section className="sec">
           <div className="two mid app2">

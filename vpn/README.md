@@ -95,6 +95,8 @@ sudo apt remove iogrid-vpn       # leaves only the number of this computer; "pur
 
 Where there is no package of ours (Arch, Alpine), the program makes itself a service of systemd or OpenRC: `sudo ./iogrid-vpn install`, and `sudo iogrid-vpn uninstall`. It is one file that needs no library, for amd64 and arm64, and Linux 5.12 or newer.
 
+For some containers of a computer, and not for all of it, the same program is [an image for Docker and Podman](../installer/README.md#the-vpn-as-a-container) ([ADR 0035](../docs/adr/0035-the-vpn-as-a-container.md)). What is different there is in the files `container*.go` and in [`keeper/`](./keeper).
+
 The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
 
 **Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. Restart the computer to get it back; the VPN is off then.
@@ -105,7 +107,7 @@ The table of the Mac is true here too. What is different:
 |---|---|
 | The way into the tunnel | rules of our own (`ip rule` 5200 to 5209) lead into a table of routes of our own (26983). The person's routes, also the default route, are not touched, and a route that the network sends along counts for nothing |
 | The firewall | two tables of nftables of our own, `inet iogrid-vpn` and a small `arp iogrid-vpn`, and no iptables. They belong to the service: no other program can change or empty them, and Linux takes them away when the service ends, in whatever way |
-| Who is in the same network | does not learn our address in the tunnel, and what he sends to it is thrown away. So he cannot speak into a connection (CVE-2019-14899) |
+| Who is in the same network | does not learn our address in the tunnel, and what he sends to it is thrown away. So he cannot speak into a connection (CVE-2019-14899). An answer about a name that he sends to the computer's own address is thrown away too |
 | Every card that leads outside is closed | not only the one with the internet. What is not known is closed too |
 | Names | where systemd-resolved runs it hears that our name servers are for everything. Else `/etc/resolv.conf` changes its place with a file of ours in one step, and what was there, a file or a link, comes back whole |
 | The person's containers and virtual machines | go through the tunnel, and their questions for names too, whatever name server they were told. They need a network inside this computer, as Docker, Podman and libvirt make one |
@@ -152,6 +154,8 @@ bash test/on-qemu.sh ubuntu                                                 # wi
 bash test/on-qemu.sh debian                                                 # without
 bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
 ```
+
+For the container it is [`installer/test/vpn-container.sh`](../installer/test/vpn-container.sh).
 
 ## Windows
 

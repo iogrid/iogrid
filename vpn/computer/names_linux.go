@@ -174,12 +174,23 @@ func (n *names) makeRoom() error {
 func (n *names) before() string {
 	isFirst := isTheirs(n.first)
 	switch {
-	case isTheirs(n.aside) && (!isFirst || n.beside()):
+	case isTheirs(n.aside) && (!isFirst || n.beside() || sameWriter(n.aside, n.first)):
 		return n.aside
 	case isFirst:
 		return n.first
 	}
 	return ""
+}
+
+// sameWriter: both files begin with the same remark, so the program of the network has written both, the newer one in
+// another network. That one counts.
+func sameWriter(a, b string) bool {
+	first := func(path string) string {
+		text, _ := os.ReadFile(path)
+		line, _, _ := strings.Cut(string(text), "\n")
+		return line
+	}
+	return strings.HasPrefix(first(a), "#") && first(a) == first(b)
 }
 
 // mend: after a power cut our place can be empty, or hold something that is no text. Then what was there comes back.

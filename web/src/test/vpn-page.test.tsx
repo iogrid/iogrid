@@ -219,6 +219,20 @@ describe("the package for Windows", () => {
   });
 });
 
+it("has the container only when its files are there, with the commands of the guide, which are the tested ones", async () => {
+  expect(part(await open(), "containers")).toBeNull();
+  cleanup();
+  vi.stubEnv("IOGRID_VPN_CONTAINER_FOLDER_URL", "https://releases.iogrid.org/latest");
+  const place = part(await open(), "containers");
+
+  const guide = readFileSync(path.join(process.cwd(), "../installer/README.md"), "utf8");
+  const [load, run] = [...guide.split("\n## The VPN as a container\n")[1].matchAll(/```bash\n([^]*?)\n```/g)].map((block) => block[1].replace(/ \\\n */g, " ").split("\n"));
+  const codes = [...place.querySelectorAll(".codeb")].map((code) => code.textContent);
+  expect(codes).toEqual([load.join(" && "), ...run]);
+  for (const words of ["--network container:vpn --cap-drop NET_RAW", "network_mode: service:vpn", "docker exec vpn iogrid-vpn off"]) expect(place).toHaveTextContent(words);
+  expect(guide).toContain("`--network container:vpn --cap-drop NET_RAW`");
+});
+
 describe("the first button", () => {
   it.each([
     ["a Mac", MAC, "Download for Mac", PKG, "macOS 13 or later, with an Apple or an Intel chip."],

@@ -52,6 +52,20 @@ export function windowsVpnDownloadUrl(): string {
   return pressedOn("IOGRID_WINDOWS_VPN_DOWNLOAD_URL");
 }
 
+/** The folder with the images for Docker and Podman (installer/container), with a slash at the end. Empty: no page speaks of them. */
+export function containerFolderUrl(): string {
+  return folder("IOGRID_CONTAINER_FOLDER_URL");
+}
+
+/** The same for the images with the VPN alone. */
+export function vpnContainerFolderUrl(): string {
+  return folder("IOGRID_VPN_CONTAINER_FOLDER_URL");
+}
+
+function folder(setting: string): string {
+  return pressedOn(setting).replace(/([^/])\/*$/, "$1/");
+}
+
 /**
  * Whether the installers fetch a program with a switch for each service, which version 0.1.7 is the
  * first to have. Until that one is out the pages keep the sentences of src/content/before-switches.ts.
