@@ -1,11 +1,16 @@
 package io.iogrid.vpn.tunnel
 
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.net.VpnService
+import android.os.Binder
 import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.ServiceCompat
@@ -110,6 +115,13 @@ class TunnelService : VpnService(), Ground {
     /** The last start that the driver has heard of. */
     private var heard = 0
 
+    /** The other process holds this one. It ends with this process, in whatever way. */
+    private val life = Binder()
+    private val keeping = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
+        override fun onServiceDisconnected(name: ComponentName) = Unit
+    }
+
     override fun onCreate() {
         super.onCreate()
         choices = Choices.of(this)
@@ -117,6 +129,7 @@ class TunnelService : VpnService(), Ground {
         ways = Ways.of(this)
         driver = Driver(this, Engine, scope)
         Vpn.running = this
+        bindService(Intent(this, Keeper::class.java).putExtras(Bundle().apply { putBinder(Keeper.LIFE, life) }), keeping, BIND_AUTO_CREATE)
         scope.launch { ways.best.filterNotNull().distinctUntilChanged().drop(1).collect { driver.moved() } }
         scope.launch {
             var last = Report()
@@ -142,13 +155,15 @@ class TunnelService : VpnService(), Ground {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val isAsked = intent?.action == GO
-        // Without an order: Android has ended the app to get room and starts it again.
-        if (intent == null && !choices.isWanted && !isAlwaysOn) {
+        // Android wants to see the notification of everybody who was started for the foreground, also of one who goes at once.
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0
+        ServiceCompat.startForeground(this, Notice.ID, Notice.of(this, Vpn.report.value), type)
+        // Without an order of a person: the app was ended and is started again, by Android or by the Keeper.
+        if ((intent == null || intent.action == AGAIN) && !choices.isWanted && !isAlwaysOn) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0
-        ServiceCompat.startForeground(this, Notice.ID, Notice.of(this, Vpn.report.value), type)
         choices.isWanted = true
         scope.launch {
             heard = startId
@@ -180,6 +195,7 @@ class TunnelService : VpnService(), Ground {
 
     override fun onDestroy() {
         scope.cancel()
+        unbindService(keeping)
         if (Vpn.running === this) Vpn.over(driver.report.value)
         super.onDestroy()
     }
@@ -242,5 +258,6 @@ class TunnelService : VpnService(), Ground {
 
     companion object {
         const val GO = "io.iogrid.vpn.GO"
+        const val AGAIN = "io.iogrid.vpn.AGAIN"
     }
 }

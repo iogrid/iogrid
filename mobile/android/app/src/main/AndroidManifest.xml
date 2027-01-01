@@ -49,6 +49,11 @@
         </service>
 
         <service
+            android:name=".tunnel.Keeper"
+            android:exported="false"
+            android:process=":keeper" />
+
+        <service
             android:name=".tunnel.SwitchTile"
             android:exported="true"
             android:icon="@drawable/ic_switch"
