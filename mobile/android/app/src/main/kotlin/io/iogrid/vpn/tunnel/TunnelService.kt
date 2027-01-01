@@ -1,6 +1,5 @@
 package io.iogrid.vpn.tunnel
 
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -81,7 +80,7 @@ object Vpn {
         running?.let { return it.leave(null) }
         // After a fall the notification is there before the service is. That one reads this when it comes, and goes.
         Choices.of(context).isWanted = false
-        context.getSystemService(NotificationManager::class.java).cancel(Notice.ID)
+        Notice.clear(context)
     }
 
     /** Goes on where nobody has switched it off and nothing of it is there any more. */
