@@ -71,6 +71,7 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | A network that says nothing at all for two minutes, without a page, while the VPN is on | it says so after 33 s and does not say "on" before somebody answers; the firewall stays closed. Back 3 s after the network |
 | The service stands still for 20 s, as in a sleep, and the computer is in the hotel afterwards | it says so after 22 s; at home again, it is on at once |
 | Another account knocks at the socket twelve times at once, without an end | the person and root are heard each time, and it goes off. Where the socket was open to everybody, "off" did not reach the service |
+| The name servers that the person or the network has set, as another VPN copies them to put them back later | while the VPN is on they are as before: ours are an entry of their own, in memory |
 | Another person at the screen | off within five seconds; the one who switched it on may sign out and in again |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
 | An update over a service that hangs, and the new one does not start | it says so after about 10 s, and the network is as without a VPN |

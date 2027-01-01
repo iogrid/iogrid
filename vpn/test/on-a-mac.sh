@@ -30,6 +30,13 @@ comes() { # <seconds> <state and reason>: waits for them
   local n; for ((n = 0; n < $1 * 2; n++)); do [ "$(field state) $(field reason)" = "$2" ] && echo "after $((n / 2)) s" && return; sleep 0.5; done; return 1
 }
 own_connection() { [ "$(field state) $(field since)" = "connecting " ] && [ -n "$(field reason)" ]; } # it is wanted, and for now it is not there
+# What another VPN may take a copy of, to put it back when it ends: the name servers that the person or the network has set.
+settings() {
+  local all s; s=$(scutil <<<"show State:/Network/Global/IPv4" | awk '/PrimaryService/{print $3}')
+  for all in "State:/Network/Service/$s/DNS" "Setup:/Network/Service/$s/DNS"; do scutil <<<"show $all"; done
+  networksetup -listallnetworkservices | tail -n +2 | while read -r s; do networksetup -getdnsservers "${s#\*}"; done
+  sudo shasum /Library/Preferences/SystemConfiguration/preferences.plist /etc/hosts
+}
 our_rules() { sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null; } # in the firewall
 serves() { sudo pkill "-$1" -f 'io.iogrid.vpn serve'; }
 me=$(id -un)
@@ -68,7 +75,7 @@ servers=$(scutil --dns | awk '/nameserver\[/{print $3}' | sort -u | awk '{printf
 names="dst port 53 or dst port 853 or (dst port 443 and (${servers:-dst host 1.1.1.1}))"
 watch names.txt "$names"; dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; unwatch
 check "without the VPN a name is seen at the card, so the look below can see one" grep -q ' IP' build/names.txt
-network >build/before.txt
+network >build/before.txt; settings >build/settings.txt
 
 part "what needs a tunnel of the test's own"
 CGO_ENABLED=0 go test -c -o build/on-a-mac ./computer && sudo env ON_A_MAC_TO_THROW_AWAY=yes build/on-a-mac -test.v -test.run OnAMac
@@ -95,6 +102,11 @@ check "a website sees another address" isnt "$there" "$home"
 read -r root _ < <(asks root); check "root goes out there too" same "$root" "$there"
 read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
 network | diff build/before.txt - | head -60; sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules -v 2>/dev/null
+
+part "the settings of the person"
+settings >build/settings-on.txt
+check "the name servers in them are those of before, for whoever takes a copy now" cmp build/settings.txt build/settings-on.txt
+diff build/settings.txt build/settings-on.txt
 
 part "nothing goes past the tunnel"
 watch past.txt "src host $(ipconfig getifaddr "$card") and not dst host $router and (tcp[tcpflags] & tcp-syn != 0 or udp dst port 443)"
