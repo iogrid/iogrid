@@ -20,6 +20,8 @@ WORKDIR /src
 COPY coordinator/shared /src/coordinator/shared
 COPY coordinator/internal /src/coordinator/internal
 COPY coordinator/services/vpn-svc /src/coordinator/services/vpn-svc
+COPY vpn/go.mod vpn/go.sum /src/vpn/
+COPY vpn/inside /src/vpn/inside
 
 WORKDIR /src/coordinator/services/vpn-svc
 RUN --mount=type=cache,target=/root/.cache/go-build \

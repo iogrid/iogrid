@@ -44,7 +44,8 @@ type Store interface {
 	Device(ctx context.Context, id string) (Device, error)
 	Devices(ctx context.Context, account string) ([]Device, error)
 	Remove(ctx context.Context, account, id string) error
-	// RemoveAll removes all devices of an account, and the codes that wait for one. It returns which devices.
+	// RemoveAll removes all devices of an account, the codes that wait for one, and how long its computers were there for
+	// others. It returns which devices.
 	RemoveAll(ctx context.Context, account string) (ids []string, err error)
 	Seen(ctx context.Context, id string) error
 }
@@ -136,6 +137,9 @@ func (p Postgres) Remove(ctx context.Context, account, id string) error {
 func (p Postgres) RemoveAll(ctx context.Context, account string) (ids []string, err error) {
 	// The codes first: a device that comes in with one at this moment is through before, or finds none.
 	if _, err := p.Pool.Exec(ctx, `DELETE FROM vpn_way_codes WHERE account_id = $1`, account); err != nil {
+		return nil, err
+	}
+	if _, err := p.Pool.Exec(ctx, `DELETE FROM vpn_way_shared WHERE account_id = $1`, account); err != nil {
 		return nil, err
 	}
 	rows, err := p.Pool.Query(ctx, `DELETE FROM vpn_way_devices WHERE account_id = $1 RETURNING id::text`, account)

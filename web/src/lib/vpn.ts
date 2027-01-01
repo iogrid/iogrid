@@ -40,6 +40,29 @@ export interface VpnDevice {
   today: number;
 }
 
+/** What goes on with the homes of a person that people at our VPN go out through (docs/adr/0033). */
+export const VPN_SHARES = "/api/v1/vpn/shares";
+
+/** The answer of `GET /api/v1/vpn/shares` (gateway-bff, vpn_shares.go). Only `on` is there while that is not open. */
+export interface VpnShares {
+  on: boolean;
+  computers?: SharedComputer[];
+  /** How long one of them was there within these days, and whether that is enough for a month of the VPN for nothing. */
+  month?: { minutes: number; needs_minutes: number; days: number; enough: boolean };
+}
+
+export interface SharedComputer {
+  id: string;
+  /** Its country is known, and does not forbid it. */
+  offered: boolean;
+  /** "off" is also what nobody knows, of a computer that is silent. */
+  state: "on" | "waits" | "off";
+  waits?: string;
+  /** How many people it takes at once, and how many are there. */
+  takes: number;
+  guests: number;
+}
+
 export type Kind = "iPhone" | "iPad" | "Mac";
 /** What can be in front of somebody: a device of Apple, or a computer with Linux or Windows. */
 export type Here = Kind | "Linux" | "Windows";

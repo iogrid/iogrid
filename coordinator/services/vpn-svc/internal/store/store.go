@@ -436,6 +436,7 @@ type Session struct {
 	CustomerID      uuid.UUID
 	Region          string
 	AskedKind       string // the kind of provider that the customer wants, "" for any
+	ThroughHome     bool   // its computer is somebody's at home who shares the line (AddGuest)
 	PrimaryProvider uuid.UUID
 	CurrentProvider uuid.UUID
 	State           pb.VpnSessionState

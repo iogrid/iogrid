@@ -389,8 +389,9 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
     <>
       <p className="h3">{atMost(buys.price)} GRID for 30 days</p>
       <p className="soft" style={{ marginTop: 8 }}>
-        It comes from {from}.
-        {buys.left === null ? null : (
+        {/* Only whoever shares their internet gets a month for nothing (docs/adr/0033). */}
+        {buys.price === 0n ? "You share your internet, so this month costs you nothing." : `It comes from ${from}.`}
+        {buys.left === null || buys.price === 0n ? null : (
           <>
             {" "}
             Then {team ? "it has" : "you have"} <b className="num">{atMost(buys.left)} GRID</b>.

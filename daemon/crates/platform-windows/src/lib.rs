@@ -107,6 +107,54 @@ fn in_table(table: &[u8]) -> (u8, String) {
     (case, maker)
 }
 
+/// The router behind which this computer reaches the internet, and its hardware address. It can take some seconds when
+/// the router does not answer.
+#[cfg(target_os = "windows")]
+pub fn router() -> Option<(std::net::Ipv4Addr, [u8; 6])> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetBestRoute, SendARP, MIB_IPFORWARDROW,
+    };
+    // An address of the documentation, which nobody has. Nothing is sent there. Both calls want the four bytes as they
+    // stand in a packet.
+    let outside = u32::from_ne_bytes([192, 0, 2, 1]);
+    // SAFETY: a plain struct of numbers, for which zeros are a value.
+    let mut way: MIB_IPFORWARDROW = unsafe { std::mem::zeroed() };
+    // SAFETY: `way` is owned, and the call writes one such struct.
+    if unsafe { GetBestRoute(outside, 0, &mut way) } != 0 {
+        return None;
+    }
+    let gateway = way.dwForwardNextHop;
+    if gateway == 0 {
+        return None;
+    }
+    // The call wants a buffer of whole words.
+    let (mut mac, mut length) = ([0u32; 2], 8);
+    // SAFETY: `mac` is owned and has the eight bytes that `length` says; the call writes no more than that.
+    let failed = unsafe { SendARP(gateway, 0, mac.as_mut_ptr().cast(), &mut length) };
+    let [a, b, c, d] = mac[0].to_ne_bytes();
+    let [e, f, ..] = mac[1].to_ne_bytes();
+    let mac = [a, b, c, d, e, f];
+    let known = failed == 0 && length == 6 && mac != [0; 6];
+    known.then(|| (gateway.to_ne_bytes().into(), mac))
+}
+
+/// Whether this computer runs on its battery, or nobody knows that, and whether it has one.
+#[cfg(target_os = "windows")]
+pub fn power() -> (bool, bool) {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    const CHARGER: u8 = 1;
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    // SAFETY: a plain struct of numbers, for which zeros are a value.
+    let mut is: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `is` is owned, and the call writes one such struct.
+    if unsafe { GetSystemPowerStatus(&mut is) } == 0 {
+        return (true, true);
+    }
+    let has_battery = is.BatteryFlag == UNKNOWN || is.BatteryFlag & NO_BATTERY == 0;
+    (has_battery && is.ACLineStatus != CHARGER, has_battery)
+}
+
 /// True if this binary was compiled for Windows.
 pub const fn is_supported() -> bool {
     cfg!(target_os = "windows")

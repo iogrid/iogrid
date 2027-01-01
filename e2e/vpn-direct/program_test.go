@@ -18,7 +18,8 @@ import (
 func TestTheProgramOfALaptop(t *testing.T) {
 	s := setUp(t, nil, nil, 0)
 	program := filepath.Join(t.TempDir(), "iogrid-vpn")
-	if out, err := exec.Command("go", "build", "-o", program, "github.com/iogrid/iogrid/vpn/cmd/iogrid-vpn").CombinedOutput(); err != nil {
+	// In its own module, which knows what the program needs.
+	if out, err := exec.Command("go", "build", "-C", filepath.Join("..", "..", "vpn"), "-o", program, "./cmd/iogrid-vpn").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	state := filepath.Join(t.TempDir(), "state.json")

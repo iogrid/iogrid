@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Frame } from "@/components/layout/frame";
 import { Macs } from "@/components/macs/macs";
-import { ownerTermsVersion } from "@/content/owner-terms";
+import { ownerTermsVersion, TERMS_FOR_PROGRAMS } from "@/content/owner-terms";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
 import { CHANGES, machineName, PAUSED_HERE, UPDATES } from "@/lib/machine";
@@ -71,6 +71,7 @@ let programs: Record<string, MachineProgram> | undefined;
 let builds: EarningBuild[];
 let states: Record<string, object>;
 let vpn: object;
+let shares: object;
 let terms: OwnerTerms | undefined;
 const get = vi.fn(async (path: string) => {
   const [at, asked] = path.split("?");
@@ -79,6 +80,7 @@ const get = vi.fn(async (path: string) => {
     return { has_provider: providers.length > 0, providers, running, macs, programs, terms, state: states[id] ?? null };
   }
   if (at === "/api/v1/vpn/home") return vpn;
+  if (at === "/api/v1/vpn/shares") return shares;
   if (at === "/api/v1/provide/earnings/builds") return { builds, more: false };
   if (at === "/api/v1/provide/earnings") {
     return { network: "devnet", share: 85, earned: sum(78), held: sum(0), waiting: sum(8), payable: sum(70), in_payout: sum(0), paid: sum(0), stopped: false, payouts: [] };
@@ -98,6 +100,7 @@ beforeEach(() => {
   builds = [];
   states = {};
   vpn = { on: false };
+  shares = { on: false };
   terms = undefined;
   post.mockResolvedValue({});
   del.mockResolvedValue(undefined);
@@ -111,11 +114,11 @@ afterEach(() => {
 });
 
 const passes = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
-async function open({ id, switches = true }: { id?: string; switches?: boolean } = {}) {
+async function open({ id, switches = true, homes = true }: { id?: string; switches?: boolean; homes?: boolean } = {}) {
   cleanup();
   render(
     <Frame me="Sam">
-      <Macs id={id} switches={switches} />
+      <Macs id={id} switches={switches} version={ownerTermsVersion(switches, homes)} />
     </Frame>,
   );
   await passes();
@@ -365,7 +368,7 @@ describe("a Windows PC", () => {
     macs = {};
     await open();
     expect(within(page()).queryByRole("switch")).toBeNull();
-    expect(page()).toHaveTextContent("Share this computerNothing runs on a Windows or Linux computer yet, so there is nothing to switch on.");
+    expect(page()).toHaveTextContent("Share this computerioGrid brings no work to a Windows or Linux computer yet, so there is nothing to switch on here.");
     expect(page()).toHaveTextContent("Its turn comes with the programs of other people. That is not open yet.");
     expect(screen.getByTestId("line")).toHaveTextContent("Not open yet");
   });
@@ -673,9 +676,88 @@ describe("what it may do", () => {
   });
 });
 
+describe("a home that people at our VPN go out through", () => {
+  const line = () => screen.getByTestId("line");
+  const sharing = (more: object = {}, month: object = {}) => ({
+    on: true,
+    computers: [{ id: MAC, offered: true, state: "on", takes: 5, guests: 0, ...more }],
+    month: { minutes: 150, needs_minutes: 1440, days: 7, enough: false, ...month },
+  });
+  const its = () => within(line()).getByRole("switch", { name: "Share my internet, Mac mini" });
+
+  it.each<[object, RegExp]>([
+    [{}, /On\. Nobody uses it just now\..*Your home was there for 2 of 24 hours within 7 days\./],
+    [{ guests: 1 }, /One person at our VPN uses it now\./],
+    [{ guests: 3 }, /3 people at our VPN use it now\./],
+    [{ state: "waits", waits: "datacenter" }, /nobody comes: the address of its internet counts as one of a data center/],
+    [{ state: "waits", waits: "battery" }, /It waits until it is on its charger\./],
+    [{ state: "waits", waits: "elsewhere" }, /not in the network in which you said yes/],
+    [{ state: "waits", waits: "month" }, /what you allow in one is used up/],
+    [{ state: "waits", waits: "paused" }, /because this computer is paused/],
+    [{ state: "waits", waits: "new word" }, /It is on, and waits for a moment\./],
+  ])("says what goes on there: %o", async (more, words) => {
+    shares = sharing(more);
+    await open();
+    expect(line()).toHaveTextContent(words);
+    expect(its()).toBeChecked();
+    expect(line()).toHaveTextContent("Whether you may share your line depends on your country and your contract. You decide.");
+  });
+
+  it("says when a month of the VPN costs nothing", async () => {
+    shares = sharing({}, { enough: true });
+    await open();
+    expect(line()).toHaveTextContent("A month of the VPN costs you nothing now, once in 30 days.");
+    expect(within(line()).getByRole("link", { name: "Take your month" })).toHaveAttribute("href", "/balance/vpn");
+  });
+
+  it("is ended from anywhere, after one question", async () => {
+    shares = sharing({ guests: 2 });
+    await open();
+    await settles(its());
+    fireEvent.click(its());
+    await passes();
+    expect(del).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveTextContent("It ends at once, for everybody who goes out through your home now.");
+    shares = sharing({ state: "off", takes: 0 });
+    await press("Stop it");
+    expect(del).toHaveBeenCalledWith(`/api/v1/vpn/shares/${MAC}`);
+    expect(said()).toContain("Nobody goes out through Mac mini any more.");
+    expect(within(line()).queryByRole("switch")).toBeNull();
+    expect(line()).toHaveTextContent(/Off.*Switching it on works only at the computer itself.*“Choose what this Mac does for others”/);
+  });
+
+  it("is kept off for a computer that is silent", async () => {
+    providers = [mac({ status: "PROVIDER_STATUS_OFFLINE", lastSeenAt: ago(600) })];
+    shares = sharing({ state: "off", takes: 0 });
+    await open();
+    expect(line()).toHaveTextContent("It is silent, so nobody goes out through it now.");
+    await press("Keep it off when it comes back");
+    await press("Stop it");
+    expect(del).toHaveBeenCalledWith(`/api/v1/vpn/shares/${MAC}`);
+  });
+
+  it.each([
+    ["PLATFORM_WINDOWS", "Windows 11", '& "$env:ProgramFiles\\iogrid\\iogridd.exe" configure --share-my-internet yes'],
+    ["PLATFORM_LINUX", "Debian 13", "iogridd configure --share-my-internet yes"],
+  ])("is switched on with one line at %s", async (platform, osVersion, command) => {
+    providers = [mac({ hostInfo: { platform, osVersion }, capabilities: {}, buildCheck: undefined })];
+    macs = {};
+    shares = sharing({ state: "off", takes: 0 });
+    await open();
+    expect(line()).toHaveTextContent(command);
+  });
+
+  it("is not offered where the law does not allow it", async () => {
+    shares = sharing({ state: "off", takes: 0, offered: false });
+    await open();
+    expect(line()).toHaveTextContent(/Not where it is.*The law there forbids it or asks for a permit/);
+    expect(line()).not.toHaveTextContent("Switching it on");
+  });
+});
+
 describe("the new terms for owners", () => {
   const card = () => screen.queryByTestId("new-terms");
-  const NOW = ownerTermsVersion(true);
+  const NOW = ownerTermsVersion(true, true);
   const AT_TERMS = "/api/v1/provide/terms";
 
   it("are asked about once, and a yes switches nothing on", async () => {
@@ -713,6 +795,13 @@ describe("the new terms for owners", () => {
     expect(post).toHaveBeenLastCalledWith(AT_TERMS, { version: NOW, yes: true });
     await passes();
     expect(page()).not.toHaveTextContent("You have not agreed to the new ones");
+  });
+
+  it.each([[true], [false]])("ask nobody again who answered the ones that named AI and programs, with homes: %s", async (homes) => {
+    terms = { accepted: TERMS_FOR_PROGRAMS, answered: TERMS_FOR_PROGRAMS };
+    await open({ homes });
+    expect(card()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agree to the new terms" })).toBeNull();
   });
 
   it("stay there when the answer could not be kept", async () => {
@@ -853,14 +942,14 @@ describe("a computer that may be one he has already", () => {
 describe("our look at it", () => {
   const box = () => screen.queryByTestId("ask-us");
 
-  it.each([[true], [false]])("is asked for with the terms that he reads there: %s", async (switches) => {
+  it.each([[true, true], [true, false], [false, false]])("is asked for with the terms that he reads there: %s, %s", async (switches, homes) => {
     providers = [mac({ buildCheck: {} })];
-    await open({ switches });
+    await open({ switches, homes });
     expect(headline()).toBe("Mac mini waits for our look.");
     expect(box()).toHaveTextContent("you do not look into the apps and data of the people who use it, and you keep none of them");
     expect(within(box()!).getByRole("link", { name: "terms for owners" })).toHaveAttribute("href", "/terms#owners");
     await press(/^Ask us to look/);
-    expect(post).toHaveBeenCalledWith(`${AT}/build-check`, { terms: ownerTermsVersion(switches) });
+    expect(post).toHaveBeenCalledWith(`${AT}/build-check`, { terms: ownerTermsVersion(switches, homes) });
   });
 
   it("can be asked for while it still gets ready", async () => {

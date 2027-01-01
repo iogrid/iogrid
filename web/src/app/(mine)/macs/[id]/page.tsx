@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 
 import { Macs } from "@/components/macs/macs";
-import { programHasSwitches } from "@/lib/hosts";
+import { ownerTermsVersion } from "@/content/owner-terms";
+import { homesArePlaces, programHasSwitches } from "@/lib/hosts";
 import { signedIn } from "@/lib/signed-in";
 
 export const metadata: Metadata = { title: "My computer" };
@@ -10,5 +11,6 @@ export const metadata: Metadata = { title: "My computer" };
 export default async function MacPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   await signedIn(`/macs/${encodeURIComponent(id)}`);
-  return <Macs id={id} switches={programHasSwitches()} />;
+  const switches = programHasSwitches();
+  return <Macs id={id} switches={switches} version={ownerTermsVersion(switches, homesArePlaces())} />;
 }
