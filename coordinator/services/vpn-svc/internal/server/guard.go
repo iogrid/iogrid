@@ -33,6 +33,8 @@ type Access struct {
 	Traffic Traffic
 	// Months uses paid months. nil: there are no such routes.
 	Months Months
+	// Stops says whose VPN an administrator has stopped. nil: nobody's, and there are no such routes.
+	Stops Stops
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -47,11 +49,16 @@ type Access struct {
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider
 //	*    customers/{id}/...             that customer
-//	GET  operator/...                   only services of ours (gateway-bff, for an administrator)
+//	*    operator/...                   only services of ours (gateway-bff, for an administrator)
+//
+// A customer whose VPN is stopped reads his plan and his sessions and can end them, and gets nothing else.
 //
 // Every other route, including ones added later, needs the service token.
 func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, access Access) error {
 	var err error
+	if access.Stops != nil && validator != nil {
+		validator = stopping{validator, access.Stops}
+	}
 	h.Group(func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +71,10 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
-			MountMonths(r, st, validator, access.Months, logger)
+			MountMonths(r, st, validator, access.Months, access.Stops, logger)
+		}
+		if access.Stops != nil {
+			MountStops(r, access.Stops)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)
@@ -115,9 +125,16 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			}
 			mine = func(s *store.Session) bool { return s.CurrentProvider.String() == provider }
 		} else {
-			customer, ok := a.customer(w, r)
+			customer, key, ok := a.customer(w, r)
 			if !ok {
 				return false
+			}
+			looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
+			if !looksOrEnds {
+				if err := mayConnect(r.Context(), a.Stops, key); err != nil {
+					respondFault(w, r, err)
+					return false
+				}
 			}
 			mine = func(s *store.Session) bool { return s.CustomerID == customer }
 		}
@@ -142,7 +159,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		return ok
 
 	case len(p) >= 2 && p[0] == "customers":
-		id, ok := a.customer(w, r)
+		id, _, ok := a.customer(w, r)
 		if named, _ := uuid.Parse(p[1]); ok && named != id {
 			svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your account")
 			return false
@@ -154,23 +171,23 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 }
 
 // customer returns the account the request's API key belongs to.
-func (a Access) customer(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+func (a Access) customer(w http.ResponseWriter, r *http.Request) (uuid.UUID, Key, bool) {
 	if a.Customers == nil {
 		svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
-		return uuid.Nil, false
+		return uuid.Nil, Key{}, false
 	}
-	if key := apiKey(r); key != "" {
-		_, customer, _, err := a.Customers.Validate(r.Context(), key)
+	if raw := apiKey(r); raw != "" {
+		key, err := a.Customers.Validate(r.Context(), raw)
 		if err != nil && !errors.Is(err, errInvalidKey) {
 			respondFault(w, r, err)
-			return uuid.Nil, false
+			return uuid.Nil, Key{}, false
 		}
-		if id, idErr := uuid.Parse(customer); err == nil && idErr == nil && id != uuid.Nil {
-			return id, true
+		if id, idErr := uuid.Parse(key.Customer); err == nil && idErr == nil && id != uuid.Nil {
+			return id, key, true
 		}
 	}
 	svcauth.Error(w, http.StatusUnauthorized, "unauthenticated", "a valid API key is required")
-	return uuid.Nil, false
+	return uuid.Nil, Key{}, false
 }
 
 // apiKey reads the key from "Authorization: Bearer" (CLI, SDK) or X-API-Key

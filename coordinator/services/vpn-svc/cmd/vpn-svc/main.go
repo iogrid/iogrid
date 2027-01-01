@@ -14,6 +14,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,6 +26,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/server"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
@@ -122,6 +124,7 @@ func main() {
 	// without it (or without IOGRID_SERVICE_TOKEN) no provider can connect.
 	serviceToken := svcauth.FromEnv(logger)
 	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken, providerauth.KindBandwidth)
+	billingURL := os.Getenv("BILLING_SVC_URL")
 	access := server.Access{ServiceToken: serviceToken, ProviderKeys: computers.Key, Held: computers.Held, HeldNow: computers.HeldNow}
 	if pool != nil {
 		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})
@@ -130,13 +133,22 @@ func main() {
 			os.Exit(1)
 		}
 		defer counts.Close()
-		access.Traffic = store.NewTraffic(counts)
+		traffic := store.NewTraffic(counts)
+		access.Traffic = traffic
+		access.Stops = store.NewStops(pool)
 		access.Kept = store.Kept(pool)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
 		go store.ForgetEveryHour(ctx, counts, logger)
+		if billingURL != "" {
+			raise := goal.Billing(billingURL, serviceToken)
+			go traffic.Goal().Watch(ctx, logger, raise)
+			// The first look comes after five minutes: by then every computer has spoken to this new pod.
+			go goal.Every(ctx, 5*time.Minute, logger, "nobody hears whether the VPN has an exit", func(ctx context.Context) error {
+				return traffic.TellOfExits(ctx, raise)
+			})
+		}
 	}
 	var validator server.APIKeyValidator
-	billingURL := os.Getenv("BILLING_SVC_URL")
 	if billingURL != "" {
 		// #690 D1: register-on-first-use decorator — a fresh install's
 		// client-generated 16-digit account number self-registers (free

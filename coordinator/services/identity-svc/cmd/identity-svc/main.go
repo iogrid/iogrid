@@ -41,6 +41,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/db"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 	"github.com/iogrid/iogrid/coordinator/shared/health"
 	logpkg "github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
@@ -216,7 +217,7 @@ func main() {
 	serviceToken := svcauth.FromEnv(logger)
 	var alarm func(ctx context.Context, kind, reference, text string) error
 	if url := strings.TrimRight(os.Getenv("BILLING_SVC_URL"), "/"); url != "" {
-		alarm = guess.Billing(url, serviceToken)
+		alarm = goal.Billing(url, serviceToken)
 	} else {
 		logger.Error("BILLING_SVC_URL is not set: nobody hears when sign-in codes are guessed")
 	}

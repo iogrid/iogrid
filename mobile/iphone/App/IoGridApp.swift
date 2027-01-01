@@ -77,6 +77,9 @@ enum Pictures {
             Pass.shared.play(isPaid: false)
             open(.wallet)
         case "used-up": vpn.play(.off, at: place, problem: .shareUsed)
+        case "stopped":
+            vpn.play(.off, at: place, problem: .stopped)
+            Pass.shared.play(isPaid: false, stopped: "Spam was sent from this connection.")
         case "code":
             Wallet.shared.play(email: nil, asked: "you@example.org")
             open(.wallet)

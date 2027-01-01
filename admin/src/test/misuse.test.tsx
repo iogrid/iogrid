@@ -82,6 +82,7 @@ describe("how a report stands", () => {
   it.each([
     [{}, "It is open."],
     [{ did: ["computer"] }, "We stopped a computer. It is open."],
+    [{ did: ["vpn", "vpn", "customer"] }, "We stopped a customer. It is open."],
     [{ did: ["computer", "customer", "answered"], ended_at: "2027-01-02T09:00:00Z", ended_how: "answered" }, "We stopped a computer and a customer. Answered on 2 Jan 2027."],
     [{ did: ["nothing"], ended_at: "2027-01-02T09:00:00Z", ended_how: "nothing" }, "Ended on 2 Jan 2027: nothing had to be done."],
   ] as [Partial<Misuse>, string][])("%j", (more, words) => expect(standingOf(report(more))).toBe(words));
@@ -94,10 +95,28 @@ describe("who used the computer, and what that says", () => {
     expect(users[0]).toMatchObject({ workspaces: [HOME, WORK], used: [{ what: "vpn", times: 2, first: at(12, 2), last: at(12, 20), open: false }, { what: "ios_build", times: 1 }] });
   });
 
+  it("says of a proxy connection that it is open only when it was seen to begin", () => {
+    const open = (o: WorkOrder) => usersOf({ connections: [], orders: [o] })[0]!.used[0]!.open;
+    expect(open(order(WORK, "bandwidth", 3))).toBe(true);
+    expect(open(order(WORK, "bandwidth", 3, 8))).toBe(false);
+    expect(open({ ...order(WORK, "bandwidth", 3), began: undefined })).toBe(false);
+  });
+
   const said = (e: Exit) => canSay(e, usersOf({ connections: e.computers.flatMap((c) => c.connections), orders: e.computers.flatMap((c) => c.orders) }, [SAMS])).join(" ");
   it("never names one of several", () => {
     expect(said(exit(computer({ connections: [vpn(SAM, 1, 2), vpn(PHONE, 1, 2)] })))).toContain("2 customers used it at that time. Nobody can say which of them it was.");
     expect(said(exit(computer({ connections: [vpn(SAM, 1, 2)], more: true })))).toContain("At least 1 customer used it at that time. Nobody can say");
+  });
+  // Before the end of a proxy connection was written down, one of more than an hour is not in the answer.
+  it("does not point at the only one who is known when others can be missing", () => {
+    const unsure = (e: Exit) => said({ ...e, proxy_unsure: true });
+    const one = unsure(exit(computer({ connections: [vpn(SAM, 1, 2)] })));
+    expect(one).toContain("At least 1 customer used it at that time. Nobody can say");
+    expect(one).toContain("for more than an hour can be missing here");
+    expect(one).not.toContain("points at them");
+    expect(unsure(exit(computer()))).toContain("No customer is written down for that time. For all or a part of that time");
+    expect(said(exit(computer()))).not.toContain("missing here");
+    expect(said({ ...exit(computer({ connections: [vpn(undefined, 1, 2)] })), forgotten: true, proxy_unsure: true })).not.toContain("missing here");
   });
   it("says that one alone is no proof, and that a home has one address", () => {
     const words = said(exit(computer({ connections: [vpn(SAM, 1, 2)] }), computer({ provider_id: id(7) })));
@@ -171,7 +190,7 @@ describe("one report", () => {
   it("stops every balance of a customer, and says how far it came", async () => {
     render(<OneMisuse id={REPORT} />);
     await screen.findByTestId("exit");
-    press("Stop the customer sam@example.com");
+    press("Stop the balance sam@example.com");
     write("Why", "Tried passwords of others.");
     post.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("billing-svc does not answer"));
     press("Stop it");
@@ -179,6 +198,42 @@ describe("one report", () => {
     press("Stop it");
     expect(await screen.findByText("The balances of the customer are stopped. Nothing new starts from them.")).toBeInTheDocument();
     expect(sent().map(([path]) => path)).toEqual([HOME, WORK, HOME, WORK].map((w) => `/${REPORT}/customers/${w}/stop`));
+  });
+
+  it("stops the VPN of a customer by every number of theirs, also of a phone without an account", async () => {
+    render(<OneMisuse id={REPORT} />);
+    await screen.findByTestId("exit");
+    press("Stop the VPN sam@example.com");
+    expect(screen.getByTestId("whom")).toHaveTextContent(
+      `It stops all that this person has: their account and their 2 workspaces ${HOME.slice(0, 8)} and ${WORK.slice(0, 8)}. Whoever else works there loses the VPN there too.`,
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent("Their open connections end within two minutes and no new one starts");
+    press("Stop it");
+    expect(sent()).toEqual([]);
+    write("What the customer reads", "Somebody tried passwords of others with it.");
+    post.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("vpn-svc does not answer"));
+    press("Stop it");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Only 1 of 3 numbers of this customer are changed for certain. Try it again: vpn-svc does not answer"));
+    press("Stop it");
+    expect(await screen.findByText("The VPN of the customer is stopped. They read why.")).toBeInTheDocument();
+    expect(sent().map(([path]) => path)).toEqual([SAM, HOME, SAM, HOME, WORK].map((w) => `/${REPORT}/vpn/${w}/stop`));
+    expect(sent()[0]![1]).toEqual({ reason: "Somebody tried passwords of others with it." });
+
+    expect(screen.queryByRole("button", { name: `Stop the balance Customer ${PHONE.slice(0, 8)}` })).toBeNull();
+    press(`Stop the VPN Customer ${PHONE.slice(0, 8)}`);
+    write("What the customer reads", "Somebody sent spam with it.");
+    press("Stop it");
+    await waitFor(() => expect(sent().at(-1)).toEqual([`/${REPORT}/vpn/${PHONE}/stop`, { reason: "Somebody sent spam with it." }]));
+  });
+
+  it("says that it may have been a member, and leads to the one who ordered", async () => {
+    answers[`/misuse/${REPORT}/exit`] = exit(computer({ orders: [{ ...order(HOME, "ios_build", 4), person: PHONE }, { ...order(HOME, "ios_build", 5), person: SAM }] }));
+    render(<OneMisuse id={REPORT} />);
+    await screen.findByTestId("exit");
+    press("Stop the VPN sam@example.com");
+    expect(screen.getByTestId("whom")).toHaveTextContent("It may have been one of them and not this person");
+    expect(screen.getByTestId("whom")).toHaveTextContent(`Something there was ordered by a person, ${PHONE.slice(0, 8)}: on the page of a person`);
+    expect(screen.getByRole("link", { name: `a person, ${PHONE.slice(0, 8)}` })).toHaveAttribute("href", `/people/person?u=${PHONE}`);
   });
 
   it("ends with a sentence, and forgets who told us when they want that", async () => {

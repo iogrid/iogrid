@@ -53,6 +53,13 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/customer/builds/{id}/install-links?workspace_id=`    | The links for a build and what became of them, without the links themselves. |
 | DELETE | `/customer/builds/{id}/install-links?workspace_id=&file=` | Takes back everything that a build, or one result of it, has on iPhones. |
 | DELETE | `/customer/builds/{id}/install-links/{link}?workspace_id=` | Takes one link back, or ends the installation from it.        |
+| GET    | `/customer/builds/{id}?workspace_id=`                  | One build, with the names of its film and pictures.              |
+| GET    | `/customer/builds/{id}/shown/{name}?workspace_id=`     | The film or a picture itself. Supports `Range`.                  |
+| POST   | `/customer/builds/{id}/testflight`                     | Sends its app to TestFlight in the customer's own Apple account ([ADR 0031](../../../docs/adr/0031-to-the-customers-own-testflight.md)). Owner or admin. |
+| GET    | `/customer/builds/{id}/testflight?workspace_id=`       | How that stands, and what Apple says.                            |
+| PUT    | `/customer/apple-key`                                  | Takes the Apple key for it. Owner or admin. It goes on to build-gateway and stays nowhere here. |
+| GET    | `/customer/apple-key?workspace_id=`                    | Which key there is: ID, kind and date, never the key.            |
+| DELETE | `/customer/apple-key?workspace_id=`                    | Deletes it. Owner or admin.                                      |
 
 ### Admin (`/admin`) — `ADMIN` role required
 
@@ -64,11 +71,12 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
+| GET, PUT | `/admin/vpn/customers/{id}/stop`  | Whether the VPN of a customer is stopped, by whom and why, and the stops before; stops it, or lets it go on. |
 | GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
 | GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
 | GET, POST | `/admin/misuse`                  | Who has told us of a misuse, the open ones with `?open=yes`; a new report. |
 | GET    | `/admin/misuse/{id}`, `/exit`       | One report; which computer had the exit then, and who used it. |
-| POST   | `/admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/end`, `/forget` | What is done about it; who told us is taken out. |
+| POST   | `/admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/vpn/{customer}/stop`, `/end`, `/forget` | What is done about it; who told us is taken out. |
 | POST   | `/admin/people/{id}/requests/{request}/file`, `/erase`, `/end` | What we keep about them; the account is deleted in seven days; how it ended. |
 
 ### Consumer VPN (`/vpn`)

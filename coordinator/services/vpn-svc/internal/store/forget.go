@@ -58,7 +58,11 @@ func ForgetEveryHour(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logge
 	hour := time.NewTicker(time.Hour)
 	defer hour.Stop()
 	for {
-		if n, err := Forget(ctx, pool); err != nil && ctx.Err() == nil {
+		n, err := Forget(ctx, pool)
+		if err == nil {
+			_, err = pool.Exec(ctx, `DELETE FROM vpn_refusal_hours WHERE hour < now() - $1::interval`, KnownFor)
+		}
+		if err != nil && ctx.Err() == nil {
 			logger.Error("connections still say whose they were, and should not", slog.String("error", err.Error()))
 		} else if n > 0 {
 			logger.Info("connections no longer say whose they were", slog.Int64("connections", n))

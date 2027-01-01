@@ -82,7 +82,7 @@ connections:
   - {from: identity-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   - {from: identity-svc, to: redis, port: 6379, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   # An alarm when somebody guesses sign-in codes.
-  - {from: identity-svc, to: billing-svc, port: 8080, at: "coordinator/services/identity-svc/internal/guess/guess.go"}
+  - {from: identity-svc, to: billing-svc, port: 8080, at: "coordinator/services/identity-svc/cmd/identity-svc/main.go"}
   # The links of its own API: sign in, a second proof, and the word that two accounts became one.
   - {from: identity-svc, to: anywhere, port: 587, at: "coordinator/shared/mail/mail.go"}
   # The notification service that mails sign-in codes and everything else that people need to know is the
@@ -99,6 +99,8 @@ connections:
 
   - {from: workloads-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go"}
   - {from: workloads-svc, to: providers-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go"}
+  # An alarm when the builds miss their goal.
+  - {from: workloads-svc, to: billing-svc, port: 8080, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go"}
   - {from: workloads-svc, to: build-gateway, port: 8080, token: shown, at: "coordinator/services/workloads-svc/cmd/workloads-svc/main.go"}
 
   - {from: billing-svc, to: iogrid-pg, port: 5432, at: "coordinator/services/billing-svc/cmd/billing-svc/main.go"}
@@ -139,6 +141,8 @@ connections:
   - {from: build-gateway, to: nats, port: 4222, at: "coordinator/services/build-gateway/cmd/build-gateway/main.go"}
   # The webhooks of customers.
   - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/webhook/webhook.go"}
+  # Apple, with the key of a customer and for an app of this customer (ADR 0031).
+  - {from: build-gateway, to: internet, port: 443, nodes: closed, at: "coordinator/services/build-gateway/internal/testflight/apple.go"}
   # The source and the results of builds, in a bucket of their own.
   - {from: build-gateway, to: iogrid-minio, port: 9000, at: "coordinator/services/build-gateway/cmd/build-gateway/files.go"}
 

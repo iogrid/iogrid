@@ -13,6 +13,8 @@ export interface VpnHome {
   gb_a_day?: number;
   computers?: VpnComputer[];
   devices?: VpnDevice[];
+  /** We have stopped the VPN of this person over the computers of others. */
+  stopped?: { reason: string; stopped_at: string } | null;
 }
 
 export interface VpnComputer {

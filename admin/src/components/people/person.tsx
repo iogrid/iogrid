@@ -17,6 +17,8 @@ import { useBalances } from "../money/balances";
 import { Give, Stop, TakeBack } from "../money/give";
 import { Happened, type History } from "../money/happened";
 import { RefundSheet } from "../money/refund";
+import { useAccounts } from "../network/data";
+import { earlierStops, stoppedWhen, StopVpn, useVpnStop, vpnOf } from "../network/stop-vpn";
 import { pageOfMac, recall } from "./find";
 import { TheirData } from "./their-data";
 
@@ -61,6 +63,8 @@ export function Person({ user, balance }: { user?: string; balance?: string }) {
 function Balance({ balance, user }: { balance: string; user?: string }) {
   const history = useLook(() => read<History>(`/api/v1/admin/credit/accounts/${encodeURIComponent(balance)}/balance`), NEVER);
   const balances = useBalances();
+  const accounts = useAccounts();
+  const vpn = useVpnStop(accounts.data || accounts.error ? vpnOf(accounts, user, balance) : null);
   const now = useNow();
   const [done, setDone] = React.useState<{ key: number; says: string }[]>([]);
   const [build, setBuild] = React.useState<string | null>(null);
@@ -111,6 +115,18 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
               <b style={{ color: "var(--bad)" }}>It is stopped{account?.frozen_at ? ` since ${when(account.frozen_at)}` : ""}.</b> {account?.frozen_why}
             </p>
           ) : null}
+          {vpn.stop ? (
+            <p style={{ marginTop: 8 }}>
+              <b style={{ color: "var(--bad)" }}>The VPN is stopped since {stoppedWhen(vpn.stop, accounts.data?.accounts)}.</b> {vpn.stop.reason}
+              {vpn.whole ? "" : " It is not stopped for all of their numbers: stop it again."}
+            </p>
+          ) : null}
+          {earlierStops(vpn, accounts.data?.accounts).map((s) => (
+            <p key={s} className="soft" style={{ marginTop: 8 }}>
+              The VPN was stopped before: {s}
+            </p>
+          ))}
+          {vpn.error ? <Trouble>Whether the VPN is stopped could not be loaded: {vpn.error}</Trouble> : null}
         </Section>
       </div>
       <div className="side">
@@ -119,6 +135,7 @@ function Balance({ balance, user }: { balance: string; user?: string }) {
           <div className="row" style={{ marginTop: 24 }}>
             <TakeBack {...common} />
             {h || history.error || balances.data ? <Stop stopped={stopped} {...common} /> : null}
+            <StopVpn of={vpn} onDone={said} />
           </div>
           {/* Below, so that no button goes away from under a finger. */}
           <ul className="list bare" aria-live="polite">

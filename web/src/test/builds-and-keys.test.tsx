@@ -110,7 +110,9 @@ describe("builds", () => {
     expect(second).toHaveTextContent("It did not work: its own command ended with a mistake.");
     expect(await within(first!).findByRole("link", { name: "Put it on a phone notes for Android" })).toHaveAttribute("href", `/phones/new?build=${NOTES}&file=Notes.apk&workspace=${WORKSPACE}`);
     expect(within(first!).getByRole("link", { name: "Show it to others notes for Android" })).toHaveAttribute("href", `/show/${NOTES}?file=Notes.apk&workspace=${WORKSPACE}`);
-    expect(within(second!).queryByRole("link")).toBeNull();
+    // One that has not worked has only its page, with what its tests have filmed.
+    expect(within(second!).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([`/builds/${"e".repeat(32)}`]);
+    expect(within(first!).getByRole("link", { name: "notes for Android" })).toHaveAttribute("href", `/builds/${NOTES}`);
   });
 
   it("shows the newest ten, and the others after a press", async () => {

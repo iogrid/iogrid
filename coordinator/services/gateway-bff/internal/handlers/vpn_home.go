@@ -57,8 +57,9 @@ func (a *API) vpnHome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	stopped := a.stoppedVPN(r.Context(), owner)
 	if a.noVPN() {
-		writeJSON(w, http.StatusOK, map[string]any{"on": false})
+		writeJSON(w, http.StatusOK, map[string]any{"on": false, "stopped": stopped})
 		return
 	}
 	machines, ok := a.listOwnedProviders(w, r, owner)
@@ -96,6 +97,7 @@ func (a *API) vpnHome(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"on": is.On, "not_offered_in": is.NotOfferedIn, "gb_a_day": is.GBADay, "computers": computers, "devices": is.Devices,
+		"stopped": stopped,
 	})
 }
 

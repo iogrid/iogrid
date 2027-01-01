@@ -26,13 +26,20 @@ const HISTORY = `/api/v1/admin/credit/accounts/${BALANCE}/balance`;
 
 const get = vi.fn();
 const post = vi.fn();
+const put = vi.fn();
 let history: object;
+/** The numbers whose VPN is stopped. */
+let noVpn: string[];
 beforeEach(() => {
+  noVpn = [];
   // On a busy machine a test comes many seconds after the file was read, and "just now" is over by then.
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
   history = { available: "1500000000", reserved: "30000000000", frozen: false, lines: [{ id: 1, at: now, kind: "grant", amount: "1500000000" }] };
   get.mockImplementation(async (path: string) => {
     if (path.endsWith("/balance")) return history;
+    if (path === "/api/v1/admin/people/accounts") return { accounts: [{ user: USER, mail: "person@example.com", since: now, workspaces: [BALANCE, STOPPED] }], more: false };
+    const customer = path.match(/\/vpn\/customers\/(.+)\/stop$/)?.[1];
+    if (customer) return noVpn.includes(customer) ? { stopped: true, reason: "It sent spam.", stopped_at: now } : { stopped: false };
     expect(path).toBe("/api/v1/admin/credit");
     return {
       accounts: [
@@ -50,7 +57,8 @@ beforeEach(() => {
       ? { providers: [{ id: { value: STOPPED }, ownerUserId: { value: USER }, displayName: "Mac mini" }, { id: { value: BALANCE }, displayName: "Of somebody else" }] }
       : { charged: "6000000000" },
   );
-  vi.spyOn(api, "browserApi").mockReturnValue({ get, post } as unknown as ApiClient);
+  put.mockResolvedValue({ stopped: true, before: false });
+  vi.spyOn(api, "browserApi").mockReturnValue({ get, post, put } as unknown as ApiClient);
   vi.spyOn(toast, "error");
   vi.spyOn(toast, "success");
 });
@@ -60,6 +68,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   get.mockReset();
   post.mockReset();
+  put.mockReset();
 });
 
 const sent = () => post.mock.calls.filter(([path]) => path !== "/api/v1/admin/providers/list");
@@ -116,6 +125,37 @@ describe("a person with a balance", () => {
     expect(screen.queryByText(new RegExp(PHONE))).toBeNull();
     expect(await screen.findByRole("link", { name: "Mac mini" })).toHaveAttribute("href", `/people/macs/${STOPPED}`);
     expect(screen.queryByText("Of somebody else")).toBeNull();
+  });
+
+  it("has the VPN stopped by every number of theirs, beside the balance", async () => {
+    await open({ user: USER, balance: BALANCE });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop the VPN" }));
+    fireEvent.change(screen.getByLabelText("What the customer reads"), { target: { value: "It sent spam." } });
+    put.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("vpn-svc does not answer"));
+    press("Stop it");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Only 1 of 3 numbers of this customer are changed for certain. Try it again: vpn-svc does not answer"));
+    put.mockClear();
+    noVpn = [USER, BALANCE, STOPPED];
+    press("Stop it");
+    expect(await screen.findByText(/^The VPN is stopped since/)).toBeInTheDocument();
+    expect(screen.getByText("The VPN of the customer is stopped. They read why.")).toBeInTheDocument();
+    expect(put.mock.calls).toEqual(noVpn.map((n) => [`/api/v1/admin/vpn/customers/${n}/stop`, { stopped: true, reason: "It sent spam." }]));
+    expect(screen.queryByRole("button", { name: "Stop the VPN" })).toBeNull();
+
+    put.mockClear();
+    noVpn = [];
+    press("Let the VPN go on");
+    press("Let it go on");
+    expect(await screen.findByRole("button", { name: "Stop the VPN" })).toBeInTheDocument();
+    expect(put.mock.calls.map(([, body]) => body)).toEqual([{ stopped: false }, { stopped: false }, { stopped: false }]);
+  });
+
+  it("whose VPN is stopped by one number only can be stopped by the others", async () => {
+    noVpn = [USER];
+    await open({ user: USER, balance: BALANCE });
+    expect(await screen.findByText(/It is not stopped for all of their numbers/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop the VPN" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Let the VPN go on" })).toBeInTheDocument();
   });
 
   it("says each amount to the last digit", async () => {

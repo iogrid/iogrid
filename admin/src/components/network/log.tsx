@@ -33,6 +33,9 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/misuse$/, "Wrote down a report of misuse"],
   [/^POST \/misuse\/.*\/computers\/.*stop$/, "Stopped a computer because of a report"],
   [/^POST \/misuse\/.*\/customers\/.*stop$/, "Stopped a balance because of a report"],
+  [/^POST \/misuse\/.*\/vpn\/.*stop$/, "Stopped the VPN of a customer because of a report"],
+  [/^GET \/vpn\/customers/, "Looked whether the VPN of a customer is stopped"],
+  [/^PUT \/vpn\/customers/, "Stopped the VPN of a customer, or let it go on"],
   [/^POST \/misuse\/.*\/end$/, "Ended a report of misuse"],
   [/^POST \/misuse\/.*\/forget$/, "Forgot who told us of a misuse"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
@@ -66,7 +69,7 @@ export const actWords = (act: string) => ACTS.find(([is]) => is.test(act))?.[1] 
 
 /** The computer or the customer that it was about, when the call names one. */
 export function whom({ act, said }: Pick<Act, "act" | "said">): { name: string; page: string } | null {
-  const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/(?:credit/accounts|misuse/${ID}/customers)/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
+  const customer = act.match(new RegExp(`customer=(${ID})`))?.[1] ?? act.match(new RegExp(`/(?:credit/accounts|vpn/customers|misuse/${ID}/(?:customers|vpn))/(${ID})`))?.[1] ?? (typeof said?.workspace_id === "string" ? said.workspace_id : undefined);
   const machine = act.match(new RegExp(`machine=(${ID})`))?.[1] ?? act.match(new RegExp(`/(?:providers|misuse/${ID}/computers)/(${ID})`))?.[1];
   if (customer) return { name: `Customer ${customer.slice(0, 8)}`, page: pageOfCustomer(customer) };
   const person = act.match(new RegExp(`/people/(${ID})`))?.[1];
@@ -100,11 +103,12 @@ const STANDS: Record<string, string> = {
 };
 
 /** How it stood and how it stands: "stopped: no, then yes". Of what was refused only how it stood. */
-export const change = ({ before, after }: Pick<Act, "before" | "after">) =>
+export const change = ({ act, before, after }: Pick<Act, "act" | "before" | "after">) =>
   [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
     .map((name) => {
       const [was, is] = [before, after].map((all) => (all && name in all ? word(name, all[name]) : undefined));
-      return `${STANDS[name] ?? name.replace(/_/g, " ")}: ${was === undefined ? `now ${is}` : is === undefined ? was : `${was}, then ${is}`}`;
+      // Two things have a field of this name: the payouts of a computer and the VPN of a customer.
+      return `${act.includes("/vpn/") && name === "stopped" ? "stopped" : STANDS[name] ?? name.replace(/_/g, " ")}: ${was === undefined ? `now ${is}` : is === undefined ? was : `${was}, then ${is}`}`;
     })
     .join("; ");
 

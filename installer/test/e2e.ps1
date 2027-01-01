@@ -139,19 +139,7 @@ function Test-TheJob([string]$when) {
 }
 # The window breaks the lines of an error where it likes.
 function Test-Said([string]$words) { if (-not ($out -replace '\s').Contains(($words -replace '\s'))) { throw "FAIL: it does not say '$words'" } }
-# Runs the installer as a person does, in Windows PowerShell. $script:rc is not 0
-# if it stopped with an error. The options are in its environment and not in the text of the
-# command: that text has once arrived without the first of them, and the installer went on.
-function Install-With([hashtable]$options = @{}) {
-    $given = @{ IOGRID_RELEASE_URL = $downloads; IOGRID_COORDINATOR_URL = $coordinator } + $options
-    foreach ($name in $given.Keys) { if (-not $given[$name]) { throw "FAIL: $name is empty" } }
-    try {
-        foreach ($name in $given.Keys) { Set-Item "Env:$name" $given[$name] }
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "iwr -useb $downloads/install | iex" 2>&1 | Out-String | Tee-Object -Variable text | Write-Host
-        $script:rc = $LASTEXITCODE
-        $script:out = $text
-    } finally { foreach ($name in $given.Keys) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } }
-}
+. (Join-Path $PSScriptRoot 'install-with.ps1')
 function Get-ProviderId { (Select-String -Path (Join-Path $state 'config.toml') -Pattern '^provider_id = "(.*)"').Matches[0].Groups[1].Value }
 function Wait-Up([string]$when, [string]$folder = $state) {
     for ($i = 0; $i -lt 30; $i++) {
@@ -628,6 +616,9 @@ Start-Sleep 600
     if (Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue) { throw 'FAIL: a service is still there' }
     foreach ($path in $state, $updater, (Join-Path $folder 'update')) { if (Test-Path $path) { throw "FAIL: $path is still there" } }
     Write-Host "`nPASS"
+} catch {
+    Write-Host "The last installer ran as: $line"
+    throw
 } finally {
     $servers | Stop-Process -Force -ErrorAction SilentlyContinue
     Stop-As

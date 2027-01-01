@@ -69,6 +69,7 @@ enum Coordinator {
             guard let session = try? JSONDecoder().decode(Session.self, from: data), !session.peerKey.isEmpty, !session.peerEndpoint.isEmpty
             else { throw Problem.nobodyThere }
             return session
+        case 403: throw (try? JSONDecoder().decode(No.self, from: data))?.code == "vpn_stopped" ? Problem.stopped : .serviceDown
         case 429: throw Problem.shareUsed
         case 503: throw (try? JSONDecoder().decode(No.self, from: data))?.isNobodyThere == true ? Problem.nobodyThere : .serviceDown
         default: throw Problem.serviceDown

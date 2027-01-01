@@ -118,7 +118,7 @@ func (e *apiError) again() bool {
 	switch e.code {
 	case "transfer_broke_off", "checksum_mismatch":
 		return true
-	case "no_object_store", "no_secrets_key", "store_full", "platform_off", "programs_off", "too_many", "daily_limit_reached": // 5xx or 429, but nothing that passes soon
+	case "no_object_store", "no_secrets_key", "store_full", "no_testflight", "platform_off", "programs_off", "too_many", "daily_limit_reached": // 5xx or 429, but nothing that passes soon
 		return false
 	}
 	return e.status == http.StatusTooManyRequests || e.status == http.StatusRequestTimeout || e.status >= 500
@@ -205,7 +205,7 @@ func (r aliveReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// call sends in as JSON (nil: no body) and reads the answer into out.
+// call sends in as JSON (nil: no body) and reads the answer into out (nil: there is none).
 func (c *buildClient) call(ctx context.Context, what, method, path string, in, out any) error {
 	return c.callOnce(ctx, what, method, path, "", in, out)
 }
@@ -239,6 +239,9 @@ func (c *buildClient) callOnce(ctx context.Context, what, method, path, key stri
 			return err
 		}
 		defer resp.Body.Close()
+		if out == nil {
+			return nil
+		}
 		return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
 	})
 }

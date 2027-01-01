@@ -122,7 +122,7 @@ jobs:
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh
         run: |
-          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/test/updates.ps1', 'installer/test/own-windows.ps1', 'installer/windows/build.ps1') {
+          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/test/updates.ps1', 'installer/test/install-with.ps1', 'installer/test/own-windows.ps1', 'installer/windows/build.ps1') {
             $errors = $null
             [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { throw "${file}: $errors" }

@@ -234,6 +234,29 @@ func TestTunnelRegistry_DeliverAndUnregister(t *testing.T) {
 	}
 }
 
+// A computer can have two streams. With one of them only the tunnels of that one end.
+func TestUnregisterConn_EndsItsTunnels(t *testing.T) {
+	d := New(store.NewInMemory(), nil)
+	gone, stays := &Connection{ProviderID: "p"}, &Connection{ProviderID: "p"}
+	d.Register(gone)
+	d.Register(stays)
+	first, second := &fakeSink{}, &fakeSink{}
+	if !d.RegisterTunnel(gone, "a", first) || !d.RegisterTunnel(stays, "b", second) {
+		t.Fatal("a tunnel was refused")
+	}
+	d.UnregisterConn(gone)
+	if first.closed != "provider_disconnected" || second.closed != "" {
+		t.Errorf("closed %q and %q", first.closed, second.closed)
+	}
+	if d.RegisterTunnel(gone, "c", &fakeSink{}) {
+		t.Error("a stream that has ended took a tunnel")
+	}
+	d.UnregisterTunnel("a")
+	if open := d.OpenTunnels(); len(open) != 1 || open[0] != "b" {
+		t.Errorf("open: %v", open)
+	}
+}
+
 func TestConnectionByProviderID_ReturnsRegistered(t *testing.T) {
 	d := New(store.NewInMemory(), nil)
 	d.Register(&Connection{ProviderID: "p-mac", EndpointHint: "x:9090", Send: func(_ *Assignment) error { return nil }})

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 )
 
 // Traffic is what the computers measure, and what the operator reads of it.
@@ -23,6 +24,7 @@ type Traffic interface {
 	Days(ctx context.Context, days int) ([]store.Day, error)
 	Refusals(ctx context.Context, days int) ([]store.Refusal, error)
 	Health(ctx context.Context, span time.Duration) (store.Health, error)
+	Did(ctx context.Context, since time.Time) ([]goal.Did, error)
 }
 
 const (
@@ -100,7 +102,7 @@ func MountTraffic(h chi.Router, t Traffic) {
 			}
 			spans = append(spans, s)
 		}
-		say(w, map[string]any{"at": time.Now().UTC(), "spans": spans})
+		say(w, map[string]any{"at": time.Now().UTC(), "goals": store.Goals, "spans": spans})
 	})
 }
 
@@ -112,12 +114,17 @@ type span struct {
 	// they are those of every day that the hours touch, from TurnedSince on.
 	TurnedAway  map[string]int64 `json:"turned_away"`
 	TurnedSince string           `json:"turned_since"`
+	// Did is the same time against the goal, with the phones that were turned away in its hours.
+	Did []goal.Did `json:"did"`
 }
 
 func lately(ctx context.Context, t Traffic, days int) (span, error) {
 	s := span{Hours: 24 * days, TurnedAway: map[string]int64{}, TurnedSince: time.Now().UTC().AddDate(0, 0, -days).Format(time.DateOnly)}
 	var err error
 	if s.Health, err = t.Health(ctx, time.Duration(s.Hours)*time.Hour); err != nil {
+		return s, err
+	}
+	if s.Did, err = t.Did(ctx, time.Now().Add(-time.Duration(s.Hours)*time.Hour)); err != nil {
 		return s, err
 	}
 	refusals, err := t.Refusals(ctx, days+1)

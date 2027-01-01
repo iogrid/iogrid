@@ -17,25 +17,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
-// Goal is what the calls of one kind have to reach. Goals is its only place: the alarm and the administrators' page both
-// take it from here. The numbers are what we want, and nothing that was measured.
-type Goal struct {
-	Kind Kind `json:"kind"`
-	// Answered: so many of 100 calls get their answer. One whose customer went away before is not one of them.
-	Answered int64 `json:"answered_percent"`
-	// First and Whole: nine of ten answers begin, and are over, within so many milliseconds. Each is one of steps. An
-	// answer that comes in one piece has no First.
-	First int64 `json:"first_ms,omitempty"`
-	Whole int64 `json:"whole_ms"`
-}
-
-var Goals = []Goal{
-	{Kind: Chat, Answered: 95, First: 5_000, Whole: 60_000},
-	{Kind: Transcript, Answered: 95, Whole: 20_000},
-	{Kind: Speech, Answered: 95, First: 3_000, Whole: 30_000},
+// Goals is the only place of the goals: the alarm and the administrators' page both take them from here. Each time is one
+// of steps. An answer that comes in one piece has no First.
+var Goals = []goal.Goal{
+	{Kind: string(Chat), Answered: 95, First: 5_000, Whole: 60_000},
+	{Kind: string(Transcript), Answered: 95, Whole: 20_000},
+	{Kind: string(Speech), Answered: 95, First: 3_000, Whole: 30_000},
 }
 
 // steps are the times that an answer is counted by, in milliseconds: it took no longer than this one, and longer than the
@@ -55,10 +46,6 @@ const (
 const (
 	talliesStay = 31 * 24 * time.Hour
 	writeEvery  = 10 * time.Second
-	lookEvery   = 5 * time.Minute
-	// With fewer calls than enough a single one would miss a goal of 95 in 100. When nobody at all got an answer, few are
-	// enough.
-	enough, few = 20, 5
 )
 
 // Tally counts how the calls end and how long they take, in sums for each hour and kind. It knows no customer, no
@@ -169,92 +156,35 @@ func (t *Tally) Write(ctx context.Context) error {
 
 // Keep writes the sums every ten seconds, and looks at them every five minutes, until ctx ends. The last Write is for
 // whoever ends the program.
-func (t *Tally) Keep(ctx context.Context, log *slog.Logger, raise func(ctx context.Context, kind, reference, text string) error) {
-	write, look := time.NewTicker(writeEvery), time.NewTicker(lookEvery)
-	defer write.Stop()
-	defer look.Stop()
-	for {
-		var err error
-		select {
-		case <-ctx.Done():
-			return
-		case <-write.C:
-			err = t.Write(ctx)
-		case <-look.C:
-			err = t.look(ctx, raise)
-		}
-		if err != nil && ctx.Err() == nil {
-			log.Error("the AI answers are not counted, or nobody hears that they miss their goal", slog.String("error", err.Error()))
-		}
-	}
+func (t *Tally) Keep(ctx context.Context, log *slog.Logger, raise goal.Raise) {
+	go t.goal().Watch(ctx, log, raise)
+	goal.Every(ctx, writeEvery, log, "the AI answers are not counted", t.Write)
 }
 
-// look does the same on every pod: billing-svc takes the same kind and reference once, so each kind has one alarm a day.
-func (t *Tally) look(ctx context.Context, raise func(ctx context.Context, kind, reference, text string) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if _, err := t.pool.Exec(ctx, `DELETE FROM ai_hours WHERE hour < now() - $1::interval`, talliesStay); err != nil {
-		return err
+// goal is what is looked at for the alarm. What is older than talliesStay goes with the same look.
+func (t *Tally) goal() goal.Service {
+	words := map[string]goal.Words{}
+	for _, g := range Goals {
+		words[g.Kind] = goal.Words{Title: "The AI misses its goal for " + g.Kind + ".", Asked: "calls were made", Got: "got their answer",
+			First: "answers began", Whole: "answers were over", Guide: "docs/operator/ai-models.md"}
 	}
-	// This hour alone would have hardly a call at its begin.
-	since := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
-	all, err := t.read(ctx, since, "")
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, a := range slices.Concat(all...) {
-		if stayed := a.Asked - a.Left; len(a.Misses) == 0 || stayed < few || stayed < enough && a.Answered > 0 {
-			continue
+	return goal.Service{Alarm: "ai_misses_its_goal", Goals: Goals, Words: words, Did: func(ctx context.Context, since time.Time) ([]goal.Did, error) {
+		if _, err := t.pool.Exec(ctx, `DELETE FROM ai_hours WHERE hour < now() - $1::interval`, talliesStay); err != nil {
+			return nil, err
 		}
-		errs = append(errs, raise(ctx, "ai_misses_its_goal", since.Format(time.DateOnly)+" "+string(a.Kind), a.words(since)))
-	}
-	return errors.Join(errs...)
+		all, err := t.read(ctx, since, "")
+		var did []goal.Did
+		for _, a := range slices.Concat(all...) {
+			did = append(did, a.Did)
+		}
+		return did, err
+	}}
 }
 
-// words are the alarm.
-func (a Answers) words(since time.Time) string {
-	goal := Goals[slices.IndexFunc(Goals, func(g Goal) bool { return g.Kind == a.Kind })]
-	said := []string{fmt.Sprintf("The AI misses its goal for %s. Since %s UTC %d calls were made, and %d got their answer; the goal is %d of 100.",
-		a.Kind, since.Format("15:04"), a.Asked, a.Answered, goal.Answered)}
-	for _, no := range []struct {
-		n   int64
-		why string
-	}{{a.None, "no computer was there"}, {a.Busy, "all computers were at work"}, {a.Broken, "a computer or ioGrid failed"}, {a.Late, "it took too long"}} {
-		if no.n > 0 {
-			said = append(said, fmt.Sprintf("%d got none because %s.", no.n, no.why))
-		}
-	}
-	for _, slow := range []struct {
-		what       string
-		nine, goal int64
-	}{{"began", a.FirstNine, goal.First}, {"were over", a.WholeNine, goal.Whole}} {
-		if slow.goal > 0 && slow.nine > slow.goal {
-			said = append(said, fmt.Sprintf("Nine of ten answers %s within %d seconds; the goal is %d.", slow.what, slow.nine/1000, slow.goal/1000))
-		}
-	}
-	return strings.Join(said, " ") + " What to do: docs/operator/ai-models.md."
-}
-
-// Answers says how the calls of one kind did in a time. Asked is all of them together.
+// Answers says how the calls of one kind did in a time. Each time in it is rounded up to one of steps.
 type Answers struct {
-	Kind     Kind  `json:"kind"`
-	Asked    int64 `json:"asked"`
-	Answered int64 `json:"answered"`
-	None     int64 `json:"none"`
-	Busy     int64 `json:"busy"`
-	Broken   int64 `json:"broken"`
-	Late     int64 `json:"late"`
-	Left     int64 `json:"left"`
-	// Half of the answers took no longer than Half, nine of ten no longer than Nine, in milliseconds and rounded up to
-	// one of steps. 0: there was none.
-	FirstHalf int64 `json:"first_half_ms,omitempty"`
-	FirstNine int64 `json:"first_nine_ms,omitempty"`
-	WholeHalf int64 `json:"whole_half_ms,omitempty"`
-	WholeNine int64 `json:"whole_nine_ms,omitempty"`
-	// Misses names what is behind the goal: answered, first, whole.
-	Misses []string `json:"misses"`
-	begin  time.Time
+	goal.Did
+	begin time.Time
 }
 
 // read returns the sums since then, for each hour or day of UTC that has any, or with "" for all of it in one.
@@ -267,8 +197,7 @@ func (t *Tally) read(ctx context.Context, since time.Time, by string) ([][]Answe
 	}
 	var all [][]Answers
 	var begin time.Time
-	var kind Kind
-	var what string
+	var kind, what string
 	var calls int64
 	var took map[string]map[int64]int64 // first and whole: how many answers there are for each of steps
 	last := func() *Answers { group := all[len(all)-1]; return &group[len(group)-1] }
@@ -289,7 +218,7 @@ func (t *Tally) read(ctx context.Context, since time.Time, by string) ([][]Answe
 			end()
 		}
 		group := &all[len(all)-1]
-		*group = append(*group, Answers{Kind: kind, Misses: []string{}, begin: begin.UTC()})
+		*group = append(*group, Answers{Did: goal.Did{Kind: kind}, begin: begin.UTC()})
 		took = map[string]map[int64]int64{"first": {}, "whole": {}}
 		last().add(what, calls, took)
 		return nil
@@ -319,20 +248,7 @@ func (a *Answers) add(what string, calls int64, took map[string]map[int64]int64)
 func (a *Answers) finish(took map[string]map[int64]int64) {
 	a.FirstHalf, a.FirstNine = noLonger(took["first"], 50), noLonger(took["first"], 90)
 	a.WholeHalf, a.WholeNine = noLonger(took["whole"], 50), noLonger(took["whole"], 90)
-	for _, g := range Goals {
-		if g.Kind != a.Kind {
-			continue
-		}
-		if a.Answered*100 < (a.Asked-a.Left)*g.Answered {
-			a.Misses = append(a.Misses, "answered")
-		}
-		if g.First > 0 && a.FirstNine > g.First {
-			a.Misses = append(a.Misses, "first")
-		}
-		if a.WholeNine > g.Whole {
-			a.Misses = append(a.Misses, "whole")
-		}
-	}
+	a.Judge(Goals)
 }
 
 // noLonger is the time that so many of 100 answers did not need more than.
@@ -367,10 +283,10 @@ func (t *Tally) Health(token string) http.HandlerFunc {
 		hour := time.Now().UTC().Truncate(time.Hour)
 		today := hour.Truncate(24 * time.Hour)
 		out := struct {
-			Goals []Goal `json:"goals"`
-			Spans []Span `json:"spans"`
-			Hours []Span `json:"hours"`
-			Days  []Span `json:"days"`
+			Goals []goal.Goal `json:"goals"`
+			Spans []Span      `json:"spans"`
+			Hours []Span      `json:"hours"`
+			Days  []Span      `json:"days"`
 		}{Goals: Goals, Hours: []Span{}, Days: []Span{}}
 		var errs []error
 		read := func(since time.Time, by string, hours int) []Span {

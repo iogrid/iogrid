@@ -83,8 +83,29 @@ export type VpnDay = { day: string; region: string; connections: number; custome
 export type Refusal = { day: string; region: string; why: string; times: number };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
 
+/** How those of one kind ended that customers asked for in a time, and what misses the goal (coordinator/shared/goal). */
+export type Did = {
+  kind: string;
+  asked: number;
+  answered: number;
+  none: number;
+  busy: number;
+  broken: number;
+  late: number;
+  left: number;
+  first_half_ms?: number;
+  first_nine_ms?: number;
+  whole_half_ms?: number;
+  whole_nine_ms?: number;
+  misses: string[];
+};
+export type Goal = { kind: string; answered_percent: number; first_ms?: number; whole_ms?: number };
+/** `did` and the goals come with a service that knows them; an older one leaves them out. */
+type WithDid = { did?: Did[] };
+export type Spans<T> = { goals?: Goal[]; spans: T[] };
+
 /** How the VPN did in the last hours. Connected, failed and unknown are all connections; the times are in milliseconds. */
-export type VpnSpan = {
+export type VpnSpan = WithDid & {
   hours: number;
   connected: number;
   failed: number;
@@ -110,27 +131,11 @@ export type BuildHealth = {
   run_half_s?: number;
   run_nine_s?: number;
 };
-export type BuildSpan = { hours: number; kinds: BuildHealth[] };
+export type BuildSpan = WithDid & { hours: number; kinds: BuildHealth[] };
 
-/** How the calls of one kind did in a time. A time in it is rounded up (build-gateway/internal/ai/tally.go). */
-export type AiAnswers = {
-  kind: string;
-  asked: number;
-  answered: number;
-  none: number;
-  busy: number;
-  broken: number;
-  late: number;
-  left: number;
-  first_half_ms?: number;
-  first_nine_ms?: number;
-  whole_half_ms?: number;
-  whole_nine_ms?: number;
-  misses: string[];
-};
-export type AiSpan = { begin: string; hours: number; kinds: AiAnswers[] };
-export type AiGoal = { kind: string; answered_percent: number; first_ms?: number; whole_ms: number };
-export type AiReport = { goals: AiGoal[]; spans: AiSpan[]; hours: AiSpan[]; days: AiSpan[] };
+/** A time in it is rounded up (build-gateway/internal/ai/tally.go). */
+export type AiSpan = { begin: string; hours: number; kinds: Did[] };
+export type AiReport = { goals: Goal[]; spans: AiSpan[]; hours: AiSpan[]; days: AiSpan[] };
 
 export const useNetwork = () => useLook(() => read<Network>("/api/v1/admin/network"));
 export const useOffers = () => useLook(() => read<{ offers: Offer[] }>("/api/v1/admin/work/offers"));

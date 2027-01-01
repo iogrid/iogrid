@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import * as React from "react";
 
 import { whenOf } from "@/components/balance/words";
@@ -173,7 +174,7 @@ function OldKeys({ id }: { id: string }) {
         <>
           {old.length === 1 ? "One key here does" : `${old.length} keys here do`} not say who made {old.length === 1 ? "it" : "them"}
           {`, ${old.length === 1 ? "from" : "the last from"} ${dayOf(last)}`}. {old.length === 1 ? "It does" : "They do"} not stop when somebody goes: look at{" "}
-          {old.length === 1 ? "it" : "them"} yourself under <a href="/builds">Builds and keys</a>.
+          {old.length === 1 ? "it" : "them"} yourself under <Link href="/builds">Builds and keys</Link>.
         </>
       ) : null}
     </p>

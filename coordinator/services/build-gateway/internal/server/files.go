@@ -86,6 +86,22 @@ func (h *handlers) getArtifact(open func(ctx context.Context, workspaceID, id, n
 	}
 }
 
+// getShown answers with a film or a picture of a build, for the page of that build on our website: it is the one answer with
+// a file of a customer that a browser shows there and does not save.
+func (h *handlers) getShown(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	art, f, err := h.deps.Service.OpenShown(r.Context(), chi.URLParam(r, "workspace"), chi.URLParam(r, "id"), name)
+	if err != nil {
+		h.serviceError(w, r, err)
+		return
+	}
+	defer f.Close()
+	// A browser that plays a film asks for one part after the other. It may keep them, but asks each time whether it may
+	// still show them.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	serveAs(w, r, f, builds.ShownType(name), art.Name, art.SHA256)
+}
+
 // --- internal: what workloads-svc asks for on behalf of a Mac ----------------
 
 func (h *handlers) internalJob(w http.ResponseWriter, r *http.Request) {

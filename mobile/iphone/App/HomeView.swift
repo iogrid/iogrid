@@ -34,6 +34,11 @@ struct HomeView: View {
                 await Pass.shared.refresh()
                 await wallet.refresh()
             }
+            // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why.
+            .task(id: vpn.problem) {
+                guard !Pictures.isPlaying, vpn.problem == .stopped || vpn.problem == .silent else { return }
+                await Pass.shared.refresh()
+            }
             .sensoryFeedback(trigger: vpn.phase) { (_: Phase, now: Phase) -> SensoryFeedback? in
                 switch now {
                 case .on: .success
@@ -184,7 +189,7 @@ struct HomeView: View {
 
     private var plate: some View {
         VStack(spacing: 14) {
-            if let problem = vpn.problem { trouble(problem) }
+            if let problem = vpn.problem { trouble(stop == nil ? problem : .stopped) }
             if let place { row(place) } else if world.isLate { Text(Problem.serviceDown.title).foregroundStyle(Color.soft).padding() } else { ProgressView().padding() }
             if vpn.phase == .on { live }
             button
@@ -286,11 +291,14 @@ struct HomeView: View {
         }
     }
 
+    private var stop: Plan.Stop? { Pass.shared.plan?.stopped }
+
     private func trouble(_ problem: Problem) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.trouble)
             VStack(alignment: .leading, spacing: 3) {
                 Text(problem.title).font(.subheadline.weight(.semibold))
+                if problem == .stopped, let stop { Text(verbatim: stop.reason).font(.footnote).foregroundStyle(Color.ink) }
                 Text(problem.advice).font(.footnote).foregroundStyle(Color.soft)
                 if problem.elsewhere, let next = world.suggested(besides: vpn.place) {
                     Button { go(to: next) } label: { Text("Go to \(next.name) instead").multilineTextAlignment(.leading) }

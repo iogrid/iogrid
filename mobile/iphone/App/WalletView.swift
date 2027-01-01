@@ -106,6 +106,14 @@ extension WalletView {
     private var vpn: some View {
         if let plan = pass.plan {
             Section {
+                if let stop = plan.stopped {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(Problem.stopped.title).fontWeight(.semibold).foregroundStyle(Color.ink)
+                        Text(verbatim: stop.reason).font(.footnote).foregroundStyle(Color.ink)
+                        Text(Problem.stopped.advice).font(.footnote).foregroundStyle(Color.soft)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 if let day = plan.lastDay {
                     HStack(spacing: 14) {
                         Image(systemName: "infinity").font(.title3.weight(.bold)).foregroundStyle(Color.sun).frame(width: 34)
@@ -126,7 +134,8 @@ extension WalletView {
                     }
                     .padding(.vertical, 4)
                 }
-                if let price = wallet.shop?.vpn_month {
+                // Nobody pays for a month that he cannot use.
+                if plan.stopped == nil, let price = wallet.shop?.vpn_month {
                     Button { isAsking = true } label: {
                         HStack {
                             Text(offer(plan)).fontWeight(.semibold)

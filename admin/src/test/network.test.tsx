@@ -185,6 +185,70 @@ describe("one of them", () => {
   });
 });
 
+describe("a customer whose VPN we stop", () => {
+  const stop = `/vpn/customers/${PHONE}/stop`;
+
+  it("is a phone without an account, and hears why", async () => {
+    answers[stop] = { stopped: false };
+    render(<OneCustomer id={PHONE} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop the VPN" }));
+    expect(screen.getByTestId("whom")).toHaveTextContent("It stops this number only: no account is known for it.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("on another phone, or in the app without their account they are somebody new");
+    fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
+    expect(put).toEqual([]);
+    fireEvent.change(screen.getByLabelText("What the customer reads"), { target: { value: "It sent spam" } });
+    fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
+    await waitFor(() => expect(put).toEqual([[`/api/v1/admin${stop}`, { stopped: true, reason: "It sent spam" }]]));
+    expect(await screen.findByText("The VPN of the customer is stopped. They read why.")).toBeInTheDocument();
+    cleanup();
+    answers[stop] = { stopped: true, reason: "It sent spam", stopped_at: past(1) };
+    render(<OneCustomer id={PHONE} />);
+    expect(await screen.findByText("VPN stopped by us")).toBeInTheDocument();
+    expect(fact("Why")).toHaveTextContent("It sent spam.");
+    expect(screen.getByRole("button", { name: "Let the VPN go on" })).toBeInTheDocument();
+  });
+
+  it("has the stops before this one, with who, when and why", async () => {
+    const stopped = { reason: "It sent spam", stopped_at: past(600), stopped_by: SAM, ended_at: past(60), ended_by: PHONE };
+    answers[stop] = { stopped: false, earlier: [stopped] };
+    render(<OneCustomer id={PHONE} />);
+    await screen.findByText("VPN stopped before");
+    expect(fact("VPN stopped before")).toHaveTextContent(/^.+, by sam@example\.com, until .+, by a person, 61111111: “It sent spam”$/);
+    expect(screen.queryByText("VPN stopped by us")).toBeNull();
+  });
+
+  // The list of accounts ends somewhere. Then a stop can reach less than all, and nobody may read that it was all.
+  it("says when there may be numbers that this page does not see", async () => {
+    answers["/people/accounts"] = { accounts: [], more: true };
+    for (const [number, says] of [
+      [WORKSPACE, /^It stops only this number, 51111111\. Their account is not on this page, so they may have others that go on\.$/],
+      [PHONE.replace("-4", "-5"), /^It stops this number only: no account is known for it\.$/],
+    ] as const) {
+      answers[`/vpn/customers/${number}/stop`] = { stopped: false };
+      render(<OneCustomer id={number} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Stop the VPN" }));
+      expect(screen.getByTestId("whom")).toHaveTextContent(says);
+      cleanup();
+    }
+  });
+
+  it("says before and after the lift when it may not be whole", async () => {
+    answers["/people/accounts"] = { accounts: [], more: true };
+    answers[`/vpn/customers/${WORKSPACE}/stop`] = { stopped: true, reason: "It sent spam", stopped_at: past(60) };
+    render(<OneCustomer id={WORKSPACE} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Let the VPN go on" }));
+    expect(screen.getByTestId("whom")).toHaveTextContent("It lets only this number, 51111111, go on. Their account is not on this page, so others of theirs can still be stopped.");
+    fireEvent.click(screen.getByRole("button", { name: "Let it go on" }));
+    expect(await screen.findByText("The VPN of this number goes on. Other numbers of theirs can still be stopped.")).toBeInTheDocument();
+  });
+
+  it("is not shown as free while vpn-svc does not say", async () => {
+    render(<OneCustomer id={PHONE} />);
+    expect(await screen.findByText(/Not all of it could be loaded: vpn-svc does not answer/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /VPN/ })).toBeNull();
+  });
+});
+
 describe("a computer that we stop", () => {
   const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   const inSheet = (name: string) => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
@@ -295,8 +359,9 @@ describe("the log", () => {
     [{ before: { available: "5000000000" }, after: { available: "8000000000" } }, "balance: 5 GRID, then 8 GRID"],
     [{ before: { frozen: true } }, "stopped: yes"],
     [{ after: { trusted: false } }, "may work with private apps: now no"],
+    [{ act: `PUT /vpn/customers/${WORKSPACE}/stop`, before: { stopped: false }, after: { stopped: true } }, "stopped: no, then yes"],
     [{}, ""],
-  ])("says how it stood and how it stands: %j", (act, words) => expect(change(act)).toBe(words));
+  ])("says how it stood and how it stands: %j", (act, words) => expect(change({ act: "", ...act })).toBe(words));
 
   it("names the person whose data was asked for", async () => {
     answers["/acts"] = { acts: [{ id: 4, at: past(9), by: SAM, act: `POST /people/${WORKSPACE}/requests/${MILAN}/erase`, said: { gives_up: "0" }, status: 201, before: { state: "open" }, after: { state: "set" } }], more: false };
@@ -315,7 +380,7 @@ describe("the log", () => {
   });
 
   it("says what was done about a report of misuse, and to whom", () => {
-    const acts = ["GET /misuse open=yes", `GET /misuse/${SAM}`, `GET /misuse/${SAM}/exit`, "POST /misuse", `POST /misuse/${SAM}/computers/${MILAN}/stop`, `POST /misuse/${SAM}/customers/${WORKSPACE}/stop`, `POST /misuse/${SAM}/end`, `POST /misuse/${SAM}/forget`];
+    const acts = ["GET /misuse open=yes", `GET /misuse/${SAM}`, `GET /misuse/${SAM}/exit`, "POST /misuse", `POST /misuse/${SAM}/computers/${MILAN}/stop`, `POST /misuse/${SAM}/customers/${WORKSPACE}/stop`, `POST /misuse/${SAM}/vpn/${PHONE}/stop`, `PUT /vpn/customers/${PHONE}/stop`, `POST /misuse/${SAM}/end`, `POST /misuse/${SAM}/forget`];
     expect(acts.map((act) => [actWords(act), whom({ act })?.name])).toEqual([
       ["Looked at the reports of misuse", undefined],
       ["Looked at a report of misuse", "Report 41111111"],
@@ -323,6 +388,8 @@ describe("the log", () => {
       ["Wrote down a report of misuse", undefined],
       ["Stopped a computer because of a report", "Computer 11111111"],
       ["Stopped a balance because of a report", "Customer 51111111"],
+      ["Stopped the VPN of a customer because of a report", `Customer ${PHONE.slice(0, 8)}`],
+      ["Stopped the VPN of a customer, or let it go on", `Customer ${PHONE.slice(0, 8)}`],
       ["Ended a report of misuse", "Report 41111111"],
       ["Forgot who told us of a misuse", "Report 41111111"],
     ]);

@@ -15,7 +15,8 @@ import (
 const (
 	misuseCame      = "came"
 	misuseComputer  = "computer"  // a computer was stopped
-	misuseCustomer  = "customer"  // a customer was stopped
+	misuseCustomer  = "customer"  // the balance of a customer was stopped
+	misuseVPN       = "vpn"       // the VPN of a customer was stopped
 	misuseForgotten = "forgotten" // who told us was forgotten, because they wanted that
 	EndedNothing    = "nothing"
 )
@@ -151,7 +152,8 @@ func (s *Store) onMisuse(ctx context.Context, id uuid.UUID, alsoEnded bool, do f
 	})
 }
 
-// ComputerStopped writes down that a computer was stopped because of a report, and CustomerStopped the same of a customer.
+// ComputerStopped writes down that a computer was stopped because of a report, CustomerStopped the same of the balance of a
+// customer, and VPNStopped of the VPN of one.
 func (s *Store) ComputerStopped(ctx context.Context, report, by, machine uuid.UUID, note string) error {
 	return s.onMisuse(ctx, report, false, func(tx pgx.Tx) error {
 		return addMisuseStep(ctx, tx, report, by, misuseComputer, note, &machine, nil)
@@ -161,6 +163,13 @@ func (s *Store) ComputerStopped(ctx context.Context, report, by, machine uuid.UU
 func (s *Store) CustomerStopped(ctx context.Context, report, by, workspace uuid.UUID, note string) error {
 	return s.onMisuse(ctx, report, false, func(tx pgx.Tx) error {
 		return addMisuseStep(ctx, tx, report, by, misuseCustomer, note, nil, &workspace)
+	})
+}
+
+// VPNStopped names the customer as the VPN does: a workspace, an account, or the number of a phone without one.
+func (s *Store) VPNStopped(ctx context.Context, report, by, customer uuid.UUID, note string) error {
+	return s.onMisuse(ctx, report, false, func(tx pgx.Tx) error {
+		return addMisuseStep(ctx, tx, report, by, misuseVPN, note, nil, &customer)
 	})
 }
 

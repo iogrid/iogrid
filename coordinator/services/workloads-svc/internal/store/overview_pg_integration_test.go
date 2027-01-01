@@ -106,12 +106,36 @@ func TestPostgres_WhatAnOperatorSees(t *testing.T) {
 		t.Errorf("three days: %+v", days)
 	}
 
-	// Nobody says when a proxy connection ended. One of last week was not there an hour ago.
+	// Of the first two connections nobody has written down that they began: one of last week was not there an hour ago.
+	// Of the others it is known, however long ago they began.
 	home := uuid.NewString()
 	order(ben, TypeBandwidth, "dispatched", "7 days", "", home)
 	proxy := order(ben, TypeBandwidth, "dispatched", "100 minutes", "", home)
+	order(ben, TypeBandwidth, "succeeded", "90 minutes", "80 minutes", home)
+	open := order(ben, TypeBandwidth, "running", "8 days", "", home)
+	ended := order(ben, TypeBandwidth, "succeeded", "9 days", "30 minutes", home)
+	gone := order(ben, TypeBandwidth, "cancelled", "10 days", "30 minutes", home)
+	// Nobody has written down when these began. The computers had called the first two rejected at once: one may have been
+	// there, one of last week was not. The third has carried nothing, the fourth could not be sent to this computer.
+	refused := order(ben, TypeBandwidth, "rejected", "99 minutes", "98 minutes", home)
+	never := []string{refused, order(ben, TypeBandwidth, "rejected", "7 days", "1 minute", home), order(ben, TypeBandwidth, "succeeded", "5 minutes", "4 minutes", home)}
+	if _, err := pool.Exec(ctx, `UPDATE workloads SET started_at = NULL WHERE id = ANY ($1::uuid[]) OR status = 'dispatched'`, never); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := order(ben, TypeBandwidth, "running", "3 minutes", "", home, mini)
+	if _, err := pool.Exec(ctx, `UPDATE workload_assignments SET latest_status = CASE workload_id WHEN $1 THEN 'rejected' ELSE 'dispatched' END
+		WHERE (workload_id = $1 OR workload_id = ANY ($2::uuid[])) AND provider_id = $3`, elsewhere, never, home); err != nil {
+		t.Fatal(err)
+	}
 	all, err := s.Orders(ctx, WhichOrders{Limit: 9, Machine: home, Since: &hour})
-	if err != nil || len(all) != 1 || all[0].ID != proxy {
-		t.Errorf("the proxy connections: %+v, %v", all, err)
+	var got []string
+	for _, o := range all {
+		got = append(got, o.ID)
+		if o.ID == refused && o.Ended != nil {
+			t.Errorf("an end that nobody knows: %+v", o)
+		}
+	}
+	if want := []string{refused, proxy, open, ended, gone}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("the proxy connections: %v, want %v, %v", got, want, err)
 	}
 }

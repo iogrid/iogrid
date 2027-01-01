@@ -10,13 +10,14 @@ This service is one of the two customer-facing entry points in the iogrid coordi
 - **Files**: takes the customer's source, hands it to the Mac that has the build, takes the results, all as streams through `workloads-svc` into one S3 bucket.
 - **Secrets** of a build: encrypted at rest, handed over once, masked in the log, deleted at the end.
 - **Apps for phones** (`internal/install`, [ADR 0005](../../../docs/adr/0005-install-links.md)): makes the one file that an iPhone installs, a link to it that works once, and hands the file to whoever has used the link. For Android it takes back the app that its maker has signed, and the page behind the link gets an address from which the browser of the phone fetches it. `internal/apk` reads an APK and checks its signature.
+- **TestFlight** (`internal/testflight`, [ADR 0031](../../../docs/adr/0031-to-the-customers-own-testflight.md)): sends a finished, signed app straight to Apple, into the customer's own account, with the customer's own key. The key is sealed, and no Mac ever gets it.
 - **Webhook fan-out** for premium-tier customers — HMAC-SHA256-signed events on every status transition.
 - **Build-time metering** — emits one event per terminal build to `iogrid.metering.build.v1` for `billing-svc` to aggregate.
 
 It does NOT:
 - run xcodebuild itself (that happens inside a Tart VM on a Mac provider, driven by the daemon's `workload-ios` crate);
 - choose the provider (that's `workloads-svc`);
-- keep credentials of customers beyond the end of a build.
+- keep credentials of customers beyond the end of a build, with one exception: the Apple key that a customer gives for TestFlight stays until they delete it ([ADR 0031](../../../docs/adr/0031-to-the-customers-own-testflight.md)).
 
 ## API
 
@@ -38,6 +39,9 @@ All customer-facing endpoints sit under `/v1/builds`. Authentication is a Bearer
 | `GET` | `/v1/builds/{id}/install-links` | What became of the links, without the links themselves. |
 | `DELETE` | `/v1/builds/{id}/install-links/{link}` | Takes a link back, or ends the installation from it. |
 | `DELETE` | `/v1/builds/{id}/install-links` | Takes back all that the build has on phones, with the file. `?file=<name of a result>` for that one; a name that the build does not have, or anything else in the query, is `400`, and nothing is taken back. |
+| `POST` | `/v1/builds/{id}/testflight` | Sends the app to TestFlight in the customer's own Apple account. The body is empty, or `{"file": "App.ipa"}` when there are several. `202`; `200` when it is there already. Once more after `failed` goes on where Apple stands. `409 no_apple_key` without a key. |
+| `GET` | `/v1/builds/{id}/testflight` | `{"uploads": [...]}`: `state` is `uploading`, `checking`, `question`, `ready` or `failed`, `message` a sentence for a person, `apple_says` Apple's own words. |
+| `GET`, `PUT`, `DELETE` | `/v1/apple-key` | The key for it. `PUT` takes `key_id`, `private_key` (the text of the `.p8`) and, for a team key, `issuer_id`, and asks Apple whether the key is good. `GET` has its ID, kind and date only. |
 | `GET` | `/v1/xcode-versions` | Discovery: approved Xcode versions + default. |
 | `POST`, `GET` | `/v1/builds/{id}/demo-links` | Makes or lists links with which others try the app in a browser ([ADR 0006](../../../docs/adr/0006-demo-in-the-browser.md)); `PUT …/{link}` gives one other limits, `DELETE …/{link}` ends it. |
 | `GET` | `/v1/demos` | The phones in the browser that run at the workspace's cost, whoever started them. |
@@ -63,7 +67,8 @@ Without an API key, for the phone; every answer has `Cache-Control: no-store`:
 | `GET` | `/v1/installs/current/rights` | What the app was built for, as its build says it. |
 
 The same four requests below `/internal/v1/workspaces/{workspace}/builds/{id}/install-links` are for people who are signed in on the website; `gateway-bff` calls them with the service token.
-So are `GET /internal/v1/workspaces/{workspace}/builds`, the newest builds without anything of their orders that could hold a secret, and
+So are `/internal/v1/workspaces/{workspace}/apple-key` and `…/builds/{id}/testflight`, the same as above for people; `…/builds/{id}` and `…/builds/{id}/shown/{name}`, one build with its film and pictures;
+`GET /internal/v1/workspaces/{workspace}/builds`, the newest builds without anything of their orders that could hold a secret, and
 `/internal/v1/workspaces/{workspace}/links`, the links that show an app to others (`internal/phones/links.go`).
 `GET /internal/v1/ai/health` of `program-gateway`, with the same token, says how many AI calls got their answer and how fast, for each hour and day (`internal/ai/tally.go`).
 `DELETE /internal/v1/workspaces/{workspace}` closes a workspace for good, with all that lies in it, and `DELETE /internal/v1/people/{person}` ends

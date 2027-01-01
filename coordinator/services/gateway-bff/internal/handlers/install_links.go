@@ -25,11 +25,11 @@ import (
 var buildID = regexp.MustCompile(`^[0-9a-f-]{1,36}$`)
 
 // NoStore keeps every answer about links out of every cache: whoever has a link can install the
-// app. The same for the phones, the programs and the keys, whose answers have secrets, and for the credit, which changes with every
+// app. The same for the builds, the phones, the programs and the keys, whose answers have secrets, and for the credit, which changes with every
 // minute. It stands in front of the sign-in and of the limits, which refuse as well.
 func NoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/install-links") || strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.Contains(r.URL.Path, "/customer/programs") || strings.Contains(r.URL.Path, "/customer/api-keys") || strings.Contains(r.URL.Path, "/customer/connect") || strings.HasSuffix(r.URL.Path, "/customer/builds") {
+		if strings.HasSuffix(r.URL.Path, "/customer/credit") || strings.Contains(r.URL.Path, "/customer/phones") || strings.Contains(r.URL.Path, "/customer/links") || strings.Contains(r.URL.Path, "/customer/programs") || strings.Contains(r.URL.Path, "/customer/api-keys") || strings.Contains(r.URL.Path, "/customer/connect") || strings.Contains(r.URL.Path, "/customer/builds") || strings.HasSuffix(r.URL.Path, "/customer/apple-key") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)

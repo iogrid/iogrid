@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -81,27 +82,51 @@ func Archive(name, bundleID, version string, more map[string][]byte) []byte {
 	for path, content := range more {
 		files[path] = content
 	}
-	paths := make([]string, 0, len(files))
-	for path := range files {
-		paths = append(paths, path)
+	files = under("Demo.xcarchive/Products/Applications/Demo.app/", files)
+	files["Demo.xcarchive/Info.plist"] = []byte(List())
+	files["__MACOSX/Demo.xcarchive/._Info.plist"] = []byte("an attribute")
+	return pack(files)
+}
+
+// StoreApp is a signed .ipa as Xcode exports it. profile are the names and values that its profile has: none is one for
+// App Store Connect. more are further files of the app, by their path in it; one that is nil is left out.
+func StoreApp(bundleID, version, build string, profile []string, more map[string][]byte) []byte {
+	files := map[string][]byte{
+		"Info.plist": []byte(List("CFBundleIdentifier", Text(bundleID), "CFBundleExecutable", Text("Demo"),
+			"CFBundleShortVersionString", Text(version), "CFBundleVersion", Text(build))),
+		"Demo":                         Program(ARM64, ForPhone),
+		"_CodeSignature/CodeResources": []byte(List()),
+		"embedded.mobileprovision":     []byte("0\x82 a signature " + List(append([]string{"Name", Text("Demo")}, profile...)...) + "\x00 and its end"),
 	}
-	slices.Sort(paths)
+	for path, content := range more {
+		files[path] = content
+		if content == nil {
+			delete(files, path)
+		}
+	}
+	return pack(under("Payload/Demo.app/", files))
+}
+
+func under(folder string, files map[string][]byte) map[string][]byte {
+	out := make(map[string][]byte, len(files))
+	for path, content := range files {
+		out[folder+path] = content
+	}
+	return out
+}
+
+func pack(files map[string][]byte) []byte {
 	var out bytes.Buffer
 	w := zip.NewWriter(&out)
-	add := func(path string, content []byte) {
+	for _, path := range slices.Sorted(maps.Keys(files)) {
 		f, err := w.Create(path)
 		if err == nil {
-			_, err = f.Write(content)
+			_, err = f.Write(files[path])
 		}
 		if err != nil {
 			panic(err) // a buffer takes everything
 		}
 	}
-	add("Demo.xcarchive/Info.plist", []byte(List()))
-	for _, path := range paths {
-		add("Demo.xcarchive/Products/Applications/Demo.app/"+path, files[path])
-	}
-	add("__MACOSX/Demo.xcarchive/._Info.plist", []byte("an attribute"))
 	if err := w.Close(); err != nil {
 		panic(err)
 	}

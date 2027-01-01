@@ -13,7 +13,7 @@ import (
 
 // standing says where it stands what an act changes, so that the log has it before and after.
 type standing struct {
-	of func(*clients.Set) clients.IdentityRawForwarder
+	of func(*API) clients.IdentityRawForwarder
 	// path may name a part of the path of the call, or a field of its body.
 	path string
 	// fields of the answer that the log keeps, each with what it means when it is not there. Only those that
@@ -22,9 +22,10 @@ type standing struct {
 }
 
 var (
-	computers = func(c *clients.Set) clients.IdentityRawForwarder { return c.ProvidersRaw }
-	ledger    = func(c *clients.Set) clients.IdentityRawForwarder { return c.BillingRaw }
-	register  = func(c *clients.Set) clients.IdentityRawForwarder { return c.IdentityRaw }
+	computers = func(a *API) clients.IdentityRawForwarder { return a.Clients.ProvidersRaw }
+	ledger    = func(a *API) clients.IdentityRawForwarder { return a.Clients.BillingRaw }
+	register  = func(a *API) clients.IdentityRawForwarder { return a.Clients.IdentityRaw }
+	network   = func(a *API) clients.IdentityRawForwarder { return a.at(a.VPNSvcBaseURL) }
 
 	balance = map[string]any{"available": nil}
 )
@@ -41,6 +42,8 @@ var standings = map[string]standing{
 	"POST /credit/accounts/{id}/freeze": {ledger, "/v1/credit/accounts/{id}/balance", map[string]any{"frozen": false}},
 	"POST /earnings/{id}/stop":          {ledger, "/v1/earnings/{id}", map[string]any{"stopped": false}},
 
+	"PUT /vpn/customers/{id}/stop": {network, vpnStop + "{id}", map[string]any{"stopped": false}},
+
 	"POST /people/{id}/requests":                 {register, "/internal/v1/people/{id}/requests", map[string]any{"open": 0}},
 	"POST /people/{id}/requests/{request}/file":  {register, "/internal/v1/requests/{request}", map[string]any{"files": 0}},
 	"POST /people/{id}/requests/{request}/erase": {register, "/internal/v1/requests/{request}", map[string]any{"state": nil}},
@@ -49,6 +52,7 @@ var standings = map[string]standing{
 
 	"POST /misuse/{id}/computers/{machine}/stop":   {computers, "/internal/v1/providers/{machine}/build-trust", map[string]any{"held": false}},
 	"POST /misuse/{id}/customers/{workspace}/stop": {ledger, "/v1/credit/accounts/{workspace}/balance", map[string]any{"frozen": false}},
+	"POST /misuse/{id}/vpn/{customer}/stop":        {network, vpnStop + "{customer}", map[string]any{"stopped": false}},
 	"POST /misuse/{id}/end":                        {register, "/internal/v1/misuse/{id}", map[string]any{"ended_how": "open"}},
 }
 
@@ -70,7 +74,7 @@ func (a *API) stands(ctx context.Context, act string, ids map[string]string, sai
 		return nil // whoever does it refuses it: it does not say on whom
 	}
 	var raw json.RawMessage
-	if err := askService(ctx, s.of(a.Clients), path, &raw); err != nil {
+	if err := askService(ctx, s.of(a), path, &raw); err != nil {
 		a.Logger.WarnContext(ctx, "the log of the administrators does not get how it stands", slog.String("act", act), slog.String("err", err.Error()))
 		return nil
 	}

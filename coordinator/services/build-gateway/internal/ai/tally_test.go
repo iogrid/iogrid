@@ -157,7 +157,7 @@ func TestTheGoals(t *testing.T) {
 	}
 	seen := map[Kind]bool{}
 	for _, g := range Goals {
-		seen[g.Kind] = true
+		seen[Kind(g.Kind)] = true
 		if !slices.Contains(steps, g.Whole) || g.First != 0 && !slices.Contains(steps, g.First) || g.Answered < 1 || g.Answered > 100 {
 			t.Errorf("a goal that cannot be measured: %+v", g)
 		}

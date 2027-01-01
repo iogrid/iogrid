@@ -320,6 +320,14 @@ func Mount(deps Deps) func(chi.Router) {
 				// The prepaid credit that builds and phones draw on (ADR 0004).
 				r.Get("/credit", api.CustomerCredit)
 				r.Get("/builds", api.Builds)
+				// The page of one build, and the way of its app to the customer's own TestFlight (ADR 0031).
+				r.Get("/builds/{id}", api.OneBuild)
+				r.Get("/builds/{id}/shown/{name}", api.BuildShown)
+				r.Get("/builds/{id}/testflight", api.BuildUploads)
+				r.Post("/builds/{id}/testflight", api.SendToTestFlight)
+				r.Get("/apple-key", api.AppleKey)
+				r.Put("/apple-key", api.SetAppleKey)
+				r.Delete("/apple-key", api.AppleKey)
 				// The links that install the app of a build on an iPhone (ADR 0005).
 				r.Post("/builds/{id}/install-links", api.CreateInstallLink)
 				r.Get("/builds/{id}/install-links", api.InstallLinks)
@@ -361,6 +369,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/network/connections", api.Network("connections"))
 				r.Get("/network/traffic", api.Network("traffic"))
 				r.Get("/network/health", api.Network("health"))
+				// Whether the VPN of a customer is stopped: he gets no connection until it is lifted.
+				r.Get("/vpn/customers/{id}/stop", api.StopVPN)
+				r.Put("/vpn/customers/{id}/stop", api.StopVPN)
 				// The rest of the work: what each computer does, who has ordered what, how much.
 				r.Get("/work/offers", api.Work("offers"))
 				r.Get("/work/orders", api.Work("orders"))
@@ -430,6 +441,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/misuse/{id}/exit", api.MisuseExit)
 				r.Post("/misuse/{id}/computers/{machine}/stop", api.StopComputerFor())
 				r.Post("/misuse/{id}/customers/{workspace}/stop", api.StopCustomerFor())
+				r.Post("/misuse/{id}/vpn/{customer}/stop", api.StopVPNFor())
 				r.Post("/misuse/{id}/end", api.EndMisuse)
 				r.Post("/misuse/{id}/forget", api.ForgetWhoTold)
 			})

@@ -91,7 +91,7 @@ case "$*" in
     exec perl -e '
       open my $calls, ">>", "$ENV{FAKE}/calls"; $calls->autoflush;
       print $calls "xcrun @ARGV\n";
-      $SIG{INT} = sub { print $calls "the film ends\n"; open my $f, ">", $ARGV[-1]; print $f "film"; close $f; exit };
+      $SIG{INT} = sub { print $calls "the film ends\n"; open my $f, ">", $ARGV[-1]; print $f "film"; truncate $f, $ENV{FILM} if $ENV{FILM}; close $f; exit };
       open my $f, ">", "$ENV{FAKE}/films"; close $f;
       sleep 1 while 1' "$@" ;;
   "xcresulttool export attachments"*) [ -z "${NO_SHOTS:-}" ] && cp "$FAKE/attachments/"* "${@: -1}" ;;
@@ -163,6 +163,7 @@ func TestTest_OnTheMac(t *testing.T) {
 		calls          string
 		shots          []string
 		says           string
+		noFilm         bool
 	}{
 		"all pass": {scheme: "Bob's App", calls: calls(iPhone17, "-scheme Bob's App"), shots: shots},
 		"one fails": {scheme: "App", env: "CODE=65", code: 65, calls: calls(iPhone17, "-scheme App"), shots: shots,
@@ -181,6 +182,8 @@ func TestTest_OnTheMac(t *testing.T) {
 		"sixty pictures": {scheme: "App", calls: calls(iPhone17, "-scheme App"), shots: many,
 			manifest: `[{"testIdentifier": "test()", "attachments": [` + manyMade[1:] + `]}]`,
 			says:     "12 more screenshots are in build/tests.xcresult"},
+		"a very long film": {scheme: "App", env: "FILM=400000000", calls: calls(iPhone17, "-scheme App"), shots: shots,
+			says: "the film is larger than 300 MB and does not come back", noFilm: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, fake := t.TempDir(), t.TempDir()
@@ -221,7 +224,11 @@ func TestTest_OnTheMac(t *testing.T) {
 			if c.code == 1 {
 				return
 			}
-			if film, _ := os.ReadFile(filepath.Join(dir, "build/tests.mp4")); string(film) != "film" {
+			if film, err := os.ReadFile(filepath.Join(dir, "build/tests.mp4")); c.noFilm {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the film is still there (%v)", err)
+				}
+			} else if string(film) != "film" {
 				t.Errorf("the film is %q", film)
 			}
 			var got []string

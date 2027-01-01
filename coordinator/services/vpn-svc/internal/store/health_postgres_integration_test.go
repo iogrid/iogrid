@@ -5,10 +5,13 @@ package store
 import (
 	"context"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 )
 
 func TestTraffic_HowTheConnectionsDid(t *testing.T) {
@@ -56,8 +59,30 @@ func TestTraffic_HowTheConnectionsDid(t *testing.T) {
 	if day.Half == nil || math.Abs(*day.Half-152_500) > 50 || math.Abs(*day.Nine-270_500) > 50 {
 		t.Errorf("the times of the day: %v %v", *day.Half, *day.Nine)
 	}
+	// The same against the goal. The one that nobody has said anything of counts as failed, unless its phone was gone at once.
+	gone, at := began(20 * time.Minute)
+	if _, err := p.pool.Exec(ctx, `UPDATE vpn_sessions SET terminated_at = $2 WHERE id = $1`, gone, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, why := range []string{RefusedNoComputer, RefusedNoComputer, RefusedFault, RefusedShareUsed} {
+		if err := p.CountRefusal(ctx, "nowhere", why); err != nil {
+			t.Fatal(err)
+		}
+	}
+	did, err := tr.Did(ctx, now.Add(-24*time.Hour))
+	want := goal.Did{Kind: Connections, Asked: 9, Answered: 2, None: 2, Broken: 3, Late: 1, Left: 1, WholeHalf: 5000, WholeNine: 300_000, Misses: []string{"answered", "whole"}}
+	if err != nil || len(did) != 1 || !reflect.DeepEqual(did[0], want) {
+		t.Errorf("against the goal: %+v, %v\nwant               %+v", did, err, want)
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE vpn_refusal_hours SET hour = hour - interval '25 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if did, err = tr.Did(ctx, now.Add(-24*time.Hour)); err != nil || did[0].Asked != 6 || did[0].None != 0 {
+		t.Errorf("without the refusals of the day before: %+v, %v", did, err)
+	}
+
 	week, err := tr.Health(ctx, 7*24*time.Hour)
-	if err != nil || week.Connected != 4 || week.Failed != 1 || week.Unknown != 1 || week.Timed != 3 {
+	if err != nil || week.Connected != 4 || week.Failed != 1 || week.Unknown != 2 || week.Timed != 3 {
 		t.Errorf("the week: %+v, %v", week, err)
 	}
 }

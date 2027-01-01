@@ -29,7 +29,16 @@ import (
 // implements this (internal/auth.Connect); vpn-svc reuses the same contract
 // to avoid drift. nil = unauthenticated mode (dev / smoke).
 type APIKeyValidator interface {
-	Validate(ctx context.Context, apiKey string) (workspaceID string, customerID string, tier string, err error)
+	Validate(ctx context.Context, apiKey string) (Key, error)
+}
+
+// Key is what an API key says.
+type Key struct {
+	Workspace, Customer string
+	// Tier is the name of the proto enum, as in "SUBSCRIPTION_TIER_STARTER".
+	Tier string
+	// Maker is the person who has made it. Empty when nobody knows, and for the number of a phone.
+	Maker string
 }
 
 // FreeTierQuotaBytes is the per-month byte cap for free-tier customers
@@ -178,7 +187,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "api_key required")
 			return
 		}
-		wsID, custID, tier, err := h.validator.Validate(r.Context(), req.APIKey)
+		key, err := h.validator.Validate(r.Context(), req.APIKey)
 		if err != nil && !errors.Is(err, errInvalidKey) {
 			respondFault(w, r, err)
 			return
@@ -192,17 +201,16 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		// Trust billing-svc's customer_id over the claimed one — prevents
 		// a valid key from being used to spoof another customer's session.
-		if custID != "" {
-			customerUUID = uuid.MustParse(custID)
+		if key.Customer != "" {
+			customerUUID = uuid.MustParse(key.Customer)
 		}
-		_ = wsID
 
 		// Free-tier quota gate (#548). Paid tiers are unlimited; free
 		// tiers get FreeTierQuotaBytes (2 GiB/mo). We sum bytes_in +
 		// bytes_out across this calendar month's sessions and reject
 		// with 429 if the customer is already over and has not paid a month.
 		var used uint64
-		used, quota, err = share(r.Context(), h.st, customerUUID, tier)
+		used, quota, err = share(r.Context(), h.st, customerUUID, key.Tier)
 		if err != nil {
 			h.logger.Warn("free-tier quota query failed (allowing through)",
 				slog.String("customer_id", customerUUID.String()),
@@ -1465,9 +1473,13 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "api_key required")
 			return
 		}
-		_, custID, tier, vErr := h.validator.Validate(r.Context(), req.APIKey)
+		key, vErr := h.validator.Validate(r.Context(), req.APIKey)
 		if vErr != nil && !errors.Is(vErr, errInvalidKey) {
-			h.refused(r, req.Region, store.RefusedFault)
+			why := store.RefusedFault
+			if _, ok := isStopped(vErr); ok {
+				why = store.RefusedStopped
+			}
+			h.refused(r, req.Region, why)
 			respondFault(w, r, vErr)
 			return
 		}
@@ -1481,7 +1493,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 		// The customer decides whose earlier sessions are ended below, so
 		// it has to come from the key, never from the request body.
-		customerUUID, vErr = uuid.Parse(custID)
+		customerUUID, vErr = uuid.Parse(key.Customer)
 		if vErr != nil {
 			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
 			h.logger.Warn("mobile session: api key has no customer",
@@ -1491,7 +1503,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var used uint64
-		if used, quota, vErr = share(r.Context(), h.st, customerUUID, tier); vErr != nil {
+		if used, quota, vErr = share(r.Context(), h.st, customerUUID, key.Tier); vErr != nil {
 			h.logger.Warn("mobile session: nobody knows how much of the free share is used, so it is not asked",
 				slog.String("error", vErr.Error()))
 		}

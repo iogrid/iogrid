@@ -133,14 +133,14 @@ type fakeValidator struct {
 	rejected map[string]struct{}
 }
 
-func (f *fakeValidator) Validate(ctx context.Context, apiKey string) (string, string, string, error) {
+func (f *fakeValidator) Validate(ctx context.Context, apiKey string) (Key, error) {
 	if _, bad := f.rejected[apiKey]; bad {
-		return "", "", "", errInvalidKey
+		return Key{}, errInvalidKey
 	}
 	if v, ok := f.valid[apiKey]; ok {
-		return v.ws, v.cust, v.tier, nil
+		return Key{Workspace: v.ws, Customer: v.cust, Tier: v.tier}, nil
 	}
-	return "", "", "", errInvalidKey
+	return Key{}, errInvalidKey
 }
 
 func bootWithValidator(t *testing.T, v APIKeyValidator) (*httptest.Server, store.Store) {

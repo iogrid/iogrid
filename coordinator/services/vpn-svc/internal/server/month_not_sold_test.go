@@ -48,10 +48,10 @@ func TestAWrongKeyStaysWrongWhileNoMonthIsSold(t *testing.T) {
 	keys := &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{
 		"iog_paid": {"w", "c", "SUBSCRIPTION_TIER_GROWTH"},
 	}}
-	if _, _, tier, err := (MonthNotSold{keys}).Validate(context.Background(), "iog_paid"); err != nil || tier != "SUBSCRIPTION_TIER_GROWTH" {
-		t.Fatalf("a plan stays what it is: %q, %v", tier, err)
+	if key, err := (MonthNotSold{keys}).Validate(context.Background(), "iog_paid"); err != nil || key.Tier != "SUBSCRIPTION_TIER_GROWTH" {
+		t.Fatalf("a plan stays what it is: %q, %v", key.Tier, err)
 	}
-	if _, _, tier, err := (MonthNotSold{keys}).Validate(context.Background(), "wrong"); err == nil || tier != "" {
-		t.Fatalf("%q, %v", tier, err)
+	if key, err := (MonthNotSold{keys}).Validate(context.Background(), "wrong"); err == nil || key.Tier != "" {
+		t.Fatalf("%q, %v", key.Tier, err)
 	}
 }

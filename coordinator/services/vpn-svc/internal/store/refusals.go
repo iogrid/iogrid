@@ -10,6 +10,7 @@ import (
 const (
 	RefusedNoComputer = "no_peer"
 	RefusedShareUsed  = "share_used"
+	RefusedStopped    = "stopped"
 	RefusedFault      = "internal_error"
 )
 
@@ -17,6 +18,10 @@ const (
 // counted without its name: it is what somebody has sent us.
 func (p *Postgres) CountRefusal(ctx context.Context, region, why string) error {
 	if _, err := p.pool.Exec(ctx, `
+		WITH hour AS (
+			INSERT INTO vpn_refusal_hours AS h (hour, why, times) VALUES (date_trunc('hour', now()), $2, 1)
+			ON CONFLICT (hour, why) DO UPDATE SET times = h.times + 1
+		)
 		INSERT INTO vpn_refusals AS r (day, region, why, times)
 		SELECT (now() AT TIME ZONE $3)::date, COALESCE((SELECT region FROM vpn_providers WHERE region = $1 LIMIT 1), $4), $2, 1
 		ON CONFLICT (day, region, why) DO UPDATE SET times = r.times + 1`, region, why, "UTC", ""); err != nil {

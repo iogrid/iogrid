@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 )
 
 func newTally(t *testing.T) *Tally {
@@ -81,7 +83,7 @@ func TestTheSumsOfTwoPods(t *testing.T) {
 		t.Fatalf("%+v, %v", all, err)
 	}
 	chat, speech := all[0][0], all[0][1]
-	want := Answers{Kind: Chat, Asked: 7, Answered: 6, Left: 1, FirstHalf: 500, FirstNine: 500, WholeHalf: 2000, WholeNine: 10_000, Misses: []string{}, begin: chat.begin}
+	want := Answers{Did: goal.Did{Kind: "chat", Asked: 7, Answered: 6, Left: 1, FirstHalf: 500, FirstNine: 500, WholeHalf: 2000, WholeNine: 10_000, Misses: []string{}}, begin: chat.begin}
 	if !reflect.DeepEqual(chat, want) {
 		t.Errorf("chat: %+v\nwant  %+v", chat, want)
 	}
@@ -93,7 +95,7 @@ func TestTheSumsOfTwoPods(t *testing.T) {
 func TestWhatTheAdministratorsRead(t *testing.T) {
 	tally := newTally(t)
 	ask := func() (status int, got struct {
-		Goals []Goal
+		Goals []goal.Goal
 		Spans []Span
 		Hours []Span
 		Days  []Span
@@ -155,7 +157,7 @@ func TestTheGoalIsMissed(t *testing.T) {
 			all = append(all, alarm{kind, reference, text})
 			return errors.New("billing-svc is silent")
 		}
-		if err := tally.look(t.Context(), raise); (err != nil) != (want > 0) || len(all) != want {
+		if err := tally.goal().Look(t.Context(), time.Now(), raise); (err != nil) != (want > 0) || len(all) != want {
 			t.Errorf("%s: %d alarms, %v, want %d", when, len(all), err, want)
 		}
 	}
@@ -195,7 +197,7 @@ func TestTheGoalIsMissed(t *testing.T) {
 	// A month later it is gone.
 	tally.went(t, 31*24+1, Chat, answered, 1)
 	tally.went(t, 30*24, Chat, answered, 1)
-	_ = tally.look(t.Context(), func(context.Context, string, string, string) error { return nil })
+	_ = tally.goal().Look(t.Context(), time.Now(), func(context.Context, string, string, string) error { return nil })
 	var left int
 	if err := tally.pool.QueryRow(t.Context(), `SELECT count(*) FROM ai_hours WHERE kind = 'chat'`).Scan(&left); err != nil || left != 1 {
 		t.Errorf("%d hours are left, %v", left, err)

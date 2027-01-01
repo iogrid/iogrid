@@ -54,6 +54,8 @@ check("503 because nobody is there, as the server said it before", problem(#"{"e
 check("503 for a fault: the server has a problem", problem(#"{"code":"unavailable","message":"x"}"#, 503) == .serviceDown)
 check("503 of what stands before the server: it has a problem", problem("no available server", 503) == .serviceDown)
 check("429: the free share is used up", problem("{}", 429) == .shareUsed)
+check("403 because we have stopped it", problem(#"{"code":"vpn_stopped","error":"We have stopped this VPN: spam"}"#, 403) == .stopped)
+check("any other 403: the server has a problem", problem(#"{"code":"forbidden"}"#, 403) == .serviceDown)
 check("500: the server has a problem", problem("", 500) == .serviceDown)
 check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of: "203.0.113.7:51820", with: ""), 201) == .nobodyThere)
 check("a problem of the tunnel arrives in the app", Problem(NSError(domain: Problem.errorDomain, code: Problem.noAnswer.rawValue)) == .noAnswer)
@@ -114,6 +116,9 @@ check("a quarter is left", free.until == nil && free.lastDay == nil && free.shar
 check("more than all is not less than nothing", Plan(paid_until: nil, used_bytes: 9, free_bytes: 5).left == 0)
 let paid = try JSONDecoder().decode(Plan.self, from: Data(#"{"paid_until":"2999-02-01T00:00:00Z","used_bytes":0,"free_bytes":2147483648}"#.utf8))
 check("the last day is the one before the end", paid.lastDay?.contains("31") == true)
+check("a VPN that nobody has stopped is not stopped", free.stopped == nil)
+let ended = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":0,"free_bytes":5,"stopped":{"reason":"Spam.","stopped_at":"2026-12-31T00:00:00Z"}}"#.utf8))
+check("a stopped VPN has its reason", ended.stopped?.reason == "Spam.")
 check("a month that has ended is none", Plan(paid_until: "2020-02-01T00:00:00Z", used_bytes: 0, free_bytes: 5).until == nil)
 
 // ── What our server answers ──

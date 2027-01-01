@@ -44,18 +44,18 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifest>...
   fi
 }
 
-its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
+its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc workloads-svc; do deployment "$s" "$s"; done)"
 without_identity="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 its_callers+=$'\n'"$(deployment identity-svc identity-svc)"
 billing="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 pods='{matchLabels: {app.kubernetes.io/name: billing-svc}}'
-callers="$(peers gateway-bff build-gateway identity-svc program-gateway proxy-gateway vpn-svc)"
+callers="$(peers gateway-bff build-gateway identity-svc program-gateway proxy-gateway vpn-svc workloads-svc)"
 api='ports: [{protocol: TCP, port: 8080}]'
 metrics='{from: [{namespaceSelector: {}}], ports: [{port: 9090}]}'
 good="$(policy "$pods" "{from: [$callers], $api}, $metrics")"
-must='must let in build-gateway, gateway-bff, identity-svc, program-gateway, proxy-gateway, vpn-svc'
+must='must let in build-gateway, gateway-bff, identity-svc, program-gateway, proxy-gateway, vpn-svc, workloads-svc'
 
-expect pass "the six callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
+expect pass "its callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
 expect pass "the same in the chart, for all ports" ", 0 wrong" \
   "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$callers]}")"
 expect pass "a policy that says nothing about who comes in" ", 0 wrong" \
@@ -146,7 +146,7 @@ http_route() { # <filters of the rule> [<filters of the backend>]
 }
 
 build_route() { # <what may stand behind the id> <filters of the rule> [<the last call of an iPhone>] [<one more match>]
-  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: RegularExpression, value: "^/v1/device/(code|token)$"}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
+  printf -- '---\nkind: HTTPRoute\nmetadata: {name: extra, namespace: iogrid}\nspec: {hostnames: [build.iogrid.org], rules: [{matches: [{path: {type: RegularExpression, value: "^/v1/builds(/[^/]+(%s)?)?$"}}, {path: {type: Exact, value: /v1/xcode-versions}}, {path: {type: Exact, value: /v1/apple-key}}, {path: {type: RegularExpression, value: "^/v1/device/(code|token)$"}}, {path: {type: RegularExpression, value: "^/v1/demos(/[^/]+(/state)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/programs(/[^/]+(/logs)?)?$"}}, {path: {type: RegularExpression, value: "^/v1/phones(/apps(/[0-9a-f]{32})?|/[0-9a-f]{32}(/(apps|open|pause)|/openings/[0-9]{1,18}/(begin|data|apps|done))?)?$"}}, {path: {type: RegularExpression, value: "^/v1/install-links/(lookup|download)$"}}, {path: {type: RegularExpression, value: "^/v1/install-files/[^/]+/[^/]+$"}}, {path: {type: Exact, value: /v1/installs}}, {path: {type: Exact, value: /v1/installs/events}}, {path: {type: Exact, value: /v1/installs/current}}, {path: {type: Exact, value: /v1/installs/current/app}}, {path: {type: Exact, value: %s}}%s], filters: [%s], backendRefs: [{name: build-gateway}]}]}\n' \
     "$1" "${3:-/v1/installs/current/rights}" "${4:+, {path: $4\}}" "$2"
 }
 
@@ -336,7 +336,7 @@ open_at "a staging that is not ours" build-gateway 'Path(`/v1/builds`)' build.st
 mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
-paths='/logs|/source|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/install-links(/[0-9a-f]{32})?|/demo-links(/[^/]+)?'
+paths='/logs|/source|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/testflight|/install-links(/[0-9a-f]{32})?|/demo-links(/[^/]+)?'
 expect pass "an HTTPRoute to build-gateway" ", 0 wrong" "$(build_route "/lease|$paths" "$mark")"
 expect fail "an HTTPRoute that forgets a path of build-gateway" "does not publish /v1/builds/11111111-1111-4111-8111-111111111111/lease" "$(build_route "$paths" "$mark")"
 expect fail "an HTTPRoute that forgets a call of an iPhone" "does not publish /v1/installs/current/rights" "$(build_route "/lease|$paths" "$mark" /v1/xcode-versions)"
