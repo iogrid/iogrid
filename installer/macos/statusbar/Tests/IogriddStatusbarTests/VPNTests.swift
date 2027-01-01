@@ -132,6 +132,8 @@ final class VPNTests: XCTestCase {
     func testTheRealService() throws {
         let given = ProcessInfo.processInfo.environment
         guard given["REAL"] != nil, let folder = given["PICTURES"] else { throw XCTSkip("only on a Mac with the service") }
+        // Without it there is no place for a sign at the top of the screen.
+        _ = NSApplication.shared
         let vpn = VPN()
         vpn.isThere = true
         vpn.isOpen = true
@@ -155,7 +157,7 @@ final class VPNTests: XCTestCase {
         try look("off")
         vpn.go()
         until("it is on the way") { vpn.status?.state == .connecting }
-        try look("connecting", after: 0)
+        try look("connecting", after: 0.15)
         until("it is on", 40) { vpn.status?.state == .on }
         try look("on", after: 3)
 
