@@ -7,9 +7,9 @@ struct WalletView: View {
     @State private var pass = Pass.shared
     @State private var isBuying = Pictures.scene == "buy"
     @State private var isAsking = Pictures.scene == "month-ask"
-    @State private var isShowing = Pictures.scene == "month-code"
+    @State private var isShowing = ["month-code", "month-one", "month-new"].contains(Pictures.scene)
     @State private var isEntering = ["month-enter", "month-full"].contains(Pictures.scene)
-    @State private var isReturning = false
+    @State private var isReturning = Pictures.scene == "month-return"
     @State private var website: Website.Page?
 
     var body: some View {

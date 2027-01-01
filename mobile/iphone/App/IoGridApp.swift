@@ -69,12 +69,13 @@ enum Pictures {
         case "problem": vpn.play(.off, at: place, problem: .noAnswer)
         case "places": open(.places)
         case "protection": open(.protection)
-        case "wallet", "buy", "month", "month-ask", "month-code", "month-enter", "month-full":
+        case "wallet", "buy", "month", "month-ask", "month-code", "month-one", "month-new", "month-enter", "month-full":
             let all = ["iphone", "mac", "windows", "iphone", "android"]
             Wallet.shared.play(email: "you@example.org")
-            Pass.shared.play(isPaid: ["month", "month-code"].contains(name), devices: ["month": all, "month-code": Array(all.prefix(3)), "month-full": all][name] ?? [])
+            Pass.shared.play(isPaid: ["month", "month-code", "month-one", "month-new"].contains(name),
+                             devices: ["month": all, "month-code": Array(all.prefix(3)), "month-full": all, "month-one": ["iphone"], "month-new": ["iphone"]][name] ?? [])
             open(.wallet)
-        case "month-own":
+        case "month-own", "month-return":
             Wallet.shared.play(email: "you@example.org")
             Pass.shared.play(isPaid: false, isTakenOff: true)
             open(.wallet)

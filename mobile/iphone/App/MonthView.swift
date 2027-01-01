@@ -9,7 +9,7 @@ struct MonthCodeView: View {
     @State private var isCopied = false
     @State private var isAsking = false
     @State private var chosen: Plan.Device?
-    @State private var isRenewing = false
+    @State private var isRenewing = Pictures.scene == "month-new"
     @State private var trouble: String?
     @Environment(\.dismiss) private var dismiss
 
