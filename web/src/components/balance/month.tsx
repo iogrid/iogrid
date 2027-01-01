@@ -423,6 +423,14 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
           ) : null}
           {few && !stopped ? <WorksToday works={works} /> : null}
           {no}
+          {price === null && !stopped ? (
+            <>
+              <p className="soft" style={{ margin: "10px 0 20px" }}>
+                {VPN.freeGB} GB a month are free on each of your devices.
+              </p>
+              <ButtonLink href={VPN.page}>See the VPN</ButtonLink>
+            </>
+          ) : null}
         </Page>
       );
     }

@@ -24,7 +24,8 @@ export function Keys({ workspace }: { workspace: string }) {
   const link = useWorkspaceLink();
   const { value, failed, ask } = useFresh<ListAPIKeysResponse>(`${PLACE}?${new URLSearchParams({ workspace_id: workspace })}`);
   const [name, setName] = React.useState("");
-  const [builds, setBuilds] = React.useState(false);
+  // The key for what can be used today, and not the wide one for what is not open yet.
+  const [builds, setBuilds] = React.useState(!ADDRESSES_OPEN);
   const [most, setMost] = React.useState("");
   const [busy, setBusy] = React.useState<string>();
   const [mistake, setMistake] = React.useState<string>();
@@ -115,8 +116,8 @@ export function Keys({ workspace }: { workspace: string }) {
       >
         <Input label="What is the new key for?" hint="A name, so that you know it again." value={name} maxLength={80} autoComplete="off" mistake={mistake} onChange={(e) => setName(e.target.value)} />
         <Choices label="What it may do" className="mt-3.5">
-          <Choice name="for" value="all" title={ADDRESSES_OPEN ? "An address through a home, and the AI" : "The AI of ioGrid"} checked={!builds} onChange={() => setBuilds(false)} />
           <Choice name="for" value="builds" title="Order builds" more="For a repository or a tool. Your GRID pays for them." checked={builds} onChange={() => setBuilds(true)} />
+          <Choice name="for" value="all" title={ADDRESSES_OPEN ? "An address through a home, and the AI" : "The AI of ioGrid"} more={ADDRESSES_OPEN ? undefined : "Not open to everybody yet."} checked={!builds} onChange={() => setBuilds(false)} />
         </Choices>
         {builds ? (
           <div style={{ marginTop: 16 }}>
@@ -132,7 +133,8 @@ export function Keys({ workspace }: { workspace: string }) {
           </div>
         ) : null}
         <p style={{ marginTop: 12 }}>
-          <Button type="submit" look="line" busy={busy === "make"}>
+          {/* Without a key it is the first step of this page. */}
+          <Button type="submit" look={value && keys.length === 0 && !made ? "full" : "line"} busy={busy === "make"}>
             Make a key
           </Button>
         </p>

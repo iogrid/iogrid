@@ -424,6 +424,8 @@ describe("a month of the VPN on the website", () => {
     price = undefined;
     const first = open();
     expect(await screen.findByText(/No month is sold right now/)).toBeInTheDocument();
+    expect(document.body, "what is there without one").toHaveTextContent("2 GB a month are free on each of your devices.");
+    expect(screen.getByRole("link", { name: "See the VPN" })).toHaveAttribute("href", "/vpn");
     first.unmount();
 
     own = false;
