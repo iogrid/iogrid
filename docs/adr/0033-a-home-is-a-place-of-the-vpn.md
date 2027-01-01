@@ -118,7 +118,7 @@ computer needs nobody.
 
 | Who | sees | does not see |
 |---|---|---|
-| The **owner** | how many guests there are, how much went through, whether straight or through us. Whoever knows how to look at their own line can see which addresses are visited, and the address of a guest who does not hide. All who use our app do | the guest's number, name or device, and the address of whoever hides; what is encrypted (https); which names are asked for, when the app asks them encrypted |
+| The **owner** | how many guests there are, how much went through, whether straight or through us. Whoever knows how to look at their own line can see which addresses are visited, and the address of a guest who does not hide. All who use our app do | the guest's number, name or device, and the address of whoever hides; what is encrypted (https); which names are asked for, when the app asks them encrypted, as the iPhone app always does. The name that a website is greeted with stays open unless the browser hides it |
 | The **guest** | the home's address, as every website they visit | the owner's name, the computer, the addresses inside the home, and which names exist there: each has the answer of a name that nobody has, and no sooner. What a guest can recognise is the key of the home's tunnel, which stays the same: whoever comes twice may see that it is the same home |
 | **ioGrid** | which VPN number used which computer, from when to when, and how many bytes | what is visited: that never comes to us, and what passes through us is sealed between the two ends |
 | **A website** | the home's address | the guest's |

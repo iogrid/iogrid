@@ -129,12 +129,12 @@ enum Shield: String, Codable, CaseIterable, Sendable {
     }
 
     /// The same one for questions that nobody on the way can read.
-    var encrypted: URL? {
+    var encrypted: URL {
         switch self {
-        case .off: nil
-        case .ads: URL(string: "https://dns.adguard-dns.com/dns-query")
-        case .threats: URL(string: "https://dns.quad9.net/dns-query")
-        case .family: URL(string: "https://family.adguard-dns.com/dns-query")
+        case .off: URL(string: "https://cloudflare-dns.com/dns-query")!
+        case .ads: URL(string: "https://dns.adguard-dns.com/dns-query")!
+        case .threats: URL(string: "https://dns.quad9.net/dns-query")!
+        case .family: URL(string: "https://family.adguard-dns.com/dns-query")!
         }
     }
 }

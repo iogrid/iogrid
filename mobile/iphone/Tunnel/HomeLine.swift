@@ -14,9 +14,8 @@ final class HomeLine: @unchecked Sendable {
     /// Only on the queue of the monitor.
     private var network: Surroundings?
 
-    /// Every home gives its guest the same address, and answers its names there. Plain questions to any other name server
-    /// end at the home.
-    private static let (phone, nameServer) = ("198.18.111.2", "198.18.111.1")
+    /// Every home gives its guest the same address.
+    private static let phone = "198.18.111.2"
 
     init(to home: Coordinator.Home, with key: PrivateKey, shield: Shield, by addresses: [String], through provider: NEPacketTunnelProvider) async throws {
         (self.home, self.key) = (home, key)
@@ -98,11 +97,10 @@ final class HomeLine: @unchecked Sendable {
         return all
     }
 
-    /// A shield is another name server, so it is asked encrypted there.
+    /// Always encrypted, also when nothing is blocked: a home that is asked plainly reads every name.
     private static func names(behind shield: Shield) -> NEDNSSettings {
-        guard let url = shield.encrypted else { return NEDNSSettings(servers: [nameServer]) }
         let settings = NEDNSOverHTTPSSettings(servers: shield.servers)
-        settings.serverURL = url
+        settings.serverURL = shield.encrypted
         return settings
     }
 

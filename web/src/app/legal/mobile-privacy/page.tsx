@@ -65,8 +65,9 @@ export default function MobilePrivacyPage() {
         {homes ? (
           <li>
             <strong>If you choose a home,</strong> what you send goes through our server first, which has no key to
-            open it. So that home sees which servers you reach, but not the address of your internet connection. It also
-            looks up the names for you, unless you have something blocked.
+            open it. So that home sees which servers you reach, but not the address of your internet connection. The
+            names that your iPhone looks up go past it encrypted, but the name of a website can still be seen when your
+            browser does not hide it.
           </li>
         ) : null}
         <li>

@@ -279,7 +279,8 @@ check("the free share and a stop count at a home too", homeProblem("{}", 429) ==
 check("a fault stays one", homeProblem("", 500) == .serviceDown && homeProblem("{}", 201) == .nobodyThere)
 check("a home that has not greeted yet", Counters(received: 1, sent: 2, handshake: 0) == Counters("rx_bytes=1\ntx_bytes=2\n"))
 check("a home that has", Counters(received: 1, sent: 2, handshake: 1_800_000_000).handshake == start)
-check("every shield has a name server that is asked encrypted", Shield.allCases.allSatisfy { ($0.encrypted == nil) == ($0 == .off) })
+check("a name server is asked encrypted, also when nothing is blocked", Shield.allCases.allSatisfy { $0.encrypted.scheme == "https" && $0.encrypted.path == "/dns-query" })
+check("nothing blocked and something blocked are asked at different ones", Set(Shield.allCases.map(\.encrypted)).count == Shield.allCases.count)
 
 // ── What a website sees ──
 
