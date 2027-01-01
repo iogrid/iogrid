@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,14 +25,9 @@ type Memory struct {
 	// in 10.66.X.Y for each provider (#605).
 	innerIPLast map[uuid.UUID]int // provider_id → last Y
 
-	months map[string]month // by the fingerprint of what paid it
+	months map[string]monthRow // by the fingerprint of the place
 
 	secondKeys map[uuid.UUID]string // session_id → the answer that waits for the phone
-}
-
-type month struct {
-	customer uuid.UUID
-	until    time.Time
 }
 
 // NewMemory creates a new in-memory store.
@@ -41,7 +37,7 @@ func NewMemory() Store {
 		candidates:  make(map[uuid.UUID][]*pb.IceCandidate),
 		providers:   make(map[uuid.UUID]*ProviderInfo),
 		innerIPLast: make(map[uuid.UUID]int),
-		months:      make(map[string]month),
+		months:      make(map[string]monthRow),
 		secondKeys:  make(map[uuid.UUID]string),
 	}
 }
@@ -70,6 +66,9 @@ func (m *Memory) createSession(session *Session) error {
 		// without this a zero CreatedAt reads as ancient and the #730
 		// bring-up cutoff would hide the session from the daemon poll.
 		session.CreatedAt = time.Now()
+	}
+	if off := m.offSince(session.CustomerID); session.CreatedAt.Before(off) {
+		session.CreatedAt = off
 	}
 	m.sessions[session.ID] = session
 	return nil
@@ -579,17 +578,75 @@ func (m *Memory) ListUnbilledTerminatedSessions(ctx context.Context, limit int) 
 }
 
 // AddMonth implements Store.
-func (m *Memory) AddMonth(_ context.Context, customerID uuid.UUID, used string) (time.Time, error) {
+func (m *Memory) AddMonth(_ context.Context, customerID uuid.UUID, used, after, kind string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, known := m.months[used]; !known {
-		from := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
-		if last := m.paidUntil(customerID); last.After(from) {
-			from = last
-		}
-		m.months[used] = month{customer: customerID, until: from.AddDate(0, 0, MonthDays)}
+	if _, known := m.months[used]; known {
+		return nil
 	}
-	return m.paidUntil(customerID), nil
+	from := utcToday()
+	for _, one := range m.months {
+		follows := one.used == after || after == "" && one.customer == customerID && one.off == nil
+		if follows && one.endsOn.After(from) {
+			from = one.endsOn
+		}
+	}
+	m.months[used] = monthRow{used: used, customer: customerID, endsOn: from.AddDate(0, 0, MonthDays), kind: kind}
+	return nil
+}
+
+// MonthsOpened implements Store.
+func (m *Memory) MonthsOpened(_ context.Context, used []string) (int, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for n, one := range used {
+		if _, known := m.months[one]; !known {
+			return n, nil
+		}
+	}
+	return len(used), nil
+}
+
+// JoinMonths implements Store.
+func (m *Memory) JoinMonths(_ context.Context, customer uuid.UUID, months [][]string, kind string, back bool) ([]MonthDevice, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	write, on, err := join(m.months, months, customer, kind, back, utcToday())
+	if err != nil {
+		return on, err
+	}
+	for _, one := range write {
+		m.months[one.used] = one
+	}
+	return on, nil
+}
+
+// TakeOffMonths implements Store.
+func (m *Memory) TakeOffMonths(_ context.Context, months [][]string, which func(customer uuid.UUID) bool) (found bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now, off := time.Now(), uuid.Nil
+	for _, places := range months {
+		for _, used := range places {
+			one, known := m.months[used]
+			if !known || !which(one.customer) || one.endsOn.Before(utcToday()) {
+				continue
+			}
+			if found = true; one.off == nil {
+				one.off, off = &now, one.customer
+				m.months[used] = one
+			}
+		}
+	}
+	if off == uuid.Nil || !m.paidUntil(off).IsZero() {
+		return found, nil
+	}
+	for _, s := range m.sessions {
+		if s.CustomerID == off && s.TerminatedAt == nil {
+			s.TerminatedAt, s.ExitReason, s.State = &now, ExitReasonTakenOff, pb.VpnSessionState_VPN_SESSION_STATE_TERMINATING
+		}
+	}
+	return found, nil
 }
 
 // PaidUntil implements Store.
@@ -599,10 +656,22 @@ func (m *Memory) PaidUntil(_ context.Context, customerID uuid.UUID) (time.Time, 
 	return m.paidUntil(customerID), nil
 }
 
-func (m *Memory) paidUntil(customerID uuid.UUID) (last time.Time) {
+func (m *Memory) paidUntil(customerID uuid.UUID) time.Time {
+	var ends []time.Time
 	for _, one := range m.months {
-		if one.customer == customerID && one.until.After(last) {
-			last = one.until
+		if one.customer == customerID && one.off == nil {
+			ends = append(ends, one.endsOn)
+		}
+	}
+	slices.SortFunc(ends, time.Time.Compare)
+	return paidRun(ends, utcToday())
+}
+
+// offSince is when a customer was last taken off a month.
+func (m *Memory) offSince(customerID uuid.UUID) (last time.Time) {
+	for _, one := range m.months {
+		if one.customer == customerID && one.off != nil && one.off.After(last) {
+			last = *one.off
 		}
 	}
 	return last
@@ -614,8 +683,13 @@ func (m *Memory) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.
 	defer m.mu.RUnlock()
 	now := time.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if until := m.paidUntil(customerID); until.After(monthStart) && !until.After(now) {
-		monthStart = until
+	for _, one := range m.months {
+		if over := one.endsOn.AddDate(0, 0, 1); one.customer == customerID && one.off == nil && over.After(monthStart) && !over.After(now) {
+			monthStart = over
+		}
+	}
+	if off := m.offSince(customerID); off.After(monthStart) {
+		monthStart = off
 	}
 	var total uint64
 	for _, s := range m.sessions {

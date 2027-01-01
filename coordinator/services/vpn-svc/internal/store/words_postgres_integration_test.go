@@ -39,6 +39,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"stays: a fingerprint of a secret that only the phone knew, so that a paid month counts once": `
 			vpn_months.used
 		`,
+		"goes: what a device on a paid month calls itself, like 'iphone'; MixMonths empties it 31 days after the month": `
+			vpn_months.kind
+		`,
 		"stays for the law of money: a wallet and what was held from it, from before the balance": `
 			vpn_payment_nonces.nonce vpn_payment_nonces.wallet_address vpn_session_escrow.nonce vpn_session_escrow.wallet_address
 		`,

@@ -40,9 +40,6 @@ const (
 	ExitReasonInnerIPReclaimed = "inner_ip_reclaimed"
 )
 
-// MonthDays is how long a paid month lasts, after the day on which it begins.
-const MonthDays = 30
-
 // ErrNotFound is returned for a session, a provider or an escrow that is not there.
 var ErrNotFound = errors.New("not found")
 
@@ -272,19 +269,31 @@ type Store interface {
 
 	// --- Quota enforcement (#548) ---
 
-	// AddMonth gives a customer a month without a limit, after the last one that he has. used is the
-	// fingerprint of what he paid with: the same one again adds nothing. It returns until when he has paid.
-	AddMonth(ctx context.Context, customerID uuid.UUID, used string) (time.Time, error)
+	// AddMonth opens a paid month for a customer. used is the fingerprint of what paid it: the same one again adds
+	// nothing. The month follows the one that after names, and the last one that the customer has when after is "".
+	AddMonth(ctx context.Context, customerID uuid.UUID, used, after, kind string) error
+
+	// MonthsOpened is how many of these months are opened, up to the first one that is not.
+	MonthsOpened(ctx context.Context, used []string) (int, error)
+
+	// JoinMonths gives a device its place on months that follow each other, each of them given by the fingerprints of its
+	// places. It returns who uses the one that runs, also with ErrMonthFull and ErrMonthWornOut. A device that was taken
+	// off gets ErrTakenOff, unless it is to come back.
+	JoinMonths(ctx context.Context, customer uuid.UUID, months [][]string, kind string, back bool) ([]MonthDevice, error)
+
+	// TakeOffMonths takes a device off the same months and ends its connections. found is false when it has no place there.
+	TakeOffMonths(ctx context.Context, months [][]string, which func(customer uuid.UUID) bool) (found bool, err error)
 
 	// TakeSecondKey returns what the provider has answered to SecondKeyAsk, "" if it has not. In both cases nobody asks
 	// any more, so an answer that comes later is refused, and nothing of the question or the answer is kept.
 	TakeSecondKey(ctx context.Context, sessionID uuid.UUID) (answer string, err error)
 
-	// PaidUntil is the end of the last month that a customer has paid, the zero time if there is none.
+	// PaidUntil is until when a customer has paid without a gap from today, the zero time if today is not paid.
 	PaidUntil(ctx context.Context, customerID uuid.UUID) (time.Time, error)
 
 	// SumCustomerBytesThisMonth is what counts against the free share: of what the computers have measured, and of what
-	// the phone says where none has. What went through during a paid month that is over does not count. It returns
+	// the phone says where none has. What went through during a paid month that is over, or before the device was taken
+	// off one, does not count. It returns
 	// total bytes_in + bytes_out
 	// across every session this customer created since the start of the
 	// current calendar month (UTC). The free-tier quota check on

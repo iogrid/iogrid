@@ -44,7 +44,7 @@ type Access struct {
 //	GET  regions                        anybody
 //	GET  regions/{region}/providers     anybody, but only the count
 //	POST sessions, sessions/mobile      API key in the body (checked there)
-//	POST months                         the same
+//	POST months, months/take-off        the same
 //	*    sessions/{id}...               the customer the session belongs to
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider
@@ -105,7 +105,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		countProviders(w, r, st, p[1])
 		return false
 
-	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == "/v1/vpn/months":
+	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == pathMonths, r.URL.Path == pathTakeOff:
 		if !keysChecked {
 			svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
 		}

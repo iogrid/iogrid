@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,8 +26,14 @@ import (
 // A month without a limit is paid at billing-svc from a balance that has an owner with a name, and used here by a
 // customer who is only a number. The app makes a secret, and pays with a fingerprint of a fingerprint of it. It shows
 // the secret here alone: with the first of the two we open the month at billing-svc, and we keep another one. The claim
-// that billing-svc keeps is one of the secret and the customer together, so the same customer may ask again and nobody
-// else, and what stands there does not say who he is.
+// that billing-svc keeps is one more of the secret, so every device that has the secret can finish what another one began.
+//
+// Whoever shows the secret uses the month: that is how somebody takes it to five devices. They carry the secret from one
+// to the other themselves. Each has a place of its own here, and the fingerprints of the places are made from the secret,
+// so our books do not say which devices are of one person, and of none which balance has paid.
+//
+// A month is followed by the one that is paid with the next secret, which is a fingerprint of the one before. So a device
+// has the same secret for ever, and a month that one of them buys is there for all.
 
 // Months uses a paid month at billing-svc.
 type Months interface {
@@ -59,10 +66,33 @@ func share(ctx context.Context, st store.Store, customer uuid.UUID, tier string)
 	return used, state, nil
 }
 
+// letInByAMonth says of a customer who may connect that a paid month is why.
+func letInByAMonth(used uint64, state pb.QuotaState) bool {
+	return used >= FreeTierQuotaBytes && state == pb.QuotaState_QUOTA_STATE_OK
+}
+
+// takenOffMeanwhile ends the new session of such a customer if he was taken off the month after it had let him in. Taking
+// off ends what it finds, and this is what came after it.
+func takenOffMeanwhile(ctx context.Context, st store.Store, customer, session uuid.UUID) (used uint64, is bool) {
+	used, state, err := share(ctx, st, customer, "")
+	if err != nil || state != pb.QuotaState_QUOTA_STATE_EXHAUSTED {
+		return used, false
+	}
+	// If this fails, nobody has told him yet whom to connect to, and nobody will.
+	_ = st.TerminateSession(context.WithoutCancel(ctx), session, store.ExitReasonTakenOff)
+	return used, true
+}
+
+const (
+	pathMonths  = "/v1/vpn/months"
+	pathTakeOff = "/v1/vpn/months/take-off"
+)
+
 // MountMonths registers the routes of the paid months.
 func MountMonths(r chi.Router, st store.Store, customers APIKeyValidator, months Months, stops Stops, logger *slog.Logger) {
 	m := monthRoutes{st, customers, months, stops, logger}
-	r.Post("/v1/vpn/months", m.use)
+	r.Post(pathMonths, m.use)
+	r.Post(pathTakeOff, m.takeOff)
 	r.Get("/v1/vpn/customers/{customerID}/plan", m.plan)
 }
 
@@ -81,48 +111,214 @@ func fingerprint(what string, of ...string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// use takes the secret of a paid month. The key is in the body, as for a session: whoever buys a month before his
-// first connection becomes a customer here.
-func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		APIKey string `json:"api_key"`
-		Secret string `json:"secret"`
+// maxMonths is how many months can follow from one secret. After ten years the app takes a new one.
+const maxMonths = 120
+
+// monthCode is the secret of somebody's first month, and with it all that follow.
+type monthCode string
+
+// secrets are those of the months that follow from a code.
+func (c monthCode) secrets() []string {
+	all := []string{string(c)}
+	for len(all) < maxMonths {
+		all = append(all, fingerprint("next", all[len(all)-1]))
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil || in.APIKey == "" || !monthSecret.MatchString(in.Secret) {
-		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed")
-		return
+	return all
+}
+
+// device is what the other devices of a month call this one. It is the same in all months of one code.
+func (c monthCode) device(customer uuid.UUID) string {
+	return fingerprint("device", customer.String(), string(c))[:16]
+}
+
+// opened is under which fingerprint a month is opened: that of its first place.
+func opened(secret string) string { return fingerprint("used", secret) }
+
+func placesOf(secrets []string) [][]string {
+	all := make([][]string, len(secrets))
+	for i, secret := range secrets {
+		all[i] = []string{opened(secret)}
+		for n := 2; n <= store.MonthPlaces; n++ {
+			all[i] = append(all[i], fingerprint("used", secret, strconv.Itoa(n)))
+		}
+	}
+	return all
+}
+
+// monthRequest is the body of both calls. The key is in it, as for a session: whoever buys a month before his first
+// connection becomes a customer here. The secret is never in an address, which others write down.
+type monthRequest struct {
+	APIKey string `json:"api_key"`
+	Secret string `json:"secret"`
+	// Kind is what the other devices read in the list.
+	Kind string `json:"kind"`
+	// Back puts a device on the month again that was taken off it.
+	Back bool `json:"back"`
+	// Device is which one to take off; without it the one that asks.
+	Device string `json:"device"`
+}
+
+var deviceKind = regexp.MustCompile(`^(iphone|ipad|mac|windows|android|linux)?$`)
+
+func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthRequest, customer uuid.UUID, ok bool) {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil || in.APIKey == "" || !monthSecret.MatchString(in.Secret) || !deviceKind.MatchString(in.Kind) {
+		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed; kind is iphone, ipad, mac, windows, android or linux")
+		return in, customer, false
 	}
 	key, err := m.customers.Validate(r.Context(), in.APIKey)
 	if err != nil && !errors.Is(err, errInvalidKey) {
 		respondFault(w, r, err)
-		return
+		return in, customer, false
 	}
 	customer, idErr := uuid.Parse(key.Customer)
 	if err != nil || idErr != nil || customer == uuid.Nil {
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
+		return in, customer, false
+	}
+	return in, customer, true
+}
+
+// use takes the secret of a paid month and gives the device a place on it, and on all that are paid after it.
+func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
+	in, customer, ok := m.read(w, r)
+	if !ok {
 		return
 	}
 	// Whoever hangs up now would have a month that is used up and not written down.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
-	err = m.months.Claim(ctx, fingerprint("open", in.Secret), fingerprint("whose", customer.String(), in.Secret))
+	code := monthCode(in.Secret)
+	secrets := code.secrets()
+	var first []string
+	for _, secret := range secrets {
+		first = append(first, opened(secret))
+	}
+	n, err := m.st.MonthsOpened(ctx, first)
+	if err != nil {
+		respondFault(w, r, err)
+		return
+	}
+	var on []store.MonthDevice
+	for {
+		if n > 0 {
+			// Before it opens another one: whoever has no place here does not get the first one there.
+			if on, err = m.st.JoinMonths(ctx, customer, placesOf(secrets[:n]), in.Kind, in.Back); err != nil {
+				m.noPlace(w, r, err, code.list(on, customer))
+				return
+			}
+		}
+		if n == maxMonths {
+			break
+		}
+		after := ""
+		if n > 0 {
+			after = first[n-1]
+		}
+		if err = m.open(ctx, customer, secrets[n], after, in.Kind); err != nil {
+			break
+		}
+		n++
+	}
 	switch {
+	case n > 0:
+		if err != nil && !errors.Is(err, errNotPaid) {
+			m.logger.Warn("whether a next month is paid: nobody knows, and the app asks again", slog.String("error", err.Error()))
+		}
 	case errors.Is(err, errNotPaid):
 		respondError(w, http.StatusNotFound, "this month is not paid")
 		return
 	case errors.Is(err, errMonthUsed):
 		respondError(w, http.StatusConflict, "this month was used by somebody else")
 		return
-	case err != nil:
-		respondFault(w, r, err)
-		return
-	}
-	// From here on it is used up at billing-svc. If this fails, the app asks again and gets here again.
-	if _, err := m.st.AddMonth(ctx, customer, fingerprint("used", in.Secret)); err != nil {
+	default:
+		// At billing-svc it can be used up by now. The app asks again and gets here again.
 		respondFault(w, r, fmt.Errorf("a paid month is not written down: %w", err))
 		return
 	}
-	m.answer(w, r, customer)
+	m.answer(w, r, customer, &monthAnswer{Months: n, Devices: code.list(on, customer)})
+}
+
+// open opens one month, if it is paid, and it follows the one that after names.
+func (m monthRoutes) open(ctx context.Context, customer uuid.UUID, secret, after, kind string) error {
+	open := fingerprint("open", secret)
+	err := m.months.Claim(ctx, open, fingerprint("whose", secret))
+	if errors.Is(err, errMonthUsed) {
+		// Until January 2027 the claim was one of a customer: his app may have had no answer to it.
+		err = m.months.Claim(ctx, open, fingerprint("whose", customer.String(), secret))
+	}
+	if err != nil {
+		return err
+	}
+	return m.st.AddMonth(ctx, customer, opened(secret), after, kind)
+}
+
+// takeOff takes a device off the month and all that follow. Whoever has the secret can take off any of them.
+func (m monthRoutes) takeOff(w http.ResponseWriter, r *http.Request) {
+	in, customer, ok := m.read(w, r)
+	if !ok {
+		return
+	}
+	code := monthCode(in.Secret)
+	if in.Device == "" {
+		in.Device = code.device(customer)
+	}
+	found, err := m.st.TakeOffMonths(r.Context(), placesOf(code.secrets()), func(one uuid.UUID) bool { return code.device(one) == in.Device })
+	switch {
+	case err != nil:
+		respondFault(w, r, err)
+	case !found:
+		respondError(w, http.StatusNotFound, "this device is not on this month")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// The codes of the three refusals, by which an app says it in the words of its reader.
+const (
+	codeMonthFull    = "month_full"
+	codeMonthWornOut = "month_worn_out"
+	codeTakenOff     = "taken_off"
+)
+
+func (m monthRoutes) noPlace(w http.ResponseWriter, r *http.Request, err error, devices []listedDevice) {
+	var code, message string
+	switch {
+	case errors.Is(err, store.ErrMonthFull):
+		code, message = codeMonthFull, fmt.Sprintf("%d devices use this month already. Take one of them off, then this one can use it.", store.MonthDevices)
+	case errors.Is(err, store.ErrMonthWornOut):
+		code, message = codeMonthWornOut, fmt.Sprintf("%d different devices have used this month, and it takes no more. One that was on it can come back; a new one can join the next month.", store.MonthPlaces)
+	case errors.Is(err, store.ErrTakenOff):
+		code, message = codeTakenOff, "This device was taken off the month. Enter the code of the month again to bring it back."
+	default:
+		respondFault(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "message": message, "devices": devices})
+}
+
+// listedDevice is one of the devices of a month, as whoever has the secret reads it.
+type listedDevice struct {
+	Device string `json:"device"`
+	Kind   string `json:"kind"` // "" from an app that does not say it
+	This   bool   `json:"this"` // the one that asks
+}
+
+func (c monthCode) list(on []store.MonthDevice, customer uuid.UUID) []listedDevice {
+	all := make([]listedDevice, 0, len(on))
+	for _, one := range on {
+		all = append(all, listedDevice{c.device(one.Customer), one.Kind, one.Customer == customer})
+	}
+	return all
+}
+
+// monthAnswer is what whoever shows the secret reads besides the plan.
+type monthAnswer struct {
+	// Months is how many are opened of this code. The next one is paid with the secret that follows that many times.
+	Months int `json:"months"`
+	// Devices use the month that runs.
+	Devices []listedDevice `json:"devices"`
 }
 
 // plan is what a customer has: until when he has paid, what he has used of the free share, and why his VPN is stopped if
@@ -133,10 +329,10 @@ func (m monthRoutes) plan(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid customer id")
 		return
 	}
-	m.answer(w, r, customer)
+	m.answer(w, r, customer, nil)
 }
 
-func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uuid.UUID) {
+func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uuid.UUID, month *monthAnswer) {
 	used, err := m.st.SumCustomerBytesThisMonth(r.Context(), customer)
 	if err != nil {
 		respondFault(w, r, err)
@@ -152,7 +348,8 @@ func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uui
 		Used      uint64      `json:"used_bytes"`
 		Free      uint64      `json:"free_bytes"`
 		Stopped   *store.Stop `json:"stopped,omitempty"`
-	}{Used: used, Free: FreeTierQuotaBytes}
+		*monthAnswer
+	}{Used: used, Free: FreeTierQuotaBytes, monthAnswer: month}
 	if m.stops != nil {
 		is, err := m.stops.Of(r.Context(), customer)
 		if err != nil {

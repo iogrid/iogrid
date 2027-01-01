@@ -181,7 +181,7 @@ func TestForget_WhoHadAPaidMonth(t *testing.T) {
 		customer uuid.UUID
 		ended    int
 	}{"a": {ann, 32}, "b": {bob, 31}, "c": {bob, -5}} {
-		if _, err := p.pool.Exec(ctx, `INSERT INTO vpn_months (used, customer_id, ends_on) VALUES (repeat($1, 64), $2, $3)`, used, m.customer, today.AddDate(0, 0, -m.ended)); err != nil {
+		if _, err := p.pool.Exec(ctx, `INSERT INTO vpn_months (used, customer_id, ends_on, off_at, kind) VALUES (repeat($1, 64), $2, $3, now(), 'mac')`, used, m.customer, today.AddDate(0, 0, -m.ended)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -195,7 +195,14 @@ func TestForget_WhoHadAPaidMonth(t *testing.T) {
 	if hers != 0 || his != 2 || all != 3 {
 		t.Errorf("months: %d of her, %d of him, %d in all; want 0, 2, 3", hers, his, all)
 	}
-	if until, err := p.AddMonth(ctx, ann, strings.Repeat("a", 64)); err != nil || !until.IsZero() {
+	var said int
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM vpn_months WHERE off_at IS NOT NULL AND kind = 'mac'`).Scan(&said); err != nil || said != 2 {
+		t.Errorf("%d months say which device and since when it is off, %v; want the 2 of him", said, err)
+	}
+	if err := p.AddMonth(ctx, ann, strings.Repeat("a", 64), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := p.PaidUntil(ctx, ann); err != nil || !until.IsZero() {
 		t.Errorf("the used secret brings a month until %s, %v", until, err)
 	}
 }
