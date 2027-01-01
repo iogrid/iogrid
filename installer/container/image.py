@@ -25,6 +25,7 @@ WITHOUT = {"busybox", "busybox-binsh", "ssl_client", "alpine-keys"}
 NET_ADMIN = 1 << 12
 MAY = struct.pack("<5I", 0x02000000, NET_ADMIN, 0, 0, 0)
 SECOND = 1_000_000_000
+REPOSITORY = Path(__file__).resolve().parents[2]
 # By the last part of the name, which is also the name of the account and of its folder.
 KINDS = {
     "iogrid": {
@@ -32,12 +33,15 @@ KINDS = {
         "program": "iogridd",
         "environment": ["IOGRID_STATE_DIR=/var/lib/iogrid", "IOGRID_CONTAINER=1"],
         "ports": {"51820/udp": {}},
+        "licences": [],
     },
     "iogrid-vpn": {
         "title": "ioGrid VPN",
         "program": "iogrid-vpn",
         "environment": ["IOGRID_VPN_SOCKET=/var/lib/iogrid-vpn/iogrid-vpn.sock", "IOGRID_VPN_CONTAINER=1"],
         "ports": {},
+        # Whoever gives the program to people gives them these too.
+        "licences": ["vpn/THIRD_PARTY.md", "vpn/licenses/*.txt"],
     },
 }
 
@@ -122,6 +126,8 @@ def ours(kind, program):
     layer.add("etc/passwd", content=who.encode())
     may = {"SCHILY.xattr.security.capability": MAY.decode("ascii")}
     layer.add(f"usr/bin/{it['program']}", mode=0o755, content=program, pax=may)
+    for file in sorted(file for pattern in it["licences"] for file in REPOSITORY.glob(pattern)):
+        layer.add(f"usr/share/doc/{kind}/{file.relative_to(REPOSITORY / 'vpn')}", content=file.read_bytes())
     # A new volume takes its owner from here.
     layer.add(f"var/lib/{kind}", tarfile.DIRTYPE, 0o700, account=ACCOUNT)
     return layer.done()
