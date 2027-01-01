@@ -114,6 +114,10 @@ func TestOneCardForAllTunnels(t *testing.T) {
 		t.Error("what comes in is not for the second one alone")
 	}
 
+	if n := s.in.Load(); n != 2 {
+		t.Error("the card was given 2 packets, and counted ", n)
+	}
+
 	// The first one ends, and the card stays.
 	if err := first.Close(); err != nil {
 		t.Fatal(err)

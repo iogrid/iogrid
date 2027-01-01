@@ -236,6 +236,42 @@ func TestOnWindowsTheTunnelStaysAtTheCard(t *testing.T) {
 	}
 }
 
+// The card does not go while Windows still has packets of it: see settle.
+func TestOnWindowsTheCardWaitsForItsPackets(t *testing.T) {
+	f := dig(t)
+	if err := f.w.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	ours, _, err := ourCard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := netip.MustParseAddrPort("192.0.2.1:443"), netip.AddrPortFrom(f.r.own, 50_000)
+	late := 0
+	for range 20 {
+		for range 500 {
+			f.send(from, to, header.TCPFlagAck, 1)
+		}
+		in := f.w.wire.in.Load()
+		if row, err := ours.Interface(); err != nil {
+			t.Fatal(err)
+		} else if row.InUcastPkts+row.InErrors+row.InDiscards < in {
+			late++
+		}
+		began := time.Now()
+		if !settle(ours, in) {
+			t.Fatal("not all packets came back")
+		}
+		if took := time.Since(began); took > time.Second/2 {
+			t.Error("it waited for ", took)
+		}
+	}
+	t.Logf("some were still under way %d times of 20", late)
+	if settle(ours, f.w.wire.in.Load()+1) {
+		t.Error("one that never comes back is not missed")
+	}
+}
+
 func TestOnWindowsSomebodyChangesSomething(t *testing.T) {
 	f := dig(t)
 	if err := f.w.take(f.r); err != nil {

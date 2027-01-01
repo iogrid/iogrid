@@ -15,6 +15,7 @@ import (
 type shared struct {
 	tun.Device
 	now atomic.Pointer[plug] // whose packets these are
+	in  atomic.Uint64        // how many packets it was given for this computer
 	end chan struct{}        // the card is gone
 
 	mu    sync.Mutex
@@ -128,6 +129,7 @@ func (p *plug) Write(all [][]byte, offset int) (int, error) {
 		if ip := b[offset:]; len(ip) < 20 || ip[0]>>4 != 4 || netip.AddrFrom4([4]byte(ip[16:20])) != p.own {
 			continue
 		}
+		p.in.Add(1)
 		if _, err := p.Device.Write([][]byte{b}, offset); err != nil {
 			return 0, err
 		}

@@ -40,6 +40,28 @@ func newCard() (*tun.NativeTun, error) {
 	return c, nil
 }
 
+// settle waits until Windows has given back every packet that came in through the tunnel. Else the driver (Wintun 0.14.1, the
+// newest that is signed) can write into memory that has gone with the card, and the whole computer stops. It counts a packet
+// after that moment. One that it had no room for is never counted: so a while without any movement is enough too. False is
+// when not all came back.
+func settle(ours winipcfg.LUID, in uint64) bool {
+	var last uint64
+	for moved := time.Now(); time.Since(moved) < time.Second/2; time.Sleep(10 * time.Millisecond) {
+		row, err := ours.Interface()
+		if err != nil {
+			return false // the card has gone already
+		}
+		back := row.InUcastPkts + row.InErrors + row.InDiscards
+		if back >= in {
+			return true
+		}
+		if back != last {
+			moved, last = time.Now(), back
+		}
+	}
+	return false
+}
+
 // known is what Windows knows about the card. That comes a moment after the card itself.
 func known(luid winipcfg.LUID) (*winipcfg.MibIPInterfaceRow, error) {
 	until := time.Now().Add(15 * time.Second)

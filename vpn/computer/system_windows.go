@@ -182,6 +182,9 @@ func (w *win) close(ours winipcfg.LUID, own netip.Addr) error {
 func (w *win) release() error {
 	var err error
 	if w.wire != nil {
+		if ours, err := winipcfg.LUIDFromGUID(&adapterID); err == nil {
+			settle(ours, w.wire.in.Load())
+		}
 		err, w.wire = w.wire.Close(), nil
 	}
 	if w.gate != nil {
