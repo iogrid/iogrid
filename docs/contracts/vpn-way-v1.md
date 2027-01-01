@@ -73,6 +73,8 @@ A line that breaks says nothing about the direct way, which goes on without us. 
 
 Inside the tunnel the home is `198.18.111.1`, the device `198.18.111.2`, the largest packet has 1280 bytes. The home answers questions for names at its address, port 53 of UDP. IPv4 only.
 
+**The device lets in only answers**, whatever the home sends: packets to its own address in the tunnel, without options of IP. Of TCP those with `ACK`, or `RST` without `SYN`, and never in pieces. A datagram from an address and a port to which one went from the same port in the last three to six minutes; the later pieces of one have no port and come in. Of ICMP the echo that was asked for, and "not reachable" for such a datagram. So a home cannot begin anything with a device.
+
 **Names.** The home asks the system of its computer, as every program there does. So a name goes where the names of that home go anyway, encrypted if its owner has set that up, and to no other company. The system tells IPv4 addresses and nothing else: a question of another kind gets an empty answer, a name that only the home knows is refused, and an address of the home is never given.
 
 ## 4. What the two ends say to each other

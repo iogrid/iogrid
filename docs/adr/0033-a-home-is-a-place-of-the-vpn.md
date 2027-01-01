@@ -80,6 +80,10 @@ The second one has everything that a home needs. What is missing is that it know
     the rule that everything goes directly, made for the one case in which the other end is a stranger. It costs little: see below. *Pattern: a relay as
     a separation of knowledge, as in Oblivious HTTP (RFC 9458).* When our server is not there, there is no way; it never falls back to the
     direct one.
+13. **The device lets in only what answers it.** The home's own program sends a guest nothing else, but the program runs on a stranger's
+    computer and he can change it. So `vpn/way` looks at each packet behind WireGuard, on a phone as on a computer, and also where the
+    home is one's own: nobody in the home's network can begin anything with the device. For TCP it keeps no list, because a connection
+    may be silent for hours: what begins one stays out. *Pattern: a stateful firewall for datagrams, a stateless one for TCP.*
 
 For CAP: as in ADR 0024, a tunnel that stands goes on without our server for 15 minutes, and a new one needs us. A no of the owner at the
 computer needs nobody.
@@ -151,7 +155,7 @@ A letter about a line comes to its owner. Who was it?
 | Who | can | cannot |
 |---|---|---|
 | A guest who means ill | visit what a browser can, with the home's address, until their number is stopped; use up what the owner has allowed | reach the home, scan, send mail, flood somebody, or take more than the owner allows |
-| An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us |
+| An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us; open a connection to the guest's device, or send it a datagram that it has not asked for (13) |
 | An owner who wants the free month for nothing | let our visits out and not the guests, if they can tell them apart: a visit looks like any guest, but it always comes through us and is short. They win no more than an honest home at that line | count an hour twice, with more accounts or more computers; have a closed home counted |
 | Somebody who steals the owner's sign-in on the website | switch sharing off | switch it on: that needs somebody at the computer |
 | A false answer of our server | bring a guest whom we should not have brought | get past the guard: it asks nobody |
