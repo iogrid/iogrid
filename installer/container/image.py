@@ -162,7 +162,7 @@ def main():
     image.add(f"{sha256(settings)}.json", content=settings)
     manifest = {
         "Config": f"{sha256(settings)}.json",
-        "RepoTags": [f"{name}:{version}", f"{name}:latest"],
+        "RepoTags": [f"{name}:latest"],
         "Layers": [f"{sha256(layer)}.tar" for layer in layers],
     }
     image.add("manifest.json", content=json.dumps([manifest]).encode())

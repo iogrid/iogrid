@@ -17,7 +17,7 @@ out=$(realpath "$4")
 here=$(cd "$(dirname "$0")" && pwd)
 
 alpine=https://dl-cdn.alpinelinux.org/alpine/v3.25
-small=alpine-minirootfs-3.25.1-x86_64.tar.gz
+small="alpine-minirootfs-3.25.1-x86_64.tar.gz"
 small_sum=b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53
 
 case "$arch" in

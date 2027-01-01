@@ -51,8 +51,12 @@ def sha256(content):
 
 def look(settings, tags, files, program, version, arch):
     name = (HERE.parent / "container/name").read_text().strip()
-    check(tags == [f"{name}:{version}", f"{name}:latest"], f"its names are {tags}")
+    check(tags == [f"{name}:latest"], f"its names are {tags}")
+    for file, lines in {"README.md": [f" {name}\n", f" {name}`"], "container/compose.yaml": [f" image: {name}\n"]}.items():
+        text = (HERE.parent / file).read_text()
+        check(all(line in text for line in lines), f"installer/{file} names another image than {name}")
     config = settings["config"]
+    check(config["Labels"]["org.opencontainers.image.version"] == version, "its label names another version")
     check((settings["os"], settings["architecture"]) == ("linux", arch), "it is for another computer")
     check(config["User"] == f"{ACCOUNT}:{ACCOUNT}", f"it runs as {config['User']}")
     check(config["Entrypoint"] + config["Cmd"] == ["/usr/bin/iogridd", "container"], "it starts something else")
@@ -120,7 +124,7 @@ def main():
     look(settings, tags, files, Path(program).read_bytes(), version, arch)
     run(files, arch)
     size = sum(len(content) for _, content in files.values())
-    print(f"{tags[0]} for {arch}: {len(files)} files, {size // 1_000_000} MB, as it has to be")
+    print(f"{tags[0]} with {version} for {arch}: {len(files)} files, {size // 1_000_000} MB, as it has to be")
 
 
 if __name__ == "__main__":
