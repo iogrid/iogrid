@@ -2,7 +2,9 @@ package app
 
 import (
 	"bufio"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
@@ -30,7 +32,9 @@ const (
 //   - the connection must belong to an account that is ours, by what the kernel says. That keeps the other accounts out,
 //     also one that has read the key in the list of the processes, or has got the cookie at another port of 127.0.0.1;
 //   - the way in is a key that opens once, and then a cookie that no script and no other website gets;
-//   - the host must be ours, against a name of somebody else that points here; and who asks must be our own page.
+//   - the host must be ours, against a name of somebody else that points here; and who asks must be our own page;
+//   - and the other way round: once this has ended, any account can have its port, and the page that is still open would
+//     believe it. So the page gets a secret when it opens, and each answer proves for its own question that it knows it.
 type door struct {
 	panel  http.Handler
 	uid    int
@@ -42,6 +46,7 @@ type door struct {
 	server *http.Server // nil while it is closed
 	host   string
 	cookie string
+	secret string
 	keys   map[string]time.Time
 	seen   time.Time
 }
@@ -59,7 +64,7 @@ func (d *door) address() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		d.host, d.cookie, d.keys = l.Addr().String(), rand.Text(), map[string]time.Time{}
+		d.host, d.cookie, d.secret, d.keys = l.Addr().String(), rand.Text(), rand.Text(), map[string]time.Time{}
 		d.server = &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 		go func(s *http.Server) { _ = s.Serve(ours{l, d}) }(d.server)
 		go d.end(d.server)
@@ -98,7 +103,7 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	d.mu.Lock()
-	host, cookie, name := d.host, d.cookie, "iogrid-vpn-"+d.host[strings.LastIndex(d.host, ":")+1:]
+	host, cookie, secret, name := d.host, d.cookie, d.secret, "iogrid-vpn-"+d.host[strings.LastIndex(d.host, ":")+1:]
 	origin, site := r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site")
 	isOurs := r.Host == host && (origin == "http://"+host || origin == "" && r.Method == http.MethodGet) &&
 		(site == "" || site == "same-origin" || site == "none")
@@ -124,7 +129,15 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	default:
+		if question := r.Header.Get("Iogrid-Question"); question != "" {
+			proof := hmac.New(sha256.New, []byte(secret))
+			_, _ = io.WriteString(proof, question)
+			w.Header().Set("Iogrid-Proof", hex.EncodeToString(proof.Sum(nil)))
+		}
 		d.panel.ServeHTTP(w, r)
+		if r.URL.Path == "/" {
+			_, _ = fmt.Fprintf(w, "<data id=\"secret\" value=\"%s\" hidden></data>\n", secret)
+		}
 	}
 }
 
