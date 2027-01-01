@@ -30,8 +30,9 @@ const computerUsage = `
 
   sudo iogrid-vpn install      makes it a service of this computer
   sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall [--forget]
-                               takes it away again. A paid month belongs to the number of this computer, which
-                               stays for the next time; --forget takes that away too`
+                               takes it away again. Only the number of this computer stays: a month that is
+                               paid now goes on when the VPN is installed again. For a later one you enter its
+                               code again; the device that paid shows it. --forget takes the number away too`
 
 // whole are the commands for the VPN of the whole computer. They ask its service; only "serve" is the service itself.
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
@@ -65,16 +66,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	case "on":
 		return true, on(ctx, c, flags.Arg(0), out)
 	case "off":
-		s, err := c.Off(ctx)
-		for ; err == nil && s.State != computer.Off; s, err = c.Status(ctx) {
-			if err := wait(ctx); err != nil {
-				return true, err
-			}
-		}
-		if err != nil {
-			return true, err
-		}
-		return true, say(out, "Off. This computer is on its own connection.")
+		return true, off(ctx, c, out)
 	case "status":
 		s, err := c.Status(ctx)
 		if err != nil {
@@ -150,12 +142,21 @@ func serve(ctx context.Context, server, folder string) error {
 	return <-ended
 }
 
+// patience is for a try that says nothing new.
+const patience = 20 * time.Second
+
+// isBare: it is wanted, and for now this computer is on its own connection.
+func isBare(s computer.Status) bool {
+	return s.State == computer.Connecting && s.Since == "" && s.Reason != ""
+}
+
 // on waits until it is on, or has not worked.
 func on(ctx context.Context, c computer.Client, place string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	s, err := c.On(ctx, place)
-	why := computer.NoAnswer
+	// Where it has been waiting already, the first answers still say why, and the next try has only begun.
+	why, old, begun := computer.NoAnswer, s.Reason, time.Now()
 	for ; err == nil; s, err = c.Status(ctx) {
 		if s.Reason != "" {
 			why = s.Reason
@@ -165,14 +166,35 @@ func on(ctx context.Context, c computer.Client, place string, out io.Writer) err
 			return say(out, sentenceOf(s))
 		case s.State == computer.On:
 			return fmt.Errorf("%w It stays on in %s.", why, computer.Name(s.Place))
-		case s.State == computer.Failed, s.State == computer.Off, s.Reason == computer.SignIn:
+		case s.State == computer.Failed, s.State == computer.Off:
 			return why
+		case isBare(s) && (s.Reason != old || time.Since(begun) > patience):
+			if why == computer.SignIn {
+				return why
+			}
+			return fmt.Errorf("%w The VPN goes on trying until you switch it off. This computer is on its own connection until then.", why)
 		}
 		if wait(ctx) != nil {
 			return why
 		}
 	}
 	return err
+}
+
+func off(ctx context.Context, c computer.Client, out io.Writer) error {
+	s, err := c.Off(ctx)
+	for ; err == nil && s.State != computer.Off; s, err = c.Status(ctx) {
+		if s.State == computer.Failed {
+			return s.Reason // the network could not be put back
+		}
+		if err := wait(ctx); err != nil {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return say(out, "Off. This computer is on its own connection.")
 }
 
 func month(ctx context.Context, c computer.Client, code string, out io.Writer) error {
@@ -229,6 +251,8 @@ func sentenceOf(s computer.Status) string {
 		line = "Connecting."
 		if s.Since != "" {
 			line = "Looking for another computer. Until then nothing leaves this one past the VPN."
+		} else if isBare(s) {
+			line = "Not protected now. This computer is on its own connection, and the VPN goes on trying."
 		}
 	}
 	if s.Reason != "" {
