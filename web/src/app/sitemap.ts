@@ -10,7 +10,7 @@ const PAGES: [string, number][] = [
   ["/providers", 0.7], ["/install", 0.6],
   ...SOON_KEYS.map((key): [string, number] => [`/soon/${key}`, 0.3]),
   ["/privacy", 0.3], ["/terms", 0.3],
-  ["/legal/mobile-eula", 0.2], ["/legal/mobile-privacy", 0.2],
+  ["/legal/mobile-eula", 0.2], ["/legal/mobile-privacy", 0.2], ["/vpn/delete", 0.2],
 ];
 
 export default function sitemap(): MetadataRoute.Sitemap {
