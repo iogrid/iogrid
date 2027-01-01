@@ -82,15 +82,16 @@ func segment(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) []byte 
 	return b
 }
 
-// comes waits for a packet of this computer that begins a connection, or takes one.
-func (f *far) comes(flags header.TCPFlags, within time.Duration) header.IPv4 {
+// comes waits for a packet of this computer that begins a connection with this address (or with any), or takes one. macOS has
+// connections of its own all the time.
+func (f *far) comes(to netip.Addr, flags header.TCPFlags, within time.Duration) header.IPv4 {
 	for end := time.After(within); ; {
 		select {
 		case <-end:
 			return nil
 		case b := <-f.came:
 			ip := header.IPv4(b)
-			if b[0]>>4 == 4 && ip.Protocol() == uint8(header.TCPProtocolNumber) && header.TCP(ip.Payload()).Flags()&(header.TCPFlagSyn|header.TCPFlagAck) == flags {
+			if b[0]>>4 == 4 && (!to.IsValid() || ip.DestinationAddress().As4() == to.As4()) && ip.Protocol() == uint8(header.TCPProtocolNumber) && header.TCP(ip.Payload()).Flags()&(header.TCPFlagSyn|header.TCPFlagAck) == flags {
 				return ip
 			}
 		}
@@ -113,7 +114,7 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 	isLetIn := func() bool {
 		port++ // a new connection each time
 		f.send(netip.AddrPortFrom(stranger, port), at, header.TCPFlagSyn, 0)
-		return f.comes(header.TCPFlagSyn|header.TCPFlagAck, time.Second) != nil
+		return f.comes(stranger, header.TCPFlagSyn|header.TCPFlagAck, time.Second) != nil
 	}
 	if isLetIn() {
 		t.Error("before anything goes into the tunnel, the other end comes in")
@@ -135,7 +136,7 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 		}
 		done <- err
 	}()
-	if ask := f.comes(header.TCPFlagSyn, 4*time.Second); ask != nil {
+	if ask := f.comes(site.Addr(), header.TCPFlagSyn, 4*time.Second); ask != nil {
 		tcp := header.TCP(ask.Payload())
 		f.send(site, netip.AddrPortFrom(f.r.own, tcp.SourcePort()), header.TCPFlagSyn|header.TCPFlagAck, tcp.SequenceNumber()+1)
 	}
@@ -188,7 +189,7 @@ func TestOnAMacNobodyAnswersForAnotherNetwork(t *testing.T) {
 		}
 	}
 	for !came[outside] {
-		ip := f.comes(header.TCPFlagSyn, 3*time.Second)
+		ip := f.comes(netip.Addr{}, header.TCPFlagSyn, 3*time.Second)
 		if ip == nil {
 			t.Fatal("nothing comes to the other end")
 		}
