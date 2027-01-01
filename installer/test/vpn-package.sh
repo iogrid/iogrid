@@ -4,8 +4,8 @@
 #
 #   vpn-package.sh [address of a released iogrid.pkg]
 #
-# ARM64 and AMD64 are the files of the real iogrid-vpn, with their whole paths. Without them the package carries the
-# stand-in.
+# ARM64 and AMD64 are the files of the real iogrid-vpn, with their whole paths. Then the way out of this Mac has to
+# change too, and the menu is tried with it. Without them the package carries the stand-in.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 big=${1:-https://releases.iogrid.org/v0.1.21/iogrid.pkg}
@@ -31,6 +31,14 @@ soon() { # <command...>: within 20 seconds
         sleep 0.5
     done
     return 1
+}
+# The address that a website sees. Never print it: it is somebody's home.
+address() { curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's/^ip=//p'; }
+goes_out_at_home() { [ "$(address)" = "$home" ]; }
+goes_out_elsewhere() {
+    local now
+    now=$(address)
+    [ -n "$now" ] && [ "$now" != "$home" ]
 }
 # One line to the service, and its answer, as the menu does it.
 says() { printf '{"do":"%s"}\n' "$1" | nc -U -w 3 /var/run/iogrid-vpn.sock; }
@@ -78,6 +86,8 @@ fi
 pkgutil --payload-files installer/macos/vpn/dist/iogrid-vpn.pkg
 left >"$out/before.txt"
 cat "$out/before.txt"
+home=$(address)
+check "this Mac is on the internet" [ -n "$home" ]
 
 part "install it"
 put installer/macos/vpn/dist/iogrid-vpn.pkg
@@ -90,17 +100,27 @@ check "the script for its end too" [ "$(stat -f %Su:%Lp "$folder/uninstall")" = 
 check "nothing of the package lies around" [ ! -e "$folder/package" ]
 ls -ld /Library/PrivilegedHelperTools "/Library/Application Support" /usr/local "$folder" "$app"
 check "its panel has opened once" soon has_opened
+if [ -n "${ARM64:-}" ]; then
+    mkdir -p build/pictures
+    check "the menu switches it: on, another place, off" env REAL=1 PICTURES="$PWD/build/pictures" \
+        swift test --package-path installer/macos/statusbar --filter testTheRealService
+    check "then this Mac goes out as before" goes_out_at_home
+fi
 says on
-check "it goes on" soon state_is on
+check "it goes on" soon state_is on || says status
+if [ -n "${ARM64:-}" ]; then check "a website sees another address" goes_out_elsewhere; fi
 check "the sign is still there" sign_runs
 
 part "the same once more, as an update"
 put installer/macos/vpn/dist/iogrid-vpn.pkg
 check "the service runs" soon vpn_runs
 check "the sign is there" soon sign_runs
+says status
+says on
 
 part "take it away"
 sudo "$folder/uninstall"
+check "this Mac goes out as before" goes_out_at_home
 sleep 2
 left >"$out/after.txt"
 check "nothing is left" diff "$out/before.txt" "$out/after.txt"

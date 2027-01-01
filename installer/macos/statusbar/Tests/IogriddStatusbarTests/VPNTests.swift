@@ -1,5 +1,6 @@
 // The VPN in the menu: its words, its switch against the stand-in of the service (STAND_IN is that program), and
-// pictures of the panel (PICTURES is the folder for them). ../../../test/mac-menu.sh starts them with both.
+// pictures of the panel (PICTURES is the folder for them). ../../../test/mac-menu.sh starts them with both, and
+// vpn-package.sh the one with the real service of a Mac (REAL).
 
 import SwiftUI
 import XCTest
@@ -74,10 +75,14 @@ final class VPNTests: XCTestCase {
 
     // MARK: the switch, against the stand-in
 
-    private func until(_ what: String, _ seconds: Double = 8, _ isSo: () -> Bool) {
+    private func comes(within seconds: Double, _ isSo: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while !isSo(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        XCTAssertTrue(isSo(), what)
+        return isSo()
+    }
+
+    private func until(_ what: String, _ seconds: Double = 8, _ isSo: () -> Bool) {
+        XCTAssertTrue(comes(within: seconds, isSo), what)
     }
 
     func testTheSwitchFollowsTheService() throws {
@@ -120,6 +125,54 @@ final class VPNTests: XCTestCase {
         service.terminate()
         until("it has gone") { vpn.status == nil }
         vpn.isThere = false
+    }
+
+    /// On, another place, off, with the real service and real computers in the places, as a person sees it.
+    @MainActor
+    func testTheRealService() throws {
+        let given = ProcessInfo.processInfo.environment
+        guard given["REAL"] != nil, let folder = given["PICTURES"] else { throw XCTSkip("only on a Mac with the service") }
+        let vpn = VPN()
+        vpn.isThere = true
+        vpn.isOpen = true
+        let sign = NSStatusBar.system.statusItem(withLength: 30)
+        let host = PanelHost { Panel(vpn: vpn, today: Today(), ways: PanelWays()) }
+        host.open(at: try XCTUnwrap(sign.button))
+        defer {
+            vpn.leaveNow()
+            vpn.isThere = false
+            host.close()
+            NSStatusBar.system.removeStatusItem(sign)
+        }
+        func look(_ name: String, after seconds: Double = 1) throws {
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+            print("\(name): \(vpn.status.map { "\($0.state) \($0.place) \($0.reason) \($0.used) of \($0.free)" } ?? "silent") \(vpn.refused)")
+            try capture(popover(), "\(folder)/service-\(name).png")
+        }
+
+        until("it is off", 20) { vpn.status?.state == .off }
+        until("there are places", 20) { !vpn.places.isEmpty }
+        try look("off")
+        vpn.go()
+        until("it is on the way") { vpn.status?.state == .connecting }
+        try look("connecting", after: 0)
+        until("it is on", 40) { vpn.status?.state == .on }
+        try look("on", after: 3)
+
+        // A computer at somebody's home may be gone at any moment, so a few places may say so.
+        let first = vpn.status?.place
+        let others = vpn.places.filter { $0.isHub && $0.id != first }.prefix(5)
+        let second = others.first { other in
+            vpn.go(to: other)
+            let isSettled = comes(within: 40) { !vpn.isAsking && vpn.status.map { $0.state != .connecting } ?? false }
+            print("\(other.id): \(vpn.status.map { "\($0.state) \($0.place) \($0.reason)" } ?? "silent")")
+            return isSettled && vpn.status?.state == .on && vpn.status?.place == other.id
+        }
+        XCTAssertNotNil(second, "another place")
+        try look("another-place")
+        vpn.leave()
+        until("it is off again", 20) { vpn.status?.state == .off }
+        try look("off-again")
     }
 
     func testMacOSUnderstandsTheRemoval() {
@@ -179,14 +232,22 @@ final class VPNTests: XCTestCase {
             let host = PanelHost { Panel(vpn: VPN(here: self.athens, places: self.places, status: self.status(["state": "on", "since": now])), today: Today(), ways: PanelWays(), stands: true) }
             host.open(at: try XCTUnwrap(sign.button))
             RunLoop.main.run(until: Date().addingTimeInterval(1))
-            let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
+            let window = try popover()
             XCTAssertGreaterThan(window.frame.height, 400)
             XCTAssertEqual(window.contentView?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), scheme)
-            let picture = try XCTUnwrap(CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming))
-            try write(NSBitmapImageRep(cgImage: picture), "\(folder)/real-\(scheme == .aqua ? "light" : "dark").png")
+            try capture(window, "\(folder)/real-\(scheme == .aqua ? "light" : "dark").png")
             host.close()
             NSStatusBar.system.removeStatusItem(sign)
         }
+    }
+
+    private func popover() throws -> NSWindow {
+        try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
+    }
+
+    private func capture(_ window: NSWindow, _ file: String) throws {
+        let picture = try XCTUnwrap(CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming))
+        try write(NSBitmapImageRep(cgImage: picture), file)
     }
 
     private func write(_ picture: NSBitmapImageRep, _ file: String) throws {
