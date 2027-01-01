@@ -30,8 +30,8 @@ const s = await iogrid.requestMobileSession({
 console.log(s.peer_endpoint, s.peer_public_key, s.customer_inner_cidr);
 ```
 
-The answer has all that a WireGuard program needs for the connection. 2 GB a month are free, and there is no
-price for more yet.
+The answer has all that a WireGuard program needs for the connection. 2 GB a month are free. A month without a limit costs 60 GRID;
+it is bought in the iPhone app.
 
 ## What is not open yet
 

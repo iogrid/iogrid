@@ -10,6 +10,7 @@ import {
   GRID_PRICE,
   GRID_DOLLARS,
   KEEPING_PRICE,
+  VPN,
   LINK_PRICE,
   MAX_DAY,
   MY_PHONES,
@@ -386,6 +387,7 @@ const OUR_NUMBERS = new Set([
   4, // cents a minute
   0.1, // what a phone keeps, a day
   GRID_DOLLARS,
+  VPN.monthPrice,
   ...[60, 24 * 60].flatMap((minutes) => [phoneDay(minutes), ownerDay(minutes)]),
   Math.round(phoneDay(60) * 30), // a month
   Math.round(phoneDay(60) * 30 * GRID_DOLLARS),

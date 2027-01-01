@@ -42,7 +42,7 @@ data:
   IOGRID_CREDIT_AI_PER_DAY: "500"
   # "true" sells a month of the VPN without a limit from the balance. Only once the computers
   # measure what goes through them (daemon 0.1.17): before that the free share never ends.
-  IOGRID_VPN_MONTH_SOLD: "false"
+  IOGRID_VPN_MONTH_SOLD: "true"
   IOGRID_CREDIT_GRANT_MAX: "1000"
   IOGRID_CREDIT_GRANTS_PER_DAY: "10000"
   IOGRID_CREDIT_BOOKED_PER_DAY: "10000"

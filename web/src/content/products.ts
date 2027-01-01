@@ -92,14 +92,17 @@ export const PRODUCTS = {
 } as const satisfies Record<string, Product>;
 
 /**
- * The VPN is a thing of its own: an app for the iPhone, for invited people. It has no price yet, and nobody earns with it:
+ * The VPN is a thing of its own: an app for the iPhone, for invited people. Nobody earns with it:
  * the places are computers of ours. When people share their own line, it becomes one of the products above.
  */
 export const VPN = {
   page: "/vpn",
   /** What everybody has in a month without paying (vpn-svc has it). */
   freeGB: 2,
+  /** What a month without a limit costs, in GRID (billing-svc has it, item vpn_month). */
+  monthPrice: 60,
 } as const;
+export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
 
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 

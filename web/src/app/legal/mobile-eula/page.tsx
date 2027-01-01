@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
-import { VPN } from "@/content/products";
+import { VPN, VPN_MONTH } from "@/content/products";
 
 export const metadata: Metadata = {
   title: { absolute: "iogrid mobile — end-user license agreement" },
@@ -59,8 +59,9 @@ export default function MobileEulaPage() {
       <h3>2. Price and $GRID</h3>
       <ul>
         <li>
-          {VPN.freeGB} GB a month are free. There is no price for more yet, and
-          the VPN takes nothing from your $GRID.
+          {VPN.freeGB} GB a month are free, then the VPN stops until the first of the
+          next month. {VPN_MONTH}. We take it from your
+          balance only when you buy it, and it does not renew itself.
         </li>
         <li>
           $GRID is an SPL token on the Solana blockchain, today on a test
