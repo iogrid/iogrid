@@ -19,6 +19,7 @@ path = "src/main.rs"
 [features]
 # For the trial of updates, see iogrid-platform-mac and iogrid-platform-linux.
 update-kit = [
+    "iogrid-routing/test-ca",
     "iogrid-platform-mac/update-kit",
     "iogrid-platform-linux/update-kit",
     "iogrid-platform-windows/update-kit",

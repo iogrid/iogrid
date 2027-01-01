@@ -503,8 +503,13 @@ mod imp {
         }
     }
 
+    /// In a container nobody can write there, and its command has switched it on.
     fn enable_ip_forward() -> Result<(), TunSetupError> {
-        std::fs::write("/proc/sys/net/ipv4/ip_forward", "1\n").map_err(TunSetupError::IpForward)
+        let switch = "/proc/sys/net/ipv4/ip_forward";
+        if std::fs::read_to_string(switch).is_ok_and(|it| it.trim() == "1") {
+            return Ok(());
+        }
+        std::fs::write(switch, "1\n").map_err(TunSetupError::IpForward)
     }
 
     /// The exit with a socket pair in place of the kernel's TUN device.
