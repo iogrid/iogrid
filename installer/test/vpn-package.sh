@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The small package of the VPN on a Mac: made, installed, switched, updated, uninstalled, and nothing of it
-# is left. Then both packages together, in both orders. Only on a Mac that can be thrown away, and sudo may not ask.
+# is left. Then both packages together, in both orders, and the big one with the VPN in it. Only on a Mac that can be
+# thrown away, and sudo may not ask.
 #
-#   vpn-package.sh [address of a released iogrid.pkg]
+#   vpn-package.sh [address of a release that has iogrid.pkg and iogridd for both kinds of Mac]
 #
 # ARM64 and AMD64 are the files of the real iogrid-vpn, with their whole paths. Then the way out of this Mac has to
 # change too, and the menu is tried with it. Without them the package carries the stand-in.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-big=${1:-https://releases.iogrid.org/v0.1.21/iogrid.pkg}
+release=${1:-https://github.com/iogrid/iogrid/releases/download/provider-v0.1.21}
 out=$PWD/build/out
 mkdir -p "$out"
 me=$(id -un) number=$(id -u)
@@ -69,11 +70,8 @@ part "make it"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -n 1)
 # Newer than the big one that is released, so the app in it stays.
 version=${version%.*}.$((${version##*.} + 1))
-# Only the app of the big one is needed here. Something else takes the place of iogridd beside it.
-for arch in arm64 x86_64; do
-    swiftc -O -target "$arch-apple-macos13.0" installer/macos/vpn/stand-in.swift -o "build/other-$arch"
-done
-make -C installer/macos programs VERSION="$version" ARM64="$PWD/build/other-arm64" AMD64="$PWD/build/other-x86_64"
+for arch in arm64 amd64; do curl -fsSL --retry 3 -o "build/iogridd-$arch" "$release/iogridd-darwin-$arch"; done
+make -C installer/macos programs VERSION="$version" ARM64="$PWD/build/iogridd-arm64" AMD64="$PWD/build/iogridd-amd64"
 small() { make -C installer/macos/vpn "$@" VERSION="$version" COMMIT="${COMMIT:-$(printf '0%.0s' {1..40})}"; }
 small program package
 if [ -n "${ARM64:-}" ]; then
@@ -130,7 +128,7 @@ check "macOS does not know the package" not has_receipt
 check "nor what the menu has kept" not has_settings
 
 part "first the small one, then the big one"
-curl -fsSL -o build/iogrid.pkg "$big"
+curl -fsSL --retry 3 -o build/iogrid.pkg "$release/iogrid.pkg"
 put installer/macos/vpn/dist/iogrid-vpn.pkg
 put build/iogrid.pkg
 check "ioGrid runs" soon big_runs
@@ -147,6 +145,20 @@ put installer/macos/vpn/dist/iogrid-vpn.pkg
 check "ioGrid runs" soon big_runs
 check "the VPN too" soon vpn_runs
 check "and the sign" soon sign_runs
+
+part "the big one with the VPN in it, on a Mac with nothing of ioGrid"
+sudo "$folder/uninstall"
+sudo iogridd uninstall
+make -C installer/macos package VERSION="$version" COMMIT="${COMMIT:-$(printf '0%.0s' {1..40})}" VPN=vpn/build/iogrid-vpn-component.pkg
+check "no VPN is there" not vpn_is_known
+put installer/macos/dist/iogrid.pkg
+check "ioGrid runs" soon big_runs
+check "the VPN too" soon vpn_runs
+check "it is off" soon state_is off
+check "and one sign" soon sign_runs
+sudo "$folder/uninstall"
+check "without the VPN ioGrid still runs" big_runs
+check "and has its sign" sign_runs
 
 echo
 [ "$bad" = 0 ] || { echo "== $bad WRONG"; exit 1; }
