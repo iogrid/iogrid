@@ -281,7 +281,7 @@ class Release:
             env["SOURCE"] = self.source
         if step == "check":
             env["SHA256"] = self.sum
-        if step == "publish":
+        if step in ("list", "publish"):
             env["SHA256"] = given.read_text().removeprefix("sha256=").strip()
         if step in ("notarize", "look"):
             given.write_text("")
@@ -314,14 +314,14 @@ def refused(release, step, why, **env):
 def makes(new):
     """The unsigned package: the script is of main, and what it builds is the release, on a Mac that has no more than the order."""
 
-    def ready(built_for=TEAM, vpn="0.1.7"):
+    def ready(built_for=TEAM, vpn="0.1.7", vpn_for=TEAM):
         one = new()
         (one.release / f"{one.name}-unsigned.pkg").unlink()
         folder = one.folder / "programs"
         (folder / "iogridd.app/Contents/MacOS").mkdir(parents=True)
         one.program(folder / "iogridd", f"#!/bin/sh\necho 'iogridd 0.1.7 (test)'\n# {built_for}\n")
         one.program(folder / "iogridd.app/Contents/MacOS/iogridd-statusbar", "the menu bar")
-        one.program(folder / "io.iogrid.vpn", f"#!/bin/sh\necho {vpn}\n")
+        one.program(folder / "io.iogrid.vpn", f"#!/bin/sh\necho {vpn}\n# {vpn_for}\n")
         for name, parts in (("Mac", ("iogridd", "iogridd.app")), ("VPN", ("io.iogrid.vpn",))):
             if name == "VPN" and one.name == "iogrid":
                 continue
@@ -364,10 +364,11 @@ def makes(new):
     assert "make" not in refused(one, "package", "and not of ours")
     one.tale(entitlements="<plist/>")
     assert "make" not in refused(one, "package", "has entitlements")
-    assert "make" not in refused(ordered(built_for=""), "package", "built without our number at Apple")
+    assert "make" not in refused(ordered(built_for=""), "package", "iogridd was built without our number at Apple")
     if one.name == "iogrid-vpn":
         # What takes the place of the program in trials must not get a signature.
         assert "make" not in refused(ordered(vpn="stand-in"), "package", "of another version: stand-in")
+        assert "make" not in refused(ordered(vpn_for=""), "package", "io.iogrid.vpn was built without our number at Apple")
         one = ordered()
         one.tale(vpn="org.iogrid.daemon")
         assert "make" not in refused(one, "package", "is not io.iogrid.vpn")
@@ -505,6 +506,7 @@ def publishes(new):
     def ready(**tale):
         one = new()
         assert one.run("check")[0] == one.run("notarize")[0] == 0
+        assert one.run("list")[0] == (0 if one.name == "iogrid-vpn" else 1)
         one.tale(**tale)
         return one
 
@@ -514,9 +516,15 @@ def publishes(new):
     there = one.stage / "published"
     name = f"{one.name}.pkg"
     whole = one.get(f"{one.name}-signed.pkg") + TICKET
-    assert {file.name for file in there.iterdir()} == {name, f"{name}.sha256"}
-    assert (there / name).read_bytes() == whole
-    assert (there / f"{name}.sha256").read_text().split() == [sha256(whole), name]
+    files = {name: whole}
+    if one.name == "iogrid-vpn":
+        files["iogrid-vpn.json"] = (one.out / "iogrid-vpn.json").read_bytes()
+        says = {"system": "vpn-darwin", "name": name, "size": len(whole), "sha256": sha256(whole)}
+        assert json.loads(files["iogrid-vpn.json"]) == {"version": "0.1.7", "files": [says]}
+    assert {file.name for file in there.iterdir()} == set(files) | {f"{file}.sha256" for file in files}
+    for file, data in files.items():
+        assert (there / file).read_bytes() == data
+        assert (there / f"{file}.sha256").read_text().split() == [sha256(data), file]
     assert one.name == "iogrid" or json.loads((one.stage / "asked").read_text()) == {"do": "status"}
 
     refused(ready(), "publish", {"iogrid": "does not run", "iogrid-vpn": "does not answer"}[one.name], RUNS="1")
@@ -530,6 +538,12 @@ def publishes(new):
     (one.out / name).write_bytes(package({**one.texts, "old": "one"}, one.keys["ours"][2]) + TICKET)
     refused(one, "publish", "not the package that Apple's ticket was put on")
     refused(ready(), "publish", "not the package that Apple's ticket was put on", SHA256="")
+    if one.name == "iogrid-vpn":
+        one = ready()
+        refused(one, "list", "not the package that Apple's ticket was put on", SHA256=one.sum)
+        for told in ("", '{"version":"0.1.7","files":[]}'):
+            (one.out / "iogrid-vpn.json").write_text(told)
+            refused(one, "publish", "not the list of this package")
     print("passed: everybody gets this package, once it runs on a Mac")
 
 
@@ -616,6 +630,12 @@ def workflow():
     assert last["needs"] == "notarize"
     # The signing service gets a file only with a statement about it.
     states(jobs["add"], ["made/${{ env.PACKAGE }}-unsigned.pkg"], "signed.sh add")
+    # And the list of the VPN alone, for its signature.
+    states(last, ["${{ runner.temp }}/out/iogrid-vpn.json"], "signed.sh publish")
+    lists, said = last["steps"][2:4]
+    assert lists["run"] == 'installer/macos/signed.sh list "$VERSION"' and said["uses"].startswith("actions/attest@")
+    assert lists["if"] == said["if"] == "env.PACKAGE == 'iogrid-vpn'"
+    assert lists["env"] == {name: value for name, value in last["steps"][-1]["env"].items() if name != "GH_TOKEN"}
     # What builds may not write, and what writes builds nothing: it takes the files of the job before it.
     assert {name for name, job in jobs.items() if "permissions" in job} == {"add", "publish"} and jobs["add"]["needs"] == "package"
     assert [step["run"] for step in jobs["add"]["steps"] if "run" in step] == ['installer/macos/signed.sh add "$VERSION"']
@@ -698,6 +718,15 @@ def builders():
     assert back == set().union(*given.values())
     taken = {step["with"]["name"] for step in jobs["publish"]["steps"] if step.get("with", {}).get("path") == "mac"}
     assert set().union(*(given[name] for name in taken)) == {"Mac.tar.gz", "VPN.tar.gz", "VPN.tar.gz.order"}
+    # Without these a program of the VPN never takes its next version by itself (docs/adr/0033).
+    (step,) = [step for step in jobs["macos-package"]["steps"] if "vpn/programs.sh" in step.get("run", "")]
+    assert step["env"] == {"IOGRID_APPLE_TEAM": "${{ vars.APPLE_TEAM_ID }}", "IOGRID_UPDATE_KEY": "${{ vars.UPDATE_KEY }}",
+                           "IOGRID_UPDATE_KEY_NEXT": "${{ vars.UPDATE_KEY_NEXT }}"}  # fmt: skip
+    (step,) = [step for step in steps if step.get("id") == "settings"]
+    script = (ROOT / "installer/test/on-a-mac.sh").read_text()
+    for name, value in {"APPLE_TEAM": "APPLE_TEAM_ID", "UPDATE_KEY": "UPDATE_KEY", "UPDATE_KEY_NEXT": "UPDATE_KEY_NEXT"}.items():
+        assert step["env"][name] == f"${{{{ vars.{value} }}}}" and f'echo "{name}=${name}"' in step["run"], name
+        assert f'IOGRID_{name}="${{{name}:-}}"' in script, name
     print("passed: installer-ci.yml has the files of a release from one of two ways, and orders none for a pull request")
 
 

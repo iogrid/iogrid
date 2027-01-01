@@ -324,6 +324,8 @@ func TestBesideTheWholeIoGrid(t *testing.T) {
 		"it reaches nobody":    {`{"ok":true,"machine":{"version":"0.1.23","reached":false,"up":900}}`, "the whole ioGrid has only begun", ""},
 		"it refuses":           {`{"ok":false,"why":"no"}`, "the whole ioGrid does not say which version it has", ""},
 		"it says nothing":      {"", "the whole ioGrid does not say which version it has", ""},
+		"it is in no account":  {`{"ok":true,"code":4,"machine":{"version":"0.1.22","reached":false,"up":90000}}`, "", "0.1.24"},
+		"it is cut off":        {`{"ok":true,"code":3,"machine":{"version":"0.1.23","reached":false,"up":90000}}`, "the whole ioGrid has only begun", ""},
 		"it says another name": {`{"ok":true,"machine":{"version":"new","reached":true,"up":900}}`, "the whole ioGrid does not say which version it has", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -355,7 +357,7 @@ func TestBesideTheWholeIoGrid(t *testing.T) {
 			if (n != nil) != (one.want != "") || n != nil && n.version.String() != one.want {
 				t.Error(n)
 			}
-			if slices.Contains(s.paths(), "/latest/"+listName) {
+			if slices.Contains(s.paths(), "/latest/"+listName) != (one.want == "0.1.24") {
 				t.Error("it has looked for itself")
 			}
 		})

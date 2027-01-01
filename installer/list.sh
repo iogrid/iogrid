@@ -5,24 +5,37 @@
 #
 #   list.sh <version> <folder with the programs> >iogridd.json
 #
-# The programs for a Mac are not in it: there Apple's signature says whose they are.
+# The programs for a Mac are not in it: there Apple's signature says whose they are. The VPN alone
+# has a list of its own, because its package is made days later and elsewhere (docs/adr/0033;
+# vpn/computer/release.go reads it):
+#
+#   list.sh <version> <iogrid-vpn.pkg> >iogrid-vpn.json
 set -euo pipefail
 
 version=$1
 folder=$2
 
 files=
-for file in "$folder"/iogridd-*; do
-    name=${file##*/}
-    case "$name" in
-        *.sha256 | iogridd-darwin-*) continue ;;
-    esac
-    system=${name#iogridd-}
-    system=${system%.exe}
+add() { # <system> <file>
+    local sum size
     # Nothing here has to be escaped in JSON.
-    [[ "$version $system" =~ ^[0-9a-z.+-]+\ [0-9a-z-]+$ && -s "$file" ]] || { echo "not a program of a version: $version, $file" >&2; exit 1; }
-    sum=$(sha256sum <"$file")
-    files+=${files:+,}$'\n'"  {\"system\":\"$system\",\"name\":\"$name\",\"size\":$(stat -c %s "$file"),\"sha256\":\"${sum%% *}\"}"
-done
+    [[ "$version $1" =~ ^[0-9a-z.+-]+\ [0-9a-z-]+$ && -s "$2" ]] || { echo "not a program of a version: $version, $2" >&2; exit 1; }
+    # Both are on a Mac too, which makes the second list.
+    sum=$(shasum -a 256 <"$2")
+    size=$(($(wc -c <"$2")))
+    files+=${files:+,}$'\n'"  {\"system\":\"$1\",\"name\":\"${2##*/}\",\"size\":$size,\"sha256\":\"${sum%% *}\"}"
+}
+
+if [ "${folder##*/}" = iogrid-vpn.pkg ]; then
+    add vpn-darwin "$folder"
+else
+    for file in "$folder"/iogridd-*; do
+        system=${file##*/iogridd-}
+        case "$system" in
+            *.sha256 | darwin-*) continue ;;
+        esac
+        add "${system%.exe}" "$file"
+    done
+fi
 [ -n "$files" ] || { echo "no program is in $folder" >&2; exit 1; }
 printf '{"version":"%s","files":[%s\n]}\n' "$version" "$files"

@@ -112,7 +112,9 @@ func (u *updates) look(ctx context.Context, own release) (*successor, error) {
 // wanted is the version that this computer should have. It is only a number: everything else is asked of the version itself.
 func (u *updates) wanted(ctx context.Context) (release, error) {
 	if _, err := os.Stat(u.places.whole); err == nil {
-		return u.followed(ctx)
+		if want, err := u.followed(ctx); err != errInNoAccount {
+			return want, err
+		}
 	}
 	list, err := u.read(ctx, u.from+"/latest/"+listName)
 	if err != nil {
@@ -128,6 +130,9 @@ func (u *updates) wanted(ctx context.Context) (release, error) {
 	}
 	return want, nil
 }
+
+// errInNoAccount: our server gives versions to the computers of an account, so the whole ioGrid here gets none.
+var errInNoAccount = errors.New("the whole ioGrid is in no account")
 
 // followed: here the updater of the whole ioGrid decides. The VPN goes to the version that it has brought, as soon as that
 // one has proved itself. So this computer changes once for each version, and not at all to one that the other has left again.
@@ -145,6 +150,7 @@ func (u *updates) followed(ctx context.Context) (release, error) {
 	for lines := json.NewDecoder(io.LimitReader(bufio.NewReader(c), 1<<20)); ; {
 		var line struct {
 			OK      *bool `json:"ok"`
+			Code    int   `json:"code"` // of "iogridd status"
 			Machine struct {
 				Version string `json:"version"`
 				Reached bool   `json:"reached"` // our server has answered it
@@ -156,6 +162,9 @@ func (u *updates) followed(ctx context.Context) (release, error) {
 		}
 		if line.OK == nil {
 			continue
+		}
+		if line.Code == 4 {
+			return release{}, errInNoAccount
 		}
 		m := line.Machine
 		want, isOne := releaseOf(m.Version)

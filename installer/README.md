@@ -233,7 +233,7 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
-| `list.sh` | the list of the programs of one version, which we sign |
+| `list.sh` | the two lists of one version, which we sign: that of the programs, and that of the VPN alone for a Mac |
 | `publish.sh` | puts the files of one version on GitHub |
 | `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
@@ -296,7 +296,8 @@ already it opens nothing and asks nothing.
    `VPN.tar.gz.order` beside it. Its runs are its own: choose `iogrid-vpn` as `package`,
    or send `-f 'client_payload[package]=iogrid-vpn'` along. The signing service gives back `VPN-signed.tar.gz` and `vpn.json` first, then
    `iogrid-vpn-signed.pkg`, `iogrid-vpn-signed.json` and its `.p7s`. Everybody gets `iogrid-vpn.pkg`. Its app is the one in
-   `Mac-signed.tar.gz`, so the step `package` needs the signed programs of both.
+   `Mac-signed.tar.gz`, so the step `package` needs the signed programs of both. Its step `publish` puts one file more into the release,
+   `iogrid-vpn.json`: step 8.
 
    Before it signs, it can ask GitHub who made a file. `Mac.tar.gz` comes from `installer-ci.yml` at the tag, and
    `iogrid-unsigned.pkg` from `mac-release.yml` on `main`:
@@ -335,6 +336,28 @@ already it opens nothing and asks nothing.
    The programs know the key by the variable `UPDATE_KEY` of the repository, its public half: 32 bytes in base64. A
    second one, for the day when the key changes, is `UPDATE_KEY_NEXT`. A program that is built without them does not
    update itself. The run of a tag then goes on, and says so in a warning and in its summary.
+
+8. A Mac that has only the VPN takes the version by itself as soon as `iogrid-vpn.json.sig` is in the release of the tag
+   ([ADR 0033](../docs/adr/0033-the-vpn-takes-its-next-version-itself.md)). Nothing else gives it to the Macs, so open the published
+   package on one Mac of ours first. What has to be signed, and by whom:
+
+   | | |
+   |---|---|
+   | What | exactly the bytes of `iogrid-vpn.json` in the release `provider-v<version>`: the version, and the size and the SHA-256 of `iogrid-vpn.pkg` with Apple's ticket. The step `publish` of `mac-release.yml` makes it, so it comes later than `iogridd.json` and from another workflow |
+   | By whom | the signing service, with the key of step 7: the one behind `UPDATE_KEY`. There is no new key |
+   | The result | `iogrid-vpn.json.sig` beside it: the Ed25519 signature in base64, as `iogridd.json.sig` |
+   | How often | once for each version, as there. `publish.sh` refuses another list for the same version |
+
+   It asks GitHub first who made the file:
+
+   ```bash
+   gh attestation verify iogrid-vpn.json --repo iogrid/iogrid --source-ref refs/heads/main \
+     --source-digest <the commit of main, 40 digits> \
+     --signer-workflow iogrid/iogrid/.github/workflows/mac-release.yml
+   ```
+
+   And it can see for itself that the package is its own: `iogrid-vpn.pkg` has the sum in the list, and begins with all the bytes
+   of `iogrid-vpn-signed.pkg`. Apple's ticket only stands behind them.
 
 The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and

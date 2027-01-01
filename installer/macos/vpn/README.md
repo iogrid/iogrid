@@ -19,6 +19,7 @@ What is where on the Mac:
 | `/Library/PrivilegedHelperTools/io.iogrid.vpn`, `/usr/local/bin/iogrid-vpn` (a link to it), `/Library/LaunchDaemons/io.iogrid.vpn.plist` | `iogrid-vpn install` |
 | `/Library/Application Support/iogrid-vpn/uninstall` | the package |
 | `/Library/Application Support/iogrid-vpn/state.json`, for the system alone | the service. When the VPN is taken away, only the number stays in it: no key, and no code of a month |
+| `/Library/Application Support/iogrid-vpn/update/`, for the system alone | the service, while it takes a new version |
 | `/Applications/iogridd.app`, `~/Library/LaunchAgents/io.iogrid.statusbar.plist` | the package, and the big one the same |
 
 Both packages can be there, in any order. The app is the same file by file, and macOS keeps the newer one. Whichever goes
@@ -28,6 +29,8 @@ the app along; the VPN goes on then, and its package brings the sign back.
 
 `installer/test/vpn-package.sh` tries all of that on a Mac that is thrown away afterwards.
 
-There are no updates by themselves yet: on a Mac with `iogridd` its job `org.iogrid.update` fetches new versions
-([ADR 0012](../../../docs/adr/0012-a-mac-gets-new-versions-from-us.md)), and a Mac with the VPN alone has nothing of the kind.
-A new package over the old one works.
+From 0.1.23 on the service fetches new versions by itself
+([ADR 0033](../../../docs/adr/0033-the-vpn-takes-its-next-version-itself.md)), once `iogrid-vpn.json` of that version is signed
+([the release, step 8](../../README.md#release)). It takes them out of `iogrid-vpn.pkg` without the installer, so `scripts/postinstall`
+does not run then and macOS goes on naming the version of the package that a person has opened last. Whoever has 0.1.22 opens the
+next package once, and a new package over the old one always works.

@@ -25,6 +25,13 @@ diff should is || fail "the list says something else"
 
 if "$here/../list.sh" 0.1.20 none >list 2>/dev/null; then fail "a list without a program"; fi
 if "$here/../list.sh" '0.1.20"' files >list 2>/dev/null; then fail "it takes any version"; fi
+printf abc >files/iogrid-vpn.pkg
+"$here/../list.sh" 0.1.20 files/iogrid-vpn.pkg >list
+python3 -c 'import json; print(json.dumps(json.load(open("list"))))' >is
+echo "{\"version\": \"0.1.20\", \"files\": [{\"system\": \"vpn-darwin\", \"name\": \"iogrid-vpn.pkg\", \"size\": 3, \"sha256\": \"$sum\"}]}" |
+    diff - is || fail "the list of the VPN says something else"
+if "$here/../list.sh" 0.1.20 none/iogrid-vpn.pkg >list 2>/dev/null; then fail "a list of a package that is not there"; fi
+
 : >files/iogridd-linux-arm64
 if "$here/../list.sh" 0.1.20 files >list 2>/dev/null; then fail "it takes an empty file"; fi
 echo "The list of a release is right."
