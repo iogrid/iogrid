@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -43,15 +44,23 @@ type pretend struct {
 	stranger bool
 	run      string
 	moved    chan struct{}
+	before   func() *way // the one that is replaced
+	open     []string    // tunnels that could still bring something in when their rules went
 }
 
 // named is a network inside the test with a name of its own.
 type named struct {
 	*inside.Net
-	name string
+	name     string
+	isClosed atomic.Bool
 }
 
 func (n *named) Name() (string, error) { return n.name, nil }
+
+func (n *named) Close() error {
+	n.isClosed.Store(true)
+	return n.Net.Close()
+}
 
 func (p *pretend) card() (card, error) {
 	p.mu.Lock()
@@ -73,7 +82,7 @@ func (p *pretend) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &named{n, fmt.Sprint("utun", len(p.tunnels))}
+	t := &named{Net: n, name: fmt.Sprint("utun", len(p.tunnels))}
 	p.tunnels[t.name] = t
 	return t, nil
 }
@@ -81,6 +90,13 @@ func (p *pretend) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 func (p *pretend) take(r routes) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if old := p.before(); old != nil && old.name != r.tunnel {
+		old.out.mu.Lock()
+		if old.out.v4 != nil || old.out.v6 != nil {
+			p.open = append(p.open, old.name)
+		}
+		old.out.mu.Unlock()
+	}
 	if p.refuses {
 		return NoWayBeside
 	}
@@ -97,6 +113,11 @@ func (p *pretend) holds(r routes) bool {
 func (p *pretend) release() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	for name, tunnel := range p.tunnels {
+		if !tunnel.isClosed.Load() {
+			p.open = append(p.open, name)
+		}
+	}
 	if p.now != (routes{}) || len(p.did) == 0 {
 		p.did, p.now = append(p.did, "release"), routes{}
 	}
@@ -290,6 +311,7 @@ func (w *world) start(t *testing.T) {
 	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", l); err != nil {
 		t.Fatal(err)
 	}
+	w.before = func() *way { return w.engine.way }
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
 	w.client = Client{filepath.Join(w.folder, "s")}
@@ -300,7 +322,13 @@ func (w *world) start(t *testing.T) {
 		}
 	})
 	w.end = sync.OnceFunc(func() { cancel(); both.Wait() })
-	t.Cleanup(w.end)
+	// The other end is somebody else. While a tunnel is open, the rules that let in nothing but answers are there.
+	t.Cleanup(func() {
+		w.end()
+		if len(w.open) > 0 {
+			t.Error("without its rules, and still open:", w.open)
+		}
+	})
 	for range 100 {
 		if _, err := w.client.Status(ctx); err == nil {
 			return

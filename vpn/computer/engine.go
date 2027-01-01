@@ -324,14 +324,19 @@ func (e *Engine) seek(ctx context.Context, place string) error {
 		w.wg.Close()
 		return err
 	}
+	// The rules of the firewall keep out what the other end sends by itself. So a tunnel says nothing more before its
+	// rules go: here the one before, whose card stays until the new one has taken over.
+	if e.way != nil {
+		_ = e.way.wg.Down()
+	}
 	if err = e.sys.take(w.routes(c)); err != nil {
+		w.wg.Close()
 		err = fmt.Errorf("the routes: %w", err)
 		if e.way == nil {
 			err = errors.Join(err, e.sys.release())
 		} else {
 			err = errors.Join(err, e.sys.take(e.way.routes(e.card)))
 		}
-		w.wg.Close()
 		return err
 	}
 	w.asked = place
@@ -413,13 +418,17 @@ func (e *Engine) follow() error {
 
 // down puts everything back.
 func (e *Engine) down() {
+	// The tunnel first and its rules after it, as in seek. In between this computer has no internet.
+	isOff := e.way != nil
+	if isOff {
+		e.way.wg.Close()
+		e.way, e.isEnded = nil, false
+	}
 	// Also when there is no way: the last time something may have stayed. With nothing to do it does nothing.
 	if err := e.sys.release(); err != nil {
 		e.log.Print("putting the network back: ", err)
 	}
-	if e.way != nil {
-		e.way.wg.Close()
-		e.way, e.isEnded = nil, false
+	if isOff {
 		e.log.Print("off")
 	}
 	e.mu.Lock()
