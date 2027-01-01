@@ -40,7 +40,7 @@ program that works for customers onto a Mac whose owner only wants a VPN.
    or gone back. So the app that both bring is changed once. An `iogridd` that is in no account gets no versions from our server, and then the VPN
    asks for itself. *Pattern: leader and follower.*
 10. **What belongs to a version beside its program comes after it works:** the line for launchd, the script that takes the VPN away, the app. An app that
-    somebody has thrown away does not come back. When one of these fails the VPN works all the same, and the log says it.
+    somebody has thrown away does not come back, and a file that somebody has locked in it stops nothing. When one of these fails the VPN works all the same, and the log says it.
 11. **The menu says the version, and "Updated" for a minute** the first time somebody opens it afterwards. It asks nothing.
 
 ## What is measured
@@ -88,13 +88,17 @@ The version that runs decides about the next one, so these stay for ever:
   `installer/macos/vpn/Makefile` gives them, and the names `io.iogrid.vpn` and `org.iogrid.statusbar` in their signatures;
 - `version` prints the version and nothing else, `serve` is the service, and `guard` is for the one that leaves;
 - the socket `/var/run/iogrid-vpn.sock`, its question `{"do":"status"}`, and in the answer `version` and `state`;
-- the names in the journal, `update/handover.json`: an old version that is back reads what it wrote itself, a new one what an older one wrote.
+- the names in the journal, `update/handover.json`: an old version that is back reads what it wrote itself, a new one what an older one wrote;
+- what stands in `state.json`: an old version that is back reads what the new one has written there meanwhile. When it does not understand that, the
+  number of this Mac is lost, and a paid month with it.
 
 ## What is not done
 
 - **Nothing of it reaches the versions up to 0.1.23.** Whoever has one of them opens the next package once.
 - **No share of the Macs first.** These Macs are in no account, and our server does not know which version they have. To take the package out of its
   release stops a version for those that do not have it yet; those that have it get a higher one.
+- **A Mac with a whole ioGrid that is broken.** The VPN asks for itself only when `iogridd` says that it is in no account. One that says nothing keeps the
+  VPN at its version until somebody has repaired that one, or opens the next package.
 - **Nobody of us reads why a Mac has refused a version.** It stands in the log of that Mac.
 - macOS goes on naming the version of the package that a person has opened last (`pkgutil --pkg-info`), because no installer runs.
 - On Linux the package manager brings the versions of the VPN ([ADR 0032](./0032-the-vpn-for-a-computer.md)). On Windows the order of the checks and

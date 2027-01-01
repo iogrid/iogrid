@@ -344,8 +344,8 @@ already it opens nothing and asks nothing.
 
 8. A Mac that has only the VPN takes the version by itself ([ADR 0035](../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)) as soon
    as `iogridd.json.sig` of step 7 and `iogrid-vpn.pkg` of step 6 are both in the release of the tag. Nothing more has to be signed for
-   it, and nothing else gives it to these Macs. So whoever wants to look at that package first starts `try` before `publish`, and opens
-   the one that is the result of that run. How to stop a version: [RUNBOOKS 11](../docs/RUNBOOKS.md#11-new-versions-of-the-provider-program).
+   it, and nothing else gives it to these Macs. What has to be seen before that `publish`, in this order:
+   [RUNBOOKS 11.5](../docs/RUNBOOKS.md#115-before-the-small-package-goes-out). How to stop a version: [RUNBOOKS 11](../docs/RUNBOOKS.md#11-new-versions-of-the-provider-program).
 
 The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
