@@ -104,6 +104,11 @@ read -r root _ < <(asks root); check "root goes out there too" same "$root" "$th
 read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
 network | diff build/before.txt - | head -60; sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules -v 2>/dev/null
 
+part "the code of a month that nobody has paid"
+iogrid-vpn month >build/month.txt 2>&1 <<<AAAA-BBBB-CCCC-DDDD-EEEE; cat build/month.txt
+check "our real server is asked, and it says so" grep -q 'No paid month has this code' build/month.txt
+check "it is still on" is "$(field state)" on
+
 part "the settings of the person"
 settings >build/settings-on.txt
 check "the name servers in them are those of before, for whoever takes a copy now" cmp build/settings.txt build/settings-on.txt
