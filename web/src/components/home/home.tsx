@@ -29,7 +29,7 @@ import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
 import { aboutOf, clock, goToPhone, howLongSo, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
 import { COMING, SERVICES, type Service } from "@/lib/services";
 import { useLate } from "@/lib/use-late";
-import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import { useChosenWorkspace, useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { cn } from "@/lib/utils";
 import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
 import type { Told } from "@/outside/actions";
@@ -44,6 +44,7 @@ export type TellMe = (form: FormData) => Promise<Told>;
 /** `api`: where the places of the network are asked for, for the lights on the globe. */
 export function Home({ tellMe, api = "" }: { tellMe: TellMe; api?: string }) {
   const { id, error } = useWorkspace();
+  const chosen = useChosenWorkspace();
   if (!id && error) {
     return (
       <main id="page" tabIndex={-1} className="mx-auto max-w-3xl px-5 pb-32 pt-28 outline-none">
@@ -52,7 +53,8 @@ export function Home({ tellMe, api = "" }: { tellMe: TellMe; api?: string }) {
       </main>
     );
   }
-  return <Mine key={id ?? ""} workspace={id ?? ""} tellMe={tellMe} api={api} />;
+  // Another balance begins anew. The answer that says which one is his does not: he may be about to press something.
+  return <Mine key={chosen} workspace={id ?? ""} tellMe={tellMe} api={api} />;
 }
 
 function Mine({ workspace, tellMe, api }: { workspace: string; tellMe: TellMe; api: string }) {
