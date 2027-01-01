@@ -29,11 +29,11 @@ const DETAILS: Record<SystemId, { runsOn: string; files: { label: string; file: 
     files: [],
   },
   win: {
-    runsOn: "Windows 10 and 11, x64. It can be connected, but there is no work for it yet.",
+    runsOn: "Windows 10 and 11, x64.",
     files: [{ label: "x64 (.msi)", file: "iogrid-windows-x64.msi" }],
   },
   linux: {
-    runsOn: "amd64 and arm64: Ubuntu, Debian, Fedora, Red Hat and its family, Amazon Linux, Arch, and Alpine. It can be connected, but there is no work for it yet.",
+    runsOn: "amd64 and arm64: Ubuntu, Debian, Fedora, Red Hat and its family, Amazon Linux, Arch, and Alpine.",
     files: [
       { label: "amd64 (.deb)", file: "iogrid-linux-amd64.deb" },
       { label: "arm64 (.deb)", file: "iogrid-linux-arm64.deb" },
@@ -61,6 +61,8 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
   const installation = { site: siteUrl(), api: apiUrl() };
   const macDownload = macDownloadUrl();
   const containers = containerFolderUrl();
+  // In a container a Linux computer shares the internet of a home.
+  const noWorkYet = (id: SystemId) => id === "win" || (id === "linux" && !containers);
   /** Where the small package with the VPN alone is, or "". */
   const vpnAlone: Record<SystemId, string> = {
     mac: macVpnDownloadUrl() && `/vpn#${MAC_STEPS}`,
@@ -93,7 +95,7 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
       {SYSTEMS.map((s) => (
         <Section key={s.id} id={s.id} title={s.label}>
           <p className="soft mt-3">
-            {DETAILS[s.id].runsOn} Paste the line into {s.shell}. {s.rights}
+            {DETAILS[s.id].runsOn} {noWorkYet(s.id) ? "It can be connected, but there is no work for it yet. " : ""}Paste the line into {s.shell}. {s.rights}
           </p>
           <div className="mt-4">
             <CodeLine>{installCommand(s.id, installation, "YOUR-CODE")}</CodeLine>
