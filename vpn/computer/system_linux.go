@@ -32,14 +32,25 @@ import (
 //     a file of ours, and the next start puts them back before anything else; so does systemd at once (ExecStopPost).
 type linux struct {
 	fire   firewall
-	names  names
+	names  namesIn
 	seats  seats
 	isLeft bool
+	// isContainer: it is a container and not a computer (container_linux.go).
+	isContainer bool
+}
+
+// namesIn is what makes all programs ask the name servers in the tunnel. Its words are those of system.
+type namesIn interface {
+	take(card int) error
+	hold(card int) bool
+	release() error
+	back() error // what release could not put back
 }
 
 func thisSystem(string) (system, error) {
 	// An earlier run may have left something: the first release looks.
-	return &linux{names: namesAt("/etc/resolv.conf", anotherVPN), isLeft: true}, nil
+	names := namesAt("/etc/resolv.conf", anotherVPN)
+	return &linux{names: &names, isLeft: true}, nil
 }
 
 const (
@@ -125,7 +136,7 @@ func (l *linux) tunnel(own netip.Addr, _ int) (tun.Device, error) {
 	if err != nil {
 		return nil, errors.Join(Offline, err)
 	}
-	if err := noOther(c); err != nil {
+	if err := l.noOther(c); err != nil {
 		return nil, err
 	}
 	l.isLeft = true
@@ -172,12 +183,14 @@ func (l *linux) wants(r routes) (wants, error) {
 	outside, inside := sides(links, r.card.index)
 	w := wants{tunnel: t.Index, fire: closed{own: r.own, outside: outside, inside: inside, account: -1, groups: groups(groupsDir)}}
 	account := -1
-	if u, err := user.Lookup(provider); err == nil {
+	if l.isContainer {
+		outside, w.fire = cards(links), closed{own: r.own, isContainer: true}
+	} else if u, err := user.Lookup(provider); err == nil {
 		if account, err = strconv.Atoi(u.Uid); err != nil {
 			return wants{}, err
 		}
 	}
-	if _, err := os.Stat(groupsDir + "system.slice"); err != nil {
+	if _, err := os.Stat(groupsDir + "system.slice"); err != nil && !l.isContainer {
 		w.fire.account = account
 	}
 	from, err := ownAddresses(outside)
@@ -185,6 +198,9 @@ func (l *linux) wants(r routes) (wants, error) {
 		return wants{}, err
 	}
 	w.routes, w.rules = ways(r, t.Index, account, from)
+	if l.isContainer {
+		w.rules = append(w.rules, askIn())
+	}
 	return w, nil
 }
 
@@ -337,7 +353,7 @@ func (l *linux) take(r routes) error {
 	if err != nil {
 		return err
 	}
-	if err := noOther(r.card); err != nil {
+	if err := l.noOther(r.card); err != nil {
 		return err
 	}
 	l.isLeft = true
@@ -362,9 +378,9 @@ func (l *linux) take(r routes) error {
 
 // noOther: no other VPN has the way out. One that everything goes into sends its own packets past us by rules of its own. We
 // would send them into our tunnel, and that one goes through the other.
-func noOther(c card) error {
+func (l *linux) noOther(c card) error {
 	link, err := netlink.LinkByIndex(c.index)
-	if err != nil || isTunnel(link) {
+	if err != nil || isTunnel(link) && !(l.isContainer && link.Attrs().EncapType == "ether") { // the card that Podman gives a person's container
 		return errors.Join(NoWayBeside, errors.New("another VPN has the way out"), err)
 	}
 	return nil
@@ -513,6 +529,9 @@ func isSame[T any](a, b []T, key func(T) string) bool {
 }
 
 func (l *linux) release() error {
+	if l.isContainer {
+		return l.seal()
+	}
 	if !l.isLeft {
 		return l.names.back()
 	}

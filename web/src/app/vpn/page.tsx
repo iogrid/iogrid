@@ -5,7 +5,7 @@ import { NO_VALUE_TODAY } from "@/content/owner-yes";
 import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
-import { apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
+import { apiUrl, macVpnDownloadUrl, vpnContainerFolderUrl } from "@/lib/hosts";
 import { whoIsHere } from "@/lib/has-session";
 import { deviceOf, LINUX_PAGE, LINUX_STEPS, WHO_SEES_WHAT } from "@/lib/vpn";
 import { Shot } from "@/outside/cards";
@@ -13,6 +13,7 @@ import { Outside } from "@/outside/frame";
 import { LinuxSteps } from "@/outside/linux-steps";
 import { FirstButton, MacDownload } from "@/outside/mac-download";
 import { MacSteps } from "@/outside/mac-steps";
+import { VpnInAContainer } from "@/outside/vpn-container";
 import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
 
 export const generateMetadata = (): Metadata => ({
@@ -34,6 +35,7 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
  */
 export default async function VpnPage({ searchParams }: { searchParams: Promise<{ on?: string | string[] }> }) {
   const mac = macVpnDownloadUrl();
+  const containers = vpnContainerFolderUrl();
   const device = deviceOf((await headers()).get("user-agent") ?? "");
   const linux = device === "Linux" || (await searchParams).on === "linux";
   // Who is signed in is invited already: for the iPhone he asks for the app.
@@ -80,6 +82,8 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
 
         {linux ? <LinuxSteps /> : null}
         {mac ? <MacSteps /> : null}
+
+        {containers ? <VpnInAContainer folder={containers} /> : null}
 
         <section className="sec">
           <div className="two mid app2">

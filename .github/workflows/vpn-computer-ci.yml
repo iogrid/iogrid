@@ -3,7 +3,7 @@ name: vpn-computer-ci
 # The VPN for a whole computer: its service for every system (vpn/), and for the Mac the menu and
 # the package with it (installer/macos). Only by hand, for somebody who has no machines: ours do the same before a push, and
 # a release does not need it, because installer-ci.yml builds the VPN itself. The trial on a real Mac against the live VPN,
-# vpn/test/on-a-mac.sh, runs on a Mac of ioGrid.
+# vpn/test/on-a-mac.sh, runs on a Mac of ioGrid. That of the container is here, and uses a part of the free amount.
 
 on:
   workflow_dispatch: {}
@@ -45,6 +45,35 @@ jobs:
         run: go test -race -timeout 240s ./...
       - name: shellcheck
         run: shellcheck test/*.sh
+
+  container:
+    name: the container, in Docker and Podman, against the live VPN
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VERSION: 0.0.1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+      - name: Build what the trial needs
+        run: |
+          GOWORK=off CGO_ENABLED=0 go build -C vpn -trimpath -ldflags "-X main.version=$VERSION" -o "$PWD/iogrid-vpn" ./cmd/iogrid-vpn
+          installer/container/build.sh "$VERSION" amd64 iogrid-vpn kit vpn
+          installer/test/container-image.py kit/iogrid-vpn-container-amd64.tar.gz iogrid-vpn "$VERSION" amd64
+          installer/test/vpn-container-kit.sh "$VERSION" amd64 kit
+      - name: Docker
+        run: sudo installer/test/vpn-container.sh docker kit
+      # While Docker runs, it keeps the containers of root's Podman from the internet.
+      - name: Podman as root
+        run: |
+          sudo systemctl stop docker.socket docker
+          sudo iptables -P FORWARD ACCEPT
+          sudo installer/test/vpn-container.sh podman kit way
+      - name: Podman as a person
+        run: installer/test/vpn-container.sh podman kit way
 
   mac:
     name: the menu and the package of a Mac
