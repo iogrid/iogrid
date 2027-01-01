@@ -42,7 +42,16 @@ export default function DeleteNumberPage() {
               title="A month that you have bought and that still runs"
               more="Until 31 days after its end. So nobody who has only read your number somewhere can take your month from you."
             />
-            <Row title="A stop" more="If we have stopped the VPN for this number because of misuse: as long as the stop holds." />
+            <Row title="A stop" more="If we have stopped the VPN for this number because of misuse: as long as the stop holds, and 31 days longer." />
+            <Row
+              title="What our people have done"
+              more="When somebody of ioGrid has looked at the connections of this number, or stopped its VPN, we write that down and keep it for one year, with a number that is made from yours."
+            />
+            {/* From 15 February 2027 nothing is left of them, and this row can go. */}
+            <Row
+              title="Messages between our servers"
+              more="They say how much a computer has carried. Until the first days of January 2027 they also had a number that is made from yours. Each of them is gone after 14 days, or after 30 if a server could not read it."
+            />
             <Row title="Copies of our databases" more="They are there to repair them after a failure. The older ones have your number for up to 37 days." />
           </Rows>
         </div>

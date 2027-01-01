@@ -76,7 +76,7 @@ func MountForget(r chi.Router, st store.Store, numbers Numbers, eraser Eraser, s
 			Found     bool       `json:"found"`
 			PaidUntil *time.Time `json:"paid_until,omitempty"`
 			Stopped   bool       `json:"stopped,omitempty"`
-		}{Found: known || found}
+		}{}
 		if time.Now().Before(until) {
 			out.PaidUntil = &until
 		}
@@ -88,6 +88,7 @@ func MountForget(r chi.Router, st store.Store, numbers Numbers, eraser Eraser, s
 			}
 			out.Stopped = stop != nil
 		}
+		out.Found = known || found || out.PaidUntil != nil || out.Stopped
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	})

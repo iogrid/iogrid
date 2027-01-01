@@ -101,6 +101,14 @@ func TestForget_ANumber(t *testing.T) {
 	if strings.Contains(body, "spam") {
 		t.Errorf("whoever knows a number reads why it is stopped: %s", body)
 	}
+	// Who asks twice does not hear that we have nothing, beside the month that stays.
+	if code, again := ask(mine, &books{}); code != http.StatusOK || again != body {
+		t.Errorf("asked again: %d %s, want %s", code, again, body)
+	}
+	delete(stops.all, ann)
+	if code, body := ask(mine, &books{}); code != http.StatusOK || !strings.HasPrefix(body, `{"found":true,"paid_until":`) {
+		t.Errorf("with a month alone: %d %s", code, body)
+	}
 }
 
 func TestForget_WhatBillingSays(t *testing.T) {

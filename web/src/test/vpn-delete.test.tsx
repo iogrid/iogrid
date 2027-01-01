@@ -42,6 +42,12 @@ it("sends the number as the app shows it, and nothing else of whoever asks", asy
       { method: "POST", credentials: "omit", headers: { "content-type": "application/json" }, body: '{"number":"1234567890123456"}' },
     ],
   ]);
+  expect(screen.getByText("Our books no longer say which connections were yours. What stays for a while stands below.")).toBeInTheDocument();
+  for (const [what, long] of [
+    ["A stop", "as long as the stop holds, and 31 days longer."],
+    ["What our people have done", "keep it for one year, with a number that is made from yours."],
+    ["Messages between our servers", "gone after 14 days, or after 30 if a server could not read it."],
+  ]) expect(screen.getByText(what).parentElement).toHaveTextContent(long);
   expect(screen.queryByText(/paid month stays with/)).toBeNull();
   expect(screen.queryByText(/We have stopped the VPN for this number\./)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Another number" }));
@@ -52,13 +58,13 @@ it("says what stays with the number, and until when", async () => {
   answers(200, { found: true, paid_until: "2027-01-20T10:00:00Z", stopped: true });
   type("1234567890123456");
   expect(await screen.findByText(/The paid month stays with the number until 20 January 2027\. 31 days later it is gone as well\./)).toBeInTheDocument();
-  expect(screen.getByText(/We have stopped the VPN for this number\. That stays as long as the stop holds\./)).toBeInTheDocument();
+  expect(screen.getByText(/We have stopped the VPN for this number\. That stays as long as the stop holds, and 31 days longer\./)).toBeInTheDocument();
 });
 
 it("does not say that it has deleted what was not there", async () => {
   answers(200, { found: false });
   type("1234-5678-9012-3456");
-  await waitFor(() => expect(title()).toHaveTextContent("We keep nothing of this number."));
+  await waitFor(() => expect(title()).toHaveTextContent("We do not have this number."));
   expect(document.body).not.toHaveTextContent("Your number is deleted.");
 });
 
