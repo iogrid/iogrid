@@ -43,7 +43,7 @@ func AddGuest(ctx context.Context, pool *pgxpool.Pool, session *Session, homeKey
 			return err
 		}
 		// Nobody is paid for it: whoever shares has the VPN for nothing.
-		if _, err := tx.Exec(ctx, `UPDATE vpn_sessions SET provider_wg_public_key = $2, billed_at = now() WHERE id = $1`, session.ID, homeKey); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE vpn_sessions SET provider_wg_public_key = $2, billed_at = now(), through_home = true WHERE id = $1`, session.ID, homeKey); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO vpn_way_guests (session_id, public_key, secret_hash) VALUES ($1, $2, $3)`, session.ID, publicKey, secretHash)

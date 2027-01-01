@@ -127,6 +127,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			return false
 		}
 		var mine func(*store.Session) bool
+		looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
 		if len(p) == 3 && p[2] == "bind-provider" {
 			provider, ok := providerauth.Authenticate(w, r, a.ProviderKeys)
 			if !ok {
@@ -138,7 +139,6 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 			if !ok {
 				return false
 			}
-			looksOrEnds := r.Method == http.MethodGet || len(p) == 3 && (p[2] == "terminate" || p[2] == "settle")
 			if !looksOrEnds {
 				if err := mayConnect(r.Context(), a.Stops, key); err != nil {
 					respondFault(w, r, err)
@@ -155,6 +155,12 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		if err != nil || !mine(s) {
 			// The same answer for both, so that nobody can probe for ids.
 			svcauth.Error(w, http.StatusNotFound, "not_found", "session not found")
+			return false
+		}
+		if s.ThroughHome && !looksOrEnds {
+			// A failover would bring the guest to a home that our hub has not chosen, and the row would say no more
+			// where he was. The other calls are for the way through our own machines.
+			svcauth.Error(w, http.StatusConflict, "failed_precondition", "this connection goes through a home and stays there. Ask for a new one")
 			return false
 		}
 		return true
