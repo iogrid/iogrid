@@ -196,7 +196,8 @@ read -r again _ < <(asks "$me"); check "at the same address" same "$again" "$two
 part "a hotel"
 # Its rules are asked before ours, and ours count where both fit. Nothing gets out or in, and each page is that of the hotel.
 mkdir -p build/hotel; echo '<title>Sign in</title>Welcome to the hotel' | tee build/hotel/index.html >build/hotel/hotspot-detect.html
-python3 -m http.server 8099 --bind 127.0.0.1 --directory build/hotel >build/hotel.log 2>&1 & hotel=$!
+opens() { python3 -m http.server 8099 --bind 127.0.0.1 --directory build/hotel >build/hotel.log 2>&1 & hotel=$!; } # its page
+opens
 given=$(scutil --dns | awk '/nameserver\[/ && $3 !~ /:/ {print $3}' | sort -u | tr '\n' ' ') # it has name servers
 inside="{ 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 $given }"
 checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port 80 -> 127.0.0.1 port 8099' \
@@ -206,6 +207,16 @@ checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port
   wants=$(sudo pfctl -E 2>&1 | awk '/^Token/{print $3}'); } # pf is off while nobody wants it
 signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; sudo pfctl -X "$wants" 2>/dev/null; }
 page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
+falls_silent() { printf '%s\n' "block drop on $card inet proto { tcp udp } all" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
+comes_out() { # a website sees another address, and how long that takes, with its name and without one
+  local begun n got
+  begun=$(now)
+  for ((n = 0; n < 30; n++)); do got=$(curl -s -m 3 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}'); [ -n "$got" ] && break; sleep 0.3; done
+  echo "without a name after $(since "$begun")"
+  for ((n = 0; n < 30; n++)); do read -r got _ < <(asks "$me" 3); [ -n "$got" ] && break; sleep 0.3; done
+  echo "with its name after $(since "$begun")"
+  isnt "$got" "$home"
+}
 # The network card stays the same, so only somebody who wants something finds the tunnel silent.
 wants_out() { { for _ in {1..90}; do curl -s -m 2 http://example.com/ >/dev/null; sleep 1; done; } & wanting=$!; }
 checks_in; wants_out
@@ -232,19 +243,26 @@ read -r again _ < <(asks "$me"); check "not at the own address" isnt "$again" "$
 signs_in; kill $hotel; awk '{print $6, $7, $9}' build/hotel.log | sort | uniq -c
 
 part "a hotel that says nothing any more for two minutes"
-falls_silent() { printf '%s\n' "block drop on $card inet proto { tcp udp } all" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
-checks_in; wants_out; check "its page first" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
+opens; checks_in; wants_out; check "its page first" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
 falls_silent; begun=$(now)
 for _ in 1 2 3 4; do sleep 30; check "after $(since "$begun") it still tries, and this Mac is on its own connection" own_connection; done
 check "nothing of ours is in the firewall" is "$(our_rules)" ""; iogrid-vpn status
-signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "
-read -r again _ < <(asks "$me"); check "not at the own address" isnt "$again" "$home"
+signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "; check "not at the own address" comes_out
 checks_in; wants_out; check "the hotel once more" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null; falls_silent; sleep 40
 iogrid-vpn off; check "the person ends it" is "$? $(field state)" "0 off"; signs_in; sleep 15; check "and then it stays off" is "$(field state)" off
 
+part "a network that says nothing any more, not even with a page"
+iogrid-vpn on "$second"; falls_silent; wants=$(sudo pfctl -E 2>&1 | awk '/^Token/{print $3}'); wants_out
+check "it says so" comes 60 "connecting service_down"; begun=$(now); said=""
+while sleep 1; do
+  said="$said $(field state)"; perl -e 'exit($ARGV[0] + 90 < time)' "${begun%.*}" || break
+done
+check "for $(since "$begun") it says nothing else" is "$(tr ' ' '\n' <<<"$said" | sort -u | tr -d '\n')" connecting
+check "and nothing leaves: our rules are in the firewall" test -n "$(our_rules)"; kill $wanting 2>/dev/null
+signs_in; check "the network speaks again: it goes on by itself" comes 40 "on "; check "not at the own address" comes_out
+
 part "asleep at one place, awake at another"
 # No sleep of the whole Mac: the service alone stands still, and the clock on the wall goes on.
-python3 -m http.server 8099 --bind 127.0.0.1 --directory build/hotel >build/hotel.log 2>&1 & hotel=$!
 iogrid-vpn on "$second"; serves STOP; checks_in; sleep 20; serves CONT; wants_out
 check "awake in a hotel: it says so" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
 serves STOP; signs_in; sleep 20; serves CONT
