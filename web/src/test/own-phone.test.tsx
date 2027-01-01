@@ -21,7 +21,17 @@ class Socket {
   readyState = 1;
   bufferedAmount = 0;
   sent: ToServer[] = [];
-  onopen?: () => void;
+  open = false;
+  private opens?: () => void;
+  get onopen() {
+    return this.opens;
+  }
+  set onopen(opens: (() => void) | undefined) {
+    this.opens = () => {
+      this.open = true;
+      opens?.();
+    };
+  }
   onmessage?: (e: { data: string | ArrayBuffer }) => void;
   onclose?: (e: { code: number }) => void;
   constructor(readonly url: string) {
@@ -70,7 +80,13 @@ const chosen = () => fetched.mock.calls.filter(([url, init]) => init?.method ===
 const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 const opened = () => fetched.mock.calls.filter(([, init]) => init?.method === "POST").length;
 
-const say = (m: object) => act(async () => Socket.all.at(-1)!.onmessage!({ data: JSON.stringify(m) }));
+/** What the relay says, on a line that is open: one that never opens is given up after ten seconds, and a long test on a busy machine takes longer. */
+const say = (m: object) =>
+  act(async () => {
+    const line = Socket.all.at(-1)!;
+    if (!line.open) line.onopen!();
+    line.onmessage!({ data: JSON.stringify(m) });
+  });
 const show = async () => {
   render(<OwnPhone buildUrl="https://build.example" id={ID} workspace={WORKSPACE} />);
   await act(async () => {});
