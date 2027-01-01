@@ -135,6 +135,7 @@ final class Pass {
             if !said.isOver {
                 guard kept.now == nil else { return false }
                 try? change { $0.enter(code) }
+                isTakenOff = false
                 adopt(data)
                 return true
             }
