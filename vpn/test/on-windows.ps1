@@ -14,59 +14,8 @@ $ProgressPreference = 'SilentlyContinue'
 $here = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path (Join-Path $here 'computer.test.exe'))) { $here = Split-Path -Parent $here }
 $env:ON_A_WINDOWS_TO_THROW_AWAY = '1'
-$new = Join-Path $here 'iogrid-vpn.exe'
-$home_ = Join-Path $env:ProgramFiles 'ioGrid VPN'
-$vpn = Join-Path $home_ 'iogrid-vpn.exe'
+. (Join-Path $here 'test\helpers.ps1')
 $data = Join-Path $home_ 'Data'
-$dir = Join-Path $env:SystemRoot 'Temp\iogrid-vpn-trial'
-New-Item -ItemType Directory -Force $dir | Out-Null
-& icacls.exe $dir /grant '*S-1-1-0:(OI)(CI)M' | Out-Null
-$own4 = '^(0|10|127|22[4-9]|2[3-5]\d|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.'
-
-function Hide($lines) {
-    $lines | Where-Object { $null -ne $_ } | ForEach-Object {
-        "$_" -replace '(?<![\d.])(?!10\.66\.|127\.|1\.1\.1\.1|1\.0\.0\.1|0\.0\.0\.0|224\.|255\.)\d{1,3}(\.\d{1,3}){3}', '<address>' -replace '\b([0-9a-f]{1,4}:){3,}[0-9a-f:]*', '<address>' -replace '(([0-9A-F]{2}-){5}[0-9A-F]{2})', '<card>'
-    }
-}
-function Show($lines, $most = 40) { Hide ($lines | Select-Object -First $most) | ForEach-Object { Write-Output "    $_" } }
-function Say($text) { Write-Output ('{0:HH:mm:ss} {1}' -f (Get-Date), "$(Hide $text)") }
-function Part($text) { Write-Output ''; Say "== $text" }
-function Check($what, $is) { if ($is) { Write-Output "ok $what" } else { Write-Output "WRONG $what" } }
-function Since($began) { '{0:N1} s' -f ((Get-Date) - $began).TotalSeconds }
-
-# Whose address a website sees, and its country.
-function Seen([string[]]$more = @(), [int]$within = 8) { Trace (& curl.exe -s -m $within @more https://www.cloudflare.com/cdn-cgi/trace 2>$null) }
-function Trace($lines) {
-    $ip = ''; $country = ''
-    foreach ($l in $lines) { if ("$l" -match '^ip=(.+)') { $ip = $Matches[1] } elseif ("$l" -match '^loc=(.+)') { $country = $Matches[1] } }
-    [pscustomobject]@{ ip = $ip; country = $country }
-}
-function Status { & $vpn status --json 2>$null | Out-String | ConvertFrom-Json }
-function State { $s = Status; (@($s.state, $s.reason) | Where-Object { $_ }) -join ' ' }
-function Until($state, $seconds) { for ($i = 0; $i -lt $seconds * 2 -and (State) -ne $state; $i++) { Start-Sleep -Milliseconds 500 }; (State) -eq $state }
-function Service_ { (Get-CimInstance Win32_Service -Filter "Name='iogrid-vpn'") }
-
-# A program under another account, in a task of Windows.
-function RunAs($who, $file, $arguments, $password = '') {
-    $id = 'trial-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-    $out = Join-Path $dir "$id.txt"
-    $a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/v:on /s /c `"`"$file`" $arguments > `"$out`" 2>&1 & echo exit !errorlevel!>> `"$out`"`""
-    if ($password) { Register-ScheduledTask -TaskName $id -Action $a -User $who -Password $password | Out-Null }
-    else {
-        $kind = $(if ($who -like 'S-1-5-*') { 'ServiceAccount' } else { 'Interactive' })
-        Register-ScheduledTask -TaskName $id -Action $a -Principal (New-ScheduledTaskPrincipal -UserId $who -LogonType $kind) | Out-Null
-    }
-    Start-ScheduledTask -TaskName $id
-    $lines = @()
-    for ($i = 0; $i -lt 180; $i++) {
-        Start-Sleep -Milliseconds 250
-        $lines = @(Get-Content $out -ErrorAction SilentlyContinue)
-        if ($lines.Count -and $lines[-1] -match '^exit ') { break }
-    }
-    Unregister-ScheduledTask -TaskName $id -Confirm:$false
-    $code = $(if ($lines.Count -and $lines[-1] -match '^exit (-?\d+)') { [int]$Matches[1] } else { 'none' })
-    [pscustomobject]@{ code = $code; lines = @($lines | Where-Object { $_ -notmatch '^exit ' }) }
-}
 
 # Everything about the network that the VPN might change.
 function Network {
@@ -462,16 +411,8 @@ Show (& $vpn off 2>&1)
 AsBefore
 
 Part 'the person at the screen'
-# Windows signs this one in by itself as soon as the screen is free.
-$logon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-foreach ($v in @(@('AutoAdminLogon', '1'), @('ForceAutoLogon', '1'), @('DefaultUserName', 'person'), @('DefaultDomainName', $env:COMPUTERNAME), @('DefaultPassword', $word))) { Set-ItemProperty $logon -Name $v[0] -Value $v[1] }
-& logoff.exe console 2>&1 | Out-Null
-for ($i = 0; $i -lt 90 -and -not ((& query.exe user person 2>$null) -match 'Active'); $i++) {
-    Start-Sleep 1
-    if ($i -eq 20) { Get-Process winlogon -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force }
-}
-if ((& query.exe user person 2>$null) -match 'Active') {
-    Say "signed in after $i s"
+if (SignIn 'person' $word) {
+    Say 'signed in'
     foreach ($what in 'status', "on $First", 'off') {
         $r = RunAs 'person' $vpn $what
         Show $r.lines; Check "may: $($what.Split(' ')[0])" ($r.code -eq 0)
@@ -487,6 +428,26 @@ $w = New-Object IO.StreamWriter($p); $r = New-Object IO.StreamReader($p)
     Show $r.lines; Check 'may: a window of .NET, two lines on one connection' (@($r.lines -match '^{"state":"off"').Count -eq 2)
     $r = RunAs 'visitor' $vpn 'status' $word
     Check 'the other one still may not' ($r.code -eq 1)
+    # It knocks without a pause, and keeps as many connections as it can.
+    Set-Content "$dir\knock.ps1" @'
+$n = 0; $kept = New-Object Collections.Queue
+for ($began = Get-Date; -not (Test-Path "$PSScriptRoot\knock.stop") -and ((Get-Date) - $began).TotalSeconds -lt 120;) {
+    $p = New-Object IO.Pipes.NamedPipeClientStream('.', 'ProtectedPrefix\Administrators\iogrid-vpn', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification)
+    try { $p.Connect(20); $n++; $kept.Enqueue($p) } catch { $p.Dispose() }
+    if ($kept.Count -gt 40) { $kept.Dequeue().Dispose() }
+    if ($n -eq 20) { New-Item "$PSScriptRoot\knock.begun" -Force | Out-Null }
+}
+"knocked $n times"
+'@
+    $knocks = Start-Job { param($here, $word) . (Join-Path $here 'test\helpers.ps1'); (RunAs 'visitor' "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -ExecutionPolicy Bypass -File $dir\knock.ps1" $word 150).lines } -ArgumentList $here, $word
+    for ($i = 0; $i -lt 40 -and -not (Test-Path "$dir\knock.begun"); $i++) { Start-Sleep 1 }
+    Check 'the other one knocks' (Test-Path "$dir\knock.begun")
+    foreach ($what in 'status', "on $First", 'status', 'off', 'status') {
+        $r = RunAs 'person' $vpn $what
+        Show $r.lines; Check "may, while the other one knocks: $($what.Split(' ')[0])" ($r.code -eq 0)
+    }
+    New-Item "$dir\knock.stop" -Force | Out-Null
+    Show (Receive-Job $knocks -Wait -AutoRemoveJob)
     & logoff.exe console 2>&1 | Out-Null
 } else { Say "NOT RUN nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')" }
 

@@ -1,0 +1,252 @@
+# The eyes and the hands of the person at the screen: it looks for the sign, clicks with the mouse, and takes pictures.
+# switch-on-windows.ps1 runs it in the session of that person, one stage after the other. Plain ASCII.
+param([string]$Stage)
+$here = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'helpers.ps1')
+$app = Join-Path $home_ 'iogrid-vpn-app.exe'
+$pictures = Join-Path $dir 'pictures'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing, System.Windows.Forms
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Hand {
+    [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Mode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
+        public ushort Spec, Driver, Size, Extra; public uint Fields; public int X, Y; public uint Orientation, FixedOutput;
+        public short Color, Duplex, YRes, TrueType, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form;
+        public ushort LogPixels; public uint Bits, Width, Height, Flags, Frequency, M1, M2, M3, M4, R1, R2, P1, P2;
+    }
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, IntPtr t);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Box b);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Box b, int size);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string d, int n, ref Mode m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref Mode m, uint f);
+    [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint f, out uint p, out uint m);
+    [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint f, ref uint p, byte[] paths, ref uint m, byte[] modes, IntPtr t);
+    [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(byte[] packet);
+
+    public static void Sharp() { SetProcessDpiAwarenessContext(new IntPtr(-4)); SetThreadDpiAwarenessContext(new IntPtr(-4)); }
+    public static IntPtr Window(string name) { IntPtr h = FindWindow(name, IntPtr.Zero); return h != IntPtr.Zero && IsWindowVisible(h) ? h : IntPtr.Zero; }
+    public static void Move(int x, int y) { SetCursorPos(x, y); }
+    public static void Click(int x, int y, bool isRight) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+        mouse_event(isRight ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(isRight ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
+    }
+    public static Box Frame(IntPtr h) { Box b; DwmGetWindowAttribute(h, 9, out b, 16); return b; }
+    public static Box Inside(IntPtr h) { Box b; GetClientRect(h, out b); return b; }
+    public static void Colours() { IntPtr r; SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 2000, out r); }
+    public static string Size(uint width, uint height) {
+        string all = ""; Mode m = new Mode(); m.Size = (ushort)Marshal.SizeOf(typeof(Mode)); Mode found = m; bool is_ = false;
+        for (int i = 0; EnumDisplaySettings(null, i, ref m); i++) {
+            string one = m.Width + "x" + m.Height; if (!all.Contains(one + " ")) all += one + " ";
+            if (m.Width == width && m.Height == height && m.Bits == 32) { found = m; is_ = true; }
+        }
+        return all + (is_ ? "-> " + ChangeDisplaySettings(ref found, 1) : "-> has no such size");
+    }
+    // As the page "Display" of the settings does it. Windows has no public name for the call: -4, so many steps above what it advises.
+    public static int Scale(int steps) {
+        uint p, m; int rc = GetDisplayConfigBufferSizes(2, out p, out m); if (rc != 0) return rc;
+        byte[] paths = new byte[72 * p], modes = new byte[64 * m], packet = new byte[24];
+        rc = QueryDisplayConfig(2, ref p, paths, ref m, modes, IntPtr.Zero); if (rc != 0) return rc;
+        BitConverter.GetBytes(-4).CopyTo(packet, 0); BitConverter.GetBytes(24).CopyTo(packet, 4); Array.Copy(paths, 0, packet, 8, 12); BitConverter.GetBytes(steps).CopyTo(packet, 20);
+        return DisplayConfigSetDeviceInfo(packet);
+    }
+}
+'@
+[Hand]::Sharp()
+
+function Within($seconds, $what) {
+    $until = (Get-Date).AddSeconds($seconds)
+    do { $r = & $what; if ($r) { return $r }; Start-Sleep -Milliseconds 200 } while ((Get-Date) -lt $until)
+}
+function Window_($name) { $h = [Hand]::Window($name); if ($h -ne [IntPtr]::Zero) { $h } }
+function Panel_ { Window_ 'iogrid-vpn-panel' }
+function Of($h) { [Windows.Automation.AutomationElement]::FromHandle($h) }
+function All($from) { @($from.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) }
+# The one that somebody sees, in the bar or in the little window with the hidden ones.
+function Sign_ {
+    foreach ($name in 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') {
+        $h = Window_ $name
+        if ($h) { $e = All (Of $h) | Where-Object { $_.Current.Name -like 'ioGrid VPN*' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1; if ($e) { return $e } }
+    }
+}
+function Part_($id, $h = (Panel_)) { # of the page, by its id
+    if (-not $h) { return }
+    $c = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+    try { (Of $h).FindFirst([Windows.Automation.TreeScope]::Descendants, $c) } catch { }
+}
+function Title { $e = Part_ 'title'; if ($e) { $e.Current.Name } }
+function Press($e, [bool]$isRight = $false) {
+    if (-not $e) { return $false }
+    $r = $e.Current.BoundingRectangle
+    [Hand]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2), $isRight)
+}
+function Aside { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [Hand]::Move([int]($b.Width / 3), [int]($b.Height / 3)); Start-Sleep -Milliseconds 900 }
+function Picture($name, $left, $top, $right, $bottom) {
+    $s = [Windows.Forms.SystemInformation]::VirtualScreen
+    $left = [Math]::Max($left, $s.Left); $top = [Math]::Max($top, $s.Top); $right = [Math]::Min($right, $s.Right); $bottom = [Math]::Min($bottom, $s.Bottom)
+    $b = New-Object Drawing.Bitmap(($right - $left), ($bottom - $top))
+    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($left, $top, 0, 0, $b.Size); $g.Dispose()
+    $how = New-Object Drawing.Imaging.EncoderParameters(1); $how.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]90)
+    $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+    $b.Save((Join-Path $pictures "$name.jpg"), $jpeg, $how); $b.Dispose()
+    Say "PICTURE $name, $($right - $left) x $($bottom - $top)"
+}
+function PictureOf($name, $h) { Aside; $b = [Hand]::Frame($h); Picture $name ($b.Left - 12) ($b.Top - 12) ($b.Right + 12) ($b.Bottom + 12) }
+function PictureOfCorner($name) { Aside; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $z = [Hand]::GetDpiForWindow((Window_ 'Shell_TrayWnd')) / 96; Picture $name ($s.Right - 520 * $z) ($s.Bottom - 64 * $z) $s.Right $s.Bottom }
+function Menu_ {
+    if (-not (Press (Within 20 { Sign_ }) $true) -and -not (Within 5 { Window_ '#32768' })) { Say 'LOOK no menu has come' }
+    Window_ '#32768'
+}
+function Lines($menu) { @((Of $menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)))) }
+function Choose($words) {
+    $m = Menu_
+    if (-not $m) { return $false }
+    $line = Lines $m | Where-Object { $_.Current.Name -like $words } | Select-Object -First 1
+    if (-not $line) { Say "LOOK the menu has no '$words': $((Lines $m | ForEach-Object { $_.Current.Name }) -join ' | ')"; [Windows.Forms.SendKeys]::SendWait('{ESC}'); return $false }
+    Press $line | Out-Null
+    $true
+}
+function Colours($isLight) {
+    foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name $n -Value ([int]$isLight) -Type DWord }
+    [Hand]::Colours(); Start-Sleep 3
+}
+function Switch_($state, $seconds) { # the one in the page
+    Press (Within 20 { Part_ 'switch' }) | Out-Null
+    Until $state $seconds
+}
+function App_ { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }) }
+
+New-Item -ItemType Directory -Force $pictures | Out-Null
+switch ($Stage) {
+    'first' {
+        Check 'the desktop is there' ([bool](Within 150 { Window_ 'Shell_TrayWnd' }))
+        Say "LOOK the sizes of this screen: $([Hand]::Size(1920, 1080))"
+        Colours $true
+        Start-Process $app '--sign'
+        $known = Within 60 { Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('ExecutablePath') -like '*iogrid-vpn-app.exe' } }
+        Check 'Windows knows the sign' ([bool]$known)
+        Start-Sleep 3
+        Check 'the panel stays closed at the sign-in' (-not (Panel_))
+        $isSeen = [bool](Sign_)
+        Say "LOOK without anybody's help the sign is $(if ($isSeen) { 'in the bar' } else { 'among the hidden ones, behind the arrow' })"
+        if (-not $isSeen) {
+            $arrow = All (Of (Window_ 'Shell_TrayWnd')) | Where-Object { $_.Current.Name -like '*hidden icons*' } | Select-Object -First 1
+            Press $arrow | Out-Null
+            Check 'there it is' ([bool](Within 10 { Sign_ }))
+            $h = Window_ 'TopLevelWindowForOverflowXamlIsland'
+            if ($h) { PictureOf 'sign-hidden' $h }
+            Press $arrow | Out-Null
+            $known | ForEach-Object { Set-ItemProperty $_.PSPath -Name IsPromoted -Value 1 -Type DWord }
+            if (-not (Within 10 { Sign_ })) { Stop-Process -Name explorer; Start-Sleep 5 }
+        }
+        $sign = Within 60 { Sign_ }
+        Check 'the sign is in the bar' ([bool]$sign)
+        if (-not $sign) { Show (All (Of (Window_ 'Shell_TrayWnd')) | ForEach-Object { "$($_.Current.ClassName) '$($_.Current.Name)'" }); break }
+        Check "it says: $($sign.Current.Name)" ($sign.Current.Name -eq 'ioGrid VPN: off')
+        PictureOfCorner 'sign-off'
+
+        $began = Get-Date
+        Press $sign | Out-Null
+        Check 'a click shows the panel' ([bool](Within 40 { Panel_ }))
+        $title = Within 40 { Title }
+        Say "the page is there after $(Since $began)"
+        Check "its title: $title" ($title -eq 'Where to?')
+        if (-not $title) { Show (All (Of (Panel_)) | ForEach-Object { "$($_.Current.ClassName) '$($_.Current.Name)' $($_.Current.AutomationId)" }) }
+        $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
+        Check "its size: $($b.Right) x $($b.Bottom) at $z" ($b.Right -eq 320 * $z -and $b.Bottom -eq 620 * $z)
+        Start-Sleep 4; PictureOf 'panel-light-off' (Panel_)
+        [Windows.Forms.SendKeys]::SendWait('%{F4}')
+        Check 'Alt+F4 closes it' ([bool](Within 5 { -not (Panel_) }))
+        Check 'and ends nothing' ((App_).Count -eq 1 -and [bool](Sign_))
+
+        $m = Menu_
+        Check 'a right click shows the menu' ([bool]$m)
+        Say "its lines: $((Lines $m | ForEach-Object { $_.Current.Name }) -join ' | ')"
+        PictureOf 'menu-light-off' $m
+        [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+        Check 'Escape closes it' (-not (Window_ '#32768'))
+        $began = Get-Date
+        Check '"Switch on" in it' ((Choose 'Switch on') -and (Until 'on' 60)); Say "after $(Since $began)"
+        Check 'the sign says so' ([bool](Within 10 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        PictureOfCorner 'sign-on'
+        $place = (Status).place
+        $m = Menu_; $lines = @(Lines $m)
+        Say "its lines now: $(($lines | ForEach-Object { $_.Current.Name }) -join ' | ')"
+        Check 'it says where' ($lines[0].Current.Name -like 'You are in *')
+        PictureOf 'menu-light-on' $m
+        [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+
+        Press (Sign_) | Out-Null
+        Check 'the panel says so' ([bool](Within 40 { (Title) -like 'You are in *' }))
+        Start-Sleep 4; PictureOf 'panel-light-on' (Panel_)
+        $first = Panel_; $process = (App_).Id
+        [Hand]::ShowWindow($first, 6) | Out-Null; Start-Sleep 1
+        Start-Process $app; Start-Sleep 3
+        Check 'started once more: the same program, its window in front' ((App_).Count -eq 1 -and (App_).Id -eq $process -and (Panel_) -eq $first -and -not [Hand]::IsIconic($first) -and [Hand]::GetForegroundWindow() -eq $first)
+        Check '"Choose a place" in the menu' ((Choose 'Choose a place*') -and [bool](Within 20 { $e = Part_ 'search'; $e -and -not $e.Current.IsOffscreen }))
+        Check 'still one window' ((Panel_) -eq $first)
+        Start-Sleep 2; PictureOf 'places-light' (Panel_)
+        [Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Check 'Escape goes back' ([bool](Within 5 { (Title) -like 'You are in *' }))
+        Check 'the switch in the panel: off' (Switch_ 'off' 20)
+
+        Colours $false
+        Check 'and on' (Switch_ 'on' 60)
+        Start-Sleep 4; PictureOf 'panel-dark-on' (Panel_)
+        $m = Menu_; PictureOf 'menu-dark-on' $m; [Windows.Forms.SendKeys]::SendWait('{ESC}')
+
+        $browser = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*iogrid-vpn-app*' -and $_.CommandLine -notlike '*--type=*' })
+        Say "LOOK the browser of the window: $($browser.Count) process, $([int]((Get-Process msedgewebview2 | Measure-Object WorkingSet64 -Sum).Sum / 1MB)) MB with its helpers; ours: $([int]((App_).WorkingSet64 / 1MB)) MB"
+        $browser | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        Start-Sleep 2
+        Check 'its browser ends by itself: the window comes back' ([bool](Within 40 { (Title) -like 'You are in *' }))
+        Stop-Process -Name explorer
+        Start-Sleep 4
+        Check 'the bar starts anew: the sign is there again' ([bool](Within 60 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        $rc = [Hand]::Scale(2); Start-Sleep 4
+        Say "LOOK 150 %: $rc"
+        $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
+        Check "the open window grows with the screen: $($b.Right) x $($b.Bottom) at $z" ($z -eq 1.5 -and $b.Right -eq 480)
+        PictureOf 'panel-dark-150' (Panel_)
+    }
+    'browser' { # without WebView2
+        Start-Process $app
+        $edge = Within 60 { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'ioGrid VPN*' } | Select-Object -First 1 }
+        Check 'the panel comes in the browser' ([bool]$edge)
+        if (-not $edge) { Show (Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name) '$($_.MainWindowTitle)'" }); break }
+        $title = Within 30 { $e = Part_ 'title' $edge.MainWindowHandle; if ($e) { $e.Current.Name } }
+        Check "it has its answers: $title" ($title -like 'You are in *')
+        PictureOf 'panel-in-the-browser' $edge.MainWindowHandle
+        Press (Within 20 { Part_ 'switch' $edge.MainWindowHandle }) | Out-Null
+        Check 'its switch: off' (Until 'off' 20)
+    }
+    'second' { # after another sign-in, where nobody has started anything
+        Check 'the sign comes by itself' ([bool](Within 120 { Sign_ }))
+        Start-Sleep 5
+        Check 'and the panel does not' (-not (Panel_))
+        Press (Sign_) | Out-Null
+        $title = Within 60 { Title }
+        $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
+        Check "the panel: '$title', $($b.Right) x $($b.Bottom) at $z" ($title -eq 'Where to?')
+        Start-Sleep 4; PictureOf 'panel-dark-off-150' (Panel_)
+        PictureOfCorner 'sign-off-150'
+        Check '"Switch on"' ((Choose 'Switch on') -and (Until 'on' 60))
+        $m = Menu_; PictureOf 'menu-dark-on-150' $m; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+        Check '"Switch off and quit"' ((Choose 'Switch off and quit') -and [bool](Within 20 { (App_).Count -eq 0 }))
+        Check 'the VPN is off, and no window is left' ((State) -eq 'off' -and -not (Panel_) -and -not (Sign_))
+    }
+    'again' { Start-Process $app; Check 'the panel is open' ([bool](Within 60 { Title })) }
+}
