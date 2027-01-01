@@ -76,6 +76,9 @@ func TestTheTableOfRoutes(t *testing.T) {
 		if got := stands(append(table, c.more...), 1, tunnel, card, second); got != c.stands {
 			t.Errorf("%s: %t", name, got)
 		}
+		if got := isFree(append(table, c.more...), card, second, tunnel); got != (c.stands || c.less != "") {
+			t.Errorf("%s, free: %t", name, got)
+		}
 	}
 }
 

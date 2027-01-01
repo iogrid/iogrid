@@ -232,7 +232,10 @@ network >build/folder.txt; check "everything is as before" diff build/before.txt
 part "beside another VPN"
 sudo ifconfig feth77 create; sudo ifconfig feth77 inet 10.77.0.1 netmask 255.255.255.0 up
 sudo route -n add -net 128.0.0.0/1 -interface feth77; sleep 1
+exec 3<>/dev/tcp/1.1.1.1/80 # a connection of the person
 iogrid-vpn on "$first"; check "it does not go on, and says why" is "$? $(field state) $(field reason)" "1 failed no_way_beside"
+printf 'HEAD / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n' >&3; read -r -t 5 answer <&3; exec 3>&-
+check "a connection from before is still there" grep -q '^HTTP/1.1' <(echo "$answer")
 check "the other one has its route as before" grep -q feth77 <(route -n get 203.0.113.1)
 sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; sleep 1
 

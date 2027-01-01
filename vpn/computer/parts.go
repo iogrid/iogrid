@@ -47,14 +47,16 @@ func stands(table []line, turn, tunnel int, cards ...int) bool {
 		missing[netip.MustParsePrefix(text)] = true
 	}
 	for _, l := range table {
-		switch {
-		case l.card == tunnel:
+		if l.card == tunnel {
 			delete(missing, l.to)
-		case !slices.Contains(cards, l.card) && isPublic(l.to):
-			return false
 		}
 	}
-	return len(missing) == 0
+	return len(missing) == 0 && isFree(table, append(cards, tunnel)...)
+}
+
+// isFree: no other card than these has a way for some of the internet.
+func isFree(table []line, cards ...int) bool {
+	return !slices.ContainsFunc(table, func(l line) bool { return !slices.Contains(cards, l.card) && isPublic(l.to) })
 }
 
 // ofCard are the parts that lead to this card. Another VPN may have the same ones, and those are not ours to delete.

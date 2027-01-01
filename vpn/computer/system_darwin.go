@@ -169,6 +169,12 @@ func (m *mac) take(r routes) error {
 	if err != nil {
 		return err
 	}
+	if m.led == "" {
+		// Beside another VPN it does not go on. So it looks at that before the cards close, which ends connections.
+		if lines, err := table(); err != nil || !isFree(lines, closed(r, all)...) {
+			return errors.Join(NoWayBeside, errors.New("somebody else leads some of the internet"), err)
+		}
+	}
 	if m.led != "" && m.led != r.tunnel {
 		rules += "block in quick on " + m.led + " all\n" // it is there for a moment longer; holds sees that this can go then
 	}
@@ -219,12 +225,17 @@ func leads(r routes, cards []net.Interface) bool {
 	if err != nil {
 		return false
 	}
-	closed := []int{r.card.index}
-	for _, c := range cards {
-		closed = append(closed, c.Index)
-	}
 	lines, err := table()
-	return err == nil && stands(lines, r.turn, t.Index, closed...)
+	return err == nil && stands(lines, r.turn, t.Index, closed(r, cards)...)
+}
+
+// closed are the cards at which the firewall lets nothing out. The one that leads to the internet may be somebody else's.
+func closed(r routes, cards []net.Interface) []int {
+	all := []int{r.card.index}
+	for _, c := range cards {
+		all = append(all, c.Index)
+	}
+	return all
 }
 
 // table is the one the system goes by. Left out is what belongs to a single card, for those who ask for that card, what
