@@ -31,6 +31,8 @@ struct HomeView: View {
                     vpn.watch(true)
                 }
                 await world.refresh()
+                // What a picture shows is not from the server.
+                guard !Pictures.isPlaying else { return }
                 await Pass.shared.refresh()
                 await wallet.refresh()
             }
