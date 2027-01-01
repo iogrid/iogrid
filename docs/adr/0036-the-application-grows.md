@@ -33,7 +33,7 @@ for a person without a terminal, and a way to ask it which switches it has.
    does that once, holds them against the fixed checksums of `install.sh`, and our repository carries them. Its version is that of gVisor and
    containerd: a new version of ours does not bring 120 MB again.
 6. **The big one runs as a service of the system in an account of its own,** `iogrid`, also when it is only one person's. A customer's work then has
-   nothing to do with the files of the person, and it goes on when he signs out. The package `iogrid` brings the unit; it is off
+   nothing to do with the files of the person, and it goes on when he signs out. The package `iogrid` brings the unit, and the one of the place for programs; both are off
    until this installation starts it, so whoever has used the package without it notices nothing.
 7. **The control socket of the Mac is the interface on Linux too,** with the same lines. Two new questions: `modules`, which parts there are and how each is, and
    `switch`. Behind them are the settings that `iogridd configure` writes. Everybody at the computer may look. Changing is for root and

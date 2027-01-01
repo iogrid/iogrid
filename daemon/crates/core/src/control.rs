@@ -1,8 +1,10 @@
-//! What the people of a Mac ask the service: `iogridd status`, `signing-key`, `pause`,
+//! What the people of a computer ask the service: `iogridd status`, `signing-key`, `pause`,
 //! `resume`, `stop`, `connect`, `services`, `update` and `ios-image`, and the menu bar app. The job of root
 //! that puts new versions in asks `status` too (`iogrid_platform_mac::update_host`), and the installer `free`.
+//! On Linux the application of the VPN asks `modules` and `switch` (docs/contracts/earn-computer-v1.md).
 //!
-//! On macOS iogridd is a service with an account of its own, and its state folder, with
+//! On macOS, and on Linux where that application has set it up, iogridd is a service with an
+//! account of its own, and its state folder, with
 //! the key of the local web interface, is closed for everybody else. So it listens on a
 //! Unix socket that all may open, and the kernel says who asks. Everybody may see how it
 //! is. The rest is for the administrators and for the person who installed it, and one thing for
@@ -32,6 +34,7 @@ use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
 use crate::ios_image::{self, ImageCmd};
+use crate::modules::{Modules, Parts, PROGRAMS};
 use crate::program::{Itself, Program};
 use crate::services::{Secret, Services, Window, PUT_READER};
 use crate::{status, DaemonConfig, SchedulerHandle};
@@ -43,6 +46,11 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 2 } el
 /// So many questions of one account are answered at the same time. The others have places
 /// of their own, so nobody can keep the owner from a pause.
 const MOST: usize = 8;
+
+/// For a question of another version, or of another system.
+const UNKNOWN: &str = "this iogridd does not know that";
+/// For a program that asks: this person may not.
+const NOT_ALLOWED: &str = "not_allowed";
 
 /// A question.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +96,15 @@ pub enum Ask {
         /// What to do.
         what: ImageCmd,
     },
+    /// What does this computer do for others, and how is each part? See [`crate::modules`].
+    Modules,
+    /// Switch a part on or off.
+    Switch {
+        /// Its word.
+        module: String,
+        /// Off counts at once.
+        on: bool,
+    },
 }
 
 /// A line of the answer.
@@ -99,6 +116,9 @@ pub(crate) struct Line {
     pub(crate) ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// Beside `error`, for a program: [`NOT_ALLOWED`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
     /// How `iogridd` ends that has asked, if not with 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<i32>,
@@ -108,6 +128,9 @@ pub(crate) struct Line {
     /// With `question`: what the menu bar app shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window: Option<Window>,
+    /// With `modules` and `switch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    modules: Option<Modules>,
 }
 
 /// Whose this machine is, what it does for others and which version it has. The menu bar app
@@ -135,7 +158,7 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(config: &DaemonConfig, help: &Seen, program: Itself) -> Self {
+    fn new(config: &DaemonConfig, help: Option<&Seen>, program: Itself) -> Self {
         Self {
             program,
             account: config.account.clone(),
@@ -144,8 +167,8 @@ impl Machine {
             connection: config.share_connection,
             programs: config.programs,
             programs_of_others: config.programs && config.programs_of_others,
-            help: help.on,
-            help_others: help.others,
+            help: help.is_some_and(|help| help.on),
+            help_others: help.is_some_and(|help| help.others),
         }
     }
 }
@@ -155,8 +178,8 @@ impl Machine {
 pub struct People {
     /// A file of root with the number of the person who installed iogridd.
     pub installed_by: PathBuf,
-    /// The group of the administrators.
-    pub admins: u32,
+    /// The group of the administrators. Linux has none that is the same everywhere: there one asks as root.
+    pub admins: Option<u32>,
 }
 
 fn is(text: &str, number: u32) -> bool {
@@ -173,13 +196,16 @@ impl People {
         if uid == 0 || self.installed(uid) {
             return true;
         }
+        let Some(admins) = self.admins else {
+            return false;
+        };
         let mut id = tokio::process::Command::new("/usr/bin/id");
         id.args(["-G", &uid.to_string()]).kill_on_drop(true);
         let groups = timeout(PATIENCE, id.stdin(Stdio::null()).output()).await;
         groups.is_ok_and(|out| {
             out.is_ok_and(|out| {
                 let groups = String::from_utf8_lossy(&out.stdout);
-                out.status.success() && groups.split_whitespace().any(|g| is(g, self.admins))
+                out.status.success() && groups.split_whitespace().any(|g| is(g, admins))
             })
         })
     }
@@ -196,8 +222,10 @@ pub struct Control {
     pub shutdown: Arc<Notify>,
     /// Waits for the browser.
     pub connector: Arc<Connector>,
-    /// The page on this Mac.
-    pub services: Arc<Services>,
+    /// The page on this Mac. Only a Mac has it.
+    pub services: Option<Arc<Services>>,
+    /// What the application of the VPN asks. Only Linux has it.
+    pub parts: Option<Parts>,
     /// Knows whether there is a new version.
     pub program: Arc<Program>,
     /// Who may do more than look.
@@ -265,9 +293,10 @@ impl Control {
         timeout(PATIENCE, first.read_line(&mut line)).await??;
         let ask = match serde_json::from_str(&line) {
             Ok(ask) => ask,
-            Err(_) => return refuse(&mut to, "this iogridd does not know that").await,
+            Err(_) => return refuse(&mut to, UNKNOWN).await,
         };
-        if let Ask::SignInReader { version } = &ask {
+        let services = self.services.as_deref();
+        if let (Ask::SignInReader { version }, Some(services)) = (&ask, services) {
             // What macOS says to the account of somebody else is not for him who installed this.
             if !self.people.installed(who) {
                 return end(&mut to).await;
@@ -275,15 +304,26 @@ impl Control {
             if version != env!("CARGO_PKG_VERSION") {
                 return refuse(&mut to, "this is another version").await;
             }
-            let place = self.services.help.place();
-            let reader = &self.services.reader;
+            let place = services.help.place();
+            let reader = &services.reader;
             return reader.serve(question.into_inner(), to, place).await;
         }
-        if !matches!(ask, Ask::Status | Ask::SigningKey) {
+        if !matches!(ask, Ask::Status | Ask::SigningKey | Ask::Modules) {
             if !self.people.may_change(who).await {
-                let why = "only an administrator of this Mac, or the person who installed \
-                           iogridd, may do that";
-                return refuse(&mut to, why).await;
+                let words = if cfg!(target_os = "macos") {
+                    "only an administrator of this Mac, or the person who installed iogridd, may \
+                     do that"
+                } else {
+                    "only an administrator of this computer, or the person who has set ioGrid up, \
+                     may do that"
+                };
+                let no = Line {
+                    ok: Some(false),
+                    error: Some(words.into()),
+                    why: Some(NOT_ALLOWED.into()),
+                    ..Line::default()
+                };
+                return write(&mut to, &no).await;
             }
             // The app looks for this all day.
             if !matches!(ask, Ask::Question { yes: None }) {
@@ -293,17 +333,18 @@ impl Control {
         let mut code = 0;
         let mut machine = None;
         let mut window = None;
+        let mut modules = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
                     let (words, exit) = status::report(&config).await;
                     say(&mut to, &words).await?;
-                    if let Some(words) = self.services.words() {
+                    if let Some(words) = services.and_then(Services::words) {
                         say(&mut to, &words).await?;
                     }
                     code = exit;
-                    let help = self.services.help.see();
-                    machine = Some(Machine::new(&config, &help, self.program.itself()));
+                    let help = services.map(|s| s.help.see());
+                    machine = Some(Machine::new(&config, help.as_ref(), self.program.itself()));
                 }
                 Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
             },
@@ -336,8 +377,11 @@ impl Control {
             },
             // Nor does this.
             Ask::Services { secret } => {
+                let Some(services) = services else {
+                    return refuse(&mut to, UNKNOWN).await;
+                };
                 let installed = self.people.installed(who);
-                let (address, open) = match self.services.open(secret, installed).await {
+                let (address, open) = match services.open(secret, installed).await {
                     Ok(opened) => opened,
                     Err(why) => return refuse(&mut to, &why).await,
                 };
@@ -356,15 +400,40 @@ impl Control {
                     say(&mut to, PUT_READER).await?;
                 }
             }
-            Ask::Question { yes: None } => window = self.services.question().await,
-            Ask::Question { yes: Some(yes) } => {
+            Ask::Question { yes } => {
+                let Some(services) = services else {
+                    return refuse(&mut to, UNKNOWN).await;
+                };
                 let installed = self.people.installed(who);
-                match self.services.answer(yes, installed).await {
-                    Ok(next) => window = next,
+                window = match yes {
+                    None => services.question().await,
+                    Some(yes) => match services.answer(yes, installed).await {
+                        Ok(next) => next,
+                        Err(why) => return refuse(&mut to, &why).await,
+                    },
+                };
+            }
+            Ask::SignInReader { .. } => return refuse(&mut to, UNKNOWN).await,
+            Ask::Modules => match self.modules(who).await {
+                Ok(now) => modules = Some(now),
+                Err(why) => return refuse(&mut to, &why).await,
+            },
+            Ask::Switch { module, on } => {
+                let done = match module.as_str() {
+                    PROGRAMS if self.parts.is_some() => self.connector.switch_programs(on).await,
+                    _ => Err(UNKNOWN.into()),
+                };
+                if let Err(why) = done {
+                    return refuse(&mut to, &why).await;
+                }
+                match self.modules(who).await {
+                    Ok(now) => modules = Some(now),
                     Err(why) => return refuse(&mut to, &why).await,
                 }
             }
-            Ask::SignInReader { .. } => {}
+            Ask::IosImage { .. } if services.is_none() => {
+                return refuse(&mut to, UNKNOWN).await;
+            }
             Ask::IosImage { what } => {
                 let config = match DaemonConfig::read(&self.state_dir) {
                     Ok(config) => config,
@@ -398,9 +467,15 @@ impl Control {
             code: (code != 0).then_some(code),
             machine,
             window,
+            modules,
             ..Line::default()
         };
         write(&mut to, &end).await
+    }
+
+    async fn modules(&self, who: u32) -> Result<Modules, String> {
+        let parts = self.parts.as_ref().ok_or(UNKNOWN)?;
+        parts.look(self.people.may_change(who).await).await
     }
 }
 
@@ -491,6 +566,13 @@ pub(crate) mod tests {
         renewal: Arc<crate::renewal::Renewal>,
     }
 
+    /// What the socket belongs to.
+    #[derive(PartialEq)]
+    enum On {
+        Mac,
+        Linux,
+    }
+
     impl Service {
         /// `installed_by` this user, or by another one.
         pub(crate) fn new(by_me: bool) -> Self {
@@ -499,15 +581,20 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn with(by_me: bool, admins: u32) -> Self {
-            Self::in_folder(tempfile::tempdir().unwrap(), by_me, admins)
+            let admins = Some(admins);
+            Self::in_folder(tempfile::tempdir().unwrap(), by_me, admins, On::Mac)
+        }
+
+        fn on_linux(by_me: bool) -> Self {
+            Self::in_folder(tempfile::tempdir().unwrap(), by_me, None, On::Linux)
         }
 
         /// Another one with this folder.
         pub(crate) fn starts_again(self) -> Self {
-            Self::in_folder(self.dir, true, 4_000_000_000)
+            Self::in_folder(self.dir, true, Some(4_000_000_000), On::Mac)
         }
 
-        fn in_folder(dir: tempfile::TempDir, by_me: bool, admins: u32) -> Self {
+        fn in_folder(dir: tempfile::TempDir, by_me: bool, admins: Option<u32>, on: On) -> Self {
             let me = std::os::unix::fs::MetadataExt::uid(&dir.path().metadata().unwrap());
             let person = if by_me { me } else { me + 1 };
             std::fs::write(dir.path().join("installed-by"), format!("{person}\n")).unwrap();
@@ -541,12 +628,14 @@ pub(crate) mod tests {
                 services,
                 renewal: renewal.clone(),
             };
+            let parts = Parts::new(&config, service.scheduler.clone(), Arc::default());
             let control = Control {
                 state_dir: service.dir.path().into(),
                 scheduler: service.scheduler.clone(),
                 shutdown: Arc::clone(&service.shutdown),
                 connector,
-                services: service.services.clone(),
+                services: (on == On::Mac).then(|| service.services.clone()),
+                parts: (on == On::Linux).then_some(parts),
                 program: Arc::new(Program::new(renewal)),
                 people: People {
                     installed_by: service.dir.path().join("installed-by"),
@@ -647,6 +736,10 @@ pub(crate) mod tests {
             Ask::Update,
             Ask::Free,
             Ask::IosImage { what: image },
+            Ask::Switch {
+                module: PROGRAMS.into(),
+                on: true,
+            },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {
                 panic!("{ask:?} was done");
@@ -683,6 +776,77 @@ pub(crate) mod tests {
         assert!(!said[0].contains(key.lines().next().unwrap()));
     }
 
+    /// What the application of the VPN reads and sends (docs/contracts/earn-computer-v1.md).
+    #[tokio::test]
+    async fn a_part_is_switched_by_who_has_set_it_up_and_seen_by_all() {
+        use crate::modules::State;
+        let modules = |answer: &str| -> Modules {
+            let line: Line = serde_json::from_str(answer.lines().last().unwrap()).unwrap();
+            assert_eq!(line.ok, Some(true), "{answer}");
+            line.modules.unwrap()
+        };
+        let look = "{\"cmd\":\"modules\"}\n";
+        let switch =
+            |on: bool| format!("{{\"cmd\":\"switch\",\"module\":\"programs\",\"on\":{on}}}\n");
+        let its = Service::on_linux(true);
+        let now = modules(&its.raw(look).await);
+        assert!(now.mine && !now.connected);
+        assert_eq!(now.account, "al…@example.com");
+        assert_eq!(now.parts.len(), 1);
+        assert_eq!(now.parts[0].state, State::Off);
+        let now = modules(&its.raw(&switch(true)).await);
+        assert_eq!(now.parts[0].state, State::NeedsAccount);
+        let yes = || DaemonConfig::read(its.dir.path()).unwrap().programs;
+        assert!(yes());
+        let now = modules(&its.raw(&switch(false)).await);
+        assert_eq!(now.parts[0].state, State::Off);
+        assert!(!yes());
+        let answer = its
+            .raw("{\"cmd\":\"switch\",\"module\":\"other\",\"on\":true}\n")
+            .await;
+        assert!(answer.contains("does not know that"), "{answer}");
+
+        // Somebody else at the same computer.
+        let other = Service::on_linux(false);
+        let now = modules(&other.raw(look).await);
+        assert!(!now.mine && now.account.is_empty());
+        let answer = other.raw(&switch(true)).await;
+        assert!(answer.contains("\"why\":\"not_allowed\""), "{answer}");
+        assert!(!DaemonConfig::read(other.dir.path()).unwrap().programs);
+    }
+
+    /// Each system has its own questions, and the others get an answer that an older one gives too.
+    #[tokio::test]
+    async fn what_only_a_mac_has_is_unknown_on_linux() {
+        let linux = Service::on_linux(true);
+        let secret = Secret::default();
+        let list = ImageCmd::List;
+        for ask in [
+            Ask::Services { secret },
+            Ask::Question { yes: None },
+            Ask::SignInReader {
+                version: env!("CARGO_PKG_VERSION").into(),
+            },
+            Ask::IosImage { what: list },
+        ] {
+            let (answer, _) = linux.ask(ask.clone()).await;
+            assert_eq!(answer, Answer::No(UNKNOWN.into()), "{ask:?}");
+        }
+        let (answer, said) = linux.ask(Ask::Status).await;
+        assert_eq!(answer, Answer::Done(3), "{said:?}");
+        let mac = Service::new(true);
+        for ask in [
+            Ask::Modules,
+            Ask::Switch {
+                module: PROGRAMS.into(),
+                on: true,
+            },
+        ] {
+            let (answer, _) = mac.ask(ask.clone()).await;
+            assert_eq!(answer, Answer::No(UNKNOWN.into()), "{ask:?}");
+        }
+    }
+
     #[tokio::test]
     async fn administrators_may_do_it_too() {
         let people = |admins| People {
@@ -696,9 +860,11 @@ pub(crate) mod tests {
             rest[..rest.find('(').unwrap()].parse().unwrap()
         };
         let (uid, gid) = (number("uid="), number("gid="));
-        assert!(people(gid).may_change(uid).await);
-        assert!(uid == 0 || !people(4_000_000_000).may_change(uid).await);
-        assert!(people(4_000_000_000).may_change(0).await);
+        assert!(people(Some(gid)).may_change(uid).await);
+        assert!(uid == 0 || !people(Some(4_000_000_000)).may_change(uid).await);
+        assert!(people(Some(4_000_000_000)).may_change(0).await);
+        assert!(uid == 0 || !people(None).may_change(uid).await);
+        assert!(people(None).may_change(0).await);
     }
 
     #[tokio::test]

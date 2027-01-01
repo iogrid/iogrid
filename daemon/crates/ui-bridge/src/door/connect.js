@@ -1,12 +1,15 @@
-// The page on this Mac between two pages of the website. See door.rs.
+// The page on this computer between two pages of the website. See door.rs.
 "use strict";
 
 const title = document.getElementById("title");
 const words = document.getElementById("words");
 const next = document.getElementById("next");
 
-const AGAIN =
-  "Click the ioGrid icon at the top of the screen. If there is none, run this in the Terminal: iogridd connect";
+const mac = navigator.userAgent.includes("Mac");
+const THIS = mac ? "This Mac" : "This computer";
+const AGAIN = mac
+  ? "Click the ioGrid icon at the top of the screen. If there is none, run this in the Terminal: iogridd connect"
+  : "Open ioGrid, then “Earn with this computer”, and press “Connect”. Without a desktop: iogridd connect";
 
 function show(what, why, link, address) {
   title.textContent = what;
@@ -40,7 +43,7 @@ async function connect() {
   });
   const said = await answer.json();
   if (said.ok) {
-    show("This Mac is connected", said.words, "Go on", said.next);
+    show(`${THIS} is connected`, said.words, "Go on", said.next);
     location.replace(said.next);
   } else {
     show("It did not work", said.words, "Try again", said.next);
@@ -51,12 +54,12 @@ if (part.get("s")) {
   connect().catch(() => {
     show(
       "It did not work",
-      `The ioGrid program on this Mac did not answer. ${AGAIN}`,
+      `The ioGrid program on ${THIS.toLowerCase().replace("mac", "Mac")} did not answer. ${AGAIN}`,
     );
   });
 } else {
   show(
     "Nothing to do here",
-    `To connect this Mac: ${AGAIN}`,
+    `To connect it: ${AGAIN}`,
   );
 }

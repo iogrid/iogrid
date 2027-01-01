@@ -37,7 +37,7 @@ The socket is the one of [`control.rs`](../../daemon/crates/core/src/control.rs)
 | `{"cmd":"switch","module":"programs","on":false}` | root, and who set it up | as `modules`, after the change |
 | `{"cmd":"connect"}` | the same | before it one line `say` with the address for the browser. It counts once, for 30 minutes, in a browser of this computer |
 
-Who may not hears `{"ok":false,"error":"…","code":"not_allowed"}`. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
+Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
 
 ```json
 {"ok":true,"modules":{
@@ -101,8 +101,8 @@ Rules for who builds it:
 
 | Package | Brings | About |
 |---|---|---|
-| `iogrid` | `iogridd`, and the unit `iogridd.service` for the system, which is off | 20 MB |
-| `iogrid-programs` | gVisor and containerd in `/usr/local/lib/iogrid-programs`, and the unit `iogrid-programs.service`, which is off | 120 MB, 300 MB on the disk |
+| `iogrid` | `iogridd`, and two units for the system, which are off: `iogridd.service` and `iogrid-programs.service` | 20 MB |
+| `iogrid-programs` | gVisor and containerd in `/usr/local/lib/iogrid-programs`. Their version is its version | 120 MB, 300 MB on the disk |
 
 Both come from `releases.iogrid.org`, signed with the key `iogrid.asc`. The package `iogrid-vpn` brings that key and the entries for apt and dnf in `/usr/share/iogrid-vpn/`. They are laid into `/etc` with the first part, unless such an entry is there.
 

@@ -1,5 +1,5 @@
-//! Connecting this Mac with its owner's account through his browser, without the Terminal
-//! (docs/adr/0011-a-mac-joins-without-the-terminal.md).
+//! Connecting this computer with its owner's account through his browser, without a terminal
+//! (docs/adr/0011-a-mac-joins-without-the-terminal.md, and docs/adr/0036 for Linux).
 //!
 //! The installer, or the icon at the top of the screen, asks for an [`Connector::address`]
 //! over the control socket and opens it: a page of the website, and behind the `#` a secret
@@ -38,11 +38,24 @@ const COUNTS_FOR: i64 = 30 * 60;
 /// The browser gets its answer before this program ends.
 const LAST_WORDS: Duration = Duration::from_secs(2);
 
-/// What the page of this Mac says to a browser that it does not wait for.
-const NOT_ASKED: &str = "This Mac does not wait for that. If the page was open for more than \
+/// How a sentence about it begins.
+const THIS: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
+};
+
+/// What the page of this computer says to a browser that it does not wait for.
+const NOT_ASKED: &str = if cfg!(target_os = "macos") {
+    "This Mac does not wait for that. If the page was open for more than \
     30 minutes, or was used before: click the ioGrid icon at the top of the screen, or run this \
     in the Terminal: iogridd connect. If you came from a link that somebody has sent you: \
-    nothing was connected, and he has got nothing.";
+    nothing was connected, and he has got nothing."
+} else {
+    "This computer does not wait for that. If the page was open for more than 30 minutes, or was \
+    used before: open ioGrid, then “Earn with this computer”, and press “Connect”. If you came \
+    from a link that somebody has sent you: nothing was connected, and he has got nothing."
+};
 
 /// In the state folder: see [`Waiting`].
 const WAITING: &str = "connect.json";
@@ -50,6 +63,8 @@ const WAITING: &str = "connect.json";
 /// Waits for the browser of the owner.
 #[derive(Debug)]
 pub struct Connector {
+    /// The page asks a Mac other things than the rest.
+    mac: bool,
     state_dir: PathBuf,
     renewal: Arc<Renewal>,
     /// Held while the file [`WAITING`] changes.
@@ -79,6 +94,7 @@ impl Connector {
     /// `renewal` starts the program again once there is something new.
     pub fn new(config: &DaemonConfig, renewal: Arc<Renewal>) -> Self {
         Self {
+            mac: cfg!(any(test, target_os = "macos")),
             state_dir: config.state_dir.clone(),
             renewal,
             waiting: Mutex::new(()),
@@ -88,12 +104,15 @@ impl Connector {
         }
     }
 
-    /// The page on the website for this Mac, with a new secret. The one before counts no more.
+    /// The page on the website for this computer, with a new secret. The one before counts no more.
     pub async fn address(&self) -> anyhow::Result<String> {
         let config = DaemonConfig::read(&self.state_dir)?;
-        let looks = config.ios_settings().looks().await;
+        let looks = match self.mac {
+            true => Some(config.ios_settings().looks().await),
+            false => None,
+        };
         let secret = BridgeState::generate_bearer();
-        let address = address(&config, &looks, &secret)?;
+        let address = address(&config, looks.as_ref(), &secret)?;
         let waiting = serde_json::to_vec(&Waiting {
             sha256: sha256(&secret),
             until: Utc::now().timestamp() + COUNTS_FOR,
@@ -119,8 +138,7 @@ impl Connector {
 
     /// Do it. `again`: the program has to start again for that, also when a part failed.
     async fn go(&self, order: &Order, again: &mut bool) -> Result<(), String> {
-        let words =
-            |e: anyhow::Error| format!("The settings of this Mac are not to be read: {e:#}");
+        let words = |e: anyhow::Error| format!("{THIS} cannot read its settings: {e:#}");
         let mut config = DaemonConfig::read(&self.state_dir).map_err(words)?;
         // Before the token is used up.
         choose(&mut config.clone(), order.iphone, order.android)?;
@@ -148,11 +166,11 @@ impl Connector {
         if changes || order.awake.is_some() {
             config.save().map_err(|e| {
                 let but = if connects {
-                    "This Mac is in your account now, but it"
+                    " is in your account now, but it"
                 } else {
-                    "This Mac"
+                    ""
                 };
-                format!("{but} could not store what you have chosen: {e:#}")
+                format!("{THIS}{but} could not store what you have chosen: {e:#}")
             })?;
             *again |= changes;
         }
@@ -160,13 +178,14 @@ impl Connector {
         self.awake.says(config.stays_awake());
         if let Some(yes) = order.own {
             own_devices::choose(&self.state_dir, yes)
-                .map_err(|e| format!("This Mac could not store what you have chosen: {e}"))?;
+                .map_err(|e| format!("{THIS} could not store what you have chosen: {e}"))?;
         }
         Ok(())
     }
 
-    /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]). Off counts at once, on when
-    /// this program has started again, which it does by itself.
+    /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]), and customers' programs on
+    /// Linux ([`crate::modules`]). Off counts at once, on when this program has started again, which it does by
+    /// itself.
     #[cfg(unix)]
     pub(crate) async fn switch_programs(&self, on: bool) -> Result<(), String> {
         self.switch(|config| config.switch_programs(on)).await
@@ -200,8 +219,8 @@ impl Connector {
             }
             anyhow::Ok(new)
         };
-        let new = change()
-            .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        let new =
+            change().map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))?;
         if new {
             self.start_again();
         }
@@ -217,8 +236,8 @@ impl Connector {
             config.save()?;
             anyhow::Ok(config.stays_awake())
         };
-        let now = change()
-            .map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        let now =
+            change().map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))?;
         tracing::info!(on, "the owner has chosen whether this Mac stays awake");
         self.awake.says(now);
         Ok(())
@@ -233,7 +252,7 @@ impl Connector {
             config.demo_direct = on;
             config.save()
         };
-        change().map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))?;
+        change().map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))?;
         tracing::info!(on, "the owner has chosen whether visitors connect straight");
         Ok(())
     }
@@ -266,7 +285,7 @@ impl Connector {
             config.asked_about_models = true;
             config.save()
         };
-        keep().map_err(|e| format!("This Mac could not store what you have chosen: {e:#}"))
+        keep().map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))
     }
 
     /// Put into the settings what the owner has switched off on the website, and say whether
@@ -378,10 +397,18 @@ fn choose(
     Ok(before != (config.ios_runner, config.android_builds))
 }
 
-/// Why the server did not connect this Mac, for somebody who sees no Terminal.
+/// Why the server did not connect this computer, for somebody who sees no terminal.
 fn refusal(e: &anyhow::Error) -> String {
     use iogrid_transport::identity::IdentityError::{NoAnswer, Refused};
     match e.downcast_ref() {
+        Some(Refused {
+            status: 409,
+            reason,
+            ..
+        }) if cfg!(target_os = "linux") => format!(
+            "ioGrid refused: {reason}. Nothing was changed. To move it to your account, take \
+             everything for earning away in ioGrid, and add it again."
+        ),
         Some(Refused {
             status: 409,
             reason,
@@ -391,9 +418,10 @@ fn refusal(e: &anyhow::Error) -> String {
              machine”, with IOGRID_CHANGE_ACCOUNT=1 in front, moves it to your account."
         ),
         Some(Refused { reason, .. }) => format!("ioGrid refused: {reason}."),
-        Some(NoAnswer(_)) => "ioGrid did not answer. Look whether this Mac has internet, and try \
-                              again: nothing gets lost by that."
-            .into(),
+        Some(NoAnswer(_)) => format!(
+            "ioGrid did not answer. {THIS} may have no internet now. Look at that, and try again: \
+             nothing gets lost by that."
+        ),
         _ => format!("It did not work: {e:#}"),
     }
 }
@@ -424,7 +452,7 @@ impl Door for Connector {
                 }
             }
             Err(why) => {
-                tracing::warn!(why, "the browser did not connect this Mac");
+                tracing::warn!(why, "the browser did not connect this computer");
                 Answer {
                     ok: false,
                     words: why,
@@ -441,50 +469,78 @@ fn website(state_dir: &std::path::Path) -> anyhow::Result<String> {
 }
 
 /// `v` changes when a page of today could not read it any more. There are numbers and fixed
-/// words in it, and the name of this Mac, so that a link of somebody else can tell nothing.
-fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result<String> {
-    let yes_no = |yes: bool| if yes { "1" } else { "0" };
-    let on_off = |on: bool| if on { "on" } else { "off" };
+/// words in it, and the name of this computer, so that a link of somebody else can tell nothing.
+/// `looks` are those of a Mac.
+fn address(config: &DaemonConfig, looks: Option<&Looks>, secret: &str) -> anyhow::Result<String> {
     let mut page =
         reqwest::Url::parse(&format!("{}/connect", config.web_url.trim_end_matches('/')))?;
+    let mut facts = vec![("v", "1".to_string()), ("s", secret.into())];
+    facts.extend(match looks {
+        Some(looks) => of_a_mac(config, looks),
+        None => of_this_computer(config),
+    });
     let mut part = page.clone();
-    {
-        let mut part = part.query_pairs_mut();
-        part.append_pair("v", "1")
-            .append_pair("s", secret)
-            .append_pair("name", &iogrid_transport::identity::local_display_name())
-            .append_pair("apple", yes_no(looks.apple_chip))
-            .append_pair("macos", &looks.macos.to_string())
-            .append_pair("memory", &looks.memory_gb.to_string())
-            .append_pair("cpus", &looks.cpus.to_string())
-            .append_pair("xcode", yes_no(looks.xcode))
-            .append_pair(
-                "iphone",
-                match config.ios_runner {
-                    RunnerChoice::Native => "own",
-                    choice => on_off(choice == RunnerChoice::Tart),
-                },
-            )
-            .append_pair("android", on_off(config.android_builds));
-        if let Some(free) = looks.free_gb {
-            part.append_pair("free", &free.to_string());
-        }
-        if status::is_paired(config) {
-            part.append_pair("machine", &config.provider_id);
-        }
-        // A program that says nothing here takes no Mac below 16 GB, for phones neither.
-        if looks.only_phones {
-            part.append_pair("only", "phones");
-        }
-        // Whether the person's own phone goes out through here. A page that finds nothing here
-        // must not send a word about it: a program of before refuses the whole order then.
-        let own = own_devices::chosen(&config.state_dir);
-        part.append_pair("own", on_off(own));
-        // The same with this one. Whoever has said nothing has a Mac that stays awake when it takes builds.
-        part.append_pair("awake", on_off(config.stays_awake() != Some(false)));
-    }
+    part.query_pairs_mut().extend_pairs(facts);
     page.set_fragment(part.query());
     Ok(page.into())
+}
+
+fn on_off(on: bool) -> String {
+    if on { "on" } else { "off" }.into()
+}
+
+/// For a page that only connects: the parts are switched in the application on this computer.
+fn of_this_computer(config: &DaemonConfig) -> Vec<(&'static str, String)> {
+    let host = crate::host::HostFacts::read();
+    let mut facts = vec![
+        ("system", host.platform),
+        ("name", iogrid_transport::identity::local_display_name()),
+        // A computer with 16 GB reports a little less.
+        ("memory", host.total_memory_mib.div_ceil(1024).to_string()),
+        ("cpus", host.cpu_logical_cores.to_string()),
+        ("programs", on_off(config.programs)),
+    ];
+    if status::is_paired(config) {
+        facts.push(("machine", config.provider_id.clone()));
+    }
+    facts
+}
+
+fn of_a_mac(config: &DaemonConfig, looks: &Looks) -> Vec<(&'static str, String)> {
+    let yes_no = |yes: bool| if yes { "1" } else { "0" }.to_string();
+    let mut facts = vec![
+        ("name", iogrid_transport::identity::local_display_name()),
+        ("apple", yes_no(looks.apple_chip)),
+        ("macos", looks.macos.to_string()),
+        ("memory", looks.memory_gb.to_string()),
+        ("cpus", looks.cpus.to_string()),
+        ("xcode", yes_no(looks.xcode)),
+        (
+            "iphone",
+            match config.ios_runner {
+                RunnerChoice::Native => "own".into(),
+                choice => on_off(choice == RunnerChoice::Tart),
+            },
+        ),
+        ("android", on_off(config.android_builds)),
+    ];
+    if let Some(free) = looks.free_gb {
+        facts.push(("free", free.to_string()));
+    }
+    if status::is_paired(config) {
+        facts.push(("machine", config.provider_id.clone()));
+    }
+    // A program that says nothing here takes no Mac below 16 GB, for phones neither.
+    if looks.only_phones {
+        facts.push(("only", "phones".into()));
+    }
+    // Whether the person's own phone goes out through here. A page that finds nothing here
+    // must not send a word about it: a program of before refuses the whole order then.
+    let own = own_devices::chosen(&config.state_dir);
+    facts.push(("own", on_off(own)));
+    // The same with this one. Whoever has said nothing has a Mac that stays awake when it takes builds.
+    facts.push(("awake", on_off(config.stays_awake() != Some(false))));
+    facts
 }
 
 #[cfg(test)]
@@ -541,7 +597,7 @@ mod tests {
     fn the_address_tells_the_page_what_this_mac_is() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = config(&dir);
-        let text = address(&config, &looks(), "abc").unwrap();
+        let text = address(&config, Some(&looks()), "abc").unwrap();
         let (page, part) = text.split_once('#').unwrap();
         // Before the # it is the same for everybody, because a server and its log see that.
         assert_eq!(page, "https://web.example/connect");
@@ -561,15 +617,41 @@ mod tests {
             only_phones: true,
             ..looks()
         };
-        let text = address(&config, &small, "abc").unwrap();
+        let text = address(&config, Some(&small), "abc").unwrap();
         assert!(text.contains("&memory=8&"), "{text}");
         assert!(text.contains("&free=212&only=phones&own=off&"), "{text}");
 
         config.ios_runner = RunnerChoice::Native;
         config.android_builds = true;
-        let text = address(&config, &looks(), "abc").unwrap();
+        let text = address(&config, Some(&looks()), "abc").unwrap();
         assert!(text.contains("&iphone=own&android=on&"), "{text}");
         assert!(!text.contains("machine="));
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_is_no_mac_only_connects() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut connector, renewal) = connector(&DaemonConfig {
+            programs: true,
+            ..config(&dir)
+        });
+        connector.mac = false;
+        let text = connector.address().await.unwrap();
+        let (page, part) = text.split_once('#').unwrap();
+        assert_eq!(page, "https://web.example/connect");
+        let system = format!("&system={}&name=", std::env::consts::OS);
+        assert!(
+            part.starts_with("v=1&s=") && part.contains(&system),
+            "{part}"
+        );
+        assert!(part.ends_with("&programs=on"), "{part}");
+        for of_a_mac in ["apple=", "iphone=", "android=", "awake=", "machine="] {
+            assert!(!part.contains(of_a_mac), "{part}");
+        }
+        // The same secret, and the same one time.
+        let answer = connector.connect(order(&secret_in(&text), "")).await;
+        assert!(!answer.ok && answer.words.contains("no permission"));
+        assert!(!connector.take(&secret_in(&text)) && !renewal.is_due());
     }
 
     #[test]
@@ -826,7 +908,15 @@ mod tests {
             })
         };
         let words = refusal(&refused(409, "this machine is in another account"));
-        assert!(words.contains("IOGRID_CHANGE_ACCOUNT=1") && !words.contains("--change"));
+        let way = if cfg!(target_os = "linux") {
+            "take everything for earning away"
+        } else {
+            "IOGRID_CHANGE_ACCOUNT=1"
+        };
+        assert!(
+            words.contains(way) && !words.contains("--change"),
+            "{words}"
+        );
         let words = refusal(&refused(412, "this machine was suspended"));
         assert_eq!(words, "ioGrid refused: this machine was suspended.");
         let words = refusal(&IdentityError::NoAnswer("x".into()).into());

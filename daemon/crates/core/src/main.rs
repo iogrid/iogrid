@@ -666,6 +666,7 @@ fn is_about_the_service(command: Option<&Cmd>) -> bool {
                 | Cmd::Resume
                 | Cmd::Update
                 | Cmd::Free
+                | Cmd::Connect { .. }
         )
     )
 }
@@ -708,7 +709,8 @@ fn folder_of_the_service() -> Option<PathBuf> {
     None
 }
 
-/// The socket of the macOS service, if `state_dir` is its folder.
+/// The socket of the service of the system, if `state_dir` is its folder: on a Mac, and on Linux that of our
+/// package.
 fn service_socket(state_dir: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -716,7 +718,15 @@ fn service_socket(state_dir: &Path) -> Option<PathBuf> {
         let folder = state_dir_in(Path::new(service::SERVICE_FILE))?;
         (folder == state_dir).then(service::socket)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        use iogrid_platform_linux::{system_service, CONTROL_SOCKET, PACKAGE_SYSTEM_UNIT};
+        let unit = system_service();
+        let its = unit == Path::new(PACKAGE_SYSTEM_UNIT)
+            && state_dir_in(&unit).is_some_and(|folder| folder == state_dir);
+        its.then(|| CONTROL_SOCKET.into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = state_dir;
         None
@@ -737,7 +747,7 @@ enum Question {
     Images(ImageCmd),
 }
 
-/// Ask the macOS service, and end with the exit code that it says.
+/// Ask that service, and end with the exit code that it says.
 async fn ask_service(socket: &Path, what: Question) -> Result<()> {
     let long = matches!(&what, Question::Images(what) if what.takes_long());
     let hear = |line: &str| {
@@ -788,7 +798,7 @@ async fn hear_service(socket: &Path, what: Question, hear: impl FnMut(&str)) -> 
         }
     }
     #[cfg(not(unix))]
-    unreachable!("only macOS has such a service")
+    unreachable!("Windows has no such service")
 }
 
 /// The state folder of a service of the system belongs to its account. root goes on as that
@@ -1048,13 +1058,21 @@ fn is_our_page(address: &str) -> bool {
             .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'\\'))
 }
 
-/// Open the page for this Mac in the browser of the person who runs this.
+/// Open the page for this computer in the browser of the person who runs this. On Linux he opens it himself:
+/// who asks here is root as a rule, and the browser is not.
 async fn run_connect(state_dir: &Path, print: bool) -> Result<()> {
     let socket = service_socket(state_dir)
-        .context("this is for the service of a Mac. Get the command for this machine at https://iogrid.org/onboard")?;
+        .context("this is for the service of a Mac, and for Linux where ioGrid's VPN application has set it up. Get the command for this machine at https://iogrid.org/onboard")?;
     let mut address = String::new();
     hear_service(&socket, Question::Connect, |line| address = line.into()).await?;
     if print {
+        println!("{address}");
+        return Ok(());
+    }
+    if cfg!(target_os = "linux") {
+        println!(
+            "Open this address in a browser on this computer. It counts once, for 30 minutes:"
+        );
         println!("{address}");
         return Ok(());
     }
@@ -1547,8 +1565,13 @@ async fn asked_to_end() {
 async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     #[cfg(target_os = "linux")]
     let services = {
-        use iogrid_platform_linux::{system_service, systemd_unit_path};
+        use iogrid_platform_linux::{system_service, systemd_unit_path, PACKAGE_SYSTEM_UNIT};
         let system = system_service();
+        // The package manager would miss its file, and bring it back with the next version.
+        anyhow::ensure!(
+            system != Path::new(PACKAGE_SYSTEM_UNIT),
+            "iogridd came here with ioGrid's VPN application, so nothing was removed. Run: sudo iogrid-vpn earn remove"
+        );
         // Before anything is gone: half of it would leave the identity here.
         if system.exists()
             && std::fs::OpenOptions::new()

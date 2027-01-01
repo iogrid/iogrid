@@ -40,11 +40,12 @@ pub fn serve(config: &DaemonConfig, page: TcpListener) -> (Arc<Help>, Arc<Reader
         scheduler: SchedulerHandle::new(config.scheduler()),
         shutdown: Arc::default(),
         connector,
-        services,
+        services: Some(services),
+        parts: None,
         program: Arc::new(Program::new(renewal)),
         people: People {
             installed_by: dir.join("installed-by"),
-            admins: 4_000_000_000,
+            admins: Some(4_000_000_000),
         },
     };
     let socket = control::listen(&dir.join("sock")).unwrap();

@@ -40,6 +40,31 @@ pub const OPENRC_PATH: &str = "/etc/init.d/iogridd";
 /// Only our .deb and .rpm bring this file.
 pub const PACKAGE_UNIT: &str = "/usr/lib/systemd/user/iogridd.service";
 
+/// The unit for the system that the same packages bring. It is off until the application of the VPN has added
+/// what this computer does for others (docs/adr/0036), and then it stands in [`SYSTEM_UNITS_ON`].
+pub const PACKAGE_SYSTEM_UNIT: &str = "/usr/lib/systemd/system/iogridd.service";
+
+/// Where systemd keeps a link to each unit that starts with the system.
+const SYSTEM_UNITS_ON: &str = "/etc/systemd/system/multi-user.target.wants";
+
+/// Where that service answers the people of this computer. systemd makes the folder for its account, and
+/// everybody may open the socket.
+pub const CONTROL_SOCKET: &str = "/run/iogrid/iogridd.sock";
+
+/// A file of root with the number of the person who has set that service up.
+pub const INSTALLED_BY: &str = "/etc/iogrid/installed-by";
+
+/// The socket that this program is to open, if it is that service: systemd says which folder it has made.
+pub fn own_control_socket() -> Option<PathBuf> {
+    socket_in(std::env::var_os("RUNTIME_DIRECTORY")?.as_ref())
+}
+
+fn socket_in(folder: &Path) -> Option<PathBuf> {
+    let socket = Path::new(CONTROL_SOCKET);
+    let its = socket.parent()?.file_name();
+    (folder.file_name() == its).then(|| folder.join(socket.file_name().unwrap_or_default()))
+}
+
 /// Whether the program is one of the package manager. It would put its own back.
 pub fn is_from_a_package() -> bool {
     Path::new(PACKAGE_UNIT).exists()
@@ -47,12 +72,22 @@ pub fn is_from_a_package() -> bool {
 
 /// The file of the service that belongs to the system. Where there is none, the one of systemd.
 pub fn system_service() -> PathBuf {
-    let openrc = PathBuf::from(OPENRC_PATH);
+    service_below(Path::new("/"))
+}
+
+fn service_below(root: &Path) -> PathBuf {
+    let at = |path: &str| root.join(path.trim_start_matches('/'));
+    let (openrc, own) = (at(OPENRC_PATH), at(SYSTEM_UNIT_PATH));
     if openrc.exists() {
-        openrc
-    } else {
-        SYSTEM_UNIT_PATH.into()
+        return openrc;
     }
+    // One in /etc goes before that of a package, for systemd too.
+    let package = at(PACKAGE_SYSTEM_UNIT);
+    let on = at(SYSTEM_UNITS_ON).join(SYSTEMD_UNIT);
+    if !own.exists() && package.exists() && on.symlink_metadata().is_ok() {
+        return package;
+    }
+    own
 }
 
 /// Idle seconds — see crate docs.
@@ -160,6 +195,42 @@ pub fn systemd_unit_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// systemd makes one folder for the service of the package, and another one for that of a VPN exit, which
+    /// has no such socket.
+    #[test]
+    fn only_the_service_of_the_package_has_the_socket() {
+        let socket = |folder: &str| socket_in(Path::new(folder));
+        assert_eq!(
+            socket("/run/iogrid").as_deref(),
+            Some(Path::new(CONTROL_SOCKET))
+        );
+        for other in ["/run/iogridd", "/run/iogrid-programs", "/run", ""] {
+            assert_eq!(socket(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_unit_of_the_package_counts_when_it_is_on() {
+        let root = tempfile::tempdir().unwrap();
+        let at = |path: &str| root.path().join(path.trim_start_matches('/'));
+        let write = |path: &str| {
+            std::fs::create_dir_all(at(path).parent().unwrap()).unwrap();
+            std::fs::write(at(path), "").unwrap();
+        };
+        let service = || service_below(root.path());
+        assert_eq!(service(), at(SYSTEM_UNIT_PATH));
+        // The package alone brings it, and it is off.
+        write(PACKAGE_SYSTEM_UNIT);
+        assert_eq!(service(), at(SYSTEM_UNIT_PATH));
+        write(&format!("{SYSTEM_UNITS_ON}/{SYSTEMD_UNIT}"));
+        assert_eq!(service(), at(PACKAGE_SYSTEM_UNIT));
+        // Whoever has a unit of his own means that one.
+        write(SYSTEM_UNIT_PATH);
+        assert_eq!(service(), at(SYSTEM_UNIT_PATH));
+        write(OPENRC_PATH);
+        assert_eq!(service(), at(OPENRC_PATH));
+    }
 
     #[test]
     fn is_supported_matches_target() {
