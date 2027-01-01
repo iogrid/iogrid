@@ -226,6 +226,9 @@ func (c closed) chains() []chain {
 		return []chain{base("in", filter, nftables.ChainHookInput, 0, in...), base("forward", filter, nftables.ChainHookForward, 0, forward...)}
 	}
 	own := c.own.AsSlice()
+	// Whoever shares the network could answer a question that is in the tunnel, at the address of the card. Some programs
+	// (dnsmasq) hear at every address. Answers that this computer waits for are known above.
+	in = append(in, then(notFrom("lo\x00"), port(unix.IPPROTO_UDP, 0, 53), drop))
 
 	// What ioGrid's program sends gets the mark, and the system looks for its way once more.
 	marked := is(expr.MetaKeyMARK, word(mark))
