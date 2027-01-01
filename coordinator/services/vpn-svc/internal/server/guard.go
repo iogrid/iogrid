@@ -35,6 +35,8 @@ type Access struct {
 	Months Months
 	// Stops says whose VPN an administrator has stopped. nil: nobody's, and there are no such routes.
 	Stops Stops
+	// Homes are the homes of others that somebody can go out through. nil: there is no such route.
+	Homes *Homes
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -44,6 +46,7 @@ type Access struct {
 //	GET  regions                        anybody
 //	GET  regions/{region}/providers     anybody, but only the count
 //	POST sessions, sessions/mobile      API key in the body (checked there)
+//	POST sessions/home                  the same
 //	POST months, months/take-off        the same
 //	*    sessions/{id}...               the customer the session belongs to
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
@@ -72,6 +75,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if err == nil && access.Months != nil && validator != nil {
 			MountMonths(r, st, validator, access.Months, access.Stops, logger)
+		}
+		if err == nil && access.Homes != nil && validator != nil {
+			MountHomes(r, st, validator, *access.Homes, logger)
 		}
 		if access.Stops != nil {
 			MountStops(r, access.Stops)
@@ -105,7 +111,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		countProviders(w, r, st, p[1])
 		return false
 
-	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == pathMonths, r.URL.Path == pathTakeOff:
+	case r.URL.Path == "/v1/vpn/sessions", r.URL.Path == "/v1/vpn/sessions/mobile", r.URL.Path == pathHomeSession, r.URL.Path == pathMonths, r.URL.Path == pathTakeOff:
 		if !keysChecked {
 			svcauth.Error(w, http.StatusServiceUnavailable, "unavailable", "API keys cannot be checked")
 		}

@@ -48,6 +48,13 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"goes: gateway-bff asks for DELETE /internal/v1/vpn/accounts/{account} before the account is emptied, and RemoveAll deletes them": `
 			vpn_way_codes.account_id vpn_way_codes.code_hash
 			vpn_way_devices.account_id vpn_way_devices.id vpn_way_devices.name vpn_way_devices.public_key vpn_way_devices.secret_hash
+			vpn_way_shared.account_id vpn_way_shared.computer_id
+		`,
+		"goes: what lets a guest into a home; ForgetEveryHour deletes it when the connection is over": `
+			vpn_way_guests.public_key vpn_way_guests.secret_hash vpn_way_guests.session_id
+		`,
+		"stays until the computer has heard that its owner shares no more: its number, and no person": `
+			vpn_way_offs.computer_id
 		`,
 		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
 			vpn_refusals.region vpn_refusals.why vpn_refusal_hours.why
@@ -71,6 +78,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 		"vpn_providers":               "a computer that carries others, under its number; providers-svc names the computers of a person",
 		"vpn_provider_inner_ip_alloc": "the same",
 		"vpn_traffic_hours":           "how much a computer carried in an hour",
+		"vpn_way_offs":                "a computer that must still hear that its owner shares no more, under its number",
 		"vpn_refusals":                "how often a place could not be given to somebody; nothing says to whom",
 		"vpn_refusal_hours":           "the same by the hour",
 	}, "")
@@ -89,6 +97,8 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 			{`INSERT INTO vpn_stops (customer_id, reason, stopped_by) VALUES ($1, 'why', $2)`, []any{who, admin}},
 			{`INSERT INTO vpn_session_escrow (session_id, customer_id, wallet_address, escrowed_grid_atomic, max_grid_per_min_atomic, nonce) VALUES ($1, $2, 'w', 1, 1, 'n')`, []any{id, who}},
 			{`INSERT INTO vpn_way_devices (id, account_id, name, public_key, secret_hash) VALUES ($1, $2::uuid::text, 'My phone', sha256($2::uuid::text::bytea), '\x00')`, []any{id, who}},
+			{`INSERT INTO vpn_way_guests VALUES ($1, sha256($1::uuid::text::bytea), '\x00')`, []any{id}},
+			{`INSERT INTO vpn_way_shared VALUES ($1::uuid::text, $2, now(), 60)`, []any{who, uuid.New()}},
 			{`INSERT INTO vpn_way_codes VALUES (sha256($1::uuid::text::bytea), $1::uuid::text, now())`, []any{who}},
 		} {
 			if _, err := pool.Exec(t.Context(), q.sql, q.args...); err != nil {

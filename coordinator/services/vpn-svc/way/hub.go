@@ -61,6 +61,11 @@ type Config struct {
 	Log                *slog.Logger
 	Metrics            prometheus.Registerer
 
+	// Guests keeps who may go out through somebody else's home (ADR 0033). nil: nobody may, whatever a home says.
+	Guests Guests
+	// Held says whether a computer gets nothing new, because its owner has paused it or we have stopped it. nil: none.
+	Held func(ctx context.Context, id string) bool
+
 	// Recheck is how often it is asked again whether the credential of a computer still counts, whose it is, where it
 	// is, and which devices an account has; 0: a minute.
 	Recheck time.Duration
@@ -73,7 +78,7 @@ type Hub struct {
 
 	mu       sync.Mutex
 	homes    map[string]*line // by the id of the computer
-	devices  map[string]*line // by the id of the device
+	devices  map[string]*line // by the id of the device, and the guests by that of their session
 	meetings map[uint32]*meeting
 	last     uint32
 	lines    uint32
@@ -92,6 +97,18 @@ type line struct {
 	name    string
 	// barred: it stands where we do not offer the VPN. It is here, and nobody is brought to it.
 	barred bool
+	// through is the computer that a guest goes out through. It is somebody else's, so a guest has no account here.
+	through string
+
+	// Of a home, with the lock of the hub: how many guests it says it takes, how often its owner has said no elsewhere,
+	// how many it gets, whom it may have let in, for whom a place is kept, and whether the last ones could reach it only
+	// through us.
+	wants, noes, takes int
+	guests             []string
+	expected           map[string]time.Time
+	byUs               bool
+	country            string
+
 	// credential is what a home came with, to ask whether it still counts.
 	credential string
 	// number is another one for each line, so that a device sees that a home has come anew and needs a new introduction.
@@ -113,6 +130,7 @@ type line struct {
 type meeting struct {
 	home, device *line
 	direct       bool
+	since        time.Time
 }
 
 // New makes a hub.
@@ -146,7 +164,11 @@ func New(cfg Config) *Hub {
 		cfg.Metrics.MustRegister(h.relayed, h.ways, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "vpn_way_homes", Help: "Homes that are here now."}, func() float64 { homes, _ := h.count(); return float64(homes) }),
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-				Name: "vpn_way_devices", Help: "Devices that are here now."}, func() float64 { _, devices := h.count(); return float64(devices) }))
+				Name: "vpn_way_devices", Help: "Devices that are here now."}, func() float64 { _, devices := h.count(); return float64(devices) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "vpn_way_shared_homes", Help: "Homes that are a place of the VPN for others now."}, func() float64 { homes, _ := h.sharing(); return float64(homes) }),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "vpn_way_guests", Help: "Guests that go out through somebody else's home now."}, func() float64 { _, guests := h.sharing(); return float64(guests) }))
 	}
 	return h
 }
@@ -154,7 +176,28 @@ func New(cfg Config) *Hub {
 func (h *Hub) count() (homes, devices int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return len(h.homes), len(h.devices)
+	for _, l := range h.devices {
+		if l.through == "" {
+			devices++
+		}
+	}
+	return len(h.homes), devices
+}
+
+func (h *Hub) sharing() (homes, guests int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, l := range h.homes {
+		if l.takes > 0 && !l.barred {
+			homes++
+		}
+	}
+	for _, l := range h.devices {
+		if l.through != "" {
+			guests++
+		}
+	}
+	return homes, guests
 }
 
 // say sends words. They go before the packets that wait.
@@ -215,6 +258,9 @@ func (h *Hub) serve(ctx context.Context, l *line) error {
 	known, ok := h.enter(ctx, l)
 	if !ok {
 		return errors.New("way: it is not one of its account any more, or that cannot be asked now")
+	}
+	if l.home {
+		h.settle(ctx, l)
 	}
 	go func() { cancel(l.write(ctx)) }()
 	go func() { cancel(l.ping(ctx)) }()
@@ -288,6 +334,10 @@ func (h *Hub) check(ctx context.Context, l *line, known []string) error {
 			return ctx.Err()
 		case <-time.After(h.cfg.Recheck):
 		}
+		if l.through != "" {
+			h.checkGuest(ctx, l)
+			continue
+		}
 		if l.home {
 			if _, err := h.cfg.Home(providerauth.Newest(ctx), l.credential); errors.Is(err, providerauth.ErrInvalid) {
 				h.shut(ctx, l)
@@ -297,6 +347,7 @@ func (h *Hub) check(ctx context.Context, l *line, known []string) error {
 				h.shut(ctx, l)
 				return errors.New("way: the computer is somebody else's, or in another country")
 			}
+			h.checkGuests(ctx, l)
 		}
 		if now, ok := h.devicesOf(ctx, l.account); ok {
 			h.end(l.account, known, now)
@@ -314,7 +365,10 @@ func (h *Hub) bars(account string, is ownhome.Computer) bool {
 // is then what it is by now.
 func (h *Hub) shut(ctx context.Context, l *line) {
 	h.leave(l)
-	l.say(words{T: "welcome", STUN: h.cfg.STUN, Devices: &[]string{}})
+	l.say(words{T: "welcome", STUN: h.cfg.STUN, Devices: &[]string{}, Guests: &[]string{}})
+	if h.cfg.Guests != nil {
+		h.endGuests(ctx, l.id)
+	}
 	select { // until it has heard that
 	case <-ctx.Done():
 	case <-time.After(2 * time.Second):
@@ -348,6 +402,15 @@ func (h *Hub) end(account string, before, now []string) {
 
 // enter puts the line in its place; an older one of the same end leaves it. It returns the devices of its account.
 func (h *Hub) enter(ctx context.Context, l *line) (devices []string, ok bool) {
+	if l.through != "" {
+		h.place(l, nil)
+		return nil, true
+	}
+	if l.home {
+		if l.guests, ok = h.guestsOf(ctx, l.id); !ok {
+			return nil, false
+		}
+	}
 	before, ok := h.devicesOf(ctx, l.account)
 	if !ok || !l.home && !slices.Contains(before, l.id) {
 		return nil, false
@@ -379,13 +442,14 @@ func (h *Hub) place(l *line, devices []string) {
 	welcome := words{T: "welcome", STUN: h.cfg.STUN}
 	if l.home {
 		if l.barred {
-			devices = []string{}
+			devices, l.guests, welcome.Why = []string{}, []string{}, "not_offered"
 		}
-		welcome.Devices = &devices
+		guests := slices.Clone(l.guests)
+		welcome.Devices, welcome.Guests = &devices, &guests
 		l.say(welcome)
 		h.tellHomes(l.account)
 	} else {
-		welcome.Homes = h.homesOf(l.account)
+		welcome.Homes = h.homesOf(l)
 		l.say(welcome)
 	}
 }
@@ -397,6 +461,7 @@ func (h *Hub) leave(l *line) {
 	if l.home && h.homes[l.id] == l {
 		delete(h.homes, l.id)
 		h.tellHomes(l.account)
+		h.tellGuests(l)
 	}
 	if !l.home && h.devices[l.id] == l {
 		delete(h.devices, l.id)
@@ -409,11 +474,12 @@ func (h *Hub) forget(l *line) {
 	maps.DeleteFunc(h.meetings, func(_ uint32, m *meeting) bool { return m.home == l || m.device == l })
 }
 
-func (h *Hub) homesOf(account string) *[]homeHere {
+// homesOf are the homes that are here for a device or a guest.
+func (h *Hub) homesOf(l *line) *[]homeHere {
 	homes := []homeHere{}
-	for id, l := range h.homes {
-		if l.account == account && !l.barred {
-			homes = append(homes, homeHere{ID: id, Line: l.number})
+	for _, home := range h.homes {
+		if l.sees(home) {
+			homes = append(homes, homeHere{ID: l.calls(home), Line: home.number})
 		}
 	}
 	slices.SortFunc(homes, func(a, b homeHere) int { return compare(a.ID, b.ID) })
@@ -421,10 +487,9 @@ func (h *Hub) homesOf(account string) *[]homeHere {
 }
 
 func (h *Hub) tellHomes(account string) {
-	homes := h.homesOf(account)
 	for _, l := range h.devices {
-		if l.account == account {
-			l.say(words{T: "homes", Homes: homes})
+		if l.account == account && l.through == "" {
+			l.say(words{T: "homes", Homes: h.homesOf(l)})
 		}
 	}
 }
@@ -458,9 +523,12 @@ func (h *Hub) introduce(device *line, home string) {
 	}
 	var to *line
 	why, many := "home_away", false
-	for id, l := range h.homes {
+	for _, l := range h.homes {
 		// Whoever asks for somebody else's learns nothing about it.
-		if l.account != device.account || home != "" && home != id {
+		if home != "" && home != device.calls(l) {
+			continue
+		}
+		if device.through == "" && l.account != device.account || device.through != "" && !device.sees(l) {
 			continue
 		}
 		if l.barred {
@@ -486,10 +554,14 @@ func (h *Hub) introduce(device *line, home string) {
 	_, _ = rand.Read(secret) // it never fails
 	h.last++
 	id := h.last
-	h.meetings[id] = &meeting{home: to, device: device}
+	h.meetings[id] = &meeting{home: to, device: device, since: time.Now()}
+	guest := device.through != ""
+	if guest && !slices.Contains(to.guests, device.id) {
+		to.guests = append(to.guests, device.id)
+	}
 	psk := base64.StdEncoding.EncodeToString(secret)
-	to.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(device.key), PSK: psk, Device: device.id, Name: device.name})
-	device.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(to.key), PSK: psk, Home: to.id})
+	to.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(device.key), PSK: psk, Device: device.id, Name: device.name, Guest: guest})
+	device.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(to.key), PSK: psk, Home: device.calls(to)})
 }
 
 // removed ends everything of a device at once.

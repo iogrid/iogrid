@@ -24,6 +24,8 @@ var keptOf = []kept.Table{
 	{Name: "vpn_stops", What: "That we have stopped your VPN, why, and until when", Whose: theirs, Without: "id stopped_by ended_by"},
 	{Name: "vpn_session_escrow", What: "What was set aside for a connection, from earlier", Whose: ofTheirSession, Without: "nonce"},
 	{Name: "vpn_way_devices", What: "Your devices for your own computers", Whose: ofTheirAccount, Without: "public_key secret_hash"},
+	{Name: "vpn_way_guests", What: "That a connection goes through somebody's home, as long as it lasts", Whose: ofTheirSession, Without: "public_key secret_hash"},
+	{Name: "vpn_way_shared", What: "How long your computer was a place of the VPN for others, in the last days", Whose: ofTheirAccount},
 	{Name: "vpn_way_codes", What: "Codes with which you add such a device", Whose: ofTheirAccount, Without: "code_hash"},
 }
 
