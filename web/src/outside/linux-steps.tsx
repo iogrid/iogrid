@@ -34,8 +34,71 @@ sudo dnf install iogrid-vpn`,
 /** One line in the terminal, in a sentence. */
 const Type = ({ children }: { children: string }) => <code style={{ color: "var(--ink)", overflowWrap: "anywhere" }}>{children}</code>;
 
-/** How the VPN comes onto a Linux computer, and how it is used there: a command today (vpn/README.md, "On Linux"). */
-export const LinuxSteps = () => (
+const TakeAway = () => (
+  <Row title="You can take it away again" more={<><Type>{FAMILIES[0].gone}</Type>, or <Type>{FAMILIES[1].gone}</Type></>} />
+);
+
+/** What it is today: a command (vpn/README.md, "On Linux"). */
+const ByCommand = () => (
+  <div className="two mt-7">
+    <div>
+      <h3 className="h2">Then switch it on.</h3>
+      <p className="lead mt-3 mb-3">Everything on this computer then goes out at a place near you.</p>
+      <CopyBlock text="iogrid-vpn on" about="the line that switches it on" />
+      <p className="soft mt-3">It is a command today. The switch on the desktop comes next.</p>
+    </div>
+    <Rows>
+      <Row title="Go somewhere else" more={<><Type>iogrid-vpn places</Type> shows where. <Type>iogrid-vpn on gb-london</Type> takes you to London.</>} />
+      <Row title="Switch it off" more={<><Type>iogrid-vpn off</Type> does it, and so does a restart.</>} />
+      <Row title="Use your month here" more={<>Type <Type>iogrid-vpn month</Type>, then paste the code of your month.</>} />
+      <Row title="On a computer far away" more="Over ssh, type sudo in front. The connection ends when the VPN goes on. Restart the computer, and it is back." />
+      <TakeAway />
+    </Rows>
+  </div>
+);
+
+/** With the panel and the sign beside the clock (vpn/README.md, "On a Linux desktop"). The command stays. */
+const OnTheDesktop = () => (
+  <div className="two mid mt-7">
+    <div>
+      <h3 className="h2">Then switch it on.</h3>
+      <p className="lead mt-3">
+        Open “ioGrid VPN” from your programs, and press the switch. Everything on this computer then goes out at a place near you.
+      </p>
+      <Rows>
+        <Row title="Go somewhere else" more="Click the place below the switch, or a light on the globe." />
+        <Row
+          title="Without the window"
+          more="From your next sign-in the sign of ioGrid is beside the clock, and its menu switches the VPN too. GNOME shows it only with the extension AppIndicator, which Ubuntu has."
+        />
+        <Row title="Use your month here" more="Choose “I have a month on another device”, and paste the code of your month." />
+        <Row
+          title="In a terminal"
+          more={
+            <>
+              <Type>iogrid-vpn on</Type> and <Type>iogrid-vpn off</Type> do the same, <Type>iogrid-vpn places</Type> shows where, and{" "}
+              <Type>iogrid-vpn month</Type> takes the code of your month.
+            </>
+          }
+        />
+        <Row
+          title="On a computer far away"
+          more="Use the terminal. Over ssh, type sudo in front. It asks first, because the connection ends when the VPN goes on. Restart the computer, and it is back."
+        />
+        <TakeAway />
+      </Rows>
+    </div>
+    <div className="shots">
+      <span className="shot desk">
+        {/* eslint-disable-next-line @next/next/no-img-element -- one small file of our own, already in the size that it is shown in */}
+        <img src="/desktop-on.webp" width={560} height={1085} alt="ioGrid VPN on a desktop, switched on: You are in Tokyo" loading="lazy" />
+      </span>
+    </div>
+  </div>
+);
+
+/** How the VPN comes onto a Linux computer, and how it is used there. `sign`: the package has more than the command. */
+export const LinuxSteps = ({ sign }: { sign?: boolean }) => (
   <section className="sec" id={LINUX_STEPS}>
     <h2 className="h1">On your Linux computer.</h2>
     <p className="lead mt-3">
@@ -55,20 +118,6 @@ export const LinuxSteps = () => (
         </div>
       ))}
     </div>
-    <div className="two mt-7">
-      <div>
-        <h3 className="h2">Then switch it on.</h3>
-        <p className="lead mt-3 mb-3">Everything on this computer then goes out at a place near you.</p>
-        <CopyBlock text="iogrid-vpn on" about="the line that switches it on" />
-        <p className="soft mt-3">It is a command today. The switch on the desktop comes next.</p>
-      </div>
-      <Rows>
-        <Row title="Go somewhere else" more={<><Type>iogrid-vpn places</Type> shows where. <Type>iogrid-vpn on gb-london</Type> takes you to London.</>} />
-        <Row title="Switch it off" more={<><Type>iogrid-vpn off</Type> does it, and so does a restart.</>} />
-        <Row title="Use your month here" more={<>Type <Type>iogrid-vpn month</Type>, then paste the code of your month.</>} />
-        <Row title="On a computer far away" more="Over ssh, type sudo in front. The connection ends when the VPN goes on. Restart the computer, and it is back." />
-        <Row title="You can take it away again" more={<><Type>{FAMILIES[0].gone}</Type>, or <Type>{FAMILIES[1].gone}</Type></>} />
-      </Rows>
-    </div>
+    {sign ? <OnTheDesktop /> : <ByCommand />}
   </section>
 );

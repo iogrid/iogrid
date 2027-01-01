@@ -2,7 +2,9 @@
 
 > `.github/workflows/vpn-e2e-smoke.yml` does all of these steps against the live VPN.
 
-The README's quickstart promises:
+This is the older VPN, inside the command-line tool `iogrid`. A person takes the program `iogrid-vpn` instead,
+which needs neither a key nor a customer ID: <https://iogrid.org/vpn?on=linux>, [`vpn/README.md`](../../../vpn/README.md).
+The steps here are for our own check of the live VPN, and for somebody who has a key for it from before:
 
 ```bash
 curl -fsSL https://iogrid.org/install-cli.sh | sh
@@ -45,14 +47,15 @@ RPC the API key is sent as bearer token to billing-svc.ValidateApiKey
 via vpn-svc.
 
 **Where to get the key:** https://iogrid.org/builds — sign in, make a key
-and copy it (`iog_…`). The line for `iogrid login` below it has the customer ID.
+and copy it (`iog_…`). The customer ID is the number of the balance that the key belongs to. No page of the website
+shows it: the administrator view has it, in the address of that balance (`/people/person?…&b=`).
 
 **Common failures**
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `ERROR: --api-key and --customer-id are required` | Both flags missing | Re-run with `--api-key` AND `--customer-id` |
-| `vpn connect: api key rejected` | Key revoked, never minted, or vpn-svc auth mis-wired | (a) Make a new key at iogrid.org/builds. (b) Check `kubectl -n iogrid logs deploy/vpn-svc | grep "api key validation"` — must say "enabled", not "disabled". If disabled, BILLING_SVC_URL env was stripped (see #561). |
+| `vpn connect: api key rejected` | Key revoked, never minted, or vpn-svc auth mis-wired | (a) Make a new key at iogrid.org/builds, in the same balance: the customer ID stays. (b) Check `kubectl -n iogrid logs deploy/vpn-svc | grep "api key validation"` — must say "enabled", not "disabled". If disabled, BILLING_SVC_URL env was stripped (see #561). |
 
 ---
 
