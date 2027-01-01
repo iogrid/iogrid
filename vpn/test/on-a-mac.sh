@@ -38,7 +38,7 @@ watch() { # <file> <filter>
   for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; grep -q listening build/tcpdump.txt && return; done
   echo "tcpdump does not begin"
 }
-unwatch() { sudo pkill tcpdump; sleep 0.5; }
+unwatch() { sleep 2; sudo pkill tcpdump; sleep 0.5; } # it gets its packets once a second
 
 part "where"
 sw_vers; uname -m; echo "card $card router $router; the screen belongs to $(stat -f %Su /dev/console), this is $me"

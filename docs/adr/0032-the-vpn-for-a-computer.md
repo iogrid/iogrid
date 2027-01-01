@@ -22,8 +22,8 @@ address of somebody else.
 5. **The next tunnel stands and has answered before it takes over,** and the one before ends after that. So another place never shows
    the person's own address in between. *Pattern: blue-green.*
 6. **What is changed hangs on the process,** and macOS takes it back when that ends: routes on the card of the tunnel, name servers on a
-   `scutil` that is held open. The rules of the firewall are the exception. They are written down before they are made, and the next
-   start takes them away before it does anything else. *Pattern: write-ahead.*
+   `scutil` that is held open. The rules of the firewall are the exception. They have a place of their own, and each start empties
+   it before it does anything else, whether it knows of an earlier run or not. *Pattern: an idempotent start.*
 7. **The tunnel's own sockets are tied to the network card,** found anew when the network changes. All other traffic goes in by routes
    that are more special than the default route, which stays untouched. They do not begin at `0.0.0.0`: macOS would take the first one
    for the default route of the tied sockets, and the tunnel could not send.
@@ -46,11 +46,14 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | Another place, asked without a pause | never the own address, half a second between the two |
 | IPv6 | a program hears after 0.03 s that it is closed |
 | The account of ioGrid's program, TCP and UDP | the computer's own address; UDP keeps its port |
+| A route of the network for one address, a program that asks for the card, a question to the router's name server | refused, nothing goes out at the card |
+| Somebody at the other end who wants to come in | gets no answer; without the rules he would |
+| Beside another VPN that has a way for half the internet | ours does not go on and says why; the other keeps its route |
 | The network away for seven seconds, and back | it says so, and is on again at the same address |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
 | Off, and uninstall while it is on | routes, names, firewall and cards as before |
 
-Written after that and not yet run on a Mac: points 9 and 10. Not tried at all: other versions of macOS, a Mac with an Intel processor,
+What the table does not name is not measured. Not tried at all: other versions of macOS, a Mac with an Intel processor,
 the disguise in a network that stops a VPN, a real restart of a Mac.
 
 ## What somebody could do
