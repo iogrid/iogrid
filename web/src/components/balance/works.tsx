@@ -5,13 +5,15 @@ import * as React from "react";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
 import { useHere } from "@/lib/use-here";
-import { all, LINUX_PAGE, MAC_STEPS, WINDOWS_STEPS, type Here } from "@/lib/vpn";
+import { all, LINUX_PAGE, MAC_STEPS, WINDOWS_PAGE, type Here } from "@/lib/vpn";
 
 type Name = "Mac" | "Windows" | "Linux" | "iPhone";
 /** Something that can use a month today. `here`: it is what stands in front of somebody. */
 export interface Works {
   name: Name;
   here: boolean;
+  /** Linux with the panel on its desktop, and not only the command. */
+  sign?: boolean;
 }
 
 interface Words {
@@ -36,7 +38,7 @@ const WORDS: Record<Name, Words> = {
     here: "This Windows PC",
     before: "For everybody, at once.",
     after: "Click the sign of ioGrid beside the clock, and choose “I have a month on another device”. Paste the code.",
-    way: ["Get the app", `/vpn#${WINDOWS_STEPS}`],
+    way: ["Get the app", WINDOWS_PAGE],
   },
   Linux: {
     os: "linux",
@@ -54,19 +56,33 @@ const WORDS: Record<Name, Words> = {
   },
 };
 
-/** Where a month works today: first what is in front of somebody, then what everybody gets at once. `mac`, `windows`: one can be used there. */
-export function useWorks({ mac, windows }: { mac: boolean; windows: boolean }, guess: Here | null): Works[] {
+const LINUX_DESKTOP: Words = {
+  ...WORDS.Linux,
+  before: "For everybody, at once.",
+  after: "Open “ioGrid VPN” from your programs, and choose “I have a month on another device”. Paste the code.",
+  way: ["Get the app", LINUX_PAGE],
+};
+
+/** What is open on this installation: whether a Mac and Windows can use a month, and whether Linux has the panel (src/lib/hosts.ts). */
+export interface Open {
+  mac: boolean;
+  windows: boolean;
+  sign: boolean;
+}
+
+/** Where a month works today: first what is in front of somebody, then what everybody gets at once. */
+export function useWorks({ mac, windows, sign }: Open, guess: Here | null): Works[] {
   const here = useHere(guess);
   return (["Mac", "Windows", "Linux", "iPhone"] as const)
     .filter((name) => (mac || name !== "Mac") && (windows || name !== "Windows"))
-    .map((name) => ({ name, here: name === here }))
+    .map((name) => ({ name, here: name === here, sign: sign && name === "Linux" }))
     .sort((a, b) => Number(b.here) - Number(a.here));
 }
 
 const Each = ({ works, say }: { works: Works[]; say: "before" | "after" }) => (
   <Rows label="Where a month works" className="devices">
-    {works.map(({ name, here }) => {
-      const words = WORDS[name];
+    {works.map(({ name, here, sign }) => {
+      const words = sign ? LINUX_DESKTOP : WORDS[name];
       const [word, href] = words.way;
       return (
         <Row key={name} picture={<Device os={words.os} />} title={here ? words.here : name} more={words[say]}>

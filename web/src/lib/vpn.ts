@@ -64,12 +64,13 @@ export const whatIsHere = (says: Says = navigator): Here | null =>
 /** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
 export const deviceOf = (userAgent: string) => whatIsHere({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 });
 
-/** The places on /vpn that say how it comes onto a Mac, and onto a PC with Windows. */
+/** The place on /vpn that says how it comes onto a Mac. */
 export const MAC_STEPS = "mac";
-export const WINDOWS_STEPS = "windows";
-/** The place there with the command for Linux. Who comes with another device gets it only when the address asks. */
+/** The same for Linux and for Windows. Who comes with another device gets them only when the address asks. */
 export const LINUX_STEPS = "linux";
 export const LINUX_PAGE = `/vpn?on=linux#${LINUX_STEPS}`;
+export const WINDOWS_STEPS = "windows";
+export const WINDOWS_PAGE = `/vpn?on=windows#${WINDOWS_STEPS}`;
 /** The place there that says who sees what. The package for the Mac leads to it: it keeps this name. */
 export const WHO_SEES_WHAT = "who-sees-what";
 

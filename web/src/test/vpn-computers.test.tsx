@@ -22,8 +22,16 @@ const TRIED = repo("installer/test/linux-repo.sh");
 const VPN = repo("vpn/README.md");
 const blocks = (page: Element) => [...page.querySelectorAll("pre")].map((pre) => pre.textContent!);
 
+/** How wide and high a webp of public/ is. */
+const sizeOf = (src: string) => {
+  const file = readFileSync(path.join(process.cwd(), "public", src));
+  expect(file.toString("latin1", 8, 16)).toBe("WEBPVP8X");
+  return [24, 27].map((at) => file.readUIntLE(at, 3) + 1);
+};
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -69,6 +77,38 @@ describe("the command for Linux", () => {
     expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
     for (const word of words) expect(VPN).toMatch(new RegExp(`\`${word}\``));
     expect(page).toHaveTextContent("It is a command today. The switch on the desktop comes next.");
+  });
+
+  it("steps back behind the panel once the package brings it, and stays for a terminal", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const linux = async () => {
+      cleanup();
+      return render(await VpnPage({ searchParams: Promise.resolve({ on: "linux" }) })).container.querySelector<HTMLElement>("#linux")!;
+    };
+    const soon = async () => {
+      cleanup();
+      return render(await SoonPage({ params: Promise.resolve({ what: "vpn" }) })).container;
+    };
+    for (const value of ["", "false", "yes"]) {
+      vi.stubEnv("IOGRID_LINUX_VPN_HAS_SIGN", value);
+      const page = await linux();
+      expect(page).toHaveTextContent("It is a command today.");
+      expect(page).not.toHaveTextContent("Open “ioGrid VPN”");
+      expect(page.querySelector("img")).toBeNull();
+      expect(await soon()).toHaveTextContent("A command today, from our signed repository.");
+    }
+    vi.stubEnv("IOGRID_LINUX_VPN_HAS_SIGN", "true");
+    const page = await linux();
+    // The two blocks of the repositories stay, and the third is no block any more.
+    expect(blocks(page)).toHaveLength(2);
+    expect(page).toHaveTextContent("Open “ioGrid VPN” from your programs, and press the switch.");
+    expect(page).not.toHaveTextContent("It is a command today");
+    const words = [...page.textContent!.matchAll(/iogrid-vpn (on|off|places|month|status)\b/g)].map(([, word]) => word);
+    expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
+    // The picture is there, in the size that the page keeps free for it.
+    const img = page.querySelector("img")!;
+    expect(sizeOf(img.getAttribute("src")!)).toEqual([img.width, img.height]);
+    expect(await soon()).toHaveTextContent("With a switch on the desktop, from our signed repository.");
   });
 
   it("is copied with one click, and says so", async () => {
@@ -123,6 +163,7 @@ it("names the buttons of the Mac as its menu does", () => {
   expect(panel).toContain("The code of your month");
   expect(render(<MacSteps />).container).toHaveTextContent(`choose “${button}”, and paste the code of your month.`);
   cleanup();
-  render(<UseIt works={[{ name: "Mac", here: true }]} />);
+  render(<UseIt works={[{ name: "Mac", here: true }, { name: "Linux", here: false, sign: true }]} />);
+  expect(screen.getByText("Linux").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
   expect(screen.getByText("This Mac").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
 });

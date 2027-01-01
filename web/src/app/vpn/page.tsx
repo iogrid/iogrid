@@ -5,7 +5,7 @@ import { NO_VALUE_TODAY } from "@/content/owner-yes";
 import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
-import { apiUrl, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { apiUrl, linuxVpnHasSign, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { whoIsHere } from "@/lib/has-session";
 import { all, deviceOf, LINUX_PAGE, LINUX_STEPS, WHO_SEES_WHAT } from "@/lib/vpn";
 import { Shot } from "@/outside/cards";
@@ -34,13 +34,16 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
 
 /**
  * /vpn: on which devices there is a VPN, how it comes onto a computer, where one can go with it, and what holds
- * for it today. The command for Linux is for whoever sits at a Linux computer, and for `?on=linux`: others have one line.
+ * for it today. The steps for Linux are for whoever sits at a Linux computer, and for `?on=linux`: others have one line.
+ * So it is with Windows.
  */
 export default async function VpnPage({ searchParams }: { searchParams: Promise<{ on?: string | string[] }> }) {
   const mac = macVpnDownloadUrl();
   const windows = windowsVpnDownloadUrl();
   const device = deviceOf((await headers()).get("user-agent") ?? "");
-  const linux = device === "Linux" || (await searchParams).on === "linux";
+  const { on } = await searchParams;
+  const linux = device === "Linux" || on === "linux";
+  const pc = windows && (device === "Windows" || on === "windows");
   // Who is signed in is invited already: for the iPhone he asks for the app.
   const asks = (await whoIsHere()) ? "Ask for the app" : "Ask for an invitation";
   return (
@@ -89,9 +92,9 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
           </div>
         </section>
 
-        {linux ? <LinuxSteps /> : null}
+        {linux ? <LinuxSteps sign={linuxVpnHasSign()} /> : null}
+        {pc ? <WindowsSteps /> : null}
         {mac ? <MacSteps /> : null}
-        {windows ? <WindowsSteps /> : null}
 
         <section className="sec">
           <div className="two mid app2">

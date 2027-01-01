@@ -553,6 +553,7 @@ describe("work that cannot be ordered is not sold", () => {
       vi.stubEnv("IOGRID_PRIVATE_BETA", switches); // closed and open
       vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", switches && "https://releases.iogrid.org/latest/iogrid-vpn.pkg");
       vi.stubEnv("IOGRID_WINDOWS_VPN_DOWNLOAD_URL", switches && "https://releases.iogrid.org/latest/iogrid-vpn-windows-x64.msi");
+      vi.stubEnv("IOGRID_LINUX_VPN_HAS_SIGN", switches);
       expectHonest(route, await render(file, route));
     }
     vi.unstubAllEnvs();

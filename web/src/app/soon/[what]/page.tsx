@@ -4,9 +4,9 @@ import { notFound } from "next/navigation";
 import { SOON, type SoonKey } from "@/content/products";
 import { ButtonLink, Field, HomeDrawing, Row, Rows } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
-import { macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { linuxVpnHasSign, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { whatComes } from "@/lib/soon";
-import { LINUX_PAGE, MAC_STEPS, WINDOWS_STEPS } from "@/lib/vpn";
+import { LINUX_PAGE, MAC_STEPS, WINDOWS_PAGE } from "@/lib/vpn";
 import { tellMe } from "@/outside/actions";
 import { Outside } from "@/outside/frame";
 import { TellMe } from "@/outside/tell-me";
@@ -53,13 +53,13 @@ export default async function SoonPage(props: Props) {
           )}
           {key === "vpn" && windowsVpnDownloadUrl() ? (
             <Row title="Windows has it" more="Download it, and switch it on.">
-              <ButtonLink look="line" small href={`/vpn#${WINDOWS_STEPS}`} about="the VPN comes onto Windows">
+              <ButtonLink look="line" small href={WINDOWS_PAGE} about="the VPN comes onto Windows">
                 See how
               </ButtonLink>
             </Row>
           ) : null}
           {key === "vpn" ? (
-            <Row title="Linux has it" more="A command today, from our signed repository.">
+            <Row title="Linux has it" more={linuxVpnHasSign() ? "With a switch on the desktop, from our signed repository." : "A command today, from our signed repository."}>
               <ButtonLink look="line" small href={LINUX_PAGE} about="the VPN comes onto Linux">
                 See how
               </ButtonLink>

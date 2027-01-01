@@ -5,7 +5,7 @@ import { ButtonLink, CodeLine, Head, Section } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
 import { apiUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
-import { LINUX_PAGE, MAC_STEPS, WINDOWS_STEPS } from "@/lib/vpn";
+import { LINUX_PAGE, MAC_STEPS, WINDOWS_PAGE } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
 
 /**
@@ -62,7 +62,7 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
   /** Where the small package with the VPN alone is, or "". */
   const vpnAlone: Record<SystemId, string> = {
     mac: macVpnDownloadUrl() && `/vpn#${MAC_STEPS}`,
-    win: windowsVpnDownloadUrl() && `/vpn#${WINDOWS_STEPS}`,
+    win: windowsVpnDownloadUrl() && WINDOWS_PAGE,
     linux: LINUX_PAGE,
   };
   const files = (id: SystemId) => [

@@ -898,7 +898,8 @@ package, and they do not pair the machine. The `.pkg` for a Mac, one for both pr
 signature. At its end the owner's browser opens `/connect`, and there he connects the Mac
 ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). `IOGRID_MAC_DOWNLOAD_URL` of `web` offers it; empty, no page does.
 `IOGRID_MAC_VPN_DOWNLOAD_URL` does the same on `/vpn` for the small package with the VPN alone, and
-`IOGRID_WINDOWS_VPN_DOWNLOAD_URL` for the one for Windows.
+`IOGRID_WINDOWS_VPN_DOWNLOAD_URL` for the one for Windows. `IOGRID_LINUX_VPN_HAS_SIGN` says that the one for Linux has the
+panel and the sign beside the clock.
 
 ### 11.4 Settings of a machine
 

@@ -149,7 +149,7 @@ describe("the package for Windows", () => {
     expect(part(page, "windows")).toBeNull();
     expect(row(page, "Windows")).toHaveTextContent(/Coming\.\s*Tell me when/);
     expect(generateMetadata().description).not.toContain("Windows");
-    expect(renderToStaticMarkup(await InstallPage({ searchParams: Promise.resolve({}) }))).not.toContain("/vpn#windows");
+    expect(renderToStaticMarkup(await InstallPage({ searchParams: Promise.resolve({}) }))).not.toContain("on=windows");
     const soon = renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }));
     expect(soon).not.toContain("Windows has it");
     expect(renderToStaticMarkup(<HelpPage />)).toContain("the list in the menu of a Mac. On Linux,");
@@ -170,18 +170,35 @@ describe("the package for Windows", () => {
 
     const install = document.createElement("div");
     install.innerHTML = renderToStaticMarkup(await InstallPage({ searchParams: Promise.resolve({}) }));
-    expect(within(install.querySelector<HTMLElement>("#win")!).getByRole("link", { name: /^There is a small package for that/ })).toHaveAttribute("href", "/vpn#windows");
+    expect(within(install.querySelector<HTMLElement>("#win")!).getByRole("link", { name: /^There is a small package for that/ })).toHaveAttribute("href", "/vpn?on=windows#windows");
     const soon = await SoonPage({ params: Promise.resolve({ what: "vpn" }) });
     const soonMeta = await soonMetadata({ params: Promise.resolve({ what: "vpn" }) });
     const today = renderToStaticMarkup(<TodayPage />);
     expect(today).toContain("The VPN on your iPhone, Mac, Windows PC and Linux");
     expect(today).toContain("The VPN on a Mac, Windows and Linux is open for everybody, the rest is by invitation.");
-    expect(renderToStaticMarkup(soon)).toContain('href="/vpn#windows"');
+    expect(renderToStaticMarkup(soon)).toContain('href="/vpn?on=windows#windows"');
     expect(renderToStaticMarkup(<HelpPage />)).toContain("the list in the menu of a Mac or a Windows PC. On Linux,");
     for (const text of [renderToStaticMarkup(soon), soonMeta.description!, today, await llms().text()]) {
       expect(text).toContain("Go online from another country on Android too.");
       expect(text).not.toContain("on Windows and Android");
     }
+  });
+
+  it("has its steps for whoever sits at a PC, before those of the Mac, and for the address that asks for them", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    expect(part(await open(WINDOWS, { on: "windows" }), "windows")).toBeNull();
+    cleanup();
+    vi.stubEnv("IOGRID_WINDOWS_VPN_DOWNLOAD_URL", MSI);
+    const steps = async (device: typeof MAC, on?: string) => {
+      const page = await open(device, { on });
+      const ids = [...page.querySelectorAll("section")].map((s) => s.id).filter((id) => ["linux", "windows", "mac"].includes(id));
+      cleanup();
+      return ids;
+    };
+    expect(await steps(WINDOWS)).toEqual(["windows", "mac"]);
+    expect(await steps(IPHONE)).toEqual(["mac"]);
+    expect(await steps(MAC, "windows")).toEqual(["windows", "mac"]);
+    expect(await steps(LINUX)).toEqual(["linux", "mac"]);
   });
 
   it("goes to its steps after the click, and does not keep the file from coming", async () => {

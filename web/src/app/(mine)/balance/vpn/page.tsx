@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 
 import { BuyMonth } from "@/components/balance/month";
 import { MAC_USES_MONTH } from "@/content/products";
-import { macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { linuxVpnHasSign, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { signedIn } from "@/lib/signed-in";
 import { deviceOf } from "@/lib/vpn";
 
@@ -13,5 +13,6 @@ export const metadata: Metadata = { title: "A month of the VPN" };
 export default async function MonthPage() {
   const { id = "" } = await signedIn("/balance/vpn");
   const device = deviceOf((await headers()).get("user-agent") ?? "");
-  return <BuyMonth person={id} mac={MAC_USES_MONTH && macVpnDownloadUrl() !== ""} windows={windowsVpnDownloadUrl() !== ""} device={device} />;
+  const open = { mac: MAC_USES_MONTH && macVpnDownloadUrl() !== "", windows: windowsVpnDownloadUrl() !== "", sign: linuxVpnHasSign() };
+  return <BuyMonth person={id} open={open} device={device} />;
 }
