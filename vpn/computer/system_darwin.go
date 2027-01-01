@@ -28,9 +28,8 @@ import (
 //   - The routes lead to our card, and the card goes with the process. They are more special than the default route of the
 //     person, which stays as it is.
 //   - The name servers are a temporary entry of a scutil that we hold open. It ends with us, and its entry with it.
-//   - Only the rules of the firewall stay, and with them nobody gets out at the card. They have a place of their own, and a
-//     file says that they are there before they are: the next start, which launchd sees to at once, takes them away before
-//     it does anything else.
+//   - Only the rules of the firewall stay, and with them nobody gets out at the card. They have a place of their own, and
+//     the next start, which launchd sees to at once, empties it before it does anything else. A file keeps the token.
 type mac struct {
 	left   string // that file
 	isLeft bool
@@ -332,20 +331,22 @@ func (m *mac) release() error {
 	if !m.isLeft {
 		return nil
 	}
+	// The rules go with or without the file. Whoever deletes the folder while they are there would stay without internet.
 	token, err := os.ReadFile(m.left)
 	if errors.Is(err, os.ErrNotExist) {
-		m.isLeft = false
-		return nil
+		token, err = []byte(m.token), nil
 	}
-	if err := errors.Join(err, run("", "/sbin/pfctl", "-a", anchor, "-F", "all")); err != nil {
+	// No rules in the place of ours: that works also when somebody else has taken them away already.
+	if err := errors.Join(err, run("", "/sbin/pfctl", "-a", anchor, "-f", "-")); err != nil {
 		return err
 	}
+	_ = run("", "/sbin/pfctl", "-a", anchor, "-F", "all")
 	if _, err := strconv.ParseUint(string(token), 10, 64); err == nil {
 		// After a restart of the computer nobody knows it any more.
 		_ = run("", "/sbin/pfctl", "-X", string(token))
 	}
 	m.token, m.rules = "", ""
-	if err := os.Remove(m.left); err != nil {
+	if err := os.Remove(m.left); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	m.isLeft = false

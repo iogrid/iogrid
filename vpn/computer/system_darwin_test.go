@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,5 +139,27 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 	}
 	if !isLetIn() {
 		t.Error("the test does not see it when somebody comes in")
+	}
+}
+
+// Somebody deletes the folder of the service while the card is closed.
+func TestOnAMacTheRulesGoWithoutTheFile(t *testing.T) {
+	f := dig(t)
+	for _, next := range []*mac{f.m, {left: f.m.left, isLeft: true}} { // "off", and the next start
+		if err := f.m.take(f.r); err != nil {
+			t.Fatal(err)
+		}
+		if said, err := output("", "/sbin/pfctl", "-a", anchor, "-s", "rules"); err != nil || !strings.Contains(said, "block") {
+			t.Fatal("there are no rules, so this test would prove nothing: ", said, err)
+		}
+		if err := os.Remove(f.m.left); err != nil {
+			t.Fatal(err)
+		}
+		if err := next.release(); err != nil {
+			t.Error(err)
+		}
+		if said, err := output("", "/sbin/pfctl", "-a", anchor, "-s", "rules"); err == nil && strings.Contains(said, "block") {
+			t.Error("the card is still closed: ", said)
+		}
 	}
 }

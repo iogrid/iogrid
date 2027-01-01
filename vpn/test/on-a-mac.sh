@@ -169,6 +169,17 @@ check "and is back at the own address" is "$(tail -1 build/open.txt | awk '{prin
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/off.txt; check "everything is as before" diff build/before.txt build/off.txt
 
+part "the folder of the service is deleted while it is on"
+mine="/Library/Application Support/iogrid-vpn"
+iogrid-vpn on "$first"; sudo rm -r "$mine"; iogrid-vpn off; check "off" is "$? $(field state)" "0 off"
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
+network >build/folder.txt; check "everything is as before" diff build/before.txt build/folder.txt
+iogrid-vpn on "$first"; sudo rm -r "$mine"; sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 3
+read -r back _ < <(asks "$me"); check "killed in that state: the own address too" same "$back" "$home"
+check "it is off, as a new computer" is "$(field state)" off
+grep -q '^Enabled' build/before.txt || sudo pfctl -d 2>/dev/null # its token was in the folder
+network >build/folder.txt; check "everything is as before" diff build/before.txt build/folder.txt
+
 part "beside another VPN"
 sudo ifconfig feth77 create; sudo ifconfig feth77 inet 10.77.0.1 netmask 255.255.255.0 up
 sudo route -n add -net 128.0.0.0/1 -interface feth77; sleep 1
