@@ -170,6 +170,11 @@ func monthWorld(t *testing.T, months map[string]*paid) *world {
 	return w
 }
 
+// MonthWorld is for the test of the panel, which cannot be in this package: five others use the month of this code.
+func MonthWorld(t *testing.T) (c Client, code string) {
+	return monthWorld(t, map[string]*paid{codeOne: {on: strings.Fields(fourOthers + " 5")}}).client, codeOne
+}
+
 // kept is what the file of the service says about months.
 func (w *world) kept(t *testing.T) (month string, before []string) {
 	t.Helper()
