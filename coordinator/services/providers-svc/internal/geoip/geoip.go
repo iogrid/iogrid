@@ -57,6 +57,8 @@ type Result struct {
 	// column (e.g. "tr-istanbul", "us-california"). Falls back to just
 	// the lower-case country code when no subdivision is known.
 	RegionSlug string
+	// ASN is the number of the network that the address belongs to, 0 when it is not known (WithNetworks).
+	ASN uint32
 }
 
 // Lookuper is the dependency the handlers consume. Production wires

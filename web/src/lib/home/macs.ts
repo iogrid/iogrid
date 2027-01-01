@@ -141,6 +141,15 @@ const WORK: Record<string, string> = {
   WORKLOAD_TYPE_GPU: "work for its graphics card",
 };
 
+/** What its internet connection counts as, in a sentence. Undefined: our server has not said it. */
+export function countsAs(m: HomeMac): string | undefined {
+  const { uplink } = m.about.program ?? {};
+  if (!uplink) return undefined;
+  if (uplink.kind === "unknown") return `The address that this ${kind(m)} reaches us from does not tell whether it is in a home or in a data center.`;
+  const then = { fixed: ", and that address stays the same", changing: ", and that address changes", unknown: "" }[uplink.address];
+  return `By the address that this ${kind(m)} reaches us from, its internet counts as one in a ${uplink.kind === "home" ? "home" : "data center"}${then}.`;
+}
+
 /** What ioGrid holds it to, and what lifts that. Undefined: there is no such limit. */
 export function limitOf(m: HomeMac): string | undefined {
   const { only } = m.about;

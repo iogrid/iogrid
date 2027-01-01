@@ -20,6 +20,7 @@ import (
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 const (
@@ -60,12 +61,13 @@ type guardedVPN struct {
 	router       chi.Routes
 	traffic      *told
 	held         map[string]bool // the computers that get nothing new
+	uplinks      map[string]uplink.Uplink
 	stops        *written
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.NewSHA1(uuid.NameSpaceOID, []byte(t.Name())), two: uuid.New(), maker: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{},
+	g := guardedVPN{st: store.NewMemory(), one: uuid.NewSHA1(uuid.NameSpaceOID, []byte(t.Name())), two: uuid.New(), maker: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{}, uplinks: map[string]uplink.Uplink{},
 		stops: &written{all: map[uuid.UUID][]store.KeptStop{}}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
@@ -94,6 +96,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 	}}
 	access.Held = func(id string) bool { return g.held[id] }
 	access.HeldNow = func(_ context.Context, id string) bool { return g.held[id] }
+	access.Uplink = func(id string) (uplink.Uplink, bool) { u, ok := g.uplinks[id]; return u, ok }
 	access.Traffic = g.traffic
 	access.Months = paidMonths{}
 	access.Stops = g.stops

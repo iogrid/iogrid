@@ -918,6 +918,19 @@ the machine itself switches it on; `no` counts at once. While it is off, the dae
 The limits in `config.toml` (idle time, GB per month, processor, memory) do not apply to customers' traffic yet. What
 `providers-svc` stores as a schedule is not fetched by the daemons yet, and no page asks for it.
 
+**What the internet connection of a machine counts as** is measured by `providers-svc`. A machine that says so of itself
+is not believed.
+
+| `uplink` | Words | Measured by |
+|---|---|---|
+| `kind` | `home`, `datacenter`, `unknown` | The network of the address that the machine calls us from. Its number (ASN) comes from "IP to ASN Lite" of [db-ip.com](https://db-ip.com) (CC BY 4.0, no account), which a pod fetches when it starts, as it does for the countries. What the network is for stands in `providers-svc/internal/network`: a list made out of [ipverse/as-metadata](https://github.com/ipverse/as-metadata) (CC0-1.0) and our few corrections. `go run gen.go` there makes it anew |
+| `address` | `fixed`, `changing`, `unknown` | The addresses that the machine had in the last 31 days, which are kept for reports of misuse. Another one in that time: `changing`. The same one for 14 days: `fixed`. Of an IPv6 address the network of the home counts |
+
+It is in the answer with the key of a machine, so the other services know it after a minute, and in the list of the
+owner's machines. `vpn-svc` keeps it with each computer that carries the VPN: the public list of places counts by it, and a
+session that asks for one kind gets that kind or nobody. The address we see is the one of the machine's calls to us: that
+customers' traffic leaves by another one is not noticed.
+
 ### 11.5 What gets installed where
 
 | Component | Mac | Linux | Windows |
