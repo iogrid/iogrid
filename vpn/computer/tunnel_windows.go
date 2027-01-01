@@ -32,6 +32,8 @@ func newCard() (*tun.NativeTun, error) {
 	row, err := known(winipcfg.LUID(c.LUID()))
 	if err == nil {
 		row.DadTransmits = 0 // nobody else can have its address, and Windows would wait for an answer
+		// Without an address Windows gives it one of 169.254, and a way there that is not that of the person's own card.
+		row.LinkLocalAddressBehavior = winipcfg.LinkLocalAddressAlwaysOff
 		row.NLMTU = mtu
 		row.UseAutomaticMetric, row.Metric = false, 0 // the first card of all, also for names
 		err = row.Set()

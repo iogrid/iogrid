@@ -3,6 +3,7 @@ package computer
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"time"
@@ -61,6 +62,15 @@ var (
 	errNoCard = errors.New("no card leads to the internet")
 	errNotYet = errors.New("the VPN is not on this system yet")
 )
+
+// Close is the last thing that the service does. Some systems keep something between two tunnels.
+func (e *Engine) Close() {
+	if s, ok := e.sys.(io.Closer); ok {
+		if err := s.Close(); err != nil {
+			e.log.Print("at the end: ", err)
+		}
+	}
+}
 
 // dialer makes connections that stay on the card.
 func dialer(s system) func(ctx context.Context, network, address string) (net.Conn, error) {

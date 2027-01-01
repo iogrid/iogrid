@@ -119,7 +119,9 @@ func serve(ctx context.Context, server, folder string, to *os.File) error {
 	}()
 	e.Run(ctx)
 	stop()
-	return <-ended
+	err = <-ended
+	e.Close()
+	return err
 }
 
 // on waits until it is on, or has not worked.

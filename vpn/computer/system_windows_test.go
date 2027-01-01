@@ -61,6 +61,9 @@ func dig(t *testing.T) *far {
 			t.Error(err)
 		}
 		_ = f.tun.Close()
+		if err := f.w.Close(); err != nil {
+			t.Error(err)
+		}
 		if left := addressesOf(t); left != nil {
 			t.Error("the card is left: ", left)
 		}
@@ -108,9 +111,15 @@ func (f *far) send(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) {
 	f.segment(from, to, flags, 7, ack, 0)
 }
 
-// segment has this many bytes of a text.
 func (f *far) segment(from, to netip.AddrPort, flags header.TCPFlags, seq, ack uint32, text int) {
 	f.t.Helper()
+	if _, err := f.tun.Write([][]byte{packet(from, to, flags, seq, ack, text)}, 16); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// packet has this many bytes of a text, and 16 before it for the card.
+func packet(from, to netip.AddrPort, flags header.TCPFlags, seq, ack uint32, text int) []byte {
 	b := make([]byte, 16+40+text)
 	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
 	ip, tcp := header.IPv4(b[16:]), header.TCP(b[36:])
@@ -118,9 +127,7 @@ func (f *far) segment(from, to netip.AddrPort, flags header.TCPFlags, seq, ack u
 	ip.SetChecksum(^ip.CalculateChecksum())
 	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: seq, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
 	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, uint16(20+text)))) // the text is all zero
-	if _, err := f.tun.Write([][]byte{b}, 16); err != nil {
-		f.t.Fatal(err)
-	}
+	return b
 }
 
 // comes waits for a packet of this computer that begins a connection, or takes one.
@@ -240,6 +247,49 @@ func TestOnWindowsTheTunnelStaysAtTheCard(t *testing.T) {
 	}
 	if err := reach("tcp4", site, nil); err != nil {
 		t.Error("the internet does not come back: ", err)
+	}
+}
+
+// Each end of the card is a moment in which the driver can stop Windows. So "off" leaves it, and it changes nothing.
+func TestOnWindowsTheCardStaysWithNothingAtIt(t *testing.T) {
+	f := dig(t)
+	first := f.w.wire
+	ours, _, err := ourCard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for turn := range 3 {
+		if err := f.w.take(f.r); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.w.release(); err != nil {
+			t.Error(err)
+		}
+		if turn == 2 {
+			time.Sleep(10 * time.Second) // Windows may have a thought of its own
+		}
+		if f.w.wire != first || addressesOf(t) == nil {
+			t.Fatal("the card has gone")
+		}
+		if left := addressesOf(t); len(left) != 0 {
+			t.Error("it has an address: ", left)
+		}
+		names, err := ours.DNS()
+		if err != nil || slices.ContainsFunc(names, netip.Addr.Is4) {
+			t.Error("it has name servers: ", names, err)
+		}
+		table, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range table {
+			if to := table[i].DestinationPrefix.Prefix(); table[i].InterfaceLUID == ours && !to.Addr().IsMulticast() && to.String() != "255.255.255.255/32" {
+				t.Error("it has a route: ", to)
+			}
+		}
+		if c, err := f.w.card(); err != nil || c != f.r.card {
+			t.Error("another card leads to the internet: ", err)
+		}
 	}
 }
 
@@ -557,7 +607,7 @@ func TestTheOrderOfTheFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := layout{card: 7, own: netip.MustParseAddr("10.66.0.9"), self: program{self, "S-1-5-18"}, iogrid: program{self, "S-1-5-19"}}
+	l := layout{card: 7, number: 3, own: netip.MustParseAddr("10.66.0.9"), self: program{self, "S-1-5-18"}, iogrid: program{self, "S-1-5-19"}}
 	rules, err := rulesOf(l)
 	if err != nil {
 		t.Fatal(err)
@@ -589,6 +639,16 @@ func TestTheOrderOfTheFilters(t *testing.T) {
 		first(layer, "nothing out of the tunnel")
 		if last := rules[first(layer, "the internet")]; last.Action != wf.ActionBlock {
 			t.Error("the last one is open at ", layer)
+		}
+	}
+	if p := rules[first(wf.LayerInboundIPPacketV4, "our address at another card")]; p.Action != wf.ActionBlock ||
+		!slices.ContainsFunc(p.Conditions, func(m *wf.Match) bool { return m.Field == wf.FieldInterfaceIndex && m.Value == uint32(3) }) {
+		t.Error("it does not ask where a packet comes in")
+	}
+	// A network that nobody has called their own is as closed as the internet.
+	for _, r := range rules {
+		if r.Name == adapter+": the local network" && !slices.ContainsFunc(r.Conditions, func(m *wf.Match) bool { return m.Field == wf.FieldCurrentProfileID }) {
+			t.Error("the local network is open wherever this computer is")
 		}
 	}
 	// Without the other program there is no rule for one.

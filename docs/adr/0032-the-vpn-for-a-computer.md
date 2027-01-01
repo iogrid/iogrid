@@ -41,9 +41,11 @@ Everything above holds there too. The engine is the same, and only `system_windo
 
 | | On the Mac | On Windows, and why |
 |---|---|---|
-| The card of the tunnel | one for each tunnel | One for all. Windows does not give two cards the same address, and every tunnel of a computer has the same. So the next tunnel stands and answers behind the card, and then the card changes over to it. It is Wintun 0.14.1, with the driver that its makers have signed: a driver of our own would need a signature from Microsoft |
+| The card of the tunnel | one for each tunnel | One for all. Windows does not give two cards the same address, and every tunnel of a computer has the same. So the next tunnel stands and answers behind the card, and then the card changes over to it. It stays while the service runs, and while the VPN is off it has no address, no route and no name server: each end of it is a moment in which its driver can stop Windows (below). It is Wintun 0.14.1, with the driver that its makers have signed: a driver of our own would need a signature from Microsoft |
 | The firewall | rules that stay, emptied at each start | Filters in a dynamic session of the Windows Filtering Platform: Windows takes them away when the process ends. They come before those of other firewalls, and what one of those blocks is blocked all the same |
 | Other network cards | open | closed too, all of them |
+| The local network | open | **Open only where Windows calls the network private, or where it is that of a company's domain.** A network can name a proxy (WPAD, also by DHCP), and Windows and Edge take everything there, past the tunnel. Windows calls a new network public until the person says something else, at home too. So at first printers and disks are closed while the VPN is on, and the person opens them on Windows' own page for the network. We never say it for them. When they change it, the filters follow at once, in both directions |
+| A packet for our address that comes in at another card | never | Refused by a filter. While a computer hands packets on for others, as with Internet sharing, Windows would take it, and somebody in the same network could speak into the connections in the tunnel |
 | Names | one list for the computer | Windows asks the name servers of all cards at the same time, over https too if they can do that. At the other cards the filters refuse both |
 | IPv6 | routes into the tunnel, and closed there | The filters alone, at every card. The tunnel's card has no IPv6, and a route into nothing would only make programs wait |
 | The default route | not touched | A second one, at the tunnel's card: by that Windows sees that there is internet, and tells the programs |
@@ -85,6 +87,9 @@ without the VPN:
 | `iogridd` under its account: a customer's connection, what it asks our server, a UDP socket | the computer's own address. Its file under another account, or after it is no longer installed, has no way past |
 | A route of the network for one address, a program that asks for the card, a question to the router's name server, also over https | refused, nothing goes out at the card |
 | Somebody at the other end who wants to come in | gets no answer; without the filters he would |
+| Somebody in the same network who sends packets with a false sender for the address in the tunnel, while this computer hands packets on, or its cards answer for each other, or it shares its internet | nothing of it comes in. Without the filter a false answer, false data in a connection and a false name come in |
+| A network whose DHCP names a proxy | without the VPN, Windows, PowerShell and Edge take everything there. In a network that is called public the proxy is out of reach while the VPN is on |
+| Windows calls the network public, then private, then public | closed, open and closed again within a few milliseconds |
 | Somebody switches the tunnel's card off | on again within three seconds, never the own address in between |
 | Beside another VPN that has a way for half the internet | ours does not go on and says why; the other keeps its route |
 | The network away for seven seconds, and back | it says so, and is on again at the same address |
@@ -99,7 +104,8 @@ in a network that stops a VPN.
 soon as the last packet is back, and writes into it one step later. When its card goes in just that moment, Windows stops with the code 0x50
 and starts again. The dumps of two stopped computers point to that one instruction. So at every end in order the service first ends the
 connections through the tunnel, then waits until the driver has counted all of its packets, and only then takes the card away: 203 such ends
-under traffic without a pause, and no stop. Before, it was twice in about ninety. **An end by force cannot wait:** somebody kills the service
+under traffic without a pause, and no stop. Before, it was twice in about ninety. And the card does not go at each "off" any more, but once,
+when the service ends. **An end by force cannot wait:** somebody kills the service
 or switches its card off. That stopped Windows once in about seventy times, under the same kind of traffic. The makers of the driver have
 repaired it in their source (`dd05092`, February 2026), and there is no signed version with it yet. A driver of our own would need
 Microsoft's signature. So: take the next signed Wintun as soon as it is out.
@@ -110,7 +116,7 @@ Microsoft's signature. So: take the next signed Wintun as soon as it is out.
 |---|---|---|
 | another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
 | a program of the person at the screen | switch it on and off, as the person can | give it a command, a path or an address; become administrator through it |
-| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
+| a network that means ill | stop the VPN, or keep the computer from a website. On Windows, in a network that the person has called private: name a proxy, and browsers go there past the tunnel | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |
@@ -129,5 +135,10 @@ five seconds and puts it back, but until then something can go past.
 - For Windows there is the service and its command, and no window, no installer and no signature of ours on the program yet.
 - On Windows a word without a dot is asked in the local network, as before: that is how a printer is found by its name. Who sits in the
   same network can see such a word.
+- On Windows a proxy that somebody names in a *private* network is not stopped. It can be named by DHCP or by a name, each program looks for
+  it in a way of its own, and it stands at a local address like a printer: no single filter tells the two apart, and we change no setting of
+  Windows for it. Somebody at home would have to do it.
+- While the local network is closed, so is the sign-in page of a hotel that stands at a local address, and Remote Desktop from a computer
+  beside this one. Switch the VPN off for that, or call the network private.
 
 **Status:** Accepted
