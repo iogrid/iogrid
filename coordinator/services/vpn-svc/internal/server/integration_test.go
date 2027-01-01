@@ -534,9 +534,9 @@ func TestIntegration_RegionAutoPicksAcrossRegions(t *testing.T) {
 	mem.SeedProvider(pUS, "us-east-1", "healthy")
 	mem.SeedProvider(pEU, "eu-west-1", "healthy")
 	// Bump us-east-1 load so eu-west-1 wins.
-	_, _ = mem.SelectProviderForSession(context.Background(), "us-east-1")
-	_, _ = mem.SelectProviderForSession(context.Background(), "us-east-1")
-	_, _ = mem.SelectProviderForSession(context.Background(), "us-east-1")
+	_, _ = mem.SelectProviderForSession(context.Background(), "us-east-1", "")
+	_, _ = mem.SelectProviderForSession(context.Background(), "us-east-1", "")
+	_, _ = mem.SelectProviderForSession(context.Background(), "us-east-1", "")
 
 	body := map[string]string{
 		"customer_id": uuid.New().String(),

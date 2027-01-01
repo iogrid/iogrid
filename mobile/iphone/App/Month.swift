@@ -60,29 +60,44 @@ struct MonthCode: Equatable, Sendable {
     }
 }
 
-/// The codes that this iPhone keeps. Whoever enters another one may have paid a month with the one before, and the answer
-/// was lost: so that one stays too, until our server says that nothing is left in it.
+/// The codes that this iPhone keeps. Whoever has paid with a code keeps it, also when he enters another one or when somebody
+/// takes his iPhone off: his month is in it.
 struct MonthCodes: Equatable, Sendable {
+    /// Of the month that this iPhone uses.
     private(set) var now: MonthCode?
-    private(set) var before: [MonthCode]
+    /// A new one, until a month is paid with it.
+    private(set) var coming: MonthCode?
+    /// With these a month was paid here.
+    private(set) var own: [MonthCode]
 
-    /// One text, so that it is always kept whole. The first word is the code of now.
+    /// One text, so that it is always kept whole.
     init(_ kept: String?) {
         let words = (kept ?? "").split(separator: " ").map { MonthCode(String($0)) }
-        (now, before) = (words.first ?? nil, words.dropFirst().compactMap { $0 })
+        now = words.first ?? nil
+        coming = words.dropFirst().first ?? nil
+        own = words.dropFirst(2).compactMap { $0 }
     }
 
-    var text: String { ([now?.text ?? "-"] + before.map(\.text)).joined(separator: " ") }
+    var text: String { ([now?.text ?? "-", coming?.text ?? "-"] + own.map(\.text)).joined(separator: " ") }
 
-    mutating func enter(_ code: MonthCode) {
-        if let now, now != code { before.append(now) }
-        drop(code)
-        now = code
-    }
+    mutating func enter(_ code: MonthCode) { now = code }
 
     mutating func leave() { now = nil }
 
-    mutating func drop(_ code: MonthCode) { before.removeAll { $0 == code } }
+    /// The next month that is paid here gets a new code. What a lost answer has left stays.
+    mutating func renew() { coming = coming ?? MonthCode() }
+
+    /// A month is paid with the code of now.
+    mutating func pay() { if let now, !own.contains(now) { own.append(now) } }
+
+    /// The new one is paid.
+    mutating func settle() {
+        guard let coming else { return }
+        (now, self.coming) = (coming, nil)
+        pay()
+    }
+
+    mutating func drop(_ code: MonthCode) { own.removeAll { $0 == code } }
 }
 
 /// What this iPhone has: a paid month, or a part of what is free (GET /v1/vpn/customers/{id}/plan).
@@ -119,6 +134,9 @@ struct Plan: Decodable, Equatable, Sendable {
             ["iphone": "iphone", "ipad": "ipad", "mac": "laptopcomputer", "windows": "pc", "android": "candybarphone", "linux": "terminal"][kind] ?? "desktopcomputer"
         }
     }
+
+    /// Nothing is left in this code: no month of it runs, none begins later, and none is paid that our server has not opened.
+    var isOver: Bool { complete == true && devices?.isEmpty != false }
 
     var until: Date? { paid_until.flatMap(Date.init(server:)).flatMap { $0 > .now ? $0 : nil } }
     /// The last day that is paid for the whole world.

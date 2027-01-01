@@ -33,7 +33,7 @@ func (t *Traffic) Did(ctx context.Context, since time.Time) ([]goal.Did, error) 
 			) v
 			WHERE s.created_at >= $1 AND s.created_at < now() - $2::interval
 		), r AS (
-			SELECT COALESCE(sum(times) FILTER (WHERE why = $4), 0)::bigint AS none, COALESCE(sum(times) FILTER (WHERE why = $5), 0)::bigint AS broken
+			SELECT COALESCE(sum(times) FILTER (WHERE why = ANY($4)), 0)::bigint AS none, COALESCE(sum(times) FILTER (WHERE why = $5), 0)::bigint AS broken
 			FROM vpn_refusal_hours WHERE hour >= date_trunc('hour', $1::timestamptz)
 		), n AS (
 			SELECT count(*) AS all, count(*) FILTER (WHERE agreed AND took <= $3) AS answered, count(*) FILTER (WHERE agreed AND took > $3) AS late,
@@ -43,7 +43,7 @@ func (t *Traffic) Did(ctx context.Context, since time.Time) ([]goal.Did, error) 
 			FROM c
 		)
 		SELECT n.all + r.none + r.broken, answered, none, broken + n.all - answered - late - gone, late, gone, COALESCE(half, 0)::bigint, COALESCE(nine, 0)::bigint
-		FROM n, r`, since, tooYoung, tooLate.Milliseconds(), RefusedNoComputer, RefusedFault)
+		FROM n, r`, since, tooYoung, tooLate.Milliseconds(), []string{RefusedNoComputer, RefusedNoKind}, RefusedFault)
 	if err != nil {
 		return nil, err
 	}

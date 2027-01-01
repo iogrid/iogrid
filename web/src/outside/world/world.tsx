@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { countryOf, type Place, placesOf, USUAL } from "./places";
+import { countryOf, hasBothKinds, type Kind, type Place, placesOf, USUAL } from "./places";
 import { landOf, Scene } from "./scene";
 
 /** Where a computer is there now, as our server says it. `live` is false until it has answered: then no number stands anywhere. */
@@ -46,9 +46,23 @@ export function HowMany() {
 /** The two letters of a country as its flag. */
 const flag = (country: string) => (country.length === 2 ? String.fromCodePoint(...[...country].map((c) => 127_397 + c.charCodeAt(0))) : "");
 
-/** The places as a list: by country, each with its cities. `most`: only so many places, for a card. */
+const KINDS: Record<Kind, string> = { home: "home", datacenter: "data center", both: "home and data center" };
+
+/** Above the list: who needs which, once there are homes and data centers in it. Until then what the page says itself. */
+export function WhoNeedsWhich({ children }: { children?: React.ReactNode }) {
+  const { places } = React.useContext(World);
+  const says = hasBothKinds(places) ? "Some websites work only from a home; for the others a data center does as well." : children;
+  return says ? <p className="lead mt-3">{says}</p> : null;
+}
+
+/**
+ * The places as a list: by country, each with its cities, and what the computers there are where that differs. `most`:
+ * only so many places, for a card.
+ */
 export function PlaceList({ most }: { most?: number }) {
   const { places } = React.useContext(World);
+  const both = hasBothKinds(places);
+  const says = (p: Place) => (both ? `${p.city} (${p.kind ? KINDS[p.kind] : "not known"})` : p.city);
   const byCountry = new Map<string, Place[]>();
   for (const p of [...places].sort((a, b) => countryOf(a).localeCompare(countryOf(b)) || a.city.localeCompare(b.city))) {
     byCountry.set(p.country, [...(byCountry.get(p.country) ?? []), p]);
@@ -62,7 +76,7 @@ export function PlaceList({ most }: { most?: number }) {
         <li key={country}>
           <span aria-hidden="true">{flag(country)}</span>
           <span>
-            <b>{countryOf(cities[0]!)}</b> {most ? null : <small>{cities.map((p) => p.city).join(", ")}</small>}
+            <b>{countryOf(cities[0]!)}</b> {most ? null : <small>{cities.map(says).join(", ")}</small>}
           </span>
         </li>
       ))}
