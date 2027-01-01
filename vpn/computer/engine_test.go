@@ -461,7 +461,7 @@ func TestTheServiceStartsAgain(t *testing.T) {
 		if got := w.reads(t.Context()); got != "the open internet" {
 			t.Errorf("it has ended, and a program reads %q", got)
 		}
-		m, err := remember(filepath.Join(w.folder, "state.json"))
+		m, err := remember(memoryOf(w.folder))
 		if err != nil {
 			t.Fatal(err)
 		}

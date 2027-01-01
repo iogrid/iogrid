@@ -176,9 +176,14 @@ check "the other one has its route as before" grep -q feth77 <(route -n get 203.
 sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; sleep 1
 
 part "uninstall while it is on"
-iogrid-vpn on "$first"; cp /var/log/iogrid-vpn.log build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
+number() { sudo sed -E 's/.*"number":"([0-9]*)".*/\1/' "/Library/Application Support/iogrid-vpn/state.json" | shasum; }
+was=$(number); iogrid-vpn on "$first"; cp /var/log/iogrid-vpn.log build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/gone.txt; check "everything is as before" diff build/before.txt build/gone.txt
+check "only the number is left" is "$(sudo ls /Library/Application\ Support/iogrid-vpn)" state.json
+sudo "build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)" install; sleep 1
+check "installed again: the same number, and off" is "$(number) $(field state)" "$was off"
+sudo iogrid-vpn uninstall --forget; check "uninstalled, with the number" is $? 0
 find /Library /usr/local /var/run /var/log -iname '*iogrid*vpn*' -o -iname '*iogrid.vpn*' 2>/dev/null >build/left.txt
 check "no file is left" test ! -s build/left.txt; cat build/left.txt
 check "no process is left" is "$(pgrep -f io.iogrid.vpn | wc -l | tr -d ' ')" 0

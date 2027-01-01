@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -80,9 +79,12 @@ func newEngine(s system, server, folder, version string, out *log.Logger) (*Engi
 	if err := s.release(); err != nil {
 		out.Print("cleaning up after the run before: ", err)
 	}
-	m, err := remember(filepath.Join(folder, "state.json"))
+	m, err := remember(memoryOf(folder))
 	if err != nil {
 		return nil, err
+	}
+	if m.aside != "" {
+		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
 	}
 	return &Engine{sys: s, ours: newServer(server, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m,
 		status: Status{Version: version, State: Off, Place: m.Place}, stop: func() {}}, nil

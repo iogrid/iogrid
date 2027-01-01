@@ -66,6 +66,24 @@ type memory struct {
 	// Resumed is when the service last went on by itself after it had ended without being asked.
 	Resumed time.Time `json:"resumed,omitzero"`
 	file    string
+	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
+	aside string
+}
+
+// memoryOf is the file in the folder of the service.
+func memoryOf(folder string) string { return filepath.Join(folder, "state.json") }
+
+// rest is what stays when the service is taken away: the number. The next service has it again, and is off.
+func rest(folder string) error {
+	if _, err := os.Stat(memoryOf(folder)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	m, err := remember(memoryOf(folder))
+	if err != nil {
+		return err
+	}
+	m.On = false
+	return m.save()
 }
 
 func remember(file string) (*memory, error) {
@@ -80,7 +98,10 @@ func remember(file string) (*memory, error) {
 		if json.Unmarshal(b, m) == nil && len(m.Number) == 16 && m.public() != nil {
 			return m, nil
 		}
-		*m = memory{file: file}
+		*m = memory{file: file, aside: file + "." + time.Now().UTC().Format("20060102T150405")}
+		if err := os.Rename(file, m.aside); err != nil {
+			return nil, err
+		}
 	}
 	if m.who, err = newWho(); err != nil {
 		return nil, err

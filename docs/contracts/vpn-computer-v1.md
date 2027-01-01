@@ -38,6 +38,8 @@ Every field is always there.
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
 | `version` | of the service |
 
+**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `/Library/Application Support/iogrid-vpn/state.json`, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `sudo iogrid-vpn uninstall` leaves it there, and whoever installs or removes the service must not delete the folder. Only `sudo iogrid-vpn uninstall --forget` takes it away. A file that cannot be read is kept beside the new one, and the log (`/var/log/iogrid-vpn.log`) says so.
+
 ## The codes
 
 The words are those of the iPhone app; `iogrid-vpn` says the same.

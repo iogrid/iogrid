@@ -66,8 +66,9 @@ func Install() error {
 	return run("", "/bin/launchctl", "bootstrap", "system", plist)
 }
 
-// Uninstall leaves nothing behind, also not the number of this computer.
-func Uninstall() error {
+// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it loses what is
+// left of a paid month.
+func Uninstall(forget bool) error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
 	}
@@ -79,7 +80,11 @@ func Uninstall() error {
 	if err == nil {
 		err = s.release()
 	}
-	return errors.Join(err, removed(plist), removed(command), removed(program), removed(Socket), removed(journal), os.RemoveAll(Folder))
+	err = errors.Join(err, removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
+	if forget {
+		return errors.Join(err, os.RemoveAll(Folder))
+	}
+	return errors.Join(err, rest(Folder))
 }
 
 // stop waits until the service has ended.

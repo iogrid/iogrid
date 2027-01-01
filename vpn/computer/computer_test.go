@@ -123,6 +123,27 @@ func TestWho(t *testing.T) {
 	}
 	if again, err := remember(file); err != nil || again.Number == first.Number || len(again.Number) != 16 || again.public() == nil {
 		t.Error("half a file", err)
+	} else if kept, err := os.ReadFile(again.aside); err != nil || string(kept) != `{"number":"12` {
+		t.Error("the file with the number is gone", err)
+	}
+}
+
+// Taken away while it is on, and installed again: the same number, and off.
+func TestWhatStays(t *testing.T) {
+	folder := t.TempDir()
+	if err := rest(folder); err != nil {
+		t.Error("there was none yet", err)
+	}
+	first, err := remember(memoryOf(folder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.On = true
+	if err := errors.Join(first.save(), rest(folder)); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := remember(memoryOf(folder)); err != nil || again.Number != first.Number || again.On {
+		t.Error("it is another computer now, or on", err)
 	}
 }
 
