@@ -15,8 +15,8 @@ inputs:
       Instead of command: the scheme of Xcode whose tests run on a simulated iPhone. Their
       report, a film and the screenshots come back, among the results or, when a test fails,
       in the folder of results-on-failure. The job ends with the exit code of xcodebuild.
-      Needs a newer tool than v0.1.6-cli: an older one builds nothing and says that it does
-      not know the option.
+      Needs v0.1.11-cli of the tool or a newer one: an older one builds nothing and says that
+      it does not know the option.
     default: ''
   test-device:
     description: The simulator for test-scheme, for example iPhone 17. Default is the newest iPhone that the Mac has.

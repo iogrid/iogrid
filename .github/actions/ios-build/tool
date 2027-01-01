@@ -1,8 +1,8 @@
 # The release of the iogrid tool that this action uses: "version <tag>", then the
 # lines of the file SHA256SUMS in that release.
-version v0.1.6-cli
-ef7b161852fee24bd1353b9532e7273452dbc04cf889b53f675c7edc48603525  iogrid-darwin-amd64
-05840c208b909ca4620db70131ea1349f8a2c72ba86c1e8c43a3e6e5d064a030  iogrid-darwin-arm64
-b6de116548f3407823d11a4dc7591d38d4568ce89e9fd8493548b16b59c86fef  iogrid-linux-amd64
-2afb5bd5fc9a78ec642614259976870c1d72227e77e14c62fb2c2f5377a11202  iogrid-linux-arm64
-a396134ee87d5ed8996a0e95258199ffff0f997b7025c817c10628e6906c8514  iogrid-windows-amd64.exe
+version v0.1.11-cli
+badc3a62ef41f86f0002d78bb3c76405a288905dddcd0e8e139490e8dc73258f  iogrid-darwin-amd64
+95b8a65445be1af9c8851cd5c799c4c0d8928ec841a7a844f27e0bfca6f293f9  iogrid-darwin-arm64
+0daefed1396a9669b15a9cd72dcfb51866d7a0e19cae858afd87e3b98c1a0d1b  iogrid-linux-amd64
+abf5f876d2788fa29db724b76fcd5760ba5c63a89c56abeaf56896f933a372be  iogrid-linux-arm64
+4decae078b41c459faacbd36e5432be8008861365a8c073cadf4163025eac257  iogrid-windows-amd64.exe
