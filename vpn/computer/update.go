@@ -39,6 +39,7 @@ const (
 	pkgutil  = "/usr/sbin/pkgutil"
 	codesign = "/usr/bin/codesign"
 	plutil   = "/usr/bin/plutil"
+	chflags  = "/usr/bin/chflags"
 
 	// What is in the package, and where pkgutil puts it (installer/macos/vpn/Makefile).
 	payload = "new/iogrid-vpn-component.pkg/Payload"
@@ -193,7 +194,7 @@ func (u *updates) get(ctx context.Context, want release) (program string, err er
 	if err := released(list, signature, u.keys, want); err != nil {
 		return "", err
 	}
-	if err := errors.Join(os.RemoveAll(u.folder), os.MkdirAll(u.folder, 0o700)); err != nil {
+	if err := errors.Join(u.remove(u.folder), os.MkdirAll(u.folder, 0o700)); err != nil {
 		return "", err
 	}
 	file := filepath.Join(u.folder, packageName)
@@ -371,7 +372,7 @@ func (u *updates) putApp(own release) error {
 		if is, isOne := releaseOf(strings.TrimSpace(words)); isOne && !own.isNewer(is) {
 			return nil
 		}
-		if err := errors.Join(os.RemoveAll(last), os.Rename(app, last)); err != nil {
+		if err := errors.Join(u.remove(last), os.Rename(app, last)); err != nil {
 			return err
 		}
 	}
@@ -380,6 +381,16 @@ func (u *updates) putApp(own release) error {
 	}
 	u.showApp()
 	return nil
+}
+
+// remove: the app of before may have a locked file in it, and macOS keeps such a one from the system too. It would stop
+// every next version, and the VPN could not be taken away.
+func (u *updates) remove(folder string) error {
+	if os.RemoveAll(folder) == nil {
+		return nil
+	}
+	_, _ = hear(context.Background(), u.tool(chflags), "-R", "nouchg,noschg,nouappnd,nosappnd", folder)
+	return os.RemoveAll(folder)
 }
 
 // renew looks for the next version from time to time, and gives it to the loop.

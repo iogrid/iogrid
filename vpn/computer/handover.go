@@ -79,7 +79,7 @@ func (u *updates) begin(version, boot, self string) (before *handover, isOpen bo
 // clear: without the note the rest means nothing, so that goes first.
 func (u *updates) clear() {
 	_ = os.Remove(u.note())
-	_ = os.RemoveAll(u.folder)
+	_ = u.remove(u.folder)
 }
 
 // handOver gives the service to the next version. With an error this one goes on: its tunnel is still there, and the next

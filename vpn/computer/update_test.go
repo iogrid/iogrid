@@ -423,6 +423,35 @@ func TestTheAppBesideTheProgram(t *testing.T) {
 	})
 }
 
+// What macOS lets nobody remove, is here what nobody can write into.
+func TestALockedFileInTheAppStopsNothing(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	s.put(t, "kit/chflags", "#!/bin/sh\n[ \"$1\" = -R ] && chmod -R u+w \"$3\"\n")
+	s.put(t, "iogridd.app/Contents/Info.plist", "0.1.22")
+	for _, version := range []string{"0.1.23", "0.1.24"} {
+		s.put(t, "iogridd.app/Contents/locked/file", "")
+		if err := os.Chmod(filepath.Join(s.dir, "iogridd.app/Contents/locked"), 0o555); err != nil {
+			t.Fatal(err)
+		}
+		s.offer(version, says(version))
+		n, err := s.look(t.Context(), number3("0.1.22"))
+		if err != nil || n == nil {
+			t.Fatal(version, n, err)
+		}
+		if err := s.settle(n.version); err != nil || s.has(t, "iogridd.app/Contents/Info.plist") != version {
+			t.Error(version, "is not there:", err)
+		}
+		// For the second one it still lies there: the service was ended before it could clear up.
+		if version == "0.1.24" {
+			s.clear()
+			if _, err := os.Stat(s.folder); err == nil {
+				t.Error("the app of before lies around")
+			}
+		}
+	}
+}
+
 // Not everybody asks at once, and nobody asks without an end.
 func TestWhenItLooks(t *testing.T) {
 	t.Parallel()
