@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use iogrid_update::tools::{of_windows, own_folder};
+use iogrid_update::tools::{end_process, of_windows, own_folder};
 use iogrid_update::PROGRAM;
 use windows_service::service::{
     Service, ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceState,
@@ -96,9 +96,7 @@ fn end(service: &Service) -> Result<(), String> {
             return Err("it does not end".into());
         }
         if let Some(process) = status.process_id.filter(|_| from.elapsed() > END) {
-            let mut kill = Command::new(of_windows("taskkill.exe"));
-            kill.args(["/F", "/T", "/PID", &process.to_string()]);
-            let _ = kill.stdin(Stdio::null()).status();
+            end_process(process);
         }
         std::thread::sleep(Duration::from_millis(500));
     }

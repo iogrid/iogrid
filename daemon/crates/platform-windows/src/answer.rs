@@ -31,8 +31,16 @@ pub fn ask(process: u32) -> Option<String> {
     ask_at(&pipe_of(process), process)
 }
 
-/// The same at any pipe. The job writes nothing: whatever listens, it gets no word.
+/// The same at any pipe. No call for it has a limit of its own, so a thread makes them all.
 pub fn ask_at(pipe: &str, process: u32) -> Option<String> {
+    let pipe = pipe.to_owned();
+    let (say, hear) = mpsc::channel();
+    std::thread::spawn(move || say.send(line_of(&pipe, process)));
+    hear.recv_timeout(LIMIT).ok()?
+}
+
+/// The job writes nothing: whatever listens, it gets no word.
+fn line_of(pipe: &str, process: u32) -> Option<String> {
     let mut how = OpenOptions::new();
     how.read(true).security_qos_flags(SECURITY_ANONYMOUS);
     let call = how.open(pipe).ok()?;
@@ -42,13 +50,7 @@ pub fn ask_at(pipe: &str, process: u32) -> Option<String> {
     if ok == 0 || whose != process {
         return None;
     }
-    // A read has no limit of its own here.
-    let (say, hear) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        if BufReader::new(call.take(4096)).read_line(&mut line).is_ok() {
-            let _ = say.send(line);
-        }
-    });
-    hear.recv_timeout(LIMIT).ok()
+    let mut line = String::new();
+    let read = BufReader::new(call.take(4096)).read_line(&mut line);
+    read.is_ok().then_some(line)
 }

@@ -349,6 +349,7 @@ jobs:
         run: |
           cargo test --locked -p iogrid-update -p iogrid-platform-windows
           cargo test --locked -p iogrid-core --lib answer::
+          cargo test --locked -p iogrid-core --bin iogridd windows_service::
       - name: Two versions
         shell: bash
         run: |

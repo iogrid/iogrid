@@ -140,7 +140,15 @@ mod tests {
 
     #[cfg(windows)]
     fn open(_: &std::path::Path) -> Door {
-        Door::at(name()).unwrap()
+        // Windows closes the pipe of the last one a moment after it has gone.
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match Door::at(name()) {
+                Err(e) if std::time::Instant::now() > until => panic!("{e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                Ok(door) => return door,
+            }
+        }
     }
 
     /// As the job does it.
@@ -154,6 +162,17 @@ mod tests {
     #[cfg(windows)]
     fn ask(_: &std::path::Path) -> Option<String> {
         iogrid_platform_windows::answer::ask_at(&name(), std::process::id())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_that_says_nothing_holds_up_nobody() {
+        let name = format!("{}-silent", name());
+        let _silent = Door::at(name.clone()).unwrap();
+        let from = std::time::Instant::now();
+        let ask = move || iogrid_platform_windows::answer::ask_at(&name, std::process::id());
+        assert_eq!(tokio::task::spawn_blocking(ask).await.unwrap(), None);
+        assert!(from.elapsed() < Duration::from_secs(10));
     }
 
     #[tokio::test(flavor = "multi_thread")]

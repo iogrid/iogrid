@@ -5,6 +5,7 @@
 //! state and to obey "stop"; a program that does not is killed (error 1053).
 
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -27,6 +28,10 @@ const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
 
 /// Size at which a new start begins a new log file.
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
+
+/// So long the service may take to end. Windows Installer waits 30 seconds for it, and cannot take
+/// away the program after that.
+const END: Duration = Duration::from_secs(20);
 
 define_windows_service!(ffi_service_main, service_main);
 define_windows_service!(ffi_job_main, job_main);
@@ -65,8 +70,11 @@ fn service_main(_args: Vec<OsString>) {
 
 fn serve() -> Result<()> {
     let stop = Arc::new(Notify::new());
-    let on_stop = stop.clone();
-    let manager = Manager::hears(SERVICE_NAME, move || on_stop.notify_one())?;
+    let asked = Arc::new(Notify::new());
+    let on_stop = [stop.clone(), asked.clone()];
+    let manager = Manager::hears(SERVICE_NAME, move || {
+        on_stop.iter().for_each(|it| it.notify_one());
+    })?;
     let cli = crate::Cli::parse();
     let state_dir = cli
         .state_dir
@@ -74,11 +82,34 @@ fn serve() -> Result<()> {
         .unwrap_or_else(crate::default_state_dir);
     let result = log_to_file(&state_dir)
         .and_then(|()| crate::runtime())
-        .and_then(|rt| rt.block_on(crate::run_daemon(&state_dir, &cli, Some(stop))));
+        .and_then(|rt| {
+            let result = rt.block_on(in_time(
+                crate::run_daemon(&state_dir, &cli, Some(stop)),
+                asked,
+            ));
+            // For what still works in a thread of its own.
+            rt.shutdown_timeout(Duration::from_secs(5));
+            result
+        });
     // A failure must reach the service manager, or it would not start the
     // service again.
     manager.ended(u32::from(result.is_err()))?;
     result
+}
+
+/// Until it ends by itself, or has not ended in time after it was asked to.
+async fn in_time(runs: impl Future<Output = Result<()>>, asked: Arc<Notify>) -> Result<()> {
+    let late = async {
+        asked.notified().await;
+        tokio::time::sleep(END).await;
+    };
+    tokio::select! {
+        result = runs => result,
+        () = late => {
+            tracing::warn!("iogridd has not ended in time; the service stops now");
+            Ok(())
+        }
+    }
 }
 
 /// The job ends itself when a new version should do it, and the service manager starts that one: it
@@ -163,4 +194,21 @@ fn log_to_file(state_dir: &Path) -> Result<()> {
         .with_writer(Mutex::new(file))
         .try_init();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_that_does_not_end_holds_up_nobody() {
+        let asked = Arc::new(Notify::new());
+        let day = Duration::from_secs(24 * 3600);
+        let mut runs = std::pin::pin!(in_time(std::future::pending(), asked.clone()));
+        assert!(tokio::time::timeout(day, &mut runs).await.is_err());
+        asked.notify_one();
+        let from = tokio::time::Instant::now();
+        runs.await.unwrap();
+        assert!(from.elapsed() < END + Duration::from_secs(1));
+    }
 }
