@@ -7,6 +7,8 @@ struct WalletView: View {
     @State private var pass = Pass.shared
     @State private var isBuying = Pictures.scene == "buy"
     @State private var isAsking = Pictures.scene == "month-ask"
+    @State private var isShowing = Pictures.scene == "month-code"
+    @State private var isEntering = ["month-enter", "month-full"].contains(Pictures.scene)
     @State private var website: Website.Page?
 
     var body: some View {
@@ -19,6 +21,8 @@ struct WalletView: View {
             await wallet.refresh()
         }
         .sheet(isPresented: $isBuying) { BuyView().preferredColorScheme(.look).tint(.sun) }
+        .sheet(isPresented: $isShowing) { MonthCodeView().preferredColorScheme(.look).tint(.sun) }
+        .sheet(isPresented: $isEntering) { MonthEntryView().preferredColorScheme(.look).tint(.sun) }
         .sheet(item: $website) { Website(url: $0.url).ignoresSafeArea() }
         .animation(.smooth, value: wallet.email)
         .animation(.smooth, value: wallet.asked)
@@ -134,6 +138,11 @@ extension WalletView {
                     }
                     .padding(.vertical, 4)
                 }
+                if pass.code != nil {
+                    Button { isShowing = true } label: { Label("Use this month on another device", systemImage: "qrcode").labelStyle(Tinted()) }
+                } else if plan.stopped == nil {
+                    Button { isEntering = true } label: { Label("I have a month on another device", systemImage: "qrcode.viewfinder").labelStyle(Tinted()) }
+                }
                 // Nobody pays for a month that he cannot use.
                 if plan.stopped == nil, let price = wallet.shop?.vpn_month {
                     Button { isAsking = true } label: {
@@ -152,14 +161,18 @@ extension WalletView {
                         }
                     } message: {
                         if isEnough(price) {
-                            Text("30 days, as much as you like. It does not renew by itself.")
+                            Text("30 days, as much as you like, on up to five devices. It does not renew by itself.")
                         } else {
                             Text("It costs \(price.text()) GRID, and you have \(wallet.balance?.available.text() ?? "0").")
                         }
                     }
                 }
             } header: { Text("VPN") } footer: {
-                if wallet.shop?.vpn_month != nil { Text("Your payment and your VPN are kept apart.") } else if plan.until == nil {
+                if pass.isTakenOff {
+                    Text(Refusal(status: 409, code: "taken_off").words(at: .month)).foregroundStyle(Color.trouble)
+                } else if pass.isAlone {
+                    Text("This month is for this iPhone alone. The next one is for up to five devices.")
+                } else if wallet.shop?.vpn_month != nil { Text("Your payment and your VPN are kept apart.") } else if plan.until == nil {
                     Text("They begin anew on the first of the month.")
                 }
             }

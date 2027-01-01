@@ -31,20 +31,26 @@ struct Workspaces: Decodable {
 struct Refusal: Error {
     let status: Int
     var code: String?
+    /// Who is on a month that is full.
+    var devices: [Plan.Device]?
 
-    struct Word: Decodable { let code: String? }
+    struct Word: Decodable { let code: String?, devices: [Plan.Device]? }
 
     /// The same number means something else at the door than inside.
-    enum Step { case address, code, inside }
+    enum Step { case address, code, inside, month }
 
     func words(at step: Step) -> String {
         switch code ?? "" {
         case "too_many_topups": return String(localized: "Too many purchases are not finished. Please try again in an hour.")
         case "amount_not_sold", "not_possible", "other_content": return String(localized: "You cannot buy this right now. You have paid nothing.")
         case "account_frozen": return String(localized: "Your GRID cannot be used right now. Write to us, and we tell you why.")
+        case "month_full": return String(localized: "Five devices use this month already. Take one of them off, then this one can use it.")
+        case "month_worn_out": return String(localized: "Ten different devices have used this month, and it takes no more. The next month does.")
+        case "taken_off": return String(localized: "This iPhone was taken off the month. To bring it back, enter the code again.")
         default: break
         }
         switch (step, status) {
+        case (.month, 404): return String(localized: "No paid month has this code. Please look at it again.")
         case (.address, 400): return String(localized: "That is not an e-mail address.")
         case (.code, 401): return String(localized: "Only invited people can sign in for now, and this address is not invited yet.")
         case (_, 401): return String(localized: "Please sign in again.")

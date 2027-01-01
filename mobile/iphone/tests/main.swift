@@ -109,8 +109,18 @@ check("no month is sold where the shop says nothing of it", shop.vpn_month == ni
 // The same secret and the same fingerprint are in the test of our server (vpn-svc, internal/server/month_test.go).
 let month = Month(kept: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
 check("the fingerprint is the one that our server makes", month?.paid == "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3")
-check("every secret is another one, of 64 letters", Month() != Month() && Month().secret.count == 64 && Month(kept: Month().secret) != nil)
 check("half a secret is none", Month(kept: "0011") == nil && Month(kept: nil) == nil)
+// The same numbers are in docs/contracts/vpn-month-v1.md.
+let carried = MonthCode("0123456789ABCDEFGHJK")
+check("a code is the secret of its first month", carried?.month(1)?.secret == "86e286c9f691e82c03ff0058b133cf503db7865f552633f83fbf2caa1bcdae0e")
+check("the next month follows from the one before", carried?.month(2)?.secret == "010e0b84123ef4da3d54aa07b2bd72ad9db343570bf23294ac2c1d90806d02a2")
+check("and each is paid with a fingerprint", carried?.month(1)?.paid == "7c887656f2785f4cdca309d28cdbeba1259d3b8e72672884c2de6f456af8068f")
+check("no month is before the first one, and none after ten years", carried?.month(0) == nil && carried?.month(120) != nil && carried?.month(121) == nil)
+check("a code is read in groups of four", carried?.shown == "0123-4567-89AB-CDEF-GHJK" && carried?.scanned == "iogrid-month:0123456789ABCDEFGHJK")
+check("a person types it as he likes, and a camera reads it", [" 0123 4567 89ab cdef ghjk\n", "oi23-4567-89AB-CDEF-GHJK", "OL23456789ABCDEFGHJK", "iogrid-month:0123456789ABCDEFGHJK"].allSatisfy { MonthCode($0) == carried })
+check("anything else is no code", [nil, "", "0123-4567-89AB-CDEF-GHJ", "0123-4567-89AB-CDEF-GHJKM", "0123-4567-89AB-CDEF-GHJU", "https://iogrid.org"].allSatisfy { MonthCode($0) == nil })
+let many = (0..<50).map { _ in MonthCode() }
+check("every new code is another one, and good", Set(many.map(\.text)).count == 50 && many.allSatisfy { MonthCode($0.shown) == $0 && MonthCode($0.scanned) == $0 })
 let free = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":1610612736,"free_bytes":2147483648}"#.utf8))
 check("a quarter is left", free.until == nil && free.lastDay == nil && free.share == 0.25)
 check("more than all is not less than nothing", Plan(paid_until: nil, used_bytes: 9, free_bytes: 5).left == 0)
@@ -160,6 +170,8 @@ let unpaid: Plan = try answer("plan-free")
 check("whoever has used nothing has what the app shows before the first connection", unpaid == .unused && unpaid.share == 1)
 let unlimited: Plan = try answer("plan-paid")
 check("a month has an end", unlimited.paid_until.flatMap(Date.init(server:)) != nil)
+check("its code says how many are paid, and who is on it", unlimited.months == 1 && unlimited.devices?.map(\.name) == ["iPhone"] && unlimited.devices?.first?.this == true && unlimited.devices?.first?.mark.count == 4)
+check("without a code nobody says it", unpaid.months == nil && unpaid.devices == nil)
 
 struct Said: Decodable { let status: Int, answer: Refusal.Word }
 let noes: [String: Said] = try answer("refusals")
@@ -177,14 +189,18 @@ let words: [(String, Refusal.Step, String)] = [
     ("too_many_topups", .inside, "Too many purchases are not finished. Please try again in an hour."),
     ("frozen", .inside, "Your GRID cannot be used right now. Write to us, and we tell you why."),
     ("no_ping", .inside, "ioGrid does not answer right now. Nothing is lost."),
+    ("no_month", .month, "No paid month has this code. Please look at it again."),
+    ("month_full", .month, "Five devices use this month already. Take one of them off, then this one can use it."),
+    ("taken_off", .month, "This iPhone was taken off the month. To bring it back, enter the code again."),
+    ("month_worn_out", .month, "Ten different devices have used this month, and it takes no more. The next month does."),
 ]
 for (name, step, says) in words {
     check("\(name): \(says)", noes[name].map { Refusal(status: $0.status, code: $0.answer.code).words(at: step) } == says)
 }
-// What the wallet does with the others is in Wallet.buyMonth and in Pass.use.
+// What the wallet does with the others is in Wallet.buyMonth.
 check("a new price and a month that is not sold have a code", noes["new_price"]?.answer.code == "price_changed" && noes["not_sold"]?.answer.code == "not_offered")
-check("a month of another iPhone is a 409", noes["used_by_another"]?.status == 409)
-check("no other no is kept", noes.count == words.count + 3)
+check("who is on a full month can be taken off", noes["month_full"]?.answer.devices?.count == 5 && noes["month_full"]?.answer.devices?.contains { $0.this } == false)
+check("no other no is kept", noes.count == words.count + 2)
 
 // ── Does somebody answer? ──
 

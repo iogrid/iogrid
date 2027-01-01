@@ -102,7 +102,7 @@ function shape(value: unknown): unknown {
   if (Array.isArray(value)) return [...new Set(value.map((one) => JSON.stringify(shape(one))))].sort();
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).sort().map(([key, one]) => [key, shape(one)]));
   if (typeof value !== "string") return value === null ? null : typeof value;
-  if (/^[0-9a-f-]{36}$/.test(value)) return "<id>";
+  if (/^[0-9a-f-]{36}$|^[0-9a-f]{16}$/.test(value)) return "<id>";
   if (/^-?\d+$/.test(value)) return "<number>";
   if (/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(value)) return "<time>";
   return /^[a-z_]+$/.test(value) || value.startsWith("https://") ? value : "<text>";
@@ -161,7 +161,9 @@ const buyMonth = (paid: string, most: string, of = home, token = ann.access_toke
 /** Month.paid: a fingerprint of a fingerprint. */
 const print = (what: string, of: string) => createHash("sha256").update(`ioGrid VPN month, ${what}\n${of}`).digest("hex");
 const paid = (month: string) => print("paid", print("open", month));
-const month = randomBytes(32).toString("hex");
+/** MonthCode.month(1), and the one after it. */
+const month = print("code", Array.from(randomBytes(20), (byte) => "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[byte % 32]).join(""));
+const nextMonth = print("next", month);
 
 /** An iPhone, as the VPN knows it: Identity.customer, in the name space that the app has. */
 function iPhone() {
@@ -173,8 +175,10 @@ function iPhone() {
   return { number, customer: b.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5") };
 }
 const mine = iPhone();
-const plan = () => call("GET", `/v1/vpn/customers/${mine.customer}/plan`, undefined, { "X-API-Key": mine.number });
-const useMonth = (by = mine) => call("POST", "/v1/vpn/months", { api_key: by.number, secret: month });
+const plan = (of = mine) => call("GET", `/v1/vpn/customers/${of.customer}/plan`, undefined, { "X-API-Key": of.number });
+const useMonth = (by = mine, more: { back?: boolean } = {}) => call("POST", "/v1/vpn/months", { api_key: by.number, secret: month, kind: "iphone", ...more });
+const others = Array.from({ length: 10 }, iPhone);
+const takeOff = (by: typeof mine, device: string) => call("POST", "/v1/vpn/months/take-off", { api_key: by.number, secret: month, device });
 
 /** What a buyer does on the page of Ping, and what happens to a payment without him. */
 const payment = (order: { pay_at: string }) => order.pay_at.split("/").pop()!;
@@ -288,9 +292,9 @@ test("a new price is no surprise, and an order that nobody can pay any more has 
   expect((await balance()).answer.available).toBe("100000000000");
 });
 
-test("a month of the VPN from the balance, paid once and used by one iPhone", async () => {
+test("a month of the VPN from the balance, paid once", async () => {
   expect((await plan()).status).toBe(401); // never here: the app shows Plan.unused
-  expect((await useMonth()).status).toBe(404); // not paid, and known from now on
+  refused("no_month", await useMonth(), 404, "not_found"); // and the iPhone is known from now on
   const free = await plan();
   expect(free).toEqual({ status: 200, answer: { used_bytes: 0, free_bytes: 2_147_483_648 } });
   kept("plan-free", free.answer);
@@ -305,9 +309,58 @@ test("a month of the VPN from the balance, paid once and used by one iPhone", as
   const used = await useMonth();
   expect(used.status).toBe(200);
   kept("plan-paid", used.answer);
-  expect((await useMonth()).answer.paid_until).toBe(used.answer.paid_until); // the answer was lost: still one month
-  expect((await plan()).answer).toEqual(used.answer);
-  refused("used_by_another", await useMonth(iPhone()), 409, "failed_precondition");
+  expect((await useMonth()).answer).toEqual(used.answer); // the answer was lost: still one month
+  const { months, devices, ...paidPlan } = used.answer;
+  expect({ months, devices }).toEqual({ months: 1, devices: [{ device: expect.stringMatching(/^[0-9a-f]{16}$/), kind: "iphone", this: true }] });
+  expect((await plan()).answer).toEqual(paidPlan);
+});
+
+test("the month is for five iPhones, and one that is taken off makes room", async () => {
+  for (const [i, one] of others.slice(0, 4).entries()) {
+    const { status, answer } = await useMonth(one);
+    expect({ status, months: answer.months, on: answer.devices.length }).toEqual({ status: 200, months: 1, on: i + 2 });
+    expect((await plan(one)).answer.paid_until).toBe((await plan()).answer.paid_until);
+  }
+  const sixth = await useMonth(others[4], { back: true });
+  refused("month_full", sixth, 409, "month_full");
+  expect((await plan(others[4])).answer).not.toHaveProperty("paid_until");
+
+  // A person with the code makes room, also from an iPhone that is not on the month.
+  const first = (await useMonth(others[0])).answer.devices.find((one: { this: boolean }) => one.this).device;
+  expect(sixth.answer.devices.map((one: { device: string }) => one.device)).toContain(first);
+  expect((await takeOff(others[4]!, first)).status).toBe(204);
+  expect((await takeOff(others[4]!, first)).status).toBe(404);
+  expect((await useMonth(others[4], { back: true })).status).toBe(200);
+  expect((await plan(others[0])).answer).not.toHaveProperty("paid_until");
+  refused("taken_off", await useMonth(others[0]), 409, "taken_off");
+
+  // One after the other, a month goes to ten, and the first one is among them.
+  for (const one of others.slice(5)) {
+    const last = (await useMonth()).answer.devices.findLast((it: { this: boolean }) => !it.this).device;
+    expect((await takeOff(mine, last)).status).toBe(204);
+    const said = await useMonth(one);
+    if (said.status !== 200) refused("month_worn_out", said, 409, "month_worn_out");
+  }
+  expect(refusals).toHaveProperty("month_worn_out");
+  expect((await useMonth()).status).toBe(200);
+});
+
+test("the next month that one of them buys is there for all of them", async () => {
+  const { vpn_month } = (await shop()).answer;
+  const order = (await buy(randomUUID(), 50)).answer;
+  await pays(order);
+  await expect.poll(async () => (await shop(home, order.id)).answer.topups.find((one: { id: string }) => one.id === order.id)?.state).toBe("added");
+
+  const before = (await useMonth()).answer;
+  expect((await buyMonth(paid(nextMonth), vpn_month)).status).toBe(200);
+  const on = [];
+  for (const one of others) if ((await useMonth(one)).status === 200) on.push(one);
+  expect(on).toHaveLength(before.devices.length - 1);
+  for (const one of [mine, ...on]) {
+    const now = (await useMonth(one)).answer;
+    expect(now.months).toBe(2);
+    expect(Date.parse(now.paid_until) - Date.parse(before.paid_until)).toBe(30 * 86_400_000);
+  }
 });
 
 test("ten purchases that nobody pays are enough, and a balance that is stopped buys nothing", async () => {
