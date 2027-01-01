@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::{self, IoSlice};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,8 +20,10 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
 use crate::clock::{took, Step};
+use crate::guests::{Limits, Taken};
 use crate::packet::HOME;
 use crate::stack::{FlowId, Stack};
+use crate::tcp::Time;
 use crate::Clock;
 
 pub type Dial<'a> = Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send + 'a>>;
@@ -29,6 +31,7 @@ pub type Found<'a> = Pin<Box<dyn Future<Output = Result<Vec<Ipv4Addr>, EgressErr
 
 /// Who decides what leaves this home.
 pub trait Outside: Send + Sync {
+    /// With `PermissionDenied` nobody lets it, and nothing has left.
     fn connect(&self, to: SocketAddrV4) -> Dial<'_>;
 
     /// Where the datagram in this packet goes; None when nobody lets it.
@@ -36,6 +39,11 @@ pub trait Outside: Send + Sync {
 
     /// The addresses of a name, as this home sees it.
     fn addresses<'a>(&'a self, name: &'a str) -> Found<'a>;
+
+    /// Whether the other end of the tunnel may be there. The owner's own devices may be anywhere.
+    fn may_be_at(&self, _ip: IpAddr) -> bool {
+        true
+    }
 }
 
 /// The one guard of this computer, with the owner's yes to their own devices. The way through our server asks it the same.
@@ -68,17 +76,45 @@ pub struct Shared {
     pub outside: Arc<dyn Outside>,
     /// So many names are looked up at once: each takes a thread.
     pub names: Rc<Semaphore>,
+    /// Only a guest has them.
+    pub limits: Option<Rc<Limits>>,
 }
 
+impl Shared {
+    /// Until when the speed of guests holds this one back, if it does.
+    fn waits(&self) -> Option<Time> {
+        self.limits.as_ref()?.all.waits(self.clock.now())
+    }
+}
+
+/// A guest writes so much before the next one has its turn.
+const AT_ONCE: usize = 32 << 10;
 const DIAL: Duration = Duration::from_secs(20);
 
 /// A connection of the device, from its first packet to its end.
 pub async fn flow(s: Shared, id: FlowId, to: SocketAddrV4) {
+    let mut taken = None;
     // This end answers questions for names, and those never need TCP.
     let stream = if *to.ip() == HOME {
         Ok(Err(io::ErrorKind::ConnectionRefused.into()))
     } else {
-        tokio::time::timeout(DIAL, s.outside.connect(to)).await
+        if let Some(limits) = &s.limits {
+            taken = limits.socket(Some(*to.ip()));
+            if taken.is_none() || !limits.somebody_new(s.clock.now()) {
+                // The guest's system asks again in a second.
+                return s.stack.borrow_mut().forget(id);
+            }
+        }
+        let stream = tokio::time::timeout(DIAL, s.outside.connect(to)).await;
+        let silent = match &stream {
+            Ok(Ok(_)) => false,
+            Ok(Err(why)) => why.kind() != io::ErrorKind::PermissionDenied,
+            Err(_) => true,
+        };
+        if let Some(limits) = s.limits.as_ref().filter(|_| !silent) {
+            limits.answered();
+        }
+        stream
     };
     let stream = match stream {
         Ok(Ok(stream)) if s.stack.borrow_mut().accept(id, s.clock.now()) => stream,
@@ -96,6 +132,7 @@ pub async fn flow(s: Shared, id: FlowId, to: SocketAddrV4) {
             .with_interval(Duration::from_secs(30)),
     );
     tokio::join!(to_device(&s, id, &stream), from_device(&s, id, &stream));
+    drop(taken);
 }
 
 fn abort(s: &Shared, id: FlowId) {
@@ -164,6 +201,7 @@ async fn from_device(s: &Shared, id: FlowId, stream: &TcpStream) {
     enum Next {
         Data,
         Room,
+        Later(Time),
         End,
     }
     loop {
@@ -176,7 +214,7 @@ async fn from_device(s: &Shared, id: FlowId, stream: &TcpStream) {
             let over = flow.over();
             let notify = flow.readable.clone();
             let Some(tcp) = &mut flow.tcp else { return };
-            let (a, b) = tcp.waiting();
+            let (mut a, mut b) = tcp.waiting();
             let next = if over {
                 // Broken off: the other side hears it as well.
                 let _ = SockRef::from(stream).set_linger(Some(Duration::ZERO));
@@ -188,11 +226,20 @@ async fn from_device(s: &Shared, id: FlowId, stream: &TcpStream) {
                 } else {
                     Next::Data
                 }
+            } else if let Some(at) = s.waits() {
+                Next::Later(at)
             } else {
+                if s.limits.is_some() {
+                    a = &a[..a.len().min(AT_ONCE)];
+                    b = &b[..b.len().min(AT_ONCE - a.len())];
+                }
                 let both = [IoSlice::new(a), IoSlice::new(b)];
                 match took(Step::Write, || stream.try_write_vectored(&both)) {
                     Ok(n) => {
                         tcp.taken(n, s.clock.now());
+                        if let Some(limits) = &s.limits {
+                            limits.all.went(n);
+                        }
                         stack.touched(id);
                         s.wake.notify_one();
                         continue;
@@ -220,6 +267,10 @@ async fn from_device(s: &Shared, id: FlowId, stream: &TcpStream) {
                 _ = stream.writable() => {}
                 () = notify.notified() => {}
             },
+            Next::Later(at) => tokio::select! {
+                () = s.clock.until(at) => {}
+                () = notify.notified() => {}
+            },
         }
     }
 }
@@ -228,15 +279,28 @@ async fn from_device(s: &Shared, id: FlowId, stream: &TcpStream) {
 const MOST_PORTS: usize = 1024;
 /// How many others one of them may speak to at once.
 const MOST_PEERS: usize = 512;
+/// So many datagrams of a guest go to somebody who has not answered yet, and so many more with each answer.
+const UNANSWERED: u32 = 32;
+const ANSWERED: u32 = 1024;
 /// RFC 4787 wants two minutes at least.
 const IDLE: Duration = Duration::from_secs(180);
 
 struct Port {
     socket: Rc<UdpSocket>,
-    /// Whom the device has spoken to: only they may answer. The real address, and the one that the device knows.
-    peers: HashMap<SocketAddr, SocketAddrV4>,
+    /// Whom the device has spoken to, by their real address: only they may answer.
+    peers: HashMap<SocketAddr, Peer>,
     used: Instant,
     task: AbortHandle,
+    /// The place of a guest's socket.
+    _taken: Option<Taken>,
+}
+
+struct Peer {
+    /// The address that the device knows.
+    at: SocketAddrV4,
+    answered: bool,
+    /// So many more datagrams of a guest go there.
+    may: u32,
 }
 
 impl Drop for Port {
@@ -254,7 +318,9 @@ impl Ports {
     pub fn send(&self, s: &Shared, port: u16, to: SocketAddrV4, data: &[u8], packet: &[u8]) {
         if *to.ip() == HOME {
             if to.port() == 53 {
-                names(s, port, data);
+                if s.limits.as_ref().is_none_or(|l| l.name(s.clock.now())) {
+                    names(s, port, data);
+                }
             } else {
                 refused(s, packet, 3); // "no such port"
             }
@@ -264,29 +330,71 @@ impl Ports {
             refused(s, packet, 13);
             return;
         };
+        if s.waits().is_some() {
+            return; // lost, as on any line that is full
+        }
         let mut ports = self.0.borrow_mut();
+        let known = ports
+            .get(&port)
+            .is_some_and(|p| p.peers.contains_key(&real));
+        let limits = s.limits.as_ref().filter(|_| !known);
+        if limits.is_some_and(|l| !l.somebody_new(s.clock.now())) {
+            return;
+        }
         if !ports.contains_key(&port) {
-            if ports.len() >= MOST_PORTS {
+            let unused = |ports: &mut HashMap<u16, Port>| {
                 ports.retain(|_, p| p.used.elapsed() < Duration::from_secs(30));
+            };
+            if ports.len() >= MOST_PORTS {
+                unused(&mut ports);
             }
             if ports.len() >= MOST_PORTS {
                 return;
             }
-            let Some(new) = Self::open(&self.0, s, port) else {
+            let mut taken = None;
+            if let Some(limits) = limits {
+                taken = limits.socket(None).or_else(|| {
+                    unused(&mut ports);
+                    limits.socket(None)
+                });
+                if taken.is_none() {
+                    return;
+                }
+            }
+            let Some(new) = Self::open(&self.0, s, port, taken) else {
                 return;
             };
             ports.insert(port, new);
         }
         let p = ports.get_mut(&port).expect("it is open");
-        if p.peers.len() >= MOST_PEERS && !p.peers.contains_key(&real) {
+        if p.peers.len() >= MOST_PEERS && !known {
             p.peers.clear();
         }
-        p.peers.insert(real, to);
+        let peer = p.peers.entry(real).or_insert(Peer {
+            at: to,
+            answered: false,
+            may: UNANSWERED,
+        });
+        peer.at = to;
+        if let Some(limits) = &s.limits {
+            if peer.may == 0 {
+                return;
+            }
+            peer.may -= 1;
+            limits.all.went(packet.len());
+        }
         p.used = Instant::now();
-        let _ = p.socket.try_send_to(data, real);
+        // Straight to the socket, which never waits: tokio lets nothing out of a new one until it has looked at it,
+        // and the first datagram would be lost.
+        let _ = SockRef::from(&*p.socket).send_to(data, &real.into());
     }
 
-    fn open(all: &Rc<RefCell<HashMap<u16, Port>>>, s: &Shared, port: u16) -> Option<Port> {
+    fn open(
+        all: &Rc<RefCell<HashMap<u16, Port>>>,
+        s: &Shared,
+        port: u16,
+        taken: Option<Taken>,
+    ) -> Option<Port> {
         let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
         socket.set_nonblocking(true).ok()?;
         let _ = SockRef::from(&socket).set_recv_buffer_size(2 << 20);
@@ -304,6 +412,7 @@ impl Ports {
             peers: HashMap::new(),
             used: Instant::now(),
             task: task.abort_handle(),
+            _taken: taken,
         })
     }
 
@@ -351,11 +460,16 @@ async fn answers(
             });
             // An error is the answer of someone who is not there; the next one may be.
             let Ok(1) = came else { break };
-            let Some(said) = p.peers.get(&meta[0].addr) else {
+            let Some(peer) = p.peers.get_mut(&meta[0].addr) else {
                 continue;
             };
+            peer.may = ANSWERED;
+            let first = !std::mem::replace(&mut peer.answered, true);
+            if let Some(limits) = s.limits.as_ref().filter(|_| first) {
+                limits.answered();
+            }
             for data in buffer[..meta[0].len].chunks(meta[0].stride.max(1)) {
-                stack.datagram(*said, port, data);
+                stack.datagram(peer.at, port, data);
             }
             p.used = Instant::now();
         }

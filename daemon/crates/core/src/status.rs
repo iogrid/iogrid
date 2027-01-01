@@ -99,6 +99,9 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
             if !view.programs.is_empty() {
                 words += &format!("\nprograms: {}", view.programs);
             }
+            if !view.sharing.is_empty() {
+                words += &format!("\nshare my internet: {}", view.sharing);
+            }
             if !view.here.is_empty() {
                 // The installer looks for the first words.
                 words += &format!("\nrunning for customers: {}", view.here);

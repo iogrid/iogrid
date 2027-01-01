@@ -68,7 +68,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -257,6 +257,14 @@ fn interfaces() -> io::Result<Vec<Range>> {
         .collect())
 }
 
+/// Whether `ip` is an address of somebody on the public internet: no private
+/// one, no example, and none that carries an IPv4 address inside.
+fn is_public_v6(ip: Ipv6Addr) -> bool {
+    let [first, second, ..] = ip.segments();
+    let special = first == 0x2001 && (second < 0x200 || second == 0xdb8) || first == 0x2002;
+    first & 0xe000 == 0x2000 && !special
+}
+
 /// Why no home reaches `ip` for a customer, whichever home it is; `None` when
 /// that depends on the home, and then its [`EgressGuard`] says it.
 pub fn not_public(ip: IpAddr) -> Option<&'static str> {
@@ -318,6 +326,10 @@ pub trait Network: Send + Sync {
     async fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream>;
     /// The addresses of this machine's interfaces, each with its prefix length.
     fn interfaces(&self) -> io::Result<Vec<(Ipv4Addr, u8)>>;
+    /// The IPv6 addresses of this machine.
+    fn addresses_v6(&self) -> io::Result<Vec<Ipv6Addr>> {
+        Ok(Vec::new())
+    }
     /// The address of this machine that packets to `to` leave from.
     fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr>;
     /// The name of the interface that has this address.
@@ -374,6 +386,15 @@ impl Network for SystemNetwork {
 
     fn interfaces(&self) -> io::Result<Vec<(Ipv4Addr, u8)>> {
         interfaces()
+    }
+
+    fn addresses_v6(&self) -> io::Result<Vec<Ipv6Addr>> {
+        let all = if_addrs::get_if_addrs()?.into_iter();
+        let v6 = all.filter_map(|interface| match interface.ip() {
+            IpAddr::V4(_) => None,
+            IpAddr::V6(ip) => Some(ip),
+        });
+        Ok(v6.collect())
     }
 
     fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr> {
@@ -650,6 +671,25 @@ impl EgressGuard {
             way
         };
         (!self.goes_by(way, ip)).then_some("not_by_the_internet")
+    }
+
+    /// Whether the tunnel of a guest may come from `ip`, and packets of ours go there
+    /// before anybody has shown to be there. A guest says himself where he is, so he
+    /// could name what stands in this home. IPv6 counts here, unlike for what a guest
+    /// reaches: many phones have nothing else, and the home's own network is known by
+    /// this machine's addresses in it.
+    pub fn guest_may_be_at(&self, ip: IpAddr) -> bool {
+        let IpAddr::V6(ip) = ip else {
+            return self.refusal_for(For::Guests, ip).is_none();
+        };
+        // The largest network that a home gets.
+        let network = |ip: Ipv6Addr| ip.segments()[..3].to_vec();
+        let Ok(own) = self.network.addresses_v6() else {
+            return false;
+        };
+        self.no_yes(For::Guests).is_none()
+            && is_public_v6(ip)
+            && !own.into_iter().any(|own| network(own) == network(ip))
     }
 
     /// Whether packets to `ip` leave from the address `way` of this machine.
@@ -1202,6 +1242,7 @@ pub mod fake {
         pub hosts: HashMap<IpAddr, SocketAddr>,
         /// This machine's interfaces.
         pub interfaces: std::sync::Mutex<Vec<(Ipv4Addr, u8)>>,
+        pub addresses_v6: std::sync::Mutex<Vec<Ipv6Addr>>,
         /// Targets that are reached from another address than [`LOCAL`]; not
         /// at all with the address 0.0.0.0.
         pub other_ways: std::sync::Mutex<HashMap<Ipv4Addr, Ipv4Addr>>,
@@ -1256,6 +1297,10 @@ pub mod fake {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             Ok(self.interfaces.lock().unwrap().clone())
+        }
+
+        fn addresses_v6(&self) -> io::Result<Vec<Ipv6Addr>> {
+            Ok(self.addresses_v6.lock().unwrap().clone())
         }
 
         fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr> {
@@ -2739,6 +2784,49 @@ mod tests {
             assert_eq!(*network.lookups.lock().unwrap(), lookups, "{name}");
         }
         assert!(network.dialled.lock().unwrap().is_empty());
+    }
+
+    /// A guest says where his end of the tunnel is, and the home sends something there.
+    #[tokio::test]
+    async fn no_guest_is_looked_for_in_the_home() {
+        let (network, guard) = with_guests();
+        let provider = |home, part, one| Ipv6Addr::new(0x2a02, 1, home, part, 0, 0, 0, one);
+        *network.addresses_v6.lock().unwrap() = vec![provider(2, 3, 9), "fe80::9".parse().unwrap()];
+        assert!(guard.refresh().await);
+        let server = SERVER.to_string();
+        let (public, next_door) = (ip(PUBLIC), IpAddr::from(provider(3, 3, 1)));
+        for at in [public, next_door] {
+            assert!(guard.guest_may_be_at(at), "{at}");
+        }
+        for at in [provider(2, 3, 1), provider(2, 0xffff, 1)] {
+            assert!(!guard.guest_may_be_at(at.into()), "{at}");
+        }
+        for at in [
+            "192.168.1.1",
+            "172.20.10.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "224.0.0.251",
+            "255.255.255.255",
+            NEIGHBOURS[1],
+            &server,
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "ff02::fb",
+            "::ffff:192.168.1.1",
+            "64:ff9b::c0a8:101",
+            "2002:c0a8:101::1",
+            "2001:0:1::1",
+            "2001:db8::1",
+        ] {
+            assert!(!guard.guest_may_be_at(ip(at)), "{at}");
+        }
+        guard.let_guests(false);
+        for at in [public, next_door] {
+            assert!(!guard.guest_may_be_at(at), "{at}");
+        }
     }
 
     #[test]

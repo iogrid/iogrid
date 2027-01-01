@@ -9,7 +9,7 @@ use std::rc::Rc;
 use tokio::sync::Notify;
 
 use crate::packet::{self, DEVICE, HOME, MTU};
-use crate::tcp::{Segment, Tcp, Time, ACK, RST, SYN};
+use crate::tcp::{self, Segment, Tcp, Time, ACK, RST, SYN};
 
 /// More connections than any phone opens; what comes above is refused.
 const MOST_FLOWS: usize = 4096;
@@ -17,6 +17,8 @@ const MOST_FLOWS: usize = 4096;
 const TURN: usize = 32;
 /// Bytes of datagrams that wait for the device. What comes above is lost, as on any line that is full.
 const MOST_READY: usize = 1 << 20;
+/// The same for a guest, who gets only a part of the line.
+const MOST_READY_SMALL: usize = 128 << 10;
 
 /// The number of a connection. None is used twice.
 pub type FlowId = u64;
@@ -83,9 +85,31 @@ pub struct Stack {
     datagrams: u16,
     /// How long the tunnel takes there and back.
     pub rtt: Option<Time>,
+    /// What all connections together may let wait; None: each one as much as is good for it.
+    memory: Option<usize>,
 }
 
 impl Stack {
+    /// One for a guest. Nobody knows what he does with it, so it takes only so much memory.
+    pub fn small(memory: usize) -> Self {
+        Self {
+            memory: Some(memory),
+            ..Default::default()
+        }
+    }
+
+    /// What one connection may let wait.
+    fn share(&self) -> usize {
+        let share = |all| all / self.flows.len().max(1);
+        self.memory
+            .map_or(tcp::MOST, share)
+            .clamp(tcp::OUT_LEAST, tcp::MOST)
+    }
+
+    fn is_full(&self) -> bool {
+        self.ready_bytes >= self.memory.map_or(MOST_READY, |_| MOST_READY_SMALL)
+    }
+
     pub fn len(&self) -> usize {
         self.flows.len()
     }
@@ -188,7 +212,7 @@ impl Stack {
 
     /// A packet that belongs to no connection.
     pub fn reply(&mut self, packet: Vec<u8>) {
-        if self.ready_bytes < MOST_READY {
+        if !self.is_full() {
             self.ready_bytes += packet.len();
             self.ready.push_back(packet);
         }
@@ -196,7 +220,7 @@ impl Stack {
 
     /// A datagram for the device.
     pub fn datagram(&mut self, from: SocketAddrV4, port: u16, data: &[u8]) {
-        if self.ready_bytes >= MOST_READY {
+        if self.is_full() {
             return;
         }
         self.datagrams = self.datagrams.wrapping_add(1);
@@ -212,6 +236,7 @@ impl Stack {
 
     /// The other end has answered.
     pub fn accept(&mut self, id: FlowId, now: Time) -> bool {
+        let most = self.share();
         let Some(flow) = self.flows.get_mut(&id) else {
             return false;
         };
@@ -221,6 +246,7 @@ impl Stack {
             MTU - 40,
             rand::random(),
             self.rtt,
+            most,
         ));
         self.touched(id);
         true
@@ -236,7 +262,12 @@ impl Stack {
     }
 
     pub fn flow(&mut self, id: FlowId) -> Option<&mut Flow> {
-        self.flows.get_mut(&id)
+        let most = self.share();
+        let flow = self.flows.get_mut(&id)?;
+        if let Some(tcp) = &mut flow.tcp {
+            tcp.most = most;
+        }
+        Some(flow)
     }
 
     /// Something has changed in it: perhaps it has to send now.
@@ -249,7 +280,8 @@ impl Stack {
         }
     }
 
-    fn forget(&mut self, id: FlowId) {
+    /// Nothing is said about it. A greeting that is forgotten comes again.
+    pub fn forget(&mut self, id: FlowId) {
         if let Some(mut flow) = self.flows.remove(&id) {
             if self.by_key.get(&flow.key) == Some(&id) {
                 self.by_key.remove(&flow.key);

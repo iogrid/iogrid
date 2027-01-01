@@ -95,6 +95,8 @@ zeroize = "1"
 futures = { workspace = true }
 # Memory and processors of this machine. The scheduler reads the load with it.
 sysinfo = "0.32"
+# The network card behind an address.
+if-addrs = "0.13"
 
 [dev-dependencies]
 axum = { workspace = true }

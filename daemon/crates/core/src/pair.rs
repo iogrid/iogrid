@@ -157,6 +157,8 @@ pub async fn run_pair(
     if cfg.provider_id != answer.provider_id {
         iogrid_line::own_devices::choose(state_dir, false)
             .context("take back the yes to the devices of the owner before")?;
+        crate::sharing::no(state_dir)
+            .context("take back the yes of the owner before to people at the VPN")?;
     }
     // Nor has another one answered what the Mac asked the one before. Before its first account nobody was asked: then
     // it is his own word, with the command that installs it.
