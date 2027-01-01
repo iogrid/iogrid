@@ -67,8 +67,8 @@ const (
 // The account under which the program of ioGrid works as a service of the system (installer/install.sh).
 const provider = "iogrid"
 
-// As the service of a person it has the account of that person, and its programs of customers are started by root. Those
-// two are known by the name of their service.
+// The firewall knows that program by its service. As the one of a person it has the account of that person, its programs of
+// customers are started by root, and the number of its own account is that of many a container too (999).
 var providerGroups = []string{
 	"system.slice/iogridd.service",
 	"system.slice/iogrid-programs.service",
@@ -174,16 +174,20 @@ func (l *linux) wants(r routes) (wants, error) {
 	}
 	outside, inside := sides(links, r.card.index)
 	w := wants{tunnel: t.Index, fire: closed{own: r.own, outside: outside, inside: inside, account: -1, groups: groups(groupsDir)}}
+	account := -1
 	if u, err := user.Lookup(provider); err == nil {
-		if w.fire.account, err = strconv.Atoi(u.Uid); err != nil {
+		if account, err = strconv.Atoi(u.Uid); err != nil {
 			return wants{}, err
 		}
+	}
+	if _, err := os.Stat(groupsDir + "system.slice"); err != nil {
+		w.fire.account = account
 	}
 	from, err := ownAddresses(outside)
 	if err != nil {
 		return wants{}, err
 	}
-	w.routes, w.rules = ways(r, t.Index, w.fire.account, from)
+	w.routes, w.rules = ways(r, t.Index, account, from)
 	return w, nil
 }
 
@@ -228,7 +232,7 @@ func ways(r routes, tunnel, account int, from []netip.Prefix) (routes []netlink.
 		// What these fit jumps over our table. The rule at the end is where they land, so it is the first one there.
 		rule(family, pastOurs, unix.FR_ACT_NOP, nil)
 		rule(family, first, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Mark = mark })
-		if account >= 0 {
+		if account >= 0 { // it has the address of the card from the start, and so its UDP keeps its port
 			rule(family, first+1, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.UIDRange = netlink.NewRuleUIDRange(uint32(account), uint32(account)) })
 		}
 		// Connections from before have the address of the card. They end there, in the firewall, and the program hears it.

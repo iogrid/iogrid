@@ -883,32 +883,39 @@ func TestTheProgramOfIoGridGoesItsOwnWayOnLinux(t *testing.T) {
 		f := g.dig("10.66.77.77", 1)
 		g.take(f)
 
-		others := exec.Command("/proc/self/exe", "-test.run=^TestSomebodyAsks$", "-test.v")
-		others.Env = append(os.Environ(), "ASKS=1")
-		others.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 47112, Gid: 47112}}
-		if said, err := others.CombinedOutput(); err == nil {
-			t.Errorf("another account goes past the tunnel: %s", said)
-		}
-		as := func(what string, how *syscall.SysProcAttr) {
-			t.Helper()
+		asks := func(how *syscall.SysProcAttr) ([]byte, error) {
 			c := exec.Command("/proc/self/exe", "-test.run=^TestSomebodyAsks$", "-test.v")
 			c.Env, c.SysProcAttr = append(os.Environ(), "ASKS=1"), how
 			g.at("")
-			said, err := c.CombinedOutput()
-			if err != nil {
-				t.Errorf("%s: %s", what, said)
+			return c.CombinedOutput()
+		}
+		goesOut := func(who string, how *syscall.SysProcAttr) {
+			t.Helper()
+			if said, err := asks(how); err != nil {
+				t.Errorf("%s: %s", who, said)
 			}
 			if seen := g.at(">" + site); len(seen) == 0 || !strings.HasPrefix(seen[0], "tcp "+home4+">") {
-				t.Errorf("%s: %s", what, seen)
+				t.Errorf("%s: %s", who, seen)
 			}
 		}
-		as("its account", &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: account, Gid: account}})
+		staysIn := func(who string, number uint32) {
+			t.Helper()
+			said, err := asks(&syscall.SysProcAttr{Credential: &syscall.Credential{Uid: number, Gid: number}})
+			if seen := g.at(">" + site); err == nil || len(seen) > 0 {
+				t.Errorf("%s goes past the tunnel: %s, %s", who, seen, said)
+			}
+		}
+		staysIn("another account", 47112)
+		its := &syscall.Credential{Uid: account, Gid: account}
 		if groupError != nil {
+			goesOut("its account", &syscall.SysProcAttr{Credential: its})
 			t.Skip("no service here: ", groupError)
 		}
+		staysIn("who has its number and no more, as a container can", account)
 		group, err := os.Open(folder)
 		ok(t, err)
-		as("its service", &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(group.Fd())})
+		goesOut("its service", &syscall.SysProcAttr{Credential: its, UseCgroupFD: true, CgroupFD: int(group.Fd())})
+		goesOut("its service under another account", &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(group.Fd())})
 		if !g.l.holds(f.r) {
 			t.Error("it does not hold any more")
 		}

@@ -29,8 +29,8 @@ type closed struct {
 	own     netip.Addr
 	outside []int    // the cards behind which another network begins
 	inside  []string // those that end in this computer
-	account int      // of ioGrid's program, or -1
-	groups  []group  // its services
+	groups  []group  // the services of ioGrid's program
+	account int      // of that program where there are no such groups, or -1
 }
 
 var (
