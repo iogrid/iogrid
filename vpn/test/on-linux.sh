@@ -47,7 +47,7 @@ network() {
   ip -o link | awk -F': ' '{print $2}'
   nft list ruleset
   stat -c '%N %a %U %i' /etc/resolv.conf; cat /etc/resolv.conf; ls /etc/resolv.conf*
-  if has resolvectl; then resolvectl dns; resolvectl domain; fi 2>&1
+  if has resolvectl; then resolvectl dns | sort; resolvectl domain | sort; fi 2>&1 # the newest ones change the order
 }
 watch() { # <file> <filter>
   tcpdump -nn -i "$card" -l "$2" >"build/$1" 2>build/tcpdump.txt &
@@ -331,7 +331,8 @@ check "only the number is left" is "$(ls -A /var/lib/iogrid-vpn)" state.json
 "build/iogrid-vpn-$kind" install; hash -r; until_ off
 check "installed again: the same number, and off" is "$(number) $(field state)" "$was off"
 iogrid-vpn uninstall --forget; check "uninstalled, with the number" is $? 0
-find /etc /usr/local /usr/lib/systemd /run /var/lib /var/log -iname '*iogrid*vpn*' 2>/dev/null >build/left.txt
+# Until version 255 systemd leaves an empty folder for each closed service in a place of its own, until the next start.
+find /etc /usr/local /usr/lib/systemd /run /var/lib /var/log -path /run/systemd/propagate -prune -o -iname '*iogrid*vpn*' -print 2>/dev/null >build/left.txt
 check "no file is left" test ! -s build/left.txt; cat build/left.txt
 check "no process is left" is "$(pgrep -f 'iogrid-vpn serve$' | wc -l)" 0
 

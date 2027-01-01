@@ -2,7 +2,7 @@
 # The trial of the VPN in a whole Linux of its own (QEMU), which is gone afterwards: nothing changes on this machine, and
 # no root is needed. It is an arm64 one, emulated in software; all of it takes up to an hour.
 #
-#   on-qemu.sh <debian|ubuntu|ubuntu-22|ubuntu-26|alma-9|alma-10|alpine> [what root does there, in vpn/; test/on-linux.sh if nothing]
+#   on-qemu.sh <debian|ubuntu|ubuntu-22|ubuntu-26|alma-9|alma-10|fedora|alpine> [what root does there, in vpn/; test/on-linux.sh if nothing]
 #
 # Needed: qemu-system-aarch64 with its firmware, mtools, curl, python3, go and the internet.
 set -euo pipefail
@@ -32,6 +32,8 @@ alma-9) image=$alma/9/cloud/aarch64/images/AlmaLinux-9-GenericCloud-9.9-20261130
   sum=8ca1c56cf119a8ace6e3cd2cbde42b9e71de6c60a2dd973ccce522137c00a0a2 ;;
 alma-10) image=$alma/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-10.3-20261207.0.aarch64.qcow2
   sum=9c852bb1b5cedd205e267f160fb2ecfedcd179b68df78dfda69b1d291b5c8135 ;;
+fedora) image=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2
+  sum=1632acc8bc14d45b6c9596a0acc71b070d3748d1abdcf1a519be5c983bb0286c ;;
 alpine) image=https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-aarch64-cloudinit-r0.qcow2
   sum=159a1f9902105e22e678798c7a5ab841c20373db275d5465ad7d9cef5b051673ade25f374c1a1c63ce7d75dd1f9e09b4b58158df9ad6a2a2582daa50ec48c8f1 ;;
 *) echo "on-qemu.sh: which Linux?" >&2; exit 2 ;;

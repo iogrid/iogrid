@@ -121,8 +121,9 @@ ioGrid's program of a person begins its connections with the address of the tunn
 - **Nobody reaches this computer from the internet** while it is on, not even by ssh, and no web server on it answers outside. Its own network reaches it as before.
 - **A container with a card of its own in the home network** (macvlan, or a virtual machine on a bridge over the card) is another computer for us. It goes out as before.
 - **ioGrid's program of a person has no IPv6** while it is on. As a service of the system it has.
-- **An update while it is on** takes the tunnel away for two or three seconds, and the computer is on its own connection for that time.
+- **An update while it is on** takes the tunnel away for some seconds, and the computer is on its own connection for that time.
 - **When ioGrid's program starts while it is on**, what it asks in its first second may go into the tunnel.
+- **A program of a person can go past it on purpose:** whoever starts a service named `iogridd` of their own is taken for ioGrid's program.
 - **Names that only the router knows** are not found. They are asked in the tunnel.
 - **Another VPN** is known by its card (WireGuard, tun). One of another kind is not, and then nothing but our tunnel goes out.
 - **`/etc/resolv.conf` that nobody can change** (`chattr +i`) and no systemd-resolved: it does not go on.
