@@ -52,7 +52,7 @@ the files in the folder `update` of the volume.
 ## What it does not do
 
 - **Not against somebody who wants to get out.** A container beside it that has `NET_ADMIN` or `NET_RAW` (Docker gives the
-  second one by itself) can send packets that no firewall of an address sees. The guide drops it: `cap_drop: [ALL]`.
+  second one by itself) can send packets that no firewall of an address sees. The guide drops it: `cap_drop: [NET_RAW]`.
 - Names of neighbouring containers are not known in it: our name server answers, not Docker's.
 - The home network can be reached, as on every computer with our VPN. A published port answers there, and not to the internet.
 - IPv6 goes nowhere.
