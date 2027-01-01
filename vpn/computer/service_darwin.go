@@ -63,7 +63,7 @@ func Install() error {
 	if err := stop(); err != nil {
 		return err
 	}
-	return run("", "/bin/launchctl", "bootstrap", "system", plist)
+	return start()
 }
 
 // Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it loses what is
@@ -80,11 +80,27 @@ func Uninstall(forget bool) error {
 	if err == nil {
 		err = s.release()
 	}
-	err = errors.Join(err, removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
+	if err != nil {
+		// The rules of the firewall may still stand, and without this program nobody would take them away. The service goes
+		// on trying.
+		return errors.Join(errors.New("the network is not as it was yet, so the VPN stays on this computer, switched off; try again"), err, rest(Folder), start())
+	}
+	err = errors.Join(removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
 	if forget {
 		return errors.Join(err, os.RemoveAll(Folder))
 	}
 	return errors.Join(err, rest(Folder))
+}
+
+// start has to ask more than once: for a moment after the end of a service macOS may refuse to start it again.
+func start() (err error) {
+	for range 10 {
+		if err = run("", "/bin/launchctl", "bootstrap", "system", plist); err == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return err
 }
 
 // stop waits until the service has ended.

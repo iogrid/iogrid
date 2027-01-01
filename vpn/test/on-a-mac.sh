@@ -267,7 +267,11 @@ sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; 
 
 part "uninstall while it is on"
 number() { sudo sed -E 's/.*"number":"([0-9]*)".*/\1/' "/Library/Application Support/iogrid-vpn/state.json" | shasum; }
-was=$(number); iogrid-vpn on "$first"; sudo cat /var/log/iogrid-vpn.log >build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
+was=$(number); iogrid-vpn on "$first"; sudo cat /var/log/iogrid-vpn.log >build/service.log
+token="/Library/Application Support/iogrid-vpn/firewall"; sudo rm "$token"; sudo mkdir -p "$token/in-its-place" # it cannot be taken away
+sudo iogrid-vpn uninstall; check "what cannot be put back: it says so" is $? 1; sleep 1
+check "and the program stays" is "$(field state)" off
+sudo rm -r "$token"; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/gone.txt; check "everything is as before" diff build/before.txt build/gone.txt
 check "only the number is left" is "$(sudo ls /Library/Application\ Support/iogrid-vpn)" state.json
