@@ -29,6 +29,9 @@ field() { iogrid-vpn status --json | sed -E "s/.*\"$1\":\"?([^\",}]*).*/\1/"; }
 comes() { # <seconds> <state and reason>: waits for them
   local n; for ((n = 0; n < $1 * 2; n++)); do [ "$(field state) $(field reason)" = "$2" ] && echo "after $((n / 2)) s" && return; sleep 0.5; done; return 1
 }
+own_connection() { [ "$(field state) $(field since)" = "connecting " ] && [ -n "$(field reason)" ]; } # it is wanted, and for now it is not there
+our_rules() { sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null; } # in the firewall
+serves() { sudo pkill "-$1" -f 'io.iogrid.vpn serve'; }
 me=$(id -un)
 card=$(route -n get default | awk '/interface:/{print $2}'); router=$(route -n get default | awk '/gateway:/{print $2}')
 # Everything about the network that the VPN might change.
@@ -203,12 +206,12 @@ checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port
   wants=$(sudo pfctl -E 2>&1 | awk '/^Token/{print $3}'); } # pf is off while nobody wants it
 signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; sudo pfctl -X "$wants" 2>/dev/null; }
 page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
-checks_in
 # The network card stays the same, so only somebody who wants something finds the tunnel silent.
-{ for n in {1..30}; do curl -s -m 2 http://example.com/ >/dev/null; sleep 1; done; } & wants_out=$!
-check "it is on, and the hotel begins: it says so" comes 60 "connecting sign_in"; iogrid-vpn status; kill $wants_out 2>/dev/null
+wants_out() { { for _ in {1..90}; do curl -s -m 2 http://example.com/ >/dev/null; sleep 1; done; } & wanting=$!; }
+checks_in; wants_out
+check "it is on, and the hotel begins: it says so" comes 60 "connecting sign_in"; iogrid-vpn status; kill $wanting 2>/dev/null
 check "the page of the hotel opens" page
-check "nothing of ours is in the firewall" is "$(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)" ""
+check "nothing of ours is in the firewall" is "$(our_rules)" ""
 signs_in; check "signed in: it goes on by itself" comes 40 "on "
 read -r again _ < <(asks "$me"); check "not at the own address" isnt "$again" "$home"
 iogrid-vpn off; checks_in; begun=$(now); iogrid-vpn on "$second"; echo "exit $? after $(since "$begun")"
@@ -216,15 +219,44 @@ check "switched on in the hotel: it says so" is "$(field state) $(field reason)"
 check "the page of the hotel opens" page
 iogrid-vpn off; check "off in the hotel" is "$? $(field state)" "0 off"; iogrid-vpn on "$second"
 signs_in; check "signed in: it goes on by itself" comes 40 "on "
-kill $hotel; awk '{print $6, $7, $9}' build/hotel.log | sort | uniq -c
+
+part "a network that stops the tunnel once, and has a page for good"
+checks_in; wants_out; check "the tunnel is stopped: it says so" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
+# From now on it stops nothing any more, and still answers in the place of every website without https, Apple's page too.
+printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port 80 -> 127.0.0.1 port 8099' \
+  "pass out on $card route-to (lo0 127.0.0.1) inet proto tcp from any to any port 80" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null
+check "its page is still there" page
+check "the VPN goes on all the same" comes 45 "on "; sleep 10; check "and stays" is "$(field state)" on
+check "a page without https is not that of the hotel" grep -q 'Example Domain' <(curl -s -m 8 http://example.com/)
+read -r again _ < <(asks "$me"); check "not at the own address" isnt "$again" "$home"
+signs_in; kill $hotel; awk '{print $6, $7, $9}' build/hotel.log | sort | uniq -c
+
+part "a hotel that says nothing any more for two minutes"
+falls_silent() { printf '%s\n' "block drop on $card inet proto { tcp udp } all" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
+checks_in; wants_out; check "its page first" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
+falls_silent; begun=$(now)
+for _ in 1 2 3 4; do sleep 30; check "after $(since "$begun") it still tries, and this Mac is on its own connection" own_connection; done
+check "nothing of ours is in the firewall" is "$(our_rules)" ""; iogrid-vpn status
+signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "
+read -r again _ < <(asks "$me"); check "not at the own address" isnt "$again" "$home"
+checks_in; wants_out; check "the hotel once more" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null; falls_silent; sleep 40
+iogrid-vpn off; check "the person ends it" is "$? $(field state)" "0 off"; signs_in; sleep 15; check "and then it stays off" is "$(field state)" off
+
+part "asleep at one place, awake at another"
+# No sleep of the whole Mac: the service alone stands still, and the clock on the wall goes on.
+python3 -m http.server 8099 --bind 127.0.0.1 --directory build/hotel >build/hotel.log 2>&1 & hotel=$!
+iogrid-vpn on "$second"; serves STOP; checks_in; sleep 20; serves CONT; wants_out
+check "awake in a hotel: it says so" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
+serves STOP; signs_in; sleep 20; serves CONT
+check "awake at home: it goes on at once" comes 8 "on "; kill $hotel
 
 part "kill -9"
 rm -f build/stop; begun=$(now); there=$two; look "$begun" >build/kill.txt & sleep 1
-sudo pkill -9 -f 'io.iogrid.vpn serve'; for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do sleep 1; [ "$(field state)" = on ] && break; done
+serves 9; for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do sleep 1; [ "$(field state)" = on ] && break; done
 sleep 2; touch build/stop; wait %% 2>/dev/null
 echo "what a website saw, killed at 1 s: $(looked build/kill.txt)"
 check "it goes on by itself" is "$(field state)" on
-sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 0.3; read -r back _ < <(asks "$me"); check "killed again: the own internet is there at once" same "$back" "$home"
+serves 9; sleep 0.3; read -r back _ < <(asks "$me"); check "killed again: the own internet is there at once" same "$back" "$home"
 sleep 3; iogrid-vpn status
 check "and it stays off" is "$(field state) $(field reason)" "failed interrupted"
 network >build/killed.txt; check "everything is as before" diff build/before.txt build/killed.txt
@@ -248,10 +280,10 @@ network >build/off.txt; check "everything is as before" diff build/before.txt bu
 
 part "the folder of the service is deleted while it is on"
 mine="/Library/Application Support/iogrid-vpn"
-iogrid-vpn on "$first"; sudo rm -r "$mine"; iogrid-vpn off; check "off" is "$? $(field state)" "0 off"
+iogrid-vpn on "$first"; sudo rm -r "$mine"; iogrid-vpn off; check "off" is "$? $(field state)" "0 off"; sleep 1
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/folder.txt; check "everything is as before" diff build/before.txt build/folder.txt
-iogrid-vpn on "$first"; sudo rm -r "$mine"; sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 3
+iogrid-vpn on "$first"; sudo rm -r "$mine"; serves 9; sleep 3
 read -r back _ < <(asks "$me"); check "killed in that state: the own address too" same "$back" "$home"
 check "it is off, as a new computer" is "$(field state)" off
 grep -q '^Enabled' build/before.txt || sudo pfctl -d 2>/dev/null # its token was in the folder
@@ -267,18 +299,41 @@ check "a connection from before is still there" grep -q '^HTTP/1.1' <(echo "$ans
 check "the other one has its route as before" grep -q feth77 <(route -n get 203.0.113.1)
 sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; sleep 1
 
+part "an update for a service that hangs, and the new one does not start"
+new=build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)
+iogrid-vpn on "$first"; sudo launchctl disable system/io.iogrid.vpn; serves STOP
+begun=$(now); sudo "$new" install; check "it says so" is $? 1; echo "after $(since "$begun")"
+check "no service runs" is "$(pgrep -f 'io.iogrid.vpn serve' | wc -l | tr -d ' ')" 0
+read -r back _ < <(asks "$me"); check "this Mac has its own internet" same "$back" "$home"
+network >build/update.txt; check "everything is as before" diff build/before.txt build/update.txt
+sudo launchctl enable system/io.iogrid.vpn; sudo "$new" install; check "the next one" is $? 0
+check "goes on where the old one was" comes 20 "on "
+
+part "as after a restart of the Mac"
+# A real one ends this trial. So launchd ends the service and starts it as it does then, and in between the run of the
+# system becomes another one.
+sudo launchctl bootout system/io.iogrid.vpn; for n in 1 2 3 4 5 6 7 8 9 10; do sudo launchctl print system/io.iogrid.vpn >/dev/null 2>&1 || break; sleep 0.5; done
+network >build/ended.txt; check "the service has ended, and everything is as before" diff build/before.txt build/ended.txt
+sudo sed -i '' -E 's/"boot":"[^"]*"/"boot":"the one before"/' "$mine/state.json"
+sudo launchctl bootstrap system /Library/LaunchDaemons/io.iogrid.vpn.plist; sleep 3; iogrid-vpn status
+check "it runs, and it is off" is "$(field state) $(field reason)" "off "
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
+network >build/restarted.txt; check "everything is as before" diff build/before.txt build/restarted.txt
+
 part "uninstall while it is on"
 number() { sudo sed -E 's/.*"number":"([0-9]*)".*/\1/' "/Library/Application Support/iogrid-vpn/state.json" | shasum; }
 was=$(number); iogrid-vpn on "$first"; sudo cat /var/log/iogrid-vpn.log >build/service.log
 token="/Library/Application Support/iogrid-vpn/firewall"; sudo mv "$token" build/token; sudo mkdir -p "$token/in-its-place" # it cannot be taken away
 sudo iogrid-vpn uninstall; check "what cannot be put back: it says so" is $? 1; sleep 1
-check "and the program stays" is "$(field state)" off
-sudo rm -r "$token"; sudo mv build/token "$token"; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
+check "and the program stays, and says so too" is "$(field state) $(field reason)" "failed broken"
+sudo rm -r "$token"; sudo mv build/token "$token"; check "nothing is in the way any more: off" comes 10 "off "; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/gone.txt; check "everything is as before" diff build/before.txt build/gone.txt
 check "only the number is left" is "$(sudo ls /Library/Application\ Support/iogrid-vpn)" state.json
-sudo "build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)" install; sleep 1
+check "without its key, and without the code of a month" sudo grep -qE '^\{"number":"[0-9]{16}"\}$' "$mine/state.json"
+sudo "$new" install; sleep 1
 check "installed again: the same number, and off" is "$(number) $(field state)" "$was off"
+iogrid-vpn on "$first"; check "and our server takes its new key" is "$? $(field state)" "0 on"
 sudo iogrid-vpn uninstall --forget; check "uninstalled, with the number" is $? 0
 find /Library /usr/local /var/run /var/log -iname '*iogrid*vpn*' -o -iname '*iogrid.vpn*' 2>/dev/null >build/left.txt
 check "no file is left" test ! -s build/left.txt; cat build/left.txt
@@ -287,8 +342,8 @@ check "no process is left" is "$(pgrep -f io.iogrid.vpn | wc -l | tr -d ' ')" 0
 part "what the service has said"
 cat build/service.log
 check "no place is in it" is "$(grep -c -E -- "$first|$second" build/service.log)" 0
-# Each run of the service knows only its own last line, and it was killed twice.
-check "it does not repeat itself" test "$(awk '{$1 = $2 = ""; n += $0 == was; was = $0} END {print n + 0}' build/service.log)" -le 2
+# Each run of the service knows only its own last line, and it was killed three times while it was on.
+check "it does not repeat itself" test "$(awk '{$1 = $2 = ""; n += $0 == was; was = $0} END {print n + 0}' build/service.log)" -le 3
 part "$bad wrong"
 echo "$bad wrong" >build/result.txt
 [ "$bad" = 0 ]

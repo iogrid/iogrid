@@ -65,7 +65,10 @@ left() {
 }
 # What a paid month belongs to. Never print it. The stand-in has none.
 its_number() { sudo plutil -extract number raw "$folder/state.json" 2>/dev/null || true; }
-only_the_number_is_there() { [ "$(sudo ls -A "$folder" 2>/dev/null)" = state.json ] && [ "$(sudo stat -f %Su:%Lp "$folder/state.json")" = root:600 ]; }
+only_the_number_is_there() {
+    [ "$(sudo ls -A "$folder" 2>/dev/null)" = state.json ] && [ "$(sudo stat -f %Su:%Lp "$folder/state.json")" = root:600 ] &&
+        sudo grep -qE '^\{"number":"[0-9]{16}"\}$' "$folder/state.json"
+}
 # The menu notes that once.
 has_opened() { [ "$(defaults read org.iogrid.statusbar opened 2>/dev/null)" = 1 ]; }
 
@@ -121,11 +124,19 @@ says on
 
 part "an update that macOS does not let start"
 sudo launchctl disable system/io.iogrid.vpn
+if [ -n "${ARM64:-}" ]; then
+    # Nor does the old one end as it should, so its rules are still in the firewall.
+    check "the VPN is on" soon state_is on
+    sudo pkill -STOP -f 'io.iogrid.vpn serve'
+fi
 sudo installer -pkg installer/macos/vpn/dist/iogrid-vpn.pkg -target / && failed=0 || failed=1
 check "the installer says that it has failed" [ "$failed" = 1 ]
 check "and that the VPN does not run now" grep -q 'iogrid-vpn. The VPN does not run now' /var/log/install.log
 check "so it is" not vpn_runs
-if [ -n "${ARM64:-}" ]; then check "and this Mac goes out as before" goes_out_at_home; fi
+if [ -n "${ARM64:-}" ]; then
+    check "and this Mac goes out as before" goes_out_at_home
+    check "as it has said" grep -q 'this computer is on its own connection' /var/log/install.log
+fi
 sudo launchctl enable system/io.iogrid.vpn
 put installer/macos/vpn/dist/iogrid-vpn.pkg
 check "the next one starts it" soon vpn_runs
