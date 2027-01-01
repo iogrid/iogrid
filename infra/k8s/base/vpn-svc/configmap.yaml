@@ -19,3 +19,5 @@ data:
   IOGRID_VPN_MONTH_SOLD: "true"
   # The direct way between a person's own devices and their own computer (docs/contracts/vpn-way-v1.md).
   VPN_DIRECT: "off"
+  # Homes whose owners share their internet are places of the VPN for others (ADR 0033). Only together with VPN_DIRECT.
+  VPN_HOMES: "off"

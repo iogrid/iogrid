@@ -54,6 +54,16 @@ type words struct {
 	Home   string `json:"home,omitempty"`
 	Why    string `json:"why,omitempty"`
 	Direct *bool  `json:"direct,omitempty"`
+
+	// Guests: whom a home may have let in; Shares: we bring guests to a home like this one; Guest: this one is a guest;
+	// Takes: how many a home lets in now; OnlyGuests: it is not there for its owner's own devices; Waits: why it lets
+	// in none although its owner has said yes.
+	Guests     *[]string `json:"guests,omitempty"`
+	Shares     bool      `json:"shares,omitempty"`
+	Guest      bool      `json:"guest,omitempty"`
+	Takes      int       `json:"takes,omitempty"`
+	OnlyGuests bool      `json:"only_guests,omitempty"`
+	Waits      string    `json:"waits,omitempty"`
 }
 
 type homeHere struct {
@@ -81,6 +91,10 @@ func (h *Hub) Mount(r chi.Router) {
 		r.Post("/internal/v1/vpn/accounts/{account}/device-codes", h.newCode)
 		r.Get("/internal/v1/vpn/accounts/{account}/devices", h.list)
 		r.Delete("/internal/v1/vpn/accounts/{account}/devices/{id}", h.remove)
+		if h.cfg.Guests != nil {
+			r.Delete("/internal/v1/vpn/accounts/{account}/homes/{id}/guests", h.stopSharing)
+			r.Get("/internal/v1/vpn/accounts/{account}/shared", h.shared)
+		}
 	})
 	h.MountOff(r)
 }
@@ -148,6 +162,9 @@ func (h *Hub) way(w http.ResponseWriter, r *http.Request) {
 
 func (h *Hub) who(r *http.Request) (*line, error) {
 	token := svcauth.Bearer(r.Header)
+	if rest, ok := strings.CutPrefix(token, guestToken); ok {
+		return h.guest(r.Context(), token, rest)
+	}
 	rest, ok := strings.CutPrefix(token, deviceToken)
 	if !ok {
 		id, err := h.cfg.Home(r.Context(), token)
@@ -161,7 +178,8 @@ func (h *Hub) who(r *http.Request) (*line, error) {
 		if is.Owner == "" {
 			return nil, providerauth.ErrInvalid // nobody's computer has no devices
 		}
-		return &line{home: true, id: id, credential: token, account: is.Owner, barred: h.bars(is.Owner, is), ready: make(chan struct{}, 1)}, nil
+		return &line{home: true, id: id, credential: token, account: is.Owner, address: caller(r), barred: h.bars(is.Owner, is),
+			country: strings.ToLower(is.Country), ready: make(chan struct{}, 1)}, nil
 	}
 	id, _, _ := strings.Cut(rest, "_")
 	d, err := h.cfg.Store.Device(r.Context(), id)
@@ -195,6 +213,7 @@ func (l *line) hello(ctx context.Context) error {
 		if l.key, err = key(said.Key); err != nil {
 			return err
 		}
+		l.wants, l.onlyGuests, l.waits = min(max(said.Takes, 0), mostTakes), said.OnlyGuests, why(said.Waits)
 	}
 	if said.T != want {
 		return fmt.Errorf("way: it is a %s and says %q", want, said.T)
@@ -222,6 +241,16 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 			return err
 		}
 		h.introduce(l, said.Home)
+	case (said.T == "takes" || said.T == "stopped") && l.home:
+		if err := l.asks.Wait(ctx); err != nil {
+			return err
+		}
+		if said.T == "stopped" {
+			h.homeStopped(ctx, l)
+		} else {
+			h.ownDevices(l, !said.OnlyGuests)
+			h.homeTakes(ctx, l, said.Takes, said.Waits)
+		}
 	case said.T == "no" && l.home:
 		// The home does not let it in: another key than before stands behind the name of the device.
 		h.mu.Lock()
@@ -401,7 +430,7 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 		}
 		shown = append(shown, s)
 	}
-	homes := h.homesOf(account)
+	homes := h.homesOf(&line{account: account})
 	h.mu.Unlock()
 	answer(w, http.StatusOK, map[string]any{"devices": shown, "homes": homes, "not_offered_in": h.cfg.NotOfferedIn})
 }

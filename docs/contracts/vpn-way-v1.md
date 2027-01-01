@@ -18,6 +18,7 @@ Why it is so: [ADR 0024](../adr/0024-the-vpn-on-the-direct-way.md). The tests of
 | `POST /v1/vpn/devices` with `{"code","name","public_key"}` | the device | `201 {"device","name","credential"}`; `404`: no such code; `409`: ten devices already |
 | `GET /internal/v1/vpn/accounts/{account}/devices` | our own services | `devices`: name, last seen, here or not, directly or not; `homes`: the computers that are here; `not_offered_in`: countries |
 | `DELETE /internal/v1/vpn/accounts/{account}/devices/{id}` | our own services | `204`; everything of the device ends at once |
+| `POST /v1/vpn/sessions/home`; `GET …/accounts/{account}/shared`; `DELETE …/accounts/{account}/homes/{id}/guests` | | somebody else's home, section 7 |
 | `DELETE /internal/v1/vpn/accounts/{account}` | our own services, when somebody leaves | `204`; all devices and codes of the account end at once. This route is there also while the rest is switched off |
 
 The device makes its WireGuard key itself; the private half never leaves it. We keep the credential as a hash.
@@ -41,16 +42,19 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 
 | `t` | From | Fields | Meaning |
 |---|---|---|---|
-| `home` | home | `v` = 1, `key`, `version` | Its first words. `key` is its public WireGuard key |
-| `device` | device | `v` = 1 | Its first words |
-| `welcome` | us | `stun`; to a home `devices`, to a device `homes` | `devices`: the ids of all that may come in; whoever is not among them is out at once, also directly. It may come again at any time. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer |
+| `home` | home | `v` = 1, `key`, `version`, `takes`, `only_guests`, `waits` | Its first words. `key` is its public WireGuard key. `takes`: how many guests it lets in now (section 7); none when it does not say so. `only_guests`: its owner has not said yes to the own devices, and they do not see this home. `waits`: its owner has said yes to guests and it lets in none now, because it runs on its `battery`, is `elsewhere`, has used up the `month`, is `paused`, or `looks` which network this is |
+| `device` | device, guest | `v` = 1 | Its first words |
+| `welcome` | us | `stun`; to a home `devices`, `guests`, perhaps `why` and `shares`, to a device `homes` | `devices`, `guests`: the ids of all that may come in; whoever is not among them is out at once, also directly. `why` = `not_offered`: this home is brought to nobody, because of where it stands. `shares` = true: a home that `takes` guests gets some; missing: we bring nobody to any home yet, or not to this one. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer. A `welcome` may come again at any time |
 | `homes` | us → device | `homes` | It has changed |
 | `connect` | device | `home`; without it the only one | Introduce me. It may come right behind the first words |
-| `meet` | us → both | `conn`, `key`, `psk`; to the home `device` and `name`, to the device `home` | The introduction, section 3 |
+| `meet` | us → both | `conn`, `key`, `psk`; to the home `device` and `name`, or `device` and `guest` = true, to the device `home` | The introduction, section 3 |
 | `no` | us → device | `why`: `home_away`, `refused`, `not_offered` | `not_offered`: the computer stands in one of the countries above |
 | `no` | home | `conn`, `why` | It does not let this one in |
 | `way` | home | `conn`, `direct` | For the owner's page |
-| `removed` | us → home | `device` | Its owner has removed it: end all of it |
+| `removed` | us → home | `device` | Its owner has removed it, or the connection of this guest is over: end all of it |
+| `takes` | home | `takes`, `only_guests`, `waits` | So many guests from now on, whether only they, and why none. Without `takes`, or 0: none, and those who are there are out |
+| `stop` | us → home | | The owner has said no to guests on our website. The home ends them, writes the no down and says `stopped` |
+| `stopped` | home | | It is written down. Until then a `takes` does not count |
 | `gone` | us | `conn`, `why` = `removed` | This introduction has ended |
 
 **Binary** is packets for the other end of an introduction: `conn` (4 bytes), then for each packet its length (2 bytes) and the packet; all numbers with the high byte first; at most 64 KB. We pass a message on only between the two ends of `conn`. Who sends more than 25 Mbit/s waits; nothing is thrown away for that. When 256 KB wait for a slow end, what comes then is lost, as on any line that is full.
@@ -135,22 +139,41 @@ We keep a device's name, its public key, the hash of its credential, when it was
 
 ## 7. Somebody else's home as the exit
 
-Not offered: a device is only brought to a computer of its own account. With one's own home there is nobody to hide from, so the choice below does not exist there.
+Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest** is somebody at the VPN who goes out through a home that is not theirs. To the home's program it is a second kind of visitor on the same line: what sections 3 to 5 say holds for a guest as well, and the program of the device needs nothing new.
 
-**With somebody else's home two wishes pull apart.** On the direct way its owner sees the internet address of the customer *and* the addresses that are visited. Through us the owner sees only the second, and we see only the first, because the packets are sealed between the two ends. Direct stays the rule. **"Hide my address from the owner"** is a choice of the customer, which costs speed and is said so:
+**Switched on** with `VPN_HOMES=on` at vpn-svc, only together with `VPN_DIRECT`; it is off. While it is off a home may say `takes`, and nothing comes of it.
 
-- The customer chooses it before the first packet, and it holds until it is changed. The page says in both cases who sees what.
-- A device with this choice tells the home none of its addresses, asks no STUN server and opens no socket for the direct way. Our introduction tells the home that there will be no direct way, and says nothing about the device that would give it away.
+| Call | Who | |
+|---|---|---|
+| `POST /v1/vpn/sessions/home` with `{"api_key","client_public_key","region"}` | the app of the guest | `201 {"session_id","credential","region","expires_at","quota_state"}`. `region`: a country, two letters, or nothing for anywhere. It lets in whom `POST /v1/vpn/sessions/mobile` lets in, and refuses with the same answers; `503`, `no_provider`: no home has a place now |
+| `GET /internal/v1/vpn/accounts/{account}/shared` | our own services | `homes`: `[{"id","takes","guests","waits"}]`, the computers that are here and whose owner shares; `not_offered_in`; `minutes`, `needs_minutes`, `days`, `enough`: how long the computers of this account were there for others in the last days, as it is counted below, and whether that gives the month for nothing |
+| `DELETE /internal/v1/vpn/accounts/{account}/homes/{id}/guests` | our own services, for the owner's page | `204`: the owner shares no more. All guests are out at once. If the computer is away, it hears `stop` when it comes |
+
+**The credential** is for the line of section 2, for this one home and for one day, and the guest's app shows it there as a device shows its own. We keep it as a hash, in a row beside that of the connection in `vpn_sessions`, until the connection is over. One customer has three of them at the same time: a fourth ends the oldest at once, because a home has few places.
+
+**What a guest is told:** one home, whose `id` is the number of the guest's own connection. So it never learns which computer it is, nor that two guests are at the same one. `GET /v1/vpn/sessions/{id}` and the list of a customer's connections leave the computer, its key and its addresses empty for a guest. `homes: []`: the home is away for a moment. `gone` with `removed`, or `401`: this connection is over, and the app asks for a new one. What it can recognise is the home's public key: it is the same for all guests and on every day.
+
+**What a home is told:** `meet` with `guest` = true, the number of the connection as `device`, the guest's public key for this, and no name. The guest's app makes a new key for each connection if it does not want to be recognised. A home remembers no guest's key.
+
+**Where nobody is brought:** to a home that stands in one of the countries of section 1, or in one that we do not know; whose owner has paused it; that an administrator has stopped; whose internet connection counts as one of a data center (`waits` is then `datacenter`; one that nobody can tell is taken); that is full; or whose owner has said no on the website, until the computer has written that down. We look once a minute, and whatever is no longer so ends the guests who are there. We choose the one with the fewest guests; those last that were reached only through us, and after them those through which nobody has got out yet.
+
+**What counts as time for others.** Our server itself comes as a guest now and then: `meet` with `guest` = true, like any other, through us and never on the direct way. It opens the page of a large website and goes again, after 15 seconds at the latest. Meanwhile it has one of the places, and the owner's page shows one guest more. Time counts from the yes on, once somebody has got out: such a visit, or a guest who stays for five minutes at a home that is full. Homes whose lines come from the same address (IPv6: the same /56) share it, and the computers of one account as well. This address we know as long as the line stands, and write it down nowhere.
+
+**What the home decides alone:** whether it takes any, how many, and everything that a guest reaches. The guard of iogridd has a kind of its own for guests. Beside what is refused to customers and to the owner's own devices it refuses our own server, every port for mail, and all that no browser and no app needs; each guest has limits for new connections, for those that are open at once, and for targets that do not answer; what the lists of ioGrid name is refused, for a connection as for the first datagram to somebody.
+
+**Names.** The home answers questions for names as in section 3, so its owner could read them. It is the only one that answers plain questions: to port 53 of anybody else nothing goes, and the sender hears so (ICMP). A name that leads into the home has the same answer as one that nobody has, `NXDOMAIN`, and that one comes at a whole second after the question: else whoever tries names would learn what stands there. An app that does not want that asks a resolver itself, encrypted, through the tunnel: that is an ordinary connection to port 443 or 853.
+
+**Who sees what**
+
+| | Which addresses are visited | Who the guest is |
+|---|---|---|
+| The owner of the home | yes, whoever knows how to look at the own line; not what is encrypted | on the direct way the guest's internet address; no name, no number |
+| We, on the direct way | no | the number of the customer, the computer, from when to when, and how much |
+| We, while the packets go through us | no: they are sealed for the other end | the same |
+| The home's internet provider | what it sees of every computer there | that a tunnel stands, on the direct way to which address |
+| A website | is the one visited | the home's address |
+
+**"Hide my address from the owner".** On the direct way the owner sees the guest's address *and* the addresses that are visited; through us the owner sees only the second, and we see only the first. Direct stays the rule. An app can let the guest choose otherwise before the first packet, which costs speed and is said so. None does it yet, and `vpn/way` cannot do it today:
+
+- A device with this choice tells the home none of its addresses, asks no STUN server and opens no socket for the direct way. It does not answer the home's addresses either.
 - If the way through us is not there, there is no way. It never falls back to the direct one.
-
-**Needed before other people's homes are offered:**
-
-1. This choice, with a test that finds the device's address nowhere at the home: not in a message, not in a packet, not in a log.
-2. Names that the owner cannot read: with somebody else's home the device asks a resolver by itself, encrypted, through the tunnel. Section 4 is right only for one's own home.
-3. The owner's address: every website shows it to the customer. The owner is told so before the yes.
-4. Another yes of the owner, the one for customers, and the rules of the guard for customers (`check_outgoing`) in place of those for own devices.
-5. A home that does not know who the customer is: today it gets the name of the device.
-6. Places and speed on our server: the way through us is limited for each tunnel, and here it carries all of it.
-7. What is counted for the bill: bytes and time, never an address that was visited.
-8. What happens after abuse from an owner's line, decided and written down before the first customer. It decides what may be kept at all.
-9. The countries: the law where the exit stands and where the customer is.

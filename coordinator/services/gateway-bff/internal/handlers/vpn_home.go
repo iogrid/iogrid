@@ -34,6 +34,16 @@ func (a *API) MountVPNHome(r chi.Router) {
 	r.Get(home, a.vpnHome)
 	r.Post(home+"/devices", a.addVPNDevice)
 	r.Delete(home+"/devices/{id}", a.endVPNDevice)
+	r.Get("/shares", a.vpnShares)
+	r.Delete("/shares/{id}", a.endVPNShare)
+}
+
+// givesInternet: one that was added for other work never gives its internet away, so the page must not ask its owner
+// for a yes.
+func givesInternet(m *providersv1.Provider) bool {
+	only := m.GetOnlyKinds()
+	return only == nil || slices.Contains(only.GetKinds(), commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH) &&
+		slices.Contains(only.GetKinds(), commonv1.WorkloadType_WORKLOAD_TYPE_PROGRAM)
 }
 
 // vpnComputer is one of the person's computers for the page.
@@ -83,9 +93,7 @@ func (a *API) vpnHome(w http.ResponseWriter, r *http.Request) {
 	}
 	computers := make([]vpnComputer, 0, len(machines))
 	for _, m := range machines {
-		// One that was added for other work never gives its internet away, so the page must not ask its owner for a yes.
-		if kinds := m.GetOnlyKinds().GetKinds(); m.GetOnlyKinds() != nil &&
-			(!slices.Contains(kinds, commonv1.WorkloadType_WORKLOAD_TYPE_BANDWIDTH) || !slices.Contains(kinds, commonv1.WorkloadType_WORKLOAD_TYPE_PROGRAM)) {
+		if !givesInternet(m) {
 			continue
 		}
 		id, country := m.GetId().GetValue(), countryOf(m)
@@ -177,7 +185,7 @@ func (a *API) endVPN(ctx context.Context, owner string) error {
 		path string
 	}{
 		{a.Clients.ProgramsRaw, vpnPath(owner, "")},
-		{direct, "/internal/v1/vpn/accounts/" + url.PathEscape(owner)},
+		{direct, accountPath(owner, "")},
 	}
 	var failed error
 	for _, way := range ways {

@@ -21,6 +21,7 @@ pretend = []
 
 [dependencies]
 iogrid-routing = { workspace = true }
+iogrid-anti-abuse = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
@@ -53,6 +54,7 @@ portmapper = { version = "0.20", default-features = false }
 nix = { version = "0.31", default-features = false, features = ["resource"] }
 
 [dev-dependencies]
+iogrid-routing = { workspace = true, features = ["made-up"] }
 tokio = { workspace = true, features = ["test-util"] }
 async-trait = { workspace = true }
 tracing-subscriber = { workspace = true }
