@@ -138,6 +138,10 @@ ioGrid's program of a person begins its connections with the address of the tunn
 
 Made for Windows 10 and 11, x64, and tried on a Windows Server 2025, which has the same base as Windows 11. Nobody has run it on Windows 10 yet, nor the build for arm64.
 
+The package `iogrid-vpn-windows-x64.msi` brings everything: the program, the driver of its card, the switch beside the clock and the licences. Open it and click "Agree and install", and a newer one over it is the update ([`installer/README.md`](../installer/README.md)). Nobody has signed it yet, so Windows warns about it. Beside an ioGrid that is older than the VPN it says "Update ioGrid first" and installs nothing: that one would have no internet while the VPN is on.
+
+Without the package:
+
 ```
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=0.1.0" -o iogrid-vpn.exe ./cmd/iogrid-vpn
 ```
@@ -159,7 +163,7 @@ While it is on, all is as on a Mac, with these differences:
 | **When it is ended by force** | Windows itself can stop then, and start again: once in about seventy times, when we did it again and again under traffic. It is a fault of the card's driver (Wintun 0.14.1). Its makers have repaired it, but there is no signed version with that yet. `off` leaves the card there, and `uninstall`, an update and the end of the service in order wait for the driver first: 203 times, and it did not happen |
 | What may go past | the service itself, and ioGrid's program: each known by its file and its account together. Nothing else of the system |
 | Other network cards | closed too. With cable and Wi-Fi at once nothing goes out at the other one |
-| **Printers and disks beside you** | open in a network that Windows calls private, closed in one that it calls public. Windows calls each new network public, also at home. Is it yours, then say so once: Settings, Network and internet, the network, "Private network". It counts at once, also while the VPN is on. In a strange network this keeps somebody there from naming a proxy that your browser would take, past the tunnel. In a private one that is still possible. We never change this setting |
+| **Printers and disks beside you** | open in a network that Windows calls private, closed in one that it calls public. Windows calls each new network public, also at home. Is it yours, then say so once: the panel says that they are closed, and its button opens the page (Settings, Network and internet, the network, "Private network"). It counts at once, also while the VPN is on. In a strange network this keeps somebody there from naming a proxy that your browser would take, past the tunnel. In a private one that is still possible. We never change this setting |
 | The card "ioGrid VPN" | stays while the service runs, also while the VPN is off. It has no address and no route then, and nothing goes there |
 | Names | asked in the tunnel. Windows would ask the name servers of all cards at the same time; the others are closed for that, also over https |
 | **A word without a dot**, like `printer` | asked in the local network, as before. Printers and disks at home are found in that way, and whoever sits in the same network can see the word |
@@ -193,6 +197,21 @@ The same the other way round: once the program has ended, its port is free for e
 
 Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
 
+### On Windows, beside the clock
+
+The package brings `iogrid-vpn-app.exe`. It is the same program, made without cgo.
+
+| | |
+|---|---|
+| The sign | the same as on Linux, with the same menu. It can be told from a light bar and from a dark one. Windows 11 puts a new sign behind the arrow: who pulls it beside the clock has it there for good |
+| The panel | a window with [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/), which Windows 11 has and most of Windows 10. Nothing listens at a port for it. We speak to WebView2 directly, and only the small loader that finds it is somebody else's: that of [go-webview2](https://github.com/wailsapp/go-webview2) (ISC, parts MIT) |
+| A Windows without WebView2 | the panel comes in the browser, as on Linux. Windows is asked which program has the other end of the connection, and whose it is |
+| When it starts | at the sign-in, with the sign alone. The Task Manager can switch that off under "Startup apps". It runs once for each person who is signed in: a second start shows the panel of the first |
+| Closing the window | ends nothing. "Quit" in the menu switches the VPN off first |
+| Printers and disks here are closed | the panel says so while the VPN is on in a network that Windows calls public, and its button opens Windows' own page for this network |
+| What it keeps | the last places and the files of its window, in `%LOCALAPPDATA%\ioGrid VPN`. They go with the package |
+| An update | ends it in order and starts it again for everybody who is signed in |
+
 ### How a window shows it, without a port
 
 `app.Panel(app.This())` is an `http.Handler`. A window hands the requests of its page over to it inside the program, and nothing listens anywhere:
@@ -211,8 +230,10 @@ Another program of the same person can do all of this too, as it can with the co
 | `GET /` and the files beside it | the page |
 | `POST /ask` with one line of the contract | the answer of the service as it is, or `{"error":"silent"}` where none answers |
 | `GET /here` | `{"north":47.4,"east":8.5}`, roughly where this computer is, by its time zone; or `{}` |
+| `GET /beside` | `{"closed":true}` while the printers and disks beside this computer are closed; `{}` where they never are |
+| `POST /settings` | `{}`. It opens the page of the system where the person can change that |
 
-`app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door_linux.go` does.
+`app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door.go` does.
 
 ## Trying it
 
@@ -226,7 +247,7 @@ bash test/on-qemu.sh debian                                                 # wi
 bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
 ```
 
-[`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator.
+[`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator. [`test/switch-on-windows.ps1`](./test/switch-on-windows.ps1) does it for the switch and [`test/msi-on-windows.ps1`](./test/msi-on-windows.ps1) for the package, both with the mouse of a person at the screen, and with pictures.
 
 [`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. [`app/stranger.mjs`](./app/stranger.mjs) lets somebody else take the port. In a folder with `npm install playwright @axe-core/playwright` and a copy of both:
 

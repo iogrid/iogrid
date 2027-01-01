@@ -87,8 +87,9 @@ func run(onlySign bool) error {
 	if !onlySign {
 		go func() { _ = a.open("") }()
 	}
-	// It notices when somebody switches the VPN in another way, as with the command.
-	cards, err := winipcfg.RegisterInterfaceChangeCallback(func(what winipcfg.MibNotificationType, _ *winipcfg.MibIPInterfaceRow) {
+	// It notices when somebody switches the VPN in another way, as with the command: the card of the tunnel stays, and
+	// only while the VPN is on it has an address.
+	cards, err := winipcfg.RegisterUnicastAddressChangeCallback(func(what winipcfg.MibNotificationType, _ *winipcfg.MibUnicastIPAddressRow) {
 		if what == winipcfg.MibAddInstance || what == winipcfg.MibDeleteInstance {
 			a.look()
 		}

@@ -185,6 +185,10 @@ switch ($Stage) {
         PictureOf 'menu-light-off' $m
         [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
         Check 'Escape closes it' (-not (Window_ '#32768'))
+        & $vpn on | Out-Null
+        Check 'switched on by the command: the sign follows' ([bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        & $vpn off | Out-Null
+        Check 'and off' ([bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: off' }))
         $began = Get-Date
         Check '"Switch on" in it' ((Choose 'Switch on') -and (Until 'on' 60)); Say "after $(Since $began)"
         Check 'the sign says so' ([bool](Within 10 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))

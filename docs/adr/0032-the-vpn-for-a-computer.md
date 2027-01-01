@@ -80,13 +80,15 @@ What is decided at the top holds there too. The engine is the same, and only `sy
 | The card of the tunnel | one for each tunnel | One for all. Windows does not give two cards the same address, and every tunnel of a computer has the same. So the next tunnel stands and answers behind the card, and then the card changes over to it. It stays while the service runs, and while the VPN is off it has no address, no route and no name server: each end of it is a moment in which its driver can stop Windows (below). It is Wintun 0.14.1, with the driver that its makers have signed: a driver of our own would need a signature from Microsoft |
 | The firewall | rules that stay, emptied at each start | Filters in a dynamic session of the Windows Filtering Platform: Windows takes them away when the process ends. They come before those of other firewalls, and what one of those blocks is blocked all the same |
 | Other network cards | open | closed too, all of them |
-| The local network | open | **Open only where Windows calls the network private, or where it is that of a company's domain.** A network can name a proxy (WPAD, also by DHCP), and Windows and Edge take everything there, past the tunnel. Windows calls a new network public until the person says something else, at home too. So at first printers and disks are closed while the VPN is on, and the person opens them on Windows' own page for the network. We never say it for them. When they change it, the filters follow at once, in both directions |
+| The local network | open | **Open only where Windows calls the network private, or where it is that of a company's domain.** A network can name a proxy (WPAD, also by DHCP), and Windows and Edge take everything there, past the tunnel. Windows calls a new network public until the person says something else, at home too. So at first printers and disks are closed while the VPN is on, and the panel says so and has a button that opens Windows' own page for the network, where the person says that it is private. We never say it for them. When they change it, the filters follow at once, in both directions |
 | A packet for our address that comes in at another card | never | Refused by a filter. While a computer hands packets on for others, as with Internet sharing, Windows would take it, and somebody in the same network could speak into the connections in the tunnel |
 | Names | one list for the computer | Windows asks the name servers of all cards at the same time, over https too if they can do that. At the other cards the filters refuse both |
 | IPv6 | routes into the tunnel, and closed there | The filters alone, at every card. The tunnel's card has no IPv6, and a route into nothing would only make programs wait |
 | The default route | not touched | A second one, at the tunnel's card: by that Windows sees that there is internet, and tells the programs |
 | ioGrid's program | the firewall turns its packets round | **`iogridd` chooses the card itself** (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it past, by its file and its account together. Turning packets round takes a driver of our own on Windows; choosing the route by program exists only in the newest versions, and only after a switch for the whole computer. So each new place in `iogridd` that opens a connection has to think of it. What keeps customers from the wrong address is the filter: at the tunnel's card `iogridd` is refused, so a place that is forgotten, or an older `iogridd`, has no connection while the VPN is on |
 | Who asks | the peer of the socket | The account behind the pipe, which the service asks Windows for, for each line. The pipe has a name that only administrators can make. Each account has places of its own, as on Linux |
+| The switch | a program of the Mac's own | The program of the Linux desktop, with the sign of Windows and a window of WebView2. It is made without cgo: we call WebView2 by ourselves, and take only its loader from others. Nothing listens at a port, but where Windows has no WebView2: there the panel comes in the browser |
+| The package | with ioGrid's | An `.msi` of its own. It never ends anything by force, for that can stop Windows (below): the switch and the service end in order, and a VPN that was on goes on after the update |
 | The number and the log | `/Library`, `/var/log` | In one folder of the program, for the system and administrators. `ProgramData` is not taken: there anybody can make the folder first |
 
 ## What is measured
@@ -214,7 +216,8 @@ five seconds and puts it back, but until then something can go past.
   person. Whether ioGrid's account could be left out there is not looked into.
 - IPv6 is closed and not carried, as on the iPhone.
 - Two countries, and one plan for all devices of a person.
-- For Windows there is the service and its command, and no window, no installer and no signature of ours on the program yet.
+- Nothing of ours for Windows is signed yet, neither the package nor the programs. So Windows warns about it. The driver has the signature
+  of its makers.
 - On Windows a word without a dot is asked in the local network, as before: that is how a printer is found by its name. Who sits in the
   same network can see such a word.
 - A plain GNOME shows no sign beside the clock: there the list of programs opens the panel.
