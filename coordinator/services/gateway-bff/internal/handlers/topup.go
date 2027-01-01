@@ -199,6 +199,34 @@ func (a *API) BuyVPNMonth(w http.ResponseWriter, r *http.Request) {
 	a.askLedger(w, r, http.MethodPost, "/v1/credit/vpn-months", nil, bytes.NewReader(body))
 }
 
+// VPNMonthPaid handles POST /api/v1/customer/billing/vpn-months/paid {"workspace_id", "paid"}: whether a month is paid
+// with this fingerprint. The website makes a month longer with the first one that is not. A POST, so that no
+// fingerprint stands in an address.
+func (a *API) VPNMonthPaid(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkspaceID uuid.UUID `json:"workspace_id"`
+		Paid        string    `json:"paid"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "workspace_id and paid are needed")
+		return
+	}
+	role, ok := a.workspaceRole(w, r, in.WorkspaceID)
+	if !ok {
+		return
+	}
+	if !mayBuy(role) {
+		writeError(w, http.StatusForbidden, "owner_or_admin_only", "only an owner or admin of the workspace pays from its balance")
+		return
+	}
+	body, err := json.Marshal(map[string]string{"paid": in.Paid})
+	if err != nil {
+		writeFault(w, r, err)
+		return
+	}
+	a.askLedger(w, r, http.MethodPost, "/v1/credit/vpn-months/paid", nil, bytes.NewReader(body))
+}
+
 func mayBuy(role identityv1.Role) bool {
 	return role == identityv1.Role_ROLE_OWNER || role == identityv1.Role_ROLE_ADMIN
 }

@@ -18,6 +18,8 @@ To check a program: the code `0123456789ABCDEFGHJK` gives `s1` = `86e286c9f691e8
 
 A device keeps the code for ever, where the system keeps passwords, and shows it only to its owner. A code with which a month was paid on this device stays there, also when its owner enters another one or somebody takes the device off. The device asks with it too, and drops it only when the answer is `404`, or `"complete": true` and no `devices`: then no month of it runs or begins later. So a payment whose answer was lost is opened in any case. Somebody who wants a new code pays his next month as the first one of it; the month that runs keeps its own. It goes to us in no form: we get `s1`, in the body of the two calls below and nowhere else.
 
+The website sells a month too (`iogrid.org/balance/vpn`, `web/src/lib/month.ts`) and is no device. It makes the code in the browser and sends only what a month is paid with: no code, no `s1`, and nothing to the two calls below. A browser may lose what it keeps, so its buyer keeps the code himself before the button that pays is there.
+
 ## 2. The calls
 
 Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_key`. Never with the sign-in of a person.

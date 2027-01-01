@@ -16,6 +16,9 @@ daemon/crates/workload-program/src/fetch/registry/tests.rs address 2 | the addre
 daemon/crates/workload-ios/src/android.rs address 1 | no address: the four numbers of a version of Java
 daemon/scripts/exit-rules-net.py address 2 | the public internet of a test network without a way out
 mobile/iphone/Shared/Place.swift address 4 | the public name servers of AdGuard, one of which the tunnel may ask
+mobile/android/app/src/main/kotlin/io/iogrid/vpn/core/Place.kt address 4 | the same name servers, in the app for Android
+mobile/android/trial/trial.sh address 1 | a public website, asked by its address and not by its name
+mobile/android/trial/falls.sh address 1 | the same website
 installer/macos/statusbar/Sources/IogriddStatusbar/Place.swift address 4 | the same file, for the Mac
 infra/dynadot/iogrid-org-records.json address 10 | the DNS records of iogrid.org, public by nature
 infra/k8s/gateways/gateway.yaml address 1 | the address in those records, given to the load balancer
