@@ -81,6 +81,9 @@ func (o *ours) month(w http.ResponseWriter, r *http.Request) {
 	case slices.Contains(m.off, in.Number) && !in.Back:
 		say(409, map[string]any{"code": "taken_off", "message": "", "devices": list()})
 		return
+	case m.isClosed:
+		o.plan(w, in.Number, map[string]any{"months": 1, "complete": !m.next, "devices": []Device{}})
+		return
 	case m.wornOut:
 		say(409, map[string]any{"code": "month_worn_out", "message": "", "devices": list()})
 		return
@@ -306,6 +309,49 @@ func TestAMonthWithFiveDevices(t *testing.T) {
 	}
 	if _, err := w.client.Month(t.Context(), ""); !errors.As(err, &full) || len(full.Devices) != 5 {
 		t.Errorf("%+v", err)
+	}
+}
+
+func TestAMonthThatIsOver(t *testing.T) {
+	t.Parallel()
+	one, two := &paid{isClosed: true}, &paid{isClosed: true}
+	w := monthWorld(t, map[string]*paid{codeOne: one, codeTwo: two})
+	closes := func(m *paid, is bool) {
+		w.ours.mu.Lock()
+		defer w.ours.mu.Unlock()
+		m.isClosed, m.on = is, nil
+	}
+	if _, err := w.client.Month(t.Context(), codeOne); !errors.Is(err, MonthOver) {
+		t.Error(err)
+	}
+	if s := w.again(t); s.MonthReason != MonthOver || s.Devices != 0 || s.PaidUntil != "" {
+		t.Errorf("%+v", s)
+	}
+	// The other device pays the next one with the same code. Nobody has to enter it again.
+	closes(one, false)
+	if s := w.again(t); s.MonthReason != "" || s.Devices != 1 || s.PaidUntil == "" {
+		t.Errorf("%+v", s)
+	}
+	// An old code does not take the place of a month that is paid.
+	if _, err := w.client.Month(t.Context(), codeTwo); !errors.Is(err, MonthOver) {
+		t.Error(err)
+	}
+	if code, before := w.kept(t); code != codeOne || len(before) != 0 {
+		t.Error("the month in use is not the one any more")
+	}
+	if s := w.again(t); s.MonthReason != "" || s.Devices != 1 {
+		t.Errorf("%+v", s)
+	}
+	// It ends while it is in use.
+	closes(one, true)
+	if s := w.again(t); s.MonthReason != MonthOver || s.Devices != 0 || s.PaidUntil != "" {
+		t.Errorf("%+v", s)
+	}
+	if s, err := w.client.MonthOff(t.Context(), ""); err != nil || s.MonthReason != "" {
+		t.Errorf("%+v %v", s, err)
+	}
+	if code, _ := w.kept(t); code != "" {
+		t.Error("the code is still there")
 	}
 }
 

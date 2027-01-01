@@ -49,6 +49,15 @@ type month struct {
 	Devices  []Device `json:"devices"`
 }
 
+// reason is why it does not count here. To a month that is over our server does not say no: nobody is on it, and no day
+// is paid. A day can also be paid by another code.
+func (m month) reason() Problem {
+	if len(m.Devices) == 0 && m.until() == "" {
+		return MonthOver
+	}
+	return ""
+}
+
 // month gives this computer a place on a paid month, and on those that follow. The same question again changes nothing.
 // back: a person has entered the code, so the computer comes back if it was taken off.
 func (s *server) month(ctx context.Context, me who, code string, back bool) (m month, err error) {
@@ -108,7 +117,8 @@ func (s *server) askMonth(ctx context.Context, path string, in map[string]any) (
 
 // useMonth takes the code that a person has entered, or without one asks again with the one that is here. The one before
 // stays until our server has said that nothing more is paid with it, and nothing is thrown away as long as the answer is
-// not clear.
+// not clear. A code whose month is over is kept too, because the next month can be paid with it, but it takes the place
+// of none that is paid.
 func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 	e.asking.Lock()
 	defer e.asking.Unlock()
@@ -130,6 +140,10 @@ func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	isOver := len(m.Devices) == 0
+	if isOver && m.until() != "" {
+		return Status{}, MonthOver
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	was, before := e.memory.Month, e.memory.Before
@@ -140,7 +154,10 @@ func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 		return Status{}, err
 	}
 	e.show(m.plan)
-	e.stands(len(m.Devices), "")
+	e.stands(len(m.Devices), m.reason())
+	if isOver {
+		return Status{}, MonthOver
+	}
 	return e.status, nil
 }
 
@@ -245,7 +262,7 @@ func (e *Engine) join(ctx context.Context) {
 		switch {
 		case i > 0:
 		case err == nil:
-			e.stands(len(m.Devices), "")
+			e.stands(len(m.Devices), m.reason())
 		case why != NoMonth:
 			e.stands(0, why)
 		}
