@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.core.Driver
@@ -56,6 +57,16 @@ object Vpn {
 
     fun leave() {
         running?.leave(null)
+    }
+
+    /** Asks once more whom a website sees. */
+    fun lookAgain() {
+        running?.prove(report.value)
+    }
+
+    /** Somebody has just allowed it. */
+    fun showNotice() {
+        running?.let { Notice.show(it, report.value) }
     }
 
     /** What was changed under "Protection" counts at once. */
@@ -158,7 +169,7 @@ class TunnelService : VpnService(), Ground {
         super.onDestroy()
     }
 
-    private fun prove(now: Report) {
+    internal fun prove(now: Report) {
         proof?.cancel()
         Vpn.toldSeen.value = null
         if (now.phase != Phase.ON) return
@@ -182,15 +193,21 @@ class TunnelService : VpnService(), Ground {
 
     override fun open(address: String, servers: List<String>): Int {
         val settings = Intent(this, MainActivity::class.java)
-        val tunnel = Builder().setSession("ioGrid").setMtu(1280).setBlocking(false).setMetered(false)
-            .setConfigureIntent(PendingIntent.getActivity(this, 0, settings, PendingIntent.FLAG_IMMUTABLE))
-            .addAddress(address, 32).addRoute("0.0.0.0", 0)
-            // The second one is only for the phone itself, so that it has IPv6 in the tunnel and takes none beside it. It is of
-            // the private kind: a server that has both is asked over IPv4 first (RFC 6724).
-            .addAddress("fd69:6f67:7269:6400::2", 128).addRoute("::", 0)
-        servers.forEach(tunnel::addDnsServer)
+        val descriptor = try {
+            Builder().setSession("ioGrid").setMtu(1280).setBlocking(false).setMetered(false)
+                .setConfigureIntent(PendingIntent.getActivity(this, 0, settings, PendingIntent.FLAG_IMMUTABLE))
+                .addAddress(address, 32).addRoute("0.0.0.0", 0)
+                // The second one is only for the phone itself, so that it has IPv6 in the tunnel and takes none beside it. It is
+                // of the private kind: a server that has both is asked over IPv4 first (RFC 6724).
+                .addAddress("fd69:6f67:7269:6400::2", 128).addRoute("::", 0)
+                .also { servers.forEach(it::addDnsServer) }.establish()
+        } catch (error: RuntimeException) {
+            // An address that Android does not take, or a phone that has no VPN at all.
+            Log.w("ioGrid", "no tunnel", error)
+            throw Trouble(Problem.BROKEN)
+        }
         // null: somebody has taken the permission back.
-        return (tunnel.establish() ?: throw Trouble(Problem.NOT_ALLOWED)).detachFd()
+        return (descriptor ?: throw Trouble(Problem.NOT_ALLOWED)).detachFd()
     }
 
     // VpnService has it already, and its name is the same: protect(socket).

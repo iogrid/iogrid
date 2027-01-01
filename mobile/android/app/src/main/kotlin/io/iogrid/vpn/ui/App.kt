@@ -1,68 +1,397 @@
 package io.iogrid.vpn.ui
 
+import android.os.SystemClock
+import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.iogrid.vpn.R
+import io.iogrid.vpn.core.Free
+import io.iogrid.vpn.core.Meter
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
+import io.iogrid.vpn.core.Plan
+import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Report
+import io.iogrid.vpn.core.Seen
+import io.iogrid.vpn.core.Shield
+import io.iogrid.vpn.core.Speed
 import io.iogrid.vpn.core.Trouble
+import io.iogrid.vpn.core.suggested
 import io.iogrid.vpn.tunnel.Choices
+import io.iogrid.vpn.tunnel.Identity
 import io.iogrid.vpn.tunnel.Vpn
+import io.iogrid.vpn.tunnel.Ways
 import io.iogrid.vpn.tunnel.Web
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import java.time.Instant
+
+private enum class Page { PLACES, PROTECTION, SHARE, PROOF }
 
 @Composable
-fun App(go: (Place) -> Unit) {
+fun App(go: (Place) -> Unit) = Theme {
     val context = LocalContext.current
     val choices = remember { Choices.of(context) }
+    val chosen by choices.chosen.collectAsStateWithLifecycle()
+    val places by choices.places.collectAsStateWithLifecycle()
     val report by Vpn.report.collectAsStateWithLifecycle()
     val seen by Vpn.seen.collectAsStateWithLifecycle()
-    val places by choices.places.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) {
-        try {
-            choices.found(Web(context).places().keys)
-        } catch (_: Trouble) {
-            // The list of the last time stays.
-        }
+    var page by rememberSaveable { mutableStateOf<Page?>(null) }
+    var plan by remember { mutableStateOf<Plan?>(null) }
+    var isLate by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(emptyList<Speed>()) }
+    val owner = LocalLifecycleOwner.current
+
+    suspend fun look() {
+        plan = plan(Web(context), withContext(Dispatchers.IO) { runCatching { Identity.mine(context) }.getOrNull() }) ?: plan
     }
-    Column(Modifier.fillMaxSize().background(Color(0xFF050A1C)).safeDrawingPadding().padding(16.dp)) {
-        val name = Place(report.place).name
-        val title = when (report.phase) {
-            Phase.OFF -> stringResource(R.string.where_to)
-            Phase.CONNECTING -> stringResource(R.string.going_to, name)
-            Phase.ON -> stringResource(R.string.you_are_in, name)
-            Phase.MOVING -> stringResource(R.string.moving_to, name)
-        }
-        Text(title, color = Color.White, fontSize = 28.sp)
-        Text(report.problem?.name.orEmpty(), color = Color.White)
-        Text(seen?.let { "${it.country} ${it.address} ${it.delay} ms" }.orEmpty(), color = Color.White)
-        Text("${report.received} ${report.sent} second key ${report.hasSecondKey} disguise ${report.isDisguised}", color = Color.White)
-        Button(onClick = { if (report.phase == Phase.OFF) go(choices.goal) else Vpn.leave() }) {
-            Text(stringResource(if (report.phase == Phase.OFF) R.string.connect else R.string.disconnect))
-        }
-        LazyColumn {
-            items(places, key = { it.id }) { place ->
-                Text("${place.flag} ${place.name}", color = Color.White, modifier = Modifier.fillMaxWidth().clickable { go(place) }.padding(14.dp))
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Again as soon as the phone has another network.
+            Ways.of(context).best.collectLatest {
+                isLate = try {
+                    choices.found(Web(context).places().keys)
+                    false
+                } catch (_: Trouble) {
+                    true
+                }
+                look()
             }
         }
+    }
+    // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why.
+    LaunchedEffect(report.problem, report.phase == Phase.ON) { look() }
+    LaunchedEffect(owner) {
+        val meter = Meter()
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val now = Vpn.report.value
+                history = if (now.phase == Phase.OFF) meter.clear() else meter.add(now.received, now.sent, SystemClock.elapsedRealtime())
+                delay(1_000)
+            }
+        }
+    }
+    val touch = LocalHapticFeedback.current
+    LaunchedEffect(report.phase, report.problem) {
+        if (report.problem != null) touch.performHapticFeedback(HapticFeedbackType.Reject) else if (report.phase == Phase.ON) touch.performHapticFeedback(HapticFeedbackType.Confirm)
+    }
+
+    // Where the VPN goes out, or where it would.
+    val place = if (report.phase != Phase.OFF && report.place.isNotEmpty()) Place(report.place) else choices.goal(chosen.place, places)
+    val entry = when {
+        report.phase != Phase.OFF -> report.entry?.let(::Place)
+        chosen.isDouble -> Place.entries(places, place, choices.here).firstOrNull()
+        else -> null
+    }
+    var free by remember { mutableStateOf(Free(0f, 0f, 1f, 1f)) }
+    val dusk by animateColorAsState(Look.dusk.copy(alpha = if (report.phase == Phase.ON || report.phase == Phase.MOVING) 0.75f else 0.45f), tween(1_200), label = "dusk")
+    Box(Modifier.fillMaxSize().background(Look.night).background(Brush.verticalGradient(listOf(Look.night, dusk, Look.night)))) {
+        Globe(
+            places, place, entry, choices.here, report.phase, history.lastOrNull()?.let { it.down + it.up } ?: 0.0, { free }, isIdle = !chosen.hasBegun,
+            pick = { if (chosen.hasBegun) go(it) }, modifier = Modifier.fillMaxSize(),
+        )
+        AnimatedVisibility(chosen.hasBegun, enter = fadeIn(tween(600)), exit = fadeOut()) {
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+                val most = maxHeight * 0.68f
+                val space: @Composable (Modifier) -> Unit = { modifier ->
+                    Spacer(modifier.onGloballyPositioned { it.boundsInRoot().let { b -> free = Free(b.left, b.top, b.right, maxOf(b.bottom, b.top + 1)) } })
+                }
+                val above: @Composable ColumnScope.() -> Unit = {
+                    Above(plan, chosen.shield != Shield.OFF, { page = Page.SHARE }, { page = Page.PROTECTION })
+                    Headline(report)
+                }
+                val below: @Composable ColumnScope.() -> Unit = {
+                    Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
+                    Plate(Modifier.heightIn(max = most), report) {
+                        report.problem?.let { Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), go) }
+                        PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
+                        if (report.phase == Phase.ON) Live(seen, history) { page = Page.PROOF }
+                        when (report.phase) {
+                            Phase.OFF -> MainButton(stringResource(R.string.connect)) { go(place) }
+                            Phase.CONNECTING -> MainButton(stringResource(R.string.cancel), isQuiet = true) { Vpn.leave() }
+                            else -> MainButton(stringResource(R.string.disconnect), isQuiet = true) { Vpn.leave() }
+                        }
+                    }
+                }
+                if (maxWidth > maxHeight && maxWidth >= 600.dp) {
+                    Row(Modifier.fillMaxSize()) {
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            above()
+                            space(Modifier.fillMaxWidth().weight(1f))
+                        }
+                        Column(Modifier.width(400.dp).fillMaxHeight().padding(bottom = 8.dp), verticalArrangement = Arrangement.Bottom) { below() }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        above()
+                        space(Modifier.fillMaxWidth().weight(1f))
+                        below()
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(!chosen.hasBegun, enter = fadeIn(), exit = fadeOut(tween(600))) {
+            Welcome({ choices.change { it.copy(hasBegun = true) } }) { free = it }
+        }
+    }
+    when (page) {
+        Page.PLACES -> PlacesPage(choices, places, chosen, report, isLate, close = { page = null }) {
+            page = null
+            go(it)
+        }
+        Page.PROTECTION -> ProtectionPage(choices, chosen) { page = null }
+        Page.SHARE -> SharePage(plan) { page = null }
+        Page.PROOF -> ProofPage(report, seen) { page = null }
+        null -> Unit
+    }
+}
+
+private suspend fun plan(web: Web, me: Identity?): Plan? = try {
+    // A number that our server has never heard of has used nothing.
+    me?.let { web.plan(it.customer, it.number) ?: Plan.UNUSED }
+} catch (_: Trouble) {
+    null
+}
+
+/** One tap to the places one needs: the favourites, the last ones, the nearest crossing, the large ones. */
+private fun quick(choices: Choices, places: List<Place>, favourites: Set<String>, recent: List<String>): List<Place> {
+    val there = places.associateBy { it.id }
+    return ((favourites + recent).mapNotNull(there::get) + listOfNotNull(places.suggested(choices.here)) + places.filter { it.isHub }).distinct().take(12)
+}
+
+@Composable
+private fun Above(plan: Plan?, isShielded: Boolean, openShare: () -> Unit, openProtection: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        val text = when {
+            plan == null -> null
+            plan.isPaid(Instant.now()) -> stringResource(R.string.no_limit)
+            else -> stringResource(R.string.left_of, sizeText(plan.left), sizeText(plan.freeBytes))
+        }
+        if (text == null) Spacer(Modifier) else Bead(openShare, label = stringResource(R.string.free_this_month)) {
+            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Ring(plan?.share ?: 1.0)
+                Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Bead(openProtection, Modifier.width(48.dp)) { Sign(R.drawable.ic_shield, if (isShielded) Look.sun else Look.ink, says = stringResource(R.string.protection)) }
+    }
+}
+
+@Composable
+private fun Headline(report: Report) {
+    val context = LocalContext.current
+    val name = report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }.orEmpty()
+    val isLost = report.phase == Phase.MOVING && !report.isAsked
+    val title = when (report.phase) {
+        Phase.OFF -> stringResource(R.string.where_to)
+        Phase.CONNECTING -> stringResource(R.string.going_to, name)
+        Phase.ON -> stringResource(R.string.you_are_in, name)
+        Phase.MOVING -> if (isLost) stringResource(R.string.looking_for_another_way) else stringResource(R.string.moving_to, name)
+    }
+    val dark = TextStyle(shadow = Shadow(Look.night.copy(alpha = 0.8f), blurRadius = 24f))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Crossfade(title, animationSpec = tween(400), label = "title") {
+            Text(
+                it, Modifier.fillMaxWidth().semantics { heading(); liveRegion = LiveRegionMode.Polite }, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, style = dark,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (report.phase == Phase.ON) Sign(R.drawable.ic_lock, size = 16.dp)
+            val text = when (report.phase) {
+                Phase.OFF -> stringResource(R.string.tap_a_light)
+                Phase.CONNECTING -> stringResource(R.string.one_moment)
+                Phase.MOVING -> stringResource(if (isLost) R.string.nothing_leaves else R.string.stay_protected)
+                Phase.ON -> stringResource(R.string.protected_)
+            }
+            Text(text, color = Look.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, style = dark)
+            if (report.phase == Phase.ON) Clock(report.since)
+        }
+    }
+}
+
+@Composable
+private fun Clock(since: Long) {
+    val seconds by produceState((SystemClock.elapsedRealtime() - since) / 1000, since) {
+        while (true) {
+            value = (SystemClock.elapsedRealtime() - since) / 1000
+            delay(1_000)
+        }
+    }
+    Text(DateUtils.formatElapsedTime(seconds.coerceAtLeast(0)), color = Look.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, style = TextStyle(fontFeatureSettings = "tnum"))
+}
+
+@Composable
+private fun Chips(places: List<Place>, favourites: Set<String>, report: Report, go: (Place) -> Unit) {
+    val context = LocalContext.current
+    val there = stringResource(R.string.go_there)
+    LazyRow(Modifier.fillMaxWidth().padding(bottom = 12.dp), contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(places, key = { it.id }) { place ->
+            val isHere = report.phase == Phase.ON && place.id == report.place
+            Bead({ go(place) }, Modifier.animateItem(), tint = if (isHere) Look.sun.copy(alpha = 0.35f) else null, label = there) {
+                Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(place.flag, fontSize = 16.sp)
+                    Text(place.title(context), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    if (place.id in favourites) Sign(R.drawable.ic_star, size = 14.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Plate(modifier: Modifier, report: Report, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.padding(horizontal = 12.dp).widthIn(max = 560.dp).plate()) {
+        Column(
+            modifier.verticalScroll(rememberScrollState()).padding(16.dp).animateContentSize(tween(if (report.phase == Phase.ON) 400 else 250)),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
+        )
+    }
+}
+
+@Composable
+private fun PlaceRow(place: Place, entry: Place?, distance: Double?, open: () -> Unit) {
+    val context = LocalContext.current
+    val detail = listOfNotNull(
+        place.countryName.takeIf { place.city.isNotEmpty() },
+        entry?.let { stringResource(R.string.through, it.title(context)) } ?: distance?.let(::wayText),
+    ).joinToString(" · ")
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClickLabel = stringResource(R.string.choose_place), role = Role.Button, onClick = open).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(place.flag, fontSize = 34.sp)
+        Column(Modifier.weight(1f)) {
+            Text(place.title(context), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = Look.soft, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Sign(R.drawable.ic_keyboard_arrow_up, Look.soft, 26.dp)
+    }
+}
+
+@Composable
+private fun Live(seen: Seen?, history: List<Speed>, open: () -> Unit) {
+    val now = history.lastOrNull() ?: Speed()
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClickLabel = stringResource(R.string.your_connection), role = Role.Button, onClick = open).padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Figure(R.drawable.ic_arrow_downward, Look.sun, speedText(now.down), stringResource(R.string.download))
+            Figure(R.drawable.ic_arrow_upward, Look.ice, speedText(now.up), stringResource(R.string.upload))
+            seen?.delay?.let { Figure(R.drawable.ic_timer, Look.soft, delayText(it), stringResource(R.string.there_and_back)) }
+        }
+        SpeedLines(history, Modifier.fillMaxWidth().heightIn(min = 38.dp, max = 38.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (seen == null) {
+                CircularProgressIndicator(Modifier.size(14.dp), Look.soft, 2.dp)
+                Text(stringResource(R.string.checking), Modifier.weight(1f), color = Look.soft, fontSize = 13.sp)
+            } else {
+                Sign(R.drawable.ic_verified, size = 16.dp)
+                Text(stringResource(R.string.websites_see, Place.countryName(seen.country)), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(seen.address, Modifier.weight(1f), color = Look.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+            Sign(R.drawable.ic_chevron_right, Look.soft, 18.dp)
+        }
+    }
+}
+
+@Composable
+private fun Figure(icon: Int, color: Color, text: String, says: String) {
+    Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Sign(icon, color, 16.dp, says)
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = TextStyle(fontFeatureSettings = "tnum"))
+    }
+}
+
+@Composable
+private fun Trouble(problem: Problem, reason: String?, next: Place?, go: (Place) -> Unit) {
+    val context = LocalContext.current
+    val shown = if (reason != null) Problem.STOPPED else problem
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Look.trouble.copy(alpha = 0.12f)).padding(start = 12.dp, top = 12.dp, bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Sign(R.drawable.ic_warning, Look.trouble)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(stringResource(shown.title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (reason != null) Text(reason, fontSize = 13.sp)
+            Text(stringResource(shown.advice), color = Look.soft, fontSize = 13.sp)
+            if (shown.elsewhere && next != null) {
+                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { go(next) }, contentAlignment = Alignment.CenterStart) {
+                    Text(stringResource(R.string.go_instead, next.title(context)), color = Look.sun, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        IconButton(Vpn::forget) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
     }
 }

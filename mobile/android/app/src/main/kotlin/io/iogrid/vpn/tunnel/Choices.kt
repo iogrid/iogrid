@@ -29,8 +29,8 @@ data class Chosen(
 )
 
 /** Keeps it, together with the list of places. */
-class Choices private constructor(private val context: Context) {
-    private val kept: SharedPreferences = context.getSharedPreferences("choices", Context.MODE_PRIVATE)
+class Choices private constructor(private val appContext: Context) {
+    private val kept: SharedPreferences = appContext.getSharedPreferences("choices", Context.MODE_PRIVATE)
     private val told = MutableStateFlow(
         Chosen(
             place = kept.getString("place", null),
@@ -51,7 +51,7 @@ class Choices private constructor(private val context: Context) {
 
     /** Roughly where the phone is. */
     val here: Point? by lazy {
-        val text = context.assets.open("zones.txt").bufferedReader().use { it.readText() }
+        val text = appContext.assets.open("zones.txt").bufferedReader().use { it.readText() }
         Zones(text).here(TimeZone.getDefault().id, Locale.getDefault().country)
     }
 
@@ -59,6 +59,10 @@ class Choices private constructor(private val context: Context) {
     var isWanted: Boolean
         get() = kept.getBoolean("wanted", false)
         set(value) = kept.edit { putBoolean("wanted", value) }
+
+    var isAskedForNotices: Boolean
+        get() = kept.getBoolean("notices", false)
+        set(value) = kept.edit { putBoolean("notices", value) }
 
     fun change(how: (Chosen) -> Chosen) {
         told.update(how)
@@ -82,12 +86,14 @@ class Choices private constructor(private val context: Context) {
     }
 
     /** Where the switch leads: the last choice, or a large crossing near the phone. */
-    val goal: Place
-        get() = told.value.place?.let(::Place) ?: places.value.suggested(here) ?: Place.HUBS.map(::Place).suggested(here)!!
+    val goal: Place get() = goal(told.value.place, places.value)
+
+    fun goal(chosen: String?, among: List<Place>): Place =
+        chosen?.let(::Place) ?: among.suggested(here) ?: Place.HUBS.map(::Place).suggested(here)!!
 
     /** What the tunnel is to do now. Call it where waiting is allowed. */
     fun order(): Order {
-        val me = Identity.mine(context)
+        val me = Identity.mine(appContext)
         val now = told.value
         val goal = goal
         return Order(

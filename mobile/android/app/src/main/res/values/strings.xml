@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The words are those of the iPhone app (mobile/iphone/Common/Localizable.xcstrings), so are the other languages. -->
+<!-- The words are those of the iPhone app (mobile/iphone/Common/Localizable.xcstrings), and so are their translations. -->
 <resources>
     <string name="app_name" translatable="false">ioGrid VPN</string>
-
     <string name="where_to">Where to?</string>
     <string name="tap_a_light">Tap a light and browse from there</string>
     <string name="going_to">Going to %1$s</string>
@@ -11,22 +10,20 @@
     <string name="looking_for_another_way">Looking for another way</string>
     <string name="one_moment">One moment</string>
     <string name="stay_protected">You stay protected on the way</string>
-    <string name="nothing_leaves">Until then nothing leaves your phone</string>
     <string name="protected_">Protected</string>
     <string name="through">through %1$s</string>
-
     <string name="connect">Connect</string>
     <string name="cancel">Cancel</string>
     <string name="disconnect">Disconnect</string>
     <string name="close">Close</string>
-    <string name="done">Done</string>
     <string name="go_instead">Go to %1$s instead</string>
-
     <string name="websites_see">Websites see %1$s</string>
     <string name="checking">Checking your connection</string>
     <string name="download">Download</string>
     <string name="upload">Upload</string>
-
+    <string name="protection">Protection</string>
+    <string name="choose_place">Choose another place</string>
+    <string name="go_there">Go there now</string>
     <string name="nobody_there">Nobody is there right now</string>
     <string name="nobody_there_advice">The computer in this place is switched off. Pick another one.</string>
     <string name="share_used">Your free 2 GB are used up</string>
@@ -37,18 +34,125 @@
     <string name="offline_advice">Look at your Wi-Fi or mobile data, then try again.</string>
     <string name="service_down">ioGrid does not answer</string>
     <string name="service_down_advice">Try again in a minute.</string>
-    <string name="not_allowed">Android needs your permission</string>
-    <string name="not_allowed_advice">Tap Connect again and choose OK.</string>
     <string name="broken">That did not work</string>
-    <string name="broken_advice">Try once more. If it stays so, restart the phone.</string>
     <string name="silent">No internet through this place</string>
     <string name="silent_advice">Its computer is there and nothing comes back. Pick another place.</string>
     <string name="no_entry">No first computer is there</string>
-    <string name="no_entry_advice">Try again in a minute, or switch “Extra privacy” off.</string>
     <string name="stopped">We have stopped your VPN</string>
     <string name="stopped_advice">Questions? Write to support@iogrid.org.</string>
+    <string name="suggested">Suggested</string>
+    <string name="nearest_hub">Nearest hub</string>
+    <string name="favourites">Favourites</string>
+    <string name="recent">Recent</string>
+    <string name="found">Found</string>
+    <string name="by_name">By name</string>
+    <string name="nearest_first">Nearest first</string>
+    <string name="here">Here</string>
+    <string name="city_or_country">City or country</string>
+    <string name="old_list">This is the list of the last time. ioGrid does not answer right now.</string>
+    <string name="add_favourite">Add to favourites</string>
+    <string name="remove_favourite">Remove from favourites</string>
+    <string name="block">Block</string>
+    <string name="block_nothing">Nothing</string>
+    <string name="block_ads">Ads and trackers</string>
+    <string name="block_threats">Dangerous websites</string>
+    <string name="block_family">Ads, trackers and adult content</string>
+    <string name="block_off_note">In every app, not only in the browser.</string>
+    <string name="block_ads_note">In every app. The names of websites are looked up by AdGuard, through the VPN, so it does not learn who you are.</string>
+    <string name="block_threats_note">In every app. The names of websites are looked up by Quad9, through the VPN, so it does not learn who you are.</string>
+    <string name="double_note">In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.</string>
+    <string name="disguise">Always in disguise</string>
+    <string name="disguise_note">Some hotels, offices and countries stop every VPN. ioGrid then changes its connection by itself, so that it does not look like one. Switch this on to have it so from the start.</string>
+    <string name="your_privacy">Your privacy</string>
+    <string name="fact_waits">When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one.</string>
+    <string name="fact_provider">What you open stays closed to your internet provider. It knows only that you use a VPN.</string>
+    <string name="fact_computer">What you read and write on websites with a lock stays closed to the computer you go out through. It knows only which servers you reach, as your provider does without a VPN.</string>
+    <string name="fact_number">ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.</string>
+    <string name="your_number">Your number</string>
+    <string name="copied">Copied</string>
+    <string name="version">Version</string>
+    <string name="number_note">Support asks for this number. The VPN does not know your name.</string>
+    <string name="your_connection">Your connection</string>
+    <string name="all_through">Everything goes through the VPN</string>
+    <string name="in_at">In at %1$s: the computer in %2$s does not see your address</string>
+    <string name="in_disguise">In disguise: to your network it does not look like a VPN</string>
+    <string name="second_key">Safe from future quantum computers too, as far as %1$s</string>
+    <string name="there_and_back">To the internet and back</string>
+    <string name="asked_just_now">Asked just now at 1.1.1.1, through the VPN.</string>
+    <string name="since">Since %1$s</string>
+    <string name="received">Received</string>
+    <string name="sent">Sent</string>
+    <string name="look_again">Look again</string>
+    <string name="welcome_title">Be anywhere.</string>
+    <string name="welcome_text">Every light is a computer of the ioGrid network. Tap one and browse from there.</string>
+    <string name="welcome_no_name">No sign-up, no name, no e-mail</string>
+    <string name="welcome_free">2 GB free every month</string>
+    <string name="welcome_no_list">ioGrid keeps no list of what you open</string>
+    <string name="start">Start</string>
+    <string name="globe_hint">The same places are in the list below.</string>
+    <string name="free_this_month">Free this month</string>
+    <string name="left_of">%1$s of %2$s left</string>
+    <string name="no_limit">No limit</string>
+    <string name="until">Until %1$s</string>
+    <string name="nothing_leaves">Until then nothing leaves your phone</string>
+    <string name="not_allowed">Android needs your permission</string>
+    <string name="not_allowed_advice">Tap Connect again and choose OK.</string>
+    <string name="broken_advice">Try once more. If it stays so, restart the phone.</string>
+    <string name="no_entry_advice">Try again in a minute, or switch “Extra privacy” off under Protection.</string>
     <string name="taken">Another VPN is on now</string>
     <string name="taken_advice">A phone has one at a time. Tap Connect to take this one again.</string>
-
+    <string name="double_">Extra privacy</string>
+    <string name="double_text">Your VPN is already encrypted. This adds a second stop.</string>
+    <string name="always_on">Always on</string>
+    <string name="always_on_note">Android can keep the VPN on by itself and stop everything beside it. Tap the wheel beside ioGrid VPN there.</string>
+    <string name="add_tile">Add a switch to the quick settings</string>
+    <string name="welcome_note">When you connect for the first time, Android asks whether ioGrid may set up a VPN. Choose OK.</string>
+    <string name="nothing_found">No place with this name</string>
+    <string name="clear">Clear</string>
+    <string name="closer">Closer</string>
+    <string name="whole_earth">The whole earth</string>
     <string name="notice_channel">While the VPN is on</string>
+    <plurals name="all_places">
+        <item quantity="one">%1$d place</item>
+        <item quantity="other">All %1$d places</item>
+    </plurals>
+    <plurals name="globe">
+        <item quantity="one">Globe with %1$d place</item>
+        <item quantity="other">Globe with %1$d places</item>
+    </plurals>
+    <string name="city_auckland">Auckland</string>
+    <string name="city_bangkok">Bangkok</string>
+    <string name="city_calgary">Calgary</string>
+    <string name="city_california">California</string>
+    <string name="city_cape_town">Cape Town</string>
+    <string name="city_dubai">Dubai</string>
+    <string name="city_dublin">Dublin</string>
+    <string name="city_frankfurt">Frankfurt</string>
+    <string name="city_hong_kong">Hong Kong</string>
+    <string name="city_hyderabad">Hyderabad</string>
+    <string name="city_jakarta">Jakarta</string>
+    <string name="city_kuala_lumpur">Kuala Lumpur</string>
+    <string name="city_london">London</string>
+    <string name="city_manama">Manama</string>
+    <string name="city_melbourne">Melbourne</string>
+    <string name="city_milan">Milan</string>
+    <string name="city_montreal">Montréal</string>
+    <string name="city_mumbai">Mumbai</string>
+    <string name="city_ohio">Ohio</string>
+    <string name="city_oregon">Oregon</string>
+    <string name="city_osaka">Osaka</string>
+    <string name="city_paris">Paris</string>
+    <string name="city_queretaro">Querétaro</string>
+    <string name="city_santiago">Santiago</string>
+    <string name="city_seoul">Seoul</string>
+    <string name="city_singapore">Singapore</string>
+    <string name="city_stockholm">Stockholm</string>
+    <string name="city_sydney">Sydney</string>
+    <string name="city_sao_paulo">São Paulo</string>
+    <string name="city_taipei">Taipei</string>
+    <string name="city_tel_aviv">Tel Aviv</string>
+    <string name="city_tokyo">Tokyo</string>
+    <string name="city_virginia">Virginia</string>
+    <string name="city_zaragoza">Zaragoza</string>
+    <string name="city_zurich">Zurich</string>
 </resources>

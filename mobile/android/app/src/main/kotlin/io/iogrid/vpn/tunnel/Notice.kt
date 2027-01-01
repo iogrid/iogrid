@@ -13,6 +13,7 @@ import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Report
+import io.iogrid.vpn.ui.title
 
 /** The quiet line that says that the VPN is on. Android wants it for everything that goes on behind a closed window. */
 object Notice {
@@ -32,7 +33,7 @@ object Notice {
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val end = PendingIntent.getBroadcast(context, 1, Intent(context, EndReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(title))
-            .setContentText(report.place.takeIf { it.isNotEmpty() }?.let { Place(it).name })
+            .setContentText(report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) })
             .setContentIntent(open).setOngoing(true).setSilent(true).setShowWhen(false).setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, context.getString(R.string.disconnect), end).build()

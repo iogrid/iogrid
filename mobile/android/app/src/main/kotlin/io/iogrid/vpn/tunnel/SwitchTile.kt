@@ -11,6 +11,7 @@ import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Report
+import io.iogrid.vpn.ui.title
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -39,7 +40,7 @@ class SwitchTile : TileService() {
         val goal = report.place.takeIf { report.phase != Phase.OFF && it.isNotEmpty() }?.let(::Place) ?: Choices.of(this).goal
         tile.state = if (report.phase == Phase.OFF) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
         tile.label = getString(R.string.app_name)
-        tile.subtitle = if (report.phase == Phase.CONNECTING) getString(R.string.one_moment) else goal.name
+        tile.subtitle = if (report.phase == Phase.CONNECTING) getString(R.string.one_moment) else goal.title(this)
         tile.updateTile()
     }
 

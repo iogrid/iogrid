@@ -33,11 +33,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Android lets an app that may set up a VPN have this type. Lint knows only the apps with exact alarms. -->
         <service
             android:name=".tunnel.TunnelService"
             android:exported="false"
             android:foregroundServiceType="systemExempted"
-            android:permission="android.permission.BIND_VPN_SERVICE">
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:ignore="ForegroundServicePermission">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
