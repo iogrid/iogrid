@@ -36,7 +36,8 @@ type mac struct {
 	token  string // pf counts who wants it on
 	names  *held
 	led    string // the tunnel that the routes lead into
-	rules  string // what the firewall has of us
+	rules  string // what we have given to the firewall
+	stood  string // what it said then that it has of us
 }
 
 func thisSystem(folder string) (system, error) {
@@ -187,7 +188,11 @@ func (m *mac) take(r routes) error {
 
 func (m *mac) holds(r routes) bool {
 	rules, err := rulesFor(r)
-	return err == nil && rules == m.rules && m.names != nil && !m.names.hasEnded() && leads(r)
+	if err != nil || rules != m.rules || m.names == nil || m.names.hasEnded() || !leads(r) {
+		return false
+	}
+	stands, err := standing()
+	return err == nil && stands == m.stood
 }
 
 // leads: what leaves this computer goes into the tunnel, and nobody else has a way for some of it.
@@ -290,10 +295,8 @@ func rulesFor(r routes) (string, error) {
 
 // put gives the firewall these rules in the place of those before, in one step.
 func (m *mac) put(rules string) error {
-	for _, kind := range []string{"nat", "rules"} {
-		if said, err := output("", "/sbin/pfctl", "-s", kind); err != nil || !strings.Contains(said, `anchor "com.apple/*"`) {
-			return errors.Join(NoWayBeside, err)
-		}
+	if err := isAsked(); err != nil {
+		return err
 	}
 	if !m.isLeft {
 		if err := write(m.left, nil); err != nil {
@@ -305,17 +308,56 @@ func (m *mac) put(rules string) error {
 		return err
 	}
 	m.rules = rules
-	if m.token != "" {
-		return nil
+	// Whoever switches it off for everybody makes each token worthless.
+	if m.token == "" || !isEnabled() {
+		said, err := output("", "/sbin/pfctl", "-E")
+		if err != nil {
+			return err
+		}
+		_, after, _ := strings.Cut(said, "Token : ")
+		m.token, _, _ = strings.Cut(after, "\n")
+		m.token = strings.TrimSpace(m.token)
+		if err := write(m.left, []byte(m.token)); err != nil {
+			return err
+		}
 	}
-	said, err := output("", "/sbin/pfctl", "-E")
-	if err != nil {
-		return err
+	var err error
+	m.stood, err = standing()
+	return err
+}
+
+// standing is what the firewall itself says that it has of us. Another program can take it away at any time.
+func standing() (string, error) {
+	if !isEnabled() {
+		return "", errors.Join(NoWayBeside, errors.New("the firewall is off"))
 	}
-	_, after, _ := strings.Cut(said, "Token : ")
-	m.token, _, _ = strings.Cut(after, "\n")
-	m.token = strings.TrimSpace(m.token)
-	return write(m.left, []byte(m.token))
+	if err := isAsked(); err != nil {
+		return "", err
+	}
+	var all string
+	for _, kind := range []string{"nat", "rules"} {
+		said, err := output("", "/sbin/pfctl", "-a", anchor, "-s", kind)
+		if err != nil {
+			return "", err
+		}
+		all += said
+	}
+	return all, nil
+}
+
+func isEnabled() bool {
+	said, err := output("", "/sbin/pfctl", "-s", "info")
+	return err == nil && strings.Contains(said, "Status: Enabled")
+}
+
+// isAsked: the rules that macOS starts with ask ours. Another firewall may have put its own in their place.
+func isAsked() error {
+	for _, kind := range []string{"nat", "rules"} {
+		if said, err := output("", "/sbin/pfctl", "-s", kind); err != nil || !strings.Contains(said, `anchor "com.apple/*"`) {
+			return errors.Join(NoWayBeside, errors.New("the firewall does not ask our rules"), err)
+		}
+	}
+	return nil
 }
 
 func (m *mac) release() error {

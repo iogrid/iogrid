@@ -163,3 +163,27 @@ func TestOnAMacTheRulesGoWithoutTheFile(t *testing.T) {
 		}
 	}
 }
+
+func TestOnAMacSomebodyChangesTheFirewall(t *testing.T) {
+	f := dig(t)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	for what, args := range map[string][]string{"it is off": {"-d"}, "our rules are gone": {"-a", anchor, "-F", "rules"}} {
+		if !f.m.holds(f.r) {
+			t.Fatal("nobody has changed anything, and it does not hold")
+		}
+		if err := run("", "/sbin/pfctl", args...); err != nil {
+			t.Fatal(err)
+		}
+		if f.m.holds(f.r) {
+			t.Error("it does not notice: ", what)
+		}
+		if err := f.m.take(f.r); err != nil {
+			t.Fatal(what, err)
+		}
+	}
+	if !f.m.holds(f.r) {
+		t.Error("it is not as before")
+	}
+}

@@ -108,6 +108,17 @@ sudo route -n delete 1.0.0.1/32 >/dev/null
 sudo route -n delete -inet6 2000::/3 >/dev/null; sleep 7
 check "IPv6 was opened, and is closed again" grep -q REJECT <(route -n get -inet6 2001:db8::1)
 
+part "another program changes the firewall"
+sudo pfctl -d 2>/dev/null; sleep 7
+check "switched off: it is on again" grep -q 'Status: Enabled' <(sudo pfctl -s info 2>/dev/null)
+sudo pfctl -a com.apple/iogrid-vpn -F rules 2>/dev/null; sleep 7
+check "our rules taken away: they are there again" grep -q block <(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)
+check "the VPN is on" is "$(field state)" on
+sudo pfctl -f /dev/null 2>/dev/null; sleep 7
+check "its own rules in the place of Apple's: it does not say on" is "$(field state) $(field reason)" "connecting no_way_beside"
+sudo pfctl -f /etc/pf.conf 2>/dev/null; sleep 7
+check "Apple's again: on" is "$(field state)" on
+
 part "the account of ioGrid's program"
 sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt
 check "5 MB come to it" grep -q '200, 5000000 bytes' build/5mb.txt

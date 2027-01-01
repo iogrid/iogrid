@@ -69,7 +69,9 @@ The answers need a second rule. They come to the tunnel's address at the network
 - **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone.
 - **Names that ioGrid's program asks for** are asked in the tunnel, because macOS asks for them in the name of all programs. Its connections are its own.
 - **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card.
-- **When somebody switches the firewall off by hand** (`pfctl -d`), ioGrid's program goes through the VPN, and what comes in is not stopped, until it is switched on again.
+- **When another program switches the firewall off or takes our rules away**, it is open for the few seconds until the service looks again. Then it puts them back, or says `no_way_beside`.
+- **Only the network card that the Mac uses for the internet is closed.** With cable and Wi-Fi at once, a program that asks for the other one goes past.
+- **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
 - **After a restart of the Mac it is off**, as on the iPhone.
 
 ## Trying it
