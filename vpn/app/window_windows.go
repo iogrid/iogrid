@@ -177,6 +177,14 @@ func (w *window) furnish(page string) (err error) {
 			return err
 		}
 	}
+	// What a browser does besides: its keys for printing and searching, remembering what was typed (a code here), and asking
+	// Microsoft about each page. An old one cannot leave it.
+	if more, err := settings.as("{9e6b0e8f-86ad-4e81-8147-a9b5edb68650}"); err == nil { // ICoreWebView2Settings8
+		_ = more.call(24, 0) // put_AreBrowserAcceleratorKeysEnabled
+		_ = more.call(28, 0) // put_IsGeneralAutofillEnabled
+		_ = more.call(36, 0) // put_IsReputationCheckingRequired
+		more.release()
+	}
 	w.looks()
 	w.fits()
 

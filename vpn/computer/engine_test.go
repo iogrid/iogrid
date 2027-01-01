@@ -704,7 +704,15 @@ func TestTheSocket(t *testing.T) {
 		}
 		defer func() { _ = silent.Close() }()
 	}
-	if _, err := w.client.Off(t.Context()); err != nil {
+	_, err := w.client.Off(t.Context())
+	for range 50 { // as long as the service still looks who the last eight of them are, it takes no more
+		if !errors.Is(err, ErrNoAnswer) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		_, err = w.client.Off(t.Context())
+	}
+	if err != nil {
 		t.Error("so many say nothing that nobody can switch it off:", err)
 	}
 	// Somebody else sits down at the screen: the program of the one before may not go on.

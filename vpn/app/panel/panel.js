@@ -370,6 +370,9 @@ function leaving(isSure) {
   $(isSure ? 'leave-no' : 'leave').focus()
 }
 
+// A window of its own has nothing to go back to, to save or to print. In a field one can paste.
+addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault() })
+
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('home').hidden) return open('home')
   if ($('places').hidden) return
