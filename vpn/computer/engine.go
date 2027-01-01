@@ -4,6 +4,7 @@
 package computer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,8 @@ type Status struct {
 	Devices     int     `json:"devices"`
 	MonthReason Problem `json:"month_reason"`
 	Version     string  `json:"version"`
+	// Closed: without the VPN nothing gets out here, as in a container.
+	Closed bool `json:"closed"`
 }
 
 // State is what the VPN is doing.
@@ -45,6 +48,8 @@ type Engine struct {
 	gate *gate
 	log  *log.Logger
 	poke chan struct{}
+	// isContainer: container.go says what is different there.
+	isContainer bool
 
 	mu     sync.Mutex
 	memory *memory
@@ -179,6 +184,8 @@ func (e *Engine) resume() {
 	switch {
 	case !m.On:
 		return
+	case e.isContainer:
+		e.want(true, m.Place)
 	case m.Boot != e.sys.boot():
 		m.On = false
 	case e.before != nil:
@@ -234,7 +241,7 @@ func (e *Engine) off() Status {
 
 // want needs mu.
 func (e *Engine) want(isOn bool, place string) {
-	e.wish = wish{isOn: isOn, place: place, n: e.wish.n + 1, isKept: isOn && e.wish.isOn && e.wish.isKept}
+	e.wish = wish{isOn: isOn, place: place, n: e.wish.n + 1, isKept: isOn && (e.isContainer || e.wish.isOn && e.wish.isKept)}
 	if isOn {
 		e.status.State, e.status.Place = Connecting, place
 	}
@@ -275,7 +282,11 @@ func (e *Engine) keep() {
 func (e *Engine) Status(ctx context.Context) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.lookAfter(ctx, time.Minute)
+	pause := time.Minute
+	if e.isContainer {
+		pause = 10 * time.Minute // Docker asks all the time whether it is well
+	}
+	e.lookAfter(ctx, pause)
 	return e.status
 }
 
@@ -401,14 +412,19 @@ func (e *Engine) seek(ctx, asking context.Context, place string) error {
 	if err != nil {
 		return errors.Join(Offline, err)
 	}
-	if place == "" {
+	wanted := place
+	if place == "" || isCountry(place) {
 		there, err := e.ours.places(asking)
 		if err != nil {
 			return err
 		}
+		if isCountry(place) {
+			there = in(there, place)
+		}
 		if place = nearest(there, e.sys.zone); place == "" {
 			return NobodyThere
 		}
+		wanted = cmp.Or(wanted, place)
 	}
 	me := e.memory.who // it never changes
 	ask, err := newSecondKey()
@@ -455,7 +471,7 @@ func (e *Engine) seek(ctx, asking context.Context, place string) error {
 		}
 		return err
 	}
-	w.asked = place
+	w.asked = wanted
 	old := e.way
 	e.way, e.card, e.isEnded, e.disguised, e.pause, e.next = w, c, false, w.out.wears.Load() != nil, 0, time.Time{}
 	if old != nil {

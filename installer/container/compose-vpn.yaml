@@ -1,0 +1,30 @@
+# The VPN as a container, and another one that goes out through it: installer/README.md, "The VPN as a container".
+# Load the image first. Then:
+#
+#   docker compose -f compose-vpn.yaml up -d && docker compose -f compose-vpn.yaml logs example
+services:
+  vpn:
+    image: localhost/iogrid-vpn
+    pull_policy: never # it comes as a file, from no registry
+    container_name: vpn
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun]
+    environment:
+      IOGRID_VPN_PLACE: de # a country, or a place of it, like de-frankfurt
+    volumes: ["iogrid-vpn:/var/lib/iogrid-vpn"]
+    # The ports of the others belong here, because they have this network:
+    # ports: ["8080:80"]
+
+  # Yours instead, as many as you like. Each needs the last three settings.
+  example:
+    image: docker.io/library/alpine:3.25
+    command: wget -qO- https://www.cloudflare.com/cdn-cgi/trace
+    network_mode: "service:vpn"
+    depends_on: { vpn: { condition: service_healthy, restart: true } }
+    cap_drop: [NET_RAW] # with it a program could send packets past the VPN
+volumes:
+  iogrid-vpn:
+    name: iogrid-vpn

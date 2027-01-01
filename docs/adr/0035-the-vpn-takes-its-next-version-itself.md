@@ -103,8 +103,9 @@ The version that runs decides about the next one, so these stay for ever:
   VPN at its version until somebody has repaired that one, or opens the next package.
 - **Nobody of us reads why a Mac has refused a version.** It stands in the log of that Mac.
 - macOS goes on naming the version of the package that a person has opened last (`pkgutil --pkg-info`), because no installer runs.
-- On Linux the package manager brings the versions of the VPN ([ADR 0032](./0032-the-vpn-for-a-computer.md)). On Windows the order of the checks and
-  the hand-over are there, the files of the system are not.
+- On Linux the package manager brings the versions of the VPN ([ADR 0032](./0032-the-vpn-for-a-computer.md)), and in a container its first process
+  ([ADR 0037](./0037-the-vpn-as-a-container.md)): nothing of this record runs there. On Windows the order of the checks and the hand-over are there,
+  the files of the system are not.
 
 ## Not chosen
 
