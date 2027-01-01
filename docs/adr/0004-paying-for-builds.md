@@ -501,8 +501,9 @@ of the VPN by itself and asks for no name, and that stays so for whoever pays. S
 3. It shows the secret to `vpn-svc`, with the key of the VPN and without the login. `vpn-svc` makes `open` of it and another
    fingerprint of the secret, `claim`, and asks `billing-svc` to use the month that `open` opens. So
    whoever has read `paid`, in the ledger or on its way, can take no month with it. The first claim wins, the same one again gets
-   the same yes, and any other one is refused. Until January 2027 the customer was in `claim` as well; that form is still
-   asked second, for a phone that had no answer then.
+   the same yes, and any other one is refused. Until January 2027 the customer was in `claim` as well, and app 2.4 throws its
+   month away when it is refused. So its requests, which name no kind of device, still claim in that form first: the version
+   of `vpn-svc` before this one can finish what this one has begun. Each form is asked second where the other one is first.
 4. `vpn-svc` writes the month down under one more fingerprint, `used`, so it counts once. A month begins at the end of the last one.
 
 Each step can be repeated, so an answer that is lost costs nobody anything: a saga that only goes forward. What was paid and
