@@ -33,7 +33,7 @@ spec:
             app.kubernetes.io/component: cronjob
           annotations:
             # The image of the container image-roller: Kubernetes does not tell a pod what it runs.
-            iogrid.org/image: harbor.openova.io/iogrid/image-roller@sha256:37d8626d61fcfbb4a231d345f1dc32958062f37fcb0c7a60d51e95bb503ff506
+            iogrid.org/image: harbor.openova.io/iogrid/image-roller@sha256:3a4693c2940b31ddc25dd66fffe6eda866576512ec726cd97c26e1ddfae9a55f
         spec:
           restartPolicy: Never
           serviceAccountName: image-roller
@@ -49,7 +49,7 @@ spec:
           containers:
             # The version before. It ends at once unless `image-roller` below is a new one.
             - name: image-roller-before
-              image: harbor.openova.io/iogrid/image-roller@sha256:37d8626d61fcfbb4a231d345f1dc32958062f37fcb0c7a60d51e95bb503ff506
+              image: harbor.openova.io/iogrid/image-roller@sha256:3a4693c2940b31ddc25dd66fffe6eda866576512ec726cd97c26e1ddfae9a55f
               args: [watch]
               env: &env
                 - name: POD_NAME
@@ -65,7 +65,7 @@ spec:
                 capabilities: {drop: [ALL]}
               terminationMessagePolicy: FallbackToLogsOnError
             - name: image-roller
-              image: harbor.openova.io/iogrid/image-roller@sha256:37d8626d61fcfbb4a231d345f1dc32958062f37fcb0c7a60d51e95bb503ff506
+              image: harbor.openova.io/iogrid/image-roller@sha256:3a4693c2940b31ddc25dd66fffe6eda866576512ec726cd97c26e1ddfae9a55f
               args: [roll]
               env: *env
               resources: *resources
