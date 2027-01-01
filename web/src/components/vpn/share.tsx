@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Button, CodeLine, Row, Switch, Tag, useSay } from "@/design";
+import { Button, ButtonLink, CodeLine, Row, Switch, Tag, useSay } from "@/design";
 import { Question } from "@/components/macs/parts";
 import { shareYes } from "@/content/owner-yes";
 import { browserApi } from "@/lib/api";
@@ -160,6 +160,13 @@ export function SharedLine({ mac, its, month, again }: { mac: HomeMac; its: Shar
         <p>The law there forbids it or asks for a permit, or we do not know in which country this {kind(mac)} is.</p>
       )}
       {on && !silent && month ? <p>{freeMonth(month)}</p> : null}
+      {on && !silent && month?.enough ? (
+        <p>
+          <ButtonLink plain look="word" href="/balance/vpn">
+            Take your month
+          </ButtonLink>
+        </p>
+      ) : null}
       <Question
         open={asked}
         title={`Stop sharing your internet on ${mac.name}?`}
@@ -181,6 +188,6 @@ export function SharedLine({ mac, its, month, again }: { mac: HomeMac; its: Shar
 function freeMonth({ minutes, needs_minutes, days, enough }: NonNullable<VpnShares["month"]>): string {
   const hours = (m: number) => Math.floor(m / 60);
   return enough
-    ? "Thank you. A month of the VPN costs you nothing now, once in 30 days. You take it in the app."
+    ? "Thank you. A month of the VPN costs you nothing now, once in 30 days. You take it here or in the iPhone app."
     : `Your home was there for ${hours(minutes)} of ${hours(needs_minutes)} hours within ${days} days. After that a month of the VPN costs you nothing, once in 30 days.`;
 }

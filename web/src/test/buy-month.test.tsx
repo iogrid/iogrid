@@ -71,8 +71,9 @@ const post = async (path: string, body: { workspace_id: string; paid: string; mo
   if (next === "never arrives") throw new TypeError("Failed to fetch");
   if (next instanceof ApiError) throw next;
   if (!paid.has(body.paid)) {
-    if (has < 60n * GRID) throw new ApiError(402, "insufficient_credit", "not enough");
-    has -= 60n * GRID;
+    const costs = price === "0" ? 0n : 60n * GRID;
+    if (has < costs) throw new ApiError(402, "insufficient_credit", "not enough");
+    has -= costs;
     paid.add(body.paid);
   }
   if (holds) await holds;
@@ -154,6 +155,16 @@ describe("a month of the VPN on the website", () => {
     expect(screen.getByRole("img", { name: /QR code/ })).toBeInTheDocument();
     for (const name of ["iPhone", "Mac"]) expect(screen.getByText(name)).toBeInTheDocument();
     for (const name of [/Windows/, /Linux/, /Android/]) expect(document.body).not.toHaveTextContent(name);
+  });
+
+  it("gives a month for nothing to whoever shares their internet, also with an empty balance", async () => {
+    [price, has] = ["0", 0n];
+    keep({ code: CODE, kept: true, paid: 0 });
+    open();
+    expect(await screen.findByText("You share your internet, so this month costs you nothing.")).toBeInTheDocument();
+    await press("Pay 0 GRID");
+    await heading("Your month is paid.");
+    expect(bought()).toEqual([{ workspace_id: OWN, paid: await paidWith(CODE, 1), most: "0" }]);
   });
 
   it("never sends the code, nor what a device opens a month with", async () => {

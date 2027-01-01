@@ -707,6 +707,7 @@ describe("a home that people at our VPN go out through", () => {
     shares = sharing({}, { enough: true });
     await open();
     expect(line()).toHaveTextContent("A month of the VPN costs you nothing now, once in 30 days.");
+    expect(within(line()).getByRole("link", { name: "Take your month" })).toHaveAttribute("href", "/balance/vpn");
   });
 
   it("is ended from anywhere, after one question", async () => {
