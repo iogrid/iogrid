@@ -90,7 +90,7 @@ Where there is no package of ours (Arch, Alpine), the program makes itself a ser
 
 The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
 
-**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. Restart the computer to get it back; the VPN is off then.
+**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. So `on` asks first there, and without an answer nothing changes; `iogrid-vpn on --yes` does not ask. Restart the computer to get it back; the VPN is off then.
 
 The table of the Mac is true here too. What is different:
 

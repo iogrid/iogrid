@@ -17,7 +17,9 @@ import (
 var version = "dev"
 
 const computerUsage = `
-  iogrid-vpn on [place]        everything of this computer goes out at another one of ioGrid
+  iogrid-vpn on [place] [--yes]
+                               everything of this computer goes out at another one of ioGrid. Over ssh it asks
+                               first, because that connection ends then; with --yes it does not
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
@@ -32,7 +34,7 @@ const computerUsage = `
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := computer.Client{Socket: computer.Socket}
-	isJSON, forget, isOff := false, false, false
+	isJSON, forget, isOff, isYes := false, false, false, false
 	switch args[0] {
 	case "status", "places":
 		flags.BoolVar(&isJSON, "json", false, "for programs (docs/contracts/vpn-computer-v1.md)")
@@ -40,7 +42,9 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
 	case "put-back": // for what starts the service, after it has ended
 		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
-	case "on", "off", "version", "install":
+	case "on":
+		flags.BoolVar(&isYes, "yes", false, "do not ask, also over ssh")
+	case "off", "version", "install":
 	case "serve":
 		// For a trial. The service that is installed uses none of them.
 		server := flags.String("server", "https://api.iogrid.org", "the address of the service")
@@ -55,12 +59,23 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	if err := flags.Parse(args[1:]); err != nil {
 		return true, err
 	}
-	if flags.NArg() > 1 || flags.NArg() == 1 && args[0] != "on" {
+	place := flags.Arg(0)
+	if place != "" && args[0] == "on" { // "on gb-london --yes" as well
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
+			return true, err
+		}
+	}
+	if flags.NArg() > 0 {
 		return true, errors.New(usage)
 	}
 	switch args[0] {
 	case "on":
-		return true, on(ctx, c, flags.Arg(0), out)
+		if !isYes {
+			if err := agree(ctx, c, "/proc", os.Stdin, os.Stderr); err != nil {
+				return true, err
+			}
+		}
+		return true, on(ctx, c, place, out)
 	case "off":
 		s, err := c.Off(ctx)
 		for ; err == nil && s.State != computer.Off; s, err = c.Status(ctx) {

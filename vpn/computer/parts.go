@@ -32,6 +32,17 @@ func parts(turn int) (v4, v6 []string) {
 // local are the addresses that nobody has on the internet. They stay with the network that the computer is in.
 var local = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"}
 
+// local6 are the same over IPv6.
+var local6 = []string{"fc00::/7", "fe80::/10", "ff00::/8"}
+
+// IsNear: this address is in the computer or in its own network, and a connection with it goes on while the VPN is on.
+func IsNear(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	return ip.IsLoopback() || slices.ContainsFunc(slices.Concat(local, local6), func(text string) bool {
+		return netip.MustParsePrefix(text).Contains(ip)
+	})
+}
+
 // line is one of the table of routes: whom it is for, and the card it leads to.
 type line struct {
 	to   netip.Prefix

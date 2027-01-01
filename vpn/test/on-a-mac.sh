@@ -13,6 +13,7 @@ if [ -z "${HIDDEN:-}" ]; then
   exit "${PIPESTATUS[0]}"
 fi
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+unset SSH_CONNECTION # over ssh "on" would ask
 bad=0
 part() { echo; echo "== $(date +%H:%M:%S) $1"; }
 check() { # <what should be> <command...>
