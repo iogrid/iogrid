@@ -13,6 +13,8 @@ use std::time::Duration;
 const OUTSIDE: (Ipv4Addr, u16) = (Ipv4Addr::new(192, 0, 2, 1), 9);
 /// Our own VPN on a Mac (docs/adr/0032). This program goes past it.
 const OWN_VPN: &str = "/Library/PrivilegedHelperTools/io.iogrid.vpn";
+/// So long a program of macOS may take. Each of them needs some hundredths of a second.
+const ANSWERS: Duration = Duration::from_secs(1);
 
 /// The network in which this computer is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,14 +251,9 @@ fn in_power_supply(folder: &Path) -> (bool, bool) {
 #[cfg_attr(windows, allow(dead_code))]
 fn say(program: &str, args: &[&str]) -> Option<String> {
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    let out = command.output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    command.args(args).stdin(Stdio::null());
+    let (code, said) = iogrid_update::tools::output_of(command, ANSWERS).ok()?;
+    (code == Some(0)).then(|| String::from_utf8_lossy(&said).into_owned())
 }
 
 #[cfg(test)]
@@ -321,6 +318,16 @@ default            10.0.0.1           UGScIg                en5
             None
         );
         assert_eq!(in_arp("192.168.1.1 (192.168.1.1) -- no entry\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_hangs_says_nothing() {
+        assert_eq!(say("/bin/echo", &["a word"]).as_deref(), Some("a word\n"));
+        assert_eq!(say("/bin/ls", &["/nowhere"]), None);
+        let began = std::time::Instant::now();
+        assert_eq!(say("/bin/sleep", &["9"]), None);
+        assert!(began.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

@@ -45,7 +45,8 @@ The second one has everything that a home needs. What is missing is that it know
 7. **Only on the home's own network and on the charger.** The network is remembered by its router (the hardware address) at the moment of the
    yes. In any other network, on a phone's hotspot and on a battery it waits, and goes on by itself when it is back. A network whose
    router cannot be recognised is none. Another network is noticed at once when the computer's own address is another one or it has
-   slept, and else within 15 seconds. The owner's page says why it waits.
+   slept, and else within 15 seconds. A look that hangs keeps nobody: after 3 seconds the home is closed, and a no counts at once
+   meanwhile. The owner's page says why it waits.
 8. **Where the VPN is not offered, no home is a place.** The one list of ADR 0020, point 8 (`shared/ownhome`). Here the country has to be
    known: a computer whose country we do not know does not share. And people ask for a home: a computer whose internet connection
    counts as one of a data center (`shared/uplink`) gets no guests. One that nobody can tell gets them.
