@@ -23,7 +23,7 @@ func guestWorld(t *testing.T, change func(*Config)) (*world, *MemoryGuests) {
 	t.Helper()
 	guests := &MemoryGuests{}
 	return newWorld(t, &Memory{}, func(c *Config) {
-		c.Guests, c.Recheck = guests, 100*time.Millisecond
+		c.Guests, c.Hosts, c.Recheck = guests, []string{Everybody}, 100*time.Millisecond
 		if change != nil {
 			change(c)
 		}
@@ -604,6 +604,58 @@ func TestALineOfADataCenterIsNoHome(t *testing.T) {
 	shows("[map[guests:0 id:pc-1 takes:0 waits:datacenter]]")
 	home.say(`{"t":"takes","takes":0}`)
 	shows("[]")
+}
+
+// While it is tried out, only the computers of some accounts are homes for others. The others hear and show what they do
+// while homes are off, whatever they say.
+func TestOnlyTheAccountsOfTheListAreHomes(t *testing.T) {
+	hosts := []string{"ann"}
+	w, guests := guestWorld(t, func(c *Config) { c.Hosts = hosts })
+	w.stands("pc-1", "ann", "DE")
+	w.stands("pc-2", "bob", "TR")
+	credential, secret := Credential("of-before")
+	guests.Add(Guest{Session: "of-before", Computer: "pc-2", PublicKey: bytes.Repeat([]byte{7}, 32), SecretHash: secret})
+
+	bobs := w.shares("pc-2", "bob", 8, 5)
+	if said := bobs.next("welcome"); said.Shares || said.Guests == nil || len(*said.Guests) != 0 {
+		t.Errorf("bob's home hears that it is one: %+v", said)
+	}
+	w.refuses(credential)
+	if home := w.shares("pc-1", "ann", 9, 5).next("welcome"); !home.Shares {
+		t.Error("ann's home hears that it is none")
+	}
+	bobs.say(`{"t":"takes","takes":6}`)
+	for n := range 5 {
+		if _, _, at := w.guest(guests, byte(20+n)); at.Computer != "pc-1" {
+			t.Fatalf("somebody is brought to %s", at.Computer)
+		}
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Errorf("ann's home is full, and there is another one: %v", err)
+	}
+	if got := w.hub.Countries(); slices.Contains(got, "tr") {
+		t.Errorf("there is a home in %v", got)
+	}
+	if code, _ := w.call("GET", "/internal/v1/vpn/accounts/bob/shared", token, nil); code != http.StatusNotFound {
+		t.Errorf("bob's page offers it: %d", code)
+	}
+	w.sharedBy("ann")
+	// Whoever wants to say no may always do it.
+	if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/bob/homes/pc-2/guests", token, nil); code != http.StatusNoContent {
+		t.Errorf("bob cannot say no: %d", code)
+	}
+	bobs.next("stop")
+}
+
+func TestWithAnEmptyListNobodyIsAHome(t *testing.T) {
+	w, _ := guestWorld(t, func(c *Config) { c.Hosts = nil })
+	w.stands("pc-1", "ann", "DE")
+	if home := w.shares("pc-1", "ann", 9, 5).next("welcome"); home.Shares {
+		t.Error("it hears that it is one")
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Error(err)
+	}
 }
 
 // While the homes of others are off, a home says what it wants and nothing comes of it.

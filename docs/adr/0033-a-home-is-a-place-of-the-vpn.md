@@ -72,6 +72,7 @@ The second one has everything that a home needs. What is missing is that it know
     the oldest: else one person could hold every place of every home. It stays at the home that it was made for: no failover brings it to
     another one, so its row always says where the guest was.
 11. **Behind a switch of our server, `VPN_HOMES`, that is off.** Until it is on, no home is brought to anybody, whatever its owner has said.
+    Beside it stands whose computers may be one, `VPN_HOMES_OF`: some accounts, or `all`. Empty is nobody, so the first homes are our own.
     The website reads the same one. Before, `/connect` says "Not open yet" and `/terms` has the text of 28 December. Nobody is asked about the
     new one: what it says of guests is read before the yes to them.
 12. **A guest hides from the home.** The owner can see which addresses are visited. Together with the guest's own address that would say who

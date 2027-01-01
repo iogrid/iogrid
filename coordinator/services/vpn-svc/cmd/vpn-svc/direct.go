@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -32,6 +33,7 @@ var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/cust
 //
 //	VPN_DIRECT           on or off (default)
 //	VPN_HOMES            on or off (default); only together with VPN_DIRECT
+//	VPN_HOMES_OF         the accounts whose computers may be such a home, with commas; all: everybody's; empty: nobody's
 //	VPN_DIRECT_STUN      host:port with commas: the servers that tell an end its address outside. Two of them, on
 //	                     different addresses, else nobody sees what kind of router it is
 //	VPN_NOT_OFFERED_IN   countries, with commas, in place of the list in shared/ownhome
@@ -50,6 +52,10 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 	if shared != "" && shared != "off" && shared != "on" {
 		return nil, nil, fmt.Errorf("VPN_HOMES=%q is neither on nor off", shared)
 	}
+	hosts, err := accounts(os.Getenv("VPN_HOMES_OF"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("VPN_HOMES_OF: %w", err)
+	}
 	switch v := os.Getenv("VPN_DIRECT"); {
 	case v != "on" && shared == "on":
 		return nil, nil, errors.New("VPN_HOMES is on: VPN_DIRECT must be on as well")
@@ -65,7 +71,10 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 		}
 		cfg.Metrics = prometheus.DefaultRegisterer
 		if shared == "on" {
-			cfg.Guests, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, computers.HeldNow, computers.Uplink
+			cfg.Guests, cfg.Hosts, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, hosts, computers.HeldNow, computers.Uplink
+			if len(hosts) == 0 {
+				logger.Warn("VPN_HOMES is on and VPN_HOMES_OF is empty: no computer can be a home for others")
+			}
 			cfg.Visit = way.VisitWebsite
 		}
 		hub := way.New(cfg)
@@ -81,4 +90,22 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 		cfg.Store = way.Nothing{} // nothing was ever kept, and whoever leaves us hears just that
 	}
 	return way.New(cfg).MountOff, nil, nil
+}
+
+// accounts reads ids with commas between them, or the one word for everybody.
+func accounts(list string) (all []string, err error) {
+	for one := range strings.SplitSeq(list, ",") {
+		switch one = strings.TrimSpace(one); one {
+		case "":
+		case way.Everybody:
+			all = append(all, one)
+		default:
+			id, err := uuid.Parse(one)
+			if err != nil {
+				return nil, fmt.Errorf("%q is no account, and not %q", one, way.Everybody)
+			}
+			all = append(all, id.String())
+		}
+	}
+	return all, nil
 }

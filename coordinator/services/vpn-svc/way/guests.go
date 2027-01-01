@@ -235,9 +235,14 @@ func why(waits string) string {
 	return "other"
 }
 
+// mayShare says whether the computers of this account can be there for others.
+func (h *Hub) mayShare(account string) bool {
+	return h.cfg.Guests != nil && (slices.Contains(h.cfg.Hosts, Everybody) || slices.Contains(h.cfg.Hosts, account))
+}
+
 // settle makes how many guests a home gets out of what it says, of its owner's word from elsewhere, and of ours.
 func (h *Hub) settle(ctx context.Context, l *line) {
-	if h.cfg.Guests == nil {
+	if !h.mayShare(l.account) {
 		return
 	}
 	h.mu.Lock()
@@ -496,9 +501,14 @@ func (h *Hub) stopSharing(w http.ResponseWriter, r *http.Request) {
 }
 
 // shared is what the owner's page shows: the computers that are there for others, where none can be, and whether the
-// account has shared enough to have its month for nothing.
+// account has shared enough to have its month for nothing. Whose computers can be there for nobody reads what everybody
+// reads while homes are off.
 func (h *Hub) shared(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "account")
+	if !h.mayShare(account) {
+		svcauth.Error(w, http.StatusNotFound, "not_found", "the computers of this account can be there for nobody else")
+		return
+	}
 	d, err := h.cfg.Guests.SharedSince(r.Context(), account, sharedDays)
 	if err != nil {
 		h.failed(w, r, err)

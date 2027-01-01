@@ -143,7 +143,7 @@ We keep a device's name, its public key, the hash of its credential, when it was
 
 Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest** is somebody at the VPN who goes out through a home that is not theirs. To the home's program it is a second kind of visitor on the same line: what sections 3 to 5 say holds for a guest as well, and the program of the device needs nothing new but a way to hide, which is at the end of this section.
 
-**Switched on** with `VPN_HOMES=on` at vpn-svc, only together with `VPN_DIRECT`; it is off. While it is off a home may say `takes`, and nothing comes of it. While it is on, `GET /v1/vpn/regions` has `homes` beside `regions`: the countries in which a home has room now, as `["de","tr"]`. An app shows homes only when that is there.
+**Switched on** with `VPN_HOMES=on` at vpn-svc, only together with `VPN_DIRECT`; it is off. While it is off a home may say `takes`, and nothing comes of it. While it is on, `GET /v1/vpn/regions` has `homes` beside `regions`: the countries in which a home has room now, as `["de","tr"]`. An app shows homes only when that is there. `VPN_HOMES_OF` names the accounts whose computers may be homes, or `all`; it is empty, which is nobody. To the computers of all others `welcome` says nothing of `shares`, and for them `…/shared` answers `404`, as while homes are off.
 
 | Call | Who | |
 |---|---|---|
