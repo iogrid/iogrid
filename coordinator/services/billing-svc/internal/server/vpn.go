@@ -52,3 +52,24 @@ func (d *CreditDeps) claimVPNMonth(w http.ResponseWriter, r *http.Request) {
 	}
 	d.answer(w, r, struct{}{}, d.Ledger.ClaimVPNMonth(r.Context(), in.Open, in.Claim))
 }
+
+// deleteVPNNumber deletes the number of a device, for vpn-svc. The same call again is right too: the customer that is
+// made from the number is always the same.
+func (d *CreditDeps) deleteVPNNumber(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Number string `json:"number"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if !consumerAccountNumberRe.MatchString(in.Number) {
+		badRequest(w, "number (16 digits) is needed")
+		return
+	}
+	customer := deriveConsumerWorkspaceID(in.Number)
+	known, err := d.Ledger.DeleteVPNCustomer(r.Context(), customer, hashKey(in.Number))
+	d.answer(w, r, struct {
+		Customer uuid.UUID `json:"customer"`
+		Known    bool      `json:"known"`
+	}{customer, known}, err)
+}

@@ -89,6 +89,30 @@ func (l *Ledger) ClaimVPNMonth(ctx context.Context, open, claim string) error {
 	return nil
 }
 
+// DeleteVPNCustomer deletes the number of a device, which is a key here, and takes the customer that is made from it out
+// of the use of the VPN. known says whether there was anything. What was paid for a month does not say whose it is.
+//
+// The use gets the number of the connection in place of the customer, and vpn-svc makes the connection nobody's.
+func (l *Ledger) DeleteVPNCustomer(ctx context.Context, customer uuid.UUID, keyHash string) (known bool, err error) {
+	return known, pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_key WHERE key_hash = $1 AND label = 'consumer:self-registered')`, keyHash).Scan(&known); err != nil {
+			return err
+		}
+		if known {
+			// Without it mixVPNCustomers, which writes all of them anew at this moment, would bring the key back.
+			if _, err := tx.Exec(ctx, `LOCK TABLE api_key IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM api_key WHERE key_hash = $1 AND label = 'consumer:self-registered'`, keyHash); err != nil {
+				return err
+			}
+		}
+		done, err := tx.Exec(ctx, `UPDATE usage_event SET workspace_id = workload_id WHERE workspace_id = $1 AND workload_type = 'BANDWIDTH_VPN'`, customer)
+		known = known || done.RowsAffected() > 0
+		return err
+	})
+}
+
 // mixVPNCustomers writes the keys of all customers of the VPN anew, at once and in the order of their fingerprints.
 // PostgreSQL keeps with each row the number of the transaction that wrote it. Whoever pays and then uses the month for
 // the first time would have an entry here and a key with neighbouring numbers for ever.

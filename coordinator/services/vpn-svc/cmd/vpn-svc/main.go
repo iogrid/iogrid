@@ -136,6 +136,7 @@ func main() {
 		traffic := store.NewTraffic(counts)
 		access.Traffic = traffic
 		access.Stops = store.NewStops(pool)
+		access.Eraser = store.NewEraser(pool)
 		access.Kept = store.Kept(pool)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
 		go store.ForgetEveryHour(ctx, counts, logger)
@@ -163,6 +164,7 @@ func main() {
 		// other routes do not register it.
 		access.Customers = billing
 		access.Months = server.NewBillingMonths(billingURL, serviceToken)
+		access.Numbers = server.NewBillingNumbers(billingURL, serviceToken)
 		logger.Info("api key validation enabled (consumer register-on-first-use)", slog.String("billing_url", billingURL))
 	} else {
 		logger.Error("BILLING_SVC_URL is not set: API keys cannot be checked",

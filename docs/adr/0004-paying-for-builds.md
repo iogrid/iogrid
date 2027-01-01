@@ -541,6 +541,23 @@ types ([the contract](../contracts/vpn-month-v1.md)). The secret is made from th
 would have to wait for the other, and it needs a limit of tries; a table of groups, which is the list of who belongs
 together that we do not want to have; one free share for all devices of a month, which needs the same list.
 
+**A number that is deleted.** The app asks for no name, so whoever wants to be forgotten has only the number that it shows,
+and whoever has read that number once has as much. So the deletion and what was paid are kept apart (`POST /v1/vpn/forget`):
+
+- At once goes what says whose it is: the number in `billing-svc`, and the customer, the keys, the address in the tunnel and the
+  reason of every connection. What a computer has carried stays, so its owner still gets what it has earned, under a
+  number by chance, the same for the connections of one day. Its time goes after 31 days as for every other one.
+- A paid month that runs stays until 31 days after its end, whoever asks. Only its secret takes a device off it. So
+  somebody who knows a number can end a connection with it and nothing that was paid, and the next time that the phone connects
+  it has its month again. A stop by an administrator stays as long as it holds, or a deletion would lift it.
+- Two steps, first `billing-svc`, then `vpn-svc`, each in one transaction and each good to repeat: a saga that only goes forward. Until both
+  are done the answer is an error and the page says that it has to be tried again.
+- It gives a new free share, as a new number does.
+
+*Rejected:* a proof that the phone is there, for instance a signature: whoever has taken the app off has none any more, and
+is the one who asks. A wait of some days with a sign in the app, to take the month away as well: it would keep for days what
+somebody wants gone, and the month would still go to whoever looks at the app less often.
+
 What is left, for somebody who can read both databases:
 - the rows of the current day, until they are written anew;
 - the backups: they keep every change for 30 days, in its order;

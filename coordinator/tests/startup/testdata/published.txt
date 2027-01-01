@@ -55,6 +55,7 @@ vpn-svc POST /v1/vpn/customers/{id}/sessions/terminate-all fault {}
 vpn-svc GET /v1/vpn/customers/{id}/plan fault
 vpn-svc POST /v1/vpn/months fault {"api_key":"{apiKey}","secret":"abababababababababababababababababababababababababababababababab"}
 vpn-svc POST /v1/vpn/months/take-off fault {"api_key":"{apiKey}","secret":"abababababababababababababababababababababababababababababababab"}
+vpn-svc POST /v1/vpn/forget fault {"number":"1234567890123456"}
 # The two of the direct way are 404 while VPN_DIRECT is off.
 vpn-svc GET /v1/vpn/way 401
 vpn-svc POST /v1/vpn/devices fault {"code":"ABCDE-FGHJK","name":"n","public_key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
