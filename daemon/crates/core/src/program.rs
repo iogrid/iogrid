@@ -120,6 +120,9 @@ fn where_root_says(state_dir: &Path) -> Option<PathBuf> {
     if cfg!(feature = "stand-in-mac") {
         return std::env::var_os("IOGRID_TEST_UPDATE_SAID").map(PathBuf::from);
     }
+    if crate::container::is_here() {
+        return iogrid_platform_linux::container::said_file(state_dir);
+    }
     listens(state_dir).then(said_file)
 }
 
@@ -138,6 +141,12 @@ fn where_root_says(_: &Path) -> Option<PathBuf> {
 fn by_hand() -> String {
     let command = "To get it, run the command of the installation again, without a code: \
                    https://iogrid.org/onboard";
+    #[cfg(target_os = "linux")]
+    if crate::container::is_here() {
+        return "To get it, load the newer image and make the container again, with the same volume: \
+                https://iogrid.org/install"
+            .into();
+    }
     #[cfg(target_os = "linux")]
     if iogrid_platform_linux::is_from_a_package() {
         return "It comes with the updates of this system, from its package manager.".into();
