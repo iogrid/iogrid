@@ -7,6 +7,41 @@
   "%@": {
    "shouldTranslate": false
   },
+  "%@ %@: it then has its free 2 GB again. To bring it back, enter the code there.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ %@: يعود بعدها إلى 2 غيغابايت المجانية. لإعادته أدخل الرمز عليه."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ %@: Es hat dann wieder seine freien 2 GB. Um es zurückzuholen, gib dort den Code ein."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ %@: vuelve a tener sus 2 GB gratis. Para recuperarlo, introduce allí el código."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ %@ : il a de nouveau ses 2 Go gratuits. Pour le remettre, saisissez-y le code."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%@ %@: Yeniden ücretsiz 2 GB’ına döner. Geri almak için kodu orada gir."
+     }
+    }
+   }
+  },
   "%@ GRID": {
    "shouldTranslate": false
   },
@@ -86,6 +121,41 @@
   "%lld ms": {
    "shouldTranslate": false
   },
+  "%lld of 5 devices": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%lld من 5 أجهزة"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%lld von 5 Geräten"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%lld de 5 dispositivos"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "%lld appareils sur 5"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "5 cihazdan %lld"
+     }
+    }
+   }
+  },
   "2 GB free every month": {
    "extractionState": "manual",
    "localizations": {
@@ -121,37 +191,37 @@
     }
    }
   },
-  "30 days, as much as you like. It does not renew by itself.": {
+  "30 days, as much as you like, on up to five devices. It does not renew by itself.": {
    "extractionState": "manual",
    "localizations": {
     "ar": {
      "stringUnit": {
       "state": "translated",
-      "value": "30 يومًا بقدر ما تشاء. لا يتجدد من تلقاء نفسه."
+      "value": "30 يومًا بقدر ما تشاء، على خمسة أجهزة كحد أقصى. لا يتجدد من تلقاء نفسه."
      }
     },
     "de": {
      "stringUnit": {
       "state": "translated",
-      "value": "30 Tage, so viel du willst. Es verlängert sich nicht von selbst."
+      "value": "30 Tage, so viel du willst, auf bis zu fünf Geräten. Es verlängert sich nicht von selbst."
      }
     },
     "es": {
      "stringUnit": {
       "state": "translated",
-      "value": "30 días, todo lo que quieras. No se renueva solo."
+      "value": "30 días, todo lo que quieras, en hasta cinco dispositivos. No se renueva solo."
      }
     },
     "fr": {
      "stringUnit": {
       "state": "translated",
-      "value": "30 jours, autant que vous voulez. Il ne se renouvelle pas tout seul."
+      "value": "30 jours, autant que vous voulez, sur cinq appareils au maximum. Il ne se renouvelle pas tout seul."
      }
     },
     "tr": {
      "stringUnit": {
       "state": "translated",
-      "value": "30 gün, istediğin kadar. Kendiliğinden yenilenmez."
+      "value": "30 gün, istediğin kadar, en fazla beş cihazda. Kendiliğinden yenilenmez."
      }
     }
    }
@@ -2265,6 +2335,76 @@
     }
    }
   },
+  "Five devices use this month": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "خمسة أجهزة تستخدم هذا الشهر"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Fünf Geräte nutzen diesen Monat"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cinco dispositivos usan este mes"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cinq appareils utilisent ce mois"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ayı beş cihaz kullanıyor"
+     }
+    }
+   }
+  },
+  "Five devices use this month already. Take one of them off, then this one can use it.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "خمسة أجهزة تستخدم هذا الشهر بالفعل. أزِل واحدًا منها ليستخدمه هذا الجهاز."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Fünf Geräte nutzen diesen Monat schon. Entferne eines davon, dann kann dieses ihn nutzen."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ya hay cinco dispositivos que usan este mes. Quita uno y este podrá usarlo."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cinq appareils utilisent déjà ce mois. Retirez-en un, et celui-ci pourra l’utiliser."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ayı zaten beş cihaz kullanıyor. Birini çıkar, bu cihaz kullanabilsin."
+     }
+    }
+   }
+  },
   "Found": {
    "extractionState": "manual",
    "localizations": {
@@ -2763,6 +2903,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Haydarabad"
+     }
+    }
+   }
+  },
+  "I have a month on another device": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لديّ شهر على جهاز آخر"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ich habe einen Monat auf einem anderen Gerät"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tengo un mes en otro dispositivo"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "J’ai un mois sur un autre appareil"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Başka bir cihazda bir ayım var"
      }
     }
    }
@@ -3817,6 +3992,41 @@
     }
    }
   },
+  "No paid month has this code. Please look at it again.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا يوجد شهر مدفوع بهذا الرمز. يُرجى التحقق منه مرة أخرى."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kein bezahlter Monat hat diesen Code. Bitte sieh ihn dir noch einmal an."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ningún mes pagado tiene este código. Vuelve a mirarlo, por favor."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Aucun mois payé n’a ce code. Veuillez le vérifier."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu koda ait ödenmiş bir ay yok. Lütfen koda yeniden bak."
+     }
+    }
+   }
+  },
   "No password. The VPN works without this: only your GRID needs to know whose it is.": {
    "extractionState": "manual",
    "localizations": {
@@ -4167,6 +4377,41 @@
     }
    }
   },
+  "On the other device open ioGrid, then the wallet, and choose “I have a month on another device”. Scan this code there, or type it.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "على الجهاز الآخر افتح ioGrid ثم المحفظة، واختر «لديّ شهر على جهاز آخر». امسح هذا الرمز هناك أو اكتبه."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Öffne auf dem anderen Gerät ioGrid, dann das Guthaben, und wähle „Ich habe einen Monat auf einem anderen Gerät“. Scanne dort diesen Code oder tippe ihn ein."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "En el otro dispositivo abre ioGrid, luego la cartera, y elige «Tengo un mes en otro dispositivo». Escanea allí este código o escríbelo."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Sur l’autre appareil, ouvrez ioGrid, puis le portefeuille, et choisissez « J’ai un mois sur un autre appareil ». Scannez-y ce code ou saisissez-le."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Diğer cihazda ioGrid’i, sonra cüzdanı aç ve “Başka bir cihazda bir ayım var”ı seç. Bu kodu orada tara ya da yaz."
+     }
+    }
+   }
+  },
   "One moment": {
    "extractionState": "manual",
    "localizations": {
@@ -4478,6 +4723,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Cüzdanı aç"
+     }
+    }
+   }
+  },
+  "Or type it here": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "أو اكتبه هنا"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Oder hier eintippen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "O escríbelo aquí"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ou saisissez-le ici"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ya da buraya yaz"
      }
     }
    }
@@ -5252,6 +5532,41 @@
     }
    }
   },
+  "Scan the code": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "امسح الرمز"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Code scannen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Escanear el código"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Scanner le code"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kodu tara"
+     }
+    }
+   }
+  },
   "See what you have and what you paid": {
    "extractionState": "manual",
    "localizations": {
@@ -5423,6 +5738,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Seul"
+     }
+    }
+   }
+  },
+  "Show the code only to your own devices: whoever has it can use your month.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا تُظهر الرمز إلا لأجهزتك: من يملكه يمكنه استخدام شهرك."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Zeig den Code nur deinen eigenen Geräten: Wer ihn hat, kann deinen Monat nutzen."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Muestra el código solo a tus propios dispositivos: quien lo tenga puede usar tu mes."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ne montrez le code qu’à vos propres appareils : qui l’a peut utiliser votre mois."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Kodu yalnızca kendi cihazlarına göster: Ona sahip olan ayını kullanabilir."
      }
     }
    }
@@ -6057,6 +6407,111 @@
     }
    }
   },
+  "Take off": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "إزالة"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entfernen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Quitar"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Retirer"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Çıkar"
+     }
+    }
+   }
+  },
+  "Take one of them off, then this iPhone has its place. The other one then has its free 2 GB again.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "أزِل واحدًا منها ليأخذ هذا الـ iPhone مكانه. ويعود الآخر إلى 2 غيغابايت المجانية."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entferne eines davon, dann hat dieses iPhone seinen Platz. Das andere hat dann wieder seine freien 2 GB."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Quita uno de ellos y este iPhone ocupa su lugar. El otro vuelve a tener sus 2 GB gratis."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Retirez l’un d’eux, et cet iPhone prend sa place. L’autre a de nouveau ses 2 Go gratuits."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Birini çıkar, yerini bu iPhone alsın. Diğeri yeniden ücretsiz 2 GB’ına döner."
+     }
+    }
+   }
+  },
+  "Take this device off?": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "إزالة هذا الجهاز؟"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dieses Gerät entfernen?"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "¿Quitar este dispositivo?"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Retirer cet appareil ?"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu cihaz çıkarılsın mı?"
+     }
+    }
+   }
+  },
   "Taken back": {
    "extractionState": "manual",
    "localizations": {
@@ -6193,6 +6648,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Tel Aviv"
+     }
+    }
+   }
+  },
+  "Ten different devices have used this month, and it takes no more. The next month does.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "استخدمت عشرة أجهزة مختلفة هذا الشهر ولا يقبل المزيد. الشهر التالي يقبل."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Zehn verschiedene Geräte haben diesen Monat genutzt, mehr nimmt er nicht auf. Der nächste Monat schon."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Diez dispositivos distintos han usado este mes y no admite más. El mes siguiente sí."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dix appareils différents ont utilisé ce mois, et il n’en accepte plus. Le mois suivant, si."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ayı on farklı cihaz kullandı, daha fazlasını almıyor. Bir sonraki ay alır."
      }
     }
    }
@@ -6372,6 +6862,41 @@
     }
    }
   },
+  "The code as a picture, for the camera of the other device": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الرمز كصورة لكاميرا الجهاز الآخر"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Der Code als Bild, für die Kamera des anderen Geräts"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "El código como imagen, para la cámara del otro dispositivo"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Le code en image, pour l’appareil photo de l’autre appareil"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Diğer cihazın kamerası için resim olarak kod"
+     }
+    }
+   }
+  },
   "The computer in this place is switched off. Pick another one.": {
    "extractionState": "manual",
    "localizations": {
@@ -6438,6 +6963,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Çıktığın bilgisayar, VPN’siz sağlayıcının gördüğü gibi hangi sunuculara ulaştığını görür. Kilitli sitelerde okuyup yazdıkların ona kapalı kalır."
+     }
+    }
+   }
+  },
+  "The device that has the month shows its code: open the wallet there, and choose “Use this month on another device”.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الجهاز الذي لديه الشهر يُظهر رمزه: افتح المحفظة هناك واختر «استخدم هذا الشهر على جهاز آخر»."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Das Gerät mit dem Monat zeigt seinen Code: Öffne dort das Guthaben und wähle „Diesen Monat auf einem anderen Gerät nutzen“."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "El dispositivo que tiene el mes muestra su código: abre allí la cartera y elige «Usar este mes en otro dispositivo»."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "L’appareil qui a le mois affiche son code : ouvrez-y le portefeuille et choisissez « Utiliser ce mois sur un autre appareil »."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ayın olduğu cihaz kodunu gösterir: Orada cüzdanı aç ve “Bu ayı başka bir cihazda kullan”ı seç."
      }
     }
    }
@@ -6757,6 +7317,76 @@
     }
    }
   },
+  "This iPhone": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "هذا الـ iPhone"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dieses iPhone"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Este iPhone"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cet iPhone"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu iPhone"
+     }
+    }
+   }
+  },
+  "This iPhone was taken off the month. To bring it back, enter the code again.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "أُزيل هذا الـ iPhone من الشهر. لإعادته أدخل الرمز من جديد."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dieses iPhone wurde aus dem Monat entfernt. Um es zurückzuholen, gib den Code noch einmal ein."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Este iPhone se ha quitado del mes. Para recuperarlo, introduce otra vez el código."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Cet iPhone a été retiré du mois. Pour le remettre, saisissez à nouveau le code."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu iPhone aydan çıkarıldı. Geri almak için kodu yeniden gir."
+     }
+    }
+   }
+  },
   "This is the list of the last time. ioGrid does not answer right now.": {
    "extractionState": "manual",
    "localizations": {
@@ -6788,6 +7418,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Bu, geçen seferki liste. ioGrid şu anda yanıt vermiyor."
+     }
+    }
+   }
+  },
+  "This month is for this iPhone alone. The next one is for up to five devices.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "هذا الشهر لهذا الـ iPhone وحده. الشهر التالي لخمسة أجهزة كحد أقصى."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dieser Monat gilt nur für dieses iPhone. Der nächste gilt für bis zu fünf Geräte."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Este mes es solo para este iPhone. El siguiente es para hasta cinco dispositivos."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ce mois est pour cet iPhone seulement. Le prochain est pour cinq appareils au maximum."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ay yalnızca bu iPhone için. Bir sonraki en fazla beş cihaz için."
      }
     }
    }
@@ -7278,6 +7943,76 @@
      "stringUnit": {
       "state": "translated",
       "value": "Yükleme"
+     }
+    }
+   }
+  },
+  "Use the month here": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "استخدم الشهر هنا"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Den Monat hier nutzen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Usar el mes aquí"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Utiliser le mois ici"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ayı burada kullan"
+     }
+    }
+   }
+  },
+  "Use this month on another device": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "استخدم هذا الشهر على جهاز آخر"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Diesen Monat auf einem anderen Gerät nutzen"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Usar este mes en otro dispositivo"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Utiliser ce mois sur un autre appareil"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ayı başka bir cihazda kullan"
      }
     }
    }
@@ -8297,6 +9032,41 @@
     }
    }
   },
+  "Your month": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "شهرك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dein Monat"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu mes"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre mois"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ayın"
+     }
+    }
+   }
+  },
   "Your number": {
    "extractionState": "manual",
    "localizations": {
@@ -8681,6 +9451,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil. Bir ay sonra hangi bilgisayarı kullandığını artık bilmez."
+     }
+    }
+   }
+  },
+  "ioGrid may not use the camera. Type the code, or allow the camera in Settings.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا يُسمح لـ ioGrid باستخدام الكاميرا. اكتب الرمز، أو اسمح بالكاميرا في الإعدادات."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ioGrid darf die Kamera nicht nutzen. Tippe den Code ein oder erlaube die Kamera in den Einstellungen."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ioGrid no puede usar la cámara. Escribe el código o permite la cámara en Ajustes."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ioGrid n’a pas accès à l’appareil photo. Saisissez le code, ou autorisez l’appareil photo dans Réglages."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "ioGrid kamerayı kullanamıyor. Kodu yaz ya da Ayarlar’da kameraya izin ver."
      }
     }
    }

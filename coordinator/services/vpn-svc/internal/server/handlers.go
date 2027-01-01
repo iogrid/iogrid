@@ -181,7 +181,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// We track the resolved tier + month-to-date usage across this block so
 	// the success-path response can attach a quota_state hint (#573) without
 	// re-querying the store.
-	quota := pb.QuotaState_QUOTA_STATE_OK
+	quota, byMonth := pb.QuotaState_QUOTA_STATE_OK, false
 	if h.validator != nil {
 		if req.APIKey == "" {
 			respondError(w, http.StatusUnauthorized, "api_key required")
@@ -224,6 +224,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondShareUsed(w, used)
 			return
 		}
+		byMonth = letInByAMonth(used, quota)
 	} else {
 		h.logger.Warn("api key validation skipped (dev mode — set VPN_SVC_BILLING_URL to enable)")
 	}
@@ -281,6 +282,12 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 	if err := h.st.CreateSession(r.Context(), session); err != nil {
 		respondFault(w, r, fmt.Errorf("create session: %w", err))
 		return
+	}
+	if byMonth {
+		if used, off := takenOffMeanwhile(r.Context(), h.st, customerUUID, sessionID); off {
+			respondShareUsed(w, used)
+			return
+		}
 	}
 
 	// --- $GRID payment authorization (#596 / Track 5) ----------------
@@ -1466,7 +1473,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Optional API-key validation (#531 parity with the legacy handler).
-	quota := pb.QuotaState_QUOTA_STATE_OK
+	quota, byMonth := pb.QuotaState_QUOTA_STATE_OK, false
 	if h.validator != nil {
 		if req.APIKey == "" {
 			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
@@ -1512,6 +1519,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondShareUsed(w, used)
 			return
 		}
+		byMonth = letInByAMonth(used, quota)
 	}
 
 	// payment_authorization is captured opaquely. Track 5 (#596) will
@@ -1605,6 +1613,13 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		h.refused(r, req.Region, store.RefusedFault)
 		respondFault(w, r, fmt.Errorf("mobile session: create, provider %v: %w", providerID, err))
 		return
+	}
+	if byMonth {
+		if used, off := takenOffMeanwhile(r.Context(), h.st, customerUUID, sessionID); off {
+			h.refused(r, req.Region, store.RefusedShareUsed)
+			respondShareUsed(w, used)
+			return
+		}
 	}
 	innerIP := session.InnerIP
 	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended.Replaced))
