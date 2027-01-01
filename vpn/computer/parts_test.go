@@ -49,7 +49,7 @@ func TestTheParts(t *testing.T) {
 
 // Who else may be in the table of routes, and whether the VPN may still say that it is on.
 func TestTheTableOfRoutes(t *testing.T) {
-	const card, tunnel, other = 4, 9, 11
+	const card, second, tunnel, other = 4, 5, 9, 11
 	v4, v6 := parts(1)
 	ours := []line{{netip.PrefixFrom(netip.IPv4Unspecified(), 0), card}}
 	for _, text := range append(v4, v6...) {
@@ -66,14 +66,18 @@ func TestTheTableOfRoutes(t *testing.T) {
 		"one of ours is gone":               {less: v4[3]},
 		"IPv6 is open again":                {less: v6[0]},
 		"narrower, to the card":             {more: []line{{public4, card}}, stands: true}, // the firewall is there
+		"narrower, to a second card":        {more: []line{{public4, second}, {public6, second}}, stands: true},
 		"narrower, to another card":         {more: []line{{public4, other}}},
 		"narrower, to another card, IPv6":   {more: []line{{public6, other}}},
 		"a network of its own, as at home":  {more: []line{{netip.MustParsePrefix("192.168.0.0/16"), other}}, stands: true},
 		"half the internet, to another VPN": {more: []line{{netip.PrefixFrom(netip.IPv4Unspecified(), 1), other}}},
 	} {
 		table := slices.DeleteFunc(slices.Clone(ours), func(l line) bool { return l.to.String() == c.less })
-		if got := stands(append(table, c.more...), 1, tunnel, card); got != c.stands {
+		if got := stands(append(table, c.more...), 1, tunnel, card, second); got != c.stands {
 			t.Errorf("%s: %t", name, got)
+		}
+		if got := isFree(append(table, c.more...), card, second, tunnel); got != (c.stands || c.less != "") {
+			t.Errorf("%s, free: %t", name, got)
 		}
 	}
 }

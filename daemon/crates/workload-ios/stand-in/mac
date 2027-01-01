@@ -69,6 +69,11 @@ case "$(basename "$0")" in
   pmset) # -g ps
     if has on-battery; then echo "Now drawing from 'Battery Power'"; else echo "Now drawing from 'AC Power'"; fi
     exit ;;
+  scutil) # its question comes in
+    read -r question
+    [ "$question" = "show State:/Network/Service/io.iogrid.vpn/DNS" ] || die "scutil: $question"
+    if has vpn-is-on; then echo "<dictionary> { ServerAddresses : <array> { 0 : 1.1.1.1 } }"; else echo "  No such key"; fi
+    exit ;;
   ioreg) # -r -k AppleClamshellState -d 1
     if has lid-closed; then echo '      "AppleClamshellState" = Yes'; else echo '      "AppleClamshellState" = No'; fi
     exit ;;
