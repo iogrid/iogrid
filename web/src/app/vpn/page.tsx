@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
-import { VPN } from "@/content/products";
+import { NO_VALUE_TODAY } from "@/content/owner-yes";
+import { VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Row, Rows } from "@/design";
 import { ask } from "@/lib/door";
 import { apiUrl } from "@/lib/hosts";
@@ -64,7 +65,7 @@ export default function VpnPage() {
         <div className="two">
           <h2 className="h1">Good to know.</h2>
           <Rows>
-            <Row title={`${VPN.freeGB} GB a month are free`} more="A month without a limit, from your balance of GRID, is coming." />
+            <Row title={`${VPN.freeGB} GB a month are free`} more={`${VPN_MONTH} from your balance. You buy it in the app, and it does not renew itself. ${NO_VALUE_TODAY}`} />
             <Row title="Whose computers these are" more="Today they are ioGrid’s own. The homes of people are coming, each only after a yes of its owner." />
             <Row title="Android, Windows, Linux and Mac" more="These are coming.">
               <ButtonLink look="line" small href="/soon/vpn">
