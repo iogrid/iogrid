@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
 
 import { CLOSED } from "@/content/products";
-import { ButtonLink, CodeLine, Head, Section } from "@/design";
+import { ButtonLink, CodeLine, Details, Head, Section } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
-import { apiUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
-import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
+import { apiUrl, containerFolderUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
+import { containerCommands, installCommand, type Installation, SYSTEMS, type SystemId } from "@/lib/pairing";
 import { MAC_STEPS } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
 
@@ -19,6 +19,7 @@ export const metadata = {
 };
 
 const RELEASES = "https://releases.iogrid.org/latest/";
+const CONTAINER_GUIDE = "https://github.com/iogrid/iogrid/blob/main/installer/README.md#as-a-container";
 
 /** What it runs on, and the files of a release; nothing that is not built. */
 const DETAILS: Record<SystemId, { runsOn: string; files: { label: string; file: string }[] }> = {
@@ -59,6 +60,7 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
   if ((await searchParams).files === undefined && (await whoIsHere())) redirect("/macs/new/get");
   const installation = { site: siteUrl(), api: apiUrl() };
   const macDownload = macDownloadUrl();
+  const containers = containerFolderUrl();
   const files = (id: SystemId) => [
     ...(id === "mac" && macDownload ? [{ label: "for every Mac (.pkg)", href: macDownload }] : []),
     ...DETAILS[id].files.map((p) => ({ label: p.label, href: RELEASES + p.file })),
@@ -114,6 +116,7 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
               </ButtonLink>
             </p>
           ) : null}
+          {s.id === "linux" && containers ? <InAContainer folder={containers} installation={installation} /> : null}
         </Section>
       ))}
 
@@ -140,5 +143,43 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
         </p>
       </Section>
     </Outside>
+  );
+}
+
+/** The same program in Docker or Podman. What it shares, and what it needs of the computer, stands in the command. */
+function InAContainer({ folder, installation }: { folder: string; installation: Installation }) {
+  const { load, start, connect } = containerCommands(folder, installation);
+  return (
+    <div className="mt-5">
+      <Details title="Or in Docker or Podman">
+        <p>
+          It shares the internet of your home, and nothing else yet. Without <code className="break-words">IOGRID_SHARE_CONNECTION=yes</code> in the command it
+          shares nothing. With Podman, write podman for docker.
+        </p>
+        <ol className="ol mt-4">
+          <li>
+            <b>Load it</b>
+            <CodeLine>{load}</CodeLine>
+          </li>
+          <li>
+            <b>Start it</b>
+            <CodeLine>{start}</CodeLine>
+            <p className="soft mt-1">Your router has to forward port 51820 (UDP) to this computer, so that phones reach it.</p>
+          </li>
+          <li>
+            <b>Connect it to your account</b>
+            <CodeLine>{connect}</CodeLine>
+            <p className="soft mt-1">
+              It asks for a code. Sign in and get the line for Linux: the code stands there behind <code className="break-words">IOGRID_PAIR_CODE=</code>.
+            </p>
+          </li>
+        </ol>
+        <p className="mt-4">
+          <ButtonLink look="word" href={CONTAINER_GUIDE}>
+            More, and how to take it away again
+          </ButtonLink>
+        </p>
+      </Details>
+    </div>
   );
 }
