@@ -56,8 +56,9 @@ the files in the folder `update` of the volume.
 - Names of neighbouring containers are not known in it: our name server answers, not Docker's.
 - The home network can be reached, as on every computer with our VPN. A published port answers there, and not to the internet.
 - IPv6 goes nowhere.
-- When the VPN container is made or started anew, its network is a new one. The others have no network until they are started again.
-  That is Docker's way, and nothing gets out in that time.
+- When the VPN container is started anew, its network is a new one. The others have no network until they are started again. When it is
+  made anew, they have to be made anew, too: Docker and Podman keep which container it was, not its name. That is their way, and nothing
+  gets out in that time. So a country, a code and a new version need no new container.
 
 ## Not chosen
 
