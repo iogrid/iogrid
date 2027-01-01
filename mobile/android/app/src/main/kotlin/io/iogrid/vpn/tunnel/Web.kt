@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import io.iogrid.vpn.core.Answer
 import io.iogrid.vpn.core.Coordinator
 import io.iogrid.vpn.core.HERE
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
@@ -91,7 +92,7 @@ class Ways private constructor(context: Context) {
 class Web(context: Context) {
     private val ways = Ways.of(context)
 
-    suspend fun places(): Map<Place, Int> = Coordinator.places(ask("regions"))
+    suspend fun places(): Map<Place, Kind?> = Coordinator.places(ask("regions"))
 
     suspend fun session(order: Order, question: String): Session =
         Coordinator.session(ask("sessions/mobile", body = Coordinator.sessionBody(order, question)))

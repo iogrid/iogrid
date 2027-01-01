@@ -1,5 +1,6 @@
 package io.iogrid.vpn.core
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -45,18 +46,21 @@ object Coordinator {
         }
     }
 
-    /** Every place where a computer is on, and how many are. */
-    fun places(answer: Answer): Map<Place, Int> {
+    /** Every place where a computer is on, and what the computers there are. */
+    fun places(answer: Answer): Map<Place, Kind?> {
         if (answer.status != 200) throw Trouble(Problem.SERVICE_DOWN)
         val rows = read(answer.text).optJSONArray("regions") ?: throw Trouble(Problem.SERVICE_DOWN)
-        val places = LinkedHashMap<Place, Int>()
-        for (i in 0 until rows.length()) {
-            val row = rows.optJSONObject(i) ?: continue
-            val computers = row.optInt("healthy_providers")
+        val places = LinkedHashMap<Place, Kind?>()
+        for (row in rows.objects()) {
             val place = Place.of(row.optString("region")) ?: continue
-            if (computers > 0) places.merge(place, computers, Int::plus)
+            if (row.optInt("healthy_providers") > 0) places[place] = kind(row.optJSONArray("kinds")?.objects().orEmpty())
         }
         return places
+    }
+
+    private fun kind(rows: List<JSONObject>): Kind? {
+        fun has(name: String) = rows.any { it.optString("kind") == name && it.optInt("computers") > 0 }
+        return Kind.of(has("home"), has("datacenter"))
     }
 
     /** null: there is no answer that says it. */
@@ -93,8 +97,7 @@ object Coordinator {
             "taken_off" -> Refusal.Why.TAKEN_OFF
             else -> Refusal.Why.UNKNOWN
         }
-        val rows = json.optJSONArray("devices")
-        throw Refusal(why, (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }.map { Device(it.optString("device"), it.optString("kind")) })
+        throw Refusal(why, json.optJSONArray("devices")?.objects().orEmpty().map { Device(it.optString("device"), it.optString("kind")) })
     }
 
     fun takenOff(answer: Answer) {
@@ -103,6 +106,8 @@ object Coordinator {
     }
 
     private fun read(text: String) = try { JSONObject(text) } catch (_: JSONException) { JSONObject() }
+
+    private fun JSONArray.objects() = (0 until length()).mapNotNull(::optJSONObject)
 }
 
 /** What this phone has: a part of what is free, or a month without a limit that somebody has paid elsewhere. */

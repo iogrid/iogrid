@@ -10,6 +10,7 @@ import android.icu.util.MeasureUnit
 import android.icu.util.ULocale
 import androidx.annotation.StringRes
 import io.iogrid.vpn.R
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Refusal
@@ -33,6 +34,13 @@ private val CITIES = mapOf(
     "br-sao-paulo" to R.string.city_sao_paulo, "tw-taipei" to R.string.city_taipei, "il-tel-aviv" to R.string.city_tel_aviv,
     "jp-tokyo" to R.string.city_tokyo, "us-virginia" to R.string.city_virginia, "es-zaragoza" to R.string.city_zaragoza, "ch-zurich" to R.string.city_zurich,
 )
+
+val Kind.word: Int
+    @StringRes get() = when (this) {
+        Kind.HOME -> R.string.kind_home
+        Kind.DATACENTER -> R.string.kind_datacenter
+        Kind.BOTH -> R.string.kind_both
+    }
 
 /** What stands under the title of the page. */
 val Standing.line: Int

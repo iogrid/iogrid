@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Free
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Meter
 import io.iogrid.vpn.core.News
 import io.iogrid.vpn.core.Phase
@@ -103,6 +104,7 @@ fun App(go: (Place) -> Unit) = Theme {
     val choices = remember { Choices.of(context) }
     val chosen by choices.chosen.collectAsStateWithLifecycle()
     val places by choices.places.collectAsStateWithLifecycle()
+    val kinds by choices.kinds.collectAsStateWithLifecycle()
     val report by Vpn.report.collectAsStateWithLifecycle()
     val seen by Vpn.seen.collectAsStateWithLifecycle()
     val standing = Standing.of(report, seen)
@@ -120,7 +122,7 @@ fun App(go: (Place) -> Unit) = Theme {
             // Again as soon as the phone has another network.
             Ways.of(context).best.collectLatest {
                 isLate = try {
-                    choices.found(Web(context).places().keys)
+                    choices.found(Web(context).places())
                     false
                 } catch (_: Trouble) {
                     true
@@ -178,7 +180,7 @@ fun App(go: (Place) -> Unit) = Theme {
                         if (standing != Standing.OFFLINE) report.problem?.let {
                             Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), isLasting = standing == Standing.HELD, go) { page = Page.MONTH }
                         }
-                        PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
+                        PlaceRow(place, kinds[place], entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
                         if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
                         MainButton(stringResource(standing.button), isQuiet = standing != Standing.OFF) { if (standing == Standing.OFF) go(place) else Vpn.leave(context) }
                     }
@@ -205,7 +207,7 @@ fun App(go: (Place) -> Unit) = Theme {
         }
     }
     when (page) {
-        Page.PLACES -> PlacesPage(choices, places, chosen, report, isLate, close = { page = null }) {
+        Page.PLACES -> PlacesPage(choices, places, kinds, chosen, report, isLate, close = { page = null }) {
             page = null
             go(it)
         }
@@ -310,10 +312,11 @@ private fun Plate(modifier: Modifier, report: Report, content: @Composable Colum
 }
 
 @Composable
-private fun PlaceRow(place: Place, entry: Place?, distance: Double?, open: () -> Unit) {
+private fun PlaceRow(place: Place, kind: Kind?, entry: Place?, distance: Double?, open: () -> Unit) {
     val context = LocalContext.current
     val detail = listOfNotNull(
         place.countryName.takeIf { place.city.isNotEmpty() },
+        kind?.let { stringResource(it.word) },
         entry?.let { stringResource(R.string.through, it.title(context)) } ?: distance?.let(::wayText),
     ).joinToString(" · ")
     Row(
@@ -323,7 +326,7 @@ private fun PlaceRow(place: Place, entry: Place?, distance: Double?, open: () ->
         Text(place.flag, fontSize = 34.sp)
         Column(Modifier.weight(1f)) {
             Text(place.title(context), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, color = Look.soft, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, color = Look.soft, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Sign(R.drawable.ic_keyboard_arrow_up, Look.soft, 26.dp)
     }

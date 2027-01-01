@@ -126,8 +126,21 @@ class WordsTest {
 
     @Test fun `places without a computer are not shown`() {
         val text = """{"regions":[{"region":"ch-zurich","healthy_providers":2},{"region":"fr-paris","healthy_providers":0}]}"""
-        assertEquals(mapOf(zurich to 2), Coordinator.places(Answer(200, text)))
+        assertEquals(setOf(zurich), Coordinator.places(Answer(200, text)).keys)
         assertEquals(Problem.SERVICE_DOWN, runCatching { Coordinator.places(Answer(502, "")) }.exceptionOrNull()?.let(Problem::of))
+    }
+
+    @Test fun `homes and data centers, and nothing where our server does not know it`() {
+        fun kind(kinds: String) = Coordinator.places(Answer(200, """{"regions":[{"region":"ch-zurich","healthy_providers":3$kinds}]}""")).getValue(zurich)
+        fun row(kind: String, computers: Int) = """{"kind":"$kind","computers":$computers}"""
+        assertEquals(Kind.HOME, kind(""","kinds":[${row("home", 2)},${row("datacenter", 0)}]"""))
+        assertEquals(Kind.DATACENTER, kind(""","kinds":[${row("unknown", 1)},${row("datacenter", 2)}]"""))
+        assertEquals(Kind.BOTH, kind(""","kinds":[${row("home", 1)},${row("datacenter", 2)}]"""))
+        for (none in listOf("", ""","kinds":null""", ""","kinds":5""", ""","kinds":[]""", ""","kinds":[5,null,{}]""", ""","kinds":[${row("unknown", 3)}]""")) assertNull(none, kind(none))
+        assertFalse(listOf(Kind.DATACENTER, Kind.DATACENTER).hasBoth())
+        assertFalse(emptyList<Kind>().hasBoth())
+        assertTrue(listOf(Kind.DATACENTER, Kind.HOME).hasBoth())
+        assertTrue(listOf(Kind.BOTH).hasBoth())
     }
 
     @Test fun `a place that the app does not understand is left out, and the others stay`() {

@@ -45,6 +45,10 @@
     <string name="stopped_advice">Fragen? Schreib an support@iogrid.org.</string>
     <string name="suggested">Vorschlag</string>
     <string name="nearest_hub">Nächster Knoten</string>
+    <string name="kind_home">Haushalt</string>
+    <string name="kind_datacenter">Rechenzentrum</string>
+    <string name="kind_both">Haushalt und Rechenzentrum</string>
+    <string name="who_needs_which">Manche Websites gehen nur von einem Haushalt aus; für die anderen reicht auch ein Rechenzentrum.</string>
     <string name="favourites">Favoriten</string>
     <string name="recent">Zuletzt</string>
     <string name="found">Gefunden</string>

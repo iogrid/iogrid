@@ -26,7 +26,7 @@ class PhoneTest {
 
     @Test fun oneComputerWithAnOddRegionStopsNoList() {
         val choices = Choices.of(app)
-        choices.found(listOf(Place("1x-hello"), Place("ch-zurich"), Place("jp-tokyo")))
+        choices.found(listOf("1x-hello", "ch-zurich", "jp-tokyo").associate { Place(it) to null })
         assertEquals(setOf("1x-hello", "ch-zurich", "jp-tokyo"), choices.places.value.map { it.id }.toSet())
         assertEquals("1x-hello", choices.goal("1x-hello", choices.places.value).id)
     }

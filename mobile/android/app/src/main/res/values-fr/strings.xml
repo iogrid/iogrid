@@ -45,6 +45,10 @@
     <string name="stopped_advice">Des questions ? Écrivez à support@iogrid.org.</string>
     <string name="suggested">Suggéré</string>
     <string name="nearest_hub">Nœud le plus proche</string>
+    <string name="kind_home">domicile</string>
+    <string name="kind_datacenter">centre de données</string>
+    <string name="kind_both">domicile et centre de données</string>
+    <string name="who_needs_which">Certains sites ne marchent que depuis un domicile ; pour les autres, un centre de données convient aussi.</string>
     <string name="favourites">Favoris</string>
     <string name="recent">Récents</string>
     <string name="found">Trouvés</string>

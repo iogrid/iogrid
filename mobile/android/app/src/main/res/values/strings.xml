@@ -47,6 +47,10 @@
     <string name="stopped_advice">Questions? Write to support@iogrid.org.</string>
     <string name="suggested">Suggested</string>
     <string name="nearest_hub">Nearest hub</string>
+    <string name="kind_home">home</string>
+    <string name="kind_datacenter">data center</string>
+    <string name="kind_both">home and data center</string>
+    <string name="who_needs_which">Some websites work only from a home; for the others a data center does as well.</string>
     <string name="favourites">Favourites</string>
     <string name="recent">Recent</string>
     <string name="found">Found</string>

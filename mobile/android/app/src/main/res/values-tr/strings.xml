@@ -45,6 +45,10 @@
     <string name="stopped_advice">Soruların mı var? support@iogrid.org adresine yaz.</string>
     <string name="suggested">Önerilen</string>
     <string name="nearest_hub">En yakın merkez</string>
+    <string name="kind_home">ev</string>
+    <string name="kind_datacenter">veri merkezi</string>
+    <string name="kind_both">ev ve veri merkezi</string>
+    <string name="who_needs_which">Bazı siteler yalnızca bir evden çalışır; diğerleri için bir veri merkezi de yeterlidir.</string>
     <string name="favourites">Favoriler</string>
     <string name="recent">Son kullanılanlar</string>
     <string name="found">Bulunanlar</string>
