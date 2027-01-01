@@ -285,6 +285,11 @@ function Has({
             ) : null}
           </>
         )}
+        {shop?.vpn_month && !stopped ? (
+          <ButtonLink look="word" href={link("/balance/vpn")}>
+            A month of the VPN
+          </ButtonLink>
+        ) : null}
         {usd !== null || test ? (
           <p className="soft">
             {usd !== null ? `${dollars(usd, shop!.currency)}. ` : ""}

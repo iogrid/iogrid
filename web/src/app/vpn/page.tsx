@@ -125,8 +125,12 @@ export default async function VpnPage() {
             <Row title={`${VPN.freeGB} GB a month are free`} more="On each of your devices." />
             <Row
               title="One paid month counts for five devices"
-              more={`${VPN_MONTH} from your balance. You buy it in the iPhone app, and it does not renew itself. ${mac ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
-            />
+              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app. ${NO_VALUE_TODAY}`}
+            >
+              <ButtonLink look="line" small href="/balance/vpn">
+                Buy a month
+              </ButtonLink>
+            </Row>
             <Row title="In a hotel with a login page" more="Sign in there first, then switch the VPN on." />
           </Rows>
         </div>
