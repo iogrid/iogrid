@@ -16,13 +16,17 @@ $mine = 'provjobd|Runner|hosted|Agent'
 $there = @{}
 Get-Process | Where-Object { $_.Name -match $mine } | ForEach-Object { $there[$_.Id] = $_.Name }
 Say 'outside/begins' "$(($there.Values | Sort-Object -Unique) -join ' ')"
-$from = Get-Date; $n = 0; $gone = 0
+$from = $sys = Get-Date; $n = 0; $gone = 0
 while ($true) {
     foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Microsoft-Windows-RestartManager'; StartTime = $from } | Sort-Object TimeCreated)) {
         $from = $e.TimeCreated.AddMilliseconds(1)
         if ($e.Id -in 10000, 10001) { continue }
         Add-Content C:\watch\outside.txt "$($e.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($e.Id) $($e.Message)"
         if ($e.Message -notmatch 'iogrid') { $n++; if ($n -le 6) { Say "outside/restart-manager-$n" "$($e.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($e.Id) $($e.Message)" } }
+    }
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1074, 6005, 6006, 41; StartTime = $sys })) {
+        $sys = Get-Date
+        Say "outside/restart-$($e.Id)" "$($e.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($e.Message)"
     }
     $alive = @{}
     Get-Process | ForEach-Object { $alive[$_.Id] = $true }

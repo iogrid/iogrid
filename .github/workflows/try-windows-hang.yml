@@ -17,25 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { leg: ours-1, kind: ours, os: windows-latest }
-          - { leg: ours-2, kind: ours, os: windows-latest }
-          - { leg: ours-3, kind: ours, os: windows-latest }
-          - { leg: ours-4, kind: ours, os: windows-latest }
-          - { leg: ours-5, kind: ours, os: windows-latest }
-          - { leg: ours-6, kind: ours, os: windows-latest }
-          - { leg: ours-7, kind: ours, os: windows-latest }
-          - { leg: fixed-1, kind: fixed, os: windows-latest }
-          - { leg: fixed-2, kind: fixed, os: windows-latest }
-          - { leg: fixed-3, kind: fixed, os: windows-latest }
-          - { leg: fixed-4, kind: fixed, os: windows-latest }
-          - { leg: fixed-5, kind: fixed, os: windows-latest }
-          - { leg: fixed-6, kind: fixed, os: windows-latest }
-          - { leg: fixed-7, kind: fixed, os: windows-latest }
-          - { leg: fixed-8, kind: fixed, os: windows-latest }
-          - { leg: fixed-9, kind: fixed, os: windows-latest }
-          - { leg: fixed-10, kind: fixed, os: windows-latest }
-          - { leg: fixed-11, kind: fixed, os: windows-latest }
-          - { leg: fixed-12, kind: fixed, os: windows-latest }
+          - { leg: holder-1, kind: holder, os: windows-latest }
+          - { leg: holder-2, kind: holder, os: windows-latest }
+          - { leg: holderfixed-1, kind: holderfixed, os: windows-latest }
+          - { leg: holderfixed-2, kind: holderfixed, os: windows-latest }
     defaults: { run: { shell: pwsh } }
     env:
       LEG: ${{ matrix.leg }}
@@ -70,7 +55,7 @@ jobs:
       - name: Build
         if: matrix.kind != 'idle' && matrix.kind != 'other'
         run: |
-          if ($env:KIND -eq 'fixed') { Copy-Item try\fixed.wxs installer\windows\iogrid.wxs }
+          if ($env:KIND -match 'fixed') { Copy-Item try\fixed.wxs installer\windows\iogrid.wxs }
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.20 -OutDir dist
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.21 -OutDir next
       - name: Start again
@@ -87,40 +72,40 @@ jobs:
         run: try/idle.ps1
       - name: Round 1
         if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 1
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 1
       - name: Round 2
         if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 2
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 2
       - name: Round 3
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 3
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 3
       - name: Round 4
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 4
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 4
       - name: Round 5
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 5
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 5
       - name: Round 6
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 6
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 6
       - name: Round 7
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 7
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 7
       - name: Round 8
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 8
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 8
       - name: Round 9
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 9
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 9
       - name: Round 10
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 10
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 10
       - name: Round 11
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 11
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 11
       - name: Round 12
-        if: matrix.kind != 'idle'
-        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 12
+        if: matrix.kind != 'idle' && !startsWith(matrix.kind, 'holder')
+        run: ${{ startsWith(matrix.kind, 'holder') && 'try/holder.ps1' || matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 12
       - run: Copy-Item C:\watch\seen.txt logs\seen.txt
         if: always() && matrix.kind != 'idle'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
