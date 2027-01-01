@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the image for Docker and Podman around the program of a release (docs/adr/0034), or around
-# the one of the VPN (docs/adr/0035), for one processor. Needs no Docker and no root: curl, tar and
+# the one of the VPN (docs/adr/0037), for one processor. Needs no Docker and no root: curl, tar and
 # python3, on Linux with an Intel or AMD processor.
 #
 #   build.sh <version> <amd64|arm64> <iogridd file> <output folder>

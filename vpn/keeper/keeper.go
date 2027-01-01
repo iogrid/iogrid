@@ -1,4 +1,4 @@
-// Package keeper is the first process of the VPN's container (docs/adr/0035-the-vpn-as-a-container.md). It keeps one child,
+// Package keeper is the first process of the VPN's container (docs/adr/0037-the-vpn-as-a-container.md). It keeps one child,
 // `iogrid-vpn serve`, and brings new versions of it. It never ends by itself: a container that starts again has a new
 // network, and the others would stay behind in the one before.
 package keeper

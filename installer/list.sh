@@ -19,7 +19,7 @@ for file in "$folder"/iogridd-* "$folder"/iogrid-vpn-linux-{amd64,arm64}; do
         *.sha256 | iogridd-darwin-*) continue ;;
     esac
     system=${name#iogridd-}
-    system=${system#iogrid-} # the VPN for a container (docs/adr/0035) is vpn-linux-amd64
+    system=${system#iogrid-} # the VPN for a container (docs/adr/0037) is vpn-linux-amd64
     system=${system%.exe}
     # Nothing here has to be escaped in JSON.
     [[ "$version $system" =~ ^[0-9a-z.+-]+\ [0-9a-z-]+$ && -s "$file" ]] || { echo "not a program of a version: $version, $file" >&2; exit 1; }

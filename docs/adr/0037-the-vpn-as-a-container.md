@@ -1,4 +1,4 @@
-# ADR 0035 — The VPN as a container: for some of the containers of a Linux computer
+# ADR 0037 — The VPN as a container: for some of the containers of a Linux computer
 
 Date: 2027-01-02. Refs #1213. Builds on [ADR 0032](./0032-the-vpn-for-a-computer.md) (the VPN for a whole computer) and
 [ADR 0034](./0034-iogrid-as-a-container.md) (how ioGrid comes as a container, and how it gets new versions).

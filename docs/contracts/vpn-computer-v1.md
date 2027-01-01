@@ -14,7 +14,7 @@ The service asks the system who is at the other end, for each line; anybody else
 
 Each account has places of its own, so nobody can take those of somebody else: at most 16 connections, then the one that has said nothing for the longest time ends, and at most 8 that wait for the system to say who they are, then one more ends without a word. Try again after a moment.
 
-**In a container** ([ADR 0035](../adr/0035-the-vpn-as-a-container.md)) the program is `/usr/bin/iogrid-vpn`, the socket is `/var/lib/iogrid-vpn/iogrid-vpn.sock` in the same folder, the log is what `docker logs` shows, and only the account that the service runs as may use it: whoever may say `docker exec`.
+**In a container** ([ADR 0037](../adr/0037-the-vpn-as-a-container.md)) the program is `/usr/bin/iogrid-vpn`, the socket is `/var/lib/iogrid-vpn/iogrid-vpn.sock` in the same folder, the log is what `docker logs` shows, and only the account that the service runs as may use it: whoever may say `docker exec`.
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 

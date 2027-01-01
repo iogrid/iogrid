@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What is in the image for Docker and Podman, and what is not (docs/adr/0034, 0035). Needs neither of them.
+"""What is in the image for Docker and Podman, and what is not (docs/adr/0034, 0037). Needs neither of them.
 
     container-image.py <image file> <the program of the release> <version> <amd64|arm64>
 """

@@ -285,7 +285,7 @@ docker exec -it iogrid iogridd pair
 
 For a server at home where only some of the containers go online from another country. One container has the VPN, the others use
 its network, and the rest of the computer stays as it is. It needs no account
-([ADR 0035](../docs/adr/0035-the-vpn-as-a-container.md)).
+([ADR 0037](../docs/adr/0037-the-vpn-as-a-container.md)).
 
 The image is a file of each release from 0.1.24 on. Load it:
 

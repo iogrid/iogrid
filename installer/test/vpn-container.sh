@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All of the life of the VPN as a container (docs/adr/0035), in a real Docker or a real Podman, with the commands of
+# All of the life of the VPN as a container (docs/adr/0037), in a real Docker or a real Podman, with the commands of
 # installer/README.md, against the live VPN. It needs a machine where nothing is called vpn yet, and uses less than 100 MB.
 #
 #   vpn-container.sh <docker|podman> <folder> [way|updates]
