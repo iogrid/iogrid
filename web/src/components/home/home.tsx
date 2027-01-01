@@ -7,6 +7,7 @@ import type { Route } from "next";
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { KINDS } from "@/components/home/kinds";
 import { Services } from "@/components/home/services";
+import { SIGNS } from "@/components/home/signs";
 import { Globe, HowMany, LivePlaces } from "@/outside/world/world";
 import { useAdmin, useInSight, useMe } from "@/components/layout/frame";
 import { title, whenLine } from "@/components/balance/lines";
@@ -25,7 +26,8 @@ import { usePauses, type Pauses } from "@/lib/home/use-pauses";
 import { inOrder, isOpen, phoneSays } from "@/lib/home/words";
 import { useApart } from "@/lib/home/apart";
 import { goes as earnedGoes, useAsks } from "@/lib/home/keep";
-import { aboutOf, clock, goToPhone, howLongSo, KIND, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
+import { aboutOf, clock, goToPhone, howLongSo, needsTokens, pausePhone, pausesHere, why, type Phone as MyPhone } from "@/lib/phones";
+import { COMING, SERVICES, type Service } from "@/lib/services";
 import { useLate } from "@/lib/use-late";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { cn } from "@/lib/utils";
@@ -501,6 +503,29 @@ const Take = () => (
   </p>
 );
 
+/** The VPN first, because most come for it. Then what runs, and at the end what is coming. */
+const USES = [...SERVICES].sort((a, b) => rank(a) - rank(b));
+function rank(s: Service) {
+  return s.key === "vpn" ? 0 : s.runs ? 1 : 2;
+}
+
+/** Everything that one can use, so that this side says more than phones. What stands above it already is left out. */
+const Uses = ({ link, phones }: { link: (href: string) => string; phones?: boolean }) => (
+  <ul className="uses" aria-label={phones ? "Also for me" : "What I can use"}>
+    {USES.filter((s) => !phones || s.key !== "phones").map((s) => {
+      const Sign = SIGNS[s.key];
+      return (
+        <li key={s.key} className={s.runs ? undefined : "soon"}>
+          <Link href={(s.runs ? link(s.page) : s.page) as Route}>
+            <Sign />
+            <b>{s.name}</b> {s.runs ? null : <small>{COMING}</small>}
+          </Link>
+        </li>
+      );
+    })}
+  </ul>
+);
+
 function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string; first: boolean }): PanelSide {
   const { list } = phones;
   const all = link(PLACES.phones);
@@ -531,18 +556,7 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
         <>
           <Take />
           <News long>Use what others share.</News>
-          <ul className="comps" aria-label="Phones you can open">
-            {(["ios", "android"] as const).map((kind) => (
-              <li key={kind}>
-                <div className="c">
-                  <span className="pic">
-                    <Device os={kind} />
-                  </span>
-                  <b>{KIND[kind]}</b> <small>in my browser</small>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <Uses link={link} />
           <div className="says">
             <p className="what">A phone is the first thing to try.</p>
             <ButtonLink small href={all}>
@@ -580,6 +594,7 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
             </OnePhone>
           ))}
         </Shelf>
+        <Uses link={link} phones />
         <div className="says">
           <div>
             <Costs phones={list} />

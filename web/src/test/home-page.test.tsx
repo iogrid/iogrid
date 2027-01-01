@@ -445,7 +445,8 @@ describe("the phones", () => {
     answers[PHONES] = phones(phone({ state: "paused", opening: undefined }));
     await open();
     expect(goes()).toHaveTextContent("My iPhone is paused.");
-    for (const link of within(goes()).getAllByRole("link")) expect(link).toHaveAttribute("href", "/phones");
+    const others = within(within(goes()).getByRole("list", { name: "Also for me" })).getAllByRole("link");
+    for (const link of within(goes()).getAllByRole("link").filter((l) => !others.includes(l))) expect(link).toHaveAttribute("href", "/phones");
   });
 });
 
@@ -590,6 +591,9 @@ describe("the two halves", () => {
     await open();
     expect(comes()).toHaveTextContent("Mac mini is earning.");
     expect(goes()).toHaveTextContent("Use what others share.");
+    const all = within(goes()).getByRole("list", { name: "What I can use" });
+    expect(within(all).getAllByRole("link").map(text)).toEqual(["VPN", "Phones", "App builds", "Computers Coming", "AI models Coming"]);
+    expect(within(all).getByRole("link", { name: "VPN" })).toHaveAttribute("href", "/vpn");
     cleanup();
     const pc = mac({ displayName: "Gaming PC", hostInfo: { ...mac().hostInfo, platform: "PLATFORM_WINDOWS", osVersion: "Windows 11" }, capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_BANDWIDTH"] } });
     answers[DASHBOARD] = dashboard([pc], [], undefined);
@@ -603,7 +607,7 @@ describe("the two halves", () => {
     answers[PHONES] = phones(paused(1), paused(2), paused(3));
     await open();
     expect(goes()).toHaveTextContent("My phones are paused.");
-    expect(within(goes()).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(within(goes()).getByRole("list", { name: "My phones" })).getAllByRole("listitem")).toHaveLength(2);
     expect(within(goes()).getByRole("link", { name: "All 3 phones" })).toHaveAttribute("href", "/phones");
     cleanup();
     answers[PHONES] = phones(phone(), paused(2), paused(3));
