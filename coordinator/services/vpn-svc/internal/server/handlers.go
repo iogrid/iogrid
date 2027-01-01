@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -967,6 +968,11 @@ type registerProviderReq struct {
 	WgPublicKey string `json:"wg_public_key"`
 }
 
+var placeRe = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)*$`)
+
+// isPlace: every app that uses the VPN reads the names of the places, and somebody else has written them.
+func isPlace(region string) bool { return len(region) <= 64 && placeRe.MatchString(region) }
+
 // Handle implements http.Handler for RegisterProvider.
 // Idempotent — re-registering an existing provider updates region/status
 // but preserves session_count (per Store.RegisterProvider contract).
@@ -981,8 +987,8 @@ func (h *RegisterProvider) Handle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-	if req.Region == "" {
-		respondError(w, http.StatusBadRequest, "region required")
+	if !isPlace(req.Region) {
+		respondError(w, http.StatusBadRequest, "region has to be a country of two letters, and what it is called there: ch-zurich")
 		return
 	}
 	// #762: before we persist the (possibly new) server key, detect a
