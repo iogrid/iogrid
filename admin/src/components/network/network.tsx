@@ -132,6 +132,7 @@ function Flow() {
 /** Why a phone got no connection. */
 export const NO: Record<string, string> = {
   no_peer: "no computer was there",
+  no_kind: "no computer of the kind that was asked for was there",
   share_used: "the free share of the month was used up",
   internal_error: "a fault of ours",
 };

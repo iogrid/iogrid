@@ -922,8 +922,9 @@ is not believed.
 | `address` | `fixed`, `changing`, `unknown` | The addresses that the machine had in the last 31 days, which are kept for reports of misuse. Another one in that time: `changing`. The same one for 14 days: `fixed`. Of an IPv6 address the network of the home counts |
 
 It is in the answer with the key of a machine, so the other services know it after a minute, and in the list of the
-owner's machines. The address we see is the one of the machine's calls to us: that customers' traffic leaves by another
-one is not noticed.
+owner's machines. `vpn-svc` keeps it with each computer that carries the VPN: the public list of places counts by it, and a
+session that asks for one kind gets that kind or nobody. The address we see is the one of the machine's calls to us: that
+customers' traffic leaves by another one is not noticed.
 
 ### 11.5 What gets installed where
 

@@ -121,7 +121,7 @@ func TestUpdateHealth_IgnoresDaemonClock(t *testing.T) {
 				if path != "health" {
 					return
 				}
-				if got, err := st.SelectProviderForSession(context.Background(), "us-east-1"); err != nil || got != providerID {
+				if got, err := st.SelectProviderForSession(context.Background(), "us-east-1", ""); err != nil || got != providerID {
 					t.Errorf("provider that just sent a heartbeat is not selectable: %v", err)
 				}
 			})

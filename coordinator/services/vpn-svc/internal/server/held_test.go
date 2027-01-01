@@ -39,13 +39,13 @@ func TestAStoppedComputerGetsNoNewConnection(t *testing.T) {
 		t.Helper()
 		got := false
 		for range 20 {
-			id, err := g.st.SelectProviderForSession(ctx, "us-east-1")
+			id, err := g.st.SelectProviderForSession(ctx, "us-east-1", "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			got = got || id == g.provA
 		}
-		if _, err := g.st.SelectAlternateProvider(ctx, "us-east-1", []uuid.UUID{g.provB}); got != want || (err == nil) != want {
+		if _, err := g.st.SelectAlternateProvider(ctx, "us-east-1", "", []uuid.UUID{g.provB}); got != want || (err == nil) != want {
 			t.Errorf("%s: a new customer gets it: %v, one who lost another: %v; want %v", when, got, err, want)
 		}
 	}
