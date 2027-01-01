@@ -137,6 +137,8 @@
     <string name="closer">Acercar</string>
     <string name="whole_earth">Toda la Tierra</string>
     <string name="notice_channel">Mientras la VPN está activa</string>
+    <string name="vpn_is_off">La VPN está apagada</string>
+    <string name="tap_to_connect">Toca para conectar</string>
     <plurals name="all_places">
         <item quantity="one">%1$d lugar</item>
         <item quantity="many">Los %1$d lugares</item>

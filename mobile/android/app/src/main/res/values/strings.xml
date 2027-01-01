@@ -139,6 +139,8 @@
     <string name="closer">Closer</string>
     <string name="whole_earth">The whole earth</string>
     <string name="notice_channel">While the VPN is on</string>
+    <string name="vpn_is_off">The VPN is off</string>
+    <string name="tap_to_connect">Tap to connect</string>
     <plurals name="all_places">
         <item quantity="one">%1$d place</item>
         <item quantity="other">All %1$d places</item>

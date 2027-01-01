@@ -133,6 +133,9 @@ class TunnelService : VpnService(), Ground {
     /** The last start that the driver has heard of. */
     private var heard = 0
 
+    /** A person has given the last order, nobody has answered yet, and the person looks at what comes of it. */
+    private var isAsked = false
+
     /** The other process holds this one. It ends with this process, in whatever way. */
     private val life = Binder()
     private var keeper: IBinder? = null
@@ -172,6 +175,7 @@ class TunnelService : VpnService(), Ground {
         scope.launch {
             var last = Report()
             driver.report.drop(1).collect { now ->
+                if (now.phase == Phase.ON) isAsked = false
                 val isNew = now.arrivals != last.arrivals || now.phase == Phase.OFF || (now.problem == Problem.OFFLINE) != (last.problem == Problem.OFFLINE)
                 // What was seen at the last place, or in the last network, says nothing about this one.
                 if (isNew) unprove()
@@ -189,7 +193,7 @@ class TunnelService : VpnService(), Ground {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val isAsked = intent?.action == GO
+        val isByHand = intent?.action == GO
         // Android wants to see the notification of everybody who was started for the foreground, also of one who goes at once.
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0
         ServiceCompat.startForeground(this, Notice.ID, Notice.of(this, Vpn.report.value), type)
@@ -201,13 +205,15 @@ class TunnelService : VpnService(), Ground {
             return START_NOT_STICKY
         }
         choices.isWanted = true
-        val isStubborn = !isAsked || isAlwaysOn
+        Notice.on(this)
+        val isStubborn = !isByHand || isAlwaysOn
         scope.launch {
             heard = startId
             // A fresh start of the app does not know the network yet. Who is behind a tunnel first does not have to know.
             if (!isStubborn) withTimeoutOrNull(1_000) { ways.best.filterNotNull().first() }
             // Android and the Keeper both start it after a kill, and one of them is enough.
-            if (!isAsked && driver.report.value.phase != Phase.OFF) return@launch
+            if (!isByHand && driver.report.value.phase != Phase.OFF) return@launch
+            isAsked = isByHand
             try {
                 driver.go(choices.order(), isStubborn)
             } catch (error: Exception) {
@@ -232,6 +238,9 @@ class TunnelService : VpnService(), Ground {
         if (!stopSelfResult(heard)) return
         choices.isWanted = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        // Who switches on another VPN knows it.
+        val why = driver.report.value.problem ?: return
+        if (!isAsked && why != Problem.TAKEN) Notice.off(this, why)
     }
 
     override fun onDestroy() {
@@ -344,6 +353,15 @@ class TunnelService : VpnService(), Ground {
     companion object {
         const val GO = "io.iogrid.vpn.GO"
         const val AGAIN = "io.iogrid.vpn.AGAIN"
+
+        /** It goes on after a fall. false: Android does not let it start now. */
+        fun again(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, TunnelService::class.java).setAction(AGAIN))
+            true
+        } catch (error: IllegalStateException) {
+            Log.w("ioGrid", "Android does not let the VPN start again", error)
+            false
+        }
 
         /** Bytes. An answer with everything around it is more, and a tunnel in which nobody speaks grows by less. */
         private const val ANSWER = 500L

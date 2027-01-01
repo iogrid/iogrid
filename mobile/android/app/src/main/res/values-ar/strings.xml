@@ -137,6 +137,8 @@
     <string name="closer">تقريب</string>
     <string name="whole_earth">الأرض كلها</string>
     <string name="notice_channel">أثناء تشغيل الشبكة</string>
+    <string name="vpn_is_off">شبكة VPN متوقفة</string>
+    <string name="tap_to_connect">انقر للاتصال</string>
     <plurals name="all_places">
         <item quantity="zero">لا أماكن</item>
         <item quantity="one">مكان واحد</item>

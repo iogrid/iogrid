@@ -12,6 +12,7 @@ import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
+import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.ui.brief
@@ -22,6 +23,9 @@ import io.iogrid.vpn.ui.title
 object Notice {
     const val ID = 1
     private const val CHANNEL = "on"
+
+    const val OFF = 2
+    private const val OFF_CHANNEL = "off"
 
     fun of(context: Context, report: Report): Notification {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -47,9 +51,31 @@ object Notice {
     fun show(context: Context, report: Report) {
         if (report.phase != Phase.OFF) context.getSystemService(NotificationManager::class.java).notify(ID, of(context, report))
     }
+
+    /** The VPN was to be on, and nobody has switched it off: whoever thinks that it is on has to hear this. */
+    fun off(context: Context, why: Problem? = null) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(OFF_CHANNEL, context.getString(R.string.vpn_is_off), NotificationManager.IMPORTANCE_DEFAULT))
+        val connect = PendingIntent.getActivity(context, 3, MainActivity.connect(context), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(
+            OFF,
+            NotificationCompat.Builder(context, OFF_CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(R.string.vpn_is_off))
+                .setContentText(context.getString(why?.title ?: R.string.tap_to_connect)).setContentIntent(connect).setAutoCancel(true).build(),
+        )
+    }
+
+    fun on(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(OFF)
 }
 
 /** The button "Disconnect" of the notification. */
 class EndReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = Vpn.leave()
+}
+
+/** An update of the app ends it, and Android starts only the "always-on VPN" again. */
+class UpdateReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED || !Choices.of(context).isWanted) return
+        if (!TunnelService.again(context)) Notice.off(context)
+    }
 }

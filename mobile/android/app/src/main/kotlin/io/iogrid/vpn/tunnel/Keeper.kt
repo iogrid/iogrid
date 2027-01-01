@@ -10,7 +10,6 @@ import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.os.SystemClock
-import android.util.Log
 
 /**
  * A small second process of the app. It knows at once when the one with the tunnel is killed, and starts it again.
@@ -68,16 +67,15 @@ class Keeper : Service() {
         if (life == null) return
         life = null
         // Whoever falls right after the start would fall again and again.
-        if (SystemClock.elapsedRealtime() - since < SHORTEST) return hold(null)
-        try {
-            startForegroundService(Intent(this, TunnelService::class.java).setAction(TunnelService.AGAIN))
-        } catch (error: IllegalStateException) {
-            Log.w("ioGrid", "Android does not let the VPN start again", error)
-            return hold(null)
-        }
+        if (SystemClock.elapsedRealtime() - since < SHORTEST || !TunnelService.again(this)) hold(null)
         // If nobody comes, the phone would have no internet and nobody who says why.
         val last = heard
-        Handler(Looper.getMainLooper()).postDelayed({ if (heard == last) hold(null) }, LONGEST)
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (heard == last) {
+                hold(null)
+                Notice.off(applicationContext)
+            }
+        }, LONGEST)
     }
 
     companion object {

@@ -137,6 +137,8 @@
     <string name="closer">Näher</string>
     <string name="whole_earth">Die ganze Erde</string>
     <string name="notice_channel">Solange das VPN an ist</string>
+    <string name="vpn_is_off">Das VPN ist aus</string>
+    <string name="tap_to_connect">Tippe, um es einzuschalten</string>
     <plurals name="all_places">
         <item quantity="one">%1$d Ort</item>
         <item quantity="other">Alle %1$d Orte</item>

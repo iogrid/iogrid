@@ -137,6 +137,8 @@
     <string name="closer">Yaklaştır</string>
     <string name="whole_earth">Dünyanın tamamı</string>
     <string name="notice_channel">VPN açıkken</string>
+    <string name="vpn_is_off">VPN kapalı</string>
+    <string name="tap_to_connect">Bağlanmak için dokun</string>
     <plurals name="all_places">
         <item quantity="one">%1$d yer</item>
         <item quantity="other">%1$d yerin hepsi</item>
