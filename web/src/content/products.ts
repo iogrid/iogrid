@@ -91,26 +91,40 @@ export const PRODUCTS = {
   },
 } as const satisfies Record<string, Product>;
 
+/** Opening an address through a home: nothing on a page for who is signed in leads there before it has a price. */
+export const ADDRESSES_OPEN = "price" in (PRODUCTS.proxy as Product);
+
 /**
- * The VPN is a thing of its own: an app for the iPhone, for invited people, and a package for the Mac once
- * there is an address for it (lib/hosts.ts, macVpnDownloadUrl). Nobody earns with it:
+ * The VPN is a thing of its own: an app for the iPhone, for invited people, a command for Linux from our signed
+ * repositories (outside/linux-steps.tsx), and a package for the Mac once there is an address for it
+ * (lib/hosts.ts, macVpnDownloadUrl). Nobody earns with it:
  * the places are computers of ours. When people share their own line, it becomes one of the products above.
  */
 export const VPN = {
   page: "/vpn",
   /** As installer/macos/vpn/distribution.xml asks for it. */
   macNeeds: "macOS 13 or later, with an Apple or an Intel chip.",
+  linuxNeeds: "For Debian, Ubuntu, Fedora, and Red Hat with its family.",
   /** What everybody has in a month without paying (vpn-svc has it). */
   freeGB: 2,
   /** What a month without a limit costs, in GRID (billing-svc has it, item vpn_month). */
   monthPrice: 60,
 } as const;
 /**
- * Whether the program for the Mac that people get today can use a paid month: true from the version on that takes the code.
+ * Whether the program for the Mac that people get today can use a paid month: it takes the code from 0.1.23 on.
  * That there is an address to load it from (macVpnDownloadUrl) says nothing about that.
  */
-export const MAC_USES_MONTH: boolean = false;
+export const MAC_USES_MONTH: boolean = true;
 export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
+
+/**
+ * Whose the computers are that the VPN leads through: one sentence for the page about privacy, for that of the app and
+ * for its licence. `homes`: the homes of other people are places too, see homesArePlaces().
+ */
+export const exitsAre = (homes: boolean) =>
+  homes
+    ? "one of our own in a data center, or, if you choose a home, that of somebody who shares their connection and has said yes to it."
+    : "one of our own in a data center today. Later there are also homes of people who share their connection, each only after a yes of its owner.";
 
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 
@@ -155,13 +169,13 @@ export const SOON = {
   vpn: {
     // The Mac is not named: whether it has the VPN is a setting, and /soon/vpn says it.
     name: "VPN for more devices",
-    what: "Go online from another country on Windows, Android and Linux too.",
+    what: "Go online from another country on Windows and Android too.",
     closed: "The VPN for more devices is not open yet.",
     opens: "the VPN opens for more devices",
     more: [
       ["The iPhone has it already", "By invitation, with places all over the world."],
-      ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
+      ["One month for all of them", "A paid month counts for five devices, whichever they are."],
+      ["No date yet", "We say it when we know it."],
     ],
   },
   box: {
@@ -171,7 +185,7 @@ export const SOON = {
     opens: "computers open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
+      ["No price and no date yet", "We say both before they open."],
     ],
   },
   gpu: {
@@ -181,7 +195,7 @@ export const SOON = {
     opens: "AI models open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
+      ["No price and no date yet", "We say both before they open."],
     ],
   },
   home: {

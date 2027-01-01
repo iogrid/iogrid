@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
-import { VPN, VPN_MONTH } from "@/content/products";
+import { exitsAre, VPN, VPN_MONTH } from "@/content/products";
 import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
@@ -16,9 +16,8 @@ export const metadata: Metadata = {
  * this page enumerates the iogrid-specific overrides.
  */
 export default function MobileEulaPage() {
-  const homes = homesArePlaces();
   return (
-    <LegalPage title="iogrid mobile — EULA" lastUpdated={homes ? "2027-01-02" : "2026-12-31"}>
+    <LegalPage title="iogrid mobile — EULA" lastUpdated="2027-01-02">
       <h2>Baseline: Apple&apos;s Standard EULA</h2>
       <p>
         Except where this document explicitly overrides a clause, your use of
@@ -37,11 +36,7 @@ export default function MobileEulaPage() {
       <h3>1. Service description</h3>
       <p>
         iogrid is a VPN: your network traffic leaves from another computer (a
-        &quot;provider&quot;).{" "}
-        {homes
-          ? "In a city these are iogrid's own computers. A home belongs to somebody who has said yes to it."
-          : "Today these are iogrid's own computers. The homes of other people are coming, each only after a yes of its owner."}{" "}
-        You agree that:
+        &quot;provider&quot;). That is {exitsAre(homesArePlaces())} You agree that:
       </p>
       <ul>
         <li>
@@ -56,7 +51,7 @@ export default function MobileEulaPage() {
         </li>
         <li>
           We do not guarantee bypassing geo-restrictions. Streaming services
-          may detect and block residential VPN exit IPs.
+          may notice a VPN and refuse it.
         </li>
       </ul>
 
@@ -88,12 +83,17 @@ export default function MobileEulaPage() {
         desktop client at iogrid.org/install.
       </p>
 
-      <h3>4. Account loss</h3>
+      <h3>4. Signing in, and what can be lost</h3>
       <p>
-        iogrid uses Sign in with Apple. If you lose access to your Apple ID,
-        you lose access to your iogrid account, your bound wallet binding,
-        and any $GRID balance held in escrow. Apple controls Apple ID
-        recovery; iogrid cannot recover your account on your behalf.
+        The VPN needs no name, no mail address and no sign-in: the app makes
+        up a number for it and keeps that on your iPhone. A month that you
+        have paid belongs to a code that the app shows you. We do not have
+        that code and cannot give it to you again: keep it.
+      </p>
+      <p>
+        For your $GRID balance you sign in with your mail address and a code
+        that we send there, and nowhere else. If you can no longer read the
+        mails of that address, you do not get to the balance either.
       </p>
 
       <h3>5. Termination</h3>
@@ -117,7 +117,7 @@ export default function MobileEulaPage() {
       <p>
         Material changes to this EULA will be announced in-app via a modal
         you must acknowledge before continuing to use the VPN. Last
-        updated: 2026-12-31.
+        updated: 2027-01-02.
       </p>
 
       <h2>Contact</h2>

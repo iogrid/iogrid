@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
+import { exitsAre } from "@/content/products";
 import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
 export default function MobilePrivacyPage() {
   const homes = homesArePlaces();
   return (
-    <LegalPage title="ioGrid VPN for iPhone: what it knows about you" lastUpdated={homes ? "2027-01-02" : "2026-12-31"}>
+    <LegalPage title="ioGrid VPN for iPhone: what it knows about you" lastUpdated="2027-01-02">
       <h2>In short</h2>
       <p>
         The VPN needs no name, no mail address and no sign-in. We count how much goes through and not what. About a
@@ -57,8 +58,8 @@ export default function MobilePrivacyPage() {
       <h2>What others see</h2>
       <ul>
         <li>
-          <strong>The computer that you go out through</strong> belongs to somebody in the ioGrid network, and some
-          are our own. It sees the address of your internet connection and which servers you reach, as your internet provider does without a VPN.
+          <strong>The computer that you go out through</strong> is {exitsAre(homes)} It sees the address of your internet
+          connection and which servers you reach, as your internet provider does without a VPN.
           What you read and write on websites with a lock stays closed to it.
         </li>
         {homes ? (

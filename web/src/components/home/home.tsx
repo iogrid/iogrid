@@ -112,7 +112,7 @@ function Mine({ workspace, tellMe, api }: { workspace: string; tellMe: TellMe; a
         </div>
         <section className="use5">
           <h2>What I can do here</h2>
-          <Services macs={pauses.macs} phones={phones.list} link={link} tellMe={tellMe} />
+          <Services macs={pauses.macs} phones={phones.list} lines={read.balance?.books.lines ?? []} link={link} tellMe={tellMe} />
         </section>
       </LivePlaces>
       {admin ? (

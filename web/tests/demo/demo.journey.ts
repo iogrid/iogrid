@@ -544,19 +544,33 @@ test("who closes everything finds his phone again with the same link, as he left
   await context.close();
 });
 
+/**
+ * Runs in the page: a demo that waits has three builds before it, until the test tells something else. Only what the page hears is changed.
+ * Its line stays the browser's own: a stand-in for it (routeWebSocket) says "open" while the line behind it is closing, and what the page
+ * asks at that moment is an error in the console that no visitor has.
+ */
+function hearsOfBuilds() {
+  const line = Object.getOwnPropertyDescriptor(WebSocket.prototype, "onmessage")!;
+  Object.defineProperty(WebSocket.prototype, "onmessage", {
+    ...line,
+    set(hears: (e: { data: unknown }) => void) {
+      line.set!.call(this, (e: MessageEvent<unknown>) => {
+        const said = typeof e.data === "string" ? (JSON.parse(e.data) as Record<string, unknown>) : {};
+        if (said.t !== "demo" || said.state !== "waiting") return hears(e);
+        const tell = (now: object) => hears({ data: JSON.stringify({ ...said, ...now }) });
+        Object.assign(window, { tell });
+        tell({ machine: true, builds_before: 3 });
+      });
+    },
+  });
+}
+
 // There is no workloads-svc on this stage, so this test says what it says about the builds.
 // The number itself, from the real one, is in coordinator/tests/builds.
 test("a visitor who has builds before him reads how many", async ({ browser }) => {
   const { context, page, wrong } = await visitor(browser, { ...devices["Pixel 7"], reducedMotion: "reduce" });
-  let tell = (_now: object) => {};
-  await page.routeWebSocket(/\/v1\/demos\/[^/]+\/view$/, (socket) => {
-    socket.connectToServer().onMessage((m) => {
-      const said = typeof m === "string" ? (JSON.parse(m) as Record<string, unknown>) : {};
-      if (said.t !== "demo" || said.state !== "waiting") return socket.send(m);
-      tell = (now) => socket.send(JSON.stringify({ ...said, ...now }));
-      tell({ machine: true, builds_before: 3 });
-    });
-  });
+  await page.addInitScript(hearsOfBuilds);
+  const tell = (now: object) => page.evaluate((n) => (window as unknown as { tell(now: object): void }).tell(n), now);
   await page.goto(await stage.link());
   await starts(page).click();
   const says = page.getByRole("status").first();
@@ -567,11 +581,11 @@ test("a visitor who has builds before him reads how many", async ({ browser }) =
   await expect(page.getByText(/^You have been waiting for 0:0\d\.$/)).toBeVisible();
   await accessible(page, "with builds before him");
   await keep(page, "phone-13-builds-before");
-  tell({ machine: true, builds_before: 1 });
+  await tell({ machine: true, builds_before: 1 });
   await expect(says).toHaveText("1 other is before you.");
-  tell({ machine: true, builds_before: 0 });
+  await tell({ machine: true, builds_before: 0 });
   await expect(says).toHaveText("It is your turn. We are waiting for a free machine.");
-  tell({ state: "starting", place: undefined });
+  await tell({ state: "starting", place: undefined });
   await expect(says).toHaveText("A fresh machine is being prepared for you.");
   await expect(bar).toHaveAttribute("aria-valuenow", /^\d$/);
   expect(await bar.locator("div").evaluate((e) => getComputedStyle(e).transitionProperty), "he wants no movement").toBe("none");

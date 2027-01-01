@@ -17,8 +17,8 @@ import (
 // wishesShown is how many the operators get at once.
 const wishesShown = 500
 
-// aboutWishes are the calls that gateway-bff passes on: the first for anybody, the others for
-// an operator, whom it has checked.
+// aboutWishes are the calls that gateway-bff passes on: the first for anybody, two for whoever is signed
+// in with the address, and the others for an operator, whom it has checked.
 type aboutWishes struct {
 	Mail  string `json:"mail"`
 	What  string `json:"what"`
@@ -39,6 +39,36 @@ func (a *API) InternalWish(serviceToken string, callers *workload.Receiver) http
 			return err
 		}
 		w.WriteHeader(http.StatusAccepted)
+		return nil
+	})
+}
+
+// InternalWaitsFor names what somebody is told of on the day it opens. The address is the one of a login,
+// and stands in the body, so that no log has it.
+//
+//	POST /internal/v1/wishes/mine {"mail":"…"}
+//	200 {"wishes":["box"]}; 400 this is not one address
+func (a *API) InternalWaitsFor(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
+	return a.wishes(serviceToken, callers, func(w http.ResponseWriter, r *http.Request, in aboutWishes) error {
+		things, err := a.Auth.WaitsFor(r.Context(), in.Mail)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"wishes": things})
+		return nil
+	})
+}
+
+// InternalTakeWishBack: this address does not want to hear of that thing any more.
+//
+//	POST /internal/v1/wishes/take-back {"mail":"…", "what":"vpn"|"small"|"box"|"gpu"|"home"}
+//	204, also when there was nothing; 400 this is not one address, or no such wish
+func (a *API) InternalTakeWishBack(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
+	return a.wishes(serviceToken, callers, func(w http.ResponseWriter, r *http.Request, in aboutWishes) error {
+		if err := a.Auth.TakeWishBack(r.Context(), in.Mail, in.What); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})
 }
