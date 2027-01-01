@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
 import { VPN, VPN_MONTH } from "@/content/products";
+import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: { absolute: "iogrid mobile — end-user license agreement" },
@@ -15,8 +16,9 @@ export const metadata: Metadata = {
  * this page enumerates the iogrid-specific overrides.
  */
 export default function MobileEulaPage() {
+  const homes = homesArePlaces();
   return (
-    <LegalPage title="iogrid mobile — EULA" lastUpdated="2026-12-31">
+    <LegalPage title="iogrid mobile — EULA" lastUpdated={homes ? "2027-01-02" : "2026-12-31"}>
       <h2>Baseline: Apple&apos;s Standard EULA</h2>
       <p>
         Except where this document explicitly overrides a clause, your use of
@@ -35,9 +37,11 @@ export default function MobileEulaPage() {
       <h3>1. Service description</h3>
       <p>
         iogrid is a VPN: your network traffic leaves from another computer (a
-        &quot;provider&quot;). Today these are iogrid&apos;s own computers.
-        The homes of other people are coming, each only after a yes of its
-        owner. You agree that:
+        &quot;provider&quot;).{" "}
+        {homes
+          ? "In a city these are iogrid's own computers. A home belongs to somebody who has said yes to it."
+          : "Today these are iogrid's own computers. The homes of other people are coming, each only after a yes of its owner."}{" "}
+        You agree that:
       </p>
       <ul>
         <li>

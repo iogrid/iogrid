@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
+import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid VPN for iPhone: what it knows about you" },
@@ -8,8 +9,9 @@ export const metadata: Metadata = {
 
 /** The privacy address of the iPhone app (mobile/iphone) at Apple. Every sentence has to hold for what runs. */
 export default function MobilePrivacyPage() {
+  const homes = homesArePlaces();
   return (
-    <LegalPage title="ioGrid VPN for iPhone: what it knows about you" lastUpdated="2026-12-31">
+    <LegalPage title="ioGrid VPN for iPhone: what it knows about you" lastUpdated={homes ? "2027-01-02" : "2026-12-31"}>
       <h2>In short</h2>
       <p>
         The VPN needs no name, no mail address and no sign-in. We count how much goes through and not what. About a
@@ -59,6 +61,13 @@ export default function MobilePrivacyPage() {
           are our own. It sees the address of your internet connection and which servers you reach, as your internet provider does without a VPN.
           What you read and write on websites with a lock stays closed to it.
         </li>
+        {homes ? (
+          <li>
+            <strong>If you choose a home,</strong> what you send goes through our server first, which has no key to
+            open it. So that home sees which servers you reach, but not the address of your internet connection. It also
+            looks up the names for you, unless you have something blocked.
+          </li>
+        ) : null}
         <li>
           <strong>The name servers</strong> that the app asks through the VPN see which names are looked up, with the
           address of the computer and not with yours: Cloudflare, or AdGuard or Quad9 when you have something blocked.

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Outside } from "@/outside/frame";
 import { Head } from "@/design";
+import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: "Privacy notice",
@@ -11,9 +12,15 @@ export const metadata: Metadata = {
 // /privacy (Closes #462). Plain-language privacy notice describing
 // each data flow + the GDPR / CCPA / Turkish KVKK obligations attached.
 
-const LAST_UPDATED = "2027-01-01";
+/** Whose the computers are that people at our VPN go out through. `homes`: see homesArePlaces(). */
+const whose = (homes: boolean) =>
+  homes
+    ? "The computer that you go out through is one of our own in a data center, or, if you choose a home, that of somebody who shares their connection and has said yes to it. That computer sees which servers you reach and from which address you come, as your internet provider does without a VPN. The iPhone app keeps your address from a home: what you send goes there by way of our server, which has no key to open it."
+    : "The computer that you go out through is one of our own in a data center today. Later there are also homes of people who share their connection, each only after a yes of its owner. That computer sees which servers you reach and from which address you come, as your internet provider does without a VPN.";
 
-const SECTIONS = [
+const lastUpdated = (homes: boolean) => (homes ? "2027-01-02" : "2027-01-01");
+
+const sections = (homes: boolean) => [
   {
     h: "1. Who we are",
     body: "ioGrid is a product of Manassa Technologies LLC, Muscat, Oman. Contact for any privacy question: privacy@iogrid.org.",
@@ -24,7 +31,7 @@ const SECTIONS = [
   },
   {
     h: "3. What we collect — customers",
-    body: "Your mail address and your workspaces. If others use a balance with you, they see your address and you see theirs, and we keep who asked whom into the team, and which keys you made. For each sign-in the IP address and the browser, so that you can see it and end it. After a sign-in with a code a cookie remembers for 180 days that this browser was in, so that somebody who asks for codes for your address does not keep you out of it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. If you send an app to TestFlight: the key of your own Apple account that you give us for it, which we save encrypted, show to nobody and give to no Mac, and which app went to Apple when, with what Apple said. Of a program that you start: its image, its settings, which we save encrypted, and what it writes. Whoever owns the computer that it runs on could look at it while it is there. How long they ran, and how much traffic your VPN carried, when and over which computer. For the VPN you are a number and no name to us, and we count how much goes through, not what. The computer that you go out through is one of our own in a data center today. Later there are also homes of people who share their connection, each only after a yes of its owner. That computer sees which servers you reach and from which address you come, as your internet provider does without a VPN. What you read and write on websites with a lock stays closed to it. If a device of yours goes into the internet through your own computer at home: the name you gave it, when it was last used and how much went through it that day. Our server sees which websites it connects to while it passes them on, and writes none of them down. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. Your balance and your payments, and the address of a Solana wallet if you connect one.",
+    body: `Your mail address and your workspaces. If others use a balance with you, they see your address and you see theirs, and we keep who asked whom into the team, and which keys you made. For each sign-in the IP address and the browser, so that you can see it and end it. After a sign-in with a code a cookie remembers for 180 days that this browser was in, so that somebody who asks for codes for your address does not keep you out of it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. If you send an app to TestFlight: the key of your own Apple account that you give us for it, which we save encrypted, show to nobody and give to no Mac, and which app went to Apple when, with what Apple said. Of a program that you start: its image, its settings, which we save encrypted, and what it writes. Whoever owns the computer that it runs on could look at it while it is there. How long they ran, and how much traffic your VPN carried, when and over which computer. For the VPN you are a number and no name to us, and we count how much goes through, not what. ${whose(homes)} What you read and write on websites with a lock stays closed to it. If a device of yours goes into the internet through your own computer at home: the name you gave it, when it was last used and how much went through it that day. Our server sees which websites it connects to while it passes them on, and writes none of them down. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. Your balance and your payments, and the address of a Solana wallet if you connect one.`,
   },
   {
     h: "4. What we collect — visitors",
@@ -52,21 +59,22 @@ const SECTIONS = [
   },
   {
     h: "10. Changes",
-    body: `This notice was last updated on ${LAST_UPDATED}. All earlier versions are in the public history of our source code.`,
+    body: `This notice was last updated on ${lastUpdated(homes)}. All earlier versions are in the public history of our source code.`,
   },
 ];
 
 export default function PrivacyPage() {
+  const homes = homesArePlaces();
   return (
     <Outside>
       <Head
         title="Privacy notice"
-        lead={`What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA / KVKK rights. Last updated ${LAST_UPDATED}.`}
+        lead={`What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA / KVKK rights. Last updated ${lastUpdated(homes)}.`}
       />
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <dl className="space-y-10">
-            {SECTIONS.map((s) => (
+            {sections(homes).map((s) => (
               <div key={s.h}>
                 <dt className="text-base font-semibold text-foreground">
                   {s.h}

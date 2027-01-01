@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import InstallPage from "@/app/install/page";
+import EulaPage from "@/app/legal/mobile-eula/page";
+import AppPrivacyPage from "@/app/legal/mobile-privacy/page";
 import PrivacyPage from "@/app/privacy/page";
 import SoonPage from "@/app/soon/[what]/page";
 import TermsPage from "@/app/terms/page";
@@ -231,6 +233,22 @@ it("the terms know the VPN, and lead to who sees what", () => {
   expect(vpn).toHaveTextContent("The Acceptable Use Policy below holds for the VPN too.");
   expect(within(vpn).getByRole("link", { name: "who sees what" })).toHaveAttribute("href", "/vpn#who-sees-what");
   expect(container).toHaveTextContent("Last updated 2027-01-01.");
+});
+
+// The same switch as in vpn-svc (docs/adr/0033): none of them promises a home, and none forgets it once there are some.
+it.each([
+  ["", /homes? (of people|belongs)|homes of other people are coming/i, /If you choose a home|also has homes/],
+  ["on", /A home belongs|if you choose a home/i, /data center today|Today (these|they) are|are coming, each|Later there are/],
+])("say whose the computers are, with VPN_HOMES %j", async (homes, says, never) => {
+  vi.stubEnv("VPN_HOMES", homes);
+  const texts = [
+    (await open()).textContent,
+    render(<PrivacyPage />).container.textContent,
+    render(<EulaPage />).container.textContent,
+    render(<AppPrivacyPage />).container.textContent,
+  ];
+  for (const text of homes ? texts : texts.slice(0, 3)) expect(text).toMatch(says);
+  for (const text of texts) expect(text).not.toMatch(never);
 });
 
 it("the privacy notice has the same facts, and says who looks up the names", () => {
