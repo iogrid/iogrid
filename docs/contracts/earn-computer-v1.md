@@ -56,7 +56,7 @@ Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. An `iogridd`
 | `words` | one short sentence for people, or empty |
 | `cards` | only at `programs`, and only when it runs. `cannot` says why no program can have that card |
 
-**Off counts at once**: what runs for customers in that part is ended within seconds. **On** lets `iogridd` start again. For a few seconds nobody answers then; that is `starting` and no fault.
+**Off counts at once**: what runs for customers in that part is ended within seconds. **On** lets `iogridd` start again when the computer is in an account, and so does the account itself. For a few seconds nobody answers then; that is `starting` and no fault. A computer without an account goes to `needs_account` at once.
 
 The settings are those of `iogridd configure`, in the same file. Whoever changes them there sees it here, and the other way round.
 
@@ -125,7 +125,7 @@ Beside `/ask` of the VPN, behind the same door:
 | `POST /earn` with `{"connect":true}` | opens the browser of the person with the address |
 | `POST /earn` with `{"remove":true}` | takes away what was added |
 
-`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `awaited`: it does not, and it is on, so it is just starting. `offers`: the parts that this computer can have. `ready`: those of them for which a switch is enough; with the others the page first says what will be fetched. `work` is there while something is being added or taken away; one at a time. Its first step is `ask`: the system's question for the administrator stands on the screen. Whoever closes that question has changed nothing, and that is no trouble. `trouble`: the code with which the last one ended.
+`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `awaited`: it does not, and it is on, so it is just starting. A part that was off before comes back off, and the page shows it so. `offers`: the parts that this computer can have. `ready`: those of them for which a switch is enough; with the others the page first says what will be fetched. `work` is there while something is being added or taken away; one at a time. Its first step is `ask`: the system's question for the administrator stands on the screen. Whoever closes that question has changed nothing, and that is no trouble. `trouble`: the code with which the last one ended.
 
 Where no part can be added yet, as on a Mac and on Windows today, the answer is `{}`, and the page leads to iogrid.org.
 

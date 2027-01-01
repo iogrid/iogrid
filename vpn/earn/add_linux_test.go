@@ -400,6 +400,24 @@ func TestOffWaitsForOneThatStarts(t *testing.T) {
 	}
 }
 
+// Between the old one and the new one nobody answers, and that is neither off nor broken.
+func TestSettled(t *testing.T) {
+	m := prepare(t, units+service, wanted+service)
+	if now, err := m.settled(t.Context(), Programs); !errors.Is(err, ErrNotThere) {
+		t.Error("it never comes back: ", now, err)
+	}
+	m.starts = time.Minute
+	its := listen(t, m.daemon.Socket, strings.Replace(isOn, `"state":"on"`, `"state":"starting"`, 1))
+	time.AfterFunc(50*time.Millisecond, func() { its.set("") })
+	time.AfterFunc(150*time.Millisecond, func() { its.set(isOn) })
+	if now, err := m.settled(t.Context(), Programs); err != nil || now.Part(Programs).State != "on" {
+		t.Error(now, err)
+	}
+	if now, err := prepare(t, units+service).settled(t.Context(), Programs); !errors.Is(err, ErrNotThere) {
+		t.Error("nothing runs, and nobody waits for it: ", now, err)
+	}
+}
+
 func TestDNF(t *testing.T) {
 	m := prepareDNF(t)
 	if _, err := m.add(t.Context(), Programs, person, quiet); err != nil {

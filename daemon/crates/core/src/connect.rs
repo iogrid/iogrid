@@ -217,11 +217,12 @@ impl Connector {
                     "the owner has chosen about programs at this Mac"
                 );
             }
-            anyhow::Ok(new)
+            // Without an account nothing of it runs, and the browser that brings one finds its door open.
+            anyhow::Ok(new && status::is_paired(&config))
         };
-        let new =
+        let again =
             change().map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))?;
-        if new {
+        if again {
             self.start_again();
         }
         Ok(())
@@ -652,6 +653,21 @@ mod tests {
         let answer = connector.connect(order(&secret_in(&text), "")).await;
         assert!(!answer.ok && answer.words.contains("no permission"));
         assert!(!connector.take(&secret_in(&text)) && !renewal.is_due());
+    }
+
+    /// The browser of the person is on its way to it already.
+    #[tokio::test(start_paused = true)]
+    async fn a_yes_without_an_account_starts_nothing_again() {
+        for (is_connected, dir) in [false, true].map(|is| (is, tempfile::tempdir().unwrap())) {
+            let (connector, renewal) = match is_connected {
+                true => connected(&dir),
+                false => connector(&config(&dir)),
+            };
+            connector.switch_programs(true).await.unwrap();
+            assert!(DaemonConfig::read(dir.path()).unwrap().programs);
+            tokio::time::sleep(LAST_WORDS * 2).await;
+            assert_eq!(renewal.is_due(), is_connected);
+        }
     }
 
     #[test]

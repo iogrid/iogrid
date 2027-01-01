@@ -49,7 +49,8 @@ func earning(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	d := earn.Daemon{Socket: earn.Socket}
 	switch what := strings.Join(said, " "); {
 	case what == "":
-		return tellParts(ctx, d, out)
+		now, err := d.Modules(ctx)
+		return tellParts(now, err, out)
 	case what == "remove":
 	case len(said) == 2 && earn.Names[said[0]] != "" && (said[1] == "on" || said[1] == "off"):
 	default:
@@ -77,14 +78,16 @@ func earning(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	if said[0] == "remove" {
 		return say(out, "Everything that was added here is gone. Your page on iogrid.org still shows this computer until you take it off there.")
 	}
-	now, err := d.Modules(ctx)
+	now, err := earn.Settled(ctx, said[0])
 	if err == nil && said[1] == "on" && now.Mine && !now.Connected {
-		err = connect(ctx, d, in, out)
+		if err = connect(ctx, d, in, out); err == nil {
+			now, err = earn.Settled(ctx, said[0])
+		}
+		if err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	return tellParts(ctx, d, out)
+	return tellParts(now, err, out)
 }
 
 func change(ctx context.Context, d earn.Daemon, said []string, tell func(earn.Step)) error {
@@ -100,7 +103,10 @@ func change(ctx context.Context, d earn.Daemon, said []string, tell func(earn.St
 		_, err := earn.Off(ctx, part)
 		return err
 	}
-	_, err := d.Switch(ctx, part, true)
+	_, err := earn.Settled(ctx, part) // one that is just starting hears nothing
+	if err == nil {
+		_, err = d.Switch(ctx, part, true)
+	}
 	return err
 }
 
@@ -115,8 +121,8 @@ func sentenceOfStep(s earn.Step) string {
 	}[s.Step])
 }
 
-func tellParts(ctx context.Context, d earn.Daemon, out io.Writer) error {
-	now, err := d.Modules(ctx)
+func tellParts(now earn.Modules, err error, out io.Writer) error {
+	isStarting := errors.Is(err, earn.ErrNotThere) && earn.IsAwaited()
 	if err != nil {
 		if why := earn.Here(); why != "" {
 			return why
@@ -134,6 +140,9 @@ func tellParts(ctx context.Context, d earn.Daemon, out io.Writer) error {
 		name := earn.Names[id]
 		if name == "" {
 			continue // of a newer iogridd
+		}
+		if isStarting {
+			p.State, p.Words = earn.StateStarting, "ask again in a moment"
 		}
 		line := fmt.Sprintf("%-10s %s: %s", id, name, map[string]string{
 			earn.StateOff: "off", earn.StateStarting: "starting", earn.StateNeedsAccount: "one step is left. This computer is in no account yet: sudo iogrid-vpn earn " + id + " on",
@@ -203,19 +212,7 @@ func connect(ctx context.Context, d earn.Daemon, in io.Reader, out io.Writer) er
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer); err != nil || !answer.OK {
 		return errors.New(cmp.Or(answer.Words, "the ioGrid program on this computer did not take it. Try the same command again"))
 	}
-	if err := say(out, "This computer is in your account now.\n"); err != nil {
-		return err
-	}
-	// It starts again with its new account.
-	for range 30 {
-		if now, err := d.Modules(ctx); err == nil && now.Connected {
-			break
-		}
-		if err := wait(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
+	return say(out, "This computer is in your account now.\n")
 }
 
 func read(ctx context.Context, in io.Reader, out io.Writer, question string) (string, error) {

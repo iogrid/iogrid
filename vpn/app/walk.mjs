@@ -188,6 +188,12 @@ check('nothing is offered to be taken away', await earner.locator('#take-away').
 itSays = earns('off')
 await toggle.press('Space')
 check('and off', await reads('Off') && await toggle.getAttribute('aria-checked') === 'false')
+const isFree = (is) => earner.waitForFunction((is) => document.querySelector('.part .switch').getAttribute('aria-disabled') === String(!is), is, { timeout: 8000 })
+itSays = { ...nothing, awaited: true, removable: true }
+await isFree(false)
+check('it stays off while iogridd starts again', await reads('Off') && await toggle.evaluate((e) => !e.matches('.half, .going')))
+itSays = earns('off')
+await isFree(true)
 itSays = earns('on', 'waits for a program')
 await toggle.press('Space')
 check('on again without a question', await reads('On: waits for a program') && await earner.locator('#adding').isHidden())

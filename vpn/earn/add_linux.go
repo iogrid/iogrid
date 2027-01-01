@@ -268,18 +268,24 @@ func (s *system) add(ctx context.Context, part string, person int, tell func(Ste
 	if now, err = s.daemon.Switch(ctx, part, true); err != nil {
 		return now, err
 	}
-	// What is on starts iogridd again, and for a moment nobody answers.
-	for end := time.Now().Add(s.starts); time.Now().Before(end); {
-		if is, err := s.daemon.Modules(ctx); err == nil {
-			if now = is; is.Part(part).State != StateStarting {
-				break
-			}
+	return s.settled(ctx, part)
+}
+
+// Settled is how it is when a change has had its effect.
+func Settled(ctx context.Context, part string) (Modules, error) { return this().settled(ctx, part) }
+
+// settled waits: a computer that is in an account starts iogridd again for a change, and for a moment nobody answers.
+func (s *system) settled(ctx context.Context, part string) (Modules, error) {
+	for end := time.Now().Add(s.starts); ; {
+		now, err := s.daemon.Modules(ctx)
+		isStarting := now.Part(part).State == StateStarting || errors.Is(err, ErrNotThere) && s.isAwaited()
+		if !isStarting || time.Now().After(end) {
+			return now, err
 		}
 		if err := s.wait(ctx); err != nil {
 			return now, err
 		}
 	}
-	return now, nil
 }
 
 // write notes what is going to be added, before anything of it is.

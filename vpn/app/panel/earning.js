@@ -45,6 +45,7 @@ export class Earning {
   #call
   #now = null // the last answer
   #heard = 0 // when that was
+  #last = null // what iogridd has said before it began to start again
   #sure = '' // the part to add, or "remove", while the person is asked whether he wants it
   #isAsking = false
   #round = 0
@@ -84,6 +85,7 @@ export class Earning {
     this.#isAsking = false
     if (answer?.offers) {
       this.#now = answer
+      this.#last = answer.modules ?? (answer.awaited ? this.#last : null)
       this.#heard = Date.now()
     }
     this.#show()
@@ -115,8 +117,9 @@ export class Earning {
 
   #part(id) {
     if (!this.#isFresh()) return { id, state: 'unknown' }
-    if (this.#now.awaited) return { id, state: 'starting' }
-    return this.#now.modules?.parts.find((p) => p.id === id) ?? { id, state: 'off' }
+    const part = this.#last?.parts.find((p) => p.id === id) ?? { id, state: 'off' }
+    // It starts again after an "off" too, and what was off does not come on then.
+    return this.#now.awaited && !(this.#last && part.state === 'off') ? { id, state: 'starting' } : part
   }
 
   #show() {

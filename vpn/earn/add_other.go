@@ -24,6 +24,9 @@ func IsAwaited() bool { return false }
 // Off switches a part off.
 func Off(context.Context, string) (Modules, error) { return Modules{}, NotHere }
 
+// Settled is how it is when a change has had its effect.
+func Settled(context.Context, string) (Modules, error) { return Modules{}, NotHere }
+
 // IsRemovable: something was added here.
 func IsRemovable() bool { return false }
 
