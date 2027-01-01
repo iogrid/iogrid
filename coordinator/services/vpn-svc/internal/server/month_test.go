@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,10 +23,16 @@ import (
 // paidMonths is billing-svc: what is paid, and who has used it.
 type paidMonths map[string]string
 
+var paidMu sync.Mutex
+
 func (p paidMonths) Claim(_ context.Context, open, claim string) error {
+	paidMu.Lock()
+	defer paidMu.Unlock()
 	paid := fingerprint("paid", open)
 	by, ok := p[paid]
 	switch {
+	case p["away"] == paid:
+		return errors.New("billing-svc is away")
 	case !ok:
 		return errNotPaid
 	case by != "" && by != claim:
@@ -45,15 +54,27 @@ type months struct {
 	one  uuid.UUID
 }
 
+// aDevice is the key of one of twenty others.
+func aDevice(n int) string { return fmt.Sprintf("device-%02d", n) }
+
 func bootMonths(t *testing.T) months {
+	t.Helper()
+	return bootMonthsOn(t, func(st store.Store) store.Store { return st })
+}
+
+// bootMonthsOn puts something between the service and its store.
+func bootMonthsOn(t *testing.T, between func(store.Store) store.Store) months {
 	t.Helper()
 	m := months{st: store.NewMemory(), paid: paidMonths{}, one: uuid.New()}
 	free := func(id uuid.UUID) struct{ ws, cust, tier string } {
 		return struct{ ws, cust, tier string }{id.String(), id.String(), "SUBSCRIPTION_TIER_UNSPECIFIED"}
 	}
 	v := &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{keyOne: free(m.one), keyTwo: free(uuid.New())}}
+	for n := range 20 {
+		v.valid[aDevice(n)] = free(uuid.New())
+	}
 	r := chi.NewRouter()
-	if err := MountGuarded(r, m.st, slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil,
+	if err := MountGuarded(r, between(m.st), slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil,
 		Access{ServiceToken: svcToken, Customers: v, Months: m.paid}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +138,6 @@ func TestMonth_WhoHasPaidConnectsAlthoughTheFreeShareIsUsed(t *testing.T) {
 	if again := m.use(t, keyOne, aSecret, http.StatusOK); !again.PaidUntil.Equal(*first.PaidUntil) {
 		t.Errorf("the same month again ends on %v, not on %v", again.PaidUntil, first.PaidUntil)
 	}
-	m.use(t, keyTwo, aSecret, http.StatusConflict) // somebody else with the same secret
 
 	another := strings.Repeat("ab", 32)
 	m.paid[paidWith(another)] = ""
@@ -144,9 +164,22 @@ func TestMonth_TheFingerprints(t *testing.T) {
 	if got := paidWith(aSecret); got != "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3" {
 		t.Errorf("what is paid is %s", got)
 	}
-	seen := map[string]bool{paidWith(aSecret): true, fingerprint("open", aSecret): true, fingerprint("used", aSecret): true, fingerprint("whose", "1", aSecret): true, fingerprint("whose", "2", aSecret): true}
-	if len(seen) != 5 {
-		t.Error("two fingerprints are the same: one database would name what stands in the other")
+	seen := map[string]bool{paidWith(aSecret): true, fingerprint("open", aSecret): true, fingerprint("used", aSecret): true, fingerprint("whose", aSecret): true, fingerprint("whose", "1", aSecret): true}
+	secrets := monthCode(aSecret).secrets()
+	for _, places := range placesOf(secrets) {
+		for _, place := range places {
+			seen[place] = true
+		}
+	}
+	for _, secret := range secrets {
+		seen[secret] = true
+	}
+	if want := 4 + maxMonths*store.MonthPlaces + maxMonths; len(seen) != want {
+		t.Errorf("%d fingerprints, want %d: one database would name what stands in the other", len(seen), want)
+	}
+	// Every app makes the secret of the next month itself.
+	if secrets[1] != "14c2431f5693bae8583740ee9dcb30a65773c7ff3500c3b6e6ffd54a16d54cba" {
+		t.Errorf("the next secret is %s", secrets[1])
 	}
 }
 

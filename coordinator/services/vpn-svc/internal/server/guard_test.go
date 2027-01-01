@@ -164,7 +164,7 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 			}
 		}
 		switch {
-		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile" || route == "/v1/vpn/months":
+		case route == "/v1/vpn/sessions" || route == "/v1/vpn/sessions/mobile" || route == pathMonths || route == pathTakeOff:
 			// The key is in the body; see TestGuard_SessionRequestNeedsAKey and TestMonth_NeedsAKeyAndASecret.
 		case providerRoute.MatchString(route):
 			wrong := http.StatusForbidden
@@ -193,8 +193,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 29 {
-		t.Errorf("%d routes checked, want 29: add the new route's caller to guard.go and to this test", n)
+	if n != 30 {
+		t.Errorf("%d routes checked, want 30: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {

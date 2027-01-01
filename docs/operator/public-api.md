@@ -92,7 +92,8 @@ for such words in the answers.
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
 | `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, what he has used of the free share, and why his VPN is stopped if we have stopped it |
-| `POST /months` | iOS app | API key in the body, and the secret of a month that is paid. billing-svc says whether it is; it counts once and for one customer ([ADR 0004, section 10](../adr/0004-paying-for-builds.md)) |
+| `POST /months` | iOS app, 2.4 and later; the programs for a Mac and for Android | API key in the body, and the secret of a month that is paid. billing-svc says whether it is, and it counts once. Whoever has the secret is on the month: five devices at the same time, ten in all ([the contract](../contracts/vpn-month-v1.md)) |
+| `POST /months/take-off` | the same | API key in the body, and the secret: whoever has it takes off any device of that month, or himself. Without a place there 404 |
 | WebSocket `GET /way` | daemon `home-vpn/src/server.rs`, the program on a person's own device `vpn/way` | provider credential, or the credential of the device. Then the line brings the two ends of one account together, never of two ([the contract](../contracts/vpn-way-v1.md)). 404 while `VPN_DIRECT` is off |
 | `POST /devices` | `vpn/way` | a code from the owner's page: 10 minutes, one device. The answer is its credential, once. The same 404 |
 | **identity-svc** | | `internal/server/handlers/handlers.go` |

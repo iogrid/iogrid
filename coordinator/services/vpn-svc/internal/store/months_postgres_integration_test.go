@@ -21,7 +21,10 @@ func TestMonths_EachCountsOnceAndFollowsTheLast(t *testing.T) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	first := aFingerprint()
 	for range 3 {
-		if until, err := p.AddMonth(t.Context(), customer, first); err != nil || until.Before(today.AddDate(0, 0, 31)) || until.After(today.AddDate(0, 0, 32)) {
+		if err := p.AddMonth(t.Context(), customer, first, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if until, err := p.PaidUntil(t.Context(), customer); err != nil || until.Before(today.AddDate(0, 0, 31)) || until.After(today.AddDate(0, 0, 32)) {
 			t.Fatalf("the first month ends on %v, %v", until, err)
 		}
 	}
@@ -35,7 +38,7 @@ func TestMonths_EachCountsOnceAndFollowsTheLast(t *testing.T) {
 		used := aFingerprint()
 		for range 2 {
 			wg.Go(func() {
-				if _, err := p.AddMonth(t.Context(), customer, used); err != nil {
+				if err := p.AddMonth(t.Context(), customer, used, "", ""); err != nil {
 					t.Error(err)
 				}
 			})
@@ -55,7 +58,10 @@ func TestMonths_AMonthThatHasEndedIsFollowedFromToday(t *testing.T) {
 	if _, err := p.pool.Exec(t.Context(), `INSERT INTO vpn_months (used, customer_id, ends_on) VALUES ($1, $2, '2026-01-31')`, aFingerprint(), customer); err != nil {
 		t.Fatal(err)
 	}
-	if until, err := p.AddMonth(t.Context(), customer, aFingerprint()); err != nil || time.Until(until) < 30*24*time.Hour {
+	if err := p.AddMonth(t.Context(), customer, aFingerprint(), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := p.PaidUntil(t.Context(), customer); err != nil || time.Until(until) < 30*24*time.Hour {
 		t.Errorf("a new month ends on %v, %v", until, err)
 	}
 }
@@ -86,9 +92,12 @@ func TestMonths_AfterADayNoRowSaysWhenItCame(t *testing.T) {
 	p := newBusyPostgres(t)
 	const all = `SELECT COALESCE(string_agg(m::text, ' ' ORDER BY used), '') FROM vpn_months m`
 	for range 40 {
-		if _, err := p.AddMonth(t.Context(), uuid.New(), aFingerprint()); err != nil {
+		if err := p.AddMonth(t.Context(), uuid.New(), aFingerprint(), "", "mac"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := p.pool.Exec(t.Context(), `UPDATE vpn_months SET off_at = now() WHERE used < '8'`); err != nil {
+		t.Fatal(err)
 	}
 	var before, after string
 	if err := p.pool.QueryRow(t.Context(), all).Scan(&before); err != nil {
