@@ -142,6 +142,7 @@ type ground struct {
 const (
 	site    = "198.51.100.7:80"
 	site6   = "[2001:db8:100::7]:80"
+	dns     = "203.0.113.5:53"
 	router  = "192.168.77.1"
 	home4   = "192.168.77.2"
 	home6   = "2001:db8:77::2"
@@ -171,10 +172,20 @@ func newGround(t *testing.T) *ground {
 		// Somebody in the same network who wants to know the address in the tunnel.
 		err = errors.Join(err, lead("10.66.77.77/32", home4))
 		all, e := net.Listen("tcp", ":80")
-		if err = errors.Join(err, e); err != nil {
+		names, e2 := net.ListenPacket("udp4", dns)
+		if err = errors.Join(err, e, e2); err != nil {
 			return err
 		}
 		go answerAll(all)
+		go func() {
+			for b := make([]byte, 100); ; {
+				n, from, err := names.ReadFrom(b)
+				if err != nil {
+					return
+				}
+				_, _ = names.WriteTo(b[:n], from)
+			}
+		}()
 		return g.writeDown()
 	})
 	ok(t, put("eth0", home4+"/24", home6+"/64"))
@@ -462,7 +473,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 		// A network may send narrower routes along (TunnelVision).
 		ok(t, lead("198.51.100.0/24", router))
 		before := state(t)
-		for _, to := range []string{site, site6, "203.0.113.5:53"} {
+		for _, to := range []string{site, site6, dns} {
 			c, err := call(map[bool]string{true: "udp", false: "tcp"}[strings.HasSuffix(to, ":53")], to, nil)
 			if err != nil {
 				t.Fatal("without the VPN it does not go out, so this test would prove nothing: ", err)
@@ -499,7 +510,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 			}
 		})
 		t.Run("a question for a name", func(t *testing.T) {
-			for to, isIn := range map[string]bool{"203.0.113.5:53": true, router + ":53": false} {
+			for to, isIn := range map[string]bool{dns: true, router + ":53": false} {
 				c, err := call("udp", to, nil)
 				ok(t, err)
 				for range 3 {
@@ -709,6 +720,16 @@ func TestNobodySpeaksIntoAConnectionOnLinux(t *testing.T) {
 				g.forge(datagram(nameServer, netip.AddrPortFrom(f.r.own, c.LocalAddr().(*net.UDPAddr).AddrPort().Port()), word))
 				return hears(c)
 			},
+			// dnsmasq and others ask from a socket without an address, and that one hears at every address of the computer.
+			"as the answer about a name, at the address of the card": func() bool {
+				c, err := net.ListenUDP("udp4", nil)
+				ok(t, err)
+				defer func() { _ = c.Close() }()
+				_, err = c.WriteToUDPAddrPort([]byte("names"), nameServer)
+				ok(t, err)
+				g.forge(datagram(nameServer, netip.AddrPortFrom(netip.MustParseAddr(home4), c.LocalAddr().(*net.UDPAddr).AddrPort().Port()), word))
+				return hears(c)
+			},
 		}
 		for what, comes := range ways {
 			if comes() {
@@ -851,7 +872,7 @@ func TestTheirRuleForNamesOnLinux(t *testing.T) {
 		g.take(g.dig("10.66.77.77", 1))
 		g.at("")
 		asks(router)
-		if seen := g.at(":53"); len(seen) > 0 {
+		if seen := slices.DeleteFunc(g.at(":53"), isOfTheNetwork); len(seen) > 0 { // an address can have ":53" in it as well
 			t.Error("a question for a name goes out at the card: ", seen)
 		}
 		// Their own name server in a container of this computer answers as before.
@@ -930,12 +951,15 @@ func TestSomebodyAsks(t *testing.T) {
 	if os.Getenv("ASKS") == "" {
 		t.Skip("another test starts it")
 	}
-	c, err := call("tcp", site, nil)
-	ok(t, err)
-	_, _ = c.Write([]byte("hello"))
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	_, err = c.Read(make([]byte, 5))
-	ok(t, err)
+	for network, to := range map[string]string{"tcp": site, "udp": dns} {
+		c, err := call(network, to, nil)
+		ok(t, err)
+		_, _ = c.Write([]byte("hello"))
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err = c.Read(make([]byte, 5)); err != nil {
+			t.Fatal(to, ": ", err)
+		}
+	}
 }
 
 // asDocker lets the container out as Docker does it.
