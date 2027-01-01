@@ -46,6 +46,10 @@ contents:
     dst: /usr/share/doc/iogrid-programs/Apache-2.0.txt
     file_info:
       mode: 0644
+  - src: ${IOGRID_WORK}/licences.txt
+    dst: /usr/share/doc/iogrid-programs/licences.txt
+    file_info:
+      mode: 0644
 
 scripts:
   postinstall: programs/postinstall.sh

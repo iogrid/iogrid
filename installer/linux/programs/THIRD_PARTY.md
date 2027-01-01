@@ -6,6 +6,7 @@ Nothing in it is changed: these are the files that their makers have built.
 |---|---|---|
 | `runsc` and what came with it | [gVisor](https://github.com/google/gvisor), The gVisor Authors | Apache-2.0, in `Apache-2.0.txt`. Some of its files have one of the two licences at the end |
 | `containerd`, `ctr` | [containerd](https://github.com/containerd/containerd), The containerd Authors | Apache-2.0, in `Apache-2.0.txt` |
+| The Go modules inside them, and Go | Each one with its name in `licences.txt` | There too. `licences.sh` has collected them when this package was built |
 
 `made-of`, beside the programs, has the checksums of the two archives. The version of this package is the version of both.
 

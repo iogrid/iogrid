@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the .deb and the .rpm for one processor. Needs nfpm and envsubst.
+# Builds the .deb and the .rpm for one processor. Needs nfpm and envsubst, and for the last one what programs/licences.sh needs.
 #
 #   build.sh <version> <amd64|arm64> <iogridd file> <output folder>
 #   build.sh <version> <amd64|arm64> <iogrid-vpn file> <output folder> vpn <iogrid-vpn-app file>
@@ -46,6 +46,7 @@ case "$which" in
     programs)
         name=iogrid-programs config=programs/nfpm.yaml
         if [ ! -x "$bin/runsc" ] || [ ! -s "$bin/made-of" ]; then echo "not the tools for programs: $bin" >&2; exit 2; fi
+        programs/licences.sh "$bin" "$version" >"$work/licences.txt"
         ;;
     *) echo "no such package: $which" >&2; exit 2 ;;
 esac

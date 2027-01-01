@@ -504,6 +504,11 @@ jobs:
           for arch in amd64 arm64; do
             installer/linux/build.sh "$VERSION" "$arch" "bin/iogridd-linux-$arch" dist
           done
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+          cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
       # gVisor and containerd come from their makers, and install.sh knows their checksums.
       - name: Build the package with what locks programs in
         run: |
@@ -511,11 +516,6 @@ jobs:
             version=$(installer/install.sh place-files "$arch" "place-$arch")
             installer/linux/build.sh "$version" "$arch" "place-$arch" dist programs
           done
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: vpn/go.mod
-          cache-dependency-path: vpn/go.sum
-          cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
       # The programs themselves are for the systems that have no package of ours.
       - name: Build the VPN for a whole computer
         env:
