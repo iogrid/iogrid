@@ -77,6 +77,8 @@
     <string name="copied">تم النسخ</string>
     <string name="version">الإصدار</string>
     <string name="number_note">يسأل الدعم عن هذا الرقم. والـ VPN لا يعرف اسمك.</string>
+    <string name="privacy">الخصوصية</string>
+    <string name="delete_number">احذف رقمك</string>
     <string name="your_connection">اتصالك</string>
     <string name="all_through">كل شيء يمر عبر الـ VPN</string>
     <string name="in_at">الدخول عبر %1$s: الحاسوب في %2$s لا يرى عنوانك</string>
@@ -93,6 +95,7 @@
     <string name="welcome_no_name">بلا تسجيل ولا اسم ولا بريد</string>
     <string name="welcome_free">2 غيغابايت مجانًا كل شهر</string>
     <string name="welcome_no_list">لا يحتفظ ioGrid بقائمة بما تفتحه</string>
+    <string name="we_get">يحصل ioGrid على رقم يختلقه هذا التطبيق، وعن كل اتصال على الحاسوب والوقت والكمية. وبعد شهر لا يعود يعرف أي حاسوب كان.</string>
     <string name="start">ابدأ</string>
     <string name="globe_hint">الأماكن نفسها في القائمة أدناه.</string>
     <string name="free_this_month">المجاني هذا الشهر</string>

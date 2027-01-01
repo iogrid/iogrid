@@ -79,6 +79,8 @@
     <string name="copied">Copied</string>
     <string name="version">Version</string>
     <string name="number_note">Support asks for this number. The VPN does not know your name.</string>
+    <string name="privacy">Privacy</string>
+    <string name="delete_number">Delete your number</string>
     <string name="your_connection">Your connection</string>
     <string name="all_through">Everything goes through the VPN</string>
     <string name="in_at">In at %1$s: the computer in %2$s does not see your address</string>
@@ -95,6 +97,7 @@
     <string name="welcome_no_name">No sign-up, no name, no e-mail</string>
     <string name="welcome_free">2 GB free every month</string>
     <string name="welcome_no_list">ioGrid keeps no list of what you open</string>
+    <string name="we_get">ioGrid gets a number that this app makes up, and for each connection the computer, the time and the amount. A month later it no longer knows which computer.</string>
     <string name="start">Start</string>
     <string name="globe_hint">The same places are in the list below.</string>
     <string name="free_this_month">Free this month</string>

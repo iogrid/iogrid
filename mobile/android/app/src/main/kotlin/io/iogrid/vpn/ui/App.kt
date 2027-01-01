@@ -402,7 +402,7 @@ private fun Word(title: String, advice: String, close: (() -> Unit)?, reason: St
 }
 
 @Composable
-private fun Way(text: String, go: () -> Unit) {
+fun Way(text: String, go: () -> Unit) {
     Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = go), contentAlignment = Alignment.CenterStart) {
         Text(text, color = Look.sun, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }

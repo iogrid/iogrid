@@ -77,6 +77,8 @@
     <string name="copied">Kopyalandı</string>
     <string name="version">Sürüm</string>
     <string name="number_note">Destek bu numarayı sorar. VPN adını bilmez.</string>
+    <string name="privacy">Gizlilik</string>
+    <string name="delete_number">Numaranı sil</string>
     <string name="your_connection">Bağlantın</string>
     <string name="all_through">Her şey VPN’den geçiyor</string>
     <string name="in_at">Giriş %1$s: %2$s konumundaki bilgisayar adresini görmez</string>
@@ -93,6 +95,7 @@
     <string name="welcome_no_name">Kayıt yok, isim yok, e-posta yok</string>
     <string name="welcome_free">Her ay 2 GB ücretsiz</string>
     <string name="welcome_no_list">ioGrid ne açtığının listesini tutmaz</string>
+    <string name="we_get">ioGrid, bu uygulamanın uydurduğu bir numarayı ve her bağlantı için bilgisayarı, saati ve miktarı alır. Bir ay sonra hangi bilgisayar olduğunu artık bilmez.</string>
     <string name="start">Başla</string>
     <string name="globe_hint">Aynı yerler aşağıdaki listede.</string>
     <string name="free_this_month">Bu ay ücretsiz</string>
