@@ -50,7 +50,8 @@ look_in() {
 on_and_look() { iogrid-vpn off >/dev/null; look_in "${1:-0}"; iogrid-vpn on >/dev/null || iogrid-vpn status; }
 is_still() { # <version>: it works as before
   check "$1 is still here, and on" runs "$1 on"
-  check "a website sees another address" isnt "$(asks)" "$home"
+  local a; a=$(asks); [ -n "$a" ] || echo "      it has not answered" # the own address would be worse
+  check "a website sees another address" isnt "$a" "$home"
 }
 refused() { # <what> <what the log says>
   check "$1: it says so" within 30 logged "$2"; is_still "$now"
