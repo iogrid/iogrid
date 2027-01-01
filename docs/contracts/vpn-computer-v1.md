@@ -35,7 +35,7 @@ Every field is always there.
 | `state` | `off`; `connecting`; `on`; `failed`: it is off, and `reason` says why |
 | `place` | where it goes out, or is on the way to; while it is off, the last one. Empty: none yet |
 | `since` | since when the person is protected. Empty while they are not. `connecting` with a `since`: the way is being changed or repaired, and until it is there nothing leaves the computer past the VPN |
-| `reason` | a code from below, empty when all is well. `on` with a reason: the other place did not work, and it has stayed where it was. `connecting` with a reason: it keeps trying |
+| `reason` | a code from below, empty when all is well. `on` with a reason: the other place did not work, and it has stayed where it was. `connecting` with a reason: it keeps trying. `connecting` with a reason and without a `since`: meanwhile the computer is on its own connection, and whoever shows the state has to say that |
 | `used_bytes`, `free_bytes` | what this computer has used this month, and what is free each month. Both 0: not known yet. The service asks for it at most once a minute, while somebody asks for the status |
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
 | `devices` | how many devices use the paid month whose code is here, with this computer. 0: there is none |
@@ -45,6 +45,8 @@ Every field is always there.
 **The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `/Library/Application Support/iogrid-vpn/state.json`, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` leaves it there, and whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes it away. A file that cannot be read is kept beside the new one, and the log says so.
 
 **The code of a paid month** lies in the same file. Nobody gets it back over the socket, and it never stands in the log. Our server gets a fingerprint of it. The service asks with it at its first look, then about once an hour, and when the free amount is used up. When a person enters another code, it keeps the one before as well, until our server has said that nothing more is paid with that one.
+
+**A network with a page to sign in, as in a hotel** (`sign_in`, always with `connecting`). When the tunnel gets no answer, the service asks at the network card for the page with which macOS looks for such a network, `http://captive.apple.com/hotspot-detect.html`. When something else answers in its place, nobody gets out before they have signed in: the service takes its routes, names and firewall back, looks again every five seconds, and goes on by itself as soon as the network lets the computer out. A menu opens the same address in the browser; the network answers with its own page.
 
 **The log**, `/var/log/iogrid-vpn.log`, is for the system alone and at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
@@ -61,6 +63,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `offline` | You are offline. Look at your network, then try again. |
 | `service_down` | ioGrid does not answer. Try again in a minute. |
 | `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
+| `sign_in` | This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself. |
 | `interrupted` | The VPN has stopped by itself. You are on your own connection now. Switch it on again. |
 | `no_month` | No paid month has this code. Please look at it again. |
 | `month_full` | Five devices use this month already. Take one of them off, then this one can use it. |

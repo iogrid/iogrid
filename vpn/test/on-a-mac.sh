@@ -25,6 +25,9 @@ now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 since() { perl -MTime::HiRes=time -e 'printf "%.2f s", time - $ARGV[0]' "$1"; }
 asks() { sudo -n -u "$1" curl -s -m "${2:-8}" "${@:3}" https://www.cloudflare.com/cdn-cgi/trace | awk -F= '/^ip=/{a=$2} /^loc=/{l=$2} END{print a, l}'; }
 field() { iogrid-vpn status --json | sed -E "s/.*\"$1\":\"?([^\",}]*).*/\1/"; }
+comes() { # <seconds> <state and reason>: waits for them
+  local n; for ((n = 0; n < $1 * 2; n++)); do [ "$(field state) $(field reason)" = "$2" ] && echo "after $((n / 2)) s" && return; sleep 0.5; done; return 1
+}
 me=$(id -un)
 card=$(route -n get default | awk '/interface:/{print $2}'); router=$(route -n get default | awk '/gateway:/{print $2}')
 # Everything about the network that the VPN might change.
@@ -161,6 +164,29 @@ check "it says so" is "$(field state) $(field reason)" "connecting offline"
 sudo route -n add default "$router" >/dev/null; sleep 7; iogrid-vpn status
 check "it is on again" is "$(field state)" on
 read -r again _ < <(asks "$me"); check "at the same address" same "$again" "$two"
+
+part "a hotel"
+# Its rules are asked before ours, and ours count where both fit. Nothing gets out, and each page is that of the hotel.
+mkdir -p build/hotel; echo '<title>Sign in</title>Welcome to the hotel' | tee build/hotel/index.html >build/hotel/hotspot-detect.html
+python3 -m http.server 8099 --bind 127.0.0.1 --directory build/hotel >build/hotel.log 2>&1 & hotel=$!
+checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port 80 -> 127.0.0.1 port 8099' \
+  "block drop out on $card inet proto { tcp udp } all" "pass out on $card inet proto { tcp udp } from any to { 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 } no state" \
+  "pass out on $card inet proto { tcp udp } from any to any port { 53 67 } no state" \
+  "pass out on $card route-to (lo0 127.0.0.1) inet proto tcp from any to any port 80" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
+signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; }
+page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
+checks_in
+check "it is on, and the hotel begins: it says so" comes 60 "connecting sign_in"; iogrid-vpn status
+check "the page of the hotel opens" page
+check "nothing of ours is in the firewall" is "$(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)" ""
+signs_in; check "signed in: it goes on by itself" comes 40 "on "
+read -r again _ < <(asks "$me"); check "not at the own address" isnt "$again" "$home"
+iogrid-vpn off; checks_in; begun=$(now); iogrid-vpn on "$second"; echo "exit $? after $(since "$begun")"
+check "switched on in the hotel: it says so" is "$(field state) $(field reason)" "connecting sign_in"
+check "the page of the hotel opens" page
+iogrid-vpn off; check "off in the hotel" is "$? $(field state)" "0 off"; iogrid-vpn on "$second"
+signs_in; check "signed in: it goes on by itself" comes 40 "on "
+kill $hotel; cat build/hotel.log | awk '{print $6, $7, $9}' | sort | uniq -c
 
 part "kill -9"
 rm -f build/stop; begun=$(now); there=$two; look "$begun" >build/kill.txt & sleep 1

@@ -41,6 +41,7 @@ const (
 type Engine struct {
 	sys  system
 	ours *server
+	gate *gate
 	log  *log.Logger
 	poke chan struct{}
 
@@ -59,9 +60,11 @@ type Engine struct {
 	way       *way
 	card      card
 	isEnded   bool // our server has ended the way, because it has given another one
+	isNew     bool // this computer may have come into another network
 	disguised bool // what has worked last
 	pause     time.Duration
 	next      time.Time
+	shut      time.Time // when this network was last seen to want a sign-in first. Zero: it is not waited for
 }
 
 // wish is what the person wants. Each has a number, so that a late answer to an earlier one is not taken for this one's.
@@ -92,7 +95,7 @@ func newEngine(s system, server, folder, version string, out *log.Logger) (*Engi
 	if m.aside != "" {
 		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
 	}
-	return &Engine{sys: s, ours: newServer(server, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m,
+	return &Engine{sys: s, ours: newServer(server, dialer(s)), gate: newGate(s, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m,
 		status: Status{Version: version, State: Off, Place: m.Place, MonthReason: m.MonthReason}, stop: func() {}}, nil
 }
 
@@ -238,15 +241,32 @@ func (e *Engine) step(ctx context.Context) {
 		e.way, e.isEnded = nil, false
 	}
 	if !want.isOn {
+		e.shut = time.Time{}
 		e.down()
 		return
 	}
+	if e.waits(ctx, want) {
+		return
+	}
+	isLost := true
 	if e.way != nil {
 		if err := e.follow(); err != nil {
+			e.isNew = true
 			e.say(want, func(s *Status) { s.State, s.Reason = Connecting, problem(err) })
 			return
 		}
-		isLost := e.way.pulse.isLost(e.way.counters(), wall()) || e.isEnded
+		if e.isNew {
+			e.isNew = false
+			if e.gate.isShut(ctx) {
+				e.say(want, func(s *Status) { s.State = Connecting })
+				// The page alone is not enough: where the tunnel answers all the same, nobody needs it.
+				if !e.way.answers(ctx, e.disguised) && ctx.Err() == nil {
+					e.letGo(want, SignIn)
+					return
+				}
+			}
+		}
+		isLost = e.way.pulse.isLost(e.way.counters(), wall()) || e.isEnded
 		isHere := want.place == e.way.asked
 		if isHere && !isLost && wall().Before(e.way.ends) {
 			e.say(want, func(s *Status) {
@@ -266,15 +286,26 @@ func (e *Engine) step(ctx context.Context) {
 	err := e.seek(ctx, want.place)
 	switch {
 	case err == nil:
+		e.shut = time.Time{}
 		e.arrived(want)
 	case ctx.Err() != nil:
 		// Another wish, or the end.
 	default:
 		e.log.Print("not there: ", fault(err))
+		why := problem(err)
+		if isLost && isNetwork(why) && e.gate.isShut(ctx) {
+			e.letGo(want, SignIn)
+			return
+		}
 		if e.way == nil {
 			e.down() // the firewall knew of the tunnel already
 		}
-		e.failed(want, problem(err))
+		if isNetwork(why) && wall().Sub(e.shut) < time.Minute {
+			e.say(want, func(s *Status) { s.Reason = why })
+			return // somebody has just signed in, and the network needs a moment
+		}
+		e.shut = time.Time{}
+		e.failed(want, why)
 	}
 }
 
@@ -417,7 +448,7 @@ func (e *Engine) follow() error {
 	if err := e.way.move(e.sys.tie(c)); err != nil {
 		return err
 	}
-	e.card, e.way.pulse, e.next = c, pulse{}, time.Time{}
+	e.card, e.way.pulse, e.next, e.isNew = c, pulse{}, time.Time{}, true
 	e.log.Print("another network")
 	return nil
 }

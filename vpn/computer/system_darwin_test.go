@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,18 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 	}
 	if !isLetIn() {
 		t.Error("the test does not see it when somebody comes in")
+	}
+}
+
+// The name servers of the network are still known while ours come first.
+func TestOnAMacTheNameServersOfTheNetwork(t *testing.T) {
+	f := dig(t)
+	before := f.m.nameServers(f.r.card)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	if now := f.m.nameServers(f.r.card); len(before) == 0 || !slices.Equal(now, before) || slices.Contains(now, nameServers[0]) {
+		t.Errorf("before %v, now %v", before, now)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -447,6 +448,34 @@ func (m *mac) zone() (name, list string) {
 	link, _ := os.Readlink("/etc/localtime")
 	_, name, _ = strings.Cut(link, "zoneinfo/")
 	return name, "/usr/share/zoneinfo/zone.tab"
+}
+
+// nameServers are those that the network has given for this card. macOS keeps them while ours come first.
+func (m *mac) nameServers(c card) []netip.Addr {
+	said, _ := output("", "/usr/sbin/scutil", "--dns")
+	return serversOf(said, c.index)
+}
+
+func serversOf(said string, index int) (all []netip.Addr) {
+	var here []netip.Addr
+	for line := range strings.Lines(said) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " : ")
+		switch name = strings.TrimSpace(name); {
+		case strings.HasPrefix(name, "resolver #"):
+			here = nil
+		case strings.HasPrefix(name, "nameserver["):
+			if a, err := netip.ParseAddr(value); err == nil {
+				here = append(here, a)
+			}
+		case name == "if_index" && strings.HasPrefix(value, strconv.Itoa(index)+" "):
+			for _, a := range here {
+				if !slices.Contains(all, a) {
+					all = append(all, a)
+				}
+			}
+		}
+	}
+	return all
 }
 
 // held is a program that keeps something up as long as it runs.

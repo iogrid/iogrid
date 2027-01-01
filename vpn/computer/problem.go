@@ -15,6 +15,8 @@ const (
 	Stopped     Problem = "stopped"
 	// NoWayBeside: another VPN has a way of its own for some of the traffic, or somebody has changed the firewall so that it does not read our rules.
 	NoWayBeside Problem = "no_way_beside"
+	// SignIn: this network lets nobody out before they have signed in on its page (signin.go).
+	SignIn Problem = "sign_in"
 	// Interrupted: the service has ended by itself twice in a short time.
 	Interrupted Problem = "interrupted"
 	// These are about a paid month.
@@ -37,6 +39,7 @@ var words = map[Problem]string{
 	Broken:        "That did not work. Try once more. If it stays so, restart the computer.",
 	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
 	NoWayBeside:   "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
+	SignIn:        "This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself.",
 	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
 	NoMonth:       "No paid month has this code. Please look at it again.",
 	MonthFull:     "Five devices use this month already. Take one of them off, then this one can use it.",

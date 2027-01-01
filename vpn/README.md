@@ -41,6 +41,10 @@ The routes lead everything into it, and the firewall lets nothing public out at 
 
 The routes hang on the tunnel's card, and the name servers on a `scutil` that the service holds open. macOS takes both away when the service ends, in whatever way. Only the rules of the firewall would stay, and with them nobody gets out at the card: the next start takes them away before it does anything else, also when somebody has deleted the folder of the service. launchd starts the service again at once, and it goes on where it was. A restart of the Mac takes them away too. When it ends a second time within ten minutes it stays off and says so (`interrupted`).
 
+### A network with a page to sign in
+
+A hotel lets nobody out before they have signed in on its page, and with the firewall closed that page does not open. So when the tunnel gets no answer, the service asks at the card for the page with which macOS looks for such a network ([`signin.go`](./computer/signin.go)). Its name is asked at the name server that the network has given, not at ours. When somebody else answers in its place, the service lets go and says so: "not protected now". It looks again every five seconds and goes on by itself. Where the tunnel answers in spite of the page, nothing changes.
+
 ### Why the routes are not two halves
 
 The usual way is `0.0.0.0/1` and `128.0.0.0/1`, beside the default route. On macOS the first one breaks the tunnel itself. Its packets leave through a socket that is tied to the network card, and for such a socket the system looks for the default route by the address `0.0.0.0` alone. It finds ours and says "network is unreachable" (xnu, `bsd/net/route.c`, `node_lookup_default`; measured on macOS 15.7.7). So the routes are `1.0.0.0/8`, `2.0.0.0/7` and so on to `128.0.0.0/1`. The person's own default route is not touched.
@@ -64,7 +68,6 @@ The answers need a second rule. They come to the tunnel's address at the network
 
 - **It is no entry in the network settings of macOS.** That needs Apple's own framework, a signed app and the consent of the person.
 - **What the system's own account sends can go past it**, when a program of that account asks for the card or the network has a route for it. The firewall cannot tell this service from the others of that account.
-- **A network with a page to sign in, as in a hotel:** switch the VPN off for that page.
 - **Devices at home with public addresses** (some universities) are not reached while it is on.
 - **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone.
 - **Names that ioGrid's program asks for** are asked in the tunnel, because macOS asks for them in the name of all programs. Its connections are its own.

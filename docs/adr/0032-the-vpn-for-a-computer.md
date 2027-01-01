@@ -35,7 +35,11 @@ address of somebody else.
    ioGrid's send, and only answers come in through the tunnel: at its other end is somebody's computer, and no router stands between.
    The rules stand before the tunnel's card has an address. *Pattern: defence in depth, deny by default.*
 10. **Another VPN is left alone.** When it has a way for some of the internet, ours does not go on, says why, and deletes nothing of it.
-11. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
+11. **In a network with a page to sign in, as in a hotel, it lets go until the person has signed in.** Only when two things come
+    together: the tunnel gets no answer there, and something else answers in the place of Apple's page for that question. The status
+    says it before the firewall opens, the menu says "Not protected now", and it goes on by itself. The firewall opens whole and not for
+    one page: such a page brings parts from elsewhere, a payment or the sign-in of another company, and nobody knows from where.
+12. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
 
 ## What is measured
 
@@ -65,6 +69,7 @@ the disguise in a network that stops a VPN, a real restart of a Mac.
 | another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
 | a program of the person at the screen | switch it on and off, and take this computer off its paid month, as the person can | give it a command, a path or an address; become administrator through it; read the code of the month |
 | a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
+| a network that means ill, and pretends to have a page to sign in | stop the tunnel, answer in the place of Apple's page, and then see what it would see without a VPN: names, addresses, and what is not encrypted. It can do that as long as the person stays. The menu says all the time that this Mac is not protected | do it unnoticed: the status says it first. Do it with a page alone: while the tunnel answers, nothing opens. Get into the tunnel: its keys are not in this, and our server proves who it is by its certificate |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |

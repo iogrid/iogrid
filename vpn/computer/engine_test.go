@@ -36,6 +36,7 @@ type pretend struct {
 	mu       sync.Mutex
 	noCard   bool
 	index    int
+	router   netip.Addr
 	did      []string
 	now      routes
 	tunnels  map[string]*named
@@ -59,7 +60,7 @@ func (p *pretend) card() (card, error) {
 	if p.noCard {
 		return card{}, errNoCard
 	}
-	return card{name: fmt.Sprint("en", p.index), index: p.index}, nil
+	return card{name: fmt.Sprint("en", p.index), index: p.index, router: p.router}, nil
 }
 
 func (p *pretend) tie(c card) control {
@@ -192,12 +193,17 @@ type ours struct {
 	askers map[string]bool
 	months map[string]*paid // by the secret
 	spent  bool             // the free amount is used up
+	hotel  bool             // whatever somebody asks, the network answers with its own page
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch {
+	case o.hotel:
+		http.Redirect(w, r, "https://sign-in.example/", http.StatusFound)
+	case r.URL.Path == "/hotspot-detect.html" && o.status == 0:
+		_, _ = io.WriteString(w, "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>")
 	case o.status != 0:
 		w.WriteHeader(o.status)
 	case r.URL.Path == "/v1/vpn/regions":
@@ -300,6 +306,7 @@ func (w *world) start(t *testing.T) {
 	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", l); err != nil {
 		t.Fatal(err)
 	}
+	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
 	w.client = Client{filepath.Join(w.folder, "s")}

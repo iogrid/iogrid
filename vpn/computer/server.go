@@ -74,9 +74,6 @@ func (s *server) reach(ctx context.Context, network, address string) (net.Conn, 
 	if err == nil {
 		err = errors.New("no address is known for it")
 	}
-	s.mu.Lock()
-	delete(s.known, host) // it may have moved
-	s.mu.Unlock()
 	return nil, err
 }
 
@@ -193,6 +190,10 @@ func (s *server) ask(ctx context.Context, method, path string, body []byte, numb
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
+		// It may have moved, and a network with a page to sign in gives its own address for every name.
+		s.mu.Lock()
+		clear(s.known)
+		s.mu.Unlock()
 		return 0, nil, errors.Join(ServiceDown, err)
 	}
 	defer func() { _ = answer.Body.Close() }()

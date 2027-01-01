@@ -165,7 +165,7 @@ func on(ctx context.Context, c computer.Client, place string, out io.Writer) err
 			return say(out, sentenceOf(s))
 		case s.State == computer.On:
 			return fmt.Errorf("%w It stays on in %s.", why, computer.Name(s.Place))
-		case s.State == computer.Failed, s.State == computer.Off:
+		case s.State == computer.Failed, s.State == computer.Off, s.Reason == computer.SignIn:
 			return why
 		}
 		if wait(ctx) != nil {
