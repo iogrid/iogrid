@@ -32,8 +32,6 @@ var (
 	// Folder keeps the number of this computer.
 	Folder  = filepath.Join(programs, "Data")
 	journal = filepath.Join(Folder, "service.log")
-	// iogridd shares this computer with ioGrid (installer/windows).
-	iogridd = filepath.Join(knownFolder(windows.FOLDERID_ProgramFiles), "iogrid", "iogridd.exe")
 )
 
 // packageKey is there while the program belongs to the .msi (installer/windows/vpn).
@@ -93,7 +91,7 @@ func Install() error {
 	if isPackaged() && !isThis(command) {
 		return errPackaged
 	}
-	if isOld(iogridd) {
+	if isOld(iogridd().file) {
 		return errOldIogridd
 	}
 	self, err := os.Executable()
@@ -232,11 +230,11 @@ func isPackaged() bool {
 
 // isOld: this iogridd sends at the card that Windows names, which is ours while the VPN is on. Since it finds its own one
 // (beside_vpn.rs), its file has a version, and it had none before (installer/windows/resources.sh).
-func isOld(iogridd string) bool {
-	if _, err := os.Stat(iogridd); err != nil {
+func isOld(file string) bool {
+	if _, err := os.Stat(file); err != nil {
 		return false
 	}
-	n, err := windows.GetFileVersionInfoSize(iogridd, nil)
+	n, err := windows.GetFileVersionInfoSize(file, nil)
 	return err != nil || n == 0
 }
 
