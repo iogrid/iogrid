@@ -100,7 +100,7 @@ While it is on, all is as on a Mac, with these differences:
 | What may go past | the service itself, and ioGrid's program: each known by its file and its account together. Nothing else of the system |
 | Other network cards | closed too. With cable and Wi-Fi at once nothing goes out at the other one |
 | **Printers and disks beside you** | open in a network that Windows calls private, closed in one that it calls public. Windows calls each new network public, also at home. Is it yours, then say so once: Settings, Network and internet, the network, "Private network". It counts at once, also while the VPN is on. In a strange network this keeps somebody there from naming a proxy that your browser would take, past the tunnel. In a private one that is still possible. We never change this setting |
-| The card "ioGrid VPN" | stays while the service runs, also while the VPN is off. It has no address and no route then, and nothing goes there |
+| The card "ioGrid VPN" | stays while the service runs, also while the VPN is off. It has the address of nobody then (192.0.0.8) and comes last, so nothing goes there |
 | Names | asked in the tunnel. Windows would ask the name servers of all cards at the same time; the others are closed for that, also over https |
 | **A word without a dot**, like `printer` | asked in the local network, as before. Printers and disks at home are found in that way, and whoever sits in the same network can see the word |
 | After "Shut down" | Windows often only sleeps then ("fast startup"), so the VPN may be on afterwards where it was. After "Restart" it is off. Nobody has tried either |
