@@ -25,13 +25,20 @@ type neighbour struct {
 	sent uint64
 }
 
-const neighbourhood = "iogrid-vpn-test"
+const (
+	neighbourhood = "iogrid-vpn-test"
+	sharedWith    = "iogrid-vpn-test-2"
+)
 
-func meet(t *testing.T) *neighbour {
+func meet(t *testing.T, where string) *neighbour {
 	t.Helper()
-	id := adapterID
+	id, at := adapterID, "192.168.77.1/24"
 	id.Data4[7]++
-	d, err := tun.CreateTUNWithRequestedGUID(neighbourhood, &id, mtu)
+	if where == sharedWith {
+		id.Data4[7]++
+		at = "192.168.78.1/24"
+	}
+	d, err := tun.CreateTUNWithRequestedGUID(where, &id, mtu)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +54,7 @@ func meet(t *testing.T) *neighbour {
 		err = row.Set()
 	}
 	if err == nil {
-		err = n.card.AddIPAddress(netip.MustParsePrefix("192.168.77.1/24"))
+		err = n.card.AddIPAddress(netip.MustParsePrefix(at))
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +213,7 @@ func TestOnWindowsNobodyBesideSpeaksIntoTheTunnel(t *testing.T) {
 	if err := f.w.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	n := meet(t)
+	n := meet(t, neighbourhood)
 	ours, _, err := ourCard()
 	if err != nil {
 		t.Fatal(err)
@@ -246,23 +253,30 @@ func TestOnWindowsNorWithInternetSharing(t *testing.T) {
 	if err := f.w.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	n := meet(t)
+	n := meet(t, neighbourhood)
+	meet(t, sharedWith)
 	isOpen := false
-	for _, public := range []string{adapter, f.r.card.name} {
+	for _, shared := range []struct{ of, with string }{
+		{neighbourhood, sharedWith}, // what comes from the neighbour's network, for the one it is shared with
+		{f.r.card.name, sharedWith},
+		{adapter, sharedWith},
+		{f.r.card.name, neighbourhood}, // he is a guest himself
+		{adapter, neighbourhood},
+	} {
 		say, err := powershell(fmt.Sprintf(`$m = New-Object -ComObject HNetCfg.HNetShare
 $all = @($m.EnumEveryConnection) | ForEach-Object { [pscustomobject]@{ name = $m.NetConnectionProps.Invoke($_).Name; share = $m.INetSharingConfigurationForINetConnection.Invoke($_) } }
 $all | Where-Object { $_.share.SharingEnabled } | ForEach-Object { $_.share.DisableSharing() }
 foreach ($w in @('%s', 0), @('%s', 1)) { ($all | Where-Object { $_.name -eq $w[0] }).share.EnableSharing($w[1]) }
 ($all | Where-Object { $_.share.SharingEnabled }).name.Count
-Get-NetIPInterface -AddressFamily IPv4 | Where-Object { $_.Forwarding -eq 'Enabled' } | ForEach-Object { $_.InterfaceAlias }`, public, neighbourhood))
+Get-NetIPInterface -AddressFamily IPv4 | Where-Object { $_.Forwarding -eq 'Enabled' } | ForEach-Object { $_.InterfaceAlias }`, shared.of, shared.with))
 		if err != nil || !strings.HasPrefix(say, "2") {
 			t.Fatal("Internet sharing does not go on: ", say, err)
 		}
 		time.Sleep(3 * time.Second)
 		with, without := f.speaks(n)
-		t.Logf("sharing %s, forwarding at %q: with the filter %q, without it %q", public, strings.Fields(say)[1:], with, without)
+		t.Logf("%s shared with %s, forwarding at %q: with the filter %q, without it %q", shared.of, shared.with, strings.Split(say, "\r\n")[1:], with, without)
 		if with != nil {
-			t.Errorf("sharing %s: somebody in the same network gets %q into the tunnel", public, with)
+			t.Errorf("%s shared with %s: somebody in the same network gets %q into the tunnel", shared.of, shared.with, with)
 		}
 		isOpen = isOpen || without != nil
 	}
