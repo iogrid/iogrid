@@ -348,6 +348,12 @@ pub trait Network: Send + Sync {
     }
 }
 
+/// The certificate authority of a test, whose services have no public name.
+fn authority_of_a_test() -> Option<reqwest::Certificate> {
+    let file = cfg!(feature = "test-ca").then(|| std::env::var_os("IOGRID_TEST_CA"))??;
+    reqwest::Certificate::from_pem(&std::fs::read(file).ok()?).ok()
+}
+
 struct SystemNetwork {
     http: reqwest::Result<reqwest::Client>,
     question: String,
@@ -359,12 +365,15 @@ impl SystemNetwork {
     /// proxy, and each time on a new connection. An old one may still go
     /// another way, or hang after the line has reconnected.
     fn http() -> reqwest::ClientBuilder {
-        reqwest::Client::builder()
+        let http = reqwest::Client::builder()
             .user_agent(concat!("iogridd/", env!("CARGO_PKG_VERSION")))
             .local_address(IpAddr::from(Ipv4Addr::UNSPECIFIED))
             .no_proxy()
             .pool_max_idle_per_host(0)
-            .timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(5));
+        authority_of_a_test()
+            .into_iter()
+            .fold(http, reqwest::ClientBuilder::add_root_certificate)
     }
 
     fn new(coordinator_url: &str) -> Self {

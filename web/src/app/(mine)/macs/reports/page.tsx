@@ -11,7 +11,7 @@ export default async function ReportsPage() {
   return (
     <Page
       title="What my computers report"
-      lead="And suspicious requests of customers for internet traffic. Builds and phones are listed in your balance. You cannot block a customer, a category or a destination yet; to refuse all of them, stop the program on the machine."
+      lead="Suspicious requests of customers for internet traffic stand here too. Builds and phones are listed in your balance. You cannot block a customer, a category or a destination yet; to refuse all of them, stop the program on the machine."
       back={{ href: "/macs", word: "My computers" }}
     >
       <AuditFeed />

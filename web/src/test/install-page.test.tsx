@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import InstallPage from "@/app/install/page";
@@ -41,6 +43,27 @@ describe("/install", () => {
     expect(await page()).not.toContain(".pkg");
     vi.stubEnv("IOGRID_MAC_DOWNLOAD_URL", "https://releases.example/latest/iogrid.pkg");
     expect(await page()).toContain('href="https://releases.example/latest/iogrid.pkg"');
+  });
+
+  it("has the way with Docker only when its files are there, with the commands of the guide, which are the tested ones", async () => {
+    const codes = async () => {
+      const all = document.createElement("div");
+      all.innerHTML = await page();
+      return [...all.querySelectorAll("#linux .codeb")].map((code) => code.textContent);
+    };
+    expect(await codes()).toHaveLength(1);
+    expect(await page()).not.toContain("Docker");
+    expect((await page()).split("there is no work for it yet")).toHaveLength(3);
+    vi.stubEnv("IOGRID_CONTAINER_FOLDER_URL", "https://releases.iogrid.org/latest");
+    // Linux has something to do then, and Windows has not.
+    expect((await page()).split("there is no work for it yet")).toHaveLength(2);
+
+    const guide = readFileSync(path.resolve(__dirname, "../../../installer/README.md"), "utf8");
+    const [load, run] = [...guide.split("\n## As a container\n")[1].matchAll(/```bash\n([^]*?)\n```/g)].map((block) => block[1].replace(/ \\\n */g, " ").split("\n"));
+    expect((await codes()).slice(1)).toEqual([load.join(" && "), ...run]);
+
+    vi.stubEnv("IOGRID_API_URL", "https://api.grid.example");
+    expect((await codes())[2]).toContain(" -e IOGRID_COORDINATOR_URL=https://api.grid.example localhost/iogrid");
   });
 
   // installer/install.sh asks this, see ask_about_ios there.

@@ -88,8 +88,8 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
                 words += &format!("\naccount: {}", cfg.account);
             }
             if !cfg.share_connection && !cfg.vpn.vpn_svc_url.trim().is_empty() {
-                words += "\nVPN exit: closed, because you do not share this connection. To \
-                          switch that on, run the install command with IOGRID_VPN=1";
+                words += "\nVPN exit: closed, because you do not share this connection. To switch that on, ";
+                words += how_to_share();
             }
             if !view.ios_builds.is_empty() {
                 let small = cfg.ios_settings().is_for_phones_only();
@@ -126,6 +126,14 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
         words += &format!("\nstate folder: {} ({paired})", cfg.state_dir.display());
     }
     (words, health.exit_code())
+}
+
+fn how_to_share() -> &'static str {
+    #[cfg(target_os = "linux")]
+    if crate::container::is_here() {
+        return "run: docker exec iogrid iogridd configure --share-connection yes";
+    }
+    "run the install command with IOGRID_VPN=1"
 }
 
 /// Only the first two are a pause for the owner. The others hold back traffic and no

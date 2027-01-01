@@ -24,6 +24,7 @@
 //!  * `iogridd update`            — take the new version that is there.
 //!  * `iogridd uninstall`         — remove service unit + state dir.
 //!  * `iogridd version`           — print version + commit + target triple.
+//!  * `iogridd container`         — what our image for Docker and Podman starts, on Linux.
 //!
 //! On macOS the daemon is a service with an account of its own. `status`, `signing-key`,
 //! `pause`, `resume`, `stop`, `connect`, `services`, `update` and `ios-image` reach it through its socket ([`ask_service`]),
@@ -35,6 +36,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::builder::BoolishValueParser;
 use clap::{Parser, Subcommand};
+#[cfg(target_os = "linux")]
+use iogrid_core::container;
 use iogrid_core::ios_image::{self, ImageCmd};
 use iogrid_core::pair::{refusal, run_pair};
 use iogrid_core::sharing::{self, Senses, Wish};
@@ -371,6 +374,27 @@ enum Cmd {
     /// Print the installer of this version. The version before starts it for an update.
     #[command(hide = true)]
     Installer,
+    /// What our image starts first: it runs this program in a container and brings new versions, see docs/adr/0034.
+    /// The choice has the names that `configure` has.
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    Container {
+        /// Only say, with the exit code, whether all of it works. The image asks this again and again.
+        #[arg(long)]
+        check: bool,
+        /// Whether customers use the internet through this connection.
+        #[arg(long, env = "IOGRID_SHARE_CONNECTION", value_parser = BoolishValueParser::new())]
+        share_connection: Option<bool>,
+        /// Not in a container. Here only to say so.
+        #[arg(long, env = "IOGRID_PROGRAMS", value_parser = BoolishValueParser::new())]
+        programs: Option<bool>,
+        /// Not in a container either.
+        #[arg(long, env = "IOGRID_PROGRAMS_OF_OTHERS", value_parser = BoolishValueParser::new())]
+        programs_of_others: Option<bool>,
+        /// Another server than ours, for a trial.
+        #[arg(long, env = "IOGRID_COORDINATOR_URL")]
+        coordinator_url: Option<String>,
+    },
     /// Remove the service, the identity and the settings. The state folder is
     /// the one that the service was installed with.
     Uninstall,
@@ -416,6 +440,13 @@ fn main() -> Result<()> {
             .expect("rustls: failed to install default CryptoProvider");
     }
     let cli = Cli::parse();
+    // Before there is a second thread, which would be without them.
+    #[cfg(target_os = "linux")]
+    if matches!(cli.command, Some(Cmd::Container { check: false, .. }))
+        || std::env::var_os(iogrid_platform_linux::container::KEEPER).is_some()
+    {
+        container::take_rights().context("take the right that this container was given")?;
+    }
     // Its standard output is a connection, so not even the log may write there.
     #[cfg(unix)]
     if matches!(cli.command, Some(Cmd::VmHost)) {
@@ -542,6 +573,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         None => default_state_dir(),
     };
+    #[cfg(target_os = "linux")]
+    let configures = configures && !container::is_here();
     if configures
         || cfg!(target_os = "macos")
             && matches!(
@@ -595,6 +628,14 @@ async fn dispatch(cli: Cli) -> Result<()> {
             demo_direct,
             share,
         }) => {
+            #[cfg(target_os = "linux")]
+            let share_connection = if container::is_here() {
+                not_in_a_container(&cli, programs, programs_of_others)?;
+                let typed = std::env::args().any(|it| it.starts_with("--share-connection"));
+                container::by_hand(&state_dir, typed, share_connection)?
+            } else {
+                share_connection
+            };
             if let Some(yes) = own_devices {
                 println!("{}", let_own_devices(&state_dir, yes)?);
             }
@@ -635,9 +676,40 @@ async fn dispatch(cli: Cli) -> Result<()> {
             };
             host.work().await.map_err(anyhow::Error::msg)
         }
+        #[cfg(target_os = "linux")]
+        Some(Cmd::Container { check: true, .. }) => {
+            let mut config = DaemonConfig::read(&state_dir)?;
+            apply_cli_settings(&mut config, &cli);
+            container::check(&config).await
+        }
+        #[cfg(target_os = "linux")]
+        Some(Cmd::Container {
+            share_connection,
+            programs,
+            programs_of_others,
+            ref coordinator_url,
+            ..
+        }) => {
+            anyhow::ensure!(
+                container::is_here(),
+                "only our image starts this: https://iogrid.org/install"
+            );
+            not_in_a_container(&cli, programs, programs_of_others)?;
+            let choice = container::Choice {
+                share: share_connection == Some(true),
+                vpn: cli.vpn_svc.clone(),
+                server: coordinator_url.clone(),
+            };
+            container::keep(&state_dir, &choice).await
+        }
         Some(Cmd::Diag { json }) => run_diag(&state_dir, json).await,
         Some(Cmd::IosImage { what }) => run_ios_image(&state_dir, what).await,
         Some(Cmd::SigningKey) => run_signing_key(&state_dir).await,
+        #[cfg(target_os = "linux")]
+        Some(Cmd::Stop | Cmd::Uninstall) if container::is_here() => anyhow::bail!(
+            "Whoever made this container ends it: docker stop iogrid. To take all of it away: docker rm -f iogrid, and \
+             docker volume rm iogrid"
+        ),
         Some(Cmd::Pause) => run_pause(&state_dir, true).await,
         Some(Cmd::Resume) => run_pause(&state_dir, false).await,
         Some(Cmd::Stop) => match service_socket(&state_dir) {
@@ -693,6 +765,33 @@ async fn dispatch(cli: Cli) -> Result<()> {
             }
         },
     }
+}
+
+/// What works only outside (docs/adr/0034). Whoever names it hears that, instead of a container that leaves it out.
+#[cfg(target_os = "linux")]
+fn not_in_a_container(
+    cli: &Cli,
+    programs: Option<bool>,
+    programs_of_others: Option<bool>,
+) -> Result<()> {
+    let builds = cli.ios_runner.is_some_and(|it| it != RunnerChoice::Off);
+    let all = [
+        (programs == Some(true), "IOGRID_PROGRAMS"),
+        (
+            programs_of_others == Some(true),
+            "IOGRID_PROGRAMS_OF_OTHERS",
+        ),
+        (builds, "IOGRID_IOS_RUNNER"),
+        (cli.android_builds == Some(true), "IOGRID_ANDROID_BUILDS"),
+    ];
+    let named: Vec<_> = all.iter().filter(|it| it.0).map(|it| it.1).collect();
+    anyhow::ensure!(
+        named.is_empty(),
+        "A container shares the internet of this home and nothing else yet. Take {} out of the command. Customers' \
+         programs need ioGrid itself on this computer: https://iogrid.org/install",
+        named.join(" and ")
+    );
+    Ok(())
 }
 
 /// What somebody asks or sets at the program that runs here already.
@@ -1311,6 +1410,10 @@ async fn run_status(state_dir: &Path) -> Result<()> {
     }
     let (words, code) = status::report(&DaemonConfig::read(state_dir)?).await;
     println!("{words}");
+    #[cfg(target_os = "linux")]
+    if container::is_here() {
+        println!("{}", container::about().join("\n"));
+    }
     std::process::exit(code);
 }
 
@@ -1947,6 +2050,24 @@ mod cli_tests {
     fn service_managers_can_start_run() {
         let cli = Cli::try_parse_from(["iogridd", "run"]).unwrap();
         assert!(matches!(cli.command, Some(Cmd::Run)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_container_says_what_it_does_not_do() {
+        let says = |args: &[&str]| {
+            let all = ["iogridd"].iter().chain(args).chain(&["container"]);
+            let cli = Cli::try_parse_from(all).unwrap();
+            not_in_a_container(&cli, None, Some(false)).map_err(|e| e.to_string())
+        };
+        assert_eq!(says(&["--ios-runner", "off"]), Ok(()));
+        let no = says(&["--ios-runner", "tart", "--android-builds", "yes"]).unwrap_err();
+        assert!(
+            no.contains("Take IOGRID_IOS_RUNNER and IOGRID_ANDROID_BUILDS out"),
+            "{no}"
+        );
+        let cli = Cli::try_parse_from(["iogridd", "container"]).unwrap();
+        assert!(not_in_a_container(&cli, Some(true), None).is_err());
     }
 
     /// What the unit and the installer of every version call.

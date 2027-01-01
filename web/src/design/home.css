@@ -67,13 +67,15 @@
   }
   .sky > .plate .two1 {
     display: flex;
+    flex-wrap: wrap;
+    /* A line of its own, however many buttons stand in it: nothing moves when one goes. */
+    flex: 1 0 100%;
     margin-top: 22px;
   }
   .sky > .plate .two1 .btn {
     min-width: 7.5rem;
   }
-  .sky > .plate .two1 .btn:first-child {
-    border-color: transparent;
+  .sky > .plate .two1 .btn:not(.line) {
     background: linear-gradient(180deg, #a9e2ff, #38b6ff);
     color: #04102b;
     box-shadow: 0 10px 40px -12px rgba(56, 182, 255, 0.65);
