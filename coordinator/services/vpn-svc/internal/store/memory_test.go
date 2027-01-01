@@ -70,7 +70,7 @@ func TestMemoryStore_SelectProvider_NoneAvailable(t *testing.T) {
 	ctx := context.Background()
 	st := NewMemory()
 
-	_, err := st.SelectProviderForSession(ctx, "us-east-1")
+	_, err := st.SelectProviderForSession(ctx, "us-east-1", "")
 	if err == nil {
 		t.Error("expected error when no providers available, got nil")
 	}
@@ -102,7 +102,7 @@ func TestMemoryStore_UnregisteredProviderNeverSelectable(t *testing.T) {
 	}
 
 	// With no RegisterProvider call, the provider is not selectable.
-	if _, err := st.SelectProviderForSession(ctx, "us-east-1"); err == nil {
+	if _, err := st.SelectProviderForSession(ctx, "us-east-1", ""); err == nil {
 		t.Error("selected a provider that only sent /health + /candidates (never /register) — #694 black-hole")
 	}
 }
@@ -126,7 +126,7 @@ func TestMemoryStore_SelectProvider_RoundRobin(t *testing.T) {
 	// First 3 selections should hit each provider once (round-robin by session_count)
 	selections := make(map[uuid.UUID]int)
 	for i := 0; i < 6; i++ {
-		picked, err := st.SelectProviderForSession(ctx, "us-east-1")
+		picked, err := st.SelectProviderForSession(ctx, "us-east-1", "")
 		if err != nil {
 			t.Fatalf("SelectProviderForSession failed at iteration %d: %v", i, err)
 		}
@@ -153,7 +153,7 @@ func TestMemoryStore_SelectProvider_SkipsOffline(t *testing.T) {
 	st.providers[offlineProv] = &ProviderInfo{ID: offlineProv, Region: "us-east-1", Status: "offline", LastSeenAt: time.Now()}
 	st.providers[healthyProv] = &ProviderInfo{ID: healthyProv, Region: "us-east-1", Status: "healthy", LastSeenAt: time.Now()}
 
-	picked, err := st.SelectProviderForSession(ctx, "us-east-1")
+	picked, err := st.SelectProviderForSession(ctx, "us-east-1", "")
 	if err != nil {
 		t.Fatalf("SelectProviderForSession failed: %v", err)
 	}
@@ -402,7 +402,7 @@ func TestMemoryStore_SelectProviderAcrossRegions(t *testing.T) {
 	st.providers[pAsia] = &ProviderInfo{ID: pAsia, Region: "ap-south-1", Status: "healthy", SessionCount: 3, LastSeenAt: now}
 	st.providers[pOffline] = &ProviderInfo{ID: pOffline, Region: "us-west-2", Status: "offline", SessionCount: 0, LastSeenAt: now}
 
-	id, region, err := st.SelectProviderAcrossRegions(ctx, "203.0.113.10")
+	id, region, err := st.SelectProviderAcrossRegions(ctx, "", "203.0.113.10")
 	if err != nil {
 		t.Fatalf("SelectProviderAcrossRegions: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestMemoryStore_SelectProviderAcrossRegions(t *testing.T) {
 
 	// Empty store → error.
 	empty := NewMemory()
-	if _, _, err := empty.SelectProviderAcrossRegions(ctx, ""); err == nil {
+	if _, _, err := empty.SelectProviderAcrossRegions(ctx, "", ""); err == nil {
 		t.Error("expected error on empty store, got nil")
 	}
 }

@@ -30,7 +30,7 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 
 ### To consumers — a VPN
 
-Go online from another country, with an app for the iPhone, by invitation. The VPN for Android and computers is not open yet. 2 GB a month are free, and a month without a limit costs 60 GRID on the test network. No ads, no data sale. The computers at the other end are ioGrid's own today; [iogrid.org/vpn](https://iogrid.org/vpn) says more.
+Go online from another country, with an app for the iPhone, by invitation. The package for the Mac is there as soon as [iogrid.org/vpn](https://iogrid.org/vpn) offers it. The VPN for Windows, Android and Linux is not open yet. 2 GB a month are free, and a month without a limit costs 60 GRID on the test network. No ads, no data sale. The computers at the other end are ioGrid's own today; [iogrid.org/vpn](https://iogrid.org/vpn) says more.
 
 #### For developers: the command-line tool on Linux
 

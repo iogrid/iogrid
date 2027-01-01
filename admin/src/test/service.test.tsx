@@ -72,6 +72,7 @@ it("says how many connections came to stand, and how long that took", async () =
     "Nine of ten were connected within": ["1 min", "not known"],
     "Connections whose time is known": ["3", "0"],
     "Turned away: no computer was there": ["2", "9"],
+    "Turned away: no computer of the kind that was asked for was there": ["0", "0"],
     "Turned away: the free share of the month was used up": ["0", "4"],
     "Turned away: a fault of ours": ["0", "0"],
   });

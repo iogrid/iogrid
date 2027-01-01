@@ -16,9 +16,12 @@ import { withHome } from "./home-answer";
 const OWN = "22222222-2222-4222-8222-222222222222";
 const PERSON = "11111111-1111-4111-8111-111111111111";
 let person = PERSON;
+let id: string | null = OWN;
+let chosen = "";
 let all = [{ id: OWN, name: "sam", own: true }];
 vi.mock("@/lib/use-workspace", () => ({
-  useWorkspace: () => ({ id: OWN, error: null, person, all }),
+  useWorkspace: () => ({ id, error: null, person, all }),
+  useChosenWorkspace: () => chosen,
   useWorkspaceLink: () => (href: string) => href,
 }));
 let at = "/home";
@@ -78,6 +81,8 @@ beforeEach(() => {
   window.localStorage.clear();
   at = "/home";
   person = PERSON;
+  id = OWN;
+  chosen = "";
   all = [{ id: OWN, name: "sam", own: true }];
   answers = { [BALANCE]: books(100), [EARNED]: earnings(), [DASHBOARD]: dashboard([mac()], [order()]), [PHONES]: phones(phone()) };
   vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, put } as unknown as ApiClient);
@@ -128,6 +133,26 @@ describe("home", () => {
     expect(plate()).toHaveTextContent("Two things are on.");
     expect(bar().map(text)).toEqual(["Mac earns", "178 GRID", "Phone is open"]);
     for (const word of [/provider/i, /customer/i, /switch side/i]) expect(document.body).not.toHaveTextContent(word);
+  });
+
+  it("stays the same page when it hears which balance is his, and begins anew with another one", async () => {
+    const home = () => (
+      <Frame me="Sam">
+        <Home tellMe={tellMe} />
+      </Frame>
+    );
+    const buy = () => within(screen.getByRole("region", { name: "Balance" })).getByRole("link", { name: "Buy" });
+    id = null;
+    const { rerender } = render(home());
+    const before = buy();
+    id = OWN;
+    rerender(home());
+    await passes(0);
+    expect(screen.getByTestId("balance")).toHaveTextContent("178");
+    expect(buy()).toBe(before);
+    chosen = OWN;
+    rerender(home());
+    expect(buy()).not.toBe(before);
   });
 
   it("asks once for all of it", async () => {

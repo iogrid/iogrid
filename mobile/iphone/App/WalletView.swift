@@ -7,8 +7,9 @@ struct WalletView: View {
     @State private var pass = Pass.shared
     @State private var isBuying = Pictures.scene == "buy"
     @State private var isAsking = Pictures.scene == "month-ask"
-    @State private var isShowing = Pictures.scene == "month-code"
+    @State private var isShowing = ["month-code", "month-one", "month-new"].contains(Pictures.scene)
     @State private var isEntering = ["month-enter", "month-full"].contains(Pictures.scene)
+    @State private var isReturning = Pictures.scene == "month-return"
     @State private var website: Website.Page?
 
     var body: some View {
@@ -23,6 +24,7 @@ struct WalletView: View {
         .sheet(isPresented: $isBuying) { BuyView().preferredColorScheme(.look).tint(.sun) }
         .sheet(isPresented: $isShowing) { MonthCodeView().preferredColorScheme(.look).tint(.sun) }
         .sheet(isPresented: $isEntering) { MonthEntryView().preferredColorScheme(.look).tint(.sun) }
+        .sheet(isPresented: $isReturning) { MonthEntryView(own: pass.own).preferredColorScheme(.look).tint(.sun) }
         .sheet(item: $website) { Website(url: $0.url).ignoresSafeArea() }
         .animation(.smooth, value: wallet.email)
         .animation(.smooth, value: wallet.asked)
@@ -142,6 +144,9 @@ extension WalletView {
                     Button { isShowing = true } label: { Label("Use this month on another device", systemImage: "qrcode").labelStyle(Tinted()) }
                 } else if plan.stopped == nil {
                     Button { isEntering = true } label: { Label("I have a month on another device", systemImage: "qrcode.viewfinder").labelStyle(Tinted()) }
+                }
+                if pass.own != nil, plan.stopped == nil {
+                    Button { isReturning = true } label: { Label("Your own code", systemImage: "key.fill").labelStyle(Tinted()) }
                 }
                 // Nobody pays for a month that he cannot use.
                 if plan.stopped == nil, let price = wallet.shop?.vpn_month {

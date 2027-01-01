@@ -137,6 +137,15 @@ func main() {
 	} else {
 		logger.Warn("GEOIP_DB_PATH unset — running with noop lookuper; provider country/region will not populate")
 	}
+	// The networks, from the same place. Without the file no new computer counts as one in a home or in a data center.
+	if path := os.Getenv("GEOIP_ASN_PATH"); path != "" {
+		with, err := geoip.WithNetworks(geoLookuper, path)
+		if err != nil {
+			logger.Warn("the networks of addresses are not known", slog.String("error", err.Error()))
+		} else {
+			geoLookuper = with
+		}
+	}
 
 	// Transparency bridge — subscribes to proxy-gateway's
 	// "iogrid.audit.proxy.abuse_flagged" subject and projects every

@@ -18,6 +18,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/providers-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // Which version of iogridd a machine should have (docs/adr/0012, docs/RUNBOOKS.md 11). We name a
@@ -239,6 +240,8 @@ type MachineProgram struct {
 	// StoppedAt: since then an administrator has stopped it (store.Provider.Held), and why, for its owner.
 	StoppedAt  *time.Time `json:"stopped_at,omitempty"`
 	StoppedWhy string     `json:"stopped_why,omitempty"`
+	// Uplink is what its internet connection counts as, measured by us.
+	Uplink *uplink.Uplink `json:"uplink,omitempty"`
 	// LikeStopped is for the administrators alone.
 	LikeStopped *LikeStopped `json:"like_stopped,omitempty"`
 }
@@ -315,6 +318,16 @@ func ViewPrograms(ctx context.Context, st store.Store, owner string) (ProgramsVi
 			return out, err
 		}
 	}
+	uplinks := map[string]uplink.Uplink{}
+	if book, ok := st.(store.AddressBook); ok {
+		ids := make([]string, len(all))
+		for i, p := range all {
+			ids[i] = p.ProviderID
+		}
+		if uplinks, err = book.Uplinks(ctx, ids...); err != nil {
+			return out, err
+		}
+	}
 	versions := map[string]int{}
 	for _, p := range all {
 		if owner != "" && !p.HeldHere {
@@ -322,6 +335,9 @@ func ViewPrograms(ctx context.Context, st store.Store, owner string) (ProgramsVi
 		}
 		one := viewOf(orders, p, time.Now())
 		one.LikeStopped = likeStopped(p, stopped)
+		if u, ok := uplinks[p.ProviderID]; ok {
+			one.Uplink = &u
+		}
 		out.Machines = append(out.Machines, one)
 		versions[p.Word.Version]++
 	}

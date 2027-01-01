@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -52,10 +54,10 @@ func insertSession(ctx context.Context, tx pgx.Tx, session *Session) error {
 			id, customer_id, region, primary_provider_id, current_provider_id,
 			state, created_at, last_activity_at,
 			customer_wg_public_key, client_public_key, inner_ip, expires_at,
-			payment_authorization, mlkem768_key
+			payment_authorization, mlkem768_key, asked_kind
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, GREATEST($7, (SELECT max(off_at) FROM vpn_months WHERE customer_id = $2)), $8,
-			$9, $10, $11, $12, $13, NULLIF($14, '')
+			$9, $10, $11, $12, $13, NULLIF($14, ''), $15
 		)
 	`
 	// inner_ip is INET — an empty string is not a valid INET literal, so
@@ -86,6 +88,7 @@ func insertSession(ctx context.Context, tx pgx.Tx, session *Session) error {
 		session.ExpiresAt,
 		paymentAuth,
 		session.SecondKeyAsk,
+		session.AskedKind,
 	); err != nil {
 		return err
 	}
@@ -101,7 +104,7 @@ func (p *Postgres) GetSession(ctx context.Context, sessionID uuid.UUID) (*Sessio
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
 		FROM vpn_sessions
 		WHERE id = $1
 	`
@@ -152,7 +155,7 @@ func (p *Postgres) ListActiveSessionsByRegion(ctx context.Context, region string
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
 		FROM vpn_sessions
 		WHERE region = $1 AND terminated_at IS NULL
 		ORDER BY created_at DESC
@@ -183,7 +186,7 @@ func (p *Postgres) ListSessionsByCustomer(ctx context.Context, customerID uuid.U
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
 		FROM vpn_sessions
 		WHERE customer_id = $1
 		ORDER BY created_at DESC
@@ -351,16 +354,17 @@ func (p *Postgres) GetProvidersInRegion(ctx context.Context, region string) ([]*
 }
 
 // SelectProviderForSession implements Store.
-func (p *Postgres) SelectProviderForSession(ctx context.Context, region string) (uuid.UUID, error) {
+func (p *Postgres) SelectProviderForSession(ctx context.Context, region, kind string) (uuid.UUID, error) {
 	query := `
 		SELECT id FROM vpn_providers
 		WHERE region = $1 AND status = 'healthy'
 		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
+		  AND ($2::text = '' OR uplink_kind = $2::text)
 		ORDER BY session_count ASC
 		LIMIT 1
 	`
 	var providerID uuid.UUID
-	err := p.pool.QueryRow(ctx, query, region).Scan(&providerID)
+	err := p.pool.QueryRow(ctx, query, region, kind).Scan(&providerID)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("select provider: %w", orWord(err, ErrNoProvider))
 	}
@@ -540,17 +544,18 @@ func (p *Postgres) SelectTopProvidersInRegion(ctx context.Context, region string
 // providers-svc, not vpn-svc, so adding it would mean a cross-svc RPC on
 // the session-create hot path — explicit deferral). Once #573 lands a
 // geo helper into a shared lib the ORDER BY can be extended.
-func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, clientIPHint string) (uuid.UUID, string, error) {
+func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string) (uuid.UUID, string, error) {
 	query := `
 		SELECT id, region FROM vpn_providers
 		WHERE status = 'healthy'
 		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
+		  AND ($1::text = '' OR uplink_kind = $1::text)
 		ORDER BY session_count ASC, last_seen_at DESC
 		LIMIT 1
 	`
 	var providerID uuid.UUID
 	var region string
-	err := p.pool.QueryRow(ctx, query).Scan(&providerID, &region)
+	err := p.pool.QueryRow(ctx, query, kind).Scan(&providerID, &region)
 	if err != nil {
 		return uuid.Nil, "", fmt.Errorf("select provider across regions: %w", orWord(err, ErrNoProvider))
 	}
@@ -582,12 +587,13 @@ func (p *Postgres) CleanupStaleSessions(ctx context.Context, staleAfter time.Dur
 }
 
 // SelectAlternateProvider implements Store.
-func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, exclude []uuid.UUID) (uuid.UUID, error) {
+func (p *Postgres) SelectAlternateProvider(ctx context.Context, region, kind string, exclude []uuid.UUID) (uuid.UUID, error) {
 	// Build a NOT IN clause; pgx supports = ANY($N::uuid[]) cleanly
 	query := `
 		SELECT id FROM vpn_providers
 		WHERE region = $1 AND status = 'healthy' AND id <> ALL($2::uuid[])
 		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
+		  AND ($3::text = '' OR uplink_kind = $3::text)
 		ORDER BY session_count ASC
 		LIMIT 1
 	`
@@ -595,7 +601,7 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region string, e
 	copy(excludeStrs, exclude)
 
 	var providerID uuid.UUID
-	err := p.pool.QueryRow(ctx, query, region, excludeStrs).Scan(&providerID)
+	err := p.pool.QueryRow(ctx, query, region, excludeStrs, kind).Scan(&providerID)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("select alternate provider: %w", orWord(err, ErrNoProvider))
 	}
@@ -617,6 +623,16 @@ func (p *Postgres) UpdateProviderHealth(ctx context.Context, providerID uuid.UUI
 	`
 	_, err := p.pool.Exec(ctx, query, status, lastSeen, providerID)
 	return err
+}
+
+// SetUplink implements Store. It comes with every report of a computer, and writes only what is new.
+func (p *Postgres) SetUplink(ctx context.Context, providerID uuid.UUID, u uplink.Uplink) error {
+	if _, err := p.pool.Exec(ctx, `
+		UPDATE vpn_providers SET uplink_kind = $2::text, uplink_address = $3::text
+		WHERE id = $1 AND (uplink_kind <> $2::text OR uplink_address <> $3::text)`, providerID, u.Kind, u.Address); err != nil {
+		return fmt.Errorf("set the uplink of a provider: %w", err)
+	}
+	return nil
 }
 
 // TriggerFailover implements Store.
@@ -712,7 +728,7 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -760,7 +776,7 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -788,13 +804,12 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 // ListRegions implements Store.
 func (p *Postgres) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 	query := `
-		SELECT region,
-		       COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes') AS healthy,
-		       COUNT(*) AS total
+		SELECT region, uplink_kind, uplink_address,
+		       COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes'),
+		       COUNT(*)
 		FROM vpn_providers
-		GROUP BY region
-		HAVING COUNT(*) FILTER (WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes') > 0
-		ORDER BY healthy DESC
+		GROUP BY region, uplink_kind, uplink_address
+		ORDER BY region, uplink_kind, uplink_address
 	`
 	rows, err := p.pool.Query(ctx, query)
 	if err != nil {
@@ -803,12 +818,19 @@ func (p *Postgres) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 	defer rows.Close()
 	var out []*RegionSummary
 	for rows.Next() {
-		s := &RegionSummary{}
-		if err := rows.Scan(&s.Region, &s.HealthyProviders, &s.TotalProviders); err != nil {
+		var region string
+		var u uplink.Uplink
+		var healthy, total int32
+		if err := rows.Scan(&region, &u.Kind, &u.Address, &healthy, &total); err != nil {
 			return nil, err
 		}
-		out = append(out, s)
+		if len(out) == 0 || out[len(out)-1].Region != region {
+			out = append(out, &RegionSummary{Region: region})
+		}
+		out[len(out)-1].add(u, healthy, total)
 	}
+	out = slices.DeleteFunc(out, func(s *RegionSummary) bool { return s.HealthyProviders == 0 })
+	slices.SortStableFunc(out, func(a, b *RegionSummary) int { return int(b.HealthyProviders - a.HealthyProviders) })
 	return out, rows.Err()
 }
 
@@ -837,7 +859,7 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
 		FROM vpn_sessions
 		WHERE terminated_at IS NOT NULL AND billed_at IS NULL
 		ORDER BY terminated_at ASC
@@ -931,6 +953,7 @@ func (p *Postgres) scanSession(row interface {
 		&session.ExpiresAt,            // Session.Live needs it
 		&session.SecondKeyAsk,
 		&session.HasSecondKey,
+		&session.AskedKind,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("scan session: %w", orWord(err, ErrNotFound))
