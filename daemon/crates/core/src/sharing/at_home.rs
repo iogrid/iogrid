@@ -57,7 +57,7 @@ impl Senses for System {
     fn look(&self) -> Here {
         let (battery, has_battery) = power();
         let router = match self.address() {
-            Some(IpAddr::V4(address)) => router(address),
+            Some(IpAddr::V4(address)) if !in_a_container() => router(address),
             _ => None,
         };
         let network = match router {
@@ -66,6 +66,14 @@ impl Senses for System {
         };
         Here { network, battery }
     }
+}
+
+/// The router of a container is a bridge inside its own computer, and that is the same wherever somebody carries it.
+pub(super) fn in_a_container() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::container::is_here();
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// An iPhone gives 172.20.10.0/28 and an older Android 192.168.43.0/24. A newer one takes any network, and makes up the
@@ -261,6 +269,30 @@ mod tests {
     use super::*;
 
     const MAC: [u8; 6] = [0xa4, 0x2b, 0xb0, 1, 2, 3];
+
+    /// It starts itself once more, because the variable is for the whole program.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_container_is_nobodys_home() {
+        use iogrid_platform_linux::container::CONTAINER;
+        if std::env::var_os(CONTAINER).is_some() {
+            assert_eq!(System.look().network, Network::Unknown);
+            let dir = tempfile::tempdir().unwrap();
+            let why = crate::sharing::yes(dir.path(), &System).unwrap_err();
+            assert!(why.contains("container"), "{why}");
+            return;
+        }
+        let it = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sharing::at_home::tests::a_container_is_nobodys_home",
+            ])
+            .env(CONTAINER, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&it.stdout);
+        assert!(it.status.success() && said.contains("1 passed"), "{said}");
+    }
 
     #[test]
     fn linux_says_which_router_it_has() {

@@ -224,6 +224,11 @@ pub(crate) fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
              when it is there"
                 .into(),
         ),
+        Network::Unknown if at_home::in_a_container() => Err(
+            "In a container ioGrid cannot tell your home from another place, so it does not share your internet from \
+             there. For that, install it on the computer itself"
+                .into(),
+        ),
         Network::Unknown => Err(
             "ioGrid does not recognise the router of this network, so it could not tell your home from another place. If a \
              VPN of somebody else is on, switch it off and say yes again"
