@@ -16,7 +16,11 @@ work=$(mktemp -d)
 said=$work/said
 server=
 api=
-trap 'for one in $server $api; do kill "$one" || true; done; rm -rf "$work"' EXIT
+clean() {
+    for one in $server $api; do kill "$one" || true; done
+    rm -rf "$work"
+}
+trap clean EXIT
 
 fail() {
     echo "FAIL: $*" >&2

@@ -129,7 +129,7 @@ export class Earning {
     if (!this.#now) return
     const { can, why, offers, open, modules, work, trouble, removable } = this.#now, isFree = this.#isFree()
     const parts = offers.map((id) => this.#part(id)), isOff = parts.every((p) => p.state === 'off')
-    const said = []
+    const said = [], holder = document.activeElement // a button that goes loses the keys at once
 
     for (const box of document.querySelectorAll('.part')) {
       const part = parts.find((p) => p.id === box.dataset.part)
@@ -190,6 +190,6 @@ export class Earning {
 
     text($('earn-said'), said.join('. '))
     // Whoever is here with the keys does not lose the place when a button goes.
-    if (document.activeElement.closest('#earning [hidden]')) (first ?? $('earning').querySelector('.back')).focus()
+    if (holder.closest('#earning [hidden]')) (first ?? $('earning').querySelector('.back')).focus()
   }
 }
