@@ -743,6 +743,9 @@ func (g *guarded) opens(string) error {
 
 // An account that may not ask cannot even knock. So it does not keep the service busy, and it still hears why.
 func TestTheSocketBelongsToWhoeverSits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("here everybody may knock, and the service looks who it is")
+	}
 	t.Parallel()
 	w := newWorld(t)
 	w.end()
@@ -970,7 +973,7 @@ func TestTheSocket(t *testing.T) {
 	// whoever spoke last is still there.
 	var all []net.Conn
 	for range 2 * mostAtOnce {
-		c, err := net.Dial("unix", w.client.Socket)
+		c, err := dial(t.Context(), w.client.Socket)
 		if err != nil {
 			t.Fatal(err)
 		}
