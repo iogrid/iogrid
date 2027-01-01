@@ -369,6 +369,15 @@
   .shots > .shot + .shot {
     margin: 48px 0 -48px -28px;
   }
+  /* a window on a desktop, and no phone */
+  .shots > .desk {
+    width: min(19rem, 78%);
+    padding: 0;
+    border-radius: 14px;
+  }
+  .desk > img {
+    border-radius: 14px;
+  }
 
   @media (max-width: 1000px) {
     .one1,

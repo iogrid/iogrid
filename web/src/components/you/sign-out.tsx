@@ -9,10 +9,8 @@ export function SignOut() {
   const [busy, setBusy] = React.useState(false);
   return (
     <Button
-      look="line"
-      small
+      look="word"
       busy={busy}
-      style={{ marginTop: 14 }}
       onClick={() => {
         setBusy(true);
         signOut({ callbackUrl: "/" }).catch(() => setBusy(false));
