@@ -682,11 +682,11 @@ jobs:
               New-Item -ItemType HardLink -Path "$state\notes.txt" -Target "$victim\file.txt" | Out-Null
               New-Item -ItemType Junction -Path "$state\more" -Target $victim | Out-Null
             }
-            $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log'
-            Write-Host "${way}: msiexec ended with $($run.ExitCode)"
+            $code = ./installer/test/msi.ps1 /i $msi
+            Write-Host "${way}: msiexec ended with $code"
             $now = @($victim, "$victim\file.txt" | ForEach-Object { (Get-Acl $_).Sddl }) -join ' '
             if ($now -ne $rights) { $faults += "${way}: $rights became $now" }
-            if ($run.ExitCode -eq 0) { Start-Process msiexec.exe -Wait -ArgumentList '/x', "`"$msi`"", '/qn' }
+            if ($code -eq 0) { ./installer/test/msi.ps1 /x $msi | Out-Null }
             # A link goes, and not what it leads to.
             foreach ($path in @(Get-Item "$env:ProgramData\iogrid*" | ForEach-Object FullName)) {
               if ((Get-Item $path).LinkType) { [IO.Directory]::Delete($path); continue }
@@ -700,8 +700,8 @@ jobs:
       - name: Install it
         run: |
           $msi = (Resolve-Path dist/iogrid-windows-x64.msi).Path
-          $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log'
-          if ($run.ExitCode -ne 0) { Get-Content msi.log -Tail 80; throw "msiexec: $($run.ExitCode)" }
+          $code = ./installer/test/msi.ps1 /i $msi
+          if ($code) { throw "msiexec: $code" }
           $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
           for ($i = 0; $i -lt 30; $i++) { & $program status; if ($LASTEXITCODE -eq 4) { break }; Start-Sleep 1 }
           if ($LASTEXITCODE -ne 4) { throw 'it does not run' }    # 4: it runs and is not paired
@@ -725,8 +725,8 @@ jobs:
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)" -OutDir next
           $msi = (Resolve-Path next/iogrid-windows-x64.msi).Path
           foreach ($what in '/i', '/x') {
-            $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList $what, "`"$msi`"", '/qn', '/l*v', 'msi.log'
-            if ($run.ExitCode -ne 0) { Get-Content msi.log -Tail 80; throw "msiexec ${what}: $($run.ExitCode)" }
+            $code = ./installer/test/msi.ps1 $what $msi
+            if ($code) { throw "msiexec ${what}: $code" }
             $left = @(Get-Service iogridd, iogrid-update -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running').Count
             $left += @($program, $updater, (Join-Path $folder 'update') | Where-Object { Test-Path $_ }).Count
             if ($left -ne $(if ($what -eq '/i') { 5 } else { 0 })) {
@@ -734,6 +734,23 @@ jobs:
               throw "after msiexec $what $left of the two services, the two programs and the folder are there"
             }
           }
+      - name: Another program that has ours open lives on when ours goes
+        run: |
+          # The agent of GitHub has each program open for a moment, and with it goes this whole job.
+          $msi = (Resolve-Path dist/iogrid-windows-x64.msi).Path
+          $code = ./installer/test/msi.ps1 /i $msi
+          if ($code) { throw "msiexec /i: $code" }
+          $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+          $open = Join-Path (Get-Location) 'open.txt'
+          $words = "`$file = [IO.File]::Open('$program', 'Open', 'Read', 'Read, Delete'); Set-Content '$open' yes; Start-Sleep 300"
+          $other = Start-Process pwsh -PassThru -ArgumentList '-NoProfile', '-Command', "`"$words`""
+          $null = $other.Handle
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $open); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $open)) { throw 'the other program does not have it open' }
+          $code = ./installer/test/msi.ps1 /x $msi
+          if ($other.HasExited) { throw "Windows Installer has ended the other program: $($other.ExitCode)" }
+          $other.Kill()
+          if ($code) { throw "msiexec /x: $code" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-windows
