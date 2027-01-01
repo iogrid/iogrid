@@ -144,6 +144,12 @@ describe("one balance", () => {
       .queryAllByRole("link")
       .map((a) => [a.textContent, a.getAttribute("href")]);
 
+  it("leads to a month of the VPN where one is sold to whoever looks", async () => {
+    answers[SHOP] = { ...shop(), vpn_month: "60000000000" };
+    await open();
+    expect(ways()).toContainEqual(["A month of the VPN", "/balance/vpn"]);
+  });
+
   it("leads to buying and to sending, and nowhere that is closed", async () => {
     answers[SHOP] = shop();
     await open();

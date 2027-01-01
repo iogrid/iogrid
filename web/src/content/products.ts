@@ -107,6 +107,11 @@ export const VPN = {
   /** What a month without a limit costs, in GRID (billing-svc has it, item vpn_month). */
   monthPrice: 60,
 } as const;
+/**
+ * Whether the program for the Mac that people get today can use a paid month: true from the version on that takes the code.
+ * That there is an address to load it from (macVpnDownloadUrl) says nothing about that.
+ */
+export const MAC_USES_MONTH: boolean = false;
 export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
 
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);

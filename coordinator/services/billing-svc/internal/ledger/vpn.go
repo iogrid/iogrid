@@ -67,6 +67,11 @@ func (l *Ledger) PayVPNMonth(ctx context.Context, workspace uuid.UUID, paid stri
 	})
 }
 
+// VPNMonthPaid reports whether somebody has paid a month with this fingerprint, from whatever balance.
+func (l *Ledger) VPNMonthPaid(ctx context.Context, paid string) (yes bool, err error) {
+	return yes, l.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM vpn_month WHERE paid = $1)`, paid).Scan(&yes)
+}
+
 // PaidWith is what was paid for a month that open opens. The app makes the same (mobile/iphone, App/Month.swift).
 func PaidWith(open string) string {
 	sum := sha256.Sum256([]byte("ioGrid VPN month, paid\n" + open))

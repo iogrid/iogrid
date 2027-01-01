@@ -46,8 +46,11 @@ func TestAMonthOfTheVPN(t *testing.T) {
 	pay := `{"workspace_id":"` + ws.String() + `","paid":"` + paid + `","most":"60000000000","by":"her"}`
 	claim := func(whose string) string { return `{"open":"` + open + `","claim":"` + whose + `"}` }
 
+	is := `{"paid":"` + paid + `"}`
+
 	price(nil)
 	ask("", pay, 404, `"not_offered"`)
+	ask("/paid", is, 200, `{"paid":false}`)
 	d.VPNMonths = true
 	price("60000000000")
 	ask("/claim", claim(hers), 404, `"unknown_month"`)
@@ -60,6 +63,8 @@ func TestAMonthOfTheVPN(t *testing.T) {
 	ask("/claim", claim(hers), 200, `{}`)
 	ask("/claim", claim(hers), 200, `{}`)
 	ask("/claim", claim(finger()), 409, `"month_used"`)
+	ask("/paid", is, 200, `{"paid":true}`) // also a month that is used, or that none is sold any more
+	ask("/paid", `{"paid":"`+open+`"}`, 200, `{"paid":false}`)
 }
 
 // Somebody has the number of his device deleted. Nothing says any more which connections were his, other uses and the

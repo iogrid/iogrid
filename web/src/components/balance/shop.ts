@@ -58,6 +58,8 @@ export type Shop = {
   label: string;
   /** These payments are only a test: nobody is charged. */
   test: boolean;
+  /** What a month of the VPN costs, in the smallest unit of GRID. Only when one is sold, and to whoever may buy. */
+  vpn_month?: string;
   /** The newest first. */
   topups: TopUp[];
 };
