@@ -151,11 +151,16 @@ func main() {
 	}
 	var validator server.APIKeyValidator
 	if billingURL != "" {
+		fromOneNetwork, err := newFromOneNetwork()
+		if err != nil {
+			logger.Error("the limit of new numbers cannot be read", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
 		// #690 D1: register-on-first-use decorator — a fresh install's
 		// client-generated 16-digit account number self-registers (free
 		// tier) on its first connect instead of 401ing forever.
 		billing := server.NewBillingValidator(billingURL, nil)
-		validator = server.NewConsumerRegisteringValidator(billing, billingURL, nil)
+		validator = server.NewConsumerRegisteringValidator(billing, billingURL, nil, fromOneNetwork)
 		if os.Getenv("IOGRID_VPN_MONTH_SOLD") != "true" {
 			validator = server.MonthNotSold{Keys: validator}
 			logger.Info("no month is sold, so the free share is counted and stops nobody")
