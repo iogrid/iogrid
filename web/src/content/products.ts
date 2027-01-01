@@ -91,6 +91,9 @@ export const PRODUCTS = {
   },
 } as const satisfies Record<string, Product>;
 
+/** Opening an address through a home: nothing on a page for who is signed in leads there before it has a price. */
+export const ADDRESSES_OPEN = "price" in (PRODUCTS.proxy as Product);
+
 /**
  * The VPN is a thing of its own: an app for the iPhone, for invited people, a command for Linux from our signed
  * repositories (outside/linux-steps.tsx), and a package for the Mac once there is an address for it

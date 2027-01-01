@@ -1,65 +1,11 @@
-/**
- * Canonical workload categories the provider can opt into. The slugs
- * MUST match what providers-svc emits in AuditEvent.category and what
- * the CategoryOptIn proto stores. Keep this list in sync with
- * docs/CATEGORIES.md.
- */
-export interface Category {
-  slug: string;
-  label: string;
-  description: string;
-}
-
-export const CATEGORIES: Category[] = [
-  {
-    slug: "e_commerce",
-    label: "E-commerce price intelligence",
-    description:
-      "Track competitor pricing for clothing, electronics, travel and groceries.",
-  },
-  {
-    slug: "seo",
-    label: "SEO rank monitoring",
-    description:
-      "Serp scrapers checking organic + paid result positions per market.",
-  },
-  {
-    slug: "ad_verification",
-    label: "Ad verification",
-    description:
-      "Confirm display + video ads render correctly across countries and devices.",
-  },
-  {
-    slug: "brand_protection",
-    label: "Brand protection",
-    description:
-      "Detect counterfeit marketplaces, phishing domains, and stolen IP.",
-  },
-  {
-    slug: "market_research",
-    label: "Market research",
-    description: "Survey local listings (rentals, jobs, automotive) at scale.",
-  },
-  {
-    slug: "academic",
-    label: "Academic research",
-    description:
-      "University corpus collection — published datasets, news archives.",
-  },
-  {
-    slug: "ai_training",
-    label: "AI training data",
-    description:
-      "Crawl public-web pages for ML training. Robots.txt is always honoured.",
-  },
-  {
-    slug: "qa_uptime",
-    label: "QA + uptime monitoring",
-    description:
-      "Synthetic checks that customer-facing sites work from real residential IPs.",
-  },
+/** What a request through a home is for: the word that the services have for it, and the one for people. */
+export const CATEGORIES: readonly (readonly [slug: string, words: string])[] = [
+  ["e_commerce", "To compare prices"],
+  ["seo", "To see where a website stands in a search"],
+  ["ad_verification", "To check adverts"],
+  ["brand_protection", "To find copies of a brand"],
+  ["market_research", "To look at a market"],
+  ["academic", "For science"],
+  ["ai_training", "To collect texts for an AI"],
+  ["qa_uptime", "To check that a website works"],
 ];
-
-export function findCategory(slug: string): Category | undefined {
-  return CATEGORIES.find((c) => c.slug === slug);
-}
