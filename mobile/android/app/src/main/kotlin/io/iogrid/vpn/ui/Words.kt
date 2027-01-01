@@ -59,6 +59,14 @@ val Standing.brief: Int
         else -> line
     }
 
+/** Nobody "cancels" what has been on and is to come back. */
+val Standing.button: Int
+    @StringRes get() = when (this) {
+        Standing.OFF -> R.string.connect
+        Standing.BEGINNING -> R.string.cancel
+        else -> R.string.disconnect
+    }
+
 val Problem.title: Int
     @StringRes get() = when (this) {
         Problem.NOBODY_THERE -> R.string.nobody_there

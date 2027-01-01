@@ -46,7 +46,8 @@ class SwitchTile : TileService() {
 
     override fun onClick() {
         when {
-            Vpn.report.value.phase != Phase.OFF -> Vpn.leave()
+            // Whoever finds a locked phone does not take its protection away.
+            Vpn.report.value.phase != Phase.OFF -> if (isSecure) unlockAndRun { Vpn.leave(this) } else Vpn.leave(this)
             // Only a window can ask for the permission.
             Vpn.permission(this) != null -> openApp()
             else -> Vpn.go(this)

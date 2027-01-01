@@ -62,6 +62,7 @@
     <string name="block_off_note">Dans toutes les apps, pas seulement le navigateur.</string>
     <string name="block_ads_note">Dans toutes les apps. AdGuard cherche les noms des sites à travers le VPN et n’apprend donc pas qui vous êtes.</string>
     <string name="block_threats_note">Dans toutes les apps. Quad9 cherche les noms des sites à travers le VPN et n’apprend donc pas qui vous êtes.</string>
+    <string name="block_limits">Deux exceptions : les apps qui cherchent les noms elles-mêmes et un « DNS privé » que vous avez choisi dans les réglages du téléphone.</string>
     <string name="double_note">Entrée par un ordinateur près de vous, sortie où vous voulez. Ainsi, aucun ordinateur en chemin ne sait à la fois qui vous êtes et où vous allez. C’est un peu plus lent, et les données comptent double.</string>
     <string name="disguise">Toujours camouflé</string>
     <string name="disguise_note">Certains hôtels, bureaux et pays bloquent tous les VPN. ioGrid modifie alors sa connexion de lui-même pour qu’elle n’y ressemble pas. Activez ceci pour l’avoir ainsi dès le début.</string>

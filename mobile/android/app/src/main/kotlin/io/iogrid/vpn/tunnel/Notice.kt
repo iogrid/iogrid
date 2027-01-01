@@ -45,7 +45,7 @@ object Notice {
         return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(title)).setContentText(detail)
             .setContentIntent(open).setOngoing(true).setSilent(true).setShowWhen(false).setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, context.getString(R.string.disconnect), end).build()
+            .addAction(NotificationCompat.Action.Builder(0, context.getString(R.string.disconnect), end).setAuthenticationRequired(true).build()).build()
     }
 
     fun show(context: Context, report: Report) {
@@ -69,7 +69,7 @@ object Notice {
 
 /** The button "Disconnect" of the notification. */
 class EndReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Vpn.leave()
+    override fun onReceive(context: Context, intent: Intent) = Vpn.leave(context)
 }
 
 /** An update of the app ends it, and Android starts only the "always-on VPN" again. */

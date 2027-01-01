@@ -1,5 +1,6 @@
 package io.iogrid.vpn.tunnel
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -74,8 +75,11 @@ object Vpn {
         context.startForegroundService(Intent(context, TunnelService::class.java).setAction(TunnelService.GO))
     }
 
-    fun leave() {
-        running?.leave(null)
+    fun leave(context: Context) {
+        running?.let { return it.leave(null) }
+        // After a fall the notification is there before the service is. That one reads this when it comes, and goes.
+        Choices.of(context).isWanted = false
+        context.getSystemService(NotificationManager::class.java).cancel(Notice.ID)
     }
 
     /** Asks once more whom a website sees. */

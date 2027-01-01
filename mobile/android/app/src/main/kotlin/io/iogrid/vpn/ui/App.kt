@@ -180,11 +180,7 @@ fun App(go: (Place) -> Unit) = Theme {
                         }
                         PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
                         if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
-                        when (report.phase) {
-                            Phase.OFF -> MainButton(stringResource(R.string.connect)) { go(place) }
-                            Phase.CONNECTING -> MainButton(stringResource(R.string.cancel), isQuiet = true) { Vpn.leave() }
-                            else -> MainButton(stringResource(R.string.disconnect), isQuiet = true) { Vpn.leave() }
-                        }
+                        MainButton(stringResource(standing.button), isQuiet = standing != Standing.OFF) { if (standing == Standing.OFF) go(place) else Vpn.leave(context) }
                     }
                 }
                 if (maxWidth > maxHeight && maxWidth >= 600.dp) {

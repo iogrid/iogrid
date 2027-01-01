@@ -64,6 +64,7 @@
     <string name="block_off_note">In every app, not only in the browser.</string>
     <string name="block_ads_note">In every app. The names of websites are looked up by AdGuard, through the VPN, so it does not learn who you are.</string>
     <string name="block_threats_note">In every app. The names of websites are looked up by Quad9, through the VPN, so it does not learn who you are.</string>
+    <string name="block_limits">Two exceptions: an app that looks up names by itself, and a “Private DNS” that you have chosen in the settings of your phone.</string>
     <string name="double_note">In at a computer near you, out where you choose. So no computer on the way knows both you and where you go. It is a little slower, and what goes through counts twice.</string>
     <string name="disguise">Always in disguise</string>
     <string name="disguise_note">Some hotels, offices and countries stop every VPN. ioGrid then changes its connection by itself, so that it does not look like one. Switch this on to have it so from the start.</string>

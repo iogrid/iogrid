@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 /** What happens on the way, without a phone, without a server and without waiting. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -35,6 +36,8 @@ class DriverTest {
         /** How often our server was asked. */
         var asked = 0
         override var isOnline = true
+        /** Here our server names the computer of Zurich. */
+        val sameAsZurich = mutableSetOf("ch-zurich")
 
         private val engines = mutableMapOf<Int, String>()
         private val begun = mutableMapOf<Int, Long>()
@@ -54,7 +57,8 @@ class DriverTest {
             val number = listOf("ch-zurich", "fr-paris", "it-milan", "de-frankfurt").indexOf(order.place)
             // Another place, another computer; the same phone keeps its address, as at our server.
             val place = says ?: order.place
-            return Session(key, "203.0.113.$number:51820", if (order.keys.publicKey == "in") "10.66.0.9/32" else "10.66.0.2/32", place, if (order.place == "ch-zurich") "sealed" else "", "198.51.100.4")
+            val theirs = if (order.place in sameAsZurich) key else Base64.getEncoder().encodeToString(ByteArray(32) { (number + 1).toByte() })
+            return Session(theirs, "203.0.113.$number:51820", if (order.keys.publicKey == "in") "10.66.0.9/32" else "10.66.0.2/32", place, if (order.place == "ch-zurich") "sealed" else "", "198.51.100.4")
         }
         override fun ended() { diary += "ended" }
         override fun clock() = test.testScheduler.currentTime
@@ -327,6 +331,18 @@ class DriverTest {
         assertEquals("de-frankfurt", now.entry)
         assertEquals("ch-zurich", now.place)
         assertTrue("second seed sealed out" in world.diary)
+    }
+
+    @Test fun `two countries are two computers`() = trial { world, driver ->
+        world.sameAsZurich += "it-milan"
+        driver.go(order("ch-zurich", entries = listOf("it-milan", "de-frankfurt")))
+        pass(3)
+        assertEquals(Phase.ON, driver.report.value.phase)
+        assertEquals("de-frankfurt", driver.report.value.entry)
+        world.sameAsZurich += "de-frankfurt"
+        driver.go(order("ch-zurich", entries = listOf("de-frankfurt", "it-milan")))
+        pass(3)
+        assertEquals(Problem.NO_ENTRY, driver.report.value.problem)
     }
 
     @Test fun `it never goes straight on when no first computer is there`() = trial { world, driver ->

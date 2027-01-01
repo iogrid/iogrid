@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 /** When something falls: how long the phone is in the open, and what the app says of it. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,7 +49,8 @@ class HoldTest {
         override fun protect(socket: Int) = true
         override suspend fun ask(order: Order, question: String): Session {
             refusal?.let { throw Trouble(it) }
-            return Session(key, "203.0.113.1:51820", if (order.keys.publicKey == "alone") "10.66.0.2/32" else "10.66.0.9/32", order.place, "")
+            val theirs = Base64.getEncoder().encodeToString(ByteArray(32) { order.place[0].code.toByte() })
+            return Session(theirs, "203.0.113.1:51820", if (order.keys.publicKey == "alone") "10.66.0.2/32" else "10.66.0.9/32", order.place, "")
         }
         override fun ended() { note("ended") }
         override var isOnline = true

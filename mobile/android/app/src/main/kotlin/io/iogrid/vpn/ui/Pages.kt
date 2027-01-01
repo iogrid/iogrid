@@ -299,6 +299,7 @@ fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
                     },
                 ),
             )
+            if (chosen.shield != Shield.OFF) Note(stringResource(R.string.block_limits))
             Group { Toggle(R.drawable.ic_route, stringResource(R.string.double_), chosen.isDouble) { isOn -> change { it.copy(isDouble = isOn) } } }
             Note(stringResource(R.string.double_text))
             Note(stringResource(R.string.double_note))

@@ -62,6 +62,7 @@
     <string name="block_off_note">Yalnızca tarayıcıda değil, her uygulamada.</string>
     <string name="block_ads_note">Her uygulamada. Site adlarını AdGuard, VPN üzerinden arar; böylece kim olduğunu öğrenmez.</string>
     <string name="block_threats_note">Her uygulamada. Site adlarını Quad9, VPN üzerinden arar; böylece kim olduğunu öğrenmez.</string>
+    <string name="block_limits">İki istisna: adları kendisi sorgulayan uygulamalar ve telefonun ayarlarında seçtiğin bir “Gizli DNS”.</string>
     <string name="double_note">Yakınındaki bir bilgisayardan gir, istediğin yerden çık. Böylece yoldaki hiçbir bilgisayar hem seni hem nereye gittiğini bilmez. Biraz daha yavaştır ve veriler iki kez sayılır.</string>
     <string name="disguise">Her zaman kılık değiştir</string>
     <string name="disguise_note">Bazı oteller, ofisler ve ülkeler her VPN’i engeller. O zaman ioGrid bağlantısını kendiliğinden değiştirir ve VPN gibi görünmez. Baştan böyle olması için bunu aç.</string>

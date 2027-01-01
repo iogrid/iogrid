@@ -95,6 +95,24 @@ class WordsTest {
         assertEquals(Problem.NOBODY_THERE, problem(yes.replace("203.0.113.7:51820", ""), 201))
     }
 
+    @Test fun `an answer writes no line of its own into the settings of the engine`() {
+        assertEquals(Problem.SERVICE_DOWN, problem(yes.replace("51820", """51820\nlisten_port=9"""), 201))
+        assertEquals(Problem.SERVICE_DOWN, problem(yes.replace("/32", """/32\nlisten_port=9"""), 201))
+    }
+
+    @Test fun `an answer that makes no sense is an answer like any other`() {
+        val texts = listOf(
+            "", "null", "[]", "<html>", "{", """{"regions":5}""", """{"regions":[5,null,{"region":5,"healthy_providers":"x"}]}""",
+            """{"peer_public_key":{},"peer_endpoint":[],"customer_inner_cidr":7}""",
+        )
+        for (text in texts) for (status in listOf(200, 301, 403, 429, 503)) {
+            for (read in listOf<(Answer) -> Any?>(Coordinator::session, Coordinator::places, Coordinator::plan)) {
+                val error = runCatching { read(Answer(status, text)) }.exceptionOrNull()
+                assertTrue("$status $text: $error", error == null || error is Trouble)
+            }
+        }
+    }
+
     @Test fun `every no of our server has its words`() {
         assertEquals(Problem.NOBODY_THERE, problem("""{"code":"no_provider","message":"x"}""", 503))
         assertEquals(Problem.NOBODY_THERE, problem("""{"error":"no_peer_available","retry_after_sec":5}""", 503))

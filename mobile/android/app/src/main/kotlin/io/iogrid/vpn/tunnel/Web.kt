@@ -22,7 +22,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.URL
@@ -107,6 +109,9 @@ class Web(context: Context) {
     companion object {
         private val hands = Executors.newCachedThreadPool()
 
+        /** Nothing that is asked here has a longer answer. */
+        internal const val LONGEST = 1_000_000
+
         /** Asks a server in the internet whom it sees, over the tunnel and nothing else. */
         suspend fun look(tunnel: Network): Seen? = coroutineScope {
             val delay = async { delay(tunnel) }
@@ -128,22 +133,29 @@ class Web(context: Context) {
         }
 
         /** How long a word takes to the internet and back. */
-        private suspend fun delay(tunnel: Network): Int? = suspendCancellableCoroutine { done ->
-            val socket = tunnel.socketFactory.createSocket()
-            done.invokeOnCancellation { hands.execute { socket.close() } }
-            hands.execute {
-                val begun = System.nanoTime()
-                val took = try {
-                    socket.use { it.connect(InetSocketAddress("1.1.1.1", 443), 4_000) }
-                    ((System.nanoTime() - begun) / 1_000_000).toInt()
-                } catch (_: IOException) {
-                    null
+        private suspend fun delay(tunnel: Network): Int? {
+            val socket = try {
+                tunnel.socketFactory.createSocket()
+            } catch (_: IOException) {
+                // The tunnel has gone just now.
+                return null
+            }
+            return suspendCancellableCoroutine { done ->
+                done.invokeOnCancellation { hands.execute { socket.close() } }
+                hands.execute {
+                    val begun = System.nanoTime()
+                    val took = try {
+                        socket.use { it.connect(InetSocketAddress("1.1.1.1", 443), 4_000) }
+                        ((System.nanoTime() - begun) / 1_000_000).toInt()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    done.resume(took)
                 }
-                done.resume(took)
             }
         }
 
-        private suspend fun carry(body: String?, open: () -> HttpURLConnection): Answer = suspendCancellableCoroutine { done ->
+        internal suspend fun carry(body: String?, open: () -> HttpURLConnection): Answer = suspendCancellableCoroutine { done ->
             hands.execute {
                 var web: HttpURLConnection? = null
                 try {
@@ -156,14 +168,26 @@ class Web(context: Context) {
                         web.outputStream.use { it.write(body.toByteArray()) }
                     }
                     val status = web.responseCode
-                    val text = (if (status < 400) web.inputStream else web.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+                    val text = (if (status < 400) web.inputStream else web.errorStream)?.use(::read).orEmpty()
                     done.resume(Answer(status, text))
-                } catch (error: IOException) {
-                    done.resumeWithException(error)
+                } catch (error: Exception) {
+                    // On a thread of its own whatever is not caught ends the app.
+                    done.resumeWithException(error as? IOException ?: IOException(error))
                 } finally {
                     web?.disconnect()
                 }
             }
+        }
+
+        private fun read(from: InputStream): String {
+            val all = ByteArrayOutputStream()
+            val part = ByteArray(8_192)
+            while (all.size() <= LONGEST) {
+                val some = from.read(part)
+                if (some < 0) return all.toByteArray().decodeToString()
+                all.write(part, 0, some)
+            }
+            throw IOException("an answer without an end")
         }
     }
 }

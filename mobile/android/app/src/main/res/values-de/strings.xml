@@ -62,6 +62,7 @@
     <string name="block_off_note">In jeder App, nicht nur im Browser.</string>
     <string name="block_ads_note">In jeder App. Die Namen der Websites schlägt AdGuard nach, durch das VPN, und erfährt so nicht, wer du bist.</string>
     <string name="block_threats_note">In jeder App. Die Namen der Websites schlägt Quad9 nach, durch das VPN, und erfährt so nicht, wer du bist.</string>
+    <string name="block_limits">Zwei Ausnahmen: Apps, die Namen selbst nachschlagen, und ein „Privates DNS“, das du in den Einstellungen des Telefons gewählt hast.</string>
     <string name="double_note">Hinein bei einem Computer in deiner Nähe, hinaus, wo du möchtest. So kennt kein Computer auf dem Weg beides, dich und dein Ziel. Es ist etwas langsamer, und die Datenmenge zählt doppelt.</string>
     <string name="disguise">Immer getarnt</string>
     <string name="disguise_note">Manche Hotels, Büros und Länder sperren jedes VPN. ioGrid ändert dann seine Verbindung von selbst, damit sie nicht wie eines aussieht. Schalte das hier ein, um es von Anfang an so zu haben.</string>
@@ -129,7 +130,7 @@
     <string name="double_">Mehr Privatsphäre</string>
     <string name="double_text">Dein VPN ist schon verschlüsselt. Das hier fügt eine zweite Station hinzu.</string>
     <string name="always_on">Immer an</string>
-    <string name="always_on_note">Fällt die App aus, verlässt nichts dein Handy in den paar Sekunden, bis das VPN wieder da ist. Beim Start des Handys und bei einem Update der App kann nur Android dafür sorgen: Tippe dort auf das Zahnrad neben ioGrid VPN und schalte beides ein.</string>
+    <string name="always_on_note">Fällt die App aus, verlässt nichts dein Telefon in den paar Sekunden, bis das VPN wieder da ist. Beim Start des Telefons und bei einem Update der App kann nur Android dafür sorgen: Tippe dort auf das Zahnrad neben ioGrid VPN und schalte beides ein.</string>
     <string name="add_tile">Schalter in die Schnelleinstellungen legen</string>
     <string name="welcome_note">Beim ersten Verbinden fragt Android, ob ioGrid ein VPN einrichten darf. Wähle „OK“.</string>
     <string name="nothing_found">Kein Ort mit diesem Namen</string>

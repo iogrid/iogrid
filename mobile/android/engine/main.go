@@ -49,8 +49,8 @@ func iogridStart(descriptor C.int) C.int {
 	}
 	card, _, err := tun.CreateUnmonitoredTUNFromFD(int(descriptor))
 	if err != nil {
+		// Go has the descriptor by now and closes it. A second time it could be that of somebody else.
 		say("the tunnel: %v", err)
-		_ = unix.Close(int(descriptor))
 		return -1
 	}
 	d := entry.NewDevice(card, &device.Logger{Verbosef: device.DiscardLogf, Errorf: say})

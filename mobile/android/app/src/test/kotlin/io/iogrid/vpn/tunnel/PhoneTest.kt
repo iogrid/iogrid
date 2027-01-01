@@ -35,6 +35,14 @@ class PhoneTest {
         return shadowOf(app).nextStartedService?.action
     }
 
+    /** After a fall the notification is there before the service is. */
+    @Test fun disconnectCountsWhileTheServiceIsNotThereYet() {
+        Choices.of(app).isWanted = true
+        assertNull(Vpn.running)
+        EndReceiver().onReceive(app, Intent())
+        assertFalse(Choices.of(app).isWanted)
+    }
+
     @Test fun noOtherAppSwitchesItOn() {
         assertNull(startedBy(Intent("io.iogrid.vpn.CONNECT").setClass(app, MainActivity::class.java)))
         assertNull(startedBy(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java)))

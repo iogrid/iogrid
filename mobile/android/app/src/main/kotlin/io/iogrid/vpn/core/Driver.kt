@@ -245,9 +245,12 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             for (i in entry.places.indices) {
                 try {
                     val first = hop(to.into(entry.places[(start + i) % entry.places.size], entry))
+                    val out = last.await().getOrThrow()
+                    // One computer for both would see who asks and where to.
+                    if (first.session.peerKey == out.session.peerKey) continue
                     // The next try goes on behind this one, also when others before it were not there.
                     turn = start + i
-                    return@coroutineScope Way(to, first, last.await().getOrThrow(), ground.clock() + LASTS)
+                    return@coroutineScope Way(to, first, out, ground.clock() + LASTS)
                 } catch (error: Trouble) {
                     if (error.problem != Problem.NOBODY_THERE) throw error
                     // When nobody is at the place itself, that is what there is to say.

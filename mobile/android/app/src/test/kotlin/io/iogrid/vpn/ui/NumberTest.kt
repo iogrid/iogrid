@@ -43,7 +43,9 @@ class NumberTest {
 
     @Test fun whoeverTapsItSeesItAndNoPictureHasIt() {
         val number = Numbers.shown(Identity.number(app))
-        rule.setContent { Theme { ProtectionPage(Choices.of(app), Choices.of(app).chosen.value) {} } }
+        val choices = Choices.of(app)
+        val chosen = choices.chosen.value
+        rule.setContent { Theme { ProtectionPage(choices, chosen) {} } }
         rule.waitUntil(10_000) { count(number.takeLast(4)) == 1 }
         assertEquals(0, count(number))
         assertEquals(0, secure())

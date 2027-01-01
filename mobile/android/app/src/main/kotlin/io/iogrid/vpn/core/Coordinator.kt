@@ -28,6 +28,8 @@ object Coordinator {
                     secondKey = json.optString("mlkem768_answer"), origin = json.optString("your_address"),
                 )
                 if (session.peerKey.isEmpty() || session.peerEndpoint.isEmpty() || session.address.isEmpty()) throw Trouble(Problem.NOBODY_THERE)
+                // The engine reads one setting in each line.
+                if ((session.peerEndpoint + session.address).any(Char::isISOControl)) throw Trouble(Problem.SERVICE_DOWN)
                 return session
             }
             403 -> throw Trouble(if (json.optString("code") == "vpn_stopped") Problem.STOPPED else Problem.SERVICE_DOWN)

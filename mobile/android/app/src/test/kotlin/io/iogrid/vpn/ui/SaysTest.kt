@@ -48,6 +48,13 @@ class SaysTest {
         assertEquals("Your free 2 GB are used up", Notice.of(app, Vpn.report.value).extras.getCharSequence("android.text").toString())
     }
 
+    /** So it stands after a fall too, when there has been no way yet. */
+    @Test fun usedUpFromTheStart() {
+        says(on.copy(phase = Phase.CONNECTING, problem = Problem.SHARE_USED), null, "Your internet is on hold", "Nothing leaves your phone until you disconnect", brief = "Your internet is on hold")
+        assertEquals(1, count("Disconnect"))
+        assertEquals(0, count("Cancel"))
+    }
+
     @Test fun offline() = says(on.copy(problem = Problem.OFFLINE), japan, "You are offline", "The VPN goes on as soon as the internet is back", brief = "You are offline")
 
     private fun says(report: Report, seen: Seen?, title: String, line: String, brief: String) {
