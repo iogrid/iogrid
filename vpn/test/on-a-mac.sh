@@ -31,7 +31,7 @@ card=$(route -n get default | awk '/interface:/{print $2}'); router=$(route -n g
 network() {
   netstat -rn | awk '$1 != "" && $NF !~ /^[0-9]+$/' | grep -v -E 'UHLW|expire' | awk '{print $1, $2, $3, $4}' | sort
   scutil --dns; sudo pfctl -s rules 2>/dev/null; sudo pfctl -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null
-  sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -s info 2>/dev/null | awk '/^Status/{print $2}'; ifconfig -l
+  sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s Tables 2>/dev/null; sudo pfctl -s info 2>/dev/null | awk '/^Status/{print $2}'; ifconfig -l
 }
 watch() { sudo tcpdump -n -i "$card" -l "$2" >"build/$1" 2>/dev/null & sleep 1; } # <file> <filter>
 unwatch() { sudo pkill tcpdump; sleep 0.5; }
@@ -49,6 +49,8 @@ sudo dscl . -create /Users/_iogrid NFSHomeDirectory /var/empty; sudo dscacheutil
 read -r home from < <(asks "$me"); echo "this computer goes out in $from"
 check "there is internet" test -n "$home"
 ping -c 2 -t 4 "$router" >/dev/null; pings=$?; echo "the router answers a ping: exit $pings"
+watch names.txt "port 53 or port 853"; dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; unwatch
+check "without the VPN a name is seen at the card, so the look below can see one" grep -q ' IP' build/names.txt
 network >build/before.txt
 
 part "install"
@@ -82,14 +84,15 @@ check "IPv6 is closed" test $rc != 0
 curl -s -m 60 -o /dev/null -w '20 MB through the tunnel: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=20000000'
 ping -c 2 -t 4 "$router" >/dev/null; check "the router answers as before" is $? "$pings"
 unwatch
-check "no name is asked past the tunnel" is "$(grep -v -c api.iogrid.org build/names.txt)" 0; head -5 build/names.txt
+check "no name is asked past the tunnel" is "$(grep ' IP' build/names.txt | grep -v -c api.iogrid.org)" 0; head -5 build/names.txt
 check "no connection begins beside the tunnel" is "$(grep -c Flags build/past.txt)" 0; head -5 build/past.txt
 
 part "the account of ioGrid's program"
-sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000'
+sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt
+check "5 MB come to it" grep -q '200, 5000000 bytes' build/5mb.txt
 watch port.txt "udp and host 8.8.8.8"
 sudo -u _iogrid dig -b 0.0.0.0#45678 +time=3 +tries=1 +short @8.8.8.8 example.com >build/dig.txt; sleep 1; unwatch
-check "UDP works for it" test -s build/dig.txt
+check "UDP works for it" grep -q '^[0-9]' build/dig.txt
 check "and keeps its port" grep -q '\.45678 > ' build/port.txt
 
 part "somebody else at the socket"
@@ -135,9 +138,13 @@ sleep 3; iogrid-vpn status
 check "and it stays off" is "$(field state) $(field reason)" "failed interrupted"
 network >build/killed.txt; check "everything is as before" diff build/before.txt build/killed.txt
 
-part "off"
+part "off, and a program that had a connection open all the time"
+swiftc -O -o build/open test/open.swift && { OWN=$home build/open 16 >build/open.txt & sleep 4; }
 iogrid-vpn on "$first" && read -r there _ < <(asks "$me") && check "on once more" isnt "$there" "$home"
-begun=$(now); iogrid-vpn off; echo "after $(since "$begun")"
+sleep 4; check "the program goes out there too" is "$(tail -1 build/open.txt | awk '{print $2}')" another
+begun=$(now); iogrid-vpn off; echo "after $(since "$begun")"; sleep 5
+echo "what its website saw: $(looked build/open.txt)"; grep "a new connection" build/open.txt
+check "and is back at the own address" is "$(tail -1 build/open.txt | awk '{print $2}')" own
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/off.txt; check "everything is as before" diff build/before.txt build/off.txt
 

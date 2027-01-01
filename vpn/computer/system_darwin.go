@@ -127,7 +127,8 @@ func lead(how, tunnel string, turn int) error {
 		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet", part, "-interface", tunnel))
 	}
 	for _, part := range v6 {
-		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet6", part, "-interface", tunnel))
+		// IPv6 has no way through the tunnel: a program hears that at once, and takes IPv4.
+		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet6", part, "-interface", tunnel, "-reject"))
 	}
 	return all
 }
@@ -193,11 +194,16 @@ func (m *mac) wall(r routes) error {
 		}
 		// What the program of ioGrid sends has chosen our card already when the firewall sees it, with our address in it. It
 		// goes back to the card of the computer, and gets its address there. It keeps its port: others reach it by that.
+		// What pf remembers of it counts on that card alone. Otherwise the second packet would be known in the tunnel too,
+		// and stay there.
+		// The answers come to our address, but at the card of the computer. macOS throws such a packet away, so that nobody
+		// in the network can look for a tunnel (xnu, ip_input_check_interface). Over lo0 it is taken, and only an answer
+		// that pf knows goes there.
 		fmt.Fprintf(&rules, "nat on %s inet from %s to any -> (%s) static-port\n", r.card.name, r.own, r.card.name)
-		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state\n", r.tunnel, out, id)
+		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state tag iogrid\n", r.tunnel, out, id)
+		fmt.Fprintf(&rules, "pass out quick on %s reply-to (lo0 127.0.0.1) inet all tagged iogrid keep state (if-bound)\n", r.card.name)
 	}
 	// A connection from before would go on for minutes without an answer. Like this it hears at once that its way has gone.
-	// IPv6 has no way through the tunnel: a program hears that at once, and takes IPv4.
 	fmt.Fprintf(&rules, "block return out quick on %s inet from ! %s to any\nblock return out quick on %s inet6 all\n", r.tunnel, r.own, r.tunnel)
 	if !m.isLeft {
 		if err := write(m.left, nil); err != nil {
