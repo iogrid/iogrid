@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,6 +57,29 @@ func (s *scene) comes(p *phone) (*device, error) {
 		Knows: func(_ string, home []byte) bool { return base64.StdEncoding.EncodeToString(home) == place.Key }}, p), nil
 }
 
+// asksFor asks the home for the address of a name and returns the code of the answer (RFC 1035, 4.1.1).
+func (d *device) asksFor(t *testing.T, name string) byte {
+	t.Helper()
+	q := []byte{7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}
+	for label := range strings.SplitSeq(name, ".") {
+		q = append(append(q, byte(len(label))), label...)
+	}
+	c, err := d.net.DialContext(t.Context(), "udp", netip.AddrPortFrom(way.Home, 53).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(6 * time.Second))
+	if _, err := c.Write(append(q, 0, 0, 1, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	a := make([]byte, 512)
+	if n, err := c.Read(a); err != nil || n < 12 {
+		t.Fatal(n, err)
+	}
+	return a[3] & 15
+}
+
 func answers(c net.Conn, within time.Duration) bool {
 	_, _ = c.Write([]byte("x"))
 	_ = c.SetReadDeadline(time.Now().Add(within))
@@ -89,6 +113,16 @@ func TestAGuest(t *testing.T) {
 	if c, err = guest.net.DialContext(ctx, "tcp", "inside.example:80"); err == nil {
 		t.Error("a name leads into the home")
 		_ = c.Close()
+	}
+	// It hears the same of it as of a name that nobody has, and not sooner.
+	for _, name := range []string{"inside.example", "nobody.example"} {
+		began := time.Now()
+		if code := guest.asksFor(t, name); code != 3 {
+			t.Errorf("%s: the answer is %d", name, code)
+		}
+		if took := time.Since(began); took < time.Second || took > 1500*time.Millisecond {
+			t.Errorf("%s: the answer took %v", name, took)
+		}
 	}
 	for _, to := range []string{"127.0.0.1:80", "192.168.1.1:80", "10.0.0.1:443", "172.16.0.1:443", "169.254.169.254:80",
 		"100.64.0.1:443", "224.0.0.251:443", "203.0.113.80:80", way.Home.String() + ":80", at(34, 25), at(34, 22), at(34, 445), at(66, 443)} {

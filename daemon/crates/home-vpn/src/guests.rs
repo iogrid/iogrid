@@ -68,7 +68,13 @@ impl Outside for ForGuests {
             if self.lists_have(name.into(), None).await {
                 return Err(EgressError::Blocked("listed"));
             }
-            self.guard.addresses_for_guest(name).await
+            // What leads into this home is answered as what does not exist: a guest who tries names is not to learn
+            // what stands here.
+            let found = self.guard.addresses_for_guest(name).await;
+            found.map_err(|why| match why {
+                EgressError::Blocked(_) => EgressError::Resolve(io::ErrorKind::NotFound.into()),
+                why => why,
+            })
         })
     }
 

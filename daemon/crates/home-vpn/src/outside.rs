@@ -512,14 +512,24 @@ fn names(s: &Shared, port: u16, question: &[u8]) {
     }
     let (s, question) = (s.clone(), question.to_vec());
     tokio::task::spawn_local(async move {
+        let asked = Instant::now();
         let Some(answer) = answer(&*s.outside, &s.names, &question).await else {
             return;
         };
+        if s.limits.is_some() && answer[3] & 0x0f == NO_SUCH_NAME {
+            tokio::time::sleep_until(no_sooner(asked)).await;
+        }
         s.stack
             .borrow_mut()
             .datagram(SocketAddrV4::new(HOME, 53), port, &answer);
         s.wake.notify_one();
     });
+}
+
+/// When a guest hears that there is no such name: at a whole second after the question. A name of this home is found
+/// sooner than one is not found in the whole world, and the time would say which it was.
+fn no_sooner(asked: Instant) -> Instant {
+    asked + Duration::from_secs(asked.elapsed().as_secs() + 1)
 }
 
 /// The system of this computer is asked, so a name goes where the names of every program in this home go, and to no other
@@ -711,6 +721,44 @@ mod tests {
             assert!(a.is_none_or(|a| a[3] == 0x80 | NO_SUCH_NAME), "{odd:?}");
         }
         assert!(knows.0.lock().unwrap().is_empty());
+    }
+
+    /// Somebody who tries names at a stranger's home does not find out what is there.
+    #[tokio::test(start_paused = true)]
+    async fn a_name_inside_is_like_one_that_nobody_has() {
+        use crate::guests::ForGuests;
+        use iogrid_routing::egress::fake::{self, FakeNetwork};
+        let network = FakeNetwork::default();
+        for (name, ip) in [
+            ("nas.fritz.box", [192, 168, 178, 20]),
+            ("files.corp.example", [10, 1, 2, 3]),
+            ("shop.example", [93, 184, 216, 34]),
+        ] {
+            let all = vec![vec![ip.into()]];
+            network.names.lock().unwrap().insert(name.into(), all);
+        }
+        let home = ForGuests {
+            guard: Arc::new(fake::guard(&Arc::new(network))),
+            lists: Arc::new(iogrid_anti_abuse::InMemoryFilter::new()),
+        };
+        home.guard.let_guests(true);
+        let places = Semaphore::new(1);
+        for (name, says) in [
+            ("shop.example", FINE),
+            ("nas.fritz.box", NO_SUCH_NAME),
+            ("files.corp.example", NO_SUCH_NAME),
+            ("printer.fritz.box", NO_SUCH_NAME),
+            ("nas.local", NO_SUCH_NAME),
+        ] {
+            let a = answer(&home, &places, &question(name, 1)).await;
+            assert_eq!(a.unwrap()[3], 0x80 | says, "{name}");
+        }
+        for (took, later) in [(0, 1000), (20, 980), (999, 1), (1001, 999)] {
+            let asked = Instant::now();
+            tokio::time::advance(Duration::from_millis(took)).await;
+            let waits = no_sooner(asked) - Instant::now();
+            assert_eq!(waits, Duration::from_millis(later), "{took}");
+        }
     }
 
     #[test]
