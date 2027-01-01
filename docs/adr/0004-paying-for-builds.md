@@ -579,7 +579,11 @@ and whoever has read that number once has as much. So the deletion and what was 
   deletes nothing of it earlier.
 - Two steps, first `billing-svc`, then `vpn-svc`, each in one transaction and each good to repeat: a saga that only goes forward. Until both
   are done the answer is an error and the page says that it has to be tried again.
-- It gives a new free share, as a new number does.
+- It gives a new free share, as a new number does. So that no program makes them by the thousand, 200 new numbers a day can
+  connect from one network, and 5,000 from all whose network nobody can tell. `vpn-svc` counts that in memory and writes nothing
+  of it down. The answer is 503, for the apps read 429 as a free share that is used up.
+- Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop
+  of that one reaches nobody: who it was has a number that nobody knows any more.
 
 *Rejected:* a proof that the phone is there, for instance a signature: whoever has taken the app off has none any more, and
 is the one who asks. A wait of some days with a sign in the app, to take the month away as well: it would keep for days what

@@ -194,7 +194,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "api_key required")
 			return
 		}
-		key, err := h.validator.Validate(r.Context(), req.APIKey)
+		key, err := h.validator.Validate(from(r), req.APIKey)
 		if err != nil && !errors.Is(err, errInvalidKey) {
 			respondFault(w, r, err)
 			return
@@ -1500,11 +1500,13 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "api_key required")
 			return
 		}
-		key, vErr := h.validator.Validate(r.Context(), req.APIKey)
+		key, vErr := h.validator.Validate(from(r), req.APIKey)
 		if vErr != nil && !errors.Is(vErr, errInvalidKey) {
 			why := store.RefusedFault
 			if _, ok := isStopped(vErr); ok {
 				why = store.RefusedStopped
+			} else if errors.Is(vErr, errTooManyNew) {
+				why = store.RefusedTooManyNew
 			}
 			h.refused(r, req.Region, why)
 			respondFault(w, r, vErr)
