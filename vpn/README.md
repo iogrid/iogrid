@@ -4,7 +4,7 @@
 
 | Use | Commands | What it is |
 |---|---|---|
-| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). **macOS only so far** |
+| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). **macOS and Windows so far** |
 | Single programs go out at your own computer at home | `join`, `up` | needs no administrator and changes nothing in the system: `way/`, `inside/` |
 
 This page is about the first one. What a menu says to the service: [vpn-computer-v1.md](../docs/contracts/vpn-computer-v1.md).
@@ -74,12 +74,44 @@ The answers need a second rule. They come to the tunnel's address at the network
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
 - **After a restart of the Mac it is off**, as on the iPhone.
 
+## On Windows
+
+Made for Windows 10 and 11, x64, and tried on a Windows Server 2025, which has the same base as Windows 11. Nobody has run it on Windows 10 yet, nor the build for arm64.
+
+```
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=0.1.0" -o iogrid-vpn.exe ./cmd/iogrid-vpn
+```
+
+`wintun.dll` has to lie beside it: the file `bin/amd64/wintun.dll` of [wintun-0.14.1.zip](https://www.wintun.net/builds/wintun-0.14.1.zip), unchanged. `install` takes no other ([THIRD_PARTY.md](./THIRD_PARTY.md)). Then, in a command prompt that runs as administrator for the first and the last line:
+
+```
+iogrid-vpn install
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" on gb-london
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" off
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" uninstall
+```
+
+While it is on, all is as on a Mac, with these differences:
+
+| | |
+|---|---|
+| How the internet comes back | The card, its routes and name servers, and the filters hang on the process of the service. Windows takes them away when that ends, in whatever way. There is nothing to empty at the next start |
+| What may go past | the service itself, and ioGrid's program: each known by its file and its account together. Nothing else of the system |
+| Other network cards | closed too. With cable and Wi-Fi at once nothing goes out at the other one |
+| Names | asked in the tunnel. Windows would ask the name servers of all cards at the same time; the others are closed for that, also over https |
+| **A word without a dot**, like `printer` | asked in the local network, as before. Printers and disks at home are found in that way, and whoever sits in the same network can see the word |
+| After "Shut down" | Windows often only sleeps then ("fast startup"), so the VPN may be on afterwards where it was. After "Restart" it is off. Nobody has tried either |
+| Virtual machines and WSL | What goes through this computer goes into the tunnel or to the local network. Machines with a card of their own in the network (bridged, mirrored) have not been looked at |
+| What stays after `uninstall --forget` | The name "ioGrid VPN" in Windows' list of networks, and at most two files in Windows' own `Temp` until the next restart: Windows does not delete a program that is running |
+
+**ioGrid's program goes past by itself.** Windows has no rule that sends packets of one program another way. So `iogridd` asks Windows which card leads outside and binds its sockets there, for as long as the tunnel takes the traffic (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it. At the tunnel's card they refuse it. So an `iogridd` from before this has no connection while the VPN is on, and never sends a customer through it. Two things of it go through the tunnel all the same: names, for Windows asks for those of all programs, and its update, which `curl.exe` fetches.
+
 ## Trying it
 
-`go test ./...` needs no Mac. [`test/on-a-mac.sh`](./test/on-a-mac.sh) does everything above on a real macOS, against the live service, and says for each point whether it is so. It changes the system, so run it only on a Mac that is thrown away afterwards.
+`go test ./...` needs no Mac. [`test/on-a-mac.sh`](./test/on-a-mac.sh) does everything above on a real macOS, against the live service, and says for each point whether it is so. It changes the system, so run it only on a Mac that is thrown away afterwards. [`test/on-windows.ps1`](./test/on-windows.ps1) is the same for Windows.
 
-## Windows and Linux
+## Linux
 
-Everything but one interface is the same: `system` in [`computer/system.go`](./computer/system.go). Each system needs a file with it, as `system_darwin.go`, and one with `Install` and `Uninstall`. Until then the program builds there and says that it is not on this system yet.
+Everything but one interface is the same: `system` in [`computer/system.go`](./computer/system.go). Linux needs a file with it, as `system_darwin.go`, and one with `Install` and `Uninstall`. Until then the program builds there and says that it is not on this system yet.
 
 Kept twice, so a change belongs in both places: the disguise, the calls to our server, when a computer counts as silent, and the words for what went wrong. The iPhone has them in `mobile/`, because its engine is built with WireGuard's own for Apple.

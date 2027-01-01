@@ -1,6 +1,6 @@
 # ADR 0032 — The VPN for a whole computer: a service of the system, first on the Mac
 
-Date: 2027-01-01. Refs #1199. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
+Date: 2027-01-01. Refs #1199, #1206. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
 [ADR 0025](./0025-a-second-key-for-the-vpn.md) (the second key) and [ADR 0028](./0028-a-vpn-in-disguise.md) (the disguise).
 
 ## Context
@@ -35,6 +35,22 @@ address of somebody else.
 10. **Another VPN is left alone.** When it has a way for some of the internet, ours does not go on, says why, and deletes nothing of it.
 11. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
 
+## What is different on Windows
+
+Everything above holds there too. The engine is the same, and only `system_windows.go` and what belongs to it is new.
+
+| | On the Mac | On Windows, and why |
+|---|---|---|
+| The card of the tunnel | one for each tunnel | One for all. Windows does not give two cards the same address, and every tunnel of a computer has the same. So the next tunnel stands and answers behind the card, and then the card changes over to it. It is Wintun 0.14.1, with the driver that its makers have signed: a driver of our own would need a signature from Microsoft |
+| The firewall | rules that stay, emptied at each start | Filters in a dynamic session of the Windows Filtering Platform: Windows takes them away when the process ends. They come before those of other firewalls, and what one of those blocks is blocked all the same |
+| Other network cards | open | closed too, all of them |
+| Names | one list for the computer | Windows asks the name servers of all cards at the same time, over https too if they can do that. At the other cards the filters refuse both |
+| IPv6 | routes into the tunnel, and closed there | The filters alone, at every card. The tunnel's card has no IPv6, and a route into nothing would only make programs wait |
+| The default route | not touched | A second one, at the tunnel's card: by that Windows sees that there is internet, and tells the programs |
+| ioGrid's program | the firewall turns its packets round | **`iogridd` chooses the card itself** (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it past, by its file and its account together. Turning packets round takes a driver of our own on Windows; choosing the route by program exists only in the newest versions, and only after a switch for the whole computer. So each new place in `iogridd` that opens a connection has to think of it. What keeps customers from the wrong address is the filter: at the tunnel's card `iogridd` is refused, so a place that is forgotten, or an older `iogridd`, has no connection while the VPN is on |
+| Who asks | the peer of the socket | The account behind the pipe, which the service asks Windows for, for each line. The pipe has a name that only administrators can make |
+| The number and the log | `/Library`, `/var/log` | In one folder of the program, for the system and administrators. `ProgramData` is not taken: there anybody can make the folder first |
+
 ## What is measured
 
 On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live service, by [`on-a-mac.sh`](../../vpn/test/on-a-mac.sh):
@@ -67,12 +83,19 @@ the disguise in a network that stops a VPN, a real restart of a Mac.
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |
 
+On Windows two things differ. What the system's own account sends is no exception there: the filters know the service by its file and
+its account together. And **an administrator can take a filter of ours away** with a program for that; the service looks at Windows' own list every
+five seconds and puts it back, but until then something can go past.
+
 ## What is not done
 
-- No entry in the network settings of macOS: that takes Apple's framework for network extensions, a signature and the consent of the
+- No entry in the network settings of macOS or Windows. On macOS that takes Apple's framework for network extensions, a signature and the consent of the
   person. Whether ioGrid's account could be left out there is not looked into.
 - IPv6 is closed and not carried, as on the iPhone.
 - Two countries, and one plan for all devices of a person.
-- Windows and Linux: the program builds there and says that it is not on this system yet.
+- Linux: the program builds there and says that it is not on this system yet.
+- For Windows there is the service and its command, and no window, no installer and no signature of ours on the program yet.
+- On Windows a word without a dot is asked in the local network, as before: that is how a printer is found by its name. Who sits in the
+  same network can see such a word.
 
 **Status:** Accepted

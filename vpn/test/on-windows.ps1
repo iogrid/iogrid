@@ -1,6 +1,7 @@
 # The VPN for a whole computer, tried on a Windows that is thrown away afterwards, against the live service.
 # It changes the system and uses less than 100 MB of somebody's line at home, so never on a computer that is used.
 # An administrator runs it. Beside this folder lie iogrid-vpn.exe, wintun.dll and computer.test.exe (go test -c ./computer).
+# In this folder may lie iogridd.test.exe (daemon: cargo test --no-run -p iogrid-routing --test past_the_vpn).
 # The addresses that it sees are homes: it says "same" or "another" and the country, and hides every address in what it
 # prints. Each line of a check begins with "ok " or "WRONG ", and the last line is ENDED.
 # Plain ASCII: Windows PowerShell 5.1 reads a file without a mark as the code page of the computer.
@@ -177,11 +178,27 @@ Say "the router answers a ping: $ping"
 $iogridd = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
 New-Item -ItemType Directory -Force (Split-Path $iogridd) | Out-Null
 Copy-Item "$env:SystemRoot\System32\curl.exe" $iogridd
-& sc.exe create iogridd binPath= "\`"$iogridd\`" run" obj= 'NT AUTHORITY\LocalService' | Out-Null
+function HasIogridd { & sc.exe create iogridd binPath= "\`"$iogridd\`" run" obj= 'NT AUTHORITY\LocalService' | Out-Null }
+HasIogridd
 Say "LOOK the service iogridd: $((Get-CimInstance Win32_Service -Filter "Name='iogridd'").PathName) as $((Get-CimInstance Win32_Service -Filter "Name='iogridd'").StartName)"
 $trace = '-s -m 8 https://www.cloudflare.com/cdn-cgi/trace'
 $r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
 Check 'without the VPN ioGrid''s program goes out' ((Trace $r.lines).ip -eq $own)
+# And what iogridd itself does with its sockets, when that lies here.
+function Iogridd_($when) {
+    $file = Join-Path $here 'test\iogridd.test.exe'
+    if (-not (Test-Path $file)) { Write-Output "NOT RUN ${when}: iogridd itself"; return }
+    Copy-Item $file $iogridd -Force
+    $r = RunAs 'S-1-5-19' $iogridd '--ignored --nocapture'
+    Copy-Item "$env:SystemRoot\System32\curl.exe" $iogridd -Force
+    foreach ($what in @('guard', 'the address that it gives customers'), @('customer', 'a connection of a customer'), @('client', 'what it asks our server'), @('udp', 'a UDP socket')) {
+        $saw = @($r.lines | Where-Object { $_ -match "SAW $($what[0]) " }) -join ' '
+        $saw = @([regex]::Matches($saw, '\d+(\.\d+){3}') | ForEach-Object { $_.Value } | Where-Object { $_ -notmatch $own4 } | Sort-Object -Unique) -join ' '
+        Check "${when}, iogridd itself: $($what[1]) is this computer's own" ($saw -eq $own)
+    }
+    if ($r.code -ne 0) { Show $r.lines }
+}
+Iogridd_ 'without the VPN'
 
 # Others on this computer: one is at the screen later, one never.
 $word = 'Aa1!' + [guid]::NewGuid().ToString('N')
@@ -330,6 +347,14 @@ Check 'there are filters' ((Filters) -gt 10)
 Part 'ioGrid''s program'
 $r = RunAs 'S-1-5-19' $iogridd "--interface $mine -s -m 30 -o NUL -w `"%{http_code} %{size_download} %{speed_download}`" https://speed.cloudflare.com/__down?bytes=5000000"
 Show $r.lines; Check '5 MB come to it' ("$($r.lines)" -match '200 5000000')
+Iogridd_ 'while it is on'
+& sc.exe delete iogridd | Out-Null; Start-Sleep 7
+$r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
+Check 'when it is no longer installed, its file has no way past' ((Trace $r.lines).ip -eq '')
+HasIogridd; Start-Sleep 7
+$r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
+Check 'installed while the VPN is on, it has one' ((Trace $r.lines).ip -eq $own)
+Check 'the VPN has stayed on' ((State) -eq 'on')
 
 Part 'somebody else at the pipe'
 foreach ($what in 'status', 'off') {
@@ -451,6 +476,15 @@ if ((& query.exe user person 2>$null) -match 'Active') {
         $r = RunAs 'person' $vpn $what
         Show $r.lines; Check "may: $($what.Split(' ')[0])" ($r.code -eq 0)
     }
+    # As a window of .NET asks (docs/contracts/vpn-computer-v1.md), in the hands of somebody who is no administrator.
+    Set-Content "$dir\window.ps1" @'
+$p = New-Object IO.Pipes.NamedPipeClientStream('.', 'ProtectedPrefix\Administrators\iogrid-vpn', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification)
+$p.Connect(3000)
+$w = New-Object IO.StreamWriter($p); $r = New-Object IO.StreamReader($p)
+1..2 | ForEach-Object { $w.WriteLine('{"do":"status"}'); $w.Flush(); $r.ReadLine() }
+'@
+    $r = RunAs 'person' "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -ExecutionPolicy Bypass -File $dir\window.ps1"
+    Show $r.lines; Check 'may: a window of .NET, two lines on one connection' (@($r.lines -match '^{"state":"off"').Count -eq 2)
     $r = RunAs 'visitor' $vpn 'status' $word
     Check 'the other one still may not' ($r.code -eq 1)
     & logoff.exe console 2>&1 | Out-Null
