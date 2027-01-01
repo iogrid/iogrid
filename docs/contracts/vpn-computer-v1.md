@@ -10,7 +10,7 @@ What a menu, a window or a script says to the VPN of the computer it runs on. Th
 | Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` |
 | Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself |
 
-The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends.
+The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. Each account has places of its own, so nobody can take those of somebody else: at most 16 connections, then the one that has said nothing for the longest time ends, and at most 8 that wait for the system to say who they are, then one more ends without a word. Try again after a moment.
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 

@@ -224,6 +224,24 @@ fi
 part "who may ask"
 for who in iogrid nobody $me; do runuser -u "$who" -- iogrid-vpn off; check "$who may not switch it off" is $? 1; done
 check "it is still on" is "$(field state)" on
+# Eight accounts that may not ask connect again and again, each as fast as it can, and keep what they have got.
+python3 -c '
+import os, resource, socket
+resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
+for number in range(65534, 65542):
+    if os.fork() == 0:
+        os.setgroups([]); os.setgid(number); os.setuid(number)
+        held = []
+        while True:
+            s = socket.socket(socket.AF_UNIX); s.settimeout(5)
+            try: s.connect("/run/iogrid-vpn/iogrid-vpn.sock")
+            except OSError: pass
+            held = held[-900:] + [s]
+os.wait()' &
+sleep 10; begun=$(now); through=0
+for _ in 1 2 3 4 5; do iogrid-vpn status >/dev/null && through=$((through + 1)); done
+echo "asked five times while eight accounts knock: $(since "$begun")"
+check "root gets through" is $through 5
 if systemd && [ -e /dev/tty1 ]; then
   # shellcheck disable=SC2016 # expanded by the shell of that session
   systemd-run --quiet --pipe --wait --collect -p User=$me -p PAMName=login -p TTYPath=/dev/tty1 \
@@ -232,6 +250,7 @@ if systemd && [ -e /dev/tty1 ]; then
 fi
 usermod -aG iogrid-vpn $me
 runuser -u $me -- iogrid-vpn status; check "without a screen: who is in the group may" is $? 0
+check "and the eight still knock" is "$(pgrep -fc 'range[(]65534')" 9; pkill -f 'range[(]65534'; wait %% 2>/dev/null
 python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect("/run/iogrid-vpn/iogrid-vpn.sock"); s.sendall(b"{\"do\":\"on\",\"place\":\"../x\"}\n{\"do\":\"x\"}\n"); print(s.recv(4096).decode())'
 
 look() { # one line for each request, as fast as they come: whose address a website sees

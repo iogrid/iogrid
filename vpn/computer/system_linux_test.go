@@ -375,7 +375,7 @@ func (f *far) connects(t *testing.T) net.Conn {
 	t.Helper()
 	made := make(chan net.Conn, 1)
 	go func() {
-		c, _ := dial("tcp", site, nil)
+		c, _ := call("tcp", site, nil)
 		made <- c
 	}()
 	if !f.answers(t, "tcp "+f.r.own.String()+">"+site) {
@@ -409,13 +409,13 @@ func ended(t *testing.T, c net.Conn) {
 	}
 }
 
-func dial(network, to string, tie control) (net.Conn, error) {
+func call(network, to string, tie control) (net.Conn, error) {
 	d := net.Dialer{Timeout: 2 * time.Second, Control: tie}
 	return d.Dial(network, to)
 }
 
 func (g *ground) reaches(to string) bool {
-	c, err := dial("tcp", to, nil)
+	c, err := call("tcp", to, nil)
 	if err == nil {
 		_ = c.Close()
 	}
@@ -463,7 +463,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 		ok(t, lead("198.51.100.0/24", router))
 		before := state(t)
 		for _, to := range []string{site, site6, "203.0.113.5:53"} {
-			c, err := dial(map[bool]string{true: "udp", false: "tcp"}[strings.HasSuffix(to, ":53")], to, nil)
+			c, err := call(map[bool]string{true: "udp", false: "tcp"}[strings.HasSuffix(to, ":53")], to, nil)
 			if err != nil {
 				t.Fatal("without the VPN it does not go out, so this test would prove nothing: ", err)
 			}
@@ -473,9 +473,9 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 			}
 			_ = c.Close()
 		}
-		open, err := dial("tcp", site, nil)
+		open, err := call("tcp", site, nil)
 		ok(t, err)
-		open6, err := dial("tcp", site6, nil)
+		open6, err := call("tcp", site6, nil)
 		ok(t, err)
 
 		f := g.dig("10.66.77.77", 1)
@@ -485,7 +485,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 		t.Run("a connection", func(t *testing.T) {
 			said := make(chan error, 1)
 			go func() {
-				c, err := dial("tcp", site, nil)
+				c, err := call("tcp", site, nil)
 				if err == nil {
 					err = c.Close()
 				}
@@ -500,7 +500,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 		})
 		t.Run("a question for a name", func(t *testing.T) {
 			for to, isIn := range map[string]bool{"203.0.113.5:53": true, router + ":53": false} {
-				c, err := dial("udp", to, nil)
+				c, err := call("udp", to, nil)
 				ok(t, err)
 				for range 3 {
 					_, err = c.Write([]byte("names"))
@@ -530,7 +530,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 				"by its name":    func(fd int) error { return unix.BindToDevice(fd, "eth0") },
 				"by its address": func(fd int) error { return unix.Bind(fd, &unix.SockaddrInet4{Addr: netip.MustParseAddr(home4).As4()}) },
 			} {
-				if c, err := dial("tcp", site, func(_, _ string, s syscall.RawConn) error {
+				if c, err := call("tcp", site, func(_, _ string, s syscall.RawConn) error {
 					var err error
 					out := s.Control(func(fd uintptr) { err = do(int(fd)) })
 					return errors.Join(out, err)
@@ -558,7 +558,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 			}
 		})
 		t.Run("our own socket", func(t *testing.T) {
-			c, err := dial("tcp", site, g.l.tie(f.r.card))
+			c, err := call("tcp", site, g.l.tie(f.r.card))
 			ok(t, err)
 			_ = c.Close()
 			if len(g.at("tcp "+home4+">"+site)) == 0 {
@@ -675,9 +675,9 @@ func TestNobodySpeaksIntoAConnectionOnLinux(t *testing.T) {
 			}
 			return &talk{c, netip.AddrPortFrom(f.r.own, ask.SourcePort()), 8, ask.SequenceNumber() + 1}
 		}
-		ours := begin(func() (net.Conn, error) { return dial("tcp", site, nil) })
+		ours := begin(func() (net.Conn, error) { return call("tcp", site, nil) })
 		theirs := begin(func() (c net.Conn, err error) {
-			g.container.do(t, func() error { c, err = dial("tcp", site, nil); return nil })
+			g.container.do(t, func() error { c, err = call("tcp", site, nil); return nil })
 			return c, err
 		})
 		const word = "from somebody else"
@@ -701,7 +701,7 @@ func TestNobodySpeaksIntoAConnectionOnLinux(t *testing.T) {
 			"into a connection":                  func() bool { return says(ours, ours.to) },
 			"into the connection of a container": func() bool { return says(theirs, theirs.to) },
 			"as the answer about a name": func() bool {
-				c, err := dial("udp", nameServer.String(), nil)
+				c, err := call("udp", nameServer.String(), nil)
 				ok(t, err)
 				defer func() { _ = c.Close() }()
 				_, err = c.Write([]byte("names"))
@@ -798,7 +798,7 @@ func TestBesideAnExitOnLinux(t *testing.T) {
 		}
 		g.take(f)
 		_ = f.connects(t).Close()
-		c, err := dial("udp", "1.1.1.1:53", nil)
+		c, err := call("udp", "1.1.1.1:53", nil)
 		ok(t, err)
 		defer func() { _ = c.Close() }()
 		_, err = c.Write([]byte("names"))
@@ -869,7 +869,7 @@ func TestSomebodyAsks(t *testing.T) {
 	if os.Getenv("ASKS") == "" {
 		t.Skip("another test starts it")
 	}
-	c, err := dial("tcp", site, nil)
+	c, err := call("tcp", site, nil)
 	ok(t, err)
 	_, _ = c.Write([]byte("hello"))
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -941,7 +941,7 @@ func TestTheNextTunnelTakesOverOnLinux(t *testing.T) {
 					return
 				default:
 				}
-				if c, err := dial("udp", "203.0.113.5:4444", nil); err == nil {
+				if c, err := call("udp", "203.0.113.5:4444", nil); err == nil {
 					if _, err := c.Write([]byte("here")); err == nil {
 						n++
 					}

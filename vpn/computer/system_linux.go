@@ -33,6 +33,7 @@ import (
 type linux struct {
 	fire   firewall
 	names  names
+	seats  seats
 	isLeft bool
 }
 
