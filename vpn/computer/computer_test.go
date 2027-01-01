@@ -7,6 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,12 +142,24 @@ func TestWhatStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.On = true
-	if err := errors.Join(first.save(), rest(folder)); err != nil {
+	first.On, first.Place, first.For, first.Month, first.Before = true, "de-frankfurt", "501", codeOne, []string{codeTwo}
+	// One that could not be read, from an earlier time.
+	aside := memoryOf(folder) + ".20270101T000000"
+	if err := errors.Join(first.save(), os.WriteFile(aside, []byte(codeOne), 0o600), rest(folder)); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := remember(memoryOf(folder)); err != nil || again.Number != first.Number || again.On {
-		t.Error("it is another computer now, or on", err)
+	if b, err := os.ReadFile(memoryOf(folder)); err != nil || string(b) != `{"number":"`+first.Number+`"}` {
+		t.Errorf("more than the number stays: %s %v", b, err)
+	}
+	if all, err := os.ReadDir(folder); err != nil || len(all) != 1 {
+		t.Error(all, err)
+	}
+	again, err := remember(memoryOf(folder))
+	if err != nil || again.Number != first.Number || again.On || again.public() == nil || bytes.Equal(again.Key, first.Key) {
+		t.Error("it is another computer now, or on, or has its old key", err)
+	}
+	if once, err := remember(memoryOf(folder)); err != nil || !bytes.Equal(once.Key, again.Key) {
+		t.Error("the new key is not kept", err)
 	}
 }
 
@@ -184,6 +200,17 @@ func TestPulse(t *testing.T) {
 	if p.isLost(counters{sent: 400}, begun.Add(4000*time.Second)) || p.isLost(counters{sent: 600}, begun.Add(4005*time.Second)) {
 		t.Error("lost after a sleep")
 	}
+	// Who looks for another computer may take that long too, and nobody has answered meanwhile.
+	p = pulse{}
+	p.isLost(counters{}, begun)
+	p.isLost(counters{sent: 200}, begun.Add(5*time.Second))
+	p.isLost(counters{sent: 400}, begun.Add(15*time.Second))
+	if !p.isLost(counters{sent: 400}, begun.Add(25*time.Second)) || !p.isLost(counters{sent: 600}, begun.Add(45*time.Second)) {
+		t.Error("well again without an answer")
+	}
+	if p.isLost(counters{sent: 800, received: 92}, begun.Add(65*time.Second)) {
+		t.Error("lost after an answer")
+	}
 }
 
 func TestAnswersOfOurServer(t *testing.T) {
@@ -223,6 +250,22 @@ func TestAnswersOfOurServer(t *testing.T) {
 	}
 	if got, err := readSession(201, []byte(with("ch-zurich", "../x")), "de-frankfurt"); err != nil || got.place != "de-frankfurt" {
 		t.Error("a place that is none", got.place, err)
+	}
+	// The other end is on the internet, never a device in the network of this computer.
+	var at string
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, with("203.0.113.9:51820", at)) }))
+	defer web.Close()
+	s := newServer(web.URL, new(net.Dialer).DialContext)
+	for address, want := range map[string]error{
+		"203.0.113.9:51820": nil, "[2001:db8::1]:51820": nil,
+		"192.168.1.1:53": NoAnswer, "10.66.0.1:51820": NoAnswer, "100.64.0.1:51820": NoAnswer, "127.0.0.1:22": NoAnswer, "169.254.169.254:80": NoAnswer,
+		"224.0.0.251:5353": NoAnswer, "255.255.255.255:67": NoAnswer, "0.0.0.0:53": NoAnswer, "[::1]:22": NoAnswer, "[fe80::1]:53": NoAnswer, "[fd00::1]:53": NoAnswer,
+		"[::ffff:192.168.1.1]:53": NoAnswer,
+	} {
+		at = address
+		if got, err := s.session(t.Context(), who{}, "de-frankfurt", ""); !errors.Is(err, want) {
+			t.Errorf("%s: %v %v, not %v", at, got.at, err, want)
+		}
 	}
 }
 

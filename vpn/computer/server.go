@@ -22,6 +22,8 @@ type server struct {
 	base string
 	web  *http.Client
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// isOut: the other end may be there. Only a test has it in the same computer.
+	isOut func(netip.Addr) bool
 
 	mu sync.Mutex
 	// known are its addresses by name. While nobody is at the other end of the tunnel no name server answers.
@@ -45,7 +47,7 @@ var placeName = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]{1,20}){0,4}$`)
 
 // newServer asks over the connections that dial makes: they go past the tunnel.
 func newServer(base string, dial func(ctx context.Context, network, address string) (net.Conn, error)) *server {
-	s := &server{base: strings.TrimSuffix(base, "/"), dial: dial, known: map[string][]string{}}
+	s := &server{base: strings.TrimSuffix(base, "/"), dial: dial, known: map[string][]string{}, isOut: isOut}
 	s.web = &http.Client{
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{DialContext: s.reach, ForceAttemptHTTP2: true, IdleConnTimeout: 30 * time.Second,
@@ -74,9 +76,6 @@ func (s *server) reach(ctx context.Context, network, address string) (net.Conn, 
 	if err == nil {
 		err = errors.New("no address is known for it")
 	}
-	s.mu.Lock()
-	delete(s.known, host) // it may have moved
-	s.mu.Unlock()
 	return nil, err
 }
 
@@ -174,7 +173,11 @@ func (s *server) session(ctx context.Context, me who, place, question string) (s
 	if err != nil {
 		return session{}, err
 	}
-	return readSession(status, answer, place)
+	got, err := readSession(status, answer, place)
+	if err == nil && !s.isOut(got.at.Addr()) {
+		return session{}, NoAnswer // in this network nobody is asked because of an answer from outside
+	}
+	return got, err
 }
 
 func (s *server) ask(ctx context.Context, method, path string, body []byte, number string) (int, []byte, error) {
@@ -191,8 +194,12 @@ func (s *server) ask(ctx context.Context, method, path string, body []byte, numb
 	answer, err := s.web.Do(r)
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, nil, ctx.Err()
+			return 0, nil, errors.Join(ServiceDown, ctx.Err())
 		}
+		// It may have moved, and a network with a page to sign in gives its own address for every name.
+		s.mu.Lock()
+		s.known = map[string][]string{}
+		s.mu.Unlock()
 		return 0, nil, errors.Join(ServiceDown, err)
 	}
 	defer func() { _ = answer.Body.Close() }()

@@ -1,14 +1,19 @@
 package computer
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -60,27 +65,33 @@ func dig(t *testing.T) *far {
 
 func (f *far) send(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) {
 	f.t.Helper()
-	b := make([]byte, 16+40)
-	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
-	ip, tcp := header.IPv4(b[16:]), header.TCP(b[36:])
-	ip.Encode(&header.IPv4Fields{TotalLength: 40, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
-	ip.SetChecksum(^ip.CalculateChecksum())
-	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: 7, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
-	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, 20)))
-	if _, err := f.tun.Write([][]byte{b}, 16); err != nil {
+	if _, err := f.tun.Write([][]byte{append(make([]byte, 16), segment(from, to, flags, ack)...)}, 16); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
-// comes waits for a packet of this computer that begins a connection, or takes one.
-func (f *far) comes(flags header.TCPFlags, within time.Duration) header.IPv4 {
+// segment is a packet of TCP with nothing in it.
+func segment(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) []byte {
+	b := make([]byte, 40)
+	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
+	ip, tcp := header.IPv4(b), header.TCP(b[20:])
+	ip.Encode(&header.IPv4Fields{TotalLength: 40, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
+	ip.SetChecksum(^ip.CalculateChecksum())
+	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: 7, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
+	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, 20)))
+	return b
+}
+
+// comes waits for a packet of this computer that begins a connection with this address (or with any), or takes one. macOS has
+// connections of its own all the time.
+func (f *far) comes(to netip.Addr, flags header.TCPFlags, within time.Duration) header.IPv4 {
 	for end := time.After(within); ; {
 		select {
 		case <-end:
 			return nil
 		case b := <-f.came:
 			ip := header.IPv4(b)
-			if b[0]>>4 == 4 && ip.Protocol() == uint8(header.TCPProtocolNumber) && header.TCP(ip.Payload()).Flags()&(header.TCPFlagSyn|header.TCPFlagAck) == flags {
+			if b[0]>>4 == 4 && (!to.IsValid() || ip.DestinationAddress().As4() == to.As4()) && ip.Protocol() == uint8(header.TCPProtocolNumber) && header.TCP(ip.Payload()).Flags()&(header.TCPFlagSyn|header.TCPFlagAck) == flags {
 				return ip
 			}
 		}
@@ -103,7 +114,7 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 	isLetIn := func() bool {
 		port++ // a new connection each time
 		f.send(netip.AddrPortFrom(stranger, port), at, header.TCPFlagSyn, 0)
-		return f.comes(header.TCPFlagSyn|header.TCPFlagAck, time.Second) != nil
+		return f.comes(stranger, header.TCPFlagSyn|header.TCPFlagAck, time.Second) != nil
 	}
 	if isLetIn() {
 		t.Error("before anything goes into the tunnel, the other end comes in")
@@ -125,7 +136,7 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 		}
 		done <- err
 	}()
-	if ask := f.comes(header.TCPFlagSyn, 4*time.Second); ask != nil {
+	if ask := f.comes(site.Addr(), header.TCPFlagSyn, 4*time.Second); ask != nil {
 		tcp := header.TCP(ask.Payload())
 		f.send(site, netip.AddrPortFrom(f.r.own, tcp.SourcePort()), header.TCPFlagSyn|header.TCPFlagAck, tcp.SequenceNumber()+1)
 	}
@@ -139,6 +150,95 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 	}
 	if !isLetIn() {
 		t.Error("the test does not see it when somebody comes in")
+	}
+}
+
+// Another program of the system asks for the card, and does not get out there. This service does.
+func TestOnAMacOnlyTheServiceGetsOut(t *testing.T) {
+	f := dig(t)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	d := net.Dialer{Timeout: 8 * time.Second, Control: f.m.tie(f.r.card)}
+	if c, err := d.Dial("tcp4", "1.1.1.1:443"); !errors.Is(err, unix.ECONNREFUSED) {
+		t.Error("another program of the system gets out at the card: ", c, err)
+	}
+	if err := unix.Setegid(group); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Setegid(0) }()
+	c, err := d.Dial("tcp4", "1.1.1.1:443")
+	if err != nil {
+		t.Fatal("the service does not get out at the card: ", err)
+	}
+	_ = c.Close()
+}
+
+// An address that is in no network of this computer: the other end could pretend to have it.
+func TestOnAMacNobodyAnswersForAnotherNetwork(t *testing.T) {
+	f := dig(t)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	const outside = "203.0.113.9" // the last one, and it has to come
+	came := map[string]bool{}
+	for _, address := range []string{"10.88.1.1", "192.168.222.1", "172.30.1.1", "100.99.1.1", outside} {
+		if c, err := net.DialTimeout("tcp4", address+":80", 300*time.Millisecond); err == nil {
+			t.Error("somebody answers at ", address)
+			_ = c.Close()
+		}
+	}
+	for !came[outside] {
+		ip := f.comes(netip.Addr{}, header.TCPFlagSyn, 3*time.Second)
+		if ip == nil {
+			t.Fatal("nothing comes to the other end")
+		}
+		came[ip.DestinationAddress().String()] = true
+	}
+	for address := range came {
+		if netip.MustParseAddr(address).IsPrivate() || address == "100.99.1.1" {
+			t.Error("the other end is asked for ", address)
+		}
+	}
+}
+
+// The name servers of the network are still known while ours come first.
+func TestOnAMacTheNameServersOfTheNetwork(t *testing.T) {
+	f := dig(t)
+	before := f.m.nameServers(f.r.card)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	if now := f.m.nameServers(f.r.card); len(before) == 0 || !slices.Equal(now, before) {
+		t.Errorf("before %v, now %v", before, now)
+	}
+}
+
+// The service ended before it knew its token: the next start gives it back all the same.
+func TestOnAMacATokenThatNobodyHasKept(t *testing.T) {
+	f := dig(t)
+	c := exec.Command("/sbin/pfctl", "-E")
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(c.Process.Pid)
+	said, err := output("", "/sbin/pfctl", "-s", "References")
+	if err != nil || tokenOf(pid) == "" {
+		t.Fatalf("no token of %s: %v\n%s", pid, err, said)
+	}
+	next := &mac{left: filepath.Join(t.TempDir(), "firewall"), isLeft: true}
+	if err := errors.Join(write(next.left, []byte(asked+pid)), next.release()); err != nil {
+		t.Fatal(err)
+	}
+	if tokenOf(pid) != "" {
+		t.Error("its token is still there")
+	}
+	// The one that is on has its own.
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(f.m.left); err != nil || f.m.token == "" || string(kept) != f.m.token || !f.m.holds(f.r) {
+		t.Errorf("%q, not %q: %v", kept, f.m.token, err)
 	}
 }
 
@@ -164,16 +264,20 @@ func TestOnAMacTheRulesGoWithoutTheFile(t *testing.T) {
 	}
 }
 
-func TestOnAMacSomebodyChangesTheFirewall(t *testing.T) {
+func TestOnAMacSomebodyChangesIt(t *testing.T) {
 	f := dig(t)
 	if err := f.m.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	for what, args := range map[string][]string{"it is off": {"-d"}, "our rules are gone": {"-a", anchor, "-F", "rules"}} {
+	for what, one := range map[string][]string{
+		"the firewall is off": {"", "/sbin/pfctl", "-d"},
+		"our rules are gone":  {"", "/sbin/pfctl", "-a", anchor, "-F", "rules"},
+		"the names are gone":  {"remove " + names + "\n", "/usr/sbin/scutil"},
+	} {
 		if !f.m.holds(f.r) {
 			t.Fatal("nobody has changed anything, and it does not hold")
 		}
-		if err := run("", "/sbin/pfctl", args...); err != nil {
+		if err := run(one[0], one[1], one[2:]...); err != nil {
 			t.Fatal(err)
 		}
 		if f.m.holds(f.r) {
