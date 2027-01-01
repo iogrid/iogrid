@@ -388,6 +388,37 @@ func TestWhoIsAtTheOtherEnd(t *testing.T) {
 	}
 }
 
+func TestSomebodyKnocksAndGoes(t *testing.T) {
+	socket := socketIn(t.TempDir())
+	l, err := listen(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	ended := make(chan error, 1)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				ended <- err
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	for range 2000 {
+		c, err := dial(t.Context(), socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+	}
+	_ = l.Close()
+	if err := <-ended; !errors.Is(err, net.ErrClosed) {
+		t.Error("the pipe has ended by itself: ", err)
+	}
+}
+
 func TestPrivateIsForTheSystemAlone(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "a", "b")
 	if err := private(folder); err != nil {

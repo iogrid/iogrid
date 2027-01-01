@@ -95,7 +95,7 @@ While it is on, all is as on a Mac, with these differences:
 
 | | |
 |---|---|
-| How the internet comes back | The card, its routes and name servers, and the filters hang on the process of the service. Windows takes them away when that ends, in whatever way. There is nothing to empty at the next start |
+| How the internet comes back | The card, its routes and name servers, and the filters hang on the process of the service. Windows takes them away when that ends, in whatever way. There is nothing to empty at the next start. So when somebody ends the service by force, this computer is at its own address for about two seconds, until the service has come again and is on |
 | What may go past | the service itself, and ioGrid's program: each known by its file and its account together. Nothing else of the system |
 | Other network cards | closed too. With cable and Wi-Fi at once nothing goes out at the other one |
 | Names | asked in the tunnel. Windows would ask the name servers of all cards at the same time; the others are closed for that, also over https |

@@ -30,7 +30,21 @@ func listen(socket string) (net.Listener, error) {
 		return nil, err
 	}
 	// Without room in the pipe a word waits until the other side reads it: two that speak at the same time would both wait.
-	return (&namedpipe.ListenConfig{SecurityDescriptor: d, InputBufferSize: 4096, OutputBufferSize: 4096}).Listen(socket)
+	l, err := (&namedpipe.ListenConfig{SecurityDescriptor: d, InputBufferSize: 4096, OutputBufferSize: 4096}).Listen(socket)
+	return door{l}, err
+}
+
+type door struct{ net.Listener }
+
+// Accept: whoever knocked and has gone already is nobody. As a fault each of them would cost the next one some time, and a
+// line in the log.
+func (d door) Accept() (net.Conn, error) {
+	for {
+		c, err := d.Listener.Accept()
+		if !errors.Is(err, windows.ERROR_BROKEN_PIPE) {
+			return c, err
+		}
+	}
 }
 
 // dial lets the service see who asks, and do nothing in their name.
