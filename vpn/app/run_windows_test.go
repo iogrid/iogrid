@@ -226,6 +226,18 @@ func TestWindow(t *testing.T) {
 	script("fetch('here')")
 	until(t, "a word of the page, which is still there", func() bool { return count("GET /here") > here })
 
+	// The screen gets another scale: Windows says how large the window is to be, and the page fills it.
+	to := rect{20, 20, 500, 420}
+	w.desk.now(func() {
+		_, _, _ = sendMessage.Call(uintptr(w.hwnd), wmDpiChanged, 144|144<<16, uintptr(unsafe.Pointer(&to)))
+		var whole, inside, page rect
+		_, _, _ = user32.NewProc("GetWindowRect").Call(uintptr(w.hwnd), uintptr(unsafe.Pointer(&whole)))
+		_, _, _ = getClientRect.Call(uintptr(w.hwnd), uintptr(unsafe.Pointer(&inside)))
+		if err := w.controller.call(5, uintptr(unsafe.Pointer(&page))); err != nil || whole != to || page != inside { // get_Bounds
+			t.Error("another scale: ", whole, inside, page, err)
+		}
+	})
+
 	// An open window goes to what was asked for, and there is still one.
 	first, pages := w.hwnd, count("GET /")
 	if !w.open("#places") {
@@ -276,6 +288,21 @@ func TestOwnerOfAConnection(t *testing.T) {
 	}
 	_, _ = mine.Close(), c.Close()
 	until(t, "the end of the connection", func() bool { _, err := processOf(from, to); return err != nil })
+	// The list has each one as soon as it is there.
+	for n := range 300 {
+		mine, err := net.Dial("tcp4", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !isMine(c) {
+			t.Fatal("not the one of connection ", n)
+		}
+		_, _ = mine.Close(), c.Close()
+	}
 }
 
 func TestBrowsers(t *testing.T) {

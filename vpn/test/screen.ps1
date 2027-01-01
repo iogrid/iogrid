@@ -31,10 +31,22 @@ function AtScreen($who, $command, $seconds) {
     $code = $(if ($lines.Count -and $lines[-1] -match '^exit (-?\d+)') { [int]$Matches[1] } else { 'none' })
     [pscustomobject]@{ code = $code; lines = @($lines | Where-Object { $_ -notmatch '^exit ' }) }
 }
+# How busy the computer is, and with what.
+function Busy {
+    $cpus = [Environment]::ProcessorCount
+    $was = @{}; Get-Process | ForEach-Object { $was[$_.Id] = $_.TotalProcessorTime.TotalSeconds }
+    Start-Sleep 2
+    $now = Get-Process | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Part = [int](($_.TotalProcessorTime.TotalSeconds - $was[$_.Id]) * 50 / $cpus) } } | Sort-Object Part -Descending
+    "busy: $(($now | Measure-Object Part -Sum).Sum) % of $cpus processors, $(($now | Select-Object -First 3 | ForEach-Object { "$($_.Name) $($_.Part)" }) -join ', ')"
+}
 function Stage($name, $seconds = 400, $package = '') {
     $r = AtScreen 'person' "`"$shell`" -NoProfile -ExecutionPolicy Bypass -File $dir\test\at-the-screen.ps1 $name $package" $seconds
     Hide $r.lines | ForEach-Object { Write-Output $_ }
-    if ($r.code -ne 0) { Write-Output "WRONG the stage '$name' ends with $($r.code)" }
+    if ($r.code -ne 0) {
+        Write-Output "WRONG the stage '$name' ends with $($r.code)"
+        Say "LOOK $(Busy)"
+        Show (Get-Process | Where-Object { $_.SessionId -eq (Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -Last 1).SessionId } | ForEach-Object { "$($_.Name) $($_.Id) since $($_.StartTime.ToString('HH:mm:ss')), answers: $($_.Responding)" }) 60
+    }
 }
 function Apps { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue) }
 function Gone { for ($i = 0; $i -lt 40 -and (Apps).Count; $i++) { Start-Sleep -Milliseconds 500 }; -not (Apps).Count }

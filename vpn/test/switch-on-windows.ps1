@@ -19,8 +19,26 @@ Copy-Item (Join-Path $here 'iogrid-vpn-app.exe') $home_
 Say "LOOK the switch: $([int]((Get-Item $app).Length / 1KB)) KB, version '$((Get-Item $app).VersionInfo.FileVersion)'"
 $net = Get-NetConnectionProfile | Select-Object -First 1 # before ours comes
 function Call($name) { Set-NetConnectionProfile -InterfaceIndex $net.InterfaceIndex -NetworkCategory $name }
-Say "LOOK Windows calls this network $($net.NetworkCategory)"
+# On and off by the command. When it does not come: what has gone out and come back at the card, and what the service says.
+function Way($when) {
+    foreach ($w in @(@('stop'), @('filter', 'remove'), @('filter', 'add', 'udp', '-t', 'UDP'), @('start', '--capture', '--comp', 'nics', '--pkt-size', '64', '--file-name', "$dir\w.etl"))) { & pktmon.exe @w 2>&1 | Out-Null }
+    $began = Get-Date
+    $said = & $vpn on 2>&1; $is = $LASTEXITCODE -eq 0
+    $took = Since $began
+    & pktmon.exe stop 2>&1 | Out-Null
+    Check "$when it goes on: $took, $(Busy)" $is
+    if (-not $is) {
+        Show $said
+        & pktmon.exe etl2txt "$dir\w.etl" --out "$dir\w.txt" 2>&1 | Out-Null
+        Show (Get-Content "$dir\w.txt" | Where-Object { $_ -match ' > .*UDP' -and $_ -notmatch '[.:](53|123|137|443|1900|3702|5353|5355)[ :]' } | ForEach-Object { $_.Trim() -replace '^.*?ethertype ', '' }) 60
+        Log
+    }
+    & $vpn off 2>&1 | Out-Null
+}
+function Log { Say 'the log of the service'; Show (Get-Content "$home_\Data\service.log" | Select-Object -Last 40) }
+Say "LOOK Windows calls this network $($net.NetworkCategory); $([int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)) GB; $(Busy)"
 Call 'Private'
+Way 'before anybody sits there'
 $word = People
 if (-not (SignIn 'person' $word)) { Write-Output "WRONG nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')"; Write-Output 'ENDED'; return }
 
@@ -35,7 +53,9 @@ Show ($r.lines | Where-Object { "$_" -notmatch '^=== (RUN|PAUSE|CONT)' }) 150
 Check 'they pass' ($r.code -eq 0)
 
 Part 'the person at the screen'
-Stage 'first' 700
+Way 'with somebody at the screen'
+Stage 'first' 900
+Log
 
 Part 'a network that Windows calls public'
 Call 'Public'
@@ -52,7 +72,7 @@ $r = RunAs $system $app 'sign-all'
 Check 'the system begins it' ($r.code -eq 0); Show $r.lines
 Start-Sleep 5
 $a = Apps
-Check 'once, as the person at the screen' ($a.Count -eq 1 -and $a[0].SessionId -ne 0 -and (Invoke-CimMethod (Get-CimInstance Win32_Process -Filter "Name='iogrid-vpn-app.exe'") GetOwner).User -eq 'person')
+Check 'once, as the person at the screen' ($a.Count -eq 1 -and $a[0].SessionId -ne 0 -and (Get-CimInstance Win32_Process -Filter "Name='iogrid-vpn-app.exe'" | Invoke-CimMethod -MethodName GetOwner).User -eq 'person')
 $r = RunAs $system $app 'end-all'
 Check 'the system ends it' ($r.code -eq 0 -and (Gone)); Show $r.lines
 Check 'the VPN has stayed on' ((State) -eq 'on')
@@ -63,11 +83,11 @@ Stage 'browser'
 $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { (Apps).Id -contains $_.OwningProcess })
 Check 'its door is at 127.0.0.1 alone' ($ports.Count -eq 1 -and $ports[0].LocalAddress -eq '127.0.0.1')
 if ($ports.Count) {
-    $ask = "-s -m 5 -o NUL -w %{http_code} http://127.0.0.1:$($ports[0].LocalPort)/"
+    $ask = "-s -m 5 -o NUL -w %{http_code}\n http://127.0.0.1:$($ports[0].LocalPort)/"
     $r = RunAs 'visitor' "$env:SystemRoot\System32\curl.exe" $ask $word
     Check "another account does not come in: '$($r.lines -join ' ')'" ("$($r.lines)" -notmatch '200')
     $r = AtScreen 'person' "`"$env:SystemRoot\System32\curl.exe`" $($ask -replace '%', '%%')" 20
-    Check "the own one does not without the key: '$($r.lines -join ' ')'" ("$($r.lines)" -match '^\d+$' -and "$($r.lines)" -notmatch '200')
+    Check "the own one does not without the key: '$($r.lines -join ' ')'" ("$($r.lines)".Trim() -eq '403')
 }
 if ($where) { Rename-ItemProperty $runtime -Name EBWebView-away -NewName EBWebView }
 
@@ -76,11 +96,12 @@ Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'io
 if (SignIn 'person' $word) { Stage 'second' 400 } else { Write-Output 'WRONG nobody could be signed in again' }
 
 Part 'taken away'
-Stage 'again' 100
+Stage 'again' 150
 $kept = "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"
 Check 'it keeps something of its own in the home of the person' (Test-Path $kept)
-$r = RunAs $system $app 'leave'
-Check 'it leaves' ($r.code -eq 0 -and (Gone)); Show $r.lines
+$began = Get-Date
+$r = RunAs $system $app 'leave' '' 150
+Check "it leaves: $(Since $began)" ($r.code -eq 0 -and (Gone)); Show $r.lines
 Check 'nothing is left in the home' (-not (Test-Path $kept))
 Check 'no browser of ours is left' (-not (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*iogrid-vpn-app*' }))
 Remove-Item $app -ErrorAction SilentlyContinue

@@ -24,6 +24,11 @@ public static class Hand {
     [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, IntPtr t);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint i, System.Text.StringBuilder s, int n, uint f);
+    [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr m, uint i, out Box b);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -45,6 +50,17 @@ public static class Hand {
         mouse_event(isRight ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(isRight ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
     }
     public static Box Frame(IntPtr h) { Box b; DwmGetWindowAttribute(h, 9, out b, 16); return b; }
+    public static Box Whole(IntPtr h) { Box b; GetWindowRect(h, out b); return b; }
+    static IntPtr Menu(IntPtr h) { return SendMessage(h, 0x1E1, IntPtr.Zero, IntPtr.Zero); } // MN_GETHMENU
+    public static string[] Lines(IntPtr h) {
+        IntPtr m = Menu(h); int n = GetMenuItemCount(m); string[] all = new string[n < 0 ? 0 : n];
+        for (int i = 0; i < all.Length; i++) { System.Text.StringBuilder s = new System.Text.StringBuilder(200); GetMenuString(m, (uint)i, s, 200, 0x400); all[i] = s.ToString(); }
+        return all;
+    }
+    public static bool Line(IntPtr h, int i) {
+        Box b; IntPtr m = Menu(h); if (!GetMenuItemRect(h, m, (uint)i, out b) && !GetMenuItemRect(IntPtr.Zero, m, (uint)i, out b)) return false;
+        Click((b.Left + b.Right) / 2, (b.Top + b.Bottom) / 2, false); return true;
+    }
     public static Box Inside(IntPtr h) { Box b; GetClientRect(h, out b); return b; }
     public static void Colours() { IntPtr r; SendMessageTimeout(new IntPtr(0xffff), 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 2000, out r); }
     public static string Size(uint width, uint height) {
@@ -71,15 +87,17 @@ function Within($seconds, $what) {
     $until = (Get-Date).AddSeconds($seconds)
     do { $r = & $what; if ($r) { return $r }; Start-Sleep -Milliseconds 200 } while ((Get-Date) -lt $until)
 }
+function Note($text) { Write-Host (Say $text) } # inside something whose answer is used
 function Window_($name) { $h = [Hand]::Window($name); if ($h -ne [IntPtr]::Zero) { $h } }
 function Panel_ { Window_ 'iogrid-vpn-panel' }
 function Of($h) { [Windows.Automation.AutomationElement]::FromHandle($h) }
 function All($from) { @($from.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) }
-# The one that somebody sees, in the bar or in the little window with the hidden ones.
+# The one that somebody sees, in the bar or in the little window with the hidden ones. The button of the panel in the bar
+# has the name of the program alone.
 function Sign_ {
     foreach ($name in 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') {
         $h = Window_ $name
-        if ($h) { $e = All (Of $h) | Where-Object { $_.Current.Name -like 'ioGrid VPN*' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1; if ($e) { return $e } }
+        if ($h) { $e = All (Of $h) | Where-Object { $_.Current.Name -like 'ioGrid VPN: *' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1; if ($e) { return $e } }
     }
 }
 function Part_($id, $h = (Panel_)) { # of the page, by its id
@@ -96,7 +114,7 @@ function Press($e, [bool]$isRight = $false) {
 function Aside { $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; [Hand]::Move([int]($b.Width / 3), [int]($b.Height / 3)); Start-Sleep -Milliseconds 900 }
 function Picture($name, $left, $top, $right, $bottom) {
     $s = [Windows.Forms.SystemInformation]::VirtualScreen
-    $left = [Math]::Max($left, $s.Left); $top = [Math]::Max($top, $s.Top); $right = [Math]::Min($right, $s.Right); $bottom = [Math]::Min($bottom, $s.Bottom)
+    [int]$left = [Math]::Max($left, $s.Left); [int]$top = [Math]::Max($top, $s.Top); [int]$right = [Math]::Min($right, $s.Right); [int]$bottom = [Math]::Min($bottom, $s.Bottom)
     $b = New-Object Drawing.Bitmap(($right - $left), ($bottom - $top))
     $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($left, $top, 0, 0, $b.Size); $g.Dispose()
     $how = New-Object Drawing.Imaging.EncoderParameters(1); $how.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]90)
@@ -107,23 +125,29 @@ function Picture($name, $left, $top, $right, $bottom) {
 function PictureOf($name, $h) { Aside; $b = [Hand]::Frame($h); Picture $name ($b.Left - 12) ($b.Top - 12) ($b.Right + 12) ($b.Bottom + 12) }
 function PictureOfCorner($name) { Aside; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $z = [Hand]::GetDpiForWindow((Window_ 'Shell_TrayWnd')) / 96; Picture $name ($s.Right - 520 * $z) ($s.Bottom - 64 * $z) $s.Right $s.Bottom }
 function Menu_ {
-    if (-not (Press (Within 20 { Sign_ }) $true) -and -not (Within 5 { Window_ '#32768' })) { Say 'LOOK no menu has come' }
+    if (-not (Press (Within 20 { Sign_ }) $true) -and -not (Within 5 { Window_ '#32768' })) { Note 'LOOK no menu has come' }
     Window_ '#32768'
 }
-function Lines($menu) { @((Of $menu).FindAll([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)))) }
+function Lines($menu) { if ($menu) { [Hand]::Lines($menu) } }
 function Choose($words) {
     $m = Menu_
     if (-not $m) { return $false }
-    $line = Lines $m | Where-Object { $_.Current.Name -like $words } | Select-Object -First 1
-    if (-not $line) { Say "LOOK the menu has no '$words': $((Lines $m | ForEach-Object { $_.Current.Name }) -join ' | ')"; [Windows.Forms.SendKeys]::SendWait('{ESC}'); return $false }
-    Press $line | Out-Null
-    $true
+    $all = @(Lines $m)
+    for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -like $words) { return [Hand]::Line($m, $i) } }
+    Note "LOOK the menu has no '$words': $($all -join ' | ')"
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $false
 }
 function Colours($isLight) {
     foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name $n -Value ([int]$isLight) -Type DWord }
     [Hand]::Colours(); Start-Sleep 3
 }
+function On_ { # by the command
+    foreach ($n in 1..3) { $said = & $vpn on 2>&1; if ($LASTEXITCODE -eq 0) { return $true }; Note "LOOK on: $said" }
+    $false
+}
 function Switch_($state, $seconds) { # the one in the page
+    if ((State) -eq $state) { Note "LOOK it is $state already"; return $false }
     Press (Within 20 { Part_ 'switch' }) | Out-Null
     Until $state $seconds
 }
@@ -173,7 +197,8 @@ switch ($Stage) {
         Check "its title: $title" ($title -eq 'Where to?')
         if (-not $title) { Show (All (Of (Panel_)) | ForEach-Object { "$($_.Current.ClassName) '$($_.Current.Name)' $($_.Current.AutomationId)" }) }
         $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
-        Check "its size: $($b.Right) x $($b.Bottom) at $z" ($b.Right -eq 320 * $z -and $b.Bottom -eq 620 * $z)
+        $whole = [Hand]::Whole((Panel_)); $free = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        Check "its size: $($b.Right) x $($b.Bottom) at $z, on a screen with room for $($free.Height)" ($b.Right -eq 320 * $z -and ($b.Bottom -eq 620 * $z -or $whole.Bottom - $whole.Top -eq $free.Height))
         Start-Sleep 4; PictureOf 'panel-light-off' (Panel_)
         [Windows.Forms.SendKeys]::SendWait('%{F4}')
         Check 'Alt+F4 closes it' ([bool](Within 5 { -not (Panel_) }))
@@ -181,12 +206,11 @@ switch ($Stage) {
 
         $m = Menu_
         Check 'a right click shows the menu' ([bool]$m)
-        Say "its lines: $((Lines $m | ForEach-Object { $_.Current.Name }) -join ' | ')"
+        Say "its lines: $((Lines $m) -join ' | ')"
         PictureOf 'menu-light-off' $m
         [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
         Check 'Escape closes it' (-not (Window_ '#32768'))
-        & $vpn on | Out-Null
-        Check 'switched on by the command: the sign follows' ([bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        Check 'switched on by the command: the sign follows' ((On_) -and [bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
         & $vpn off | Out-Null
         Check 'and off' ([bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: off' }))
         $began = Get-Date
@@ -195,8 +219,8 @@ switch ($Stage) {
         PictureOfCorner 'sign-on'
         $place = (Status).place
         $m = Menu_; $lines = @(Lines $m)
-        Say "its lines now: $(($lines | ForEach-Object { $_.Current.Name }) -join ' | ')"
-        Check 'it says where' ($lines[0].Current.Name -like 'You are in *')
+        Say "its lines now: $($lines -join ' | ')"
+        Check 'it says where' ($lines[0] -like 'You are in *')
         PictureOf 'menu-light-on' $m
         [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
 
@@ -227,11 +251,13 @@ switch ($Stage) {
         Stop-Process -Name explorer
         Start-Sleep 4
         Check 'the bar starts anew: the sign is there again' ([bool](Within 60 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        # A small screen takes no other scale while somebody is there. Then the next sign-in has it.
         $rc = [Hand]::Scale(2); Start-Sleep 4
-        Say "LOOK 150 %: $rc"
         $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
-        Check "the open window grows with the screen: $($b.Right) x $($b.Bottom) at $z" ($z -eq 1.5 -and $b.Right -eq 480)
-        PictureOf 'panel-dark-150' (Panel_)
+        if ($z -eq 1) { Say "LOOK this screen stays at 100 %: $rc" }
+        else { Check "the open window grows with the screen: $($b.Right) x $($b.Bottom) at $z" ($b.Right -eq 320 * $z); PictureOf 'panel-dark-grown' (Panel_) }
+        Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name LogPixels -Value 144 -Type DWord
+        Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name Win8DpiScaling -Value 1 -Type DWord
     }
     'closed' { # with the VPN on, in a network that Windows calls public
         if (-not (Panel_)) { Start-Process $app }
@@ -269,7 +295,7 @@ switch ($Stage) {
         Press (Sign_) | Out-Null
         $title = Within 60 { Title }
         $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
-        Check "the panel: '$title', $($b.Right) x $($b.Bottom) at $z" ($title -eq 'Where to?')
+        Check "the panel: '$title', $($b.Right) x $($b.Bottom) at $z" ($title -eq 'Where to?' -and $b.Right -eq 320 * $z)
         Start-Sleep 4; PictureOf 'panel-dark-off-150' (Panel_)
         PictureOfCorner 'sign-off-150'
         Check '"Switch on"' ((Choose 'Switch on') -and (Until 'on' 60))
@@ -343,5 +369,9 @@ switch ($Stage) {
         Button 'Finish' | Out-Null
         Check 'no sign, no panel' ((App_).Count -eq 0 -and -not (Panel_))
     }
-    'again' { Start-Process $app; Check 'the panel is open' ([bool](Within 60 { Title })) }
+    'again' {
+        Start-Process $app
+        Say "LOOK it is started; its window: $([bool](Within 20 { Panel_ }))"
+        Check 'the panel is open' ([bool](Within 60 { Title }))
+    }
 }

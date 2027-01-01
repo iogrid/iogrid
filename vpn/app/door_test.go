@@ -269,7 +269,7 @@ func TestDoorIsClosedToOtherAccounts(t *testing.T) {
 
 func TestDoorClosesWhenNobodyLooks(t *testing.T) {
 	d := newDoor(Panel(pretend()))
-	d.quiet = 300 * time.Millisecond
+	d.quiet = time.Second
 	over := make(chan struct{}, 9)
 	d.closed = func() { over <- struct{}{} }
 	address, err := d.address()
@@ -279,7 +279,7 @@ func TestDoorClosesWhenNobodyLooks(t *testing.T) {
 	c, first := browser(), d.host
 	get(t, c, address)
 	for range 10 {
-		time.Sleep(60 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		if r, _ := get(t, c, "http://"+d.host+"/here"); r.StatusCode != http.StatusOK {
 			t.Fatal("it has closed while somebody looks")
 		}
