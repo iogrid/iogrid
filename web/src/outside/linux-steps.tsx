@@ -83,7 +83,7 @@ const OnTheDesktop = () => (
         />
         <Row
           title="On a computer far away"
-          more="Use the terminal. Over ssh, type sudo in front. The connection ends when the VPN goes on. Restart the computer, and it is back."
+          more="Use the terminal. Over ssh, type sudo in front. It asks first, because the connection ends when the VPN goes on. Restart the computer, and it is back."
         />
         <TakeAway />
       </Rows>

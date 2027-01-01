@@ -94,6 +94,7 @@ describe("the command for Linux", () => {
       const page = await linux();
       expect(page).toHaveTextContent("It is a command today.");
       expect(page).not.toHaveTextContent("Open “ioGrid VPN”");
+      expect(page, "the command of today does not ask").not.toHaveTextContent("It asks first");
       expect(page.querySelector("img")).toBeNull();
       expect(await soon()).toHaveTextContent("A command today, from our signed repository.");
     }
@@ -103,6 +104,7 @@ describe("the command for Linux", () => {
     expect(blocks(page)).toHaveLength(2);
     expect(page).toHaveTextContent("Open “ioGrid VPN” from your programs, and press the switch.");
     expect(page).not.toHaveTextContent("It is a command today");
+    expect(page).toHaveTextContent("It asks first, because the connection ends when the VPN goes on.");
     const words = [...page.textContent!.matchAll(/iogrid-vpn (on|off|places|month|status)\b/g)].map(([, word]) => word);
     expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
     // The picture is there, in the size that the page keeps free for it.
