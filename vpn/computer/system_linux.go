@@ -83,7 +83,7 @@ var anywhere6 = netip.MustParseAddr("2606:4700:4700::1111")
 // card asks the system where it sends what has our mark: the way that there is without our rules.
 func (l *linux) card() (card, error) {
 	for _, to := range []netip.Addr{nameServers[0], anywhere6} {
-		r, err := wayTo(to, mark)
+		r, err := wayTo(to, netlink.RouteGetOptions{Mark: mark})
 		if err != nil {
 			continue
 		}
@@ -100,8 +100,8 @@ func (l *linux) card() (card, error) {
 	return card{}, errNoCard
 }
 
-func wayTo(to netip.Addr, mark uint32) (netlink.Route, error) {
-	r, err := netlink.RouteGetWithOptions(to.AsSlice(), &netlink.RouteGetOptions{Mark: mark})
+func wayTo(to netip.Addr, how netlink.RouteGetOptions) (netlink.Route, error) {
+	r, err := netlink.RouteGetWithOptions(to.AsSlice(), &how)
 	if err == nil && len(r) == 0 {
 		err = unix.ENETUNREACH
 	}
@@ -235,11 +235,13 @@ func ways(r routes, tunnel, account int, from []netip.Prefix) (routes []netlink.
 		// rules the answer does.
 		for _, p := range from {
 			if (family == netlink.FAMILY_V4) == p.Addr().Is4() {
-				rule(family, first+2, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Src = network(p) })
+				rule(family, first+5, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Src = network(p) })
 			}
 		}
 		if family == netlink.FAMILY_V4 { // what ioGrid's program of a person sends began with our address (firewall_linux.go)
 			rule(family, backIn, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Src, n.Tos = network(netip.PrefixFrom(r.own, 32)), returned })
+			// Our address is in the range that ioGrid's program gives to those who go out here, and that one is in from.
+			rule(family, first+4, unix.FR_ACT_TO_TBL, func(n *netlink.Rule) { n.Src, n.Table = network(netip.PrefixFrom(r.own, 32)), table })
 		}
 		rule(family, intoOurs, unix.FR_ACT_TO_TBL, func(n *netlink.Rule) { n.Table = table })
 	}
@@ -402,11 +404,15 @@ func (l *linux) amiss(r routes) error {
 
 // leads: the system itself says that the internet is in the tunnel, and nowhere over IPv6.
 func leads(r routes, tunnel int) bool {
-	way, err := wayTo(nameServers[0], 0)
+	way, err := wayTo(nameServers[0], netlink.RouteGetOptions{})
 	if err != nil || way.LinkIndex != tunnel || !way.Src.Equal(r.own.AsSlice()) {
 		return false
 	}
-	_, err = wayTo(anywhere6, 0)
+	// A connection asks once more when it has its address.
+	if way, err = wayTo(nameServers[0], netlink.RouteGetOptions{SrcAddr: r.own.AsSlice()}); err != nil || way.LinkIndex != tunnel {
+		return false
+	}
+	_, err = wayTo(anywhere6, netlink.RouteGetOptions{})
 	return err != nil
 }
 

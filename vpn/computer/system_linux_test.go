@@ -784,6 +784,36 @@ func TestNobodyFindsTheAddressOnLinux(t *testing.T) {
 	})
 }
 
+// This computer is an exit of ioGrid too: those who go out here have addresses beside ours.
+func TestBesideAnExitOnLinux(t *testing.T) {
+	inItsOwn(t, func(g *ground) {
+		f := g.dig("10.66.77.77", 1)
+		g.take(f)
+		exit, err := tun.CreateTUN(exits, 1420) // ioGrid's program starts only now
+		ok(t, err)
+		defer func() { _ = exit.Close() }()
+		ok(t, put(exits, "10.66.0.1/16"))
+		if g.l.holds(f.r) {
+			t.Error("it does not notice the exit")
+		}
+		g.take(f)
+		_ = f.connects(t).Close()
+		c, err := dial("udp", "1.1.1.1:53", nil)
+		ok(t, err)
+		defer func() { _ = c.Close() }()
+		_, err = c.Write([]byte("names"))
+		if f.comes("udp 10.66.77.77>1.1.1.1:53", 0, time.Second) == nil {
+			t.Error("a question for a name is not in the tunnel: ", err)
+		}
+		guest := segment(netip.MustParseAddrPort("10.66.5.5:40000"), netip.MustParseAddrPort(site), header.TCPFlagSyn, 7, 0, "")
+		_, err = exit.Write([][]byte{append(make([]byte, 16), guest...)}, 16)
+		ok(t, err)
+		if len(g.at("tcp 10.66.5.5>"+site)) == 0 {
+			t.Error("somebody who goes out here does not get out")
+		}
+	})
+}
+
 // What ioGrid's program sends goes out at the card, as a service of the system and as one of a person.
 func TestTheProgramOfIoGridGoesItsOwnWayOnLinux(t *testing.T) {
 	inItsOwn(t, func(g *ground) {
