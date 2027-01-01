@@ -7,7 +7,7 @@ import { ask } from "@/lib/door";
 import { apiUrl } from "@/lib/hosts";
 import { Shot } from "@/outside/cards";
 import { Outside } from "@/outside/frame";
-import { Globe, HowMany, LivePlaces, PlaceList } from "@/outside/world/world";
+import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
 
 export const metadata: Metadata = {
   title: "VPN for the iPhone",
@@ -57,6 +57,7 @@ export default function VpnPage() {
 
         <section className="sec" id="places">
           <h2 className="h1">Where to?</h2>
+          <WhoNeedsWhich />
           <PlaceList />
         </section>
       </LivePlaces>

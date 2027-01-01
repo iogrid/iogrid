@@ -648,6 +648,19 @@ describe("what it may do", () => {
     expect(within(box()).getByRole("link", { name: "My devices" })).toHaveAttribute("href", "/use/vpn");
   });
 
+  it.each<[MachineProgram["uplink"], RegExp | null]>([
+    [{ kind: "home", address: "changing" }, /By the address that this Mac reaches us from, its internet counts as one in a home, and that address changes\./],
+    [{ kind: "datacenter", address: "fixed" }, /its internet counts as one in a data center, and that address stays the same\./],
+    [{ kind: "home", address: "unknown" }, /its internet counts as one in a home\./],
+    [{ kind: "unknown", address: "fixed" }, /does not tell whether it is in a home or in a data center\./],
+    [undefined, null],
+  ])("says what its internet connection counts as: %o", async (uplink, words) => {
+    programs = { [MAC]: program({ uplink }) };
+    await open();
+    if (words) expect(screen.getByTestId("line")).toHaveTextContent(words);
+    else expect(page()).not.toHaveTextContent(/data center|reaches us from/);
+  });
+
   it("names the internet connection, which only the Mac itself changes", async () => {
     await open();
     const line = () => screen.getByTestId("line");
