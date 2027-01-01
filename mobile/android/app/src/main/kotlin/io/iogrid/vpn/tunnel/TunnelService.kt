@@ -81,6 +81,13 @@ object Vpn {
         if (told.value.phase == Phase.OFF) told.value = told.value.copy(problem = why)
     }
 
+    /** The service is gone. Its own last word may not have come through, and nobody may read "Protected" after the end. */
+    internal fun over(last: Report) {
+        running = null
+        toldSeen.value = null
+        told.value = if (last.phase == Phase.OFF) last else Report(place = last.place, arrivals = last.arrivals)
+    }
+
     /** The person has read it. */
     fun forget() {
         told.value = told.value.copy(problem = null)
@@ -172,8 +179,8 @@ class TunnelService : VpnService(), Ground {
     }
 
     override fun onDestroy() {
-        if (Vpn.running === this) Vpn.running = null
         scope.cancel()
+        if (Vpn.running === this) Vpn.over(driver.report.value)
         super.onDestroy()
     }
 

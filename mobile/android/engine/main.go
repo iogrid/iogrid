@@ -79,8 +79,9 @@ func iogridPrepare(number C.int, settings *C.char, sockets *C.int, room C.int) C
 		say("nobody: %v", err)
 		return -1
 	}
+	// With none to let past the VPN, WireGuard would speak into its own tunnel.
 	all := d.Sockets()
-	if len(all) > int(room) {
+	if len(all) == 0 || len(all) > int(room) {
 		return -1
 	}
 	for i, fd := range all {
