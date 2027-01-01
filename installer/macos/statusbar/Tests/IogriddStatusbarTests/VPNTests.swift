@@ -21,12 +21,13 @@ final class VPNTests: XCTestCase {
 
     func testEveryCodeOfTheServiceHasWords() {
         let plain = VPNTrouble("no such code")!
-        for code in ["nobody_there", "no_answer", "share_used", "stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent"] {
+        for code in ["nobody_there", "no_answer", "share_used", "stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent",
+                     "no_month", "month_full", "month_worn_out", "taken_off"] {
             XCTAssertNotEqual(VPNTrouble(code), plain, code)
         }
         XCTAssertEqual(VPNTrouble("broken"), plain)
         XCTAssertNil(VPNTrouble(""))
-        // A month of the iPhone app cannot be brought to a Mac yet, so nobody is sent to buy one there.
+        // Nobody can pay on a Mac yet.
         XCTAssertFalse(VPNTrouble("share_used")!.advice.contains("buy"))
     }
 
@@ -127,6 +128,40 @@ final class VPNTests: XCTestCase {
         vpn.isThere = false
     }
 
+    func testAMonthOfAnotherDevice() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let socket = NSTemporaryDirectory() + "month.sock"
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: program)
+        service.arguments = ["serve", "--socket", socket]
+        try service.run()
+        defer { service.terminate() }
+        let vpn = VPN(socket: socket, here: athens)
+        vpn.isThere = true
+        vpn.isOpen = true
+        defer { vpn.isThere = false }
+        until("it has no month") { vpn.status?.devices == 0 }
+
+        vpn.enter("7K3M")
+        until("no month has this code") { !vpn.month.isAsking }
+        XCTAssertEqual(vpn.month.refused, "no_month")
+        XCTAssertNil(vpn.trouble, "the VPN itself is well")
+
+        let code = "F123-4567-89AB-CDEF-GHJK"
+        vpn.enter(code)
+        until("five use it") { vpn.month.full.count == 5 }
+        XCTAssertEqual(vpn.month.full.first.map { "\($0.name) \($0.mark)" }, "iPhone 0A5E")
+        XCTAssertEqual(vpn.status?.devices, 0)
+        vpn.enter(code, insteadOf: vpn.month.full[2])
+        until("one of them has made room") { vpn.status?.devices == 5 }
+        XCTAssertEqual(vpn.month.refused, "")
+        XCTAssertNotNil(vpn.status?.lastDay())
+
+        vpn.leaveMonth()
+        until("this Mac is off it") { vpn.status?.devices == 0 }
+        XCTAssertNil(vpn.status?.lastDay())
+    }
+
     /// On, another place, off, with the real service and real computers in the places, as a person sees it.
     @MainActor
     func testTheRealService() throws {
@@ -199,7 +234,8 @@ final class VPNTests: XCTestCase {
             ("off", VPN(here: athens, places: places, status: status(["place": "", "used_bytes": 0])), false),
             ("connecting", VPN(here: athens, places: places, status: status(["state": "connecting"])), false),
             ("on", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), false),
-            ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon])), false),
+            ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon, "devices": 3])), false),
+            ("taken-off", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "month_reason": "taken_off"])), false),
             ("failed", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "nobody_there"])), false),
             ("used-up", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "share_used", "used_bytes": 2_147_483_648])), false),
             ("silent", VPN(here: athens, places: places, refused: "silent"), false),
@@ -214,9 +250,20 @@ final class VPNTests: XCTestCase {
                 try write(NSBitmapImageRep(cgImage: XCTUnwrap(picture.cgImage)), "\(folder)/\(name)-\(scheme == .dark ? "dark" : "light").png")
             }
         }
-        // The list has parts that only a window draws.
-        for scheme in [NSAppearance.Name.darkAqua, .aqua] {
-            let view = NSHostingView(rootView: Panel(vpn: VPN(here: athens, places: places, status: status(["state": "on"])), today: Today(), ways: PanelWays(), stands: true, isChoosing: true))
+        // These have parts that only a window draws.
+        let five = zip(["3f0c", "81aa", "b2e7", "c90d", "e411"], ["iphone", "iphone", "windows", "ipad", "android"]).compactMap { MonthDevice(["device": $0, "kind": $1]) }
+        let pages: [(String, Panel.Page, VPN)] = [
+            ("places", .places, VPN(here: athens, places: places, status: status(["state": "on"]))),
+            ("month", .month, VPN(status: status())),
+            ("month-wrong", .month, VPN(status: status(), month: VPN.Month(refused: "no_month"))),
+            ("month-offline", .month, VPN(status: status(), month: VPN.Month(refused: "offline"))),
+            ("month-full", .month, VPN(status: status(), month: VPN.Month(refused: "month_full", full: five))),
+            ("month-taken-off", .month, VPN(status: status(["month_reason": "taken_off"]))),
+            ("month-paid", .month, VPN(status: status(["paid_until": soon, "devices": 3]))),
+            ("month-over", .month, VPN(status: status(["devices": 2]))),
+        ]
+        for ((name, page, vpn), scheme) in pages.flatMap({ one in [NSAppearance.Name.darkAqua, .aqua].map { (one, $0) } }) {
+            let view = NSHostingView(rootView: Panel(vpn: vpn, today: Today(), ways: PanelWays(), stands: true, page: page))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: scheme)
             window.contentView = view
@@ -224,7 +271,7 @@ final class VPNTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.7))
             let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: picture)
-            try write(picture, "\(folder)/places-\(scheme == .aqua ? "light" : "dark").png")
+            try write(picture, "\(folder)/\(name)-\(scheme == .aqua ? "light" : "dark").png")
             window.orderOut(nil)
         }
         // As it comes out of the sign at the top of the screen, with its arrow.
