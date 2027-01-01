@@ -128,6 +128,31 @@ ioGrid's program of a person begins its connections with the address of the tunn
 - **Another VPN** is known by its card (WireGuard, tun). One of another kind is not, and then nothing but our tunnel goes out.
 - **`/etc/resolv.conf` that nobody can change** (`chattr +i`) and no systemd-resolved: it does not go on.
 
+## The panel with the switch
+
+[`app/`](./app) is what a person sees: one page with the switch, the places, the free amount and the month, in the words and the look of the panel on the Mac (`installer/macos/statusbar`). It is the same page on Linux and on Windows. It speaks [the contract](../docs/contracts/vpn-computer-v1.md) with the service and nothing else, and shows what the service says, never what was clicked. The program runs as the person, without rights of its own.
+
+### How a window shows it, without a port
+
+`app.Panel(app.This())` is an `http.Handler`. A window hands the requests of its page over to it inside the program, and nothing listens anywhere:
+
+| | For WebView2 |
+|---|---|
+| The address | one that exists nowhere, so that nothing ever leaves: `https://iogrid-vpn.invalid/`. Set `AddWebResourceRequestedFilter("https://iogrid-vpn.invalid/*", ...)` before you go there |
+| `WebResourceRequested` | make an `http.Request` of the method, the path and the content, hand it to `ServeHTTP`, and give the status, **all headers** and the body back. Take a deferral and do it in a goroutine: a list of places may take 15 seconds and a month 40, and "off" must not wait for them |
+| `NewWindowRequested`, and `NavigationStarting` to another address | the links of the page. Open `https://` and `http://` addresses in the person's browser, and never in this window |
+| The size | `app.Width` and `app.Height`. The page scrolls when it has less |
+| Light or dark | the page asks `prefers-color-scheme`, which follows Windows |
+| Closed or hidden | the page asks nobody while it is hidden. One that is closed needs no goodbye |
+
+| Request | Answer |
+|---|---|
+| `GET /` and the files beside it | the page |
+| `POST /ask` with one line of the contract | the answer of the service as it is, or `{"error":"silent"}` where none answers |
+| `GET /here` | `{"north":47.4,"east":8.5}`, roughly where this computer is, by its time zone; or `{}` |
+
+`app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door_linux.go` does.
+
 ## Trying it
 
 `go test ./...` needs no Mac. [`test/on-a-mac.sh`](./test/on-a-mac.sh) does everything above on a real macOS, against the live service, and says for each point whether it is so. It changes the system, so run it only on a Mac that is thrown away afterwards.
