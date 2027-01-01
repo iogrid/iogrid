@@ -111,6 +111,28 @@ export function changeMonth(place: string, code: string, to: Partial<Month>): Mo
   return write(place, { code, kept: before.kept || to.kept === true, paid, sent, until: lasts(paid, before) });
 }
 
+/** What another page may say of a paid month: never its code. */
+export interface Running {
+  /** At least until then one runs. */
+  until?: number;
+  /** All that this browser knows of can be over. */
+  over: boolean;
+  /** The code is in this browser. */
+  here: boolean;
+}
+
+/**
+ * From what this browser keeps and from the lines of the balance, which name the day a month was paid and no code: so
+ * somebody at another computer hears of his month too. Null: nothing is paid, or so long ago that it may be over and the
+ * code is not here.
+ */
+export function running(month: Month | null, lines: readonly { kind: string; at: string }[]): Running | null {
+  const here = !!month?.paid;
+  const until = Math.max((here && month.until) || 0, ...lines.filter((l) => l.kind === "vpn").map((l) => Date.parse(l.at) + THIRTY_DAYS));
+  if (until > Date.now()) return { until, over: false, here };
+  return here ? { over: !!month.until, here } : null;
+}
+
 export function forgetMonth(place: string): void {
   try {
     window.localStorage.removeItem(place);

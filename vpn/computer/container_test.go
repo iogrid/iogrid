@@ -69,8 +69,13 @@ func TestAContainerGoesOnTrying(t *testing.T) {
 
 func TestTheMonthOfAFile(t *testing.T) {
 	t.Parallel()
-	full := &paid{on: []string{"1", "2", "3", "4", "5"}}
-	w := monthWorld(t, map[string]*paid{codeOne: {}, codeTwo: full})
+	one, two := &paid{isClosed: true}, &paid{on: []string{"1", "2", "3", "4", "5"}}
+	w := monthWorld(t, map[string]*paid{codeOne: one, codeTwo: two})
+	closes := func(m *paid, is bool) {
+		w.ours.mu.Lock()
+		defer w.ours.mu.Unlock()
+		m.isClosed, m.on = is, nil
+	}
 	w.inContainer(t, "de")
 	use := func(code string, why Problem, devices int) {
 		t.Helper()
@@ -81,9 +86,22 @@ func TestTheMonthOfAFile(t *testing.T) {
 	}
 	use("no code", NoMonth, 0)
 	use(codeTwo, MonthFull, 0)
-	use(codeOne, "", 1)
-	// A wrong file does not take away what is paid.
+	// The next month is paid with the code of the one that is over, and the file stays as it is.
+	use(codeOne, MonthOver, 0)
+	closes(one, false)
+	if s := w.again(t); s.MonthReason != "" || s.Devices != 1 {
+		t.Errorf("%+v", s)
+	}
+	// A wrong file does not take away what is paid, and it counts when it is right.
 	use(codeTwo, "", 1)
+	closes(two, true)
+	use(codeTwo, "", 1)
+	closes(two, false)
+	use(codeTwo, "", 1)
+	if code, _ := w.kept(t); code != codeTwo {
+		t.Error("the code of the file does not count")
+	}
+	use(codeOne, "", 1)
 	// Somebody takes the container off. The same file does not bring it back, and somebody who types the code does.
 	if _, err := w.engine.leaveMonth(t.Context(), ""); err != nil {
 		t.Fatal(err)

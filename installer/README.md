@@ -319,7 +319,7 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
 - **The volume `iogrid-vpn`** has the number that the free amount and a paid month belong to, and a newer program.
 - **New versions** come by themselves, and the one of the image stays for the day when a new one does not work. The others keep their
   network meanwhile. The certificates are renewed with a newer file, as above.
-- **Podman** takes the same commands, as above.
+- **Podman** takes the same commands, as above. It takes the VPN's container away only after the others that use its network.
 - **Away again:** `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
 
 ## Files

@@ -26,7 +26,7 @@ Each line is one JSON object, at most 256 bytes long, and gets one line back, in
 | `{"do":"on","place":"gb-london"}` | the status, at once: it is `connecting` then. Ask for the status until it is something else. Without `place`: the last one, else the nearest. Two letters are a country: the nearest one there. While it is on, another place moves it there |
 | `{"do":"off"}` | the status, at once. Ask until it is `off`. A moment later the computer is on its own connection. `failed` with `broken`: the network could not be put back yet. The service goes on trying, and says `off` when it has worked |
 | `{"do":"places"}` | `{"places":[{"id":"gb-london","computers":2}]}`: where computers are on now. It takes up to 15 seconds when the network is bad |
-| `{"do":"month","code":"7K3M-…"}` | the status, once our server has answered: this computer uses the paid month that has this code, as [the contract of the month](./vpn-month-v1.md) says. The code as a person types it, or as the QR code says it. Without `code`: once more with the one that is here. Five devices use it already: `{"error":"month_full","devices":[{"device":"3f0c…","kind":"iphone","this":false}]}`. Let the person choose one, take it off with the next line, then send the code again |
+| `{"do":"month","code":"7K3M-…"}` | the status, once our server has answered: this computer uses the paid month that has this code, as [the contract of the month](./vpn-month-v1.md) says. The code as a person types it, or as the QR code says it. Without `code`: once more with the one that is here. Five devices use it already: `{"error":"month_full","devices":[{"device":"3f0c…","kind":"iphone","this":false}]}`. Let the person choose one, take it off with the next line, then send the code again. `month_over`: the service keeps the code, because the next month can be paid with it, unless another month counts here |
 | `{"do":"month-off","device":"3f0c…"}` | the status: that device is off the month whose list it stood in. A device that this service has not shown since its start: `not_understood`. Without `device`: this computer, and the service forgets the code |
 | anything else, also a field that is not named here | `{"error":"not_understood"}` |
 
@@ -47,7 +47,7 @@ Every field is always there.
 | `used_bytes`, `free_bytes` | what this computer has used this month, and what is free each month. Both 0: not known yet. The service asks for it at most once a minute, in a container every ten minutes, while somebody asks for the status |
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
 | `devices` | how many devices use the paid month whose code is here, with this computer. 0: there is none |
-| `month_reason` | why that month does not count here (any more): `taken_off`, `month_full` or `month_worn_out`. In a container also `no_month`: our server does not know the code in the file. Else empty |
+| `month_reason` | why that month does not count here (any more): `month_over`, `taken_off`, `month_full` or `month_worn_out`. In a container also `no_month`: our server does not know the code in the file. Else empty |
 | `version` | of the service |
 | `closed` | `true` in a container: while the VPN is off or looks for a way there is no internet, so "its own connection" is not true there. A program that does not find the field takes it as `false` |
 
@@ -82,6 +82,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `no_month` | No paid month has this code. Please look at it again. |
 | `month_full` | Five devices use this month already. Take one of them off, then this one can use it. |
 | `month_worn_out` | Ten different devices have used this month, and it takes no more. The next month does. |
+| `month_over` | The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one. |
 | `taken_off` | This computer was taken off the month. To bring it back, enter the code again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
 

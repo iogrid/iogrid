@@ -47,7 +47,7 @@ func (c closed) contained() []chain {
 		shut = append([]rule{then(to(tunnels), drop)}, shut...)
 	}
 	all := []chain{
-		saysNo(),
+		refusing(),
 		{nftables.Chain{Name: "card"}, c.card(refused)},
 		base("in", filter, nftables.ChainHookInput, 0, c.in()...),
 		base("forward", filter, nftables.ChainHookForward, 0, drop),

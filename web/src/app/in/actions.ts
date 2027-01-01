@@ -1,9 +1,10 @@
 "use server";
 
 import type { Said } from "@/app/in/door";
-import { signIn } from "@/lib/auth";
+import { auth, signIn } from "@/lib/auth";
 import { isClosed } from "@/lib/closed";
 import { codeMessage } from "@/lib/code-message";
+import { door } from "@/lib/door";
 import { SignInRefused } from "@/lib/identity";
 import { asked, askForCode, CodeRefused, forgetCode, ledToFault } from "@/lib/sign-in-code";
 import { leaveWish, wishMessage } from "@/lib/wishes";
@@ -29,6 +30,14 @@ export async function sendCode(form: FormData): Promise<Said> {
 export async function joinList(form: FormData): Promise<Said> {
   const mail = text(form, "email").trim();
   const problem = await leaveWish({ mail, wants: text(form, "wants") });
+  return problem ? say(wishMessage(problem)) : { ...say(), listed: mail };
+}
+
+/** The app for the iPhone, for somebody who is signed in: with the address of his login, and with no other. */
+export async function askForApp(): Promise<Said> {
+  const mail = (await auth())?.user?.email;
+  if (!mail) return { to: door("/vpn", "SignedOut"), at: Date.now() };
+  const problem = await leaveWish({ mail, wants: "vpn" });
   return problem ? say(wishMessage(problem)) : { ...say(), listed: mail };
 }
 

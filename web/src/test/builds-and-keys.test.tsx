@@ -177,6 +177,14 @@ describe("builds", () => {
 });
 
 describe("keys", () => {
+  it("offers nothing that is not open: no address through a home, and no line for its program", async () => {
+    render(<Builds />);
+    expect(await screen.findByText("No key yet")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "The AI of ioGrid" })).toBeChecked();
+    expect(document.body).not.toHaveTextContent(/through a home|iogrid login/i);
+    expect(screen.queryAllByRole("link").map((a) => a.getAttribute("href"))).not.toContain("/builds/addresses");
+  });
+
   it("makes one, and shows it this one time", async () => {
     render(<Builds />);
     expect(await screen.findByText("No key yet")).toBeVisible();

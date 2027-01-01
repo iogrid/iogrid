@@ -268,8 +268,8 @@ func (c closed) card(no rule) []rule {
 	return append(card, no)
 }
 
-// saysNo: a program hears at once that this way is closed, and a connection from before the tunnel ends.
-func saysNo() chain {
+// refusing: a program hears at once that this way is closed, and a connection from before the tunnel ends.
+func refusing() chain {
 	return chain{nftables.Chain{Name: "refuse"}, []rule{
 		then(is(expr.MetaKeyL4PROTO, []byte{unix.IPPROTO_TCP}), rule{&expr.Reject{Type: unix.NFT_REJECT_TCP_RST}}),
 		{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}},
@@ -360,7 +360,7 @@ func (c closed) chains() []chain {
 	}
 
 	return []chain{
-		saysNo(),
+		refusing(),
 		{nftables.Chain{Name: "card"}, c.card(refused)},
 		base("mark", route, nftables.ChainHookOutput, *nftables.ChainPriorityMangle, marks...),
 		base("names", nat, nftables.ChainHookPrerouting, *nftables.ChainPriorityNATDest, names...),

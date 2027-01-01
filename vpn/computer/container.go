@@ -23,7 +23,8 @@ func (e *Engine) contain(place string) {
 }
 
 // MonthOfFile uses the code that the container got as a file. Another code in it than the last time counts; the same one
-// has been used already, and somebody may have taken this container off that month since.
+// has been used already, and somebody may have taken this container off that month since. One whose month is over counts as
+// used when it is kept: the next month can be paid with it.
 func (e *Engine) MonthOfFile(ctx context.Context, code string) {
 	code = strings.TrimSpace(code)
 	same := fingerprint("file", code)
@@ -34,10 +35,15 @@ func (e *Engine) MonthOfFile(ctx context.Context, code string) {
 		_, err := e.useMonth(ctx, code)
 		why := problem(err)
 		switch {
-		case err == nil:
+		case err == nil, why == MonthOver:
+			if err != nil {
+				e.log.Print("the code in the file: ", why.Error())
+			}
 			e.mu.Lock()
-			e.memory.File = same
-			e.keep()
+			if used, _ := monthCode(code); e.memory.Month == used {
+				e.memory.File = same
+				e.keep()
+			}
 			e.mu.Unlock()
 			return
 		case why == NoMonth, why == MonthFull, why == MonthWornOut:

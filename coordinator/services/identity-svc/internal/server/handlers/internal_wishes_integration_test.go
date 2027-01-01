@@ -30,6 +30,8 @@ func TestWishes(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/wishes", api.InternalWish(token, nil))
 	r.Get("/wishes", api.InternalWishes(token, nil))
+	r.Post("/wishes/mine", api.InternalWaitsFor(token, nil))
+	r.Post("/wishes/take-back", api.InternalTakeWishBack(token, nil))
 	r.Post("/wishes/invite", api.InternalInvite(token, nil))
 	r.Post("/wishes/forget", api.InternalForgetWishes(token, nil))
 	from := "203.0.113.7"
@@ -107,6 +109,42 @@ func TestWishes(t *testing.T) {
 	}
 	is("now she is invited", "eve@example.org invitation both true", "eve@example.org vpn  true", "ann@example.org vpn  true")
 	step("no address", "POST", "/wishes/invite", `{"mail":"nobody"}`, 400)
+
+	// Whoever is signed in sees what they are told of, and takes back what is theirs, one by one.
+	mine := func(what, mail, want string) {
+		t.Helper()
+		if got := strings.TrimSpace(step(what, "POST", "/wishes/mine", wish(mail, "", ""), 200)); got != `{"wishes":[`+want+`]}` {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+	}
+	step("one more", "POST", "/wishes", wish(eve, "box", ""), 202)
+	mine("no invitation among them", "Eve@Example.org", `"box","vpn"`)
+	mine("nobody knows this address", "new@example.org", "")
+	if _, err := svc.Store.Pool.Exec(context.Background(), `INSERT INTO mails (kind, event, about, address, ends_at)
+		SELECT 'opened', w || ' ' || a, w, a, now() + interval '1 day' FROM unnest(ARRAY['eve@example.org','ann@example.org']) a, unnest(ARRAY['box','vpn']) w`); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"no address": wish("nobody", "box", ""), "nothing": wish(eve, "", ""), "the invitation is no such wish": wish(eve, "invitation", ""),
+	} {
+		step(name, "POST", "/wishes/take-back", body, 400)
+	}
+	for range 2 {
+		step("taken back", "POST", "/wishes/take-back", wish("EVE@example.org", "box", ""), 204)
+	}
+	mine("the other one stays", eve, `"vpn"`)
+	mine("and so does that of somebody else", ann, `"vpn"`)
+	var waiting string
+	if err := svc.Store.Pool.QueryRow(context.Background(), `SELECT string_agg(event, ', ' ORDER BY event) FROM mails`).Scan(&waiting); err != nil ||
+		waiting != "box ann@example.org, vpn ann@example.org, vpn eve@example.org" {
+		t.Errorf("the mails that wait: %q, %v", waiting, err)
+	}
+	for _, sql := range []string{`DELETE FROM mails`, `UPDATE wishes SET told_at = now() WHERE address = 'eve@example.org'`} {
+		if _, err := svc.Store.Pool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine("she was told, so nothing is left to tell", eve, "")
 
 	for range 2 {
 		step("forgotten", "POST", "/wishes/forget", `{"mail":"EVE@example.org"}`, 204)
