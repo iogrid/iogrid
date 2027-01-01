@@ -10,7 +10,6 @@ import (
 	"net"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -202,7 +201,7 @@ func (c Client) Say(ctx context.Context, line []byte) (answer []byte, err error)
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	s, err := dial(ctx, c.Socket)
-	if errors.Is(err, syscall.EAGAIN) {
+	if err != nil && ctx.Err() != nil { // so many wait already that it never was our turn
 		return nil, ErrNoAnswer
 	}
 	if err != nil {

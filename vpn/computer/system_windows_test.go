@@ -1,6 +1,7 @@
 package computer
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -489,6 +490,30 @@ func TestSomebodyKnocksAndGoes(t *testing.T) {
 	_ = l.Close()
 	if err := <-ended; !errors.Is(err, net.ErrClosed) {
 		t.Error("the pipe has ended by itself: ", err)
+	}
+}
+
+// A pipe that is there and has no place for one more is not "the VPN is not installed".
+func TestNoPlaceAtThePipe(t *testing.T) {
+	c := Client{socketIn(t.TempDir())}
+	name, err := windows.UTF16PtrFromString(c.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	only, err := windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX, windows.PIPE_TYPE_BYTE, 1, 256, 256, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = windows.CloseHandle(only) }()
+	first, err := dial(t.Context(), c.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := c.Status(ctx); !errors.Is(err, ErrNoAnswer) {
+		t.Error(err)
 	}
 }
 

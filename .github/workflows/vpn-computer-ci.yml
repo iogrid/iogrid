@@ -1,0 +1,76 @@
+name: vpn-computer-ci
+
+# The VPN of a whole computer and its switch (vpn/): one source for Windows, Linux and the Mac. Each of them has files that
+# the others never compile, so all three are looked at here. The packages are made in installer-ci.yml.
+#
+# Refs #1206.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'vpn/**'
+      - '.github/workflows/vpn-computer-ci.yml'
+  pull_request:
+    paths:
+      - 'vpn/**'
+      - '.github/workflows/vpn-computer-ci.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  system:
+    name: ${{ matrix.system }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, linux, darwin]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache: false
+
+      - name: Vet and build
+        working-directory: vpn
+        env:
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.system }}
+        run: |
+          for arch in amd64 arm64; do
+            GOARCH=$arch go vet ./computer ./app ./cmd/...
+            GOARCH=$arch go build -o /dev/null ./cmd/iogrid-vpn
+            # The Mac has a switch of its own (installer/macos/statusbar).
+            [ "$GOOS" = darwin ] || GOARCH=$arch go build -o /dev/null ./cmd/iogrid-vpn-app
+          done
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache: false
+
+      - name: Test
+        working-directory: vpn
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go test -race -count=1 ./...
