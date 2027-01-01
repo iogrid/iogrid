@@ -169,9 +169,7 @@ func (h *RegistrationHandler) pairDaemon(
 		// than it thinks).
 		netInfo.PublicIP = clientIP
 		if res, err := h.GeoIP.Lookup(clientIP); err == nil {
-			netInfo.CountryCode = res.CountryCode
-			netInfo.RegionName = res.RegionName
-			netInfo.RegionSlug = res.RegionSlug
+			setAddress(&netInfo, clientIP, &res)
 			h.Log.Debug("geoip lookup ok",
 				slog.String("public_ip", clientIP),
 				slog.String("country_code", res.CountryCode),
@@ -313,7 +311,9 @@ func (h *RegistrationHandler) UpdateHostInfo(
 			p.HostInfo = hostInfoFromProto(hi)
 		}
 		if n := req.Msg.GetNetworkInfo(); n != nil {
+			was := p.NetworkInfo
 			p.NetworkInfo = networkFromProto(n)
+			p.NetworkInfo.PublicIP, p.NetworkInfo.ASN = was.PublicIP, was.ASN // seen by us, and not what it says
 		}
 		if clientIP != "" {
 			setAddress(&p.NetworkInfo, clientIP, geo)
