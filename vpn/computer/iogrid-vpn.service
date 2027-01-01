@@ -15,7 +15,8 @@ StateDirectoryMode=0700
 RuntimeDirectory=iogrid-vpn
 UMask=0077
 
-# It is root with one right: the cards, routes and firewall of the network.
+# It is root with one right: the cards, routes and firewall of the network. That keeps a fault small. It is no wall against
+# somebody who has taken the service over, for root may write in /etc.
 CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=yes
 DevicePolicy=closed

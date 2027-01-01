@@ -97,19 +97,21 @@ The table of the Mac is true here too. What is different:
 | | |
 |---|---|
 | The way into the tunnel | rules of our own (`ip rule` 5200 to 5209) lead into a table of routes of our own (26983). The person's routes, also the default route, are not touched, and a route that the network sends along counts for nothing |
-| The firewall | one table of nftables of our own, `inet iogrid-vpn`, and no iptables. It belongs to the service: no other program can change or empty it, and Linux takes it away when the service ends, in whatever way |
+| The firewall | two tables of nftables of our own, `inet iogrid-vpn` and a small `arp iogrid-vpn`, and no iptables. They belong to the service: no other program can change or empty them, and Linux takes them away when the service ends, in whatever way |
+| Who is in the same network | does not learn our address in the tunnel, and what he sends to it is thrown away. So he cannot speak into a connection (CVE-2019-14899) |
 | Every card that leads outside is closed | not only the one with the internet. What is not known is closed too |
 | Names | where systemd-resolved runs it hears that our name servers are for everything. Else `/etc/resolv.conf` changes its place with a file of ours in one step, and what was there, a file or a link, comes back whole |
 | The person's containers and virtual machines | go through the tunnel, and their questions for names too, whatever name server they were told. They need a network inside this computer, as Docker, Podman and libvirt make one |
-| ioGrid's program | goes straight out: as a service of the system by its account `iogrid`, as the service of a person by the name of its service, for that runs under the person's own account |
+| ioGrid's program | goes straight out, known by the name of its service, be it one of the system or one of a person. Where services have no control groups (OpenRC), by its account `iogrid`. On a computer that is an exit for others too, those go out as before |
 | Customers' programs (`iogrid-programs`) | straight out as well, by the name of their service |
-| Rights | `CAP_NET_ADMIN` and no other, in the closed doors of systemd ([`iogrid-vpn.service`](./computer/iogrid-vpn.service)). OpenRC takes the others away too |
+| Rights | `CAP_NET_ADMIN` and no other, in the closed doors of systemd ([`iogrid-vpn.service`](./computer/iogrid-vpn.service)). OpenRC takes the others away too. That keeps a fault small; it is no wall against somebody who has taken the service over, for root may write in `/etc` |
+| Who may ask | each account has places of its own. However often another account knocks, root and the person at the screen get through |
 
 ### How the internet comes back on Linux
 
 The card of the tunnel goes with the process, and with it our default route: the rules then lead on to the routes of before. The firewall goes with it too, and systemd-resolved forgets a card that is gone. Only the rules stay, and our `/etc/resolv.conf`. Both are known by what they are, without a note that could get lost. systemd takes them back the moment the process is gone (`ExecStopPost`, `iogrid-vpn put-back`), and the next start does it before anything else.
 
-What was connected through the tunnel ends then, and its program hears that at once and begins anew. Otherwise it would wait for minutes, and what it still sends would show the network where it was connected. A few kernels cannot end it, as the small one of Alpine for arm64: a program there hangs until it gives up by itself.
+What was connected through the tunnel ends then, and its program hears that at once and begins anew. Otherwise it would wait for minutes, and what it still sends would show the network where it was connected. Only for the computer itself: a container's old connection still sends something at the card, until its program gives up. A few kernels cannot end it, as the small one of Alpine for arm64: a program there hangs until it gives up by itself.
 
 ### Why the firewall marks, and does not send
 
@@ -119,13 +121,17 @@ ioGrid's program of a person begins its connections with the address of the tunn
 
 - What the Mac's list says about a hotel, devices with public addresses, connections from before and a restart is true here too.
 - **Nobody reaches this computer from the internet** while it is on, not even by ssh, and no web server on it answers outside. Its own network reaches it as before.
-- **A container with a card of its own in the home network** (macvlan, or a virtual machine on a bridge over the card) is another computer for us. It goes out as before.
+- **A container with a card of its own in the home network** (macvlan, or a virtual machine on a bridge over the card) is another computer for us. It goes out as before. But where the module `br_netfilter` is loaded, as Docker does it, a virtual machine on such a bridge has no internet while the VPN is on.
+- **A container that has the network of the computer** (`--network host`) goes into the tunnel, with one exception: under the number of the account `iogrid`, often 999, it has no internet while the VPN is on.
 - **ioGrid's program of a person has no IPv6** while it is on. As a service of the system it has.
 - **An update while it is on** takes the tunnel away for some seconds, and the computer is on its own connection for that time.
 - **When ioGrid's program starts while it is on**, what it asks in its first second may go into the tunnel.
 - **A program of a person can go past it on purpose:** whoever starts a service named `iogridd` of their own is taken for ioGrid's program.
 - **Names that only the router knows** are not found. They are asked in the tunnel.
-- **Another VPN** is known by its card (WireGuard, tun). One of another kind is not, and then nothing but our tunnel goes out.
+- **The names that ioGrid's program asks for** are asked in the tunnel too, where systemd-resolved does it for the whole computer. What it connects to goes straight out.
+- **Another VPN** is known by its card (WireGuard, tun). One of another kind is not, and then nothing but our tunnel goes out. One that leads only to a company stays as it is, and the questions for that company's names go to it.
+- **Another VPN that writes `/etc/resolv.conf` too,** without systemd-resolved: switch off first what was switched on last. In the other order the name servers of the other one can stay there after both are off.
+- **After a second crash within ten minutes it is off,** and only `iogrid-vpn status` says so: there is no sign on the desktop yet.
 - **`/etc/resolv.conf` that nobody can change** (`chattr +i`) and no systemd-resolved: it does not go on.
 
 ## Trying it

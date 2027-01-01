@@ -41,27 +41,33 @@ What is decided above is true there too: the same loop, the same lines over the 
 pieces behind the interface `system` are others, and two of them do the work better.
 
 1. **Rules and a table of routes of our own, over netlink.** The default route and everything else of the person stays as it is. Before
-   our table come the exceptions: the mark of the tunnel's own sockets, the account of ioGrid's program, the addresses of the card. What
-   is for the local network goes on to the person's own routes, which our table does not know. A route that a network sends along
-   (TunnelVision) is never asked.
-2. **One table of nftables, which belongs to the connection that made it** (`NFT_TABLE_F_OWNER`, Linux 5.12). No other program can
-   change or empty it, also not `nft flush ruleset`, and Linux takes it away when the process ends. So on Linux nothing of the firewall
+   our table come the exceptions: the mark of the tunnel's own sockets, the account of ioGrid's program, the addresses of the card and
+   those that an exit gives to others. What is for the local network goes on to the person's own routes, which our table does not know. A
+   route that a network sends along (TunnelVision) is never asked.
+2. **Tables of nftables that belong to the connection that made them** (`NFT_TABLE_F_OWNER`, Linux 5.12). No other program can
+   change or empty them, also not `nft flush ruleset`, and Linux takes them away when the process ends. So on Linux nothing of the firewall
    can be left behind. *Pattern: a structured lifetime.* No `iptables`: it cannot do that, and Docker, firewalld and ufw keep their
-   own tables, which ours stands beside. A packet has to pass all of them.
+   own tables, which ours stand beside. A packet has to pass all of them. Whoever is in the same network hears nothing of the address in the
+   tunnel and cannot send to it: for Linux a packet belongs to a connection by its addresses, at whatever card it comes (CVE-2019-14899).
 3. **The network card is closed for everything that is not named,** and with it each other card behind which a network begins. The
    containers of the person go into the tunnel by the same rules; the firewall answers their questions for names with our name server.
-4. **ioGrid's program is known by its account or by its service.** As a service of a person it runs under that person's account, and a
-   rule for the number would take the person along. So the firewall knows its control group, which systemd names after the service. The
-   programs of customers (`iogrid-programs`) are a service too and go straight out the same way. The price: a program of a person can
-   take that name on purpose.
+4. **ioGrid's program is known by its service.** As a service of a person it runs under that person's account, and a rule for the
+   number would take the person along. The number of its own account is often 999, and so is that of many a program in a container. So the
+   firewall knows its control group, which systemd names after the service. The programs of customers (`iogrid-programs`) are a service too
+   and go straight out the same way. Only where services have no such groups (OpenRC) the account counts. The price: a program of a person
+   can take that name on purpose.
 5. **Names:** systemd-resolved is told over D-Bus that the card of the tunnel is for all names, and forgets it with the card. Without it
-   `/etc/resolv.conf` and a file of ours change their places in one step, and back: a link stays the same link.
+   `/etc/resolv.conf` and a file of ours change their places in one step, and back: a link stays the same link. Ours is on the disk before
+   that, so a power cut leaves the one or the other and never an empty one. What another VPN writes there meanwhile does not take the place
+   of what the person had.
 6. **Two things can outlive the process, our rules and our `/etc/resolv.conf`.** Without our card the rules lead nowhere and the system
    goes on with its own. `ExecStopPost` takes both away the moment the process is gone, and each start does it again.
 7. **Who may ask** is the person of an active session in front of the computer (logind), root, and who is in the group `iogrid-vpn`, for a
-   computer without a screen. Nobody is in it by itself.
+   computer without a screen. Nobody is in it by itself. Each account has places of its own at the service, and logind is asked beside the
+   loop that lets connections in: nobody can keep root or the person at the screen out. *Pattern: bulkheads.*
 8. **`CAP_NET_ADMIN` is the only right of the service.** It can write in its own folder, in `/run` and in `/etc`, where the file of the name
-   servers changes its place.
+   servers changes its place. That keeps a fault small. It is no wall against somebody who has taken the service over, for root may write
+   in `/etc`.
 9. **A package of its own, `iogrid-vpn`,** in the same repositories for apt and dnf as `iogrid`. Removed, it leaves the number of the
    computer, as the program does on a Mac. `apt purge` takes it, for that is the word of the system for it.
 
@@ -134,11 +140,11 @@ disguise in a network that stops a VPN, a real restart.
 
 | Who | can | cannot |
 |---|---|---|
-| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
+| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection. Keep the person from the switch by knocking without an end |
 | a program of the person at the screen | switch it on and off, as the person can | give it a command, a path or an address; become administrator through it |
-| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
+| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception. On Linux also not find out our address in the tunnel, or speak into what goes through it, and nobody else in that network can |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools`. On Linux only root writes to the place of the program |
-| a program of a person on Linux | start itself as a service with the name of ioGrid's (`iogridd.service`), and go out past the tunnel | do that by accident, or from a container |
+| a program of a person on Linux | start itself as a service with the name of ioGrid's (`iogridd.service`), and go out past the tunnel | do that by accident, or from a container, also not with the number of ioGrid's account |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |
 

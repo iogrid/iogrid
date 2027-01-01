@@ -8,11 +8,15 @@ getent group iogrid-vpn >/dev/null || groupadd --system iogrid-vpn
 
 # What "iogrid-vpn install" has put there by hand would go before the package. The number of this computer stays.
 own=/etc/systemd/system/$service
+starts=/etc/systemd/system/multi-user.target.wants/$service
+again=
 if [ -f "$own" ] && grep -q '^ExecStart=/usr/local/bin/iogrid-vpn ' "$own"; then
-    rm -f "$own" "/etc/systemd/system/multi-user.target.wants/$service" /usr/local/bin/iogrid-vpn
+    [ ! -L "$starts" ] || again=yes
+    rm -f "$own" "$starts" /usr/local/bin/iogrid-vpn
 fi
 
 command -v systemctl >/dev/null || exit 0
+[ -z "$again" ] || systemctl enable --quiet "$service"
 # dpkg says "configure <old version>", rpm says how many versions are there now. Later nobody switches on again what the
 # administrator has switched off.
 case "$1:${2:-}" in
