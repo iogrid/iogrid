@@ -28,6 +28,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
@@ -94,6 +95,7 @@ type Hub struct {
 	ways    *prometheus.CounterVec
 	visits  *prometheus.CounterVec
 	tries   limiters
+	unknown sharedserver.UnknownCallers
 }
 
 // line is one end's connection.
@@ -124,7 +126,7 @@ type line struct {
 	byUs               bool
 	country            string
 
-	// address is where the line of a home comes from. since: the time before is counted; isOpen: somebody has got out
+	// address is where the line of a home comes from, "" when our edge does not say it. since: the time before is counted; isOpen: somebody has got out
 	// through it; failed: how many of our visits since then have not; visitAt: when the next one is due.
 	address        string
 	since, visitAt time.Time

@@ -63,8 +63,10 @@ The second one has everything that a home needs. What is missing is that it know
    the end. A full home has no place for a visit: there a guest who has stayed for five minutes is as good.
    *Each hour counts once for a computer and once for a line.* Homes behind the same address share the time, and so do the computers of one
    account. Ten accounts on one machine have the time of one home between them. So do ten honest homes behind one address, as
-   in a student hostel; for them the month takes longer, and that is the price. The address is the one that our server sees, kept in
-   memory as long as the line stands, and written nowhere. *Pattern: an active health check, and a quota for each shared resource.*
+   in a student hostel; for them the month takes longer, and that is the price. The address is the one that our own edge has
+   seen, never one that a caller names; it is kept in memory as long as the line stands, and written nowhere. Where the entry in front
+   does not pass it on, all lines look the same: then no hour counts for anybody, and the log says so, because a guess would give ten
+   accounts on one machine ten months or take an honest home's time away. *Pattern: an active health check, and a quota for each shared resource.*
 10. **The guest's credential is a connection like any other.** Whoever may connect today may here: the same key, the same free share, the same
     stop by an administrator. It is a row of `vpn_sessions` and lasts a day. One customer has three at the same time, and a fourth ends
     the oldest: else one person could hold every place of every home. It stays at the home that it was made for: no failover brings it to

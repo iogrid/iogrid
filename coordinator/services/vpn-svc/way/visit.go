@@ -82,7 +82,7 @@ func (h *Hub) visitIfDue(ctx context.Context, home *line) {
 	n := 0
 	for _, l := range h.devices {
 		if l.visitor {
-			if n++; n == mostVisits || l.address == home.address {
+			if n++; n == mostVisits || home.address != "" && l.address == home.address {
 				return
 			}
 		}
@@ -140,9 +140,10 @@ func (h *Hub) isUsed(home *line) bool {
 }
 
 // sharedNow is the time that a home has been there for others and that is not counted yet. Homes at one line of the
-// internet share it, as do those of one account: a machine that says it is ten homes has the time of one.
+// internet share it, as do those of one account: a machine that says it is ten homes has the time of one. Nothing counts
+// while nobody knows the lines: it would give everybody the time of one home, or one machine that of ten.
 func (h *Hub) sharedNow(home *line) time.Duration {
-	if h.homes[home.id] != home || home.takes == 0 || home.barred {
+	if h.homes[home.id] != home || home.takes == 0 || home.barred || home.address == "" {
 		return 0
 	}
 	if !home.isOpen {
