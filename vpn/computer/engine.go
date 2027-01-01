@@ -96,8 +96,13 @@ func (e *Engine) Run(ctx context.Context) {
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		e.step(ctx)
+		var gone <-chan struct{}
+		if e.way != nil {
+			gone = e.way.wg.Wait()
+		}
 		select {
 		case <-ctx.Done():
+		case <-gone:
 		case <-e.poke:
 		case <-changes:
 		case <-tick.C:
@@ -216,10 +221,13 @@ func (e *Engine) step(ctx context.Context) {
 	want := e.wish
 	e.stop = cancel
 	e.mu.Unlock()
-	if !want.isOn || e.way != nil && e.way.isGone() {
+	if want.isOn && e.way != nil && e.way.isGone() {
+		// Said first: from here on, what leaves this computer goes out at its own address again.
+		e.say(want, func(s *Status) { s.State = Connecting })
 		e.down()
 	}
 	if !want.isOn {
+		e.down()
 		return
 	}
 	if e.way != nil {

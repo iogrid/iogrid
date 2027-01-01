@@ -431,6 +431,22 @@ func TestAComputerGoesSilent(t *testing.T) {
 	w.until(t, On, "de-frankfurt", time.Second)
 }
 
+// The tunnel's card goes away by itself: it does not say "on" while programs are on the open internet.
+func TestTheTunnelIsGone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.ours.mu.Lock() // our server is slow to answer
+	w.pretend.mu.Lock()
+	mine := w.tunnels[w.now.tunnel]
+	w.pretend.mu.Unlock()
+	_ = mine.Close()
+	w.until(t, Connecting, "de-frankfurt", time.Second)
+	w.ours.mu.Unlock()
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+}
+
 func TestTheServiceStartsAgain(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
