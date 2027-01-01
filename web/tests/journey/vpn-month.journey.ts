@@ -11,6 +11,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import postgres from "postgres";
 
+import { MAC_USES_MONTH } from "../../src/content/products";
 import { followsTheDevice } from "../look";
 import { published } from "./edge";
 import { type Installation, openLink, startInstallation } from "./services";
@@ -27,6 +28,8 @@ let context: BrowserContext;
 let page: Page;
 /** Everything that the browser has sent, wherever it went. */
 const sent: string[] = [];
+/** What a page was not allowed to do. */
+const refused: string[] = [];
 let code = "";
 
 test.beforeAll(async ({ browser }) => {
@@ -54,14 +57,15 @@ test.afterAll(async () => {
 async function listens(one: BrowserContext) {
   await followsTheDevice(one);
   one.on("request", (r) => sent.push(`${r.url()} ${JSON.stringify(r.headers())} ${r.postData() ?? ""}`));
+  one.on("console", (said) => void (/Content Security Policy/i.test(said.text()) && refused.push(said.text())));
 }
 
-async function signIn(here: Page) {
+async function signIn(here: Page, mail = EMAIL) {
   const before = grid.mail.mails.length;
-  await here.getByLabel("Your mail address").fill(EMAIL);
+  await here.getByLabel("Your mail address").fill(mail);
   await here.getByRole("button", { name: "Send me the link" }).click();
   await here.waitForURL(/\/in\?.*type=email/);
-  await openLink(here, await grid.link(EMAIL, LINK, before));
+  await openLink(here, await grid.link(mail, LINK, before));
   await expect(here).toHaveURL(`${grid.webUrl}/balance/vpn`);
 }
 
@@ -118,10 +122,12 @@ const PAY = "Pay 60 GRID";
 
 test("from the page of the VPN he signs in, and buys the GRID that he needs", async () => {
   await page.goto(`${grid.webUrl}/vpn`);
+  await expect(page.getByText("A Mac cannot use it yet.")).toHaveCount(MAC_USES_MONTH ? 0 : 1);
   await page.getByRole("link", { name: "Buy a month" }).click();
   await expect(page.getByText("Then you get your month of the VPN.")).toBeVisible();
   await signIn(page);
   await expect(page.getByText("A month costs 60 GRID, and you have 0 to use.")).toBeVisible();
+  await expect(page.getByTestId("today")).toContainText("Today a month works on the iPhone");
   await looksRight("1-not-enough");
 
   await page.getByRole("link", { name: "Buy GRID" }).click();
@@ -134,8 +140,22 @@ test("from the page of the VPN he signs in, and buys the GRID that he needs", as
     await page.goto(`${grid.webUrl}/balance`);
     await expect(page.getByTestId("available")).toHaveText("250", { timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
+  const policy = () => page.evaluate(async () => (await fetch(location.href)).headers.get("content-security-policy"));
+  expect(await policy()).toBeNull();
   await page.getByRole("link", { name: "A month of the VPN" }).click();
   await expect(button("Get my code")).toBeVisible();
+  // The page with the code is a page of its own for the browser, and so is the one after it: each has its own policy.
+  const loaded = () => page.evaluate(() => performance.getEntriesByType("navigation")[0]!.name);
+  expect(await loaded()).toMatch(/\/balance\/vpn/);
+  expect(await policy()).toContain("connect-src 'self';");
+  // Nor does the browser keep it for the way back, where the next person would see it.
+  expect(await page.evaluate(async () => (await fetch(location.href)).headers.get("cache-control"))).toContain("no-store");
+  await expect(page.evaluate(() => fetch("https://example.org/").catch(() => "refused"))).resolves.toBe("refused");
+  expect(refused.splice(0).join()).toContain("example.org");
+  await page.getByRole("link", { name: "Balance", exact: true }).first().click();
+  await expect(page.getByTestId("available")).toHaveText("250");
+  expect(await loaded()).not.toMatch(/\/balance\/vpn/);
+  await page.getByRole("link", { name: "A month of the VPN" }).click();
   await expect(page.getByText("Then you have 190 GRID.")).toBeVisible();
   await looksRight("2-offer");
 });
@@ -152,6 +172,11 @@ test("he has the code before he pays, and a closed window leaves it there", asyn
   await page.goto(`${grid.webUrl}/balance/vpn`);
   await expect(page.getByTestId("month-code")).toHaveText(code);
   await expect(button(/^Pay/)).toHaveCount(0);
+  const file = page.waitForEvent("download");
+  await button("Save as a file").click();
+  expect((await file).suggestedFilename()).toBe("iogrid-vpn-code.txt");
+  await expect(button("The file is there")).toBeVisible();
+  await expect(button(/^Pay/)).toHaveCount(0);
   await button("Copy the code").dblclick();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
   await expect(button(PAY)).toBeEnabled();
@@ -159,28 +184,41 @@ test("he has the code before he pays, and a closed window leaves it there", asyn
   expect(await books()).toEqual({ months: 0, lines: 0, grid: 250 });
 });
 
-test("a lost answer and two presses are one month, and he still has its code", async () => {
+test("a lost answer and two presses are one month, and the page finds it by itself", async () => {
   let lost = 0;
   await page.route(MONTHS, async (route) => {
     await route.fetch(); // our service has paid it
     lost++;
+    await page.route(`${MONTHS}/paid`, (asked) => asked.abort());
     await route.abort();
   });
-  await button(PAY).click();
-  await expect(page.getByText("There is no answer right now. Press again: it stays one month.")).toBeVisible();
-  expect(lost).toBe(1);
-  await page.unroute(MONTHS);
-  await looksRight("5-no-answer");
-
   await button(PAY).dblclick();
+  const doubt = page.getByRole("heading", { name: "We do not know yet whether this code is paid." });
+  await expect(doubt).toBeVisible();
+  expect(lost).toBe(1);
+  expect(await books()).toEqual({ months: 1, lines: 1, grid: 190 });
+  // He sees the code, and can neither pay again, nor take another one, nor take this one out. So it is after a reload too.
+  const nothingToPress = async () => {
+    await expect(page.getByTestId("month-code")).toHaveText(code);
+    for (const name of [/^Pay/, "Get my code", "Take the code out"]) await expect(button(name)).toHaveCount(0);
+    await expect(page.getByText(/not paid yet/)).toHaveCount(0);
+  };
+  await nothingToPress();
+  await looksRight("5-no-answer");
+  await page.reload();
+  await expect(doubt).toBeVisible();
+  await nothingToPress();
+
+  await page.unroute(`${MONTHS}/paid`);
+  await page.unroute(MONTHS);
   await h1("Your month is paid.");
-  await expect(page.getByText("This was paid already. Nothing was taken a second time.")).toBeVisible();
   expect(await books()).toEqual({ months: 1, lines: 1, grid: 190 });
 
   await page.reload();
   await h1("Your month is paid.");
   await expect(page.getByTestId("month-code")).toHaveText(code);
-  await expect(page.getByRole("link", { name: "Get the app for the Mac" })).toHaveAttribute("href", "/vpn#mac");
+  await expect(page.getByRole("link", { name: "Get the app for the iPhone" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Get the app for the Mac" })).toHaveCount(MAC_USES_MONTH ? 1 : 0);
   await looksRight("6-paid");
 });
 
@@ -204,8 +242,8 @@ test("one month more, asked in two windows at the same moment, is one, and the M
   }
   await looksRight("7-one-more");
   expect(await books()).toMatchObject({ months: 1 });
-  // The window that is later finds its question closed, or hears that the month is paid.
-  await Promise.all([button(PAY).dblclick(), button(PAY, other).click({ timeout: 3_000 }).catch(() => {})]);
+  // The window that is later finds its question closed, or hears that the month is paid. Either can be the later one.
+  await Promise.all([page, other].map((here) => button(PAY, here).dblclick({ timeout: 3_000 }).catch(() => {})));
   for (const here of [page, other]) {
     await expect(here.getByTestId("months")).toHaveText("2 months are paid with this code, one after the other.");
     await expect(here.getByRole("dialog")).toHaveCount(0);
@@ -247,6 +285,22 @@ test("in another browser he enters the code, and can take it out again", async (
   expect(await books()).toEqual({ months: 2, lines: 2, grid: 130 });
   await there.close();
 });
+
+test("somebody else who signs in at this browser does not see the code, and he finds it again", async () => {
+  await context.clearCookies();
+  await page.goto(`${grid.webUrl}/balance/vpn`);
+  await signIn(page, `other.${EMAIL}`);
+  await expect(page.getByText("A month costs 60 GRID, and you have 0 to use.")).toBeVisible();
+  await expect(page.getByTestId("month-code")).toHaveCount(0);
+
+  await context.clearCookies();
+  await page.goto(`${grid.webUrl}/balance/vpn`);
+  await signIn(page);
+  await h1("Your month is paid.");
+  await expect(page.getByTestId("month-code")).toHaveText(code);
+});
+
+test("the page has needed nothing that its policy refuses", () => expect(refused).toEqual([]));
 
 test("neither the code nor what the Mac shows has ever left the browser", async () => {
   const all = sent.join("\n");

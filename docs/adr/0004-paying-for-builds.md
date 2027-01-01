@@ -546,6 +546,14 @@ end in one month, because the page pays the first month of the code that is not 
 else, for he needs the fingerprint to ask. The website never talks to `vpn-svc` and never sends the secret, so what the two
 databases say is the same as with the app, where the first use follows the payment within seconds; here somebody carries the code over first.
 
+- **A lost answer.** Before the money goes, the browser writes down that a payment is on its way. Until it knows what became of it, the page
+  says so, asks again by itself, and has no other payment, no other code and no way to take this one out. A yes counts at once. A no counts only 30 seconds after the
+  payment has left: the browser gives up after 20, and our services after ten more. This pattern is a write-ahead intent.
+- **Who sees the code.** It is kept by person and balance: who looks after the same balance at the same browser does not see it on the page, and
+  whoever signs in again finds his own. It is not locked away from somebody who opens the browser's storage, so the page offers to take it out.
+- **The page has a policy of its own** (`web/src/middleware.ts`): only our own scripts run, no statistics and no wallet code, and it asks nobody but
+  this website. The way in and every way out load a page anew, for a browser takes a policy only with a page that it loads.
+
 *Rejected:* to show the code only after the payment, where a closed window loses it; to keep it for the buyer on our server, also encrypted,
 for then the account and the month stand side by side; to ask `vpn-svc` from the page how long the month runs, for each who asks takes
 one of the ten places, and the same browser would be signed in here and known there.
@@ -558,6 +566,8 @@ What is left, for somebody who can read both databases:
 - the rows of the current day, until they are written anew;
 - the backups: they keep every change for 30 days, in its order;
 - a day on which one person paid and one customer began;
+- and for somebody who reads what our gateway is asked at this moment: who enters a code on the website that somebody else has paid asks for the
+  fingerprints of that person's months, signed in. The app never does that. Nothing writes it down, neither the gateway nor the ledger;
 - the time at which a connection began (`vpn_sessions`), where somebody connects at once after he has paid;
 - months that end on the same day: on a day on which only one month began, its devices stand out as one group. Who they are
   the rows do not say.

@@ -10,7 +10,7 @@ import { atMost, Button, ButtonLink, CodeLine, Decide, Device, Foot, Input, Row,
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
 import { qrPath, SIZE } from "@/lib/install/qr";
-import { forgetMonth, grouped, keepMonth, MOST, newCode, onMonth, paidWith, pictured, readMonth, typed, type Month } from "@/lib/month";
+import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, MOST, newCode, onMonth, paidWith, pictured, readMonth, typed, type Month } from "@/lib/month";
 import { signedOut } from "@/lib/signed-out";
 import { useLate } from "@/lib/use-late";
 import { useSettled } from "@/lib/use-settled";
@@ -23,8 +23,13 @@ import { Title } from "./title";
 const MONTHS = "/api/v1/customer/billing/vpn-months";
 const GRID = 1_000_000_000n;
 const TITLE = "A month of the VPN";
-/** After so long we ask again when there was no answer. */
+/** After so long we ask again when there was no answer, and when our service does not want to be asked. */
 const AGAIN = 3_000;
+const SELDOM = 30_000;
+/** So long after it has left a payment cannot arrive any more: the browser gives up after 20 seconds, and our services after ten more. */
+const ARRIVES = 30_000;
+const WE_ASK = "We ask again by ourselves, and then you see it here.";
+const TOO_MANY = "Those were too many tries at once. Wait a minute, then press again.";
 
 /** The smallest whole number of GRID that is enough. */
 const whole = (nano: bigint) => (nano + GRID - 1n) / GRID;
@@ -37,6 +42,7 @@ async function isPaid(workspace: string, code: string, month: number): Promise<b
 }
 
 const silent = (e: unknown) => !(e instanceof ApiError) || e.status >= 500;
+const says = (e: unknown, status: number) => e instanceof ApiError && e.status === status;
 
 /** How many months are paid with a code. What is known already never goes back, so it begins there. */
 async function count(workspace: string, { code, paid }: Month): Promise<number> {
@@ -47,20 +53,27 @@ async function count(workspace: string, { code, paid }: Month): Promise<number> 
 /**
  * Buys a month of the VPN from the balance, in steps: what one gets, the code, and only when somebody has it safe the
  * button that pays. The code is in this browser before it is paid, and the same month always has the same fingerprint: so
- * a second press, a closed window or a lost answer stays one month, and its code is there. `mac`: one can get the VPN
- * for a Mac.
+ * a second press, a closed window or a lost answer stays one month, and its code is there. `person`: who is signed in.
+ * `mac`: a Mac can use a month.
  */
-export function BuyMonth({ mac }: { mac: boolean }) {
-  const { id, error } = useWorkspace();
-  return id ? (
-    <Mine key={id} workspace={id} mac={mac} />
-  ) : (
-    <Page>{error ? <WorkspaceNotice error={error} /> : <p className="soft">One moment.</p>}</Page>
-  );
+export function BuyMonth({ person, mac }: { person: string; mac: boolean }) {
+  const { id, all, error } = useWorkspace();
+  // This page has a policy of its own (src/middleware.ts), and a browser takes one only with a page that it loads. So a link
+  // away from here loads the next page too, instead of changing what is in this one.
+  React.useEffect(() => {
+    const leave = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest("a[href]")) e.stopPropagation();
+    };
+    window.addEventListener("click", leave, true);
+    return () => window.removeEventListener("click", leave, true);
+  }, []);
+  if (!id) return <Page>{error ? <WorkspaceNotice error={error} /> : <p className="soft">One moment.</p>}</Page>;
+  const place = monthPlace(person, id);
+  return <Mine key={place} place={place} workspace={id} team={all.find((w) => w.id === id && !w.own)?.name} mac={mac} />;
 }
 
-/** `decides`: a phone shows the button at its lower edge, and nothing else there. */
-function Page({ title = TITLE, decides, children }: { title?: string; decides?: boolean; children: React.ReactNode }) {
+/** `news`: what has just happened. `decides`: a phone shows the button at its lower edge, and nothing else there. */
+function Page({ title = TITLE, news = "", decides, children }: { title?: string; news?: string; decides?: boolean; children: React.ReactNode }) {
   const link = useWorkspaceLink();
   return (
     <main id="page" tabIndex={-1} className={`io has-bar outline-none${decides ? " has-decide" : ""}`}>
@@ -70,7 +83,10 @@ function Page({ title = TITLE, decides, children }: { title?: string; decides?: 
             Balance
           </Link>
           <Title>{title}</Title>
-          <div data-testid="vpn-month" style={{ marginTop: "1.25rem" }}>
+          <div data-testid="vpn-month" className="mt-5">
+            <p role="status" className={news ? "key" : "vh"} style={news ? { marginBottom: 16 } : undefined}>
+              {news}
+            </p>
             {children}
           </div>
         </div>
@@ -80,7 +96,8 @@ function Page({ title = TITLE, decides, children }: { title?: string; decides?: 
   );
 }
 
-function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
+/** `team`: whose balance pays, when it is not his own. */
+function Mine({ place, workspace, team, mac }: { place: string; workspace: string; team?: string; mac: boolean }) {
   const { shop, failed, again } = useShop(workspace);
   const { balance, own, again: readBalance } = useWallet();
   const link = useWorkspaceLink();
@@ -88,66 +105,88 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
   const [month, setMonth] = React.useState<Month | null>();
   // The code for which our service has said how many months are paid.
   const [counted, setCounted] = React.useState("");
+  // Why we do not know it, when we have asked.
+  const [doubt, setDoubt] = React.useState("");
   const [keepsNothing, setKeepsNothing] = React.useState(false);
   const [enters, setEnters] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
+  // A payment that is on its way, with what was there before: the balance goes down before we hear that it is paid.
+  const [paying, setPaying] = React.useState<{ has: bigint | null } | null>(null);
+  const busy = !!paying;
   const [error, setError] = React.useState("");
   const [news, setNews] = React.useState("");
 
   React.useEffect(() => {
-    const read = () => setMonth(readMonth(workspace));
+    const read = () => setMonth(readMonth(place));
     read();
-    return onMonth(workspace, read);
-  }, [workspace]);
+    return onMonth(place, read);
+  }, [place]);
 
-  /** Keeps a change of the code that is shown. False: another tab has another one, or this browser keeps nothing. */
-  const keep = React.useCallback(
-    (next: Month): boolean => {
-      const now = keepMonth(workspace, next);
-      setKeepsNothing(!now);
-      if (now) setMonth(now);
-      return now?.code === next.code;
+  /** Keeps a code that is new here. */
+  function keep(next: Month) {
+    const now = keepMonth(place, next);
+    setKeepsNothing(!now);
+    setMonth(now);
+  }
+
+  /** Writes down what we have heard of a code. When it is not here any more, whoever has paid for it gets to read it once more. */
+  const hear = React.useCallback(
+    (code: string, to: Partial<Month>, words?: string) => {
+      const now = changeMonth(place, code, to);
+      setMonth(now);
+      if (to.paid && now?.code !== code)
+        setNews(`A month is paid with the code ${grouped(code)}. This browser does not keep it any more, so write it down.`);
+      else if (words) setNews(words);
     },
-    [workspace],
+    [place],
   );
 
-  const unknown = month && counted !== month.code ? month : null;
+  // Perhaps it is paid, and the answer was lost: until we know it nobody hears that it is not, and nobody pays or takes another code.
+  const unknown = month && !busy && (counted !== month.code || month.sent) ? month : null;
   React.useEffect(() => {
     if (!unknown) return;
+    const { code, sent } = unknown;
     let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
-      let paid = unknown.paid;
+      // A no says nothing while a payment can still arrive. A clock that was put back must not make that longer.
+      const sure = !sent || Math.abs(Date.now() - sent) > ARRIVES;
+      let next = AGAIN;
       try {
-        paid = await count(workspace, unknown);
-      } catch (e) {
+        const paid = await count(workspace, unknown);
         if (gone) return;
-        if (silent(e)) {
-          timer = setTimeout(look, AGAIN);
+        const more = paid > unknown.paid;
+        if (more || sure) {
+          const words = more ? (unknown.paid ? "One month more is paid." : "") : "The payment did not arrive, and nothing was taken. You can press again.";
+          hear(code, { paid, kept: paid > 0, ...(sent && { sent: undefined }) }, sent ? words : "");
+          setCounted(code);
+          setDoubt("");
+          if (sent) readBalance();
           return;
         }
-        if (e instanceof ApiError && e.status === 401) signedOut();
+        setDoubt(WE_ASK);
+      } catch (e) {
+        if (gone) return;
+        if (says(e, 401)) return signedOut();
+        setDoubt(says(e, 403) ? "Only whoever looks after this balance can see it." : WE_ASK);
+        if (!silent(e)) next = SELDOM;
       }
-      if (gone) return;
-      if (paid > unknown.paid) keep({ ...unknown, kept: true, paid });
-      setCounted(unknown.code);
+      timer = setTimeout(look, next);
     };
     void look();
     return () => {
       gone = true;
       clearTimeout(timer);
     };
-  }, [unknown, workspace, keep]);
-  // Perhaps it is paid, and the answer was lost: nobody may be told that it is not before we know.
-  const unsure = month === undefined || (!!unknown && !unknown.paid);
+  }, [unknown, workspace, hear, readBalance]);
+  const unsure = month === undefined || (!!unknown && !unknown.paid && !doubt);
 
   const price = shop?.vpn_month ? BigInt(shop.vpn_month) : null;
-  const has = balance ? BigInt((balance.now ?? balance.books).available) : null;
+  const has = paying ? paying.has : balance ? BigInt((balance.now ?? balance.books).available) : null;
   const late = useLate(unsure || (!shop && !failed));
-  const ready = useSettled(unsure || !shop ? undefined : `${month?.code} ${month?.kept} ${price}`);
+  const ready = useSettled(unsure || unknown || !shop ? undefined : `${month?.code} ${month?.kept} ${price}`);
   const wait = (
     <p role="status" className="soft">
-      {late ? "We cannot reach ioGrid. We try again by ourselves." : "One moment."}
+      {late || doubt ? "We cannot reach ioGrid. We try again by ourselves." : "One moment."}
     </p>
   );
 
@@ -161,74 +200,139 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
 
   /** Pays the first month of the code that is not paid yet. */
   async function pay() {
-    if (busy || !month || !shop?.vpn_month) return;
-    setBusy(true);
+    if (busy || unknown || !month || !shop?.vpn_month) return;
+    const { code } = month;
+    const next = month.paid + 1;
+    setPaying({ has });
     setError("");
     setNews("");
+    let left = false;
     try {
-      if (!keep(month)) {
-        setError("This browser does not have this code any more. Nothing was paid. Load the page again.");
-        return;
-      }
       const paid = await count(workspace, month);
-      if (paid > month.paid) {
-        // In another tab, or the answer to the press before was lost.
-        keep({ ...month, paid });
+      if (paid >= next) {
+        // In another browser, or in another tab.
+        hear(code, { paid, kept: true }, "This was paid already. Nothing was taken a second time.");
         readBalance();
-        setNews("This was paid already. Nothing was taken a second time.");
         return;
       }
-      await inTime(
-        browserApi().post(MONTHS, { workspace_id: workspace, paid: await paidWith(month.code, paid + 1), most: shop.vpn_month }),
-      );
-      keep({ ...month, paid: paid + 1 });
+      const body = { workspace_id: workspace, paid: await paidWith(code, next), most: shop.vpn_month };
+      // Written down before the money goes: then a page that is loaded after a lost answer knows that one may be on its way.
+      const now = changeMonth(place, code, { sent: Date.now() });
+      setMonth(now);
+      if (now?.code !== code || !now.sent) return setNews("This browser does not keep this code any more. Nothing was paid.");
+      left = true;
+      const call = new AbortController();
+      await inTime(browserApi().post(MONTHS, body, { signal: call.signal })).finally(() => call.abort());
+      hear(code, { paid: next, kept: true, sent: undefined }, next > 1 ? "One month more is paid." : "");
       readBalance();
-      if (paid) setNews("One month more is paid.");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) signedOut();
-      setError(why(e));
-      if (e instanceof ApiError && e.status < 500) {
+      if (!silent(e)) {
+        hear(code, { sent: undefined });
+        if (says(e, 401)) return signedOut();
+        if (e instanceof ApiError && e.code === "other_content") {
+          // So it is paid: the page asks, and shows it.
+          setNews(why(e));
+          setCounted("");
+        } else setError(why(e));
         again();
         readBalance();
+      } else if (!left) {
+        setError("There is no answer right now. Nothing was paid. Press again in a moment.");
+      } else {
+        const now = readMonth(place);
+        setMonth(now);
+        setDoubt(WE_ASK);
+        if (now?.code !== code)
+          setNews(`We do not know whether the code ${grouped(code)} is paid, and this browser does not keep it any more. Write it down, and enter it here in a minute.`);
       }
     } finally {
-      setBusy(false);
+      setPaying(null);
     }
   }
 
   function remove() {
-    forgetMonth(workspace);
+    const now = readMonth(place);
+    // Another tab pays with it at this moment.
+    if (now?.sent) return setMonth(now);
+    forgetMonth(place);
     setMonth(null);
     setNews("");
     setError("");
   }
 
-  if (unsure) return <Page>{wait}</Page>;
+  if (unsure) return <Page news={news}>{wait}</Page>;
 
+  const from = team ? `the balance of ${team}` : "your balance";
   const stopped = !!balance && isStopped(balance);
   const few =
     price !== null && has !== null && has < price ? (
       <TooFew
         price={price}
         has={has}
+        team={team}
         longer={!!month?.paid}
         buy={shop?.sells ? link(`/balance/buy?units=${whole(price - has)}`) : undefined}
       />
     ) : null;
+  const onItsWay = busy || !!month?.sent;
 
   if (month?.paid) {
     return (
-      <Page title="Your month is paid.">
-        <Paid month={month} news={news} mac={mac} remove={remove}>
-          {stopped || price === null || month.paid >= MOST ? null : (
-            <Longer paid={month.paid} few={few} price={price} has={has} busy={busy} error={error} pay={pay} reset={() => setError("")} />
+      <Page title={isOver(month) ? "Your month may be over." : "Your month is paid."} news={news}>
+        <Paid month={month} mac={mac} remove={onItsWay ? undefined : remove}>
+          {unknown?.sent ? (
+            <>
+              <h2 className="h3">One month more</h2>
+              <p role="status" className="soft" style={{ marginTop: 6 }}>
+                There was no answer, so we do not know yet whether it is paid. {doubt || WE_ASK}
+              </p>
+            </>
+          ) : stopped || price === null || month.paid >= MOST ? null : unknown ? (
+            wait
+          ) : (
+            <Longer
+              key={month.paid} // the question was about this month, and not about the one after it
+              team={team}
+              few={few}
+              price={price}
+              has={has}
+              busy={busy}
+              error={error}
+              pay={pay}
+              reset={() => setError("")}
+            />
           )}
         </Paid>
       </Page>
     );
   }
+  const code = month ? (
+    <div>
+      <p className="lead" style={{ marginBottom: 16 }}>
+        Your devices get the month with it. We do not have it, so nobody can find it for you again.
+      </p>
+      <Code code={month.code} kept={month.kept} onKept={() => hear(month.code, { kept: true })} />
+      {onItsWay || unknown ? null : <Away month={month} remove={remove} />}
+    </div>
+  ) : null;
+  if (unknown) {
+    return (
+      <Page title="Keep this code." news={news}>
+        <div className="two">
+          {code}
+          <div className="card">
+            <h2 className="h3">We do not know yet whether this code is paid.</h2>
+            <p role="status" className="soft" style={{ marginTop: 8 }}>
+              {unknown.sent ? "There was no answer to your payment. " : ""}
+              {doubt}
+            </p>
+          </div>
+        </div>
+      </Page>
+    );
+  }
   if (!shop && !stopped) {
-    return <Page>{failed ? <p role="status" className="soft">There is no answer right now. This page keeps trying.</p> : wait}</Page>;
+    return <Page news={news}>{failed ? <p role="status" className="soft">There is no answer right now. This page keeps trying.</p> : wait}</Page>;
   }
   if (keepsNothing) {
     return (
@@ -242,12 +346,13 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
   }
   if (!month && enters) {
     return (
-      <Page title="Which code do you have?">
+      <Page title="Which code do you have?" news={news}>
         <Enter
           workspace={workspace}
           back={() => setEnters(false)}
           found={(found) => {
             setCounted(found.code);
+            setNews("");
             setEnters(false);
             keep(found);
           }}
@@ -259,7 +364,7 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
   // Why no month can be bought here right now.
   const no = stopped ? (
     <p role="status" className="lead">
-      Your GRID cannot be used right now, so there is no month to buy until that is over.{" "}
+      {team ? `The GRID of ${team}` : "Your GRID"} cannot be used right now, so there is no month to buy until that is over.{" "}
       <Link href={"/help" as Route}>Write to us</Link>, and we tell you why.
     </p>
   ) : price === null ? (
@@ -272,28 +377,39 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
     few
   );
   const buys = no || price === null ? null : { price, left: has === null ? null : has - price };
-  const sum = buys && has !== null ? { has: `You have ${atMost(has)}`, then: `then ${atMost(has - buys.price)} GRID` } : {};
+  const sum = buys && has !== null ? { has: `${team ? `${team} has` : "You have"} ${atMost(has)}`, then: `then ${atMost(has - buys.price)} GRID` } : {};
   const costs = buys ? (
     <>
       <p className="h3">{atMost(buys.price)} GRID for 30 days</p>
-      {buys.left === null ? null : (
-        <p className="soft" style={{ marginTop: 8 }}>
-          It comes from your balance. Then you have <b className="num">{atMost(buys.left)} GRID</b>.
-        </p>
-      )}
+      <p className="soft" style={{ marginTop: 8 }}>
+        It comes from {from}.
+        {buys.left === null ? null : (
+          <>
+            {" "}
+            Then {team ? "it has" : "you have"} <b className="num">{atMost(buys.left)} GRID</b>.
+          </>
+        )}
+      </p>
     </>
   ) : null;
 
   if (!month) {
-    if (!buys) return <Page>{no}</Page>;
+    if (!buys) {
+      return (
+        <Page news={news}>
+          {few && !stopped ? <Today mac={mac} /> : null}
+          {no}
+        </Page>
+      );
+    }
     return (
-      <Page decides>
+      <Page decides news={news}>
         <div className="two">
           <Offer mac={mac} />
           <div className="card">
             {costs}
             <Decide {...sum}>
-              <Button wide onClick={make}>
+              <Button wide busy={busy} onClick={make}>
                 Get my code
               </Button>
             </Decide>
@@ -301,7 +417,7 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
               First you get the code of your month. Nothing is paid yet.
             </p>
             <p style={{ marginTop: 14 }}>
-              <Button look="word" onClick={() => setEnters(true)}>
+              <Button look="word" busy={busy} onClick={() => setEnters(true)}>
                 I have a code already
               </Button>
             </p>
@@ -311,15 +427,9 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
     );
   }
   return (
-    <Page title={buys ? "Keep this code." : "Your code is not paid yet."} decides={!!buys}>
+    <Page title={buys || busy ? "Keep this code." : "Your code is not paid yet."} news={news} decides={!!buys}>
       <div className="two">
-        <div>
-          <p className="lead" style={{ marginBottom: 16 }}>
-            Your devices get the month with it. We do not have it, so nobody can find it for you again.
-          </p>
-          <Code code={month.code} kept={month.kept} onKept={() => keep({ ...month, kept: true })} />
-          <Away month={month} remove={remove} />
-        </div>
+        {code}
         <div className="card">
           {buys ? (
             <>
@@ -341,6 +451,10 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
                 )}
               </Decide>
             </>
+          ) : busy ? (
+            <p role="status" className="soft">
+              One moment.
+            </p>
           ) : (
             no
           )}
@@ -350,14 +464,18 @@ function Mine({ workspace, mac }: { workspace: string; mac: boolean }) {
   );
 }
 
-/** What to say when nothing was paid. Without an answer nobody knows, and the next press is the same month. */
+/** From then on all that is paid here can be over. Only a device knows when it really is. */
+const isOver = (month: Month) => !!month.until && month.until < Date.now();
+
+/** What to say when our service has refused, so that nothing was paid. */
 function why(e: unknown): string {
-  if (!(e instanceof ApiError) || silent(e)) return "There is no answer right now. Press again: it stays one month.";
+  if (!(e instanceof ApiError)) return "";
+  if (e.status === 429) return `${TOO_MANY} Nothing was taken.`;
   switch (e.code) {
     case "insufficient_credit":
-      return "Your GRID are not enough for it right now. Nothing was taken.";
+      return "The GRID are not enough for it right now. Nothing was taken.";
     case "account_frozen":
-      return "Your GRID cannot be used right now. Nothing was taken.";
+      return "These GRID cannot be used right now. Nothing was taken.";
     case "owner_or_admin_only":
       return "Only whoever looks after this balance can buy for it. Nothing was taken.";
     case "price_changed":
@@ -371,9 +489,18 @@ function why(e: unknown): string {
   }
 }
 
+/** What can use a month today. It stands before the payment, and before somebody buys GRID for it. */
+const Today = ({ mac }: { mac: boolean }) => (
+  <p className="mb-4" data-testid="today">
+    Today a month works on the iPhone with the ioGrid app, which is by invitation{mac ? ", and on the Mac" : ""}. {mac ? "" : "Mac, "}
+    Windows, Android and Linux follow.
+  </p>
+);
+
 const Offer = ({ mac }: { mac: boolean }) => (
   <div>
-    <p className="lead">Go online from another country, as much as you like.</p>
+    <p className="lead mb-3">Go online from another country, as much as you like.</p>
+    <Today mac={mac} />
     <Rows label="What you get">
       <Row title="Five devices at the same time" more={mac ? "Your iPhones and your Macs, all with one code." : "All with one code."} />
       <Row title="No limit" more={`Without a month each device has ${VPN.freeGB} GB for free.`} />
@@ -384,17 +511,17 @@ const Offer = ({ mac }: { mac: boolean }) => (
 );
 
 /** `longer`: one is paid, and this is about the next. `buy`: where one buys GRID, when they are sold. */
-const TooFew = ({ price, has, longer, buy }: { price: bigint; has: bigint; longer: boolean; buy?: string }) => (
+const TooFew = ({ price, has, team, longer, buy }: { price: bigint; has: bigint; team?: string; longer: boolean; buy?: string }) => (
   <>
     <p className={longer ? "soft" : "lead"} style={{ marginTop: longer ? 6 : 0 }}>
-      {longer ? "It" : "A month"} costs {atMost(price)} GRID, and you have {atMost(has)} to use.
+      {longer ? "It" : "A month"} costs {atMost(price)} GRID, and {team ? `${team} has` : "you have"} {atMost(has)} to use.
     </p>
     {buy ? (
       <div className="row" style={{ marginTop: longer ? 14 : 20 }}>
         <ButtonLink href={buy} look={longer ? "line" : "full"}>
           Buy GRID
         </ButtonLink>
-        <p className="soft">Then come back here from your balance.</p>
+        <p className="soft">Then come back here from {team ? "its" : "your"} balance.</p>
       </div>
     ) : (
       <p className="soft" style={{ marginTop: 12 }}>
@@ -407,6 +534,7 @@ const TooFew = ({ price, has, longer, buy }: { price: bigint; has: bigint; longe
 /** The code with the ways to keep it. `onKept`: somebody has used one of them. */
 function Code({ code, kept, onKept }: { code: string; kept: boolean; onKept?: () => void }) {
   const [said, say] = React.useState("");
+  const [saved, setSaved] = React.useState(false);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(grouped(code));
@@ -422,8 +550,9 @@ function Code({ code, kept, onKept }: { code: string; kept: boolean; onKept?: ()
       "text/plain",
       `The code of your month of the ioGrid VPN:\n\n${grouped(code)}\n\nEnter it on up to five devices. Whoever has it can use your month.\nOne month more with the same code: ${window.location.origin}/balance/vpn\n`,
     );
-    say("It is among your downloads, as iogrid-vpn-code.txt.");
-    onKept?.();
+    // A browser inside an app can drop a file without a word, so only whoever has seen it says that it is there.
+    setSaved(true);
+    say("Look among your downloads for iogrid-vpn-code.txt.");
   };
   return (
     <>
@@ -451,11 +580,11 @@ function Code({ code, kept, onKept }: { code: string; kept: boolean; onKept?: ()
           <Button
             look="word"
             onClick={() => {
-              say("Good. Keep the paper.");
+              say(saved ? "Good. Keep the file." : "Good. Keep the paper.");
               onKept?.();
             }}
           >
-            I wrote it down
+            {saved ? "The file is there" : "I wrote it down"}
           </Button>
         )}
       </div>
@@ -520,7 +649,7 @@ function Enter({ workspace, back, found }: { workspace: string; back: () => void
       wrong("No month is paid with this code. Look at each letter again.");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) signedOut();
-      wrong("There is no answer right now. Try again in a moment.");
+      wrong(says(e, 429) ? TOO_MANY : "There is no answer right now. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -554,19 +683,17 @@ function Enter({ workspace, back, found }: { workspace: string; back: () => void
   );
 }
 
-function Paid({ month, news, mac, remove, children }: { month: Month; news: string; mac: boolean; remove: () => void; children: React.ReactNode }) {
+/** `remove`: not there while nobody may take the code out. */
+function Paid({ month, mac, remove, children }: { month: Month; mac: boolean; remove?: () => void; children: React.ReactNode }) {
   const picture = qrPath(pictured(month.code));
+  const one = month.paid === 1;
   return (
     <>
-      <p role="status" className={news ? "key" : "vh"} style={news ? { marginBottom: 16 } : undefined}>
-        {news}
-      </p>
       <div className="two">
         <div>
           <p className="lead" style={{ marginBottom: 16 }} data-testid="months">
-            {month.paid === 1
-              ? "The 30 days begin when your first device uses this code."
-              : `${month.paid} months are paid with this code, one after the other.`}
+            {one ? "The 30 days begin when your first device uses this code." : `${month.paid} months are paid with this code, one after the other.`}
+            {isOver(month) ? ` ${one ? "It was paid more than 30 days ago." : "The last one may have ended."} Your devices show until when it runs.` : null}
           </p>
           <Code code={month.code} kept />
           {picture ? (
@@ -576,7 +703,7 @@ function Paid({ month, news, mac, remove, children }: { month: Month; news: stri
               <path d={picture} fill="#000" shapeRendering="crispEdges" />
             </svg>
           ) : null}
-          <Away month={month} remove={remove} />
+          {remove ? <Away month={month} remove={remove} /> : null}
         </div>
         <div>
           <h2 className="h3">Now use it on up to five devices</h2>
@@ -614,7 +741,7 @@ function Paid({ month, news, mac, remove, children }: { month: Month; news: stri
 
 /** One month more with the same code. It asks once, so that nobody pays two by pressing twice. `few`: the GRID are not enough. */
 function Longer({
-  paid,
+  team,
   few,
   price,
   has,
@@ -623,7 +750,7 @@ function Longer({
   pay,
   reset,
 }: {
-  paid: number;
+  team?: string;
   few: React.ReactNode;
   price: bigint;
   has: bigint | null;
@@ -637,8 +764,6 @@ function Longer({
     setAsks(false);
     reset();
   };
-  // That month is paid now, here or in another tab: the question was about it, and not about the one after it.
-  React.useEffect(() => setAsks(false), [paid]);
   if (few) {
     return (
       <>
@@ -651,7 +776,7 @@ function Longer({
     <>
       <h2 className="h3">One month more</h2>
       <p className="soft" style={{ marginTop: 6 }}>
-        It goes on after the last one, with the same code. Nothing changes on your devices.
+        If the last one still runs, it goes on after that. The code stays the same, so nothing changes on your devices.
       </p>
       <p style={{ marginTop: 14 }}>
         <Button look="line" onClick={() => setAsks(true)}>
@@ -660,8 +785,9 @@ function Longer({
       </p>
       <Sheet open={asks} title={`Pay ${atMost(price)} GRID for one month more?`} onClose={close}>
         <p>
-          {has === null ? "It comes from your balance." : `You have ${atMost(has)} GRID, and then ${atMost(has - price)}.`} It keeps the
-          same code.
+          {team ? `It comes from the balance of ${team}. ` : has === null ? "It comes from your balance. " : ""}
+          {has === null ? "" : `${team ? "It has" : "You have"} ${atMost(has)} GRID, and then ${atMost(has - price)}. `}
+          The code stays the same.
         </p>
         <p role="alert" className={error ? "mistake" : "vh"}>
           {error}

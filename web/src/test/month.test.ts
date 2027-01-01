@@ -1,15 +1,19 @@
 /** The code of a month of the VPN, as every device and our server read it (docs/contracts/vpn-month-v1.md). */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { forgetMonth, grouped, keepMonth, newCode, paidWith, pictured, readMonth, typed } from "@/lib/month";
+import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, newCode, paidWith, pictured, readMonth, typed } from "@/lib/month";
 
 const CODE = "0123456789ABCDEFGHJK";
+const PERSON = "11111111-1111-4111-8111-111111111111";
 const WORKSPACE = "22222222-2222-4222-8222-222222222222";
+const PLACE = monthPlace(PERSON, WORKSPACE);
+const DAY = 86_400_000;
 
 beforeEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
 });
+afterEach(() => void vi.useRealTimers());
 
 describe("the code of a month", () => {
   it("is paid with the same fingerprint as on a device", async () => {
@@ -32,30 +36,61 @@ describe("the code of a month", () => {
     for (const text of ["", CODE.slice(1), `${CODE}0`, CODE.replace("0", "U"), CODE.replace("0", "!")]) expect(typed(text), text).toBeNull();
   });
 
-  it("stays in this browser, by balance, and never with fewer months", () => {
-    expect(readMonth(WORKSPACE)).toBeNull();
+  it("stays in this browser, by person and balance, and never with fewer months", () => {
+    expect(readMonth(PLACE)).toBeNull();
     const month = { code: CODE, kept: true, paid: 2 };
-    expect(keepMonth(WORKSPACE, month)).toEqual(month);
-    expect(keepMonth(WORKSPACE, { code: CODE, kept: false, paid: 0 })).toEqual(month);
-    expect(readMonth("33333333-3333-4333-8333-333333333333")).toBeNull();
+    expect(keepMonth(PLACE, month)).toMatchObject(month);
+    expect(keepMonth(PLACE, { code: CODE, kept: false, paid: 0 })).toMatchObject(month);
+    for (const [person, workspace] of [[PERSON, PERSON], [WORKSPACE, WORKSPACE], [WORKSPACE, PERSON]] as const) {
+      expect(readMonth(monthPlace(person, workspace))).toBeNull();
+    }
 
     // Another tab has made another one: the one that is there may be paid.
-    expect(keepMonth(WORKSPACE, { code: newCode(), kept: true, paid: 0 })).toEqual(month);
-    forgetMonth(WORKSPACE);
-    expect(readMonth(WORKSPACE)).toBeNull();
+    expect(keepMonth(PLACE, { code: newCode(), kept: true, paid: 0 })).toMatchObject(month);
+    forgetMonth(PLACE);
+    expect(readMonth(PLACE)).toBeNull();
+  });
+
+  it("changes only the code that is there, and never brings one back that was taken out", () => {
+    expect(changeMonth(PLACE, CODE, { paid: 1 })).toBeNull();
+    expect(window.localStorage).toHaveLength(0);
+    const other = { code: newCode(), kept: false, paid: 0 };
+    keepMonth(PLACE, other);
+    expect(changeMonth(PLACE, CODE, { paid: 1, kept: true })).toMatchObject(other);
+  });
+
+  it("knows of a payment on its way until it has heard what became of it", () => {
+    keepMonth(PLACE, { code: CODE, kept: true, paid: 0 });
+    expect(changeMonth(PLACE, CODE, { sent: 5 })?.sent).toBe(5);
+    expect(changeMonth(PLACE, CODE, { kept: true })?.sent).toBe(5);
+    expect(changeMonth(PLACE, CODE, { paid: 1 })?.sent).toBeUndefined();
+    changeMonth(PLACE, CODE, { sent: 6 });
+    expect(changeMonth(PLACE, CODE, { sent: undefined })).toMatchObject({ paid: 1, sent: undefined });
+  });
+
+  it("knows until when not all that is paid can be over: 30 days for each month, and never counted twice", () => {
+    vi.setSystemTime(1_000 * DAY);
+    keepMonth(PLACE, { code: CODE, kept: true, paid: 0 });
+    expect(readMonth(PLACE)?.until).toBeUndefined();
+    expect(changeMonth(PLACE, CODE, { paid: 1 })?.until).toBe(1_030 * DAY);
+    vi.setSystemTime(1_010 * DAY);
+    expect(changeMonth(PLACE, CODE, { paid: 1 })?.until).toBe(1_030 * DAY);
+    expect(changeMonth(PLACE, CODE, { paid: 2 })?.until).toBe(1_060 * DAY);
+    vi.setSystemTime(1_100 * DAY);
+    expect(changeMonth(PLACE, CODE, { paid: 3 })?.until).toBe(1_130 * DAY);
   });
 
   it("is not kept by a browser that keeps nothing, and then the page knows it", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("no", "QuotaExceededError");
     });
-    expect(keepMonth(WORKSPACE, { code: CODE, kept: false, paid: 0 })).toBeNull();
+    expect(keepMonth(PLACE, { code: CODE, kept: false, paid: 0 })).toBeNull();
   });
 
   it("is none when something else stands in its place", () => {
     for (const text of ["", "x", "null", "{}", JSON.stringify({ code: "0123", kept: true, paid: 1 }), JSON.stringify({ code: CODE, kept: true })]) {
-      window.localStorage.setItem(`iogrid.vpn-month.${WORKSPACE}`, text);
-      expect(readMonth(WORKSPACE), text).toBeNull();
+      window.localStorage.setItem(PLACE, text);
+      expect(readMonth(PLACE), text).toBeNull();
     }
   });
 });

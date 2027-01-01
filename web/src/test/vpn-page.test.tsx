@@ -18,6 +18,13 @@ import { Cards } from "@/outside/cards";
 const asked = vi.hoisted(() => ({ agent: "" }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": asked.agent }), cookies: async () => ({ getAll: () => [] }) }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+const macUses = vi.hoisted(() => ({ month: false }));
+vi.mock("@/content/products", async (original) => ({
+  ...(await original<object>()),
+  get MAC_USES_MONTH() {
+    return macUses.month;
+  },
+}));
 
 const PKG = "https://releases.example.org/latest/iogrid-vpn.pkg";
 const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 0 };
@@ -236,9 +243,21 @@ it("the privacy notice has the same facts, and says who looks up the names", () 
   ]) expect(container).toHaveTextContent(fact);
 });
 
-it("says nowhere that only the iPhone app sells a month, or that a Mac cannot use one", () => {
+it.each([
+  ["", false, false],
+  [PKG, false, true],
+  [PKG, true, false],
+])("with the package %j and a program that uses a month: %j, it says that a Mac cannot use it yet: %j", async (value, uses, says) => {
+  vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", value);
+  macUses.month = uses;
+  const page = await open();
+  expect(page.textContent!.includes("A Mac cannot use it yet.")).toBe(says);
+  macUses.month = false;
+});
+
+it("says nowhere that only the iPhone app sells a month", () => {
   const src = path.join(process.cwd(), "src");
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !f.startsWith("test"));
   expect(files.length).toBeGreaterThan(100);
-  for (const f of files) expect(readFileSync(path.join(src, f), "utf8"), f).not.toMatch(/You buy it in the iPhone app|A Mac cannot use (it|a month)/);
+  for (const f of files) expect(readFileSync(path.join(src, f), "utf8"), f).not.toContain("You buy it in the iPhone app");
 });

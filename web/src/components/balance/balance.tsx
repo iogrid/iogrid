@@ -286,7 +286,7 @@ function Has({
           </>
         )}
         {shop?.vpn_month && !stopped ? (
-          <ButtonLink look="word" href={link("/balance/vpn")}>
+          <ButtonLink plain look="word" href={link("/balance/vpn")}>
             A month of the VPN
           </ButtonLink>
         ) : null}

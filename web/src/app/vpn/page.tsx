@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 
 import { NO_VALUE_TODAY } from "@/content/owner-yes";
-import { VPN, VPN_MONTH } from "@/content/products";
+import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
 import { apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
@@ -125,9 +125,9 @@ export default async function VpnPage() {
             <Row title={`${VPN.freeGB} GB a month are free`} more="On each of your devices." />
             <Row
               title="One paid month counts for five devices"
-              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app. ${NO_VALUE_TODAY}`}
+              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
             >
-              <ButtonLink look="line" small href="/balance/vpn">
+              <ButtonLink plain look="line" small href="/balance/vpn">
                 Buy a month
               </ButtonLink>
             </Row>
