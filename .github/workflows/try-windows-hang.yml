@@ -17,24 +17,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { leg: none-1, kind: none }
-          - { leg: none-2, kind: none }
-          - { leg: none-3, kind: none }
-          - { leg: none-4, kind: none }
-          - { leg: none-5, kind: none }
-          - { leg: none-6, kind: none }
-          - { leg: standin-1, kind: standin }
-          - { leg: standin-2, kind: standin }
-          - { leg: standin-3, kind: standin }
-          - { leg: standin-4, kind: standin }
-          - { leg: standin-5, kind: standin }
-          - { leg: standin-6, kind: standin }
+          - { leg: fall-1, kind: fall }
           - { leg: ours-1, kind: ours }
           - { leg: ours-2, kind: ours }
           - { leg: ours-3, kind: ours }
-          - { leg: offline-1, kind: offline }
-          - { leg: offline-2, kind: offline }
-          - { leg: offline-3, kind: offline }
+          - { leg: ours-4, kind: ours }
+          - { leg: ours-5, kind: ours }
+          - { leg: ours-6, kind: ours }
+          - { leg: ours-7, kind: ours }
     defaults: { run: { shell: pwsh } }
     env:
       LEG: ${{ matrix.leg }}
@@ -50,9 +40,15 @@ jobs:
           run-id: "53062643636"
           github-token: ${{ github.token }}
       - name: A stand-in for our program
-        if: matrix.kind == 'none' || matrix.kind == 'standin'
+        if: matrix.kind != 'ours' && matrix.kind != 'offline'
         run: |
           & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /platform:x64 /r:System.ServiceProcess.dll /out:iogridd-windows-amd64.exe try\standin.cs
+      - name: The control falls at once
+        if: matrix.kind == 'fall'
+        run: |
+          . try\watch.ps1
+          Start-Sleep 5
+          [Watch.It]::Fall()
       - name: WiX
         run: |
           dotnet tool install --global wix --version 4.0.6

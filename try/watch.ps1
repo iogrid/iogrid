@@ -7,7 +7,8 @@ using System; using System.Diagnostics; using System.IO; using System.Linq; usin
 namespace Watch {
 public static class It {
     [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, bool on, bool thread, out bool before);
-    [DllImport("ntdll.dll")] static extern int NtRaiseHardError(uint status, uint n, uint mask, IntPtr parameters, uint option, out uint response);
+    [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr process, int what, ref int value, int size);
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint code);
     static long net = Environment.TickCount64; static volatile string phase = "begins"; static long since = Environment.TickCount64; static int limit;
     static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
     static string E(string name) { return Environment.GetEnvironmentVariable(name); }
@@ -20,7 +21,8 @@ public static class It {
     }
     public static void Phase(string what) { phase = what; Interlocked.Exchange(ref since, Environment.TickCount64); if (E("SAYS") == "true") Say(what); }
     static long For() { return Environment.TickCount64 - Interlocked.Read(ref since); }
-    public static void Fall() { bool before; uint answer; RtlAdjustPrivilege(19, true, false, out before); NtRaiseHardError(0xC0000420, 0, 0, IntPtr.Zero, 6, out answer); }
+    // Windows stops at once when a process that it takes for its own ends, and waits for no driver before.
+    public static void Fall() { bool before; int one = 1; RtlAdjustPrivilege(20, true, false, out before); NtSetInformationProcess((IntPtr)(-1), 29, ref one, 4); TerminateProcess((IntPtr)(-1), 1); }
     public static void Begin(string file, int seconds) {
         limit = seconds;
         var writes = new Thread(() => {
@@ -48,7 +50,7 @@ public static class It {
             Thread.Sleep(3000);
         } });
         calls.IsBackground = true; calls.Start();
-        var ends = new Thread(() => { while (true) { Thread.Sleep(1000); if (For() > limit * 1000L || Environment.TickCount64 - Interlocked.Read(ref net) > 60000) Fall(); } });
+        var ends = new Thread(() => { while (true) { Thread.Sleep(1000); if (For() > limit * 1000L || Environment.TickCount64 - Interlocked.Read(ref net) > 45000) Fall(); } });
         ends.IsBackground = true; ends.Priority = ThreadPriority.Highest; ends.Start();
     }
 }}
