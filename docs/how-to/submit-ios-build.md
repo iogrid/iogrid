@@ -38,8 +38,8 @@ Actions as a secret. Never commit it.
 
 ## From your own machine
 
-Install the tool (Linux and macOS), then build. `v0.1.6-cli` (`iogrid version`) does all that is
-written here but two things, which need a newer one: [`--test`](#run-your-tests), and the errors at the
+Install the tool (Linux and macOS), then build. `v0.1.11-cli` (`iogrid version`) does all that is
+written here. `v0.1.6-cli` lacks [`--test`](#run-your-tests), TestFlight, and the errors at the
 end. One from before it brings nothing back from a build that failed, cannot
 [check who made the files](#check-who-made-the-files), and does not send an order again whose
 answer was lost.
@@ -215,8 +215,8 @@ Name the action by a commit, as any action that sees your secrets. It fetches th
 released `iogrid` tool in the version and with the checksum that are written in its file
 [`tool`](../../.github/actions/ios-build/tool). `results-on-failure` and `signed-by` need a
 commit in which that file names `v0.1.6-cli` or newer: an older tool brings no files of a failed
-build and does not say so, and with `signed-by` it builds nothing. `test-scheme` needs one with a newer
-version than that, or it builds nothing.
+build and does not say so, and with `signed-by` it builds nothing. `test-scheme` needs one that
+names `v0.1.11-cli` or newer, or it builds nothing.
 All inputs are in
 [`action.yml`](../../.github/actions/ios-build/action.yml). Cancelling the job
 cancels the build. If GitHub ends the job without telling the tool, ioGrid does it about 8
