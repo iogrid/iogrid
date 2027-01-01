@@ -143,6 +143,7 @@ check('the field for the search has the keys', await page.evaluate(() => documen
 await page.keyboard.press('Escape')
 check('Escape goes back to where one was', await page.evaluate(() => document.activeElement.id) === 'choice')
 const chooser = await first.newPage()
+listen(chooser)
 await chooser.goto(own + '/#places')
 await chooser.waitForTimeout(500)
 check('"Choose a place" beside the clock: one can type at once', await chooser.evaluate(() => document.activeElement.id) === 'search')

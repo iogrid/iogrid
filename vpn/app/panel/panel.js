@@ -454,7 +454,7 @@ call('here').then((at) => {
   show()
 })
 look()
-// No element has one of these names: the browser would give it the keys.
+// No part of the page has one of these names: the browser would go there by itself and take the keys away.
 if (location.hash === '#places') open('where')
 else findPlaces()
 if (location.hash === '#earn') open('earning')
