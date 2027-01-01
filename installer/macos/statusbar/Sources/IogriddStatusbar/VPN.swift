@@ -199,7 +199,7 @@ enum VPNService {
 
 /// What the panel shows. Used on the main thread only; the socket is asked beside it.
 final class VPN: ObservableObject {
-    /// The last answer. nil: none yet, or the service does not run.
+    /// The last answer. nil: none yet, a refusal, or the service does not run.
     @Published private(set) var status: VPNStatus?
     /// Where a computer is on now, by country and city.
     @Published private(set) var places: [Place]
@@ -356,6 +356,8 @@ final class VPN: ObservableObject {
             status = nil
             refused = Date().timeIntervalSince(since) > 15 ? why.code : ""
         case .failure(let why):
+            // What was true before may be over, and nobody reads "on" who is not told so.
+            status = nil
             refused = why.code
         }
         changed()
@@ -370,7 +372,8 @@ final class VPN: ObservableObject {
         let pause: Double
         switch (status?.state, isOpen) {
         case (.connecting, _): pause = 0.5
-        case (nil, _): pause = refused.isEmpty || isOpen ? 2 : 20
+        // Whoever is refused now may be told a moment later, and then the sign has to be right.
+        case (nil, _): pause = refused != VPNTrouble.silent || isOpen ? 2 : 20
         case (_, true): pause = 1.5
         // Only the service of this Mac is asked so often.
         case (.on, false): pause = 3

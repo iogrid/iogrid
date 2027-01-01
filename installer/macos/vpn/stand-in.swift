@@ -5,7 +5,8 @@
 //
 //   swiftc stand-in.swift -o iogrid-vpn
 //   iogrid-vpn serve [--socket <path>]      "us-ohio" is a place where nobody is there. Each code of 20 letters is that
-//                                           of a paid month; five devices use the one that begins with F
+//                                           of a paid month; five devices use the one that begins with F. The
+//                                           signal USR1 brings another person to the screen, and the next one you again
 //   sudo iogrid-vpn install | uninstall
 
 import Foundation
@@ -30,6 +31,7 @@ var arrives = Date.distantFuture
 /// Who uses the paid month besides this Mac.
 var others = ["iphone", "ipad", "windows", "android", "linux"].enumerated().map { ["device": "\($0)a5e00", "kind": $1, "this": false] as [String: Any] }
 var hasMonth = false
+var isAnotherPerson = false
 
 func status() -> [String: Any] {
     if state == "connecting", Date() >= arrives {
@@ -45,6 +47,7 @@ func status() -> [String: Any] {
 }
 
 func answer(_ line: Data) -> [String: Any] {
+    if isAnotherPerson { return ["error": "not_allowed"] }
     guard let order = (try? JSONSerialization.jsonObject(with: line)) as? [String: String], let what = order["do"] else { return ["error": "not_understood"] }
     switch what {
     case "status": break
@@ -68,6 +71,7 @@ func answer(_ line: Data) -> [String: Any] {
 
 func serve() -> Never {
     signal(SIGPIPE, SIG_IGN)
+    signal(SIGUSR1) { _ in isAnotherPerson.toggle() }
     unlink(socketPath)
     let file = socket(AF_UNIX, SOCK_STREAM, 0)
     var address = sockaddr_un()

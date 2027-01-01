@@ -150,6 +150,35 @@ final class VPNTests: XCTestCase {
         vpn.isThere = false
     }
 
+    /// The sign is there all day, and it must not say "on" once the service says no.
+    func testWhoeverIsRefusedReadsNothingOld() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let socket = NSTemporaryDirectory() + "refused.sock"
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: program)
+        service.arguments = ["serve", "--socket", socket]
+        try service.run()
+        defer { service.terminate() }
+        let vpn = VPN(socket: socket, here: athens)
+        vpn.isThere = true
+        defer { vpn.isThere = false }
+        until("it is off") { vpn.status?.state == .off }
+        vpn.go()
+        until("it is on") { vpn.status?.state == .on }
+
+        kill(service.processIdentifier, SIGUSR1)
+        until("another person sits there") { vpn.trouble == VPNTrouble("not_allowed") }
+        XCTAssertNil(vpn.status)
+        XCTAssertEqual(VPNSign(vpn.status).words, "ioGrid VPN: off")
+        vpn.leave()
+        until("the order is refused too") { !vpn.isAsking }
+        XCTAssertNil(vpn.status)
+        XCTAssertEqual(vpn.trouble, VPNTrouble("not_allowed"))
+
+        kill(service.processIdentifier, SIGUSR1)
+        until("and it is right again by itself") { vpn.status?.state == .on && vpn.trouble == nil }
+    }
+
     func testAMonthOfAnotherDevice() throws {
         guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
         let socket = NSTemporaryDirectory() + "month.sock"
@@ -263,6 +292,7 @@ final class VPNTests: XCTestCase {
             ("failed", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "nobody_there"])), false),
             ("used-up", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "share_used", "used_bytes": 2_147_483_648])), false),
             ("silent", VPN(here: athens, places: places, refused: "silent"), false),
+            ("refused", VPN(here: athens, places: places, refused: "not_allowed"), false),
             ("whole", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), true),
         ]
         for (name, vpn, isWhole) in scenes {
