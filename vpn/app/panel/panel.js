@@ -341,7 +341,7 @@ function icon(name) {
 // MARK: the list of the places
 
 function list() {
-  if ($('places').hidden) return
+  if ($('where').hidden) return
   const words = $('search').value.trim(), found = words ? search(vpn.places, words) : vpn.places
   const near = !words && suggested(vpn.places, vpn.here), all = []
   if (near) all.push(make('h2', '', 'Suggested'), row(near, near.isHub ? 'Nearest hub' : near.country))
@@ -378,14 +378,14 @@ function pick(place) {
 // MARK: the three pages
 
 function open(page) {
-  const from = ['home', 'places', 'month'].find((id) => !$(id).hidden)
-  for (const id of ['home', 'places', 'month']) $(id).hidden = id !== page
+  const from = ['home', 'where', 'month'].find((id) => !$(id).hidden)
+  for (const id of ['home', 'where', 'month']) $(id).hidden = id !== page
   globe.show(page === 'home' && !document.hidden)
   if (page === 'home') {
-    $(from === 'places' ? 'choice' : 'to-month').focus({ preventScroll: true })
+    $(from === 'where' ? 'choice' : 'to-month').focus({ preventScroll: true })
     return
   }
-  if (page === 'places') {
+  if (page === 'where') {
     $('search').value = ''
     list()
     findPlaces()
@@ -408,7 +408,7 @@ $('switch').addEventListener('click', () => {
   if (vpn.status.state === 'on' || vpn.status.state === 'connecting') look({ do: 'off' })
   else go()
 })
-$('choice').addEventListener('click', () => open('places'))
+$('choice').addEventListener('click', () => open('where'))
 $('to-month').addEventListener('click', () => open('month'))
 for (const back of document.querySelectorAll('.back')) back.addEventListener('click', () => open('home'))
 $('search').addEventListener('input', () => { list(); $('list').scrollTop = 0 })
@@ -426,7 +426,7 @@ function leaving(isSure) {
 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('home').hidden) return open('home')
-  if ($('places').hidden) return
+  if ($('where').hidden) return
   const rows = [...$('list').querySelectorAll('button')], at = rows.indexOf(document.activeElement)
   if (e.key === 'Enter' && document.activeElement === $('search') && $('search').value.trim()) rows[0]?.click()
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -454,7 +454,8 @@ call('here').then((at) => {
   show()
 })
 look()
-if (location.hash === '#places') open('places')
+// No part of the page has this name: the browser would go there by itself and take the keys out of the search.
+if (location.hash === '#places') open('where')
 else findPlaces()
 
 // A browser window without tabs is as large as the page needs (Width and Height in app.go).
