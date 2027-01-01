@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -86,5 +88,32 @@ func TestWhatItSays(t *testing.T) {
 			t.Errorf("%+v: said already", s)
 		}
 		seen[line] = true
+	}
+}
+
+func TestReadsThePlace(t *testing.T) {
+	for _, one := range []struct {
+		args     []string
+		hasPlace bool
+		place    string
+		yes, no  bool
+	}{
+		{args: nil, hasPlace: true},
+		{args: []string{""}, hasPlace: true},
+		{args: []string{"", "--yes"}, hasPlace: true, yes: true},
+		{args: []string{"gb-london", "--yes"}, hasPlace: true, place: "gb-london", yes: true},
+		{args: []string{"--yes", "gb-london"}, hasPlace: true, place: "gb-london", yes: true},
+		{args: []string{"gb-london", "fr-paris"}, hasPlace: true, no: true},
+		{args: []string{"gb-london", "--maybe"}, hasPlace: true, no: true},
+		{args: nil},
+		{args: []string{"gb-london"}, no: true},
+	} {
+		flags := flag.NewFlagSet("on", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		yes := flags.Bool("yes", false, "")
+		place, err := parse(flags, one.args, one.hasPlace)
+		if (err != nil) != one.no || !one.no && (place != one.place || *yes != one.yes) {
+			t.Errorf("%q: %q, %v, %v", one.args, place, *yes, err)
+		}
 	}
 }
