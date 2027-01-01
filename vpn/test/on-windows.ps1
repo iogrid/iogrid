@@ -17,11 +17,11 @@ $env:ON_A_WINDOWS_TO_THROW_AWAY = '1'
 . (Join-Path $here 'test\helpers.ps1')
 $data = Join-Path $home_ 'Data'
 
-# Everything about the network that the VPN might change. Its own card may stay, with nothing at it: see AtCard.
+# Everything about the network that the VPN might change. Its own card may stay, with the address of nobody: see AtCard.
 function Network { AllOfIt | Where-Object { $_ -notmatch '^(route|address|card|names|adapter) .*ioGrid VPN' } }
 function AtCard {
-    Get-NetIPAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { "address $($_.IPAddress)" }
-    Get-NetRoute -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -notmatch '^(224\.0\.0\.0/4|255\.255\.255\.255/32)$' } | ForEach-Object { "route $($_.DestinationPrefix)" }
+    Get-NetIPAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '192.0.0.8' } | ForEach-Object { "address $($_.IPAddress)" }
+    Get-NetRoute -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -notmatch '^(224\.0\.0\.0/4|(255\.255\.255\.255|192\.0\.0\.8)/32)$' } | ForEach-Object { "route $($_.DestinationPrefix)" }
     (Get-DnsClientServerAddress -InterfaceAlias 'ioGrid VPN' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | ForEach-Object { "names $_" }
 }
 function HasCard { [bool](Get-NetAdapter -IncludeHidden -Name 'ioGrid VPN' -ErrorAction SilentlyContinue) }

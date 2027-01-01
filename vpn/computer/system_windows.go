@@ -148,7 +148,7 @@ func (w *win) take(r routes) error {
 	if w.wire == nil || !w.wire.give(r.turn) {
 		return errors.New("the card of the tunnel has gone")
 	}
-	if err := address(ours, r.own); err != nil {
+	if err := errors.Join(address(ours, r.own), rank(ours, windows.AF_INET, firstOfAll)); err != nil {
 		return err
 	}
 	if !asks(ours) {
@@ -197,7 +197,7 @@ func (w *win) close(ours winipcfg.LUID, number int, own netip.Addr) error {
 	return nil
 }
 
-// release leaves the card there for the next time, with nothing at it: see Close.
+// release leaves the card there for the next time, where it changes nothing: see Close.
 func (w *win) release() error {
 	var err error
 	if w.wire != nil && w.empty() != nil {
@@ -225,7 +225,7 @@ func (w *win) empty() error {
 			return err
 		}
 	}
-	return errors.Join(ours.FlushDNS(windows.AF_INET), ours.FlushIPAddresses(windows.AF_INET))
+	return errors.Join(ours.FlushDNS(windows.AF_INET), idle(ours))
 }
 
 // Close takes the card away. In that moment the driver can stop the whole computer (see settle), so it comes once, when the

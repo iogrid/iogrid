@@ -251,8 +251,26 @@ func TestOnWindowsTheTunnelStaysAtTheCard(t *testing.T) {
 	}
 }
 
+// looks are for a printer, a television, or whoever is there: a program sends them out and names no card.
+var looks = []string{"224.0.0.251:5353", "239.255.255.250:1900", "255.255.255.255:9", "169.254.1.1:9", "[ff02::fb]:5353", "[ff05::c]:1900"}
+
+// look gives the address at whose card it goes out; not valid where it goes out at none.
+func look(to string) netip.Addr {
+	c, err := net.Dial("udp", to)
+	if err != nil {
+		return netip.Addr{}
+	}
+	defer func() { _ = c.Close() }()
+	return netip.MustParseAddrPort(c.LocalAddr().String()).Addr()
+}
+
 // Each end of the card is a moment in which the driver can stop Windows. So "off" leaves it, and it changes nothing.
-func TestOnWindowsTheCardStaysWithNothingAtIt(t *testing.T) {
+func TestOnWindowsTheCardStaysAndChangesNothing(t *testing.T) {
+	onWindows(t)
+	before := map[string]netip.Addr{}
+	for _, to := range looks {
+		before[to] = look(to)
+	}
 	f := dig(t)
 	first := f.w.wire
 	ours, _, err := ourCard()
@@ -272,8 +290,13 @@ func TestOnWindowsTheCardStaysWithNothingAtIt(t *testing.T) {
 		if f.w.wire != first || addressesOf(t) == nil {
 			t.Fatal("the card has gone")
 		}
-		if left := addressesOf(t); len(left) != 0 {
-			t.Error("it has an address: ", left)
+		if left := addressesOf(t); !slices.Equal(left, []netip.Addr{nobody}) {
+			t.Error("its addresses are ", left)
+		}
+		for _, to := range looks {
+			if at := look(to); at != before[to] {
+				t.Errorf("%s goes out at %s, and at %s before", to, at, before[to])
+			}
 		}
 		names, err := ours.DNS()
 		if err != nil || slices.ContainsFunc(names, netip.Addr.Is4) {
@@ -284,13 +307,23 @@ func TestOnWindowsTheCardStaysWithNothingAtIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := range table {
-			if to := table[i].DestinationPrefix.Prefix(); table[i].InterfaceLUID == ours && !to.Addr().IsMulticast() && to.String() != "255.255.255.255/32" {
+			if to := table[i].DestinationPrefix.Prefix(); table[i].InterfaceLUID == ours && !to.Addr().IsMulticast() && to.String() != "255.255.255.255/32" && to.Addr() != nobody {
 				t.Error("it has a route: ", to)
 			}
 		}
 		if c, err := f.w.card(); err != nil || c != f.r.card {
 			t.Error("another card leads to the internet: ", err)
 		}
+	}
+	// Windows, or somebody, has given it an address of its own.
+	if err := ours.AddIPAddress(netip.MustParsePrefix("169.254.7.7/16")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.w.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	if all := addressesOf(t); !slices.Equal(all, []netip.Addr{f.r.own}) {
+		t.Error("its addresses are ", all)
 	}
 }
 
