@@ -72,6 +72,38 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 What the table does not name is not measured. Not tried at all: other versions of macOS, a Mac with an Intel processor,
 the disguise in a network that stops a VPN, a real restart of a Mac.
 
+On Windows Server 2025 (build 26100, x64, the same base as Windows 11 24H2), on a machine that is thrown away, against the live
+service, by [`on-windows.ps1`](../../vpn/test/on-windows.ps1). Each look at the network card first had to see a name, a connection and IPv6
+without the VPN:
+
+| What | Result |
+|---|---|
+| On, in another country | after one to three seconds |
+| 20 MB through the tunnel, a page by its name | there, at about 160 Mbit/s |
+| Another place, asked without a pause | never the own address, less than a second between the two |
+| IPv6 | a program hears at once that it is closed |
+| `iogridd` under its account: a customer's connection, what it asks our server, a UDP socket | the computer's own address. Its file under another account, or after it is no longer installed, has no way past |
+| A route of the network for one address, a program that asks for the card, a question to the router's name server, also over https | refused, nothing goes out at the card |
+| Somebody at the other end who wants to come in | gets no answer; without the filters he would |
+| Somebody switches the tunnel's card off | on again within three seconds, never the own address in between |
+| Beside another VPN that has a way for half the internet | ours does not go on and says why; the other keeps its route |
+| The network away for seven seconds, and back | it says so, and is on again at the same address |
+| The service ended by force | the own address for about two seconds, then it goes on by itself; the second time it stays off, with the own internet at once |
+| The person at the screen; another account; a service with few rights | may; may not; may not |
+| Off, and uninstall while it is on | routes, names, filters and cards as before, no driver and no file left but the number |
+
+Not tried: Windows 10 and 11 themselves, arm64, sleep and a real restart, a computer with two cards in use, a virtual machine, the disguise
+in a network that stops a VPN.
+
+**One fault of the driver remains, and it can stop the whole computer.** Wintun 0.14.1, the newest that is signed, lets go of its memory as
+soon as the last packet is back, and writes into it one step later. When its card goes in just that moment, Windows stops with the code 0x50
+and starts again. The dumps of two stopped computers point to that one instruction. So at every end in order the service first ends the
+connections through the tunnel, then waits until the driver has counted all of its packets, and only then takes the card away: 210 such ends
+under traffic without a pause, and no stop. Before, it was twice in about ninety. **An end by force cannot wait:** somebody kills the service
+or switches its card off. That stopped Windows once in about seventy times, under the same kind of traffic. The makers of the driver have
+repaired it in their source (`dd05092`, February 2026), and there is no signed version with it yet. A driver of our own would need
+Microsoft's signature. So: take the next signed Wintun as soon as it is out.
+
 ## What somebody could do
 
 | Who | can | cannot |
