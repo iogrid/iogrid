@@ -383,6 +383,10 @@ private struct MonthPage: View {
             .buttonStyle(.plain)
             .disabled(code.isEmpty)
             small("The device that has the month shows its code: open the wallet there, and choose “Use this month on another device”.")
+            if vpn.status?.monthReason == "month_over" {
+                Button("Forget the month that is over") { vpn.leaveMonth() }
+                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(look.sun).padding(.horizontal, 2)
+            }
         }
         .onAppear { isTyping = true }
     }
@@ -419,7 +423,6 @@ private struct MonthPage: View {
                 Text("\(devices) of 5 devices")
             }
             .font(.system(size: 12)).padding(.horizontal, 2)
-            if vpn.status?.lastDay() == nil { small("No month is paid at the moment. Once your other device pays the next one, it is here too.") }
             if isLeaving {
                 small("This Mac then has its free 2 GB again. To bring it back, enter the code again.")
                 HStack(spacing: 18) {
