@@ -49,13 +49,15 @@ elif name == "gh":
         shutil.copy(file, stage / "release")
 elif name == "make":
     dist = Path(words[1], "dist")
-    for file in ("iogrid.pkg", "iogrid.pkg.order"):
-        (dist / file).write_text(f"{file} around {(dist / 'Mac.tar.gz').stat().st_size}")
+    its, into = ("iogrid-vpn", dist.parent.parent / "dist") if dist.parent.name == "vpn" else ("iogrid", dist)
+    around = [(into / "Mac.tar.gz").stat().st_size] + [file.stat().st_size for file in dist.glob("VPN.tar.gz")]
+    for file in (f"{its}.pkg", f"{its}.pkg.order"):
+        (dist / file).write_text(f"{file} around {around}")
 elif name == "codesign" and "--entitlements" in words:
     print(tale["entitlements"], end="")
 elif name == "codesign" and words[0] == "-d":
-    its = "statusbar" if words[-1].endswith(".app") else "daemon"
-    print(f"Identifier=org.iogrid.{its}\nCodeDirectory v=20500 flags=0x10000(runtime) hashes=9+2", file=sys.stderr)
+    its = {"iogridd.app": "org.iogrid.statusbar", "iogridd": "org.iogrid.daemon"}.get(Path(words[-1]).name, tale["vpn"])
+    print(f"Identifier={its}\nCodeDirectory v=20500 flags=0x10000(runtime) hashes=9+2", file=sys.stderr)
     print(f"Authority=Developer ID Application: Us\nTimestamp=today\nTeamIdentifier={tale['team']}", file=sys.stderr)
 elif name == "xar":
     package = Path(words[1]).read_bytes()
@@ -113,7 +115,7 @@ TALE = {
     "secret": SECRET, "key": KEY, "ticket": TICKET.decode(), "entitlements": "", "team": TEAM, "team_above": "Apple",
     "whose": "signed by a developer certificate issued by Apple for distribution", "unsigned": 0,
     "opens": "iogrid.pkg: accepted\nsource=Notarized Developer ID",
-    "status": "Accepted", "takes": True, "line": 0, "late": 0, "changes": False, "empty": False,
+    "vpn": "io.iogrid.vpn", "status": "Accepted", "takes": True, "line": 0, "late": 0, "changes": False, "empty": False,
 }
 
 
@@ -178,33 +180,38 @@ def package(files, certificate=None):
 class Release:
     """What lies in a release after the signing service, and a Mac with stand-ins."""
 
-    def __init__(self, folder, main, keys):
-        self.folder, self.keys = folder, keys
+    def __init__(self, folder, main, keys, name):
+        self.folder, self.keys, self.name = folder, keys, name
+        self.programs = {"iogrid": "programs.json", "iogrid-vpn": "vpn.json"}[name]
         self.main, self.source, self.stage = folder / "main", folder / "main/release", folder / "stage"
         self.release, self.out, self.temp = self.stage / "release", folder / "out", folder / "temp"
         shutil.copytree(main, self.main)
         self.commit = git(self.source, "rev-parse", "HEAD")
         for one in (self.release, self.temp, folder / "bin"):
             one.mkdir(parents=True)
-        for name in ("gh", "make", "codesign", "xar", "pkgutil", "spctl", "xcrun", "sudo", "sleep"):
-            self.program(folder / "bin" / name, f"#!{sys.executable} -I\n{STAND_IN}")
+        for tool in ("gh", "make", "codesign", "xar", "pkgutil", "spctl", "xcrun", "sudo", "sleep"):
+            self.program(folder / "bin" / tool, f"#!{sys.executable} -I\n{STAND_IN}")
         self.program(folder / "bin/iogridd", '#!/bin/sh\nexit "$RUNS"\n')
+        # Its service: what it is asked, and what it says.
+        self.program(folder / "bin/nc", '#!/bin/sh\ncat >"$STAGE/asked"\n[ "$RUNS" = 4 ] && echo \'{"state":"off"}\'\n')
 
         texts = {
             "Distribution": "<installer-gui-script/>",
-            "iogrid-component.pkg/PackageInfo": "<pkg-info/>",
-            "iogrid-component.pkg/Payload": "the programs",
+            f"{name}-component.pkg/PackageInfo": "<pkg-info/>",
+            f"{name}-component.pkg/Payload": "the programs",
         }
         self.texts = texts
-        self.put("iogrid-unsigned.pkg", package(texts))
-        self.put("programs.json", b'{"commit": "the programs"}')
-        self.put("iogrid-signed.pkg", package(texts, keys["ours"][2]))
-        self.sum = sha256(self.get("iogrid-signed.pkg"))
+        self.put(f"{name}-unsigned.pkg", package(texts))
+        self.put(self.programs, b'{"commit": "the programs"}')
+        if name == "iogrid-vpn":
+            self.put("programs.json", b'{"commit": "the app"}')
+        self.put(f"{name}-signed.pkg", package(texts, keys["ours"][2]))
+        self.sum = sha256(self.get(f"{name}-signed.pkg"))
         self.told = {
             "identifier": "org.iogrid.daemon",
             "commit": self.commit,
-            "package_sha256": sha256(self.get("iogrid-unsigned.pkg")),
-            "programs_sha256": sha256(self.get("programs.json")),
+            "package_sha256": sha256(self.get(f"{name}-unsigned.pkg")),
+            "programs_sha256": sha256(self.get(self.programs)),
             "files": self.sums(),
             "table_sha256": self.table(),
             "signatures": 3,
@@ -224,25 +231,38 @@ class Release:
         return (self.release / name).read_bytes()
 
     def table(self):
-        signed = self.get("iogrid-signed.pkg")
+        signed = self.get(f"{self.name}-signed.pkg")
         return sha256(signed[28 : 28 + int.from_bytes(signed[8:16], "big")])
 
     def sums(self):
         """By order.py, which has made the order, and by the names of the signing service."""
         macos, scripts = self.source / "installer/macos", self.folder / "scripts"
         scripts.mkdir()
-        for file in ("scripts/postinstall", "../install.sh", "launchagents/io.iogrid.statusbar.plist"):
-            shutil.copy(macos / file, scripts)
-        words = [self.commit, self.release / "iogrid-unsigned.pkg", scripts, macos / "Resources", macos / "distribution.xml"]
+        its, files, more = macos, ("scripts/postinstall", "../install.sh"), []
+        if self.name == "iogrid-vpn":
+            its, files = macos / "vpn", ("scripts/postinstall",)
+            more = ["0.1.7", f"uninstall={its / 'uninstall'}", f"io.iogrid.vpn={its / 'stand-in.swift'}"]
+        for file in (*(its / file for file in files), macos / "launchagents/io.iogrid.statusbar.plist"):
+            shutil.copy(file, scripts)
+        # As the Makefile has it there. signed.sh gives it the other name later.
+        made = self.folder / f"{self.name}.pkg"
+        made.write_bytes(self.get(f"{self.name}-unsigned.pkg"))
+        words = [self.commit, made, scripts, its / "Resources", its / "distribution.xml", *more]
         order = subprocess.run([sys.executable, macos / "order.py", *words], cwd=macos, capture_output=True, text=True)
         assert order.returncode == 0, order.stderr
         lines = [line.split() for line in order.stdout.splitlines()]
-        assert lines[0] == ["commit", self.commit] and lines[1][1] == "iogrid.pkg"
-        return {name.split("/")[-1]: its for its, name in lines[2:]}
+        assert lines.pop(0) == ["commit", self.commit]
+        assert not more or lines.pop(0) == ["version", "0.1.7"]
+        assert lines.pop(0)[1] == f"{self.name}.pkg"
+        # The program is no text: what was said of it is in vpn.json.
+        sums = {name.split("/")[-1]: its for its, name in lines if name != "io.iogrid.vpn"}
+        if more:  # and of its app in programs.json, which is sealed too
+            sums["programs.json"] = sha256(self.get("programs.json"))
+        return sums
 
     def seal(self, whose="ours", **other):
         """The signing service writes down what it has signed, and signs that."""
-        told, (key, certificate, _) = self.release / "iogrid-signed.json", self.keys[whose]
+        told, (key, certificate, _) = self.release / f"{self.name}-signed.json", self.keys[whose]
         told.write_text(json.dumps({**self.told, **other}))
         openssl("cms", "-sign", "-binary", "-in", told, "-signer", certificate, "-inkey", key,
                 "-outform", "DER", "-out", f"{told}.p7s")  # fmt: skip
@@ -255,6 +275,8 @@ class Release:
         given = self.stage / "given"  # what "notarize" gives to the workflow
         env = {"PATH": f"{self.folder / 'bin'}:{os.environ['PATH']}", "STAGE": self.stage, "RUNNER_TEMP": self.temp, "RUNS": "4",
                "GITHUB_REPOSITORY": "o/r", "TEAM": TEAM, "OUT": self.out}  # fmt: skip
+        if self.name != "iogrid":
+            env["PACKAGE"] = self.name
         if step in ("order", "check"):
             env["SOURCE"] = self.source
         if step == "check":
@@ -282,7 +304,7 @@ class Release:
 def refused(release, step, why, **env):
     code, said, calls = release.run(step, **env)
     assert code != 0 and why in said, f"expected {why!r}, got {code}: {said}"
-    kept = {"order": "macos", "package": "iogrid-unsigned.pkg", "check": "iogrid-signed.pkg", "notarize": "iogrid.pkg", "publish": "", "look": ""}[step]
+    kept = {"order": "macos", "package": f"{release.name}-unsigned.pkg", "check": f"{release.name}-signed.pkg", "notarize": f"{release.name}.pkg"}.get(step)
     assert not kept or not (release.out / kept).exists(), f"{why}: and yet {kept} goes on"
     assert step != "notarize" or not (release.stage / "given").read_text()
     assert not (release.stage / "published").exists()
@@ -292,17 +314,21 @@ def refused(release, step, why, **env):
 def makes(new):
     """The unsigned package: the script is of main, and what it builds is the release, on a Mac that has no more than the order."""
 
-    def ready(built_for=TEAM):
+    def ready(built_for=TEAM, vpn="0.1.7"):
         one = new()
-        (one.release / "iogrid-unsigned.pkg").unlink()
+        (one.release / f"{one.name}-unsigned.pkg").unlink()
         folder = one.folder / "programs"
         (folder / "iogridd.app/Contents/MacOS").mkdir(parents=True)
         one.program(folder / "iogridd", f"#!/bin/sh\necho 'iogridd 0.1.7 (test)'\n# {built_for}\n")
         one.program(folder / "iogridd.app/Contents/MacOS/iogridd-statusbar", "the menu bar")
-        for name in ("Mac.tar.gz", "Mac-signed.tar.gz"):
-            with tarfile.open(one.release / name, "w:gz") as archive:
-                for part in ("iogridd", "iogridd.app"):
-                    archive.add(folder / part, part)
+        one.program(folder / "io.iogrid.vpn", f"#!/bin/sh\necho {vpn}\n")
+        for name, parts in (("Mac", ("iogridd", "iogridd.app")), ("VPN", ("io.iogrid.vpn",))):
+            if name == "VPN" and one.name == "iogrid":
+                continue
+            for file in (f"{name}.tar.gz", f"{name}-signed.tar.gz"):
+                with tarfile.open(one.release / file, "w:gz") as archive:
+                    for part in parts:
+                        archive.add(folder / part, part)
         return one
 
     def ordered(**other):
@@ -317,18 +343,20 @@ def makes(new):
     assert (one.out / "macos/signed.sh").read_bytes() == (one.main / "installer/macos/signed.sh").read_bytes()
     code, said, calls = one.run("package")
     assert code == 0, said
-    assert f"make -C {one.out}/release/installer/macos package VERSION=0.1.7 COMMIT={one.commit}" in calls, calls
-    assert "gh " not in calls and not (one.release / "iogrid-unsigned.pkg").exists()
+    what = {"iogrid": "macos package", "iogrid-vpn": "macos/vpn package package-order"}[one.name]
+    assert f"make -C {one.out}/release/installer/{what} VERSION=0.1.7 COMMIT={one.commit}" in calls, calls
+    assert "gh " not in calls and not (one.release / f"{one.name}-unsigned.pkg").exists()
     code, said, _ = one.run("add")
     assert code == 0, said
-    size = (one.release / "Mac-signed.tar.gz").stat().st_size
-    for name in ("iogrid.pkg", "iogrid.pkg.order"):
-        assert one.get(name.replace("iogrid", "iogrid-unsigned", 1)).decode() == f"{name} around {size}"
+    sizes = [(one.release / f"{name}-signed.tar.gz").stat().st_size for name in (("Mac", "VPN") if one.name == "iogrid-vpn" else ("Mac",))]
+    for end in (".pkg", ".pkg.order"):
+        assert one.get(f"{one.name}-unsigned{end}").decode() == f"{one.name}{end} around {sizes}"
 
     one = ready()
     # What the signing service says comes from outside.
     for version in ("0.1.7\nTEAM=Z9Z9Z9Z9Z9", "../0.1.7", "0.1", "-x"):
         assert "gh" not in refused(one, "order", "is no version", VERSION=version)
+    assert "gh" not in refused(one, "order", "is no package of ours", PACKAGE="../iogrid")
     git(one.source, "checkout", "-q", "-f", "origin/other")
     assert "gh" not in refused(one, "order", "is not on main")
     one = ordered()
@@ -337,7 +365,16 @@ def makes(new):
     one.tale(entitlements="<plist/>")
     assert "make" not in refused(one, "package", "has entitlements")
     assert "make" not in refused(ordered(built_for=""), "package", "built without our number at Apple")
-    print("passed: the package is made of a release that is on main")
+    if one.name == "iogrid-vpn":
+        # What takes the place of the program in trials must not get a signature.
+        assert "make" not in refused(ordered(vpn="stand-in"), "package", "of another version: stand-in")
+        one = ordered()
+        one.tale(vpn="org.iogrid.daemon")
+        assert "make" not in refused(one, "package", "is not io.iogrid.vpn")
+        one = ordered()
+        shutil.copy(one.out / "Mac-signed.tar.gz", one.out / "VPN-signed.tar.gz")
+        assert "make" not in refused(one, "package", "these are not the programs that were sent")
+    print(f"passed: {one.name}.pkg is made of a release that is on main")
 
 
 def checks(new):
@@ -368,7 +405,7 @@ def checks(new):
     refused(one, "check", "the package is not signed")
     one.tale()
 
-    told = one.release / "iogrid-signed.json"
+    told = one.release / f"{one.name}-signed.json"
     told.write_text(told.read_text() + " ")
     refused(one, "check", "the seal does not belong")
     one.seal("another")
@@ -382,20 +419,24 @@ def checks(new):
     one.seal(files={**one.told["files"], "more.sh": "0" * 64})
     refused(one, "check", "says of files")
 
-    for name in ("iogrid-unsigned.pkg", "programs.json"):
+    for name in (f"{one.name}-unsigned.pkg", one.programs):
         one = new()
         one.put(name, one.get(name) + b" ")
         refused(one, "check", "sha256")
+    if one.name == "iogrid-vpn":  # the app of another release
+        one = new()
+        one.put("programs.json", one.get("programs.json") + b" ")
+        refused(one, "check", "says of files")
     one = new()
-    (one.source / "installer/install.sh").write_text("another one")
+    (one.source / "installer" / {"iogrid": "install.sh", "iogrid-vpn": "macos/vpn/uninstall"}[one.name]).write_text("another one")
     refused(one, "check", "says of files")
 
     # All of it is sealed, and still it holds something else than what was sent.
     one = new()
-    one.put("iogrid-signed.pkg", package({**one.texts, "iogrid-component.pkg/Payload": "others"}, one.keys["ours"][2]))
+    one.put(f"{one.name}-signed.pkg", package({**one.texts, f"{one.name}-component.pkg/Payload": "others"}, one.keys["ours"][2]))
     one.seal(table_sha256=one.table())
-    refused(one, "check", "holds something else", SHA256=sha256(one.get("iogrid-signed.pkg")))
-    print("passed: only the package that was ordered goes to Apple")
+    refused(one, "check", "holds something else", SHA256=sha256(one.get(f"{one.name}-signed.pkg")))
+    print(f"passed: only the {one.name}.pkg that was ordered goes to Apple")
 
 
 def notarizes(new):
@@ -408,10 +449,10 @@ def notarizes(new):
     def good(one, sent=True):
         code, said, calls = one.run("notarize")
         assert code == 0, said
-        assert (one.out / "iogrid.pkg").read_bytes() == one.get("iogrid-signed.pkg") + TICKET
+        assert (one.out / f"{one.name}.pkg").read_bytes() == one.get(f"{one.name}-signed.pkg") + TICKET
         assert ("notarytool submit" in calls) == sent, calls
         if sent:
-            assert (one.stage / "sent").read_bytes() == one.get("iogrid-signed.pkg")
+            assert (one.stage / "sent").read_bytes() == one.get(f"{one.name}-signed.pkg")
         return calls
 
     good(ready())
@@ -471,20 +512,22 @@ def publishes(new):
     code, said, calls = one.run("publish")
     assert code == 0 and "sudo installer -pkg" in calls, said
     there = one.stage / "published"
-    whole = one.get("iogrid-signed.pkg") + TICKET
-    assert {file.name for file in there.iterdir()} == {"iogrid.pkg", "iogrid.pkg.sha256"}
-    assert (there / "iogrid.pkg").read_bytes() == whole
-    assert (there / "iogrid.pkg.sha256").read_text().split() == [sha256(whole), "iogrid.pkg"]
+    name = f"{one.name}.pkg"
+    whole = one.get(f"{one.name}-signed.pkg") + TICKET
+    assert {file.name for file in there.iterdir()} == {name, f"{name}.sha256"}
+    assert (there / name).read_bytes() == whole
+    assert (there / f"{name}.sha256").read_text().split() == [sha256(whole), name]
+    assert one.name == "iogrid" or json.loads((one.stage / "asked").read_text()) == {"do": "status"}
 
-    refused(ready(), "publish", "does not run", RUNS="1")
+    refused(ready(), "publish", {"iogrid": "does not run", "iogrid-vpn": "does not answer"}[one.name], RUNS="1")
     refused(ready(opens="iogrid.pkg: rejected"), "publish", "macOS would refuse it")
     one = ready()
-    shutil.copy(one.out / "iogrid-signed.pkg", one.out / "iogrid.pkg")
+    shutil.copy(one.out / f"{one.name}-signed.pkg", one.out / name)
     refused(one, "publish", "not the package that Apple's ticket was put on")
     refused(one, "publish", "ticket is not behind it", SHA256=one.sum)
     # Another package of ours, and Apple has accepted that one, too.
     one = ready()
-    (one.out / "iogrid.pkg").write_bytes(package({**one.texts, "old": "one"}, one.keys["ours"][2]) + TICKET)
+    (one.out / name).write_bytes(package({**one.texts, "old": "one"}, one.keys["ours"][2]) + TICKET)
     refused(one, "publish", "not the package that Apple's ticket was put on")
     refused(ready(), "publish", "not the package that Apple's ticket was put on", SHA256="")
     print("passed: everybody gets this package, once it runs on a Mac")
@@ -504,7 +547,7 @@ def states(job, files, gives):
     steps = job["steps"]
     said = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/attest@")]
     assert len(said) == 1 and list(steps[said[0]]["with"]) == ["subject-path"]
-    assert steps[said[0]]["with"]["subject-path"].split() == files
+    assert steps[said[0]]["with"]["subject-path"].strip().splitlines() == files
     assert re.fullmatch("actions/attest@[0-9a-f]{40}", steps[said[0]]["uses"])
     given = [i for i, step in enumerate(steps) if gives in step.get("run", "")]
     assert given and said[0] < given[0], "it is given on before that"
@@ -518,6 +561,10 @@ def workflow():
     assert list(whole[True]) == ["workflow_dispatch", "repository_dispatch"], "started by something else"
     assert whole[True]["repository_dispatch"] == {"types": ["mac-programs-signed", "mac-package-signed"]}
     assert whole["permissions"] == {"contents": "read"}
+    # Who does not say which package means the one that was there first.
+    assert whole["env"]["PACKAGE"] == "${{ inputs.package || github.event.client_payload.package || 'iogrid' }}"
+    which = whole[True]["workflow_dispatch"]["inputs"]["package"]
+    assert which["type"] == "choice" and which["options"] == ["iogrid", "iogrid-vpn"] and which["default"] == "iogrid"
     jobs = whole["jobs"]
     # Only machines of GitHub, by their names: GitHub refuses a run with another word.
     mac = whole[True]["workflow_dispatch"]["inputs"]["mac"]
@@ -568,13 +615,15 @@ def workflow():
     last = jobs["publish"]
     assert last["needs"] == "notarize"
     # The signing service gets a file only with a statement about it.
-    states(jobs["add"], ["made/iogrid-unsigned.pkg"], "signed.sh add")
+    states(jobs["add"], ["made/${{ env.PACKAGE }}-unsigned.pkg"], "signed.sh add")
     # What builds may not write, and what writes builds nothing: it takes the files of the job before it.
     assert {name for name, job in jobs.items() if "permissions" in job} == {"add", "publish"} and jobs["add"]["needs"] == "package"
     assert [step["run"] for step in jobs["add"]["steps"] if "run" in step] == ['installer/macos/signed.sh add "$VERSION"']
     made, taken = jobs["package"]["steps"][-1]["with"], jobs["add"]["steps"][1]["with"]
     assert made["name"] == taken["name"] and taken["path"] == "made" and jobs["add"]["steps"][-1]["env"]["OUT"].endswith("/made")
-    assert {Path(line).name for line in made["path"].split("\n") if line} == {"iogrid-unsigned.pkg", "iogrid-unsigned.pkg.order"}
+    assert {Path(line).name for line in made["path"].split("\n") if line} == {"${{ env.PACKAGE }}-unsigned.pkg", "${{ env.PACKAGE }}-unsigned.pkg.order"}
+    (ready,) = [step["with"] for step in asks["steps"] if step.get("with", {}).get("name") == "mac-package"]
+    assert ready["path"] == "${{ runner.temp }}/out/${{ env.PACKAGE }}.pkg"
     assert asks["outputs"] == {"sha256": "${{ steps.apple.outputs.sha256 }}"} and with_key[1][1]["id"] == "apple"
     assert last["steps"][-1]["env"]["SHA256"] == "${{ needs.notarize.outputs.sha256 }}"
     print("passed: mac-release.yml runs the scripts of main, keeps the key to one step, and a trial publishes nothing")
@@ -614,7 +663,8 @@ def builders():
                 assert not runs("publish", event, ref, **well | {name: "skipped"}), f"published without {name}"
     assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
     # The list says to a computer with Linux what the programs of this version are (docs/adr/0029).
-    states(jobs["publish"], ["mac/Mac.tar.gz", "files/iogridd.json"], 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
+    given = 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz Mac.tar.gz.sha256 VPN.tar.gz VPN.tar.gz.order '
+    states(jobs["publish"], ["mac/Mac.tar.gz", "mac/VPN.tar.gz", "files/iogridd.json"], given)
     assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
     assert jobs["e2e-mac"]["needs"] == "build-mac" and "build-mac" in jobs["macos-package"]["needs"]
     # What a release is built from comes with its checksum from Cargo.lock, and not out of a cache that other jobs have written.
@@ -622,7 +672,7 @@ def builders():
         kept = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache")]
         assert all(step.get("if") == "github.ref_type != 'tag'" for step in kept), f"{name} takes a cache for a release"
     assert any(step.get("uses", "").startswith("actions/cache") for step in jobs["build-mac"]["steps"])
-    for step in (step for name in ("phone", "build", "build-mac") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
+    for step in (step for name in ("phone", "build", "build-mac", "macos-package") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
         assert step["uses"].startswith("actions/setup-java@") and "cache" not in step["with"] or step["with"].get("cache") == "${{ github.ref_type != 'tag' }}", step
     # A tag on a commit that is not on main stops in the first job, before anything could be published.
     first = jobs["version"]["steps"]
@@ -646,6 +696,8 @@ def builders():
     assert given == programs | gives(jobs["macos-package"]["steps"])
     back = {Path(line).name for line in steps[order]["with"]["results"].split()}
     assert back == set().union(*given.values())
+    taken = {step["with"]["name"] for step in jobs["publish"]["steps"] if step.get("with", {}).get("path") == "mac"}
+    assert set().union(*(given[name] for name in taken)) == {"Mac.tar.gz", "VPN.tar.gz", "VPN.tar.gz.order"}
     print("passed: installer-ci.yml has the files of a release from one of two ways, and orders none for a pull request")
 
 
@@ -659,13 +711,14 @@ def main():
             keys[whose] = (key, certificate, der.read_bytes())
         main = repository(folder)
 
-        def new():
-            return Release(Path(tempfile.mkdtemp(dir=folder)), main, keys)
+        def new(name="iogrid"):
+            return Release(Path(tempfile.mkdtemp(dir=folder)), main, keys, name)
 
-        makes(new)
-        checks(new)
-        notarizes(new)
-        publishes(new)
+        for one in (new, lambda: new("iogrid-vpn")):
+            makes(one)
+            checks(one)
+            notarizes(one)
+            publishes(one)
         looks(new)
     workflow()
     builders()

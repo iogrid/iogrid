@@ -1,0 +1,50 @@
+#!/bin/sh
+# Runs as root after the files are in place. It starts the service of the VPN, and the sign at the top of the screen
+# for the person at the screen, or the one who called "sudo installer".
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+folder="/Library/Application Support/iogrid-vpn"
+was=
+[ ! -e /Library/LaunchDaemons/io.iogrid.vpn.plist ] || was=1
+
+fail() {
+    echo "[iogrid-vpn] $1" >&2
+    rm -rf "$folder/package"
+    # Nothing stays of a first try. One that was there before is left as it is.
+    [ -n "$was" ] || "$folder/uninstall" || true
+    exit 1
+}
+
+person=
+for name in "$(stat -f %Su /dev/console)" "${SUDO_USER:-}" "${USER:-}"; do
+    case "$name" in
+        "" | root | _*) ;;
+        *)
+            person=$name
+            break
+            ;;
+    esac
+done
+[ -n "$person" ] || fail "Nobody is logged in, so there is nobody who could switch the VPN."
+home=$(dscl . -read "/Users/$person" NFSHomeDirectory | sed -n 's/^NFSHomeDirectory: //p')
+[ -d "$home" ] || fail "There is no home folder of $person."
+
+"$folder/package/io.iogrid.vpn" install || fail "The service of the VPN does not start."
+rm -rf "$folder/package"
+
+# The sign, as show_icon in installer/install.sh does it. In the home of the person everything is done as the person. The
+# VPN works without it, so it never stops the installation.
+as_person() { sudo -u "$person" -H -- "$@"; }
+sign=Library/LaunchAgents/io.iogrid.statusbar.plist
+screen=gui/$(id -u "$person")
+cd /
+if as_person mkdir -p "$home/Library/LaunchAgents" "$home/Library/Logs/iogrid" &&
+    sed "s|__USER_HOME__|$home|g" "$here/io.iogrid.statusbar.plist" | as_person tee "$home/$sign" >/dev/null; then
+    as_person launchctl bootout "$screen/io.iogrid.statusbar" 2>/dev/null || true
+    sleep 1
+    as_person launchctl bootstrap "$screen" "$home/$sign" 2>/dev/null ||
+        echo "[iogrid-vpn] The sign of ioGrid at the top of the screen appears at the next login."
+else
+    echo "[iogrid-vpn] The sign of ioGrid at the top of the screen could not be set up." >&2
+fi

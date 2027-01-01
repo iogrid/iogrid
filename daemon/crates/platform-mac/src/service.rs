@@ -37,6 +37,8 @@ pub(crate) const APP: &str = "/Applications/iogridd.app";
 /// What launchd knows of it, in the session of the person.
 #[cfg(unix)]
 pub(crate) const ICON_LABEL: &str = "io.iogrid.statusbar";
+/// The VPN, which has a package of its own (`installer/macos/vpn`) and the same icon.
+const VPN: &str = "/Library/LaunchDaemons/io.iogrid.vpn.plist";
 
 /// Files of iogridd in the folder `~/.iogrid` of a person, where older versions ran. The
 /// person's own files may lie beside them.
@@ -211,6 +213,11 @@ impl Mac {
                 .is_some()
     }
 
+    /// The icon stays as long as the VPN does.
+    fn has_vpn(&self) -> bool {
+        self.at(VPN).exists()
+    }
+
     /// Take the service away: its processes, its folder `state`, its log, its account and
     /// its group. This needs root. `say` gets what is gone. An error names what is left.
     pub fn remove_service(&self, state: &Path, say: &mut dyn FnMut(String)) -> Result<(), String> {
@@ -236,7 +243,11 @@ impl Mac {
         self.end_account()?;
         say("removed the service".into());
         self.empty(state, &mut left, say);
-        for folder in [&self.at(PUBLIC), &self.at(LOGS), &self.at(APP)] {
+        for folder in [PUBLIC, LOGS, APP] {
+            if folder == APP && self.has_vpn() {
+                continue;
+            }
+            let folder = &self.at(folder);
             if folder.exists() && remove(folder, &mut left) {
                 say(format!("removed {}", folder.display()));
             }
@@ -456,7 +467,7 @@ impl Mac {
         ] {
             let Some(agents) = &agents else { break };
             let file = agents.join(format!("{name}.plist"));
-            if !file.exists() {
+            if !file.exists() || (name == ICON_LABEL && self.has_vpn()) {
                 continue;
             }
             found = true;
@@ -826,6 +837,23 @@ esac
                 assert!(calls.contains(call), "{call}: {calls}");
             }
         }
+    }
+
+    #[test]
+    fn the_icon_stays_as_long_as_the_vpn_does() {
+        let test = Test::new(OURS);
+        test.put("Library/LaunchDaemons/io.iogrid.vpn.plist", "");
+        let icon = "home/Library/LaunchAgents/io.iogrid.statusbar.plist";
+        test.put(icon, "");
+        let (done, said) = test.remove();
+        assert_eq!(done, Ok(()), "{said}");
+        let (home, mut left) = (test.path("home"), Vec::new());
+        test.mac().remove_agent(&home, 501, &mut left, &mut |_| {});
+        assert_eq!(left, [""; 0]);
+        assert!(test.path("Applications/iogridd.app").exists());
+        assert!(test.path(icon).exists());
+        assert!(!test.read("calls").contains("io.iogrid.statusbar"));
+        assert!(!test.mac().has_service());
     }
 
     // Without the right to administer the computer not even root can delete an account.

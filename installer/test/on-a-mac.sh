@@ -4,7 +4,8 @@
 # programs and the package. For a release .github/workflows/installer-ci.yml orders this from
 # ioGrid; installer-on-iogrid.yml does it by hand, for any branch.
 # Needs Apple silicon, Xcode and Homebrew. Leaves in build/: iogridd-darwin-arm64,
-# iogridd-darwin-amd64, Mac.tar.gz, iogrid.pkg and iogrid.pkg.order.
+# iogridd-darwin-amd64, Mac.tar.gz, iogrid.pkg and iogrid.pkg.order, and the program of the VPN: VPN.tar.gz and
+# VPN.tar.gz.order.
 #
 #   on-a-mac.sh <commit>       what is built here, as "iogridd version" says it
 #
@@ -52,4 +53,7 @@ quiet package make -C installer/macos package COMMIT="$VERGEN_GIT_SHA"
 installer/test/mac-package.sh installer/macos/dist/iogrid.pkg
 cp installer/macos/dist/Mac.tar.gz installer/macos/dist/iogrid.pkg installer/macos/dist/iogrid.pkg.order build/
 part "programs and package"
-(cd build && shasum -a 256 iogridd-darwin-* Mac.tar.gz iogrid.pkg iogrid.pkg.order)
+quiet vpn installer/macos/vpn/programs.sh "$VERGEN_GIT_SHA"
+cp installer/macos/vpn/dist/VPN.tar.gz installer/macos/vpn/dist/VPN.tar.gz.order build/
+part "the program of the VPN"
+(cd build && shasum -a 256 iogridd-darwin-* Mac.tar.gz iogrid.pkg iogrid.pkg.order VPN.tar.gz VPN.tar.gz.order)
