@@ -34,6 +34,7 @@ var consumerNumberRe = regexp.MustCompile(`^[0-9]{16}$`)
 type ConsumerRegisteringValidator struct {
 	inner  APIKeyValidator
 	client billingv1connect.ApiKeyServiceClient
+	today  newToday
 }
 
 // NewConsumerRegisteringValidator wraps inner; baseURL dials billing-svc
@@ -57,6 +58,9 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 	}
 	if !errors.Is(err, errInvalidKey) || !consumerNumberRe.MatchString(apiKey) {
 		return Key{}, err
+	}
+	if network, _ := ctx.Value(networkKey{}).(string); !v.today.oneMore(network, time.Now()) {
+		return Key{}, errTooManyNew
 	}
 	// Register-on-first-use (idempotent server-side; a lost race still
 	// resolves to the same identity).

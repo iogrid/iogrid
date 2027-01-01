@@ -74,6 +74,7 @@ it("says how many connections came to stand, and how long that took", async () =
     "Turned away: no computer was there": ["2", "9"],
     "Turned away: no computer of the kind that was asked for was there": ["0", "0"],
     "Turned away: the free share of the month was used up": ["0", "4"],
+    "Turned away: too many new numbers came from the same network that day": ["0", "0"],
     "Turned away: a fault of ours": ["0", "0"],
   });
   expect(screen.getByText(/from the begin of 30 Dec and of 24 Dec on/)).toBeInTheDocument();

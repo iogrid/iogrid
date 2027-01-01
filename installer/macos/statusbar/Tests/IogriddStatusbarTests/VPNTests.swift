@@ -21,12 +21,13 @@ final class VPNTests: XCTestCase {
 
     func testEveryCodeOfTheServiceHasWords() {
         let plain = VPNTrouble("no such code")!
-        for code in ["nobody_there", "no_answer", "share_used", "stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent"] {
+        for code in ["nobody_there", "no_answer", "share_used", "stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent",
+                     "no_month", "month_full", "month_worn_out", "taken_off", "sign_in", "other_person"] {
             XCTAssertNotEqual(VPNTrouble(code), plain, code)
         }
         XCTAssertEqual(VPNTrouble("broken"), plain)
         XCTAssertNil(VPNTrouble(""))
-        // A month of the iPhone app cannot be brought to a Mac yet, so nobody is sent to buy one there.
+        // Nobody can pay on a Mac yet.
         XCTAssertFalse(VPNTrouble("share_used")!.advice.contains("buy"))
     }
 
@@ -37,6 +38,23 @@ final class VPNTests: XCTestCase {
         let on = status(["state": "on", "since": "2027-01-01T12:00:00Z"])
         XCTAssertEqual(on.since?.timeIntervalSince1970, 1_798_804_800)
         XCTAssertNotNil(status(["since": "2027-01-01T12:00:00.25Z"]).since)
+    }
+
+    func testWithoutAVPNItNeverSaysThatItProtects() {
+        XCTAssertTrue(status(["state": "connecting", "reason": "sign_in"]).isBare)
+        XCTAssertFalse(status(["state": "connecting"]).isBare, "the first moment")
+        XCTAssertFalse(status(["state": "connecting", "since": "2027-01-01T12:00:00Z", "reason": "offline"]).isBare, "the firewall is closed")
+    }
+
+    func testTheSignSaysHowItIs() {
+        let all = [
+            VPNSign(nil), VPNSign(status(["state": "on"])), VPNSign(status(["state": "connecting"])), VPNSign(status(["state": "connecting", "reason": "sign_in"])),
+            VPNSign(status(["state": "connecting", "since": "2027-01-01T12:00:00Z", "reason": "offline"])),
+        ]
+        XCTAssertEqual(Set(all.map(\.words)).count, all.count)
+        XCTAssertEqual(Set(all.map(\.picture)).count, 4)
+        for sign in all { XCTAssertNotNil(NSImage(systemSymbolName: sign.picture, accessibilityDescription: nil), sign.picture) }
+        XCTAssertEqual(VPNSign(status(["state": "failed", "reason": "no_answer"])), VPNSign(status()))
     }
 
     func testWhatIsLeft() {
@@ -120,11 +138,83 @@ final class VPNTests: XCTestCase {
         until("it is on again") { vpn.status?.state == .on && vpn.trouble == nil }
         vpn.leave()
         until("it is off again") { vpn.status?.state == .off }
+        vpn.go()
+        until("and on") { vpn.status?.state == .on }
+        XCTAssertTrue(vpn.leaveNow())
+        until("off, as at the end of this app") { vpn.status?.state == .off }
 
         if case .failure(let why) = VPNService.ask("dance", at: socket) { XCTAssertEqual(why.code, "not_understood") } else { XCTFail() }
+        // As when somebody else sits at the screen: the socket is theirs.
+        chmod(socket, 0)
+        if case .failure(let why) = VPNService.ask("status", at: socket) { XCTAssertEqual(why.code, "not_allowed") } else { XCTFail() }
+        chmod(socket, 0o600)
         service.terminate()
         until("it has gone") { vpn.status == nil }
+        XCTAssertFalse(vpn.leaveNow(), "nobody has taken the order, so the sign stays")
         vpn.isThere = false
+    }
+
+    /// The sign is there all day, and it must not say "on" once the service says no.
+    func testWhoeverIsRefusedReadsNothingOld() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let socket = NSTemporaryDirectory() + "refused.sock"
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: program)
+        service.arguments = ["serve", "--socket", socket]
+        try service.run()
+        defer { service.terminate() }
+        let vpn = VPN(socket: socket, here: athens)
+        vpn.isThere = true
+        defer { vpn.isThere = false }
+        until("it is off") { vpn.status?.state == .off }
+        vpn.go()
+        until("it is on") { vpn.status?.state == .on }
+
+        kill(service.processIdentifier, SIGUSR1)
+        until("another person sits there") { vpn.trouble == VPNTrouble("not_allowed") }
+        XCTAssertNil(vpn.status)
+        XCTAssertEqual(VPNSign(vpn.status).words, "ioGrid VPN: off")
+        vpn.leave()
+        until("the order is refused too") { !vpn.isAsking }
+        XCTAssertNil(vpn.status)
+        XCTAssertEqual(vpn.trouble, VPNTrouble("not_allowed"))
+
+        kill(service.processIdentifier, SIGUSR1)
+        until("and it is right again by itself") { vpn.status?.state == .on && vpn.trouble == nil }
+    }
+
+    func testAMonthOfAnotherDevice() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let socket = NSTemporaryDirectory() + "month.sock"
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: program)
+        service.arguments = ["serve", "--socket", socket]
+        try service.run()
+        defer { service.terminate() }
+        let vpn = VPN(socket: socket, here: athens)
+        vpn.isThere = true
+        vpn.isOpen = true
+        defer { vpn.isThere = false }
+        until("it has no month") { vpn.status?.devices == 0 }
+
+        vpn.enter("7K3M")
+        until("no month has this code") { !vpn.month.isAsking }
+        XCTAssertEqual(vpn.month.refused, "no_month")
+        XCTAssertNil(vpn.trouble, "the VPN itself is well")
+
+        let code = "F123-4567-89AB-CDEF-GHJK"
+        vpn.enter(code)
+        until("five use it") { vpn.month.full.count == 5 }
+        XCTAssertEqual(vpn.month.full.first.map { "\($0.name) \($0.mark)" }, "iPhone 0A5E")
+        XCTAssertEqual(vpn.status?.devices, 0)
+        vpn.enter(code, insteadOf: vpn.month.full[2])
+        until("one of them has made room") { vpn.status?.devices == 5 }
+        XCTAssertEqual(vpn.month.refused, "")
+        XCTAssertNotNil(vpn.status?.lastDay())
+
+        vpn.leaveMonth()
+        until("this Mac is off it") { vpn.status?.devices == 0 }
+        XCTAssertNil(vpn.status?.lastDay())
     }
 
     /// On, another place, off, with the real service and real computers in the places, as a person sees it.
@@ -141,7 +231,7 @@ final class VPNTests: XCTestCase {
         let host = PanelHost { Panel(vpn: vpn, today: Today(), ways: PanelWays()) }
         host.open(at: try XCTUnwrap(sign.button))
         defer {
-            vpn.leaveNow()
+            _ = vpn.leaveNow()
             vpn.isThere = false
             host.close()
             NSStatusBar.system.removeStatusItem(sign)
@@ -198,11 +288,15 @@ final class VPNTests: XCTestCase {
         let scenes: [(String, VPN, Bool)] = [
             ("off", VPN(here: athens, places: places, status: status(["place": "", "used_bytes": 0])), false),
             ("connecting", VPN(here: athens, places: places, status: status(["state": "connecting"])), false),
+            ("sign-in", VPN(here: athens, places: places, status: status(["state": "connecting", "reason": "sign_in"])), false),
+            ("repairing", VPN(here: athens, places: places, status: status(["state": "connecting", "since": now, "reason": "offline"])), false),
             ("on", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), false),
-            ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon])), false),
+            ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon, "devices": 3])), false),
+            ("taken-off", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "month_reason": "taken_off"])), false),
             ("failed", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "nobody_there"])), false),
             ("used-up", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "share_used", "used_bytes": 2_147_483_648])), false),
             ("silent", VPN(here: athens, places: places, refused: "silent"), false),
+            ("refused", VPN(here: athens, places: places, refused: "not_allowed"), false),
             ("whole", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), true),
         ]
         for (name, vpn, isWhole) in scenes {
@@ -214,9 +308,28 @@ final class VPNTests: XCTestCase {
                 try write(NSBitmapImageRep(cgImage: XCTUnwrap(picture.cgImage)), "\(folder)/\(name)-\(scheme == .dark ? "dark" : "light").png")
             }
         }
-        // The list has parts that only a window draws.
-        for scheme in [NSAppearance.Name.darkAqua, .aqua] {
-            let view = NSHostingView(rootView: Panel(vpn: VPN(here: athens, places: places, status: status(["state": "on"])), today: Today(), ways: PanelWays(), stands: true, isChoosing: true))
+        let signs = HStack(spacing: 12) {
+            ForEach([status(), status(["state": "connecting"]), status(["state": "connecting", "reason": "sign_in"]), status(["state": "on"])].map { VPNSign($0).picture }, id: \.self) {
+                Image(systemName: $0)
+            }
+        }
+        let row = ImageRenderer(content: signs.font(.system(size: 15)).padding(8).background(.white))
+        row.scale = 4
+        try write(NSBitmapImageRep(cgImage: XCTUnwrap(row.cgImage)), "\(folder)/signs.png")
+        // These have parts that only a window draws.
+        let five = zip(["3f0c", "81aa", "b2e7", "c90d", "e411"], ["iphone", "iphone", "windows", "ipad", "android"]).compactMap { MonthDevice(["device": $0, "kind": $1]) }
+        let pages: [(String, Panel.Page, VPN)] = [
+            ("places", .places, VPN(here: athens, places: places, status: status(["state": "on"]))),
+            ("month", .month, VPN(status: status())),
+            ("month-wrong", .month, VPN(status: status(), month: VPN.Month(refused: "no_month"))),
+            ("month-offline", .month, VPN(status: status(), month: VPN.Month(refused: "offline"))),
+            ("month-full", .month, VPN(status: status(), month: VPN.Month(refused: "month_full", full: five))),
+            ("month-taken-off", .month, VPN(status: status(["month_reason": "taken_off"]))),
+            ("month-paid", .month, VPN(status: status(["paid_until": soon, "devices": 3]))),
+            ("month-over", .month, VPN(status: status(["devices": 2]))),
+        ]
+        for ((name, page, vpn), scheme) in pages.flatMap({ one in [NSAppearance.Name.darkAqua, .aqua].map { (one, $0) } }) {
+            let view = NSHostingView(rootView: Panel(vpn: vpn, today: Today(), ways: PanelWays(), stands: true, page: page))
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: scheme)
             window.contentView = view
@@ -224,7 +337,7 @@ final class VPNTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.7))
             let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: picture)
-            try write(picture, "\(folder)/places-\(scheme == .aqua ? "light" : "dark").png")
+            try write(picture, "\(folder)/\(name)-\(scheme == .aqua ? "light" : "dark").png")
             window.orderOut(nil)
         }
         // As it comes out of the sign at the top of the screen, with its arrow.

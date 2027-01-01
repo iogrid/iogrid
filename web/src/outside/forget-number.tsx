@@ -52,13 +52,13 @@ export function ForgetNumber({ api }: { api: string }) {
   return (
     <div>
       <h1 ref={heading} tabIndex={-1}>
-        {!done ? "Have your VPN number deleted." : done.found ? "Your number is deleted." : "We keep nothing of this number."}
+        {!done ? "Have your VPN number deleted." : done.found ? "Your number is deleted." : "We do not have this number."}
       </h1>
       <p className="lead" style={{ marginTop: 14 }}>
         {!done
           ? "The app has made up 16 digits for you, and they are all we know you by. You find them in the app under “Protection”, at the very end. You need no account."
           : done.found
-            ? "We no longer know which connections were yours."
+            ? "Our books no longer say which connections were yours. What stays for a while stands below."
             : "If you expected something else, look at the 16 digits again."}
       </p>
       {done?.paid_until ? (
@@ -66,7 +66,7 @@ export function ForgetNumber({ api }: { api: string }) {
           The paid month stays with the number until {day(done.paid_until)}. 31 days later it is gone as well.
         </p>
       ) : null}
-      {done?.stopped ? <p className="mt-3">We have stopped the VPN for this number. That stays as long as the stop holds.</p> : null}
+      {done?.stopped ? <p className="mt-3">We have stopped the VPN for this number. That stays as long as the stop holds, and 31 days longer.</p> : null}
       {done ? (
         <div className="row" style={{ marginTop: 24 }}>
           <Button look="line" onClick={() => setDone(undefined)}>

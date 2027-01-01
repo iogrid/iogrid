@@ -164,7 +164,7 @@ func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthReque
 		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed; kind is iphone, ipad, mac, windows, android or linux")
 		return in, customer, false
 	}
-	key, err := m.customers.Validate(r.Context(), in.APIKey)
+	key, err := m.customers.Validate(from(r), in.APIKey)
 	if err != nil && !errors.Is(err, errInvalidKey) {
 		respondFault(w, r, err)
 		return in, customer, false

@@ -9,7 +9,7 @@ part of it, so such a Mac does nothing for others.
 | `Makefile` | makes the program of both kinds of Mac one file, then the package, and for each what the signing service has to know |
 | `programs.sh` | builds the program of a release out of `vpn/` and leaves it for the signing service. `installer-ci.yml` runs it |
 | `scripts/postinstall` | starts the service, and the sign for the person at the screen |
-| `uninstall` | takes it away again, but for the number of the Mac, which a paid month belongs to; `--forget` takes that too. The menu calls it |
+| `uninstall` | takes it away again, but for the number of the Mac, which the month belongs to that is paid now; `--forget` takes that too. The menu calls it |
 | `stand-in.swift` | answers the menu as the service does, and changes nobody's connection. For trials and tests |
 
 What is where on the Mac:
@@ -18,7 +18,7 @@ What is where on the Mac:
 |---|---|
 | `/Library/PrivilegedHelperTools/io.iogrid.vpn`, `/usr/local/bin/iogrid-vpn` (a link to it), `/Library/LaunchDaemons/io.iogrid.vpn.plist` | `iogrid-vpn install` |
 | `/Library/Application Support/iogrid-vpn/uninstall` | the package |
-| `/Library/Application Support/iogrid-vpn/state.json`, for the system alone | the service. It stays when the VPN is taken away |
+| `/Library/Application Support/iogrid-vpn/state.json`, for the system alone | the service. When the VPN is taken away, only the number stays in it: no key, and no code of a month |
 | `/Applications/iogridd.app`, `~/Library/LaunchAgents/io.iogrid.statusbar.plist` | the package, and the big one the same |
 
 Both packages can be there, in any order. The app is the same file by file, and macOS keeps the newer one. Whichever goes

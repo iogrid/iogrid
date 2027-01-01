@@ -570,10 +570,20 @@ and whoever has read that number once has as much. So the deletion and what was 
   number by chance, the same for the connections of one day. Its time goes after 31 days as for every other one.
 - A paid month that runs stays until 31 days after its end, whoever asks. Only its secret takes a device off it. So
   somebody who knows a number can end a connection with it and nothing that was paid, and the next time that the phone connects
-  it has its month again. A stop by an administrator stays as long as it holds, or a deletion would lift it.
+  it has its month again. A stop by an administrator stays as long as it holds, or a deletion would lift it, and 31 days longer.
+- No message to `billing-svc` names a number: it waits there for 14 days, or for 30 as a dead letter, and one that came after the
+  deletion would bring the number back. The connection's own number stands in its place (`earnings/batcher.go`), and
+  `billing-svc` does the same with a message from before. Rejected: a mark for 31 days that a number was deleted, which would
+  itself say so of everybody who was.
+- What administrators did is kept for a year, in `identity-svc`, with the customer whom they looked at or stopped. The database
+  deletes nothing of it earlier.
 - Two steps, first `billing-svc`, then `vpn-svc`, each in one transaction and each good to repeat: a saga that only goes forward. Until both
   are done the answer is an error and the page says that it has to be tried again.
-- It gives a new free share, as a new number does.
+- It gives a new free share, as a new number does. So that no program makes them by the thousand, 200 new numbers a day can
+  connect from one network, and 5,000 from all whose network nobody can tell. `vpn-svc` counts that in memory and writes nothing
+  of it down. The answer is 503, for the apps read 429 as a free share that is used up.
+- Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop
+  of that one reaches nobody: who it was has a number that nobody knows any more.
 
 *Rejected:* a proof that the phone is there, for instance a signature: whoever has taken the app off has none any more, and
 is the one who asks. A wait of some days with a sign in the app, to take the month away as well: it would keep for days what

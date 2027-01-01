@@ -138,7 +138,7 @@ export function Log() {
 
   return (
     <>
-      <Head title="What administrators did" lead="Each act, and each look at people or computers, the same look once an hour. The database refuses to change or delete a line." back={{ href: "/network", word: "Network" }} />
+      <Head title="What administrators did" lead="Each act, and each look at people or computers, the same look once an hour. The database refuses to change a line, and to delete one before it is a year old." back={{ href: "/network", word: "Network" }} />
       <div className="sec end">
         {first.error ?? error ? <Trouble>The log could not be loaded: {first.error ?? error}</Trouble> : null}
         {!first.data && !first.error ? <p className="soft none">It is being looked at.</p> : null}

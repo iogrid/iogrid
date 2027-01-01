@@ -139,3 +139,17 @@ func TestReadSaysWhyAndNoValue(t *testing.T) {
 		}
 	}
 }
+
+// A message from before the number of a phone stayed in vpn-svc, or a dead letter that is played in again.
+func TestNoMessageBringsTheNumberOfAPhoneBack(t *testing.T) {
+	phone, account, workload := uuid.NewSHA1(uuid.NameSpaceOID, []byte("1234567890123456")), uuid.New(), uuid.New()
+	for _, c := range []struct {
+		kind       string
+		from, want uuid.UUID
+	}{{"BANDWIDTH_VPN", phone, workload}, {"BANDWIDTH_VPN", account, account}, {"IOS_BUILD", phone, phone}} {
+		e := &Event{WorkloadID: workload.String(), WorkspaceID: c.from.String(), WorkloadType: c.kind, Quantity: number(1), CostCents: number(1), RecordedAt: "2027-01-02T03:04:05Z"}
+		if row, err := e.ToStoreEvent(); err != nil || row.WorkspaceID != c.want || row.WorkloadID != workload {
+			t.Errorf("%s of %s is a use of %s, %v; want %s", c.kind, c.from, row.WorkspaceID, err, c.want)
+		}
+	}
+}

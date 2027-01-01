@@ -40,7 +40,8 @@ export default function MobilePrivacyPage() {
           choose a computer there and tell the two about each other. We store which computer it was, when it began and
           ended, and how much went through. That is how the free share of a month is counted. Our
           server sees the address of your internet connection while it answers, as every website does. The VPN does not
-          write it down.
+          write it down. It only counts, until the day is over, how many new numbers come from one address, so that no
+          program can make thousands of them.
         </li>
         <li>
           <strong>About a month after the end</strong>, and after 34 days at the latest, we take your number, your keys,

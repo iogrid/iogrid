@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
 )
@@ -97,5 +99,39 @@ func TestActs(t *testing.T) {
 		if _, err := svc.Store.Pool.Exec(context.Background(), sql); err == nil || !strings.Contains(err.Error(), "is only added to") {
 			t.Errorf("%s: %v", sql, err)
 		}
+	}
+
+	// A year later they go, and nothing younger with them.
+	ctx, pool := context.Background(), svc.Store.Pool
+	if _, err := pool.Exec(ctx, `INSERT INTO admin_acts (at, by, act, said) SELECT now() - interval '1 year' + days * interval '1 day', $1, 'PUT old ' || days, '{}' FROM unnest(ARRAY[-2, -1, 1]) days`, by); err != nil {
+		t.Fatal(err)
+	}
+	// This one was open for two days, over the end of its year.
+	if _, err := pool.Exec(ctx, `INSERT INTO admin_act_ends (act_id, status, at) SELECT id, 200, at + CASE WHEN act = 'PUT old -1' THEN interval '2 days' ELSE interval '1 second' END FROM admin_acts WHERE act LIKE 'PUT old %'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE admin_acts SET act = 'another' WHERE at < now() - interval '1 year'`); err == nil || !strings.Contains(err.Error(), "is only added to") {
+		t.Errorf("an old act was changed: %v", err)
+	}
+	count := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_acts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+	for range 2 {
+		if err := svc.Store.PurgeActs(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := pool.Query(ctx, `SELECT act FROM admin_acts a JOIN admin_act_ends e ON e.act_id = a.id WHERE act LIKE 'PUT old %' ORDER BY a.at`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || !slices.Equal(left, []string{"PUT old -1", "PUT old 1"}) || count() != before-1 {
+		t.Errorf("there are still %v, %d of %d, %v", left, count(), before, err)
 	}
 }
