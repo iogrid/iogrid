@@ -29,7 +29,7 @@ func read(text string) (c counters) {
 
 // pulse watches whether answers still come back. A computer that somebody switches off takes the packets with it, and
 // WireGuard itself says nothing. While it is on it answers everything within ten seconds, if need be with an empty word;
-// only an empty word gets no answer. The same as on an iPhone (mobile/iphone/Shared/Counters.swift), with its tests.
+// only an empty word gets no answer. As on an iPhone (mobile/iphone/Shared/Counters.swift), with its tests.
 type pulse struct {
 	last       counters
 	looked     time.Time
@@ -51,7 +51,9 @@ func (p *pulse) isLost(now counters, at time.Time) bool {
 	if answered || now.sent < last.sent {
 		p.unanswered = time.Time{}
 	}
-	if !looked.IsZero() && at.Sub(looked) > nap {
+	// One that was lost already stays lost: who looks for another computer does not come back here for that long either.
+	wasLost := !p.unanswered.IsZero() && looked.Sub(p.unanswered) >= patience
+	if !looked.IsZero() && at.Sub(looked) > nap && !wasLost {
 		p.unanswered = time.Time{}
 		return false
 	}

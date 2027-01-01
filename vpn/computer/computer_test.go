@@ -200,6 +200,17 @@ func TestPulse(t *testing.T) {
 	if p.isLost(counters{sent: 400}, begun.Add(4000*time.Second)) || p.isLost(counters{sent: 600}, begun.Add(4005*time.Second)) {
 		t.Error("lost after a sleep")
 	}
+	// Who looks for another computer may take that long too, and nobody has answered meanwhile.
+	p = pulse{}
+	p.isLost(counters{}, begun)
+	p.isLost(counters{sent: 200}, begun.Add(5*time.Second))
+	p.isLost(counters{sent: 400}, begun.Add(15*time.Second))
+	if !p.isLost(counters{sent: 400}, begun.Add(25*time.Second)) || !p.isLost(counters{sent: 600}, begun.Add(45*time.Second)) {
+		t.Error("well again without an answer")
+	}
+	if p.isLost(counters{sent: 800, received: 92}, begun.Add(65*time.Second)) {
+		t.Error("lost after an answer")
+	}
 }
 
 func TestAnswersOfOurServer(t *testing.T) {

@@ -281,6 +281,36 @@ func TestTheHotelGoesSilent(t *testing.T) {
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 }
 
+// The network says nothing any more, not even with a page. It never says "on" again before somebody has answered, however
+// long each search for another computer takes, and nothing leaves meanwhile.
+func TestANetworkThatSaysNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.network(func(o *ours) { o.dead = true })
+	w.silence(t, true)
+	isLost := false
+	for begun := time.Now(); time.Since(begun) < 70*time.Second; {
+		if got := w.reads(t.Context()); got != "nothing" {
+			t.Fatalf("a program reads %q", got)
+		}
+		s, _ := w.client.Status(t.Context())
+		if isLost = isLost || s.State == Connecting; isLost && (s.State != Connecting || s.Since == "") {
+			t.Fatalf("after %s: %+v", time.Since(begun), s)
+		}
+	}
+	if !isLost {
+		t.Fatal("it says that it is on")
+	}
+	w.network(func(o *ours) { o.dead = false })
+	w.silence(t, false)
+	w.until(t, On, "de-frankfurt", 30*time.Second)
+	if got := w.reads(t.Context()); got != "frankfurt" {
+		t.Errorf("a program reads %q", got)
+	}
+}
+
 // The service starts again, as after an update, where there is no network.
 func TestItGoesOnWithoutANetwork(t *testing.T) {
 	t.Parallel()
