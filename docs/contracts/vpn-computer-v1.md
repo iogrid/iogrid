@@ -6,7 +6,7 @@ What a menu, a window or a script says to the VPN of the computer it runs on. Th
 |---|---|
 | Program | `/usr/local/bin/iogrid-vpn` |
 | Socket | `/var/run/iogrid-vpn.sock`, a stream of lines |
-| Who may use it | the person who sits at the screen, and the administrator (root). The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends |
+| Who may use it | the person who sits at the screen, and the administrator (root). The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. On a Mac the socket belongs to the person at the screen, so anybody else does not even get a connection (`EACCES`): that means `not_allowed` too. A second after somebody else has sat down it is theirs |
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 

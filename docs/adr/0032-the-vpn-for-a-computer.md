@@ -14,7 +14,8 @@ address of somebody else.
 1. **A small service of its own, `iogrid-vpn`, runs as the system's.** Only what needs the system's rights is in it. It is no part of
    `iogridd`, so neither ends with the other. *Pattern: least privilege, one bounded context each.*
 2. **It opens no port.** Whoever sits at the screen switches it over a local socket. The service asks the system who is at the other
-   end and does not rely on the rights of a file. Over the socket come only on, off, status, places and the name of a place, and the code
+   end, for each line, and does not rely on the rights of a file. On a Mac the file of the socket belongs to that person too: whoever may
+   not ask cannot knock either, and so cannot keep the service busy. Over the socket come only on, off, status, places and the name of a place, and the code
    of a paid month: no path, no command, no address ([contract](../contracts/vpn-computer-v1.md)).
 3. **For our server it is a phone.** The same calls, a number of its own, the same free amount and the same paid month.
    The service keeps the code of the month, not the menu: the month belongs to the number, and both lie in the one file that only the
@@ -69,6 +70,7 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | The hotel says nothing any more for two minutes | the computer stays on its own connection, and the VPN goes on trying, with longer and longer pauses: back between one and 77 s after the network, in six trials. A website answers at once then; in two of the six it took 4 and 15 s more, and nobody knows why |
 | A network that says nothing at all for two minutes, without a page, while the VPN is on | it says so after 33 s and does not say "on" before somebody answers; the firewall stays closed. Back 3 s after the network |
 | The service stands still for 20 s, as in a sleep, and the computer is in the hotel afterwards | it says so after 22 s; at home again, it is on at once |
+| Another account knocks at the socket twelve times at once, without an end | the person and root are heard each time, and it goes off. Where the socket was open to everybody, "off" did not reach the service |
 | Another person at the screen | off within five seconds; the one who switched it on may sign out and in again |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
 | An update over a service that hangs, and the new one does not start | it says so after about 10 s, and the network is as without a VPN |
@@ -85,7 +87,7 @@ how macOS itself starts the service before the network is there, and a network c
 
 | Who | can | cannot |
 |---|---|---|
-| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
+| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: macOS does not let it connect. Hold the switch still by knocking without an end |
 | a program of the person at the screen | switch it on and off, and take this computer off its paid month, as the person can | give it a command, a path or an address; become administrator through it; read the code of the month |
 | a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. |
 | a network that means ill, and pretends to have a page to sign in | stop the tunnel, answer in the place of Apple's page, and then see what it would see without a VPN: names, addresses, and what is not encrypted. It can do that for as long as it goes on stopping the tunnel, and the menu says all that time that this Mac is not protected | do it unnoticed: the status says it first. Do it with a page alone: while the tunnel answers nothing opens, and when it answers again the VPN is back within a minute, also where the page stays. Get into the tunnel: its keys are not in this, and our server proves who it is by its certificate |

@@ -154,15 +154,29 @@ check "UDP works for it" grep -q '^[0-9]' build/dig.txt
 check "and keeps its port" grep -q '\.45678 > ' build/port.txt
 
 part "somebody else at the socket"
-for who in _iogrid nobody; do sudo -u $who iogrid-vpn off; check "$who may not switch it off" is $? 1; done
+for who in _iogrid nobody; do
+  sudo -u $who iogrid-vpn off 2>&1 | tee build/who.txt; check "$who may not switch it off, and hears why" grep -q 'Only the person' build/who.txt
+done
 check "it is still on" is "$(field state)" on
 printf '{"do":"on","place":"../x"}\n{"do":"x"}\n' | nc -U -w 2 /var/run/iogrid-vpn.sock
+
+part "an account that knocks without an end"
+for _ in {1..12}; do
+  sudo -u nobody perl -MSocket -e 'while (1) { socket(S, AF_UNIX, SOCK_STREAM, 0); connect(S, sockaddr_un("/var/run/iogrid-vpn.sock")); close(S) }' &
+done; sleep 2
+unheard() { local n no=0; for ((n = 0; n < 20; n++)); do "$@" status >/dev/null 2>&1 || no=$((no + 1)); done; echo "$no of 20 not heard"; }
+check "the person is heard each time" is "$(unheard iogrid-vpn | tee build/person.txt)" "0 of 20 not heard"; cat build/person.txt
+check "and root too" is "$(unheard sudo iogrid-vpn | tee build/root.txt)" "0 of 20 not heard"; cat build/root.txt
+iogrid-vpn off; check "it goes off" is $? 0
+sudo pkill -u nobody perl; sleep 1; iogrid-vpn on "$first"; check "and on again" comes 40 "on "
 
 part "another person at the screen"
 screen=$(stat -f %Su /dev/console)
 sudo chown nobody /dev/console; sleep 7; sudo iogrid-vpn status --json | tee build/person.txt
 check "it goes off for them" grep -q '"state":"failed".*"reason":"other_person"' build/person.txt
-sudo chown "$me" /dev/console; iogrid-vpn on "$first"; check "the first one is back, and switches it on" is "$? $(field state)" "0 on"
+check "they can ask now" sudo -u nobody iogrid-vpn status
+iogrid-vpn status; check "and the one before cannot any more" is $? 1
+sudo chown "$me" /dev/console; sleep 2; iogrid-vpn on "$first"; check "the first one is back, and switches it on" is "$? $(field state)" "0 on"
 sudo chown root /dev/console; sleep 7; check "signed out: it stays on" grep -q '"state":"on"' <(sudo iogrid-vpn status --json)
 sudo chown "$screen" /dev/console
 

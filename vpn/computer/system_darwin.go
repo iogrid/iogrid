@@ -532,6 +532,16 @@ func (m *mac) sits() string {
 	return strconv.Itoa(int(screen.Uid))
 }
 
+// opens: macOS lets only those connect who may write to the file.
+func (m *mac) opens(socket string) error {
+	to, _ := strconv.Atoi(m.sits()) // nobody there: root
+	var now unix.Stat_t
+	if err := unix.Lstat(socket, &now); err != nil || int(now.Uid) == to {
+		return err
+	}
+	return os.Lchown(socket, to, -1)
+}
+
 func (m *mac) boot() string {
 	id, _ := unix.Sysctl("kern.bootsessionuuid")
 	return id

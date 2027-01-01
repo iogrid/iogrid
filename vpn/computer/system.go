@@ -39,6 +39,10 @@ type system interface {
 // sitter is a system that knows whom the screen belongs to now. Empty: nobody, as while somebody signs in.
 type sitter interface{ sits() string }
 
+// doorkeeper is a system that gives the file of the socket to whoever sits at the screen, and then lets nobody else but root
+// connect to it. Where any account may knock, one that does nothing else keeps everybody from being heard.
+type doorkeeper interface{ opens(socket string) error }
+
 // card is a network card, and the router behind it. Some have none: another VPN, a modem.
 type card struct {
 	name   string

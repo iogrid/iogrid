@@ -144,6 +144,10 @@ final class VPNTests: XCTestCase {
         until("off, as at the end of this app") { vpn.status?.state == .off }
 
         if case .failure(let why) = VPNService.ask("dance", at: socket) { XCTAssertEqual(why.code, "not_understood") } else { XCTFail() }
+        // As when somebody else sits at the screen: the socket is theirs.
+        chmod(socket, 0)
+        if case .failure(let why) = VPNService.ask("status", at: socket) { XCTAssertEqual(why.code, "not_allowed") } else { XCTFail() }
+        chmod(socket, 0o600)
         service.terminate()
         until("it has gone") { vpn.status == nil }
         XCTAssertFalse(vpn.leaveNow(), "nobody has taken the order, so the sign stays")
