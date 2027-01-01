@@ -6,7 +6,7 @@
 #   list.sh <version> <folder with the programs> >iogridd.json
 #
 # The programs for a Mac are not in it: there Apple's signature says whose they are. The VPN alone
-# has a list of its own, because its package is made days later and elsewhere (docs/adr/0033;
+# has a list of its own, because its package is made days later and elsewhere (docs/adr/0035;
 # vpn/computer/release.go reads it):
 #
 #   list.sh <version> <iogrid-vpn.pkg> >iogrid-vpn.json

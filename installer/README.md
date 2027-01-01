@@ -338,7 +338,7 @@ already it opens nothing and asks nothing.
    update itself. The run of a tag then goes on, and says so in a warning and in its summary.
 
 8. A Mac that has only the VPN takes the version by itself as soon as `iogrid-vpn.json.sig` is in the release of the tag
-   ([ADR 0033](../docs/adr/0033-the-vpn-takes-its-next-version-itself.md)). Nothing else gives it to the Macs, so open the published
+   ([ADR 0035](../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)). Nothing else gives it to the Macs, so open the published
    package on one Mac of ours first. What has to be signed, and by whom:
 
    | | |

@@ -19,7 +19,7 @@ Below the amount is the way to a page for a paid month of another device: a fiel
 full, and "Take this Mac off". The code goes to the service and stays there; this app keeps it nowhere. Nobody can pay here.
 
 Beside "ioGrid VPN" stands the version of the service, which fetches the next one by itself
-([ADR 0033](../../../docs/adr/0033-the-vpn-takes-its-next-version-itself.md)). When it has, "Updated" stands there for a minute, the first
+([ADR 0035](../../../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)). When it has, "Updated" stands there for a minute, the first
 time that the panel is open. The app keeps the version that was seen in its own preferences.
 
 In a network that wants a sign-in first, as in a hotel, the panel says "Not protected now" and has a button for the page of that

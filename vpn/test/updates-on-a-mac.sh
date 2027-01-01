@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The VPN of a Mac takes its next version by itself (docs/adr/0033), tried with real packages on a Mac that is thrown away
+# The VPN of a Mac takes its next version by itself (docs/adr/0035), tried with real packages on a Mac that is thrown away
 # afterwards, with the live VPN. Our key is not here, so the lists are signed with one that is made for this trial, and the
 # versions come from this Mac itself. Apple signs nothing for a trial either: in the packages that are made here pkgutil
 # and codesign are asked everything but Apple's part. That part is asked of a package that people have, in the first trial.
@@ -13,7 +13,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit
 mkdir -p build
 if [ -z "${HIDDEN:-}" ]; then
-  HIDDEN=1 bash "$0" "$@" 2>&1 | perl -pe '$|=1; s/(?<![\d.])(?!127\.|1\.1\.1\.1)\d+\.\d+\.\d+\.\d+/<address>/g; s/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f:]*/<address>/g'
+  HIDDEN=1 bash "test/${0##*/}" "$@" 2>&1 | perl -pe '$|=1; s/(?<![\d.])(?!127\.|1\.1\.1\.1)\d+\.\d+\.\d+\.\d+/<address>/g; s/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f:]*/<address>/g'
   exit "${PIPESTATUS[0]}"
 fi
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1

@@ -2118,7 +2118,7 @@ Each order is a new row in `program_orders` with who, when and why. **The newest
 
 Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
-**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It asks for the newest `iogrid-vpn.json` every two to six hours, and takes it when `iogrid-vpn.json.sig` is beside it ([ADR 0033](adr/0033-the-vpn-takes-its-next-version-itself.md)). So the signature is the order, for all of them. To stop a version, take that file out of its release; who has the version keeps it, so repair it under a higher number:
+**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It asks for the newest `iogrid-vpn.json` every two to six hours, and takes it when `iogrid-vpn.json.sig` is beside it ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So the signature is the order, for all of them. To stop a version, take that file out of its release; who has the version keeps it, so repair it under a higher number:
 
 ```bash
 gh release delete-asset provider-v0.1.23 iogrid-vpn.json.sig --repo iogrid/iogrid

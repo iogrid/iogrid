@@ -50,7 +50,7 @@ const (
 	lastApp = "last.app"
 )
 
-// updates gets the next version of this program ready; handover.go gives the service to it (docs/adr/0033).
+// updates gets the next version of this program ready; handover.go gives the service to it (docs/adr/0035).
 type updates struct {
 	keys   []string
 	team   string

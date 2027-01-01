@@ -26,7 +26,7 @@
 #   vpn.json                and what it says of that order
 #   iogrid-vpn-unsigned.pkg, iogrid-vpn-signed.pkg and the files beside them, iogrid-vpn.pkg    as above
 #   iogrid-vpn.json         the size and the sum of iogrid-vpn.pkg. The signing service puts iogrid-vpn.json.sig beside it, and
-#                           from then on Macs with the VPN alone take this version by themselves (docs/adr/0033)
+#                           from then on Macs with the VPN alone take this version by themselves (docs/adr/0035)
 #
 # This script runs as it is on main. SOURCE is another folder, with the source of the release:
 # "order" takes it from there, and "check" compares with it. A tag can be put on any commit and moved,

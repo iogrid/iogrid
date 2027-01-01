@@ -6,7 +6,7 @@
 #
 # Needs a Mac with Xcode and Go. The version is that of daemon/Cargo.toml, as for the whole release. By IOGRID_UPDATE_KEY,
 # IOGRID_UPDATE_KEY_NEXT and IOGRID_APPLE_TEAM the program knows its next version as ours, as iogridd does. Without them
-# it never takes one (docs/adr/0033).
+# it never takes one (docs/adr/0035).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 commit=${1:?which commit}

@@ -718,7 +718,7 @@ def builders():
     assert back == set().union(*given.values())
     taken = {step["with"]["name"] for step in jobs["publish"]["steps"] if step.get("with", {}).get("path") == "mac"}
     assert set().union(*(given[name] for name in taken)) == {"Mac.tar.gz", "VPN.tar.gz", "VPN.tar.gz.order"}
-    # Without these a program of the VPN never takes its next version by itself (docs/adr/0033).
+    # Without these a program of the VPN never takes its next version by itself (docs/adr/0035).
     (step,) = [step for step in jobs["macos-package"]["steps"] if "vpn/programs.sh" in step.get("run", "")]
     assert step["env"] == {"IOGRID_APPLE_TEAM": "${{ vars.APPLE_TEAM_ID }}", "IOGRID_UPDATE_KEY": "${{ vars.UPDATE_KEY }}",
                            "IOGRID_UPDATE_KEY_NEXT": "${{ vars.UPDATE_KEY_NEXT }}"}  # fmt: skip

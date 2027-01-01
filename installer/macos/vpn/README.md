@@ -30,7 +30,7 @@ the app along; the VPN goes on then, and its package brings the sign back.
 `installer/test/vpn-package.sh` tries all of that on a Mac that is thrown away afterwards.
 
 From 0.1.23 on the service fetches new versions by itself
-([ADR 0033](../../../docs/adr/0033-the-vpn-takes-its-next-version-itself.md)), once `iogrid-vpn.json` of that version is signed
+([ADR 0035](../../../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)), once `iogrid-vpn.json` of that version is signed
 ([the release, step 8](../../README.md#release)). It takes them out of `iogrid-vpn.pkg` without the installer, so `scripts/postinstall`
 does not run then and macOS goes on naming the version of the package that a person has opened last. Whoever has 0.1.22 opens the
 next package once, and a new package over the old one always works.

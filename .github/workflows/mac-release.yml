@@ -215,7 +215,7 @@ jobs:
           name: mac-package
           path: ${{ runner.temp }}/out
       # By this list a Mac with the VPN alone takes the version by itself, once the signing service has signed it
-      # (docs/adr/0033). As for the package above, that one can ask GitHub who has made it.
+      # (docs/adr/0035). As for the package above, that one can ask GitHub who has made it.
       - if: env.PACKAGE == 'iogrid-vpn'
         run: installer/macos/signed.sh list "$VERSION"
         env:
