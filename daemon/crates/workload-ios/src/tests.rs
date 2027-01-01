@@ -91,6 +91,7 @@ fn tools_in(mac: &Path) -> mac::Tools {
         ioreg: program("ioreg"),
         arch: program("arch"),
         sysctl: program("sysctl"),
+        scutil: program("scutil"),
         rosetta: mac.join("rosetta-for-linux"),
         xcode: mac.join("Xcode.app"),
         reports: mac.join("reports"),
@@ -129,6 +130,7 @@ impl Mac {
             "ioreg",
             "arch",
             "sysctl",
+            "scutil",
         ] {
             symlink(programs.join("mac"), mac.path(name)).unwrap();
         }
@@ -318,6 +320,7 @@ impl Mac {
             poll: Duration::from_millis(100),
             check: Duration::from_secs(1),
             power: Duration::from_millis(200),
+            vpn: Duration::from_millis(200),
             space: Duration::from_millis(200),
             look: Duration::from_secs(20),
             again: Duration::from_secs(60),
@@ -3580,6 +3583,53 @@ async fn a_mac_that_only_dozes_takes_nothing() {
     std::fs::remove_file(mac.path("paused")).unwrap();
     wait_for("the end of the pause", || mac.held() == 1).await;
     drop(program);
+}
+
+// The firewall of the VPN refuses all that a virtual machine sends.
+#[tokio::test]
+async fn a_mac_with_its_vpn_on_takes_no_builds() {
+    let mac = Mac::new();
+    mac.write("vpn-is-on", "");
+    let service = Service::new(vec![build(ONE, "true")]).await;
+    let runner = Runner::new(RunnerKind::Tart, &mac.settings());
+    let program = mac.start_runner(runner, &service);
+    // The order that came all the same goes back at once, to another Mac.
+    let end = service.end_of(ONE).await;
+    assert_eq!(end["retry"], json!(true), "{end}");
+    assert_eq!(mac.count("clone"), 0);
+    wait_for("its owner reads why", || {
+        program
+            .state
+            .lock()
+            .unwrap()
+            .contains("the VPN of this Mac is on")
+    })
+    .await;
+    let says = |what: &str| service.last_poll().contains(what);
+    wait_for("the service hears it", || says("cannot_build=")).await;
+    assert!(
+        says("has+no+internet") && !says("VPN"),
+        "{}",
+        service.last_poll()
+    );
+    // He switches it off, and on again in the middle of a build.
+    std::fs::remove_file(mac.path("vpn-is-on")).unwrap();
+    wait_for("the end of the VPN", || !says("cannot_build")).await;
+    service.give(vec![build(TWO, "echo begins; sleep 600")]);
+    service.hears(TWO, "begins").await;
+    mac.write("vpn-is-on", "");
+    let end = service.end_of(TWO).await;
+    // It had begun, so nobody else begins it again without being asked.
+    assert_eq!(
+        (&end["exit_code"], &end["retry"]),
+        (&json!(-1), &Value::Null)
+    );
+    let said = end.to_string();
+    assert!(
+        said.contains(tart::NO_INTERNET) && !said.contains("VPN"),
+        "{said}"
+    );
+    assert_eq!(mac.left(), [""; 0]);
 }
 
 // Its owner lets it sleep between two orders. While it builds it stays awake all the same.

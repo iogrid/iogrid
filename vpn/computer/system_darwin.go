@@ -578,6 +578,7 @@ type held struct {
 	ended chan struct{}
 }
 
+// ioGrid's program looks for this entry, and takes no builds while it is there (daemon/crates/workload-ios/src/mac.rs).
 const names = "State:/Network/Service/io.iogrid.vpn/DNS"
 
 // areNamesThere: the entry goes with the program that holds it, and any other program of the system can take it away.

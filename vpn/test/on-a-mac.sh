@@ -140,6 +140,8 @@ sudo pfctl -f /etc/pf.conf 2>/dev/null; sleep 7
 check "Apple's again: on" is "$(field state)" on
 
 part "the account of ioGrid's program"
+sudo -u _iogrid scutil <<<"show State:/Network/Service/io.iogrid.vpn/DNS" >build/seen.txt
+check "it sees that the VPN is on, and takes no builds then" grep -q ServerAddresses build/seen.txt
 sudo -u _iogrid curl -s -m 30 -r 0-4999999 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.tar.xz | tee build/5mb.txt
 check "5 MB come to it" grep -q '206, 5000000 bytes' build/5mb.txt
 watch port.txt "udp and host 8.8.8.8"

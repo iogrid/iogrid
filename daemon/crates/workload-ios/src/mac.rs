@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 
 use crate::place::last_line;
@@ -55,6 +55,7 @@ pub(crate) struct Tools {
     pub(crate) ioreg: String,
     pub(crate) arch: String,
     pub(crate) sysctl: String,
+    pub(crate) scutil: String,
     /// The Rosetta that macOS lends to a machine with Linux.
     pub(crate) rosetta: PathBuf,
     /// The Mac's own Xcode.
@@ -93,6 +94,7 @@ impl Default for Tools {
             ioreg: program("/usr/sbin", "ioreg"),
             arch: program("/usr/bin", "arch"),
             sysctl: program("/usr/sbin", "sysctl"),
+            scutil: program("/usr/sbin", "scutil"),
             rosetta: "/Library/Apple/usr/libexec/oah/RosettaLinux/rosetta".into(),
             xcode: XCODE.into(),
             reports: crate::ended::REPORTS.into(),
@@ -129,12 +131,27 @@ impl Tools {
 /// Run a program to its end and return what it printed. An error is its last
 /// line on the error stream. Neither can grow without end.
 pub(crate) async fn output(command: &mut Command, limit: Duration) -> Result<String, String> {
+    answer(command, "", limit).await
+}
+
+/// The same for a program that reads its question, a short one.
+async fn answer(command: &mut Command, question: &str, limit: Duration) -> Result<String, String> {
     let program = name_of(command);
-    command.stdin(Stdio::null()).kill_on_drop(true);
+    let asked = if question.is_empty() {
+        Stdio::null()
+    } else {
+        Stdio::piped()
+    };
+    command.stdin(asked).kill_on_drop(true);
     let child = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = child.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (out, err) = (child.stdout.take(), child.stderr.take());
+    let asks = child.stdin.take();
     let run = async {
+        if let Some(mut asks) = asks {
+            let asked = asks.write_all(question.as_bytes()).await;
+            asked.map_err(|e| e.to_string())?;
+        }
         let (out, err) = tokio::try_join!(all_of(out), async { Ok(end_of(err).await) })?;
         let status = child.wait().await.map_err(|e| e.to_string())?;
         if status.success() {
@@ -270,6 +287,15 @@ pub(crate) async fn only_dozes(tools: &Tools) -> bool {
     let ask = ["-r", "-k", "AppleClamshellState", "-d", "1"];
     let lid = output(Command::new(&tools.ioreg).args(ask), ASK).await;
     lid.is_ok_and(|said| said.contains("\"AppleClamshellState\" = Yes"))
+}
+
+/// Whether the owner has ioGrid's VPN on. Its firewall refuses all that a virtual machine sends. The
+/// service of the VPN holds this entry (`names` in `vpn/computer/system_darwin.go`), and macOS takes
+/// it away when that one ends. No answer keeps nothing back.
+pub(crate) async fn has_vpn(tools: &Tools) -> bool {
+    let question = "show State:/Network/Service/io.iogrid.vpn/DNS\n";
+    let said = answer(&mut Command::new(&tools.scutil), question, ASK).await;
+    said.is_ok_and(|said| said.contains("ServerAddresses"))
 }
 
 fn caffeinate(tools: &Tools, how: &[&str]) -> Option<Child> {
