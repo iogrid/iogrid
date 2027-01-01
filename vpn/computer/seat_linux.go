@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"os/user"
 	"slices"
 	"strconv"
@@ -58,7 +59,7 @@ func (l *linux) mayAsk(c net.Conn) bool {
 	if err != nil {
 		return false
 	}
-	if uid == 0 {
+	if uid == 0 || l.isContainer && int(uid) == os.Getuid() {
 		return true
 	}
 	all, err := l.seats.look()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,8 @@ import (
 var version = "dev"
 
 const computerUsage = `
-  iogrid-vpn on [place]        everything of this computer goes out at another one of ioGrid
+  iogrid-vpn on [place]        everything of this computer goes out at another one of ioGrid. A country is a
+                               place too: iogrid-vpn on de
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
@@ -34,10 +36,15 @@ const computerUsage = `
                                paid now goes on when the VPN is installed again. For a later one you enter its
                                code again; the device that paid shows it. --forget takes the number away too`
 
+// client asks the service of this computer, or of this container.
+func client() computer.Client {
+	return computer.Client{Socket: cmp.Or(os.Getenv("IOGRID_VPN_SOCKET"), computer.Socket)}
+}
+
 // whole are the commands for the VPN of the whole computer. They ask its service; only "serve" is the service itself.
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	c := computer.Client{Socket: computer.Socket}
+	c := client()
 	isJSON, forget, isOff := false, false, false
 	switch args[0] {
 	case "status", "places":
@@ -47,6 +54,8 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	case "put-back": // for what starts the service, after it has ended
 		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
 	case "on", "off", "month", "month-off", "version", "install":
+	case "container":
+		return true, container(ctx, args)
 	case "serve":
 		// For a trial. The service that is installed uses none of them.
 		server := flags.String("server", "https://api.iogrid.org", "the address of the service")
@@ -113,7 +122,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		if flags.Arg(0) != "" {
 			return true, say(out, "That device is off the month.")
 		}
-		return true, say(out, "This computer is off the month."+"\n"+paidOf(s))
+		return true, say(out, here(s, "This computer is off the month.")+"\n"+paidOf(s))
 	case "version":
 		return true, say(out, version)
 	case "install":
@@ -130,15 +139,15 @@ func serve(ctx context.Context, server, folder string) error {
 	if err != nil {
 		return err
 	}
-	e, err := computer.New(server, folder, version, l)
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	e, err := engine(ctx, server, folder, l)
 	if err != nil {
 		return err
 	}
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	ended := make(chan error, 1)
 	go func() {
-		ended <- e.Serve(ctx, computer.Socket)
+		ended <- e.Serve(ctx, client().Socket)
 		stop() // without the socket nobody could switch it off
 	}()
 	e.Run(ctx)
@@ -149,7 +158,7 @@ func serve(ctx context.Context, server, folder string) error {
 // patience is for a try that says nothing new.
 const patience = 20 * time.Second
 
-// isBare: it is wanted, and for now this computer is on its own connection.
+// isBare: it is wanted, and for now this computer is on its own connection, or a container has none.
 func isBare(s computer.Status) bool {
 	return s.State == computer.Connecting && s.Since == "" && s.Reason != ""
 }
@@ -166,13 +175,16 @@ func on(ctx context.Context, c computer.Client, place string, out io.Writer) err
 			why = s.Reason
 		}
 		switch {
-		case s.State == computer.On && (place == "" || s.Place == place) && s.Reason == "":
+		case s.State == computer.On && s.IsAt(place) && s.Reason == "":
 			return say(out, sentenceOf(s))
 		case s.State == computer.On:
 			return fmt.Errorf("%w It stays on in %s.", why, computer.Name(s.Place))
 		case s.State == computer.Failed, s.State == computer.Off:
 			return why
 		case isBare(s) && (s.Reason != old || time.Since(begun) > patience):
+			if s.Closed {
+				return errors.New(sentenceOf(s))
+			}
 			if why == computer.SignIn {
 				return why
 			}
@@ -198,7 +210,7 @@ func off(ctx context.Context, c computer.Client, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return say(out, "Off. This computer is on its own connection.")
+	return say(out, here(s, "Off. This computer is on its own connection."))
 }
 
 func month(ctx context.Context, c computer.Client, code string, out io.Writer) error {
@@ -246,6 +258,26 @@ func say(out io.Writer, line string) error {
 	return err
 }
 
+// inContainer: there is no internet there without the VPN, and nobody sits at it.
+var inContainer = strings.NewReplacer(
+	"Off. This computer is on its own connection.", "Off. The containers here have no internet until you switch it on.",
+	"Not protected now. This computer is on its own connection, and the VPN goes on trying.", "Not connected now. The containers here have no internet, and the VPN goes on trying.",
+	"This computer goes out in", "The containers here go out in",
+	"nothing leaves this one past the VPN", "nothing gets out of the containers here",
+	"You are not protected until then. After that the VPN goes on by itself.", "Do that at a computer that is in it. After that the VPN goes on by itself.",
+	"restart the computer", "restart the container",
+	"This computer is off the month", "This container is off the month",
+	"This computer was taken off", "This container was taken off",
+)
+
+// here says a sentence as it is true where the service runs.
+func here(s computer.Status, line string) string {
+	if s.Closed {
+		return inContainer.Replace(line)
+	}
+	return line
+}
+
 func sentenceOf(s computer.Status) string {
 	line := "Off. This computer is on its own connection."
 	switch s.State {
@@ -268,5 +300,5 @@ func sentenceOf(s computer.Status) string {
 	if s.MonthReason != "" {
 		line += "\n" + s.MonthReason.Error()
 	}
-	return line
+	return here(s, line)
 }

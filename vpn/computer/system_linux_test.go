@@ -133,6 +133,7 @@ func lead(to, router string) error {
 type ground struct {
 	t         *testing.T
 	l         *linux
+	names     names
 	internet  elsewhere
 	container elsewhere
 	mu        sync.Mutex
@@ -153,7 +154,8 @@ func newGround(t *testing.T) *ground {
 	t.Helper()
 	g := &ground{t: t, internet: newElsewhere(t), container: newElsewhere(t)}
 	dir := t.TempDir()
-	g.l = &linux{names: namesAt(dir+"/resolv.conf", anotherVPN)}
+	g.names = namesAt(dir+"/resolv.conf", anotherVPN)
+	g.l = &linux{names: &g.names}
 	ok(t, put("lo"))
 	pair := func(here, there string, to elsewhere) {
 		ok(t, netlink.LinkAdd(&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: here}, PeerName: there, PeerNamespace: netlink.NsFd(to)}))
@@ -212,7 +214,10 @@ func answerAll(l net.Listener) {
 		if err != nil {
 			return
 		}
-		go func() { _, _ = io.Copy(c, c) }()
+		go func() {
+			_, _ = io.Copy(c, c)
+			_ = c.Close() // now, and not when Go tidies up: our last packet would come in the middle of something else
+		}()
 	}
 }
 
@@ -1092,7 +1097,7 @@ func TestTheInternetComesBackWithoutUsOnLinux(t *testing.T) {
 		if after := state(t); after != before {
 			t.Errorf("something has stayed.\nbefore:\n%s\nafter:\n%s", before, after)
 		}
-		if !isThere(g.l.names.conf) {
+		if !isThere(g.names.conf) {
 			return
 		}
 		t.Error("our file with the name servers has stayed")
@@ -1120,7 +1125,7 @@ func TestSomebodyChangesSomethingOnLinux(t *testing.T) {
 			},
 			"the card has another address": func() error { return netlink.AddrAdd(card, address) },
 			"the file with the name servers": func() error {
-				return os.WriteFile(g.l.names.conf, []byte("nameserver 192.168.77.1\n"), 0o644)
+				return os.WriteFile(g.names.conf, []byte("nameserver 192.168.77.1\n"), 0o644)
 			},
 		} {
 			if !g.l.holds(f.r) {
