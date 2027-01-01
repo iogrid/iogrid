@@ -65,7 +65,12 @@ type memory struct {
 	Boot string `json:"boot,omitempty"`
 	// Resumed is when the service last went on by itself after it had ended without being asked.
 	Resumed time.Time `json:"resumed,omitzero"`
-	file    string
+	// Month is the code of the paid month in use, Before are codes that may still have something paid, and MonthReason is
+	// why there is no month any more.
+	Month       string   `json:"month,omitempty"`
+	Before      []string `json:"months_before,omitempty"`
+	MonthReason Problem  `json:"month_reason,omitempty"`
+	file        string
 	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
 	aside string
 }
@@ -73,7 +78,7 @@ type memory struct {
 // memoryOf is the file in the folder of the service.
 func memoryOf(folder string) string { return filepath.Join(folder, "state.json") }
 
-// rest is what stays when the service is taken away: the number. The next service has it again, and is off.
+// rest is what stays when the service is taken away: the number, and a paid month with it. The next service has them again, and is off.
 func rest(folder string) error {
 	if _, err := os.Stat(memoryOf(folder)); errors.Is(err, os.ErrNotExist) {
 		return nil

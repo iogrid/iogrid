@@ -17,6 +17,11 @@ const (
 	NoWayBeside Problem = "no_way_beside"
 	// Interrupted: the service has ended by itself twice in a short time.
 	Interrupted Problem = "interrupted"
+	// These are about a paid month.
+	NoMonth      Problem = "no_month"
+	MonthFull    Problem = "month_full"
+	MonthWornOut Problem = "month_worn_out"
+	TakenOff     Problem = "taken_off"
 	// These two are about what was asked.
 	NotAllowed    Problem = "not_allowed"
 	NotUnderstood Problem = "not_understood"
@@ -33,6 +38,10 @@ var words = map[Problem]string{
 	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
 	NoWayBeside:   "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
 	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
+	NoMonth:       "No paid month has this code. Please look at it again.",
+	MonthFull:     "Five devices use this month already. Take one of them off, then this one can use it.",
+	MonthWornOut:  "Ten different devices have used this month, and it takes no more. The next month does.",
+	TakenOff:      "This computer was taken off the month. To bring it back, enter the code again.",
 	NotAllowed:    "Only the person who sits at this computer can do that.",
 	NotUnderstood: "The VPN does not know that.",
 }

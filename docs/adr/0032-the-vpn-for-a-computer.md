@@ -14,9 +14,11 @@ address of somebody else.
 1. **A small service of its own, `iogrid-vpn`, runs as the system's.** Only what needs the system's rights is in it. It is no part of
    `iogridd`, so neither ends with the other. *Pattern: least privilege, one bounded context each.*
 2. **It opens no port.** Whoever sits at the screen switches it over a local socket. The service asks the system who is at the other
-   end and does not rely on the rights of a file. Over the socket come only on, off, status, places and the name of a place: no path, no
-   command, no address ([contract](../contracts/vpn-computer-v1.md)).
+   end and does not rely on the rights of a file. Over the socket come only on, off, status, places and the name of a place, and the code
+   of a paid month: no path, no command, no address ([contract](../contracts/vpn-computer-v1.md)).
 3. **For our server it is a phone.** The same calls, a number of its own, the same free amount and the same paid month.
+   The service keeps the code of the month, not the menu: the month belongs to the number, and both lie in the one file that only the
+   system can read. Nobody gets the code back from here.
 4. **One loop compares what is wanted with what is there, and does the next step.** Nothing else changes the system. *Pattern: a
    level-triggered reconcile loop.*
 5. **The next tunnel stands and has answered before it takes over,** and the one before ends after that. So another place never shows
@@ -61,7 +63,7 @@ the disguise in a network that stops a VPN, a real restart of a Mac.
 | Who | can | cannot |
 |---|---|---|
 | another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
-| a program of the person at the screen | switch it on and off, as the person can | give it a command, a path or an address; become administrator through it |
+| a program of the person at the screen | switch it on and off, and take this computer off its paid month, as the person can | give it a command, a path or an address; become administrator through it; read the code of the month |
 | a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |

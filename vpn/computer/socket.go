@@ -23,8 +23,17 @@ const (
 
 // order is all that can be said to the service. What is not in it is not understood.
 type order struct {
-	Do    string `json:"do"`
-	Place string `json:"place,omitempty"`
+	Do     string `json:"do"`
+	Place  string `json:"place,omitempty"`
+	Code   string `json:"code,omitempty"`   // of a paid month
+	Device string `json:"device,omitempty"` // to take off it
+}
+
+// isClear: nothing stands in it that the order does not know.
+func (o order) isClear() bool {
+	return (o.Place == "" || o.Do == "on" && placeName.MatchString(o.Place)) &&
+		(o.Code == "" || o.Do == "month") &&
+		(o.Device == "" || o.Do == "month-off" && deviceName.MatchString(o.Device))
 }
 
 // Serve answers at the socket until ctx ends.
@@ -70,13 +79,26 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 	}
 }
 
-type refusal struct {
-	Error Problem `json:"error"`
+// Refusal is the answer to what cannot be done.
+type Refusal struct {
+	Why     Problem  `json:"error"`
+	Devices []Device `json:"devices,omitempty"` // with MonthFull: the person chooses one to take off
+}
+
+func (r Refusal) Error() string { return r.Why.Error() }
+func (r Refusal) Unwrap() error { return r.Why }
+
+func refused(err error) Refusal {
+	var r Refusal
+	if errors.As(err, &r) {
+		return r
+	}
+	return Refusal{Why: problem(err)}
 }
 
 func refuse(c net.Conn) {
 	_ = c.SetDeadline(time.Now().Add(time.Second))
-	_ = json.NewEncoder(c).Encode(refusal{NotAllowed})
+	_ = json.NewEncoder(c).Encode(refused(NotAllowed))
 	_ = c.Close()
 }
 
@@ -104,9 +126,11 @@ func (e *Engine) answer(ctx context.Context, line []byte) any {
 	var o order
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
-	if d.Decode(&o) != nil || d.Decode(&struct{}{}) != io.EOF || o.Place != "" && (o.Do != "on" || !placeName.MatchString(o.Place)) {
-		return refusal{NotUnderstood}
+	if d.Decode(&o) != nil || d.Decode(&struct{}{}) != io.EOF || !o.isClear() {
+		return refused(NotUnderstood)
 	}
+	var s Status
+	err := error(NotUnderstood)
 	switch o.Do {
 	case "status":
 		return e.Status(ctx)
@@ -115,13 +139,19 @@ func (e *Engine) answer(ctx context.Context, line []byte) any {
 	case "off":
 		return e.off()
 	case "places":
-		all, err := e.places(ctx)
-		if err != nil {
-			return refusal{problem(err)}
+		var all Places
+		if all, err = e.places(ctx); err == nil {
+			return all
 		}
-		return all
+	case "month":
+		s, err = e.useMonth(ctx, o.Code)
+	case "month-off":
+		s, err = e.leaveMonth(ctx, o.Device)
 	}
-	return refusal{NotUnderstood}
+	if err != nil {
+		return refused(err)
+	}
+	return s
 }
 
 // Client asks the service of this computer.
@@ -132,10 +162,20 @@ func (c Client) Off(ctx context.Context) (Status, error) {
 	return ask[Status](ctx, c, order{Do: "off"})
 }
 func (c Client) On(ctx context.Context, place string) (Status, error) {
-	return ask[Status](ctx, c, order{"on", place})
+	return ask[Status](ctx, c, order{Do: "on", Place: place})
 }
 func (c Client) Status(ctx context.Context) (Status, error) {
 	return ask[Status](ctx, c, order{Do: "status"})
+}
+
+// Month uses the paid month that has this code, or with "" asks once more with the one that is here. Five devices at most can: then the answer is a Refusal with all of them.
+func (c Client) Month(ctx context.Context, code string) (Status, error) {
+	return ask[Status](ctx, c, order{Do: "month", Code: code})
+}
+
+// MonthOff takes a device off that month, or with "" this computer.
+func (c Client) MonthOff(ctx context.Context, device string) (Status, error) {
+	return ask[Status](ctx, c, order{Do: "month-off", Device: device})
 }
 
 // Places are where a computer is on now.
@@ -160,9 +200,9 @@ func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
 	if err != nil {
 		return answer, ErrNoService
 	}
-	var no refusal
-	if json.Unmarshal(line, &no) == nil && no.Error != "" {
-		return answer, no.Error
+	var no Refusal
+	if json.Unmarshal(line, &no) == nil && no.Why != "" {
+		return answer, no
 	}
 	return answer, json.Unmarshal(line, &answer)
 }

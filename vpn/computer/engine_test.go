@@ -190,6 +190,8 @@ type ours struct {
 	status int // of every answer, if it is not 0
 	count  int
 	askers map[string]bool
+	months map[string]*paid // by the secret
+	spent  bool             // the free amount is used up
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +206,10 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, `,{"region":%q,"healthy_providers":1}`, id)
 		}
 		_, _ = io.WriteString(w, `]}`)
+	case strings.HasPrefix(r.URL.Path, "/v1/vpn/months"):
+		o.month(w, r)
+	case strings.HasSuffix(r.URL.Path, "/plan") && o.months != nil:
+		o.plan(w, r.Header.Get("X-API-Key"), nil)
 	case strings.HasSuffix(r.URL.Path, "/plan"):
 		_, _ = io.WriteString(w, `{"used_bytes":5,"free_bytes":2147483648,"paid_until":"2999-02-01T00:00:00Z"}`)
 	case r.URL.Path == "/v1/vpn/sessions/mobile":
@@ -222,6 +228,10 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	h := (*home)(nil)
 	if json.NewDecoder(r.Body).Decode(&in) == nil && in.Customer == (who{Number: in.Number}).customer() {
 		h = o.homes[in.Region]
+	}
+	if o.spent && !o.hasPaid(in.Number) {
+		w.WriteHeader(429)
+		return
 	}
 	if h == nil {
 		w.WriteHeader(503)

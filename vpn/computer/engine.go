@@ -14,14 +14,16 @@ import (
 
 // Status is what the service says about itself: docs/contracts/vpn-computer-v1.md.
 type Status struct {
-	State     State   `json:"state"`
-	Place     string  `json:"place"`
-	Since     string  `json:"since"`
-	Reason    Problem `json:"reason"`
-	Used      uint64  `json:"used_bytes"`
-	Free      uint64  `json:"free_bytes"`
-	PaidUntil string  `json:"paid_until"`
-	Version   string  `json:"version"`
+	State       State   `json:"state"`
+	Place       string  `json:"place"`
+	Since       string  `json:"since"`
+	Reason      Problem `json:"reason"`
+	Used        uint64  `json:"used_bytes"`
+	Free        uint64  `json:"free_bytes"`
+	PaidUntil   string  `json:"paid_until"`
+	Devices     int     `json:"devices"`
+	MonthReason Problem `json:"month_reason"`
+	Version     string  `json:"version"`
 }
 
 // State is what the VPN is doing.
@@ -48,6 +50,10 @@ type Engine struct {
 	status Status
 	asked  time.Time          // when our server was last asked for what is used
 	stop   context.CancelFunc // ends what the loop does for the wish before
+
+	asking sync.Mutex // one question about what this computer has at a time. Before mu, and it may take long
+	joined time.Time  // when our server was last asked with the codes; needs asking
+	full   string     // a code with five devices: the person chooses one to take off; needs asking
 
 	// These are for the loop alone.
 	way       *way
@@ -87,7 +93,7 @@ func newEngine(s system, server, folder, version string, out *log.Logger) (*Engi
 		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
 	}
 	return &Engine{sys: s, ours: newServer(server, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m,
-		status: Status{Version: version, State: Off, Place: m.Place}, stop: func() {}}, nil
+		status: Status{Version: version, State: Off, Place: m.Place, MonthReason: m.MonthReason}, stop: func() {}}, nil
 }
 
 // Run does everything until ctx ends. Then the network is as it was without the VPN.
@@ -98,6 +104,11 @@ func (e *Engine) Run(ctx context.Context) {
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		e.step(ctx)
+		e.mu.Lock()
+		if e.wish.isOn && e.memory.Month != "" {
+			e.lookAfter(ctx, time.Hour) // also where nobody looks: the next month may be paid by now
+		}
+		e.mu.Unlock()
 		var gone <-chan struct{}
 		if e.way != nil {
 			gone = e.way.wg.Wait()
@@ -191,19 +202,16 @@ func (e *Engine) keep() {
 func (e *Engine) Status(ctx context.Context) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if time.Since(e.asked) > time.Minute {
-		e.asked = time.Now()
-		go func() {
-			p, err := e.ours.plan(ctx, e.memory.who)
-			if err != nil {
-				return
-			}
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			e.status.Used, e.status.Free, e.status.PaidUntil = p.Used, p.Free, p.until()
-		}()
-	}
+	e.lookAfter(ctx, time.Minute)
 	return e.status
+}
+
+// lookAfter needs mu.
+func (e *Engine) lookAfter(ctx context.Context, pause time.Duration) {
+	if time.Since(e.asked) > pause {
+		e.asked = time.Now()
+		go e.look(ctx)
+	}
 }
 
 // places asks our server where computers are on.
@@ -301,6 +309,9 @@ func (e *Engine) seek(ctx context.Context, place string) error {
 		return err
 	}
 	got, err := e.ours.session(ctx, me, place, ask.question())
+	if problem(err) == ShareUsed && e.isPaidAfterAll(ctx) {
+		got, err = e.ours.session(ctx, me, place, ask.question())
+	}
 	if err != nil {
 		return err
 	}

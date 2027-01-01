@@ -18,12 +18,14 @@ Each line is one JSON object, at most 256 bytes long, and gets one line back, in
 | `{"do":"on","place":"gb-london"}` | the status, at once: it is `connecting` then. Ask for the status until it is something else. Without `place`: the last one, else the nearest. While it is on, another place moves it there |
 | `{"do":"off"}` | the status, at once. Ask until it is `off` |
 | `{"do":"places"}` | `{"places":[{"id":"gb-london","computers":2}]}`: where computers are on now. It takes up to 15 seconds when the network is bad |
+| `{"do":"month","code":"7K3M-…"}` | the status, once our server has answered: this computer uses the paid month that has this code, as [the contract of the month](./vpn-month-v1.md) says. The code as a person types it, or as the QR code says it. Without `code`: once more with the one that is here. Five devices use it already: `{"error":"month_full","devices":[{"device":"3f0c…","kind":"iphone","this":false}]}`. Let the person choose one, take it off with the next line, then send the code again |
+| `{"do":"month-off","device":"3f0c…"}` | the status: that device is off the month. Without `device`: this computer, and the service forgets the code |
 | anything else, also a field that is not named here | `{"error":"not_understood"}` |
 
 ## The status
 
 ```json
-{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","version":"0.1.0"}
+{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","devices":0,"month_reason":"","version":"0.1.0"}
 ```
 
 Every field is always there.
@@ -36,9 +38,13 @@ Every field is always there.
 | `reason` | a code from below, empty when all is well. `on` with a reason: the other place did not work, and it has stayed where it was. `connecting` with a reason: it keeps trying |
 | `used_bytes`, `free_bytes` | what this computer has used this month, and what is free each month. Both 0: not known yet. The service asks for it at most once a minute, while somebody asks for the status |
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
+| `devices` | how many devices use the paid month whose code is here, with this computer. 0: there is none |
+| `month_reason` | why that month does not count here (any more): `taken_off`, `month_full` or `month_worn_out`. Else empty |
 | `version` | of the service |
 
 **The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `/Library/Application Support/iogrid-vpn/state.json`, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` leaves it there, and whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes it away. A file that cannot be read is kept beside the new one, and the log says so.
+
+**The code of a paid month** lies in the same file. Nobody gets it back over the socket, and it never stands in the log. Our server gets a fingerprint of it. The service asks with it at its first look, then about once an hour, and when the free amount is used up. When a person enters another code, it keeps the one before as well, until our server has said that nothing more is paid with that one.
 
 **The log**, `/var/log/iogrid-vpn.log`, is for the system alone and at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
@@ -56,8 +62,12 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `service_down` | ioGrid does not answer. Try again in a minute. |
 | `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
 | `interrupted` | The VPN has stopped by itself. You are on your own connection now. Switch it on again. |
+| `no_month` | No paid month has this code. Please look at it again. |
+| `month_full` | Five devices use this month already. Take one of them off, then this one can use it. |
+| `month_worn_out` | Ten different devices have used this month, and it takes no more. The next month does. |
+| `taken_off` | This computer was taken off the month. To bring it back, enter the code again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
 
-As `error` come `not_allowed` and `not_understood`, and after `places` also `offline`, `service_down` and `broken`. A program that does not know a code treats it as `broken`.
+As `error` come `not_allowed` and `not_understood`, after `places` also `offline`, `service_down` and `broken`, and after `month` and `month-off` these three and those of a month. A program that does not know a code treats it as `broken`.
 
 A new field or a new code may come in this version. A field that is here keeps its name and its meaning.

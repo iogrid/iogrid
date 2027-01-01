@@ -4,7 +4,7 @@
 
 | Use | Commands | What it is |
 |---|---|---|
-| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). **macOS only so far** |
+| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `month`, `month-off`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). **macOS only so far** |
 | Single programs go out at your own computer at home | `join`, `up` | needs no administrator and changes nothing in the system: `way/`, `inside/` |
 
 This page is about the first one. What a menu says to the service: [vpn-computer-v1.md](../docs/contracts/vpn-computer-v1.md).
@@ -21,7 +21,7 @@ iogrid-vpn off
 sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer; with --forget nothing
 ```
 
-**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` keeps that file, and a new install goes on with it. Without the file it is a new computer.
+**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` keeps that file, and a new install goes on with it. Without the file it is a new computer. `iogrid-vpn month` asks for the code of a month that another device has paid ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)); nothing can be paid here.
 
 | While it is on | |
 |---|---|
