@@ -1,0 +1,208 @@
+package io.iogrid.vpn.tunnel
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.SystemClock
+import androidx.core.app.ServiceCompat
+import io.iogrid.vpn.MainActivity
+import io.iogrid.vpn.core.Driver
+import io.iogrid.vpn.core.Ground
+import io.iogrid.vpn.core.Order
+import io.iogrid.vpn.core.Phase
+import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Report
+import io.iogrid.vpn.core.Seen
+import io.iogrid.vpn.core.Session
+import io.iogrid.vpn.core.Trouble
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** The VPN, as the screen, the tile and the notification see it. */
+object Vpn {
+    internal val told = MutableStateFlow(Report())
+    val report: StateFlow<Report> = told
+
+    internal val toldSeen = MutableStateFlow<Seen?>(null)
+
+    /** What a website sees, asked through the tunnel itself. null: not known yet. */
+    val seen: StateFlow<Seen?> = toldSeen
+
+    internal var running: TunnelService? = null
+
+    /** Android asks the person once. null: it has a yes already. */
+    fun permission(context: Context): Intent? = VpnService.prepare(context)
+
+    /** Goes where the choices lead, also while it is on. */
+    fun go(context: Context) {
+        context.startForegroundService(Intent(context, TunnelService::class.java).setAction(TunnelService.GO))
+    }
+
+    fun leave() {
+        running?.leave(null)
+    }
+
+    /** What was changed under "Protection" counts at once. */
+    fun adopt(context: Context) {
+        if (report.value.phase != Phase.OFF) go(context)
+    }
+
+    /** Somebody has said no to Android's question. */
+    fun refuse(why: Problem) {
+        if (told.value.phase == Phase.OFF) told.value = told.value.copy(problem = why)
+    }
+
+    /** The person has read it. */
+    fun forget() {
+        told.value = told.value.copy(problem = null)
+    }
+}
+
+/**
+ * Android starts it: by the switch of the app, by the tile, and by itself where somebody has chosen "always-on VPN" in the
+ * settings. It goes on when the window of the app is closed.
+ */
+class TunnelService : VpnService(), Ground {
+    // One thread, so nothing of the driver happens twice at a time.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private lateinit var choices: Choices
+    private lateinit var web: Web
+    private lateinit var ways: Ways
+    private lateinit var driver: Driver
+    private var proof: Job? = null
+
+    /** The last start that the driver has heard of. */
+    private var heard = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        choices = Choices.of(this)
+        web = Web(this)
+        ways = Ways.of(this)
+        driver = Driver(this, Engine, scope)
+        Vpn.running = this
+        scope.launch { ways.best.filterNotNull().distinctUntilChanged().drop(1).collect { driver.moved() } }
+        scope.launch {
+            var last = Report()
+            driver.report.drop(1).collect { now ->
+                // Nobody has answered through this place, and the one before the change did not say so.
+                Vpn.told.value = if (now.problem == null && now.phase == Phase.ON && Vpn.told.value.problem == Problem.SILENT && now.arrivals == last.arrivals) {
+                    now.copy(problem = Problem.SILENT)
+                } else {
+                    now
+                }
+                if (now.phase != last.phase || now.place != last.place) Notice.show(this@TunnelService, now)
+                if (now.arrivals != last.arrivals || now.phase == Phase.OFF) prove(now)
+                last = now
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val isAsked = intent?.action == GO
+        // Without an order: Android has ended the app to get room and starts it again.
+        if (intent == null && !choices.isWanted && !isAlwaysOn) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0
+        ServiceCompat.startForeground(this, Notice.ID, Notice.of(this, Vpn.report.value), type)
+        choices.isWanted = true
+        scope.launch {
+            heard = startId
+            // A fresh start of the app does not know the network yet.
+            withTimeoutOrNull(1_000) { ways.best.filterNotNull().first() }
+            try {
+                driver.go(choices.order(), stubborn = !isAsked || isAlwaysOn)
+            } catch (error: Trouble) {
+                driver.stop(error.problem)
+            }
+        }
+        return START_STICKY
+    }
+
+    /** Another VPN is on now, or somebody has ended this one in the settings of the phone. */
+    override fun onRevoke() = leave(Problem.TAKEN)
+
+    fun leave(why: Problem?) {
+        choices.isWanted = false
+        driver.stop(why)
+    }
+
+    override fun ended() {
+        // Not when somebody has just switched it on again.
+        if (!stopSelfResult(heard)) return
+        choices.isWanted = false
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() {
+        if (Vpn.running === this) Vpn.running = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun prove(now: Report) {
+        proof?.cancel()
+        Vpn.toldSeen.value = null
+        if (now.phase != Phase.ON) return
+        proof = scope.launch {
+            var tries = 0
+            while (isActive) {
+                delay(if (tries == 0) 200 else (tries * 2_000L).coerceAtMost(15_000))
+                val seen = Web.look()
+                if (seen != null) {
+                    Vpn.toldSeen.value = seen
+                    if (Vpn.told.value.problem == Problem.SILENT) Vpn.told.value = Vpn.told.value.copy(problem = null)
+                    return@launch
+                }
+                tries++
+                if (tries == 3 && Vpn.told.value.phase == Phase.ON) Vpn.told.value = Vpn.told.value.copy(problem = Problem.SILENT)
+            }
+        }
+    }
+
+    // What the driver needs of the phone.
+
+    override fun open(address: String, servers: List<String>): Int {
+        val settings = Intent(this, MainActivity::class.java)
+        val tunnel = Builder().setSession("ioGrid").setMtu(1280).setBlocking(false).setMetered(false)
+            .setConfigureIntent(PendingIntent.getActivity(this, 0, settings, PendingIntent.FLAG_IMMUTABLE))
+            .addAddress(address, 32).addRoute("0.0.0.0", 0)
+            // The second one is only for the phone itself, so that it has IPv6 in the tunnel and takes none beside it. It is of
+            // the private kind: a server that has both is asked over IPv4 first (RFC 6724).
+            .addAddress("fd69:6f67:7269:6400::2", 128).addRoute("::", 0)
+        servers.forEach(tunnel::addDnsServer)
+        // null: somebody has taken the permission back.
+        return (tunnel.establish() ?: throw Trouble(Problem.NOT_ALLOWED)).detachFd()
+    }
+
+    // VpnService has it already, and its name is the same: protect(socket).
+    override suspend fun ask(order: Order, question: String): Session = web.session(order, question)
+
+    override val isOnline: Boolean get() = ways.best.value != null
+
+    override fun clock(): Long = SystemClock.elapsedRealtime()
+
+    override fun time(): Long = System.currentTimeMillis() / 1000
+
+    companion object {
+        const val GO = "io.iogrid.vpn.GO"
+    }
+}

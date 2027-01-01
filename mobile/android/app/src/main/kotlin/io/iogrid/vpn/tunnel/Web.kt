@@ -1,0 +1,152 @@
+package io.iogrid.vpn.tunnel
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import io.iogrid.vpn.core.Answer
+import io.iogrid.vpn.core.Coordinator
+import io.iogrid.vpn.core.Order
+import io.iogrid.vpn.core.Plan
+import io.iogrid.vpn.core.Place
+import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Seen
+import io.iogrid.vpn.core.Session
+import io.iogrid.vpn.core.Trouble
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** The network of the phone itself, beside every VPN. */
+class Ways private constructor(context: Context) {
+    private val all = LinkedHashMap<Network, NetworkCapabilities>()
+    private val told = MutableStateFlow<Network?>(null)
+
+    /** null: the phone is offline. */
+    val best: StateFlow<Network?> = told
+
+    init {
+        val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        manager.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = change { all[network] = capabilities }
+            override fun onLost(network: Network) = change { all.remove(network) }
+        })
+    }
+
+    private fun change(what: () -> Unit) = synchronized(all) {
+        what()
+        // As Android chooses: one that leads somewhere, and Wi-Fi before mobile data.
+        told.value = all.entries.maxByOrNull { (_, can) ->
+            (if (can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 2 else 0) +
+                if (can.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) 1 else 0
+        }?.key
+    }
+
+    companion object {
+        @Volatile private var one: Ways? = null
+        fun of(context: Context): Ways = one ?: synchronized(this) { one ?: Ways(context.applicationContext).also { one = it } }
+    }
+}
+
+/** The questions to our server go beside the tunnel, so they also arrive while nobody is at its other end. */
+class Web(context: Context) {
+    private val ways = Ways.of(context)
+
+    suspend fun places(): Map<Place, Int> = Coordinator.places(ask("regions"))
+
+    suspend fun session(order: Order, question: String): Session =
+        Coordinator.session(ask("sessions/mobile", body = Coordinator.sessionBody(order, question)))
+
+    suspend fun plan(customer: String, number: String): Plan? = Coordinator.plan(ask("customers/$customer/plan", key = number))
+
+    private suspend fun ask(path: String, body: String? = null, key: String? = null): Answer {
+        val way = ways.best.value ?: throw Trouble(Problem.OFFLINE)
+        try {
+            return carry(body) {
+                (way.openConnection(URL(Coordinator.BASE + path)) as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    if (key != null) setRequestProperty("X-API-Key", key)
+                }
+            }
+        } catch (_: IOException) {
+            throw Trouble(if (ways.best.value == null) Problem.OFFLINE else Problem.SERVICE_DOWN)
+        }
+    }
+
+    companion object {
+        private val hands = Executors.newCachedThreadPool()
+
+        /** Asks a server in the internet, through the tunnel, whom it sees. */
+        suspend fun look(): Seen? = coroutineScope {
+            val delay = async { delay() }
+            try {
+                // Whose name server the tunnel asks anyway, unless something is blocked.
+                val answer = carry(null) {
+                    (URL("https://1.1.1.1/cdn-cgi/trace").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6_000
+                        readTimeout = 6_000
+                        // A connection of before would show the place of before.
+                        setRequestProperty("Connection", "close")
+                    }
+                }
+                Seen.of(answer.text, delay.await())
+            } catch (_: IOException) {
+                delay.cancel()
+                null
+            }
+        }
+
+        /** How long a word takes to the internet and back. */
+        private suspend fun delay(): Int? = suspendCancellableCoroutine { done ->
+            val socket = Socket()
+            done.invokeOnCancellation { hands.execute { socket.close() } }
+            hands.execute {
+                val begun = System.nanoTime()
+                val took = try {
+                    socket.use { it.connect(InetSocketAddress("1.1.1.1", 443), 4_000) }
+                    ((System.nanoTime() - begun) / 1_000_000).toInt()
+                } catch (_: IOException) {
+                    null
+                }
+                done.resume(took)
+            }
+        }
+
+        private suspend fun carry(body: String?, open: () -> HttpURLConnection): Answer = suspendCancellableCoroutine { done ->
+            hands.execute {
+                var web: HttpURLConnection? = null
+                try {
+                    web = open()
+                    done.invokeOnCancellation { hands.execute { web.disconnect() } }
+                    web.useCaches = false
+                    if (body != null) {
+                        web.doOutput = true
+                        web.setRequestProperty("Content-Type", "application/json")
+                        web.outputStream.use { it.write(body.toByteArray()) }
+                    }
+                    val status = web.responseCode
+                    val text = (if (status < 400) web.inputStream else web.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+                    done.resume(Answer(status, text))
+                } catch (error: IOException) {
+                    done.resumeWithException(error)
+                } finally {
+                    web?.disconnect()
+                }
+            }
+        }
+    }
+}

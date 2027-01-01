@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The words are those of the iPhone app (mobile/iphone/Common/Localizable.xcstrings), so are the other languages. -->
+<resources>
+    <string name="app_name" translatable="false">ioGrid VPN</string>
+
+    <string name="where_to">Where to?</string>
+    <string name="tap_a_light">Tap a light and browse from there</string>
+    <string name="going_to">Going to %1$s</string>
+    <string name="you_are_in">You are in %1$s</string>
+    <string name="moving_to">Moving to %1$s</string>
+    <string name="looking_for_another_way">Looking for another way</string>
+    <string name="one_moment">One moment</string>
+    <string name="stay_protected">You stay protected on the way</string>
+    <string name="nothing_leaves">Until then nothing leaves your phone</string>
+    <string name="protected_">Protected</string>
+    <string name="through">through %1$s</string>
+
+    <string name="connect">Connect</string>
+    <string name="cancel">Cancel</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="close">Close</string>
+    <string name="done">Done</string>
+    <string name="go_instead">Go to %1$s instead</string>
+
+    <string name="websites_see">Websites see %1$s</string>
+    <string name="checking">Checking your connection</string>
+    <string name="download">Download</string>
+    <string name="upload">Upload</string>
+
+    <string name="nobody_there">Nobody is there right now</string>
+    <string name="nobody_there_advice">The computer in this place is switched off. Pick another one.</string>
+    <string name="share_used">Your free 2 GB are used up</string>
+    <string name="share_used_advice">They begin anew on the first of the month.</string>
+    <string name="no_answer">This place does not answer</string>
+    <string name="no_answer_advice">Pick another place, or try once more.</string>
+    <string name="offline">You are offline</string>
+    <string name="offline_advice">Look at your Wi-Fi or mobile data, then try again.</string>
+    <string name="service_down">ioGrid does not answer</string>
+    <string name="service_down_advice">Try again in a minute.</string>
+    <string name="not_allowed">Android needs your permission</string>
+    <string name="not_allowed_advice">Tap Connect again and choose OK.</string>
+    <string name="broken">That did not work</string>
+    <string name="broken_advice">Try once more. If it stays so, restart the phone.</string>
+    <string name="silent">No internet through this place</string>
+    <string name="silent_advice">Its computer is there and nothing comes back. Pick another place.</string>
+    <string name="no_entry">No first computer is there</string>
+    <string name="no_entry_advice">Try again in a minute, or switch “Extra privacy” off.</string>
+    <string name="stopped">We have stopped your VPN</string>
+    <string name="stopped_advice">Questions? Write to support@iogrid.org.</string>
+    <string name="taken">Another VPN is on now</string>
+    <string name="taken_advice">A phone has one at a time. Tap Connect to take this one again.</string>
+
+    <string name="notice_channel">While the VPN is on</string>
+</resources>

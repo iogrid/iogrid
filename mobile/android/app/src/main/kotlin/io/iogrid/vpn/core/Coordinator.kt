@@ -1,0 +1,105 @@
+package io.iogrid.vpn.core
+
+import org.json.JSONException
+import org.json.JSONObject
+
+/** An answer of a server: its number and its text. */
+data class Answer(val status: Int, val text: String)
+
+/** What the app asks our server, and how it reads the answers. Who carries the question is Android's part (Web). */
+object Coordinator {
+    const val BASE = "https://api.iogrid.org/v1/vpn/"
+
+    fun sessionBody(order: Order, question: String): String = JSONObject().apply {
+        put("api_key", order.account)
+        put("customer_id", order.customer)
+        put("region", order.place)
+        put("client_public_key", order.keys.publicKey)
+        if (question.isNotEmpty()) put("mlkem768_key", question)
+    }.toString()
+
+    fun session(answer: Answer): Session {
+        val json = read(answer.text)
+        when (answer.status) {
+            in 200..299 -> {
+                val session = Session(
+                    peerKey = json.optString("peer_public_key"), peerEndpoint = json.optString("peer_endpoint"),
+                    address = json.optString("customer_inner_cidr"), place = json.optString("region"),
+                    secondKey = json.optString("mlkem768_answer"),
+                )
+                if (session.peerKey.isEmpty() || session.peerEndpoint.isEmpty() || session.address.isEmpty()) throw Trouble(Problem.NOBODY_THERE)
+                return session
+            }
+            403 -> throw Trouble(if (json.optString("code") == "vpn_stopped") Problem.STOPPED else Problem.SERVICE_DOWN)
+            429 -> throw Trouble(Problem.SHARE_USED)
+            // Any other 503 is about our server, or comes from what stands before it. The second is what the server said before
+            // it had a code.
+            503 -> throw Trouble(
+                if (json.optString("code") == "no_provider" || json.optString("error") == "no_peer_available") Problem.NOBODY_THERE
+                else Problem.SERVICE_DOWN,
+            )
+            else -> throw Trouble(Problem.SERVICE_DOWN)
+        }
+    }
+
+    /** Every place where a computer is on, and how many are. */
+    fun places(answer: Answer): Map<Place, Int> {
+        if (answer.status != 200) throw Trouble(Problem.SERVICE_DOWN)
+        val rows = read(answer.text).optJSONArray("regions") ?: throw Trouble(Problem.SERVICE_DOWN)
+        val places = LinkedHashMap<Place, Int>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            val computers = row.optInt("healthy_providers")
+            val id = row.optString("region")
+            if (computers > 0 && id.isNotEmpty()) places.merge(Place(id), computers, Int::plus)
+        }
+        return places
+    }
+
+    /** null: there is no answer that says it. */
+    fun plan(answer: Answer): Plan? = when (answer.status) {
+        200 -> read(answer.text).let { json ->
+            Plan(
+                usedBytes = json.optLong("used_bytes"), freeBytes = json.optLong("free_bytes"),
+                paidUntil = if (json.isNull("paid_until")) null else json.optString("paid_until").ifEmpty { null },
+                stopped = json.optJSONObject("stopped")?.optString("reason"),
+            )
+        }
+        // A phone that has never connected: our server does not know it yet.
+        401 -> Plan.UNUSED
+        else -> null
+    }
+
+    private fun read(text: String) = try { JSONObject(text) } catch (_: JSONException) { JSONObject() }
+}
+
+/** What this phone has: a part of what is free, or a month without a limit that somebody has paid elsewhere. */
+data class Plan(val usedBytes: Long, val freeBytes: Long, val paidUntil: String? = null, val stopped: String? = null) {
+    val left: Long get() = (freeBytes - usedBytes).coerceAtLeast(0)
+    val share: Double get() = if (freeBytes <= 0) 0.0 else left.toDouble() / freeBytes
+
+    fun isPaid(now: java.time.Instant): Boolean =
+        paidUntil?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }?.isAfter(now) == true
+
+    companion object {
+        val UNUSED = Plan(usedBytes = 0, freeBytes = 2_147_483_648)
+    }
+}
+
+/** What a website sees of somebody. */
+data class Seen(
+    val address: String,
+    /** Two letters. */
+    val country: String,
+    /** Milliseconds to the internet and back. */
+    val delay: Int?,
+) {
+    companion object {
+        fun of(text: String, delay: Int?): Seen? {
+            val lines = text.lineSequence().associate { it.substringBefore('=') to it.substringAfter('=', "") }
+            val address = lines["ip"].orEmpty()
+            val country = lines["loc"].orEmpty()
+            return if (address.isEmpty() || country.isEmpty()) null else Seen(address, country, delay)
+        }
+    }
+}
