@@ -56,17 +56,9 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	default:
 		return false, nil
 	}
-	if err := flags.Parse(args[1:]); err != nil {
+	place, err := parse(flags, args[1:], args[0] == "on")
+	if err != nil {
 		return true, err
-	}
-	place := flags.Arg(0)
-	if place != "" && args[0] == "on" { // "on gb-london --yes" as well
-		if err := flags.Parse(flags.Args()[1:]); err != nil {
-			return true, err
-		}
-	}
-	if flags.NArg() > 0 {
-		return true, errors.New(usage)
 	}
 	switch args[0] {
 	case "on":
@@ -140,6 +132,24 @@ func serve(ctx context.Context, server, folder string) error {
 	e.Run(ctx)
 	stop()
 	return <-ended
+}
+
+// parse reads the flags, and the one place where there may be one: before them or after them. It can be empty, as a script
+// hands it on that has none.
+func parse(flags *flag.FlagSet, args []string, hasPlace bool) (place string, err error) {
+	if err := flags.Parse(args); err != nil {
+		return "", err
+	}
+	if hasPlace && flags.NArg() > 0 {
+		place = flags.Arg(0)
+		if err := flags.Parse(flags.Args()[1:]); err != nil {
+			return "", err
+		}
+	}
+	if flags.NArg() > 0 {
+		return "", errors.New(usage)
+	}
+	return place, nil
 }
 
 // on waits until it is on, or has not worked.
