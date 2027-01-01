@@ -1,6 +1,6 @@
 # The eyes and the hands of the person at the screen: it looks for the sign, clicks with the mouse, and takes pictures.
-# switch-on-windows.ps1 runs it in the session of that person, one stage after the other. Plain ASCII.
-param([string]$Stage)
+# switch-on-windows.ps1 and msi-on-windows.ps1 run it in the session of that person, one stage after the other. Plain ASCII.
+param([string]$Stage, [string]$Package)
 $here = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'helpers.ps1')
 $app = Join-Path $home_ 'iogrid-vpn-app.exe'
@@ -127,6 +127,13 @@ function Switch_($state, $seconds) { # the one in the page
     Press (Within 20 { Part_ 'switch' }) | Out-Null
     Until $state $seconds
 }
+# The installer: each page is a window in the place of the one before.
+function Page_ { Window_ 'MsiDialogCloseClass' }
+function Seen_ { $h = Page_; if ($h) { @(All (Of $h) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name }) } }
+function Words { ((Seen_ | ForEach-Object { $_.Current.Name }) -join ' | ') }
+function Page($words, $seconds) { [bool](Within $seconds { (Words) -like "*$words*" }) }
+function Button($name) { Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -eq $name -and $_.Current.IsEnabled } | Select-Object -First 1 }) }
+function Open_($more = '') { Start-Process msiexec.exe "/i `"$Package`" $more" }
 function App_ { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }) }
 
 New-Item -ItemType Directory -Force $pictures | Out-Null
@@ -247,6 +254,72 @@ switch ($Stage) {
         $m = Menu_; PictureOf 'menu-dark-on-150' $m; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
         Check '"Switch off and quit"' ((Choose 'Switch off and quit') -and [bool](Within 20 { (App_).Count -eq 0 }))
         Check 'the VPN is off, and no window is left' ((State) -eq 'off' -and -not (Panel_) -and -not (Sign_))
+    }
+    'msi-warning' { # as a browser leaves it: with a note that it is from the internet
+        Set-Content $Package -Stream Zone.Identifier @('[ZoneTransfer]', 'ZoneId=3')
+        Start-Process explorer.exe "`"$Package`""
+        $until = (Get-Date).AddSeconds(45)
+        do { Start-Sleep 1; $h = [Hand]::GetForegroundWindow(); $words = (All (Of $h) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | ' } while ((Get-Date) -lt $until -and $words -notmatch 'publisher|protected|ioGrid')
+        Say "LOOK what Windows says of a package without a signature: $words"
+        Start-Sleep 2; PictureOf 'msi-warning' ([Hand]::GetForegroundWindow())
+        [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+        if (Page_) { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+    }
+    'msi-old' { # the button would bring the real ioGrid, so it gets other words
+        Open_ "UPDATECOMMAND=`"Set-Content $dir\updated.txt yes`""
+        Check 'beside an older ioGrid: "Update ioGrid first"' (Page 'Update ioGrid first' 60)
+        Say "its words: $(Words)"
+        PictureOf 'msi-old' (Page_)
+        Button 'Update ioGrid' | Out-Null
+        Check 'its button opens the window that updates' ([bool](Within 40 { Test-Path "$dir\updated.txt" }))
+        Check 'and the installer is closed' ([bool](Within 20 { -not (Page_) }))
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*updated.txt*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    }
+    'msi-first' {
+        Open_
+        Check 'the first page' (Page 'Agree and install' 60)
+        Say "its words: $(Words)"
+        PictureOf 'msi-first' (Page_)
+        $began = Get-Date
+        Button 'Agree and install' | Out-Null
+        Check 'the last page' (Page 'Look beside the clock' 120); Say "after $(Since $began)"
+        PictureOf 'msi-done' (Page_)
+        Check 'the VPN is off' ((State) -eq 'off')
+        Button 'Finish' | Out-Null
+        Check '"Finish" opens the panel' ([bool](Within 60 { (Title) -eq 'Where to?' }))
+        Check 'one program has the sign and the panel' ((App_).Count -eq 1)
+        Start-Sleep 3; PictureOf 'msi-panel' (Panel_)
+        $known = Within 30 { Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('ExecutablePath') -like '*iogrid-vpn-app.exe' } }
+        Check 'Windows knows the sign' ([bool]$known)
+    }
+    'msi-update' { # with the panel open and the VPN on
+        Check 'the panel is open before' ([bool](Panel_))
+        $before = (App_).Id
+        Open_
+        Check 'the first page' (Page 'Agree and install' 60)
+        $began = Get-Date
+        Button 'Agree and install' | Out-Null
+        Check 'the last page' (Page 'Look beside the clock' 120); Say "after $(Since $began)"
+        Check 'the switch is a new one' ((App_).Count -eq 1 -and (App_).Id -ne $before)
+        Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -eq 'Open ioGrid VPN' } | Select-Object -First 1 }) | Out-Null
+        Button 'Finish' | Out-Null
+        Start-Sleep 5
+        Check 'without the tick the panel stays closed' (-not (Panel_) -and (App_).Count -eq 1)
+    }
+    'msi-away' { # with the panel open and the VPN on
+        Start-Process $app
+        Check 'the panel is open before' ([bool](Within 60 { Title }))
+        Open_
+        Check 'the package knows that it is there' (Page 'ioGrid VPN is on this computer' 60)
+        Say "its words: $(Words)"
+        Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -like 'Also forget*' } | Select-Object -First 1 }) | Out-Null
+        PictureOf 'msi-there' (Page_)
+        $began = Get-Date
+        Button 'Remove' | Out-Null
+        Check 'the last page' (Page 'gone from this computer' 120); Say "after $(Since $began)"
+        PictureOf 'msi-gone' (Page_)
+        Button 'Finish' | Out-Null
+        Check 'no sign, no panel' ((App_).Count -eq 0 -and -not (Panel_))
     }
     'again' { Start-Process $app; Check 'the panel is open' ([bool](Within 60 { Title })) }
 }
