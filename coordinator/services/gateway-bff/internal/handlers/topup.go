@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -68,7 +69,8 @@ func (a *API) Balance(w http.ResponseWriter, r *http.Request) {
 // TopUps handles GET /api/v1/customer/billing/topups?workspace_id=<id>: whether tokens can be
 // bought here, and what became of the last top-ups. &returned=<top-up> is the one whose buyer
 // has just come back from Ping: billing-svc asks about it first, if it is one of the workspace.
-// A member who may not buy sees what somebody sees whom nothing is sold.
+// A member who may not buy sees what somebody sees whom nothing is sold. To whoever shares their
+// internet the price of a month of the VPN may be 0.
 func (a *API) TopUps(w http.ResponseWriter, r *http.Request) {
 	ws, ok := parseUUIDParam(w, r.URL.Query().Get("workspace_id"), "workspace_id")
 	if !ok {
@@ -82,13 +84,21 @@ func (a *API) TopUps(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"sells": false, "broken": false, "topups": []any{}})
 		return
 	}
-	path := "/v1/credit/accounts/" + ws.String() + "/topups"
+	ask := url.Values{}
 	if back := r.URL.Query().Get("returned"); back != "" {
 		id, ok := parseUUIDParam(w, back, "returned")
 		if !ok {
 			return
 		}
-		path += "?returned=" + id.String()
+		ask.Set("returned", id.String())
+	}
+	buyer, _ := auth.FromContext(r.Context())
+	if who := buyer.UserID().String(); a.monthForNothing(r.Context(), who) {
+		ask.Set("shares", who)
+	}
+	path := "/v1/credit/accounts/" + ws.String() + "/topups"
+	if len(ask) > 0 {
+		path += "?" + ask.Encode()
 	}
 	a.askLedger(w, r, http.MethodGet, path, nil, nil)
 }
@@ -176,9 +186,12 @@ func (a *API) BuyVPNMonth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	buyer, _ := auth.FromContext(r.Context())
-	body, err := json.Marshal(map[string]any{
-		"workspace_id": in.WorkspaceID, "paid": in.Paid, "most": strconv.FormatInt(in.Most, 10), "by": buyer.UserID().String(),
-	})
+	who := buyer.UserID().String()
+	order := map[string]any{"workspace_id": in.WorkspaceID, "paid": in.Paid, "most": strconv.FormatInt(in.Most, 10), "by": who}
+	if a.monthForNothing(r.Context(), who) {
+		order["shares"] = true
+	}
+	body, err := json.Marshal(order)
 	if err != nil {
 		writeFault(w, r, err)
 		return

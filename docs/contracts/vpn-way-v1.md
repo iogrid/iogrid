@@ -16,7 +16,7 @@ Why it is so: [ADR 0024](../adr/0024-the-vpn-on-the-direct-way.md). The tests of
 |---|---|---|
 | `POST /internal/v1/vpn/accounts/{account}/device-codes` | our own services, for the owner's page | `201 {"code","expires_at"}`: works once, for 10 minutes |
 | `POST /v1/vpn/devices` with `{"code","name","public_key"}` | the device | `201 {"device","name","credential"}`; `404`: no such code; `409`: ten devices already |
-| `GET /internal/v1/vpn/accounts/{account}/devices` | our own services | `devices`: name, last seen, here or not, directly or not; `homes`: the computers that are here; `shares`: those that are there for others now, how many they take and how many are there; `not_offered_in`: countries |
+| `GET /internal/v1/vpn/accounts/{account}/devices` | our own services | `devices`: name, last seen, here or not, directly or not; `homes`: the computers that are here; `not_offered_in`: countries |
 | `DELETE /internal/v1/vpn/accounts/{account}/devices/{id}` | our own services | `204`; everything of the device ends at once |
 | `POST /v1/vpn/sessions/home`; `GET …/accounts/{account}/shared`; `DELETE …/accounts/{account}/homes/{id}/guests` | | somebody else's home, section 7 |
 | `DELETE /internal/v1/vpn/accounts/{account}` | our own services, when somebody leaves | `204`; all devices and codes of the account end at once. This route is there also while the rest is switched off |
@@ -42,9 +42,9 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 
 | `t` | From | Fields | Meaning |
 |---|---|---|---|
-| `home` | home | `v` = 1, `key`, `version`, `takes`, `only_guests` | Its first words. `key` is its public WireGuard key. `takes`: how many guests it lets in now (section 7); none when it does not say so. `only_guests`: its owner has not said yes to the own devices, and they do not see this home |
+| `home` | home | `v` = 1, `key`, `version`, `takes`, `only_guests`, `waits` | Its first words. `key` is its public WireGuard key. `takes`: how many guests it lets in now (section 7); none when it does not say so. `only_guests`: its owner has not said yes to the own devices, and they do not see this home. `waits`: its owner has said yes to guests and it lets in none now, because it runs on its `battery`, is `elsewhere`, has used up the `month`, is `paused`, or `looks` which network this is |
 | `device` | device, guest | `v` = 1 | Its first words |
-| `welcome` | us | `stun`; to a home `devices`, `guests` and perhaps `why`, to a device `homes` | `devices`, `guests`: the ids of all that may come in; whoever is not among them is out at once, also directly. `why` = `not_offered`: this home is brought to nobody, because of where it stands. It may come again at any time. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer |
+| `welcome` | us | `stun`; to a home `devices`, `guests`, perhaps `why` and `shares`, to a device `homes` | `devices`, `guests`: the ids of all that may come in; whoever is not among them is out at once, also directly. `why` = `not_offered`: this home is brought to nobody, because of where it stands. `shares` = true: a home that `takes` guests gets some; missing: we bring nobody to any home yet, or not to this one. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer. A `welcome` may come again at any time |
 | `homes` | us → device | `homes` | It has changed |
 | `connect` | device | `home`; without it the only one | Introduce me. It may come right behind the first words |
 | `meet` | us → both | `conn`, `key`, `psk`; to the home `device` and `name`, or `device` and `guest` = true, to the device `home` | The introduction, section 3 |
@@ -52,7 +52,7 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 | `no` | home | `conn`, `why` | It does not let this one in |
 | `way` | home | `conn`, `direct` | For the owner's page |
 | `removed` | us → home | `device` | Its owner has removed it, or the connection of this guest is over: end all of it |
-| `takes` | home | `takes`, `only_guests` | So many guests from now on, and whether only they. Without `takes`, or 0: none, and those who are there are out |
+| `takes` | home | `takes`, `only_guests`, `waits` | So many guests from now on, whether only they, and why none. Without `takes`, or 0: none, and those who are there are out |
 | `stop` | us → home | | The owner has said no to guests on our website. The home ends them, writes the no down and says `stopped` |
 | `stopped` | home | | It is written down. Until then a `takes` does not count |
 | `gone` | us | `conn`, `why` = `removed` | This introduction has ended |
@@ -146,7 +146,7 @@ Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest
 | Call | Who | |
 |---|---|---|
 | `POST /v1/vpn/sessions/home` with `{"api_key","client_public_key","region"}` | the app of the guest | `201 {"session_id","credential","region","expires_at","quota_state"}`. `region`: a country, two letters, or nothing for anywhere. It lets in whom `POST /v1/vpn/sessions/mobile` lets in, and refuses with the same answers; `503`, `no_provider`: no home has a place now |
-| `GET /internal/v1/vpn/accounts/{account}/shared` | our own services | `{"minutes","needs_minutes","days","enough"}`: how long a computer of this account was there for others in the last days, and whether that gives the month for nothing |
+| `GET /internal/v1/vpn/accounts/{account}/shared` | our own services | `homes`: `[{"id","takes","guests","waits"}]`, the computers that are here and whose owner shares; `not_offered_in`; `minutes`, `needs_minutes`, `days`, `enough`: how long a computer of this account was there for others in the last days, and whether that gives the month for nothing |
 | `DELETE /internal/v1/vpn/accounts/{account}/homes/{id}/guests` | our own services, for the owner's page | `204`: the owner shares no more. All guests are out at once. If the computer is away, it hears `stop` when it comes |
 
 **The credential** is for the line of section 2, for this one home and for one day, and the guest's app shows it there as a device shows its own. We keep it as a hash, in a row beside that of the connection in `vpn_sessions`, until the connection is over.
@@ -171,7 +171,7 @@ Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest
 | The home's internet provider | what it sees of every computer there | that a tunnel stands, on the direct way to which address |
 | A website | is the one visited | the home's address |
 
-**"Hide my address from the owner".** On the direct way the owner sees the guest's address *and* the addresses that are visited; through us the owner sees only the second, and we see only the first. Direct stays the rule. The guest can choose otherwise before the first packet, which costs speed and is said so:
+**"Hide my address from the owner".** On the direct way the owner sees the guest's address *and* the addresses that are visited; through us the owner sees only the second, and we see only the first. Direct stays the rule. An app can let the guest choose otherwise before the first packet, which costs speed and is said so. None does it yet, and `vpn/way` cannot do it today:
 
 - A device with this choice tells the home none of its addresses, asks no STUN server and opens no socket for the direct way. It does not answer the home's addresses either.
 - If the way through us is not there, there is no way. It never falls back to the direct one.

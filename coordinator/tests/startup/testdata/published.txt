@@ -342,3 +342,6 @@ gateway-bff GET /api/v1/vpn/config-for-platform?customer_id=11111111-1111-4111-8
 gateway-bff GET /api/v1/vpn/home 200
 gateway-bff POST /api/v1/vpn/home/devices 503 {"computer":"11111111-1111-4111-8111-111111111111","name":"My iPhone"}
 gateway-bff DELETE /api/v1/vpn/home/devices/{id} 503
+gateway-bff GET /api/v1/vpn/shares fault
+# 404 when vpn-svc has heard within the last minute that the computer is somebody else's.
+gateway-bff DELETE /api/v1/vpn/shares/{id} fault|404

@@ -55,12 +55,15 @@ type words struct {
 	Why    string `json:"why,omitempty"`
 	Direct *bool  `json:"direct,omitempty"`
 
-	// Guests: whom a home may have let in; Guest: this one is a guest; Takes: how many a home lets in now; OnlyGuests: it
-	// is not there for its owner's own devices.
+	// Guests: whom a home may have let in; Shares: we bring guests to a home like this one; Guest: this one is a guest;
+	// Takes: how many a home lets in now; OnlyGuests: it is not there for its owner's own devices; Waits: why it lets
+	// in none although its owner has said yes.
 	Guests     *[]string `json:"guests,omitempty"`
+	Shares     bool      `json:"shares,omitempty"`
 	Guest      bool      `json:"guest,omitempty"`
 	Takes      int       `json:"takes,omitempty"`
 	OnlyGuests bool      `json:"only_guests,omitempty"`
+	Waits      string    `json:"waits,omitempty"`
 }
 
 type homeHere struct {
@@ -210,7 +213,7 @@ func (l *line) hello(ctx context.Context) error {
 		if l.key, err = key(said.Key); err != nil {
 			return err
 		}
-		l.wants, l.onlyGuests = min(max(said.Takes, 0), mostTakes), said.OnlyGuests
+		l.wants, l.onlyGuests, l.waits = min(max(said.Takes, 0), mostTakes), said.OnlyGuests, why(said.Waits)
 	}
 	if said.T != want {
 		return fmt.Errorf("way: it is a %s and says %q", want, said.T)
@@ -246,7 +249,7 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 			h.homeStopped(ctx, l)
 		} else {
 			h.ownDevices(l, !said.OnlyGuests)
-			h.homeTakes(ctx, l, said.Takes)
+			h.homeTakes(ctx, l, said.Takes, said.Waits)
 		}
 	case said.T == "no" && l.home:
 		// The home does not let it in: another key than before stands behind the name of the device.
@@ -427,9 +430,9 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 		}
 		shown = append(shown, s)
 	}
-	homes, shares := h.homesOf(&line{account: account}), h.sharesOf(account)
+	homes := h.homesOf(&line{account: account})
 	h.mu.Unlock()
-	answer(w, http.StatusOK, map[string]any{"devices": shown, "homes": homes, "shares": shares, "not_offered_in": h.cfg.NotOfferedIn})
+	answer(w, http.StatusOK, map[string]any{"devices": shown, "homes": homes, "not_offered_in": h.cfg.NotOfferedIn})
 }
 
 func (h *Hub) remove(w http.ResponseWriter, r *http.Request) {

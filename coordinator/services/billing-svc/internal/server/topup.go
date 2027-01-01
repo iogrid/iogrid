@@ -88,7 +88,8 @@ func (d *CreditDeps) topUpToJSON(t ledger.TopUp) topUpJSON {
 
 // topUps is what the page of a workspace shows: whether it can buy, what a unit is and what it
 // costs, and what became of the last ones. ?returned=<top-up> is the one whose buyer has just
-// come back from Ping: we ask Ping about it first.
+// come back from Ping: we ask Ping about it first. ?shares=<user> is who looks, when their home is a place of the VPN
+// for others: a month may cost them nothing.
 func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 	workspace, err := uuid.Parse(chi.URLParam(r, "workspaceID"))
 	if err != nil {
@@ -116,7 +117,7 @@ func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 		MaxUnits    int         `json:"max_units"`
 		Label       string      `json:"label"`                      // what Ping's page calls this balance
 		Test        bool        `json:"test"`                       // test payments: nobody is charged
-		VPNMonth    int64       `json:"vpn_month,omitempty,string"` // what a month of the VPN costs, when it is sold
+		VPNMonth    *int64      `json:"vpn_month,omitempty,string"` // what a month of the VPN costs, when it is sold
 		TopUps      []topUpJSON `json:"topups"`
 	}{Unit: ledger.UnitAmount, MinUnits: ledger.MinUnits, Label: ping.Label(workspace), Test: d.Ping.Test(), TopUps: []topUpJSON{}}
 	list, err := d.Ledger.TopUps(r.Context(), workspace)
@@ -132,7 +133,7 @@ func (d *CreditDeps) topUps(w http.ResponseWriter, r *http.Request) {
 		out.Sells, out.Broken, err = d.Ping.Offer(r.Context(), workspace)
 	}
 	if err == nil && d.VPNMonths {
-		out.VPNMonth, err = d.Ledger.VPNMonth(r.Context())
+		out.VPNMonth, err = d.vpnMonth(r.Context(), r.URL.Query().Get("shares"))
 	}
 	for _, t := range list {
 		out.TopUps = append(out.TopUps, d.topUpToJSON(t))

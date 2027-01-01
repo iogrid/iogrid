@@ -104,7 +104,8 @@ type line struct {
 	// how many it gets, whom it may have let in, for whom a place is kept, and whether the last ones could reach it only
 	// through us.
 	wants, noes, takes int
-	onlyGuests         bool // not for its owner's own devices
+	waits              string // why it takes none although its owner has said yes
+	onlyGuests         bool   // not for its owner's own devices
 	guests             []string
 	expected           map[string]time.Time
 	byUs               bool
@@ -446,7 +447,7 @@ func (h *Hub) place(l *line, devices []string) {
 			devices, l.guests, welcome.Why = []string{}, []string{}, "not_offered"
 		}
 		guests := slices.Clone(l.guests)
-		welcome.Devices, welcome.Guests = &devices, &guests
+		welcome.Devices, welcome.Guests, welcome.Shares = &devices, &guests, h.cfg.Guests != nil && !l.barred
 		l.say(welcome)
 		h.tellHomes(l.account)
 	} else {

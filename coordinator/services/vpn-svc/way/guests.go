@@ -197,12 +197,22 @@ func (h *Hub) ownDevices(l *line, yes bool) {
 	h.tellHomes(l.account)
 }
 
-// homeTakes: a home says how many guests it lets in from now on. 0 ends all that are there.
-func (h *Hub) homeTakes(ctx context.Context, l *line, n int) {
+// homeTakes: a home says how many guests it lets in from now on, and why none. 0 ends all that are there.
+func (h *Hub) homeTakes(ctx context.Context, l *line, n int, waits string) {
 	h.mu.Lock()
-	l.wants = min(max(n, 0), mostTakes)
+	l.wants, l.waits = min(max(n, 0), mostTakes), why(waits)
 	h.mu.Unlock()
 	h.settle(ctx, l)
+}
+
+// reasons are the words for why a home waits that the owner's page knows.
+var reasons = []string{"battery", "elsewhere", "looks", "month", "paused"}
+
+func why(waits string) string {
+	if waits == "" || slices.Contains(reasons, waits) {
+		return waits
+	}
+	return "other"
 }
 
 // settle makes how many guests a home gets out of what it says, of its owner's word from elsewhere, and of ours.
@@ -211,9 +221,10 @@ func (h *Hub) settle(ctx context.Context, l *line) {
 		return
 	}
 	h.mu.Lock()
-	n, noes := l.wants, l.noes
+	n, noes, waits := l.wants, l.noes, l.waits != ""
 	h.mu.Unlock()
-	if n > 0 && !h.mayTake(ctx, l) {
+	// A home that waits hears its owner's no as well.
+	if (n > 0 || waits) && !h.mayTake(ctx, l) {
 		n = 0
 	}
 	h.mu.Lock()
@@ -246,6 +257,9 @@ func (h *Hub) mayTake(ctx context.Context, l *line) bool {
 		return false
 	}
 	if off {
+		h.mu.Lock()
+		l.waits = "" // for its owner's page it is off already
+		h.mu.Unlock()
 		l.say(words{T: "stop"})
 		return false
 	}
@@ -257,7 +271,7 @@ func (h *Hub) homeStopped(ctx context.Context, l *line) {
 	if h.cfg.Guests == nil {
 		return
 	}
-	h.homeTakes(ctx, l, 0)
+	h.homeTakes(ctx, l, 0, "")
 	if err := h.cfg.Guests.HasHeard(ctx, l.id); err != nil {
 		h.cfg.Log.Warn("that a home has heard its owner's no is not written down", slog.String("error", err.Error()))
 	}
@@ -372,18 +386,19 @@ func (h *Hub) checkGuest(ctx context.Context, l *line) {
 	}
 }
 
-// shareShown is a computer that is there for others, for its owner's page.
+// shareShown is a computer whose owner shares, for the owner's page. Waits: why nobody can come now.
 type shareShown struct {
 	ID     string `json:"id"`
 	Takes  int    `json:"takes"`
 	Guests int    `json:"guests"`
+	Waits  string `json:"waits,omitempty"`
 }
 
 func (h *Hub) sharesOf(account string) []shareShown {
 	all := []shareShown{}
 	for id, l := range h.homes {
-		if l.account == account && l.takes > 0 && !l.barred {
-			all = append(all, shareShown{ID: id, Takes: l.takes, Guests: h.guestsAt(l)})
+		if l.account == account && !l.barred && (l.takes > 0 || l.waits != "") {
+			all = append(all, shareShown{ID: id, Takes: l.takes, Guests: h.guestsAt(l), Waits: l.waits})
 		}
 	}
 	slices.SortFunc(all, func(a, b shareShown) int { return cmp.Compare(a.ID, b.ID) })
@@ -410,7 +425,7 @@ func (h *Hub) stopSharing(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	if l := h.homes[id]; l != nil {
 		l.noes++
-		l.takes = 0
+		l.takes, l.waits = 0, ""
 		l.say(words{T: "stop"})
 		h.allOver(l)
 	}
@@ -419,13 +434,18 @@ func (h *Hub) stopSharing(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// shared says whether an account has shared enough to have its month for nothing.
+// shared is what the owner's page shows: the computers that are there for others, where none can be, and whether the
+// account has shared enough to have its month for nothing.
 func (h *Hub) shared(w http.ResponseWriter, r *http.Request) {
-	d, err := h.cfg.Guests.SharedSince(r.Context(), chi.URLParam(r, "account"), sharedDays)
+	account := chi.URLParam(r, "account")
+	d, err := h.cfg.Guests.SharedSince(r.Context(), account, sharedDays)
 	if err != nil {
 		h.failed(w, r, err)
 		return
 	}
-	answer(w, http.StatusOK, map[string]any{"minutes": int(d.Minutes()), "needs_minutes": int(enoughShared.Minutes()),
-		"days": sharedDays, "enough": d >= enoughShared})
+	h.mu.Lock()
+	homes := h.sharesOf(account)
+	h.mu.Unlock()
+	answer(w, http.StatusOK, map[string]any{"homes": homes, "not_offered_in": h.cfg.NotOfferedIn,
+		"minutes": int(d.Minutes()), "needs_minutes": int(enoughShared.Minutes()), "days": sharedDays, "enough": d >= enoughShared})
 }

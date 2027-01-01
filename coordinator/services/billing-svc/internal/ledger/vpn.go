@@ -32,9 +32,22 @@ func (l *Ledger) VPNMonth(ctx context.Context) (price int64, err error) {
 	return price, l.pool.QueryRow(ctx, `SELECT coalesce(max(amount), 0) FROM price WHERE item = $1`, vpnMonth).Scan(&price)
 }
 
+// hadForNothing: whoever shares their internet has one month for nothing in 30 days (docs/adr/0033), whichever of their
+// workspaces asks. A month lasts as long, so the next one is there when it ends.
+const hadForNothing = `SELECT EXISTS (SELECT 1 FROM credit_entry
+	WHERE kind = '` + vpnKind + `' AND available = 0 AND who = $1 AND created_at > now() - interval '30 days')`
+
+// FreeVPNMonth says whether somebody who shares has a month for nothing now.
+func (l *Ledger) FreeVPNMonth(ctx context.Context, who string) (bool, error) {
+	var had bool
+	err := l.pool.QueryRow(ctx, hadForNothing, who).Scan(&had)
+	return err == nil && !had, err
+}
+
 // PayVPNMonth takes the price of a month from the balance and returns it. The same fingerprint again is the same
-// month, at the price of the first time. A new one costs no more than most, which is what the buyer has seen.
-func (l *Ledger) PayVPNMonth(ctx context.Context, workspace uuid.UUID, paid string, most int64, who string) (cost int64, err error) {
+// month, at the price of the first time. A new one costs no more than most, which is what the buyer has seen. It costs
+// nothing when who shares their internet and has had no such month for 30 days.
+func (l *Ledger) PayVPNMonth(ctx context.Context, workspace uuid.UUID, paid string, most int64, who string, shares bool) (cost int64, err error) {
 	return cost, l.locked(ctx, workspace, func(tx pgx.Tx, a account) (*Refusal, error) {
 		var owner uuid.UUID
 		err := tx.QueryRow(ctx, `SELECT workspace_id, -available FROM credit_entry WHERE kind = $1 AND reference = $2`,
@@ -51,6 +64,19 @@ func (l *Ledger) PayVPNMonth(ctx context.Context, workspace uuid.UUID, paid stri
 			return nil, ErrNoPrice
 		} else if err != nil {
 			return nil, err
+		}
+		if shares {
+			// One at a time, also out of two workspaces. It comes after the lock of the account.
+			if err := lock(ctx, tx, "a VPN month for nothing: "+who); err != nil {
+				return nil, err
+			}
+			var had bool
+			if err := tx.QueryRow(ctx, hadForNothing, who).Scan(&had); err != nil {
+				return nil, err
+			}
+			if !had {
+				cost = 0
+			}
 		}
 		switch {
 		case cost > most:

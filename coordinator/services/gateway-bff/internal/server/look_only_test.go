@@ -56,6 +56,7 @@ var notOfAWorkspace = map[string]string{
 		POST /api/v1/provide/machines/{id}/pause
 		POST /api/v1/provide/machines/{id}/other-computer
 		DELETE /api/v1/provide/machines/{id}
+		DELETE /api/v1/vpn/shares/{id}
 		POST /api/v1/provide/pairing-tokens`,
 	"it is a device of their own, which goes out through a computer of their own": `
 		POST /api/v1/vpn/home/devices

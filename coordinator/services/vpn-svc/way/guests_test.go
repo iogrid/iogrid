@@ -67,6 +67,16 @@ func (m *MemoryGuests) seenSoFar() int {
 	return m.seen
 }
 
+// sharedBy is what the owner's page shows of an account's computers.
+func (w *world) sharedBy(account string) any {
+	w.t.Helper()
+	code, said := w.call("GET", "/internal/v1/vpn/accounts/"+account+"/shared", token, nil)
+	if code != http.StatusOK {
+		w.t.Fatal(code)
+	}
+	return said["homes"]
+}
+
 const asDevice = `{"t":"device","v":1}`
 
 func TestAGuestReachesTheOneHomeItWasGivenAndLearnsNoMore(t *testing.T) {
@@ -107,7 +117,7 @@ func TestAGuestReachesTheOneHomeItWasGivenAndLearnsNoMore(t *testing.T) {
 
 	// The owner's page counts it, and does not name it among the devices.
 	_, list := w.call("GET", "/internal/v1/vpn/accounts/ann/devices", token, nil)
-	if got := fmt.Sprint(list["devices"], list["shares"]); got != "[] [map[guests:1 id:pc-1 takes:5]]" {
+	if got := fmt.Sprint(list["devices"], w.sharedBy("ann")); got != "[] [map[guests:1 id:pc-1 takes:5]]" {
 		t.Error(got)
 	}
 	if homes, devices := w.hub.count(); homes != 2 || devices != 0 {
@@ -308,8 +318,9 @@ func TestWhereNobodyIsBrought(t *testing.T) {
 			w, _ := guestWorld(t, func(cfg *Config) { cfg.Held = func(context.Context, string) bool { return c.held } })
 			w.stands("pc-1", "ann", c.country)
 			home := w.shares("pc-1", "ann", 9, c.takes)
-			if barred := home.next("welcome").Why == "not_offered"; barred != (c.country != "DE") {
-				t.Errorf("the home hears that it may not: %v", barred)
+			welcome, here := home.next("welcome"), c.country == "DE"
+			if barred := welcome.Why == "not_offered"; barred == here || welcome.Shares != here {
+				t.Errorf("the home hears whether it may: %+v", welcome)
 			}
 			time.Sleep(300 * time.Millisecond)
 			if at, err := w.hub.Pick(t.Context(), uuid.NewString(), c.asked); !errors.Is(err, ErrNoHome) {
@@ -422,6 +433,48 @@ func TestTheTimeOfSharingIsCounted(t *testing.T) {
 	if d, _ := guests.SharedSince(t.Context(), "bob", 7); d != 0 {
 		t.Errorf("a computer that does not share: %v", d)
 	}
+}
+
+// A home whose owner has said yes and that takes nobody now is on the page with the reason, and hears a no there.
+func TestTheOwnerSeesWhyAHomeWaitsAndCanSwitchItOff(t *testing.T) {
+	w, _ := guestWorld(t, nil)
+	home := w.end("home:pc-1:ann", fmt.Sprintf(`{"t":"home","v":1,"key":"%s","only_guests":true,"waits":"battery"}`, testKey(9)))
+	home.next("welcome")
+	shows := func(want string) {
+		t.Helper()
+		var got string
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if got = fmt.Sprint(w.sharedBy("ann")); got == want {
+				return
+			}
+		}
+		t.Fatalf("the page shows %s and not %s", got, want)
+	}
+	shows("[map[guests:0 id:pc-1 takes:0 waits:battery]]")
+	if got := fmt.Sprint(w.sharedBy("bob")); got != "[]" {
+		t.Error(got)
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Error(err)
+	}
+	home.say(`{"t":"takes","takes":5,"only_guests":true}`)
+	shows("[map[guests:0 id:pc-1 takes:5]]")
+	home.say(`{"t":"takes","only_guests":true,"waits":"<b>"}`)
+	shows("[map[guests:0 id:pc-1 takes:0 waits:other]]")
+
+	if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/ann/homes/pc-1/guests", token, nil); code != http.StatusNoContent {
+		t.Fatal(code)
+	}
+	home.next("stop")
+	shows("[]")
+	// It has not written the no down and comes again: it hears it again.
+	_ = home.ws.CloseNow()
+	home = w.end("home:pc-1:ann", fmt.Sprintf(`{"t":"home","v":1,"key":"%s","only_guests":true,"waits":"battery"}`, testKey(9)))
+	home.next("stop")
+	shows("[]")
+	home.say(`{"t":"stopped"}`)
+	home.say(`{"t":"takes","only_guests":true,"waits":"elsewhere"}`)
+	shows("[map[guests:0 id:pc-1 takes:0 waits:elsewhere]]")
 }
 
 // While the homes of others are off, a home says what it wants and nothing comes of it.
