@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The package (.msi) of the VPN for a whole computer with Windows, WiX 4. build.ps1 builds it.
+
+  It brings the files and the sign at every sign-in. What makes a service of the program, and what takes it away, is in the
+  program itself (vpn/computer/service_windows.go); this calls it.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+    <Package Name="ioGrid VPN"
+             Manufacturer="ioGrid"
+             Version="$(var.Version)"
+             UpgradeCode="88e64e16-5f2f-44d5-9c98-02eed682b3a7"
+             Scope="perMachine"
+             InstallerVersion="500"
+             Compressed="yes">
+
+        <MediaTemplate EmbedCab="yes"/>
+
+        <!-- The old version goes only after the new one is in place. -->
+        <MajorUpgrade Schedule="afterInstallExecute"
+                      DowngradeErrorMessage="A newer version of ioGrid VPN is on this computer already."
+                      AllowSameVersionUpgrades="yes"/>
+        <!-- What is in the package is what lies there afterwards, also where an older file calls itself newer. -->
+        <Property Id="REINSTALLMODE" Value="amus"/>
+
+        <!-- Windows would end every program that has one of our files open. The driver of the VPN can stop all of
+             Windows when its program is cut off under traffic, so the service is stopped in order, below. -->
+        <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+        <!-- A file that is still open then goes at the next start of the computer, and nobody starts it for that. -->
+        <Property Id="REBOOT" Value="ReallySuppress"/>
+
+        <Icon Id="iogrid.ico" SourceFile="staging/icon.ico"/>
+        <Property Id="ARPPRODUCTICON" Value="iogrid.ico"/>
+        <Property Id="ARPURLINFOABOUT" Value="https://iogrid.org/vpn"/>
+
+        <Property Id="WINDOWS10">
+            <RegistrySearch Id="Windows10" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                            Name="CurrentMajorVersionNumber" Type="raw"/>
+        </Property>
+        <Launch Condition="Installed OR WINDOWS10" Message="ioGrid VPN needs Windows 10 or 11."/>
+        <Property Id="PROCESSOR">
+            <RegistrySearch Id="Processor" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+                            Name="PROCESSOR_ARCHITECTURE" Type="raw"/>
+        </Property>
+        <Launch Condition="Installed OR PROCESSOR = &quot;AMD64&quot;"
+                Message="ioGrid VPN is there for computers with a processor of Intel or AMD so far, and not for Windows on ARM."/>
+
+        <!-- An ioGrid without a version in its file is older than the day when it learned to live beside the VPN
+             (installer/windows/resources.sh). The dialog "OldDlg" says the same with a button. -->
+        <Property Id="IOGRIDD">
+            <DirectorySearch Id="AnyFolder" Path="[ProgramFiles64Folder]iogrid" Depth="0">
+                <FileSearch Id="AnyIogridd" Name="iogridd.exe"/>
+            </DirectorySearch>
+        </Property>
+        <Property Id="IOGRIDD_BESIDE_VPN">
+            <DirectorySearch Id="NewFolder" Path="[ProgramFiles64Folder]iogrid" Depth="0">
+                <FileSearch Id="NewIogridd" Name="iogridd.exe" MinVersion="0.0.0.1"/>
+            </DirectorySearch>
+        </Property>
+        <Launch Condition="Installed OR NOT IOGRIDD OR IOGRIDD_BESIDE_VPN"
+                Message="Update ioGrid first. The one on this computer is an older version, which would have no internet while the VPN is on. In PowerShell: iwr -useb https://iogrid.org/install/win | iex"/>
+
+        <!-- 1: the number of this computer goes too, and what is left of a paid month with it. -->
+        <Property Id="FORGET" Secure="yes"/>
+
+        <StandardDirectory Id="ProgramFiles64Folder">
+            <!-- The same folder as in vpn/computer/service_windows.go. The service keeps its "Data" in it. -->
+            <Directory Id="INSTALLDIR" Name="ioGrid VPN">
+                <Component Id="Service" Guid="*">
+                    <File Id="iogrid_vpn.exe" Source="staging/iogrid-vpn.exe" KeyPath="yes"/>
+                    <!-- Windows waits for its end, so that the VPN goes as it does when somebody switches it off. -->
+                    <ServiceControl Id="StopService" Name="iogrid-vpn" Stop="install" Wait="yes"/>
+                    <Environment Id="Path" Name="PATH" Value="[INSTALLDIR]" Action="set" Part="last" System="yes" Permanent="no"/>
+                    <!-- Says to the program that it is ours to update and to take away. -->
+                    <RegistryValue Root="HKLM" Key="SOFTWARE\ioGrid VPN" Name="package" Type="integer" Value="1"/>
+                </Component>
+                <Component Id="Driver" Guid="*">
+                    <File Id="wintun.dll" Source="staging/wintun.dll" KeyPath="yes"/>
+                </Component>
+                <Component Id="Switch" Guid="*">
+                    <File Id="iogrid_vpn_app.exe" Source="staging/iogrid-vpn-app.exe" KeyPath="yes">
+                        <Shortcut Id="Menu" Directory="ProgramMenuFolder" Name="ioGrid VPN"
+                                  Description="Pick a place in the world, and websites meet you there"/>
+                    </File>
+                    <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run" Name="ioGrid VPN"
+                                   Type="string" Value="&quot;[#iogrid_vpn_app.exe]&quot; --sign"/>
+                </Component>
+                <Component Id="Licences" Guid="*">
+                    <File Id="Licences.txt" Source="staging/Licences.txt" KeyPath="yes"/>
+                </Component>
+            </Directory>
+        </StandardDirectory>
+        <StandardDirectory Id="ProgramMenuFolder"/>
+
+        <Feature Id="Vpn" Title="ioGrid VPN" Level="1">
+            <ComponentRef Id="Service"/>
+            <ComponentRef Id="Driver"/>
+            <ComponentRef Id="Switch"/>
+            <ComponentRef Id="Licences"/>
+        </Feature>
+
+        <!-- An update, or a repair: the switch of everybody ends, and comes back with the new program. -->
+        <CustomAction Id="EndSigns" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; end-all"
+                      Execute="deferred" Impersonate="no" Return="ignore"/>
+        <CustomAction Id="ShowSigns" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; sign-all"
+                      Execute="deferred" Impersonate="no" Return="ignore"/>
+        <!-- Goes on with what was on before. -->
+        <CustomAction Id="StartVpn" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; install"
+                      Execute="deferred" Impersonate="no" Return="check"/>
+        <!-- When something fails after that: a first installation leaves nothing, and after an update Windows puts the old file
+             back and starts its service again. -->
+        <CustomAction Id="UndoFirst" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; leave"
+                      Execute="rollback" Impersonate="no" Return="ignore"/>
+        <CustomAction Id="UndoUpdate" Directory="INSTALLDIR" ExeCommand="&quot;[System64Folder]net.exe&quot; stop iogrid-vpn"
+                      Execute="rollback" Impersonate="no" Return="ignore"/>
+
+        <CustomAction Id="TakeSigns" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; leave"
+                      Execute="deferred" Impersonate="no" Return="ignore"/>
+        <CustomAction Id="UndoTake" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; install"
+                      Execute="rollback" Impersonate="no" Return="ignore"/>
+        <CustomAction Id="TakeVpn" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; leave --forget=[FORGET]"
+                      Execute="deferred" Impersonate="no" Return="check"/>
+
+        <InstallExecuteSequence>
+            <Custom Action="EndSigns" Before="StopServices"
+                    Condition="(Installed OR WIX_UPGRADE_DETECTED) AND REMOVE&lt;&gt;&quot;ALL&quot;"/>
+            <Custom Action="TakeSigns" Before="UndoTake" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>
+            <Custom Action="UndoTake" Before="TakeVpn" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>
+            <Custom Action="TakeVpn" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>
+
+            <Custom Action="UndoFirst" Before="UndoUpdate" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED"/>
+            <Custom Action="UndoUpdate" Before="StartVpn" Condition="(Installed OR WIX_UPGRADE_DETECTED) AND REMOVE&lt;&gt;&quot;ALL&quot;"/>
+            <Custom Action="StartVpn" Before="ShowSigns" Condition="REMOVE&lt;&gt;&quot;ALL&quot;"/>
+            <Custom Action="ShowSigns" Before="RegisterProduct" Condition="REMOVE&lt;&gt;&quot;ALL&quot;"/>
+        </InstallExecuteSequence>
+
+        <UIRef Id="Dialogs"/>
+        <WixVariable Id="WixUIBannerBmp" Value="staging/banner.bmp"/>
+        <WixVariable Id="WixUIDialogBmp" Value="staging/dialog.bmp"/>
+    </Package>
+</Wix>
