@@ -107,6 +107,17 @@ describe("who used the computer, and what that says", () => {
     expect(said(exit(computer({ connections: [vpn(SAM, 1, 2), vpn(PHONE, 1, 2)] })))).toContain("2 customers used it at that time. Nobody can say which of them it was.");
     expect(said(exit(computer({ connections: [vpn(SAM, 1, 2)], more: true })))).toContain("At least 1 customer used it at that time. Nobody can say");
   });
+  // Before the end of a proxy connection was written down, one of more than an hour is not in the answer.
+  it("does not point at the only one who is known when others can be missing", () => {
+    const unsure = (e: Exit) => said({ ...e, proxy_unsure: true });
+    const one = unsure(exit(computer({ connections: [vpn(SAM, 1, 2)] })));
+    expect(one).toContain("At least 1 customer used it at that time. Nobody can say");
+    expect(one).toContain("for more than an hour can be missing here");
+    expect(one).not.toContain("points at them");
+    expect(unsure(exit(computer()))).toContain("No customer is written down for that time. For all or a part of that time");
+    expect(said(exit(computer()))).not.toContain("missing here");
+    expect(said({ ...exit(computer({ connections: [vpn(undefined, 1, 2)] })), forgotten: true, proxy_unsure: true })).not.toContain("missing here");
+  });
   it("says that one alone is no proof, and that a home has one address", () => {
     const words = said(exit(computer({ connections: [vpn(SAM, 1, 2)] }), computer({ provider_id: id(7) })));
     expect(words).toContain("proves nothing");
@@ -213,6 +224,16 @@ describe("one report", () => {
     write("What the customer reads", "Somebody sent spam with it.");
     press("Stop it");
     await waitFor(() => expect(sent().at(-1)).toEqual([`/${REPORT}/vpn/${PHONE}/stop`, { reason: "Somebody sent spam with it." }]));
+  });
+
+  it("says that it may have been a member, and leads to the one who ordered", async () => {
+    answers[`/misuse/${REPORT}/exit`] = exit(computer({ orders: [{ ...order(HOME, "ios_build", 4), person: PHONE }, { ...order(HOME, "ios_build", 5), person: SAM }] }));
+    render(<OneMisuse id={REPORT} />);
+    await screen.findByTestId("exit");
+    press("Stop the VPN sam@example.com");
+    expect(screen.getByTestId("whom")).toHaveTextContent("It may have been one of them and not this person");
+    expect(screen.getByTestId("whom")).toHaveTextContent(`Something there was ordered by a person, ${PHONE.slice(0, 8)}: on the page of a person`);
+    expect(screen.getByRole("link", { name: `a person, ${PHONE.slice(0, 8)}` })).toHaveAttribute("href", `/people/person?u=${PHONE}`);
   });
 
   it("ends with a sentence, and forgets who told us when they want that", async () => {

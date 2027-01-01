@@ -77,7 +77,12 @@ func mountOverview(r chi.Router, s store.Overseer) {
 		if more {
 			all = all[:ordersShown]
 		}
-		return map[string]any{"orders": some(all), "more": more}, err
+		said := map[string]any{"orders": some(all), "more": more}
+		if err == nil && which.Since != nil {
+			// Whoever asks who was there then has to know from when on that is whole.
+			said["connections_known_since"], err = s.ConnectionsKnownSince(r.Context())
+		}
+		return said, err
 	}))
 	r.Get("/internal/v1/operator/days", answer(func(r *http.Request) (map[string]any, error) {
 		days := 30

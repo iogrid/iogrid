@@ -13,6 +13,7 @@ import (
 type Overseer interface {
 	Offers(ctx context.Context, since time.Time) ([]Does, error)
 	Orders(ctx context.Context, w WhichOrders) ([]Order, error)
+	ConnectionsKnownSince(ctx context.Context) (*time.Time, error)
 	OrderDays(ctx context.Context, days int) ([]OrderDay, error)
 	BuildHealth(ctx context.Context, span time.Duration) ([]BuildHealth, error)
 	BuildsDid(ctx context.Context, since time.Time) ([]goal.Did, error)

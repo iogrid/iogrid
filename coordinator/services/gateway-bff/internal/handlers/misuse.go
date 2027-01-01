@@ -61,6 +61,9 @@ type misuseExit struct {
 	// Computers had the address of the report at that time. More says that there are others.
 	Computers []exitComputer `json:"computers"`
 	More      bool           `json:"more"`
+	// ProxyUnsure says that some of this time is from before workloads-svc wrote down when a connection of the proxy
+	// ended: whoever had one can be missing.
+	ProxyUnsure bool `json:"proxy_unsure,omitempty"`
 	// Order is the one that the report names, as workloads-svc shows it to an operator.
 	Order json.RawMessage `json:"order,omitempty"`
 }
@@ -208,11 +211,15 @@ func (a *API) exitOf(ctx context.Context, one misuseReport) (misuseExit, error) 
 			return out, err
 		}
 		var work struct {
-			Orders []json.RawMessage `json:"orders"`
-			More   bool              `json:"more"`
+			Orders     []json.RawMessage `json:"orders"`
+			More       bool              `json:"more"`
+			KnownSince *time.Time        `json:"connections_known_since"`
 		}
 		if err := tell(ctx, "workloads-svc", a.Clients.WorkloadsRaw, http.MethodGet, "/internal/v1/operator/orders"+then, nil, &work); err != nil {
 			return out, err
+		}
+		if work.KnownSince == nil || work.KnownSince.After(from) {
+			out.ProxyUnsure = true
 		}
 		c.Connections, c.Orders, c.More = append([]json.RawMessage{}, vpn.Connections...), append([]json.RawMessage{}, work.Orders...), vpn.More || work.More
 		out.Computers = append(out.Computers, c)

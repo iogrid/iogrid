@@ -40,6 +40,12 @@ func (p *pgStore) EndLostConnections(ctx context.Context, silent time.Duration) 
 	return p.endConnections(ctx, `w.status = 'running' AND w.seen_at < now() - $1::interval`, `w.seen_at`, silent, true)
 }
 
+// ConnectionsKnownSince is when the first connection was written down in this way. nil: none was yet.
+func (p *pgStore) ConnectionsKnownSince(ctx context.Context) (*time.Time, error) {
+	var since *time.Time
+	return since, p.pool.QueryRow(ctx, `SELECT min(started_at) FROM workloads WHERE type = '`+TypeBandwidth+`' AND seen_at IS NOT NULL`).Scan(&since)
+}
+
 func (p *pgStore) endConnections(ctx context.Context, which, at string, arg any, used bool) error {
 	_, err := p.pool.Exec(ctx, `
 		WITH these AS (

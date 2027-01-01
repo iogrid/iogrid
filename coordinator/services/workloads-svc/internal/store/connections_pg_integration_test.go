@@ -55,9 +55,21 @@ func TestPostgres_WhenAConnectionBeganAndEnded(t *testing.T) {
 		}
 	}
 
+	knownSince := func(want *time.Time) {
+		t.Helper()
+		if got, err := s.ConnectionsKnownSince(ctx); err != nil || (got == nil) != (want == nil) || got != nil && !got.Equal(*want) {
+			t.Errorf("known since %v, %v, want %v", got, err, want)
+		}
+	}
+	// What the release before has written says nothing about when a connection ended.
+	before, _ := order(TypeBandwidth, StatusSucceeded)
+	set(before, `started_at = now() - interval '1 day'`)
+	knownSince(nil)
+
 	proxy, line := order(TypeBandwidth, StatusDispatched)
 	must(s.ConnectionsAreOpen(ctx, []string{line, uuid.NewString()}))
 	first := stands("begun", proxy, line, StatusRunning, true, false)
+	knownSince(&first.StartedAt)
 	must(s.ConnectionsAreOpen(ctx, []string{line}))
 	if again := stands("still open", proxy, line, StatusRunning, true, false); !again.StartedAt.Equal(first.StartedAt) {
 		t.Errorf("it began at %v, and then at %v", first.StartedAt, again.StartedAt)

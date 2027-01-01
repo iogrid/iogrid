@@ -28,6 +28,8 @@ export type VpnOf = {
   account?: Account;
   /** There can be an account that this page does not see, and with it more numbers. */
   unsure: boolean;
+  /** Members of a workspace that a report names: it can have been one of them. */
+  others?: { id: string; name: string }[];
 };
 export function vpnOf({ data }: Pick<ReturnType<typeof useAccounts>, "data">, ...ids: (string | undefined)[]): VpnOf {
   const known = ids.filter((id): id is string => !!id);
@@ -76,8 +78,14 @@ export const earlierStops = ({ earlier }: VpnStop, accounts?: Account[]): string
   ...new Set(earlier.map((s) => `${stoppedWhen(s, accounts)}, until ${when(s.ended_at!)}${by(s.ended_by, accounts)}: “${s.reason}”`)),
 ];
 
+const numbers = ({ ids }: VpnOf) => (ids.length > 1 ? "these numbers" : "this number");
+const short = ({ ids }: VpnOf) => ids.map((id) => id.slice(0, 8)).join(" and ");
+export const saysStopped = (of: VpnOf) => `The VPN of ${of.unsure ? numbers(of) : "the customer"} is stopped. They read why.`;
+const saysGoesOn = (of: VpnOf) => (of.unsure ? `The VPN of ${numbers(of)} goes on. Other numbers of theirs can still be stopped.` : "The VPN of the customer goes on. They can connect again.");
+
 /** What a stop does and whom it hits, for whoever is about to do it. */
-export function WhatItStops({ of: { ids, account, unsure }, children }: { of: VpnOf; children?: React.ReactNode }) {
+export function WhatItStops({ of, children }: { of: VpnOf; children?: React.ReactNode }) {
+  const { account, unsure, others = [] } = of;
   const works = account?.workspaces ?? [];
   return (
     <>
@@ -91,13 +99,26 @@ export function WhatItStops({ of: { ids, account, unsure }, children }: { of: Vp
                 <Link href={pageOf({ user: account.user, workspace: w }) as Route}>{w.slice(0, 8)}</Link>
               </React.Fragment>
             ))}
-            .{works.length ? " Whoever else works there loses the VPN there too." : ""}
+            .{works.length ? " Whoever else works there loses the VPN there too. It may have been one of them and not this person: whoever that is goes on with an account of their own." : ""}
           </>
         ) : unsure ? (
-          <b>It stops only {ids.length > 1 ? "these numbers" : "this number"}, {ids.map((id) => id.slice(0, 8)).join(" and ")}. Their account is not on this page, so they may have others that go on.</b>
+          <b>It stops only {numbers(of)}, {short(of)}. Their account is not on this page, so they may have others that go on.</b>
         ) : (
           "It stops this number only: no account is known for it."
         )}
+        {others.length ? (
+          <>
+            {" "}
+            Something there was ordered by{" "}
+            {others.map(({ id, name }, i) => (
+              <React.Fragment key={id}>
+                {i ? " and " : ""}
+                <Link href={pageOf({ user: id }) as Route}>{name}</Link>
+              </React.Fragment>
+            ))}
+            : on the page of a person you can stop the VPN of that person alone.
+          </>
+        ) : null}
       </p>
       <p className="soft">
         Their open connections end within two minutes and no new one starts, also not with a key that they make for a workspace of somebody else. The VPN over their own computer at home goes on. With a new account, on
@@ -143,7 +164,7 @@ function Ask({ stop, of, onDone, onNot, onClose }: { stop: boolean; of: VpnOf; o
     setBusy(true);
     try {
       await stopEach(of.ids, (id) => browserApi().put(pathOf(id), stop ? { stopped: true, reason: reason.text } : { stopped: false }));
-      onDone(stop ? "The VPN of the customer is stopped. They read why." : "The VPN of the customer goes on. They can connect again.");
+      onDone(stop ? saysStopped(of) : saysGoesOn(of));
     } catch (e) {
       sayProblem(e);
       onNot();
@@ -153,7 +174,20 @@ function Ask({ stop, of, onDone, onNot, onClose }: { stop: boolean; of: VpnOf; o
   };
   return (
     <>
-      {stop ? <WhatItStops of={of} /> : <p className="soft">They can connect again, as before. Who stopped it, when and why stays here.</p>}
+      {stop ? (
+        <WhatItStops of={of} />
+      ) : (
+        <>
+          {of.unsure ? (
+            <p data-testid="whom">
+              <b>
+                It lets only {numbers(of)}, {short(of)}, go on. Their account is not on this page, so others of theirs can still be stopped. As long as their account is, no key that they made works.
+              </b>
+            </p>
+          ) : null}
+          <p className="soft">They can connect again, as before. Who stopped it, when and why stays here.</p>
+        </>
+      )}
       <form
         className="form"
         noValidate

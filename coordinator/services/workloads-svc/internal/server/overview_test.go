@@ -22,6 +22,11 @@ func (o *overseer) Orders(_ context.Context, w store.WhichOrders) ([]store.Order
 	return make([]store.Order, w.Limit), nil
 }
 
+func (*overseer) ConnectionsKnownSince(context.Context) (*time.Time, error) {
+	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	return &at, nil
+}
+
 func (*overseer) OrderDays(_ context.Context, days int) ([]store.OrderDay, error) {
 	return make([]store.OrderDay, days), nil
 }
@@ -65,7 +70,9 @@ func TestOverview(t *testing.T) {
 	if o.asked.Customer != id || !o.asked.OnlyOpen || o.asked.Before == nil || o.asked.Machine != "" {
 		t.Errorf("asked for %+v", o.asked)
 	}
-	ask("orders?order="+id+"&since=2026-12-30T10:00:00Z", 200)
+	if got := ask("orders?order="+id+"&since=2026-12-30T10:00:00Z", 200); !strings.Contains(got, `"connections_known_since":"2026-12-30T09:00:00Z"`) {
+		t.Error(got)
+	}
 	if o.asked.Order != id || o.asked.Since == nil || o.asked.Before != nil || o.asked.Customer != "" {
 		t.Errorf("asked for %+v", o.asked)
 	}

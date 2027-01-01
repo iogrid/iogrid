@@ -12,10 +12,10 @@ import { count, when } from "@/lib/words";
 import { writeTo } from "../asked/people";
 import { Done, sayProblem, useReason, useSend } from "../cases";
 import { dayName } from "../people/requests";
-import { kindName, NEVER, pageOfComputer, pageOfCustomer, useAccounts, useComputers } from "./data";
+import { kindName, NEVER, pageOfComputer, pageOfCustomer, useAccounts, useComputers, whose } from "./data";
 import { canSay, type Exit, type ExitComputer, type Misuse, pathOfMisuse, standingOf, stepOf, usedWords, type User, usersOf } from "./misuse";
 import { Again, namesOf } from "./network";
-import { stopEach, THEY_READ, type VpnOf, vpnOf, WhatItStops } from "./stop-vpn";
+import { saysStopped, stopEach, THEY_READ, type VpnOf, vpnOf, WhatItStops } from "./stop-vpn";
 
 type Question = { computer: string; name: string } | { customer: User; name: string } | { vpn: VpnOf; name: string } | "end" | "forget";
 
@@ -139,7 +139,7 @@ function Which({ r, path, open, said, onAsk }: WhichProps) {
 
   const names = namesOf(all), known = accounts.data?.accounts;
   const name = (id: string) => names.get(id) ?? `Computer ${id.slice(0, 8)}`;
-  const vpnOfUser = (u: User) => vpnOf(accounts, u.customer, ...u.workspaces);
+  const vpnOfUser = (u: User): VpnOf => ({ ...vpnOf(accounts, u.customer, ...u.workspaces), others: u.others.map((id) => ({ id, name: whose(known, id)?.mail ?? `a person, ${id.slice(0, 8)}` })) });
   // Before the accounts are there the same person could stand here twice, by the account and by the workspace.
   const ready = exit.data && (accounts.data || accounts.error);
   const e = ready ? exit.data! : null;
@@ -345,7 +345,7 @@ function StopTheCustomer({ of, name, path, onDone, onClose }: Asks & { of: User;
 function StopTheVpn({ of, name, path, onDone, onClose }: Asks & { of: VpnOf; name: string }) {
   const { busy, send } = useSend();
   const go = async (reason: string) => {
-    if (await send(() => stopEach(of.ids, (id) => browserApi().post(`${path}/vpn/${encodeURIComponent(id)}/stop`, { reason })))) onDone("The VPN of the customer is stopped. They read why.");
+    if (await send(() => stopEach(of.ids, (id) => browserApi().post(`${path}/vpn/${encodeURIComponent(id)}/stop`, { reason })))) onDone(saysStopped(of));
   };
   return (
     <Why

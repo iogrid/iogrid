@@ -232,6 +232,16 @@ describe("a customer whose VPN we stop", () => {
     }
   });
 
+  it("says before and after the lift when it may not be whole", async () => {
+    answers["/people/accounts"] = { accounts: [], more: true };
+    answers[`/vpn/customers/${WORKSPACE}/stop`] = { stopped: true, reason: "It sent spam", stopped_at: past(60) };
+    render(<OneCustomer id={WORKSPACE} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Let the VPN go on" }));
+    expect(screen.getByTestId("whom")).toHaveTextContent("It lets only this number, 51111111, go on. Their account is not on this page, so others of theirs can still be stopped.");
+    fireEvent.click(screen.getByRole("button", { name: "Let it go on" }));
+    expect(await screen.findByText("The VPN of this number goes on. Other numbers of theirs can still be stopped.")).toBeInTheDocument();
+  });
+
   it("is not shown as free while vpn-svc does not say", async () => {
     render(<OneCustomer id={PHONE} />);
     expect(await screen.findByText(/Not all of it could be loaded: vpn-svc does not answer/)).toBeInTheDocument();

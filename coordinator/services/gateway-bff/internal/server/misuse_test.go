@@ -33,6 +33,7 @@ func TestMisuse(t *testing.T) {
 	at := func(d time.Duration) string { return happened.Add(d).Format(time.RFC3339Nano) }
 	var seen, acts []string
 	var away, full string
+	known := `null`
 	held, about := false, `"address":"`+home+`","order":"`+order+`"`
 	service := func(name string) *httptest.Server {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +80,7 @@ func TestMisuse(t *testing.T) {
 					_, _ = io.WriteString(w, `{"orders":[{"id":"`+order+`"}],"more":false}`)
 					return
 				}
-				_, _ = io.WriteString(w, `{"orders":[],"more":false}`)
+				_, _ = io.WriteString(w, `{"orders":[],"more":false,"connections_known_since":`+known+`}`)
 			case strings.HasSuffix(path, unknown+"/stop"):
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = io.WriteString(w, `{"code":"not_found","message":"no such computer"}`)
@@ -161,7 +162,10 @@ func TestMisuse(t *testing.T) {
 	all := []string{named, addresses,
 		then("vpn", "/v1/vpn/operator/connections", mac, -30*time.Minute, time.Hour), then("workloads", "/operator/orders", mac, -30*time.Minute, time.Hour),
 		then("vpn", "/v1/vpn/operator/connections", shared, -time.Hour, 10*time.Minute), then("workloads", "/operator/orders", shared, -time.Hour, 10*time.Minute)}
-	full = shared
+	call("nothing is known of the proxy", "ADMIN", "GET", "/"+report+"/exit", "", 200, `"proxy_unsure":true`, all...)
+	known = `"` + at(-59*time.Minute) + `"`
+	call("part of it is not", "ADMIN", "GET", "/"+report+"/exit", "", 200, `"proxy_unsure":true`, all...)
+	full, known = shared, `"`+at(-time.Hour)+`"`
 	said := call("who it was", "ADMIN", "GET", "/"+report+"/exit", "", 200, `"order":{"id":"`+order+`"}`, all...)
 	var exit struct {
 		Forgotten, More bool
@@ -171,7 +175,7 @@ func TestMisuse(t *testing.T) {
 			Connections, Orders []json.RawMessage
 		}
 	}
-	if err := json.Unmarshal([]byte(said), &exit); err != nil || exit.Forgotten || exit.More || len(exit.Computers) != 2 ||
+	if err := json.Unmarshal([]byte(said), &exit); err != nil || strings.Contains(said, "proxy_unsure") || exit.Forgotten || exit.More || len(exit.Computers) != 2 ||
 		exit.Computers[0].ID != mac || len(exit.Computers[0].Connections) != 1 || exit.Computers[0].Orders == nil || exit.Computers[0].More ||
 		!exit.Computers[1].More || !exit.Computers[1].Removed {
 		t.Errorf("who it was: %v %s", err, said)
