@@ -61,15 +61,12 @@ object Notice {
         val connect = PendingIntent.getActivity(context, 3, MainActivity.connect(context), PendingIntent.FLAG_IMMUTABLE)
         val note = NotificationCompat.Builder(context, OFF_CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(R.string.vpn_is_off))
             .setContentText(context.getString(why?.title ?: R.string.tap_to_connect)).setContentIntent(connect).setAutoCancel(true)
-        clear(context)
-        manager.notify(OFF, note.build())
-    }
-
-    /** What a service has said last can outlive it, and Android lets nobody take that away. Another text in its place it takes. */
-    fun clear(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        manager.notify(ID, of(context, Report()))
-        manager.cancel(ID)
+        if (Vpn.running == null) {
+            // What a service has said last outlives it, and then only a service can take it away. Another text in its place Android takes.
+            manager.notify(ID, note.setSilent(true).build())
+            manager.cancel(ID)
+        }
+        manager.notify(OFF, note.setSilent(false).build())
     }
 
     fun on(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(OFF)

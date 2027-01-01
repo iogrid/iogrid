@@ -78,9 +78,9 @@ object Vpn {
 
     fun leave(context: Context) {
         running?.let { return it.leave(null) }
-        // After a fall the notification is there before the service is. That one reads this when it comes, and goes.
+        // After a fall the notification is there and the service is not. Only a service can take it away: one comes, and goes at once.
         Choices.of(context).isWanted = false
-        Notice.clear(context)
+        if (!TunnelService.start(context, TunnelService.END)) Notice.off(context)
     }
 
     /** Goes on where nobody has switched it off and nothing of it is there any more. */
@@ -223,10 +223,11 @@ class TunnelService : VpnService(), Ground {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0
         ServiceCompat.startForeground(this, Notice.ID, Notice.of(this, Vpn.report.value), type)
         // Without an order of a person: the app was ended and is started again, by Android or by the Keeper.
-        if ((intent == null || intent.action == AGAIN) && !choices.isWanted && !isAlwaysOn) {
+        val isLeftOver = (intent == null || intent.action == AGAIN) && !choices.isWanted && !isAlwaysOn
+        if (isLeftOver || intent?.action == END) {
             letGo()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         choices.isWanted = true
@@ -419,13 +420,16 @@ class TunnelService : VpnService(), Ground {
     companion object {
         const val GO = "io.iogrid.vpn.GO"
         const val AGAIN = "io.iogrid.vpn.AGAIN"
+        const val END = "io.iogrid.vpn.END"
 
         /** It goes on after a fall. false: Android does not let it start now. */
-        fun again(context: Context): Boolean = try {
-            context.startForegroundService(Intent(context, TunnelService::class.java).setAction(AGAIN))
+        fun again(context: Context) = start(context, AGAIN)
+
+        fun start(context: Context, action: String): Boolean = try {
+            context.startForegroundService(Intent(context, TunnelService::class.java).setAction(action))
             true
         } catch (error: IllegalStateException) {
-            Log.w("ioGrid", "Android does not let the VPN start again", error)
+            Log.w("ioGrid", "Android does not let the VPN start: $action", error)
             false
         }
 

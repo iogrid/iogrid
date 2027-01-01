@@ -39,12 +39,14 @@ class PhoneTest {
         return shadowOf(app).nextStartedService?.action
     }
 
-    /** After a fall the notification is there before the service is. */
-    @Test fun disconnectCountsWhileTheServiceIsNotThereYet() {
+    /** After a fall the notification is there and the service is not. Android lets only a service take it away. */
+    @Test fun disconnectCountsWhileTheServiceIsNotThere() {
         Choices.of(app).isWanted = true
         assertNull(Vpn.running)
+        shadowOf(app).clearStartedServices()
         EndReceiver().onReceive(app, Intent())
         assertFalse(Choices.of(app).isWanted)
+        assertEquals(TunnelService.END, shadowOf(app).nextStartedService?.action)
     }
 
     /** Both processes have ended at once: nobody of ours is there, and the last notification says "Protected". */
