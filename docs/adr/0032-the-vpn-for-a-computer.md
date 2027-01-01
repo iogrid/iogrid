@@ -209,6 +209,9 @@ without the VPN:
 | The network away for seven seconds, and back | it says so, and is on again at the same address |
 | The service ended by force | the own address for about two seconds, then it goes on by itself; the second time it stays off, with the own internet at once |
 | The person at the screen; another account; a service with few rights | may; may not; may not |
+| Another account that knocks without a pause, 5,300 times in all | the person at the screen is heard each time |
+| Another person sits down at the computer | the VPN goes off within seven seconds, and says why |
+| A network that gets a page to sign in, while the VPN is on | it says so after 26 seconds. Switched on in such a network: at once. After the sign-in the VPN is on within four seconds |
 | Off, and uninstall while it is on | routes, names, filters and cards as before, no driver and no file left but the number |
 
 Not tried: Windows 10 and 11 themselves, arm64, sleep and a real restart, a computer with two cards in use, a virtual machine, the disguise

@@ -39,9 +39,8 @@
                 <Control Id="Words" Type="ScrollableText" X="15" Y="54" Width="340" Height="150" Sunken="yes" TabSkip="no">
                     <Text SourceFile="words.rtf"/>
                 </Control>
-                <Control Id="Links" Type="Hyperlink" X="15" Y="213" Width="340" Height="12">
-                    <Text><![CDATA[<a href="https://iogrid.org/vpn#who-sees-what">Who sees what</a>     <a href="https://iogrid.org/terms">The terms of ioGrid</a>]]></Text>
-                </Control>
+                <Control Id="Links" Type="Hyperlink" X="15" Y="213" Width="340" Height="12"
+                         Text="&lt;a href=&quot;https://iogrid.org/vpn#who-sees-what&quot;&gt;Who sees what&lt;/a&gt;     &lt;a href=&quot;https://iogrid.org/terms&quot;&gt;The terms of ioGrid&lt;/a&gt;"/>
                 <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
             </Dialog>
 
