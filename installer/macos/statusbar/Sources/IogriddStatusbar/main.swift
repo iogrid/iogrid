@@ -170,7 +170,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         panel.close()
         let alert = NSAlert()
         alert.messageText = "Remove the VPN from this Mac?"
-        alert.informativeText = "This Mac goes back to its own connection. Only its number stays here, so that a paid month is not lost when you install the VPN again."
+        alert.informativeText = "This Mac goes back to its own connection. Only its number stays here: a month that is paid now goes on when you install the VPN again. For a later one you enter its code again. The device that paid shows it."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)

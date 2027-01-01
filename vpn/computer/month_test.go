@@ -275,6 +275,50 @@ func TestAMonthWithFiveDevices(t *testing.T) {
 	}
 }
 
+// The person chooses from the devices of one month while another one is in use. Only what they have seen can be taken
+// off, and it is taken off there.
+func TestADeviceOfAnotherMonth(t *testing.T) {
+	t.Parallel()
+	one, two := &paid{on: strings.Fields(fourOthers)}, &paid{on: []string{"6", "7", "8", "9", "10"}}
+	w := monthWorld(t, map[string]*paid{codeOne: one, codeTwo: two})
+	if _, err := w.client.Month(t.Context(), codeOne); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.client.Month(t.Context(), codeTwo); !errors.Is(err, MonthFull) {
+		t.Fatal(err)
+	}
+	// It is on the month in use, and nobody has shown it.
+	if _, err := w.client.MonthOff(t.Context(), fingerprint("device", "1")[:16]); !errors.Is(err, NotUnderstood) {
+		t.Error(err)
+	}
+	// Somebody asks with the one in use once more, and then takes off what they have seen before.
+	if _, err := w.client.Month(t.Context(), ""); err != nil {
+		t.Error(err)
+	}
+	if _, err := w.client.MonthOff(t.Context(), fingerprint("device", "7")[:16]); err != nil {
+		t.Error(err)
+	}
+	w.ours.mu.Lock()
+	defer w.ours.mu.Unlock()
+	if len(one.on) != 5 || len(two.on) != 4 || slices.Contains(two.on, "7") {
+		t.Errorf("%q %q", one.on, two.on)
+	}
+}
+
+// The service asks our server already, and that is slow. Whoever enters a code hears all the same how it went.
+func TestAnAnswerThatTakesLong(t *testing.T) {
+	t.Parallel()
+	w := monthWorld(t, map[string]*paid{codeOne: {}})
+	w.engine.asking.Lock()
+	go func() {
+		time.Sleep(quiet + time.Second)
+		w.engine.asking.Unlock()
+	}()
+	if s, err := w.client.Month(t.Context(), codeOne); err != nil || s.PaidUntil == "" {
+		t.Errorf("%+v %v", s, err)
+	}
+}
+
 // The free amount is used up, and since then another device has paid one more month.
 func TestTheNextMonthIsPaidByAnotherDevice(t *testing.T) {
 	t.Parallel()

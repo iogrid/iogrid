@@ -54,7 +54,8 @@ type Engine struct {
 
 	asking sync.Mutex // one question about what this computer has at a time. Before mu, and it may take long
 	joined time.Time  // when our server was last asked with the codes; needs asking
-	full   string     // a code with five devices: the person chooses one to take off; needs asking
+	// shown are the devices of months that were full, and the code of each: the person chooses one to take off. Needs asking.
+	shown map[string]string
 
 	// These are for the loop alone.
 	way       *way
@@ -99,7 +100,7 @@ func newEngine(s system, server, folder, version string, out *log.Logger) (*Engi
 	if m.aside != "" {
 		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
 	}
-	return &Engine{sys: s, ours: newServer(server, dialer(s)), gate: newGate(s, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m,
+	return &Engine{sys: s, ours: newServer(server, dialer(s)), gate: newGate(s, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m, shown: map[string]string{},
 		status: Status{Version: version, State: Off, Place: m.Place, MonthReason: m.MonthReason}, stop: func() {}}, nil
 }
 

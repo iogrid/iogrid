@@ -116,11 +116,13 @@ func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 		return Status{}, NoMonth
 	}
 	m, err := e.ours.month(ctx, e.memory.who, code, true)
-	if e.full = ""; err != nil {
-		if problem(err) == MonthFull {
-			e.full = code // the person chooses one to take off
-			return Status{}, Refusal{MonthFull, m.Devices}
+	if problem(err) == MonthFull {
+		for _, d := range m.Devices {
+			e.shown[d.ID] = code // the person chooses one to take off
 		}
+		return Status{}, Refusal{MonthFull, m.Devices}
+	}
+	if err != nil {
 		return Status{}, err
 	}
 	e.mu.Lock()
@@ -142,10 +144,7 @@ func (e *Engine) leaveMonth(ctx context.Context, device string) (Status, error) 
 	e.asking.Lock()
 	defer e.asking.Unlock()
 	if device != "" {
-		code := e.full
-		if code == "" {
-			code = e.codes()[0]
-		}
+		code := e.shown[device]
 		if code == "" {
 			return Status{}, NotUnderstood
 		}

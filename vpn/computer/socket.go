@@ -168,7 +168,9 @@ func (e *Engine) talk(ctx context.Context, c *caller) {
 			refuse(c)
 			return
 		}
-		if json.NewEncoder(c).Encode(e.answer(ctx, line)) != nil || err != nil || !c.waits(false) {
+		answer := e.answer(ctx, line)
+		_ = c.SetDeadline(time.Now().Add(quiet)) // our server may have taken the time of before
+		if json.NewEncoder(c).Encode(answer) != nil || err != nil || !c.waits(false) {
 			return
 		}
 	}

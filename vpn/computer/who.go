@@ -17,8 +17,8 @@ import (
 // who is this computer for our server: a number that it has made up itself, and its key. No name, no mail. The same as on
 // an iPhone (mobile/iphone/App/Identity.swift).
 type who struct {
-	Number string `json:"number"` // 16 digits
-	Key    []byte `json:"key"`    // of WireGuard
+	Number string `json:"number"`        // 16 digits
+	Key    []byte `json:"key,omitempty"` // of WireGuard
 }
 
 func newWho() (who, error) {
@@ -80,11 +80,26 @@ type memory struct {
 // memoryOf is the file in the folder of the service.
 func memoryOf(folder string) string { return filepath.Join(folder, "state.json") }
 
-// rest is what stays when the service is taken away: the number, and a paid month with it. The next service has them again, and is off.
+// rest is what stays when the service is taken away: the number alone. A month that is paid now belongs to it. For the
+// next month the code is needed again, and the device that has paid shows it.
 func rest(folder string) error {
 	if _, err := os.Stat(memoryOf(folder)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	m, err := remember(memoryOf(folder))
+	if err != nil {
+		return err
+	}
+	err = (&memory{who: who{Number: m.Number}, file: m.file}).save()
+	old, _ := filepath.Glob(m.file + ".*") // what could not be read at some time
+	for _, file := range old {
+		err = errors.Join(err, os.Remove(file))
+	}
+	return err
+}
+
+// switchedOff: the service stays, and is off when it starts.
+func switchedOff(folder string) error {
 	m, err := remember(memoryOf(folder))
 	if err != nil {
 		return err
@@ -96,14 +111,20 @@ func rest(folder string) error {
 func remember(file string) (*memory, error) {
 	m := &memory{file: file}
 	b, err := os.ReadFile(file)
+	number := ""
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return nil, err
 	default:
 		// Half a file is none: then it is a new computer, and the VPN works.
-		if json.Unmarshal(b, m) == nil && len(m.Number) == 16 && m.public() != nil {
+		isWhole := json.Unmarshal(b, m) == nil && len(m.Number) == 16
+		if isWhole && m.public() != nil {
 			return m, nil
+		}
+		if isWhole && len(m.Key) == 0 { // the VPN was taken away, and is here again
+			number = m.Number
+			break
 		}
 		*m = memory{file: file, aside: file + "." + time.Now().UTC().Format("20060102T150405")}
 		if err := os.Rename(file, m.aside); err != nil {
@@ -112,6 +133,9 @@ func remember(file string) (*memory, error) {
 	}
 	if m.who, err = newWho(); err != nil {
 		return nil, err
+	}
+	if number != "" {
+		m.Number = number
 	}
 	return m, m.save()
 }

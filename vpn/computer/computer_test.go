@@ -142,12 +142,24 @@ func TestWhatStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.On = true
-	if err := errors.Join(first.save(), rest(folder)); err != nil {
+	first.On, first.Place, first.For, first.Month, first.Before = true, "de-frankfurt", "501", codeOne, []string{codeTwo}
+	// One that could not be read, from an earlier time.
+	aside := memoryOf(folder) + ".20270101T000000"
+	if err := errors.Join(first.save(), os.WriteFile(aside, []byte(codeOne), 0o600), rest(folder)); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := remember(memoryOf(folder)); err != nil || again.Number != first.Number || again.On {
-		t.Error("it is another computer now, or on", err)
+	if b, err := os.ReadFile(memoryOf(folder)); err != nil || string(b) != `{"number":"`+first.Number+`"}` {
+		t.Errorf("more than the number stays: %s %v", b, err)
+	}
+	if all, err := os.ReadDir(folder); err != nil || len(all) != 1 {
+		t.Error(all, err)
+	}
+	again, err := remember(memoryOf(folder))
+	if err != nil || again.Number != first.Number || again.On || again.public() == nil || bytes.Equal(again.Key, first.Key) {
+		t.Error("it is another computer now, or on, or has its old key", err)
+	}
+	if once, err := remember(memoryOf(folder)); err != nil || !bytes.Equal(once.Key, again.Key) {
+		t.Error("the new key is not kept", err)
 	}
 }
 
