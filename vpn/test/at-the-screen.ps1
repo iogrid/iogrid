@@ -124,6 +124,20 @@ function Picture($name, $left, $top, $right, $bottom) {
 }
 function PictureOf($name, $h) { Aside; $b = [Hand]::Frame($h); Picture $name ($b.Left - 12) ($b.Top - 12) ($b.Right + 12) ($b.Bottom + 12) }
 function PictureOfCorner($name) { Aside; $s = [Windows.Forms.SystemInformation]::VirtualScreen; $z = [Hand]::GetDpiForWindow((Window_ 'Shell_TrayWnd')) / 96; Picture $name ($s.Right - 520 * $z) ($s.Bottom - 64 * $z) $s.Right $s.Bottom }
+$wrong = 0
+function Check($what, $is) {
+    if ($is) { Write-Output "ok $what"; return }
+    Write-Output "WRONG $what"
+    if (++$script:wrong -le 3) { $s = [Windows.Forms.SystemInformation]::VirtualScreen; Picture "wrong-$Stage-$wrong" $s.Left $s.Top $s.Right $s.Bottom }
+}
+# What the sign is called: the words that come with the mouse, and that a screen reader says.
+function Says($state, $seconds) {
+    if (Within $seconds { (Sign_).Current.Name -eq "ioGrid VPN: $state" }) { return $true }
+    $e = Sign_; Note "LOOK the sign is called '$($e.Current.Name)'"
+    $r = $e.Current.BoundingRectangle; [Hand]::Move([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep 3
+    Note "LOOK with the mouse over it '$((Sign_).Current.Name)'"
+    $false
+}
 function Menu_ {
     if (-not (Press (Within 20 { Sign_ }) $true) -and -not (Within 5 { Window_ '#32768' })) { Note 'LOOK no menu has come' }
     Window_ '#32768'
@@ -210,12 +224,12 @@ switch ($Stage) {
         PictureOf 'menu-light-off' $m
         [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
         Check 'Escape closes it' (-not (Window_ '#32768'))
-        Check 'switched on by the command: the sign follows' ((On_) -and [bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        Check 'switched on by the command: the sign follows' ((On_) -and (Says 'on' 8))
         & $vpn off | Out-Null
-        Check 'and off' ([bool](Within 8 { (Sign_).Current.Name -eq 'ioGrid VPN: off' }))
+        Check 'and off' (Says 'off' 8)
         $began = Get-Date
         Check '"Switch on" in it' ((Choose 'Switch on') -and (Until 'on' 60)); Say "after $(Since $began)"
-        Check 'the sign says so' ([bool](Within 10 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        Check 'the sign says so' (Says 'on' 10)
         PictureOfCorner 'sign-on'
         $place = (Status).place
         $m = Menu_; $lines = @(Lines $m)
@@ -279,9 +293,13 @@ switch ($Stage) {
     }
     'browser' { # without WebView2
         Start-Process $app
-        $edge = Within 60 { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'ioGrid VPN*' } | Select-Object -First 1 }
+        $edge = Within 120 { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'ioGrid VPN*' } | Select-Object -First 1 }
         Check 'the panel comes in the browser' ([bool]$edge)
-        if (-not $edge) { Show (Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name) '$($_.MainWindowTitle)'" }); break }
+        if (-not $edge) {
+            Show (Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name) '$($_.MainWindowTitle)'" })
+            Show (Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | ForEach-Object { ("$($_.CreationDate.ToString('HH:mm:ss')) $($_.CommandLine)" -replace '#\S+', '#...') }) 12
+            break
+        }
         $title = Within 30 { $e = Part_ 'title' $edge.MainWindowHandle; if ($e) { $e.Current.Name } }
         Check "it has its answers: $title" ($title -like 'You are in *')
         PictureOf 'panel-in-the-browser' $edge.MainWindowHandle

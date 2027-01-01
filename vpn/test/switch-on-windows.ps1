@@ -93,6 +93,7 @@ if ($where) { Rename-ItemProperty $runtime -Name EBWebView-away -NewName EBWebVi
 
 Part 'another sign-in'
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'ioGrid VPN' -Value "`"$app`" --sign"
+& $vpn off 2>&1 | Out-Null
 if (SignIn 'person' $word) { Stage 'second' 400 } else { Write-Output 'WRONG nobody could be signed in again' }
 
 Part 'taken away'
