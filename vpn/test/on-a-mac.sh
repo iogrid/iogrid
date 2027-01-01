@@ -202,7 +202,9 @@ checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port
 signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; sudo pfctl -X "$wants" 2>/dev/null; }
 page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
 checks_in
-check "it is on, and the hotel begins: it says so" comes 60 "connecting sign_in"; iogrid-vpn status
+# The network card stays the same, so only somebody who wants something finds the tunnel silent.
+{ for n in {1..30}; do curl -s -m 2 http://example.com/ >/dev/null; sleep 1; done; } & wants_out=$!
+check "it is on, and the hotel begins: it says so" comes 60 "connecting sign_in"; iogrid-vpn status; kill $wants_out 2>/dev/null
 check "the page of the hotel opens" page
 check "nothing of ours is in the firewall" is "$(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)" ""
 signs_in; check "signed in: it goes on by itself" comes 40 "on "
