@@ -40,6 +40,13 @@ function Keep([string]$context, [string]$text) {
     Say 'failure' $context "$sha"
 }
 Say 'pending' 'boot' "started again, $([DateTime]::UtcNow.ToString('HH:mm:ss'))"
+if (Test-Path C:\work) {
+    Say 'pending' 'now' "$(& C:\work\try\machine.ps1)"
+    Rename-Item C:\watch\seen.txt "seen-$([DateTime]::UtcNow.ToString('HHmmss')).txt"
+    & 'C:\Program Files\PowerShell\7\pwsh.exe' -NoProfile -ExecutionPolicy Bypass -File C:\work\try\after.ps1 *> C:\work\after.txt
+    Keep 'rounds' (Get-Content C:\work\rounds.txt, C:\work\after.txt -Tail 300 | Out-String)
+    return
+}
 Keep 'seen' (Get-Content "$at\seen.txt" -Tail 400 | Out-String)
 Keep 'events' (Get-WinEvent -FilterHashtable @{ LogName = 'System', 'Application'; StartTime = (Get-Date).AddMinutes(-20) } -MaxEvents 250 -ErrorAction SilentlyContinue |
         ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) $("$($_.Message)" -replace '\s+', ' ')" } | Out-String -Width 500)

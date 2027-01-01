@@ -1,6 +1,6 @@
 # One round: what the job .msi of installer-ci.yml does after the build, with an end for each msiexec.
 param([int]$Round)
-$env:SAYS = "$($Round -le 2)".ToLower()
+$env:SAYS = "$($Round -le 1)".ToLower()
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\watch.ps1"
 New-Item -ItemType Directory -Force logs | Out-Null
