@@ -59,6 +59,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private lazy var panel: PanelHost = PanelHost { [unowned self] in
         Panel(vpn: vpn, today: today, ways: PanelWays(
             earn: { NSWorkspace.shared.open(URL(string: "https://iogrid.org/providers")!); self.panel.close() },
+            signIn: { NSWorkspace.shared.open(VPNTrouble.signInPage); self.panel.close() },
             press: { item in
                 self.panel.close()
                 if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
@@ -149,17 +150,27 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    /// Without its sign nobody could switch it off, so it ends with it.
     @objc private func quitVPN(_ sender: Any?) {
-        vpn.leaveNow()
-        NSApp.terminate(nil)
+        if canLeaveVPN() { NSApp.terminate(nil) }
+    }
+
+    /// Without its sign nobody could switch it off, so it ends with it, and the sign stays when that fails.
+    private func canLeaveVPN() -> Bool {
+        if vpn.leaveNow() { return true }
+        let alert = NSAlert()
+        alert.messageText = "The VPN did not go off"
+        alert.informativeText = "It does not answer, and may still be on. Without this sign you could not switch it off. Try again in a minute."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Quit anyway")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     @objc private func removeVPN(_ sender: Any?) {
         panel.close()
         let alert = NSAlert()
         alert.messageText = "Remove the VPN from this Mac?"
-        alert.informativeText = "This Mac goes back to its own connection. Only its number stays here, so that a paid month is not lost when you install the VPN again."
+        alert.informativeText = "This Mac goes back to its own connection. Only its number stays here: a month that is paid now goes on when you install the VPN again. For a later one you enter its code again. The device that paid shows it."
         alert.addButton(withTitle: "Remove")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
@@ -243,12 +254,12 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         return menu
     }
 
-    /// The sign at the top of the screen: filled while the VPN is on, and beside it what is left to do.
+    /// The sign at the top of the screen, and beside it what is left to do.
     private func showSign(_ beside: String) {
         guard let button = statusItem?.button else { return }
-        let isOn = hasVPN && vpn.status?.state == .on
-        let words = !hasVPN ? "iogrid" : isOn ? "ioGrid VPN: on" : "ioGrid VPN: off"
-        let image = NSImage(systemSymbolName: isOn ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle", accessibilityDescription: words)
+        let sign = VPNSign(hasVPN ? vpn.status : nil)
+        let words = hasVPN ? sign.words : "iogrid"
+        let image = NSImage(systemSymbolName: sign.picture, accessibilityDescription: words)
         image?.isTemplate = true
         button.image = image
         button.toolTip = words
@@ -410,7 +421,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     }
 
     @objc private func quitDaemon(_ sender: Any?) {
-        if hasVPN { vpn.leaveNow() }
+        guard !hasVPN || canLeaveVPN() else { return }
         service.async {
             // Into the log of the LaunchAgent.
             switch IogriddIPC.ask("quit") {

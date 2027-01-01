@@ -2,7 +2,6 @@ package computer
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -12,10 +11,14 @@ const (
 	// command is what people and menus call. The system starts the other one: on many Macs /usr/local/bin belongs to a
 	// person (Homebrew), and what they can change must not run as the system.
 	command = "/usr/local/bin/iogrid-vpn"
-	program = "/Library/PrivilegedHelperTools/io.iogrid.vpn"
+	program = Program
 	job     = "io.iogrid.vpn"
 	plist   = "/Library/LaunchDaemons/" + job + ".plist"
 	journal = "/var/log/iogrid-vpn.log"
+	// Program is what an administrator calls to take the service away.
+	Program = "/Library/PrivilegedHelperTools/io.iogrid.vpn"
+	// Socket is where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there.
+	Socket = "/var/run/iogrid-vpn.sock"
 	// Folder keeps the number of this computer.
 	Folder = "/Library/Application Support/iogrid-vpn"
 )
@@ -35,9 +38,8 @@ const description = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `
 
-var errNotRoot = errors.New("only an administrator can do that: sudo iogrid-vpn ...")
-
-// Install makes this program a service of the system and starts it. Over an older one it is an update.
+// Install makes this program a service of the system and starts it. Over an older one it is an update. When the new one
+// does not run, the network is as it is without a VPN.
 func Install() error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
@@ -60,76 +62,72 @@ func Install() error {
 	if err := os.WriteFile(plist, []byte(description), 0o644); err != nil {
 		return err
 	}
-	if err := stop(); err != nil {
-		return err
+	if err = stop(); err == nil {
+		err = start()
 	}
-	return run("", "/bin/launchctl", "bootstrap", "system", plist)
+	if err == nil {
+		return nil
+	}
+	// The old one may have died with its rules still in the firewall, and then this computer has no internet.
+	if no := putBack(); no != nil {
+		return errors.Join(err, no, errors.New("the network is not as it was. Restart the computer"))
+	}
+	return errors.Join(err, errors.New("this computer is on its own connection"))
 }
 
-// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it loses what is
-// left of a paid month.
+// putBack does what the service does when it ends, for one that could not.
+func putBack() error {
+	s, err := thisSystem(Folder)
+	if err != nil {
+		return err
+	}
+	return s.release()
+}
+
+// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it too loses what
+// is left of a paid month.
 func Uninstall(forget bool) error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
 	}
 	if err := stop(); err != nil {
-		return err
+		return errors.Join(err, putBack())
 	}
-	// It has put everything back when it ended. If it could not, this does.
-	s, err := thisSystem(Folder)
-	if err == nil {
-		err = s.release()
+	if err := putBack(); err != nil {
+		// The rules of the firewall may still stand, and without this program nobody would take them away. The service goes
+		// on trying.
+		return errors.Join(errors.New("the network is not as it was yet, so the VPN stays on this computer, switched off; try again"), err, switchedOff(Folder), start())
 	}
-	err = errors.Join(err, removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
+	err := errors.Join(removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
 	if forget {
 		return errors.Join(err, os.RemoveAll(Folder))
 	}
 	return errors.Join(err, rest(Folder))
 }
 
-// stop waits until the service has ended.
+// start has to ask more than once: for a moment after the end of a service macOS may refuse to start it again.
+func start() (err error) {
+	for range 10 {
+		if err = run("", "/bin/launchctl", "bootstrap", "system", plist); err == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return err
+}
+
+// stop waits until the service has ended. After 20 seconds macOS ends one that does not end by itself.
 func stop() error {
 	target := "system/" + job
 	if run("", "/bin/launchctl", "print", target) != nil {
 		return nil // there is none
 	}
 	err := run("", "/bin/launchctl", "bootout", target)
-	for range 100 {
+	for range 150 {
 		if run("", "/bin/launchctl", "print", target) != nil {
 			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	return errors.Join(errors.New("the service does not end"), err)
-}
-
-func removed(file string) error {
-	if err := os.Remove(file); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-// copyTo puts a program there in one step: the old one may be running.
-func copyTo(to, from string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
-	}
-	out, err := os.CreateTemp(filepath.Dir(to), ".new-*")
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Chmod(0o755), out.Close()); err == nil {
-		err = os.Rename(out.Name(), to)
-	}
-	if err != nil {
-		return errors.Join(err, os.Remove(out.Name()))
-	}
-	return nil
 }

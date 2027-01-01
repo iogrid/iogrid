@@ -46,6 +46,8 @@ pub(crate) struct Limits {
     pub(crate) check: Duration,
     /// Between two looks at its cable and its lid.
     pub(crate) power: Duration,
+    /// Between two looks at its VPN while something runs in a virtual machine.
+    pub(crate) vpn: Duration,
     /// Between two looks at the free space while a build or a job runs. A build can write
     /// more than a GB in a second.
     pub(crate) space: Duration,
@@ -90,6 +92,7 @@ impl Default for Limits {
             poll: Duration::from_secs(10),
             check: Duration::from_secs(60),
             power: Duration::from_secs(30),
+            vpn: Duration::from_secs(3),
             space: Duration::from_secs(1),
             look: Duration::from_secs(5),
             again: Duration::from_secs(60),
@@ -135,12 +138,29 @@ pub(crate) enum NotReady {
     /// It is getting ready by itself: an image is on its way.
     Preparing(String),
     Trouble(String),
+    /// See [`mac::has_vpn`].
+    VpnIsOn,
 }
+
+/// What others hear while the owner's VPN is on. That he uses one is his own business.
+pub(crate) const NO_INTERNET: &str = "a virtual machine has no internet on this Mac now";
 
 impl NotReady {
     pub(crate) fn why(&self) -> &str {
         match self {
             Self::Preparing(why) | Self::Trouble(why) => why,
+            Self::VpnIsOn => {
+                "the VPN of this Mac is on, and a virtual machine has no internet then; \
+                 it goes on when you switch the VPN off"
+            }
+        }
+    }
+
+    /// The same for the service and the customer.
+    pub(crate) fn for_others(&self) -> &str {
+        match self {
+            Self::VpnIsOn => NO_INTERNET,
+            other => other.why(),
         }
     }
 }
@@ -155,6 +175,7 @@ impl From<NotReady> for String {
     fn from(why: NotReady) -> Self {
         match why {
             NotReady::Preparing(why) | NotReady::Trouble(why) => why,
+            NotReady::VpnIsOn => why.why().into(),
         }
     }
 }

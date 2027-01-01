@@ -15,8 +15,14 @@ sentences and the places of the iPhone app; `Place.swift` and `land.bin` are its
 shows what the service says, never what was clicked. Where `iogridd` is as well, what the menu below shows stands
 under the VPN in the same panel.
 
+Below the amount is the way to a page for a paid month of another device: a field for its code, who uses the month when it is
+full, and "Take this Mac off". The code goes to the service and stays there; this app keeps it nowhere. Nobody can pay here.
+
+In a network that wants a sign-in first, as in a hotel, the panel says "Not protected now" and has a button for the page of that
+network. The service goes on by itself after that.
+
 The app talks to the service over `/var/run/iogrid-vpn.sock`, one line of JSON each way (`VPN.swift`): `status`, `places`,
-`on` with a place, `off`.
+`on` with a place, `off`, `month` with a code, `month-off`.
 
 `installer/test/mac-menu.sh` builds and tests it on a Mac against a stand-in for the service (`../vpn/stand-in.swift`), and
 paints every state of the panel into `build/pictures`.
