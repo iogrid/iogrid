@@ -47,7 +47,7 @@ spec:
           # admin-ci pushed (sha-d85e56b). The admin-ci.yml deploy-bot
           # step that should auto-bump this on each main push is a
           # separate gap tracked in the same fix.
-          image: harbor.openova.io/iogrid/admin@sha256:dbc1760779a57b1b24e70fee0131d1f3362041684f48a1985299c7802146b7f6
+          image: harbor.openova.io/iogrid/admin@sha256:b4e2e602df79b927851a263a030f45e0dd1d94337828c33a6ef87e2dd9d2f0b6
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
