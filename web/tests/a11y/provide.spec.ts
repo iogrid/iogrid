@@ -78,6 +78,8 @@ const ROUTES: Array<{ path: string; label: string }> = [
   { path: "/vpn?on=linux", label: "vpn on linux" },
   { path: "/providers", label: "owners of a computer" },
   { path: "/soon/vpn", label: "vpn elsewhere" },
+  // Always dark, also for whoever has chosen Day: the browser of this test asks for light.
+  ...["/terms", "/privacy", "/legal/mobile-eula", "/legal/mobile-privacy", "/help", "/prices", "/today", "/phone"].map((path) => ({ path, label: path })),
 ];
 
 for (const route of ROUTES) {
