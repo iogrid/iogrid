@@ -37,6 +37,7 @@ export function after(to: string): string {
   if (under("/programs")) return "Then you are at your programs.";
   if (under("/show")) return "Then you show your app to others.";
   if (under("/use/vpn")) return "Then your iPhone gets its way through your own home.";
+  if (under("/balance/vpn")) return "Then you get your month of the VPN.";
   if (under("/balance")) return "Then you see your balance.";
   if (under("/connect/app")) return "Then you see what the program asks for.";
   if (under("/connect")) return "Then we connect this Mac.";

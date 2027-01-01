@@ -2,6 +2,7 @@
 # Builds the .deb and the .rpm for one processor. Needs nfpm and envsubst.
 #
 #   build.sh <version> <amd64|arm64> <iogridd file> <output folder>
+#   build.sh <version> <amd64|arm64> <iogrid-vpn file> <output folder> vpn
 set -euo pipefail
 
 version=$1
@@ -9,6 +10,7 @@ arch=$2
 bin=$(realpath "$3")
 mkdir -p "$4"
 out=$(realpath "$4")
+which=${5:-}
 cd "$(dirname "$0")"
 
 case "$arch" in
@@ -20,10 +22,20 @@ esac
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sh ../install.sh user-unit >"$work/iogridd.service"
-export IOGRID_VERSION=$version IOGRID_ARCH=$arch IOGRID_BIN=$bin IOGRID_UNIT=$work/iogridd.service
+case "$which" in
+    "")
+        name=iogrid config=nfpm.yaml
+        sh ../install.sh user-unit >"$work/unit"
+        ;;
+    vpn)
+        name=iogrid-vpn config=vpn/nfpm.yaml
+        cp ../../vpn/computer/iogrid-vpn.service "$work/unit"
+        ;;
+    *) echo "no such package: $which" >&2; exit 2 ;;
+esac
+export IOGRID_VERSION=$version IOGRID_ARCH=$arch IOGRID_BIN=$bin IOGRID_UNIT=$work/unit
 # nfpm does not fill in variables in every field itself.
-envsubst <nfpm.yaml >"$work/nfpm.yaml"
+envsubst <"$config" >"$work/nfpm.yaml"
 
-nfpm pkg --config "$work/nfpm.yaml" --packager deb --target "$out/iogrid-linux-$arch.deb"
-nfpm pkg --config "$work/nfpm.yaml" --packager rpm --target "$out/iogrid-linux-$rpm_arch.rpm"
+nfpm pkg --config "$work/nfpm.yaml" --packager deb --target "$out/$name-linux-$arch.deb"
+nfpm pkg --config "$work/nfpm.yaml" --packager rpm --target "$out/$name-linux-$rpm_arch.rpm"

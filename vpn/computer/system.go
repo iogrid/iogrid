@@ -28,13 +28,23 @@ type system interface {
 	release() error
 	// changes says something whenever the network of the computer may be another one.
 	changes(context.Context) <-chan struct{}
+	// account is who is at the other end of this connection, in the system's own words, or "" when it does not say. It
+	// asks nobody but the kernel, because everybody waits for it.
+	account(net.Conn) string
 	// mayAsk: whoever is at the other end of this connection sits at this computer, or is its administrator.
-	mayAsk(*net.UnixConn) bool
+	mayAsk(net.Conn) bool
 	// boot names the present run of the system: another one after each restart of the computer.
 	boot() string
 	// zone is the time zone that is set here, like "Europe/Zurich", and the file with where the zones are.
 	zone() (name, list string)
 }
+
+// sitter is a system that knows whom the screen belongs to now. Empty: nobody, as while somebody signs in.
+type sitter interface{ sits() string }
+
+// doorkeeper is a system that gives the file of the socket to whoever sits at the screen, and then lets nobody else but root
+// connect to it. Where any account may knock, one that does nothing else keeps everybody from being heard.
+type doorkeeper interface{ opens(socket string) error }
 
 // card is a network card, and the router behind it. Some have none: another VPN, a modem.
 type card struct {

@@ -18,6 +18,7 @@ import { useSettled } from "@/lib/use-settled";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { sumOf, useWallet } from "@/lib/wallet";
+import { Title } from "./title";
 
 const PATH = "/api/v1/customer/billing/sends";
 /** How often the page looks while something is on its way: often at first, then less. */
@@ -94,21 +95,6 @@ export function SendPage({ person = "" }: { /** The id of whoever is signed in. 
       </section>
       <Foot />
     </main>
-  );
-}
-
-/** With another step comes another heading, and whoever hears the page goes on there. */
-function Title({ children }: { children: string }) {
-  const ref = React.useRef<HTMLHeadingElement>(null);
-  const before = React.useRef(children);
-  React.useEffect(() => {
-    if (before.current !== children) ref.current?.focus();
-    before.current = children;
-  }, [children]);
-  return (
-    <h1 ref={ref} tabIndex={-1} className="outline-none">
-      {children}
-    </h1>
   );
 }
 

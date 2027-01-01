@@ -312,6 +312,7 @@ impl Poller {
                 answer = async {
                     ticker.tick().await;
                     self.runner.look_at_power().await;
+                    self.runner.look_at_vpn().await;
                     self.check().await;
                     self.stay_awake();
                     tokio::select! {
@@ -329,6 +330,7 @@ impl Poller {
             };
             // It may have slept since it asked.
             self.runner.look_at_power().await;
+            self.runner.look_at_vpn().await;
             match answer {
                 Ok(answer) => self.take(answer),
                 Err(e) => tracing::warn!(error = %e, "no answer to the poll, trying again"),
@@ -388,7 +390,7 @@ impl Poller {
             }
             self.check_at = Instant::now();
         }
-        let paused = self.runner.why_none().map(String::from);
+        let paused = self.runner.why_no_builds().map(String::from);
         let home_known = self.runner.tart.images.outside.for_a_build().is_ok();
         if (&paused, home_known) != (&self.paused, self.home_known) {
             (self.paused, self.home_known) = (paused, home_known);
@@ -529,7 +531,7 @@ impl Poller {
             let why = match problem {
                 // The customer reads that a Mac is being prepared (ADR 0003 section 3).
                 NotReady::Preparing(why) => format!("preparing: {why}"),
-                NotReady::Trouble(why) => why,
+                other => other.for_others().into(),
             };
             query.push(("cannot_build", why));
         }
@@ -549,7 +551,7 @@ impl Poller {
     /// a question open for some seconds when it has nothing for this Mac, and would give it an
     /// order meanwhile.
     async fn is_paused_or_goes_on(&self) {
-        while self.runner.why_none().is_some() == self.paused.is_some() {
+        while self.runner.why_no_builds().is_some() == self.paused.is_some() {
             tokio::time::sleep(LOOKS_FOR_A_PAUSE).await;
         }
     }
