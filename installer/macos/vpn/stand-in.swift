@@ -5,8 +5,9 @@
 //
 //   swiftc stand-in.swift -o iogrid-vpn
 //   iogrid-vpn serve [--socket <path>]      "us-ohio" is a place where nobody is there. Each code of 20 letters is that
-//                                           of a paid month; five devices use the one that begins with F. The
-//                                           signal USR1 brings another person to the screen, and the next one you again
+//                                           of a paid month; five devices use the one that begins with F, and the
+//                                           month of the one that begins with E is over. The signal USR1 brings
+//                                           another person to the screen, and the next one you again
 //   sudo iogrid-vpn install | uninstall
 
 import Foundation
@@ -30,7 +31,7 @@ var state = "off", place = "", since = "", reason = ""
 var arrives = Date.distantFuture
 /// Who uses the paid month besides this Mac.
 var others = ["iphone", "ipad", "windows", "android", "linux"].enumerated().map { ["device": "\($0)a5e00", "kind": $1, "this": false] as [String: Any] }
-var hasMonth = false
+var hasMonth = false, isOver = false
 var isAnotherPerson = false
 
 func status() -> [String: Any] {
@@ -43,7 +44,7 @@ func status() -> [String: Any] {
     }
     return ["state": state, "place": place, "since": since, "reason": reason, "used_bytes": 912_680_550, "free_bytes": 2_147_483_648,
             "paid_until": hasMonth ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(20 * 86400)) : "",
-            "devices": hasMonth ? others.count + 1 : 0, "month_reason": "", "version": "stand-in"]
+            "devices": hasMonth ? others.count + 1 : 0, "month_reason": isOver ? "month_over" : "", "version": "stand-in"]
 }
 
 func answer(_ line: Data) -> [String: Any] {
@@ -61,9 +62,11 @@ func answer(_ line: Data) -> [String: Any] {
         let code = (order["code"] ?? "").filter { $0 != "-" }
         guard code.count == 20 else { return ["error": "no_month"] }
         if code.hasPrefix("F"), others.count == 5 { return ["error": "month_full", "devices": others] }
+        isOver = code.hasPrefix("E")
+        if isOver { return ["error": "month_over"] }
         hasMonth = true
     case "month-off":
-        if let device = order["device"] { others.removeAll { $0["device"] as? String == device } } else { hasMonth = false }
+        if let device = order["device"] { others.removeAll { $0["device"] as? String == device } } else { (hasMonth, isOver) = (false, false) }
     default: return ["error": "not_understood"]
     }
     return status()
