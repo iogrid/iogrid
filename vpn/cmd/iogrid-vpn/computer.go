@@ -18,8 +18,8 @@ var version = "dev"
 
 const computerUsage = `
   iogrid-vpn on [place] [--yes]
-                               everything of this computer goes out at another one of ioGrid. Over ssh it asks
-                               first, because that connection ends then; with --yes it does not
+                               everything of this computer goes out at another one of ioGrid. When somebody is
+                               here over ssh it asks first, because that connection ends; with --yes it does not
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
@@ -63,7 +63,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	switch args[0] {
 	case "on":
 		if !isYes {
-			if err := agree(ctx, c, "/proc", os.Stdin, os.Stderr); err != nil {
+			if err := agree(ctx, c, signs{"/proc", loginctl}, os.Stdin, os.Stderr); err != nil {
 				return true, err
 			}
 		}
