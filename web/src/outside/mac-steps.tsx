@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { MAC_USES_MONTH } from "@/content/products";
 import { ButtonLink, Row, Rows } from "@/design";
 import { MAC_STEPS } from "@/lib/vpn";
 import { MacPicture } from "./pictures";
@@ -31,6 +32,9 @@ export const MacSteps = () => (
     <div className="two mt-7">
       <h3 className="h2">Once it is there.</h3>
       <Rows>
+        {MAC_USES_MONTH ? (
+          <Row title="Use your month here" more="Click the sign, choose “I have a month on another device”, and paste the code of your month." />
+        ) : null}
         <Row title="You can take it away again" more="Click the sign, then the three dots, then “Remove the VPN from this Mac…”." />
         <Row
           title="If this Mac shares"

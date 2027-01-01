@@ -69,6 +69,19 @@ describe("the connection of a visitor", () => {
     format.mockRestore();
   });
 
+  it("says nothing on a line that is closing: no question, and nothing that he does", () => {
+    last().onopen!();
+    last().onmessage!(state);
+    const said = [...last().sent];
+    last().readyState = 2; // the relay has said goodbye, and the page has not heard of it yet
+    c.send({ t: "touch", phase: "down", x: 1, y: 2, id: 0 });
+    c.send({ t: "end" });
+    c.doubt();
+    vi.advanceTimersByTime(300);
+    expect(last().sent).toEqual(said);
+    expect(Socket.all).toHaveLength(1);
+  });
+
   it("connects again, slower each time, and at once when the network is back", () => {
     vi.spyOn(Math, "random").mockReturnValue(1);
     for (const [i, wait] of [500, 1000, 2000, 4000, 8000, 8000].entries()) {

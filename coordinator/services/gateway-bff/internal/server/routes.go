@@ -175,6 +175,8 @@ func Mount(deps Deps) func(chi.Router) {
 			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
 				r.Method(method, "/me/leaving", http.HandlerFunc(api.Leaving))
 			}
+			r.Get("/me/wishes", api.MyWishes)
+			r.Delete("/me/wishes/{what}", api.MyWishes)
 			// PUT /me/preferred-landing-role — EPIC #422 /welcome
 			// picker. JSON forward to identity-svc's chi route via the
 			// service-token shim. Identity-svc owns the enum-cast

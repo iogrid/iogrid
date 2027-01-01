@@ -6,19 +6,21 @@ import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { VPN } from "@/content/products";
-import { atMost, Button, ButtonLink, CodeLine, Decide, Device, Foot, Input, Row, Rows, Sheet, Still } from "@/design";
+import { atMost, Button, ButtonLink, CodeLine, Decide, Foot, Input, Row, Rows, Sheet, Still } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
 import { qrPath, SIZE } from "@/lib/install/qr";
-import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, MOST, newCode, onMonth, paidWith, pictured, readMonth, typed, type Month } from "@/lib/month";
+import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, MOST, newCode, onMonth, paidWith, pictured, readMonth, running, typed, type Month } from "@/lib/month";
 import { signedOut } from "@/lib/signed-out";
 import { useLate } from "@/lib/use-late";
 import { useSettled } from "@/lib/use-settled";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
+import type { Here } from "@/lib/vpn";
 import { isStopped, useWallet } from "@/lib/wallet";
 import { give } from "./file";
 import { useShop } from "./shop";
 import { Title } from "./title";
+import { UseIt, useWorks, worksOn, WorksToday, type Works } from "./works";
 
 const MONTHS = "/api/v1/customer/billing/vpn-months";
 const GRID = 1_000_000_000n;
@@ -54,10 +56,11 @@ async function count(workspace: string, { code, paid }: Month): Promise<number> 
  * Buys a month of the VPN from the balance, in steps: what one gets, the code, and only when somebody has it safe the
  * button that pays. The code is in this browser before it is paid, and the same month always has the same fingerprint: so
  * a second press, a closed window or a lost answer stays one month, and its code is there. `person`: who is signed in.
- * `mac`: a Mac can use a month.
+ * `mac`: a Mac can use a month. `device`: what the request said is in front of him.
  */
-export function BuyMonth({ person, mac }: { person: string; mac: boolean }) {
+export function BuyMonth({ person, mac, device }: { person: string; mac: boolean; device: Here | null }) {
   const { id, all, error } = useWorkspace();
+  const works = useWorks(mac, device);
   // This page has a policy of its own (src/middleware.ts), and a browser takes one only with a page that it loads. So a link
   // away from here loads the next page too, instead of changing what is in this one.
   React.useEffect(() => {
@@ -69,7 +72,7 @@ export function BuyMonth({ person, mac }: { person: string; mac: boolean }) {
   }, []);
   if (!id) return <Page>{error ? <WorkspaceNotice error={error} /> : <p className="soft">One moment.</p>}</Page>;
   const place = monthPlace(person, id);
-  return <Mine key={place} place={place} workspace={id} team={all.find((w) => w.id === id && !w.own)?.name} mac={mac} />;
+  return <Mine key={place} place={place} workspace={id} team={all.find((w) => w.id === id && !w.own)?.name} works={works} />;
 }
 
 /** `news`: what has just happened. `decides`: a phone shows the button at its lower edge, and nothing else there. */
@@ -97,7 +100,7 @@ function Page({ title = TITLE, news = "", decides, children }: { title?: string;
 }
 
 /** `team`: whose balance pays, when it is not his own. */
-function Mine({ place, workspace, team, mac }: { place: string; workspace: string; team?: string; mac: boolean }) {
+function Mine({ place, workspace, team, works }: { place: string; workspace: string; team?: string; works: Works[] }) {
   const { shop, failed, again } = useShop(workspace);
   const { balance, own, again: readBalance } = useWallet();
   const link = useWorkspaceLink();
@@ -283,7 +286,7 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
   if (month?.paid) {
     return (
       <Page title={isOver(month) ? "Your month may be over." : "Your month is paid."} news={news}>
-        <Paid month={month} mac={mac} remove={onItsWay ? undefined : remove}>
+        <Paid month={month} works={works} remove={onItsWay ? undefined : remove}>
           {unknown?.sent ? (
             <>
               <h2 className="h3">One month more</h2>
@@ -398,10 +401,27 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
   ) : null;
 
   if (!month) {
+    // Paid from this balance with a code that is not in this browser: nobody shall pay a second one because of that.
+    const elsewhere = running(null, balance?.books.lines ?? []) ? (
+      <p data-testid="elsewhere">
+        <b>A month is paid from {from} already.</b> Its code is in the browser that paid it. Open this page there, or enter the code here.
+      </p>
+    ) : null;
+    const enter = (
+      <Button look="word" busy={busy} onClick={() => setEnters(true)}>
+        I have a code already
+      </Button>
+    );
     if (!buys) {
       return (
         <Page news={news}>
-          {few && !stopped ? <Today mac={mac} /> : null}
+          {elsewhere ? (
+            <div style={{ marginBottom: 28 }}>
+              {elsewhere}
+              {enter}
+            </div>
+          ) : null}
+          {few && !stopped ? <WorksToday works={works} /> : null}
           {no}
         </Page>
       );
@@ -409,8 +429,9 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
     return (
       <Page decides news={news}>
         <div className="two">
-          <Offer mac={mac} />
+          <Offer works={works} />
           <div className="card">
+            {elsewhere ? <div style={{ marginBottom: 20 }}>{elsewhere}</div> : null}
             {costs}
             <Decide {...sum}>
               <Button wide busy={busy} onClick={make}>
@@ -420,11 +441,7 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
             <p className="small" style={{ marginTop: 12 }}>
               First you get the code of your month. Nothing is paid yet.
             </p>
-            <p style={{ marginTop: 14 }}>
-              <Button look="word" busy={busy} onClick={() => setEnters(true)}>
-                I have a code already
-              </Button>
-            </p>
+            <p style={{ marginTop: 14 }}>{enter}</p>
           </div>
         </div>
       </Page>
@@ -438,6 +455,9 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
           {buys ? (
             <>
               {costs}
+              <p className="soft" style={{ marginTop: 8 }} data-testid="works">
+                {worksOn(works)}
+              </p>
               <Decide {...sum}>
                 {month.kept ? (
                   <Still ready={ready}>
@@ -493,20 +513,13 @@ function why(e: unknown): string {
   }
 }
 
-/** What can use a month today. It stands before the payment, and before somebody buys GRID for it. */
-const Today = ({ mac }: { mac: boolean }) => (
-  <p className="mb-4" data-testid="today">
-    Today a month works on the iPhone with the ioGrid app, which is by invitation{mac ? ", and on the Mac" : ""}. {mac ? "" : "Mac, "}
-    Windows, Android and Linux follow.
-  </p>
-);
-
-const Offer = ({ mac }: { mac: boolean }) => (
+const Offer = ({ works }: { works: Works[] }) => (
   <div>
-    <p className="lead mb-3">Go online from another country, as much as you like.</p>
-    <Today mac={mac} />
+    <p className="lead mb-5">Go online from another country, as much as you like.</p>
+    <WorksToday works={works} />
+    <h2 className="h3 mt-6">What you get</h2>
     <Rows label="What you get">
-      <Row title="Five devices at the same time" more={mac ? "Your iPhones and your Macs, all with one code." : "All with one code."} />
+      <Row title="Five devices at the same time" more="All with one code." />
       <Row title="No limit" more={`Without a month each device has ${VPN.freeGB} GB for free.`} />
       <Row title="30 days" more="They begin when the first device uses the code, and not when you pay." />
       <Row title="It does not renew itself" more="When it is over, nothing more is taken. One month more is up to you." />
@@ -688,7 +701,7 @@ function Enter({ workspace, back, found }: { workspace: string; back: () => void
 }
 
 /** `remove`: not there while nobody may take the code out. */
-function Paid({ month, mac, remove, children }: { month: Month; mac: boolean; remove?: () => void; children: React.ReactNode }) {
+function Paid({ month, works, remove, children }: { month: Month; works: Works[]; remove?: () => void; children: React.ReactNode }) {
   const picture = qrPath(pictured(month.code));
   const one = month.paid === 1;
   return (
@@ -711,28 +724,7 @@ function Paid({ month, mac, remove, children }: { month: Month; mac: boolean; re
         </div>
         <div>
           <h2 className="h3">Now use it on up to five devices</h2>
-          <Rows>
-            <Row
-              picture={<Device os="ios" />}
-              title="iPhone"
-              more="Open ioGrid, then the wallet, and choose “I have a month on another device”. Scan the picture, or paste the code."
-            >
-              <ButtonLink look="word" href="/vpn#devices" about="for the iPhone">
-                Get the app
-              </ButtonLink>
-            </Row>
-            {mac ? (
-              <Row
-                picture={<Device os="mac" />}
-                title="Mac"
-                more="Click the sign of ioGrid at the top of the screen, and choose “I have a month on another device”. Paste the code."
-              >
-                <ButtonLink look="word" href="/vpn#mac" about="for the Mac">
-                  Get the app
-                </ButtonLink>
-              </Row>
-            ) : null}
-          </Rows>
+          <UseIt works={works} />
           <p className="soft" style={{ marginTop: 14 }}>
             Each device then shows until when your month runs.
           </p>
