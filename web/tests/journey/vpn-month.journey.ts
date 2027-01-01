@@ -127,7 +127,7 @@ test("from the page of the VPN he signs in, and buys the GRID that he needs", as
   await expect(page.getByText("Then you get your month of the VPN.")).toBeVisible();
   await signIn(page);
   await expect(page.getByText("A month costs 60 GRID, and you have 0 to use.")).toBeVisible();
-  await expect(page.getByTestId("today")).toContainText("Today a month works on the iPhone");
+  await expect(page.getByTestId("today")).toContainText("Where it works today");
   await looksRight("1-not-enough");
 
   await page.getByRole("link", { name: "Buy GRID" }).click();
@@ -217,8 +217,9 @@ test("a lost answer and two presses are one month, and the page finds it by itse
   await page.reload();
   await h1("Your month is paid.");
   await expect(page.getByTestId("month-code")).toHaveText(code);
-  await expect(page.getByRole("link", { name: "Get the app for the iPhone" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ask for the app for the iPhone" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Get the app for the Mac" })).toHaveCount(MAC_USES_MONTH ? 1 : 0);
+  await expect(page.getByRole("link", { name: "Get the command for Linux" })).toBeVisible();
   await looksRight("6-paid");
 });
 

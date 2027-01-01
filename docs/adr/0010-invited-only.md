@@ -161,6 +161,8 @@ in `wishes`, next to the list of the invited, and the operators read it in the c
 - **To invite from there is the command, with a button:** the same function, and it mails nothing.
   gateway-bff asks for the role of an operator and says who he is; the log has his id and no address.
 - **Whoever wants to be forgotten** is: `Delete` takes every row of his address away.
+- **Whoever is signed in sees what they are told of,** on every device, and takes it back there: only for the
+  address of the login, which is proven.
 
 *Rejected:* a mail to us for each question, as before with the link that opened the mail program.
 Nobody sees then who still waits, and a stranger could fill the mailbox.

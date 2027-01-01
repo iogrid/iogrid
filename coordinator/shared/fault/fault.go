@@ -60,16 +60,29 @@ func Of(r *http.Request, status int, code string, err error) Answer {
 	return New(r, err, TryAgain)
 }
 
-// words are those of err, but for one of encoding/json that names the types of our program.
+// words are those of err. What encoding/json says of a body speaks of its own reading, and may name
+// the types of our program: the caller hears what is wrong with what he has sent.
 func words(err error) string {
-	wrong, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	switch {
-	case !ok:
-		return err.Error()
-	case wrong.Field == "":
-		return "the body has the wrong type"
+	if wrong, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		if wrong.Field == "" {
+			return "the body has the wrong type"
+		}
+		return fmt.Sprintf("the field %q has the wrong type", wrong.Field)
 	}
-	return fmt.Sprintf("the field %q has the wrong type", wrong.Field)
+	if broken, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return fmt.Sprintf("the body is not valid JSON: it breaks at byte %d", broken.Offset)
+	}
+	// encoding/json has no type for this one.
+	if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		return "the field " + field + " is not known here"
+	}
+	switch {
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "the body ends too early"
+	case errors.Is(err, io.EOF):
+		return "the body is empty"
+	}
+	return err.Error()
 }
 
 // New is the answer to r for a fault, with what the caller can do about it.

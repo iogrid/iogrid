@@ -50,7 +50,8 @@ export function noBefore(app: App, kind: Platform, most: number): No | undefined
   if (end.endsWith(".aab")) return noOf(new ApiError(0, "app_is_bundle", ""), app, kind);
   if (end.endsWith(".ipa")) return noOf(new ApiError(0, "app_for_real_iphone", ""), app, kind);
   const other = platformOfFile(name);
-  if (other && other !== kind) return { title: `“${name}” is no app for an ${KIND[kind]}.`, text: `It goes on an ${KIND[other]}. ${TAKES[kind]}`, file: true, other };
+  if (!other) return noOf(new ApiError(0, "wrong_file", ""), app, kind); // our service takes these two endings and no others
+  if (other !== kind) return { title: `“${name}” is no app for an ${KIND[kind]}.`, text: `It goes on an ${KIND[other]}. ${TAKES[kind]}`, file: true, other };
   if (size === 0) return { title: `“${name}” is empty.`, text: "Choose another file.", file: true };
   if (size > most) return { title: `“${name}” is too large.`, text: `It has ${formatBytes(size)}, and an app may have ${formatBytes(most)}.`, file: true };
   return undefined;

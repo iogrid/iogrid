@@ -66,7 +66,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
       <div>
         <Title page={page}>What works today</Title>
         <Rows>
-          <Row mark="in" title={macVpnDownloadUrl() ? "The VPN on your iPhone and Mac" : "The VPN on your iPhone"} more={`Online from another country with one tap. ${VPN.freeGB} GB a month are free.`}>
+          <Row mark="in" title={`The VPN on your iPhone${macVpnDownloadUrl() ? ", Mac" : ""} and Linux`} more={`Online from another country. ${VPN.freeGB} GB a month are free on each device.`}>
             {page ? (
               <Link className="txt" href={VPN.page as Route}>
                 See it
@@ -83,7 +83,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
           <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more, or 8 GB for Android phones alone." />
         </Rows>
         <p className="soft small" style={{ marginTop: 16 }}>
-          {macVpnDownloadUrl() ? "The VPN on a Mac is open for everybody, the rest is by invitation." : "All of it by invitation."} {TEST_MONEY}
+          The VPN on {macVpnDownloadUrl() ? "a Mac and " : ""}Linux is open for everybody, the rest is by invitation. {TEST_MONEY}
         </p>
       </div>
       <div>

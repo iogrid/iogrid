@@ -53,7 +53,9 @@ export default function HelpPage() {
               Open it once more. A phone that did not open costs nothing.
             </Details>
             <Details title="The VPN does not connect">
-              Tap another light on the globe. If none connects, try it once without the WLAN: some networks let no VPN through.
+              Go to another place: a light on the globe, or the list in the menu of a Mac. On Linux, “iogrid-vpn places” shows
+              them all, and “iogrid-vpn status” says what is on. If none connects, try it once without the WLAN: some networks let
+              no VPN through.
               In a hotel with a login page, sign in there first, then switch the VPN on.{" "}
               <Link href={"/vpn" as Route}>What the VPN does</Link>
             </Details>
