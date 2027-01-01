@@ -9,6 +9,7 @@ buying, no advertisement, no library that reports to anybody.
 | `…/tunnel` | The service that Android runs while the VPN is on, its notification, the tile of the quick settings, what is kept |
 | `…/ui` | The screens |
 | `engine` | WireGuard for Android: a thin layer over the Go code of the iPhone app |
+| `trial` | A run of the app on one of our Android phones, with pictures |
 
 - **The driver** (`core/Driver.kt`) is `Tunnel/PacketTunnelProvider.swift` of the iPhone in Kotlin: it asks our server for a computer,
   brings WireGuard up, and finds another computer when one goes away. It knows Android only through `Wire` and `Ground`.
@@ -16,6 +17,8 @@ buying, no advertisement, no library that reports to anybody.
   own calls to our server go over the phone's network (`protect`, `Web.kt`).
 - **"Protected" has to be proven.** A website is asked over the tunnel where it sees the phone (`Web.look`, `core/Proof.kt`). Another
   country than the chosen one is a failed check, and the page, the notification and the tile say so.
+- **Killed, it comes back.** Android does not start a VPN again whose process it has killed. A second small process (`tunnel/Keeper.kt`) knows
+  of it at once and does. For about a second the other apps are without the VPN then, unless "Block connections without VPN" is on.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.
 - **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android
   Keystore, and no backup takes it along (`tunnel/Identity.kt`).
@@ -41,6 +44,22 @@ Needed: Java 17, Go as `engine/go.mod` says, Android's platform 37.0, build tool
 
 Lint and the compiler stop at each remark. The release package is signed with the key for trials of the machine that builds it. What
 people get is signed elsewhere.
+
+## Of others
+
+The signs in `res/drawable` are [Material Symbols](https://github.com/google/material-design-icons) by Google (Apache 2.0). WireGuard is
+a registered trademark of Jason A. Donenfeld.
+
+## Trying it on one of our phones
+
+In a folder with the package as `app.apk` and the two files of `trial`:
+
+```
+iogrid build --platform android --command 'bash trial.sh' --result 'out/*' --timeout 30m
+```
+
+`out` then holds the pictures and `trial.txt`. Our phone has no device for a tunnel, so the script makes one first. On a phone opened
+in the browser nobody does that yet: there the app says that this phone does not let it make a connection.
 
 ## Of others
 
