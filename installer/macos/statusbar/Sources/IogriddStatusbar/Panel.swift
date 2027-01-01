@@ -25,6 +25,7 @@ final class Today: ObservableObject {
 /// What the panel can do besides the switch.
 struct PanelWays {
     var earn: () -> Void = {}
+    var signIn: () -> Void = {}
     var press: (NSMenuItem) -> Void = { _ in }
     /// The little menu in the corner.
     var more: () -> Void = {}
@@ -36,20 +37,23 @@ struct Panel: View {
     let ways: PanelWays
     /// For a picture.
     var stands = false
-    @State var isChoosing = false
+    @State var page = Page.home
     @Environment(\.colorScheme) private var scheme
+
+    enum Page { case home, places, month }
 
     private var look: Look { .of(scheme) }
 
     var body: some View {
         Group {
-            if isChoosing {
+            switch page {
+            case .home: home
+            case .places:
                 Places(vpn: vpn, look: look) { place in
-                    isChoosing = false
+                    page = .home
                     if let place { vpn.go(to: place) }
                 }
-            } else {
-                home
+            case .month: MonthPage(vpn: vpn, look: look) { page = .home }
             }
         }
         .frame(width: 320)
@@ -62,9 +66,10 @@ struct Panel: View {
         VStack(spacing: 0) {
             top
             VStack(spacing: 12) {
-                if let trouble = vpn.trouble { Trouble(trouble: trouble, look: look) }
+                if let trouble = vpn.trouble { Trouble(trouble: trouble, look: look, signIn: trouble == VPNTrouble(VPNTrouble.signIn) ? ways.signIn : nil) }
                 choice
                 Amount(status: vpn.status, look: look)
+                if vpn.status != nil { month }
             }
             .padding(.horizontal, 16)
             Button(action: ways.earn) {
@@ -129,6 +134,7 @@ struct Panel: View {
         case nil: return vpn.trouble == nil ? "One moment" : "The VPN is off"
         case .off: return "Where to?"
         case .failed: return "The VPN is off"
+        case .connecting where vpn.status?.isBare == true: return "Not protected now"
         case .connecting: return name.isEmpty ? "One moment" : "Going to \(name)"
         case .on: return "You are in \(name)"
         }
@@ -139,6 +145,7 @@ struct Panel: View {
         case nil: Text(" ")
         case .off: Text("Click a light and browse from there")
         case .failed: Text("This Mac is on its own connection")
+        case .connecting where vpn.status?.isBare == true: Text("This Mac is on its own connection")
         // The way is being changed or repaired.
         case .connecting: Text(vpn.status?.since == nil ? "One moment" : "Until then nothing leaves your Mac")
         case .on:
@@ -155,7 +162,7 @@ struct Panel: View {
     // MARK: below it
 
     private var choice: some View {
-        Button { isChoosing = true } label: {
+        Button { page = .places } label: {
             HStack(spacing: 12) {
                 if let place = vpn.place {
                     Text(place.flag).font(.system(size: 26))
@@ -177,6 +184,30 @@ struct Panel: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Choose another place")
+    }
+
+    private var month: some View {
+        Button {
+            page = .month
+            vpn.openMonth()
+        } label: {
+            HStack(spacing: 6) {
+                if let status = vpn.status, status.devices > 0 {
+                    Text("Your month").foregroundStyle(look.soft)
+                    Spacer(minLength: 0)
+                    Text("\(status.devices) of 5 devices")
+                } else if let trouble = VPNTrouble(vpn.status?.monthReason ?? "") {
+                    Text(trouble.title).foregroundStyle(look.trouble)
+                    Spacer(minLength: 0)
+                } else {
+                    Text("I have a month on another device").foregroundStyle(look.sun)
+                    Spacer(minLength: 0)
+                }
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(look.soft)
+            }
+            .font(.system(size: 12)).padding(.horizontal, 2).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var below: some View {
@@ -220,6 +251,7 @@ private struct LineButton: View {
 private struct Trouble: View {
     let trouble: VPNTrouble
     let look: Look
+    var signIn: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -227,13 +259,17 @@ private struct Trouble: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(trouble.title).font(.system(size: 13, weight: .semibold))
                 Text(trouble.advice).font(.system(size: 12)).foregroundStyle(look.soft)
+                if let signIn {
+                    Button("Open its page", action: signIn).buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.sun)
+                        .padding(.top, 5)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)
         .background(look.trouble.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: signIn == nil ? .combine : .contain)
     }
 }
 
@@ -274,6 +310,135 @@ private struct Amount: View {
     }
 }
 
+/// The head of a page that comes in the place of the globe.
+private struct PageTitle: View {
+    let title: String
+    let back: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: back) {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Back")
+            Text(title).font(.system(size: 16, weight: .bold).width(.expanded))
+        }
+    }
+}
+
+/// A month that another device has paid. Here somebody enters its code, or takes this Mac off again.
+private struct MonthPage: View {
+    @ObservedObject var vpn: VPN
+    let look: Look
+    let back: () -> Void
+    @State private var code = ""
+    @State private var isLeaving = false
+    @FocusState private var isTyping: Bool
+
+    private var devices: Int { vpn.status?.devices ?? 0 }
+    /// Also of a month that does not count here any more.
+    private var trouble: VPNTrouble? { VPNTrouble(vpn.month.refused.isEmpty ? vpn.status?.monthReason ?? "" : vpn.month.refused) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PageTitle(title: "Your month", back: back)
+            if let trouble, vpn.month.full.isEmpty { Trouble(trouble: trouble, look: look) }
+            if devices > 0 {
+                mine
+            } else {
+                if !vpn.month.full.isEmpty { full }
+                entry
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(height: 440, alignment: .top)
+        .disabled(vpn.month.isAsking)
+        // It counts here now, and nobody needs to read the code in this window.
+        .onChange(of: devices) { if $0 > 0 { code = "" } }
+    }
+
+    private var entry: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("The code of your month", text: $code).textFieldStyle(.plain).focused($isTyping)
+                .font(.system(size: 13).monospaced()).autocorrectionDisabled()
+                .onSubmit { enter() }
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(look.veil.opacity(0.08), in: Capsule())
+            Button { enter() } label: {
+                HStack(spacing: 8) {
+                    if vpn.month.isAsking { ProgressView().controlSize(.small) }
+                    Text("Use the month here").font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(code.isEmpty ? look.soft : look.onSun).frame(maxWidth: .infinity).frame(height: 34)
+                .background(code.isEmpty ? look.veil.opacity(0.08) : look.sun, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(code.isEmpty)
+            small("The device that has the month shows its code: open the wallet there, and choose “Use this month on another device”.")
+        }
+        .onAppear { isTyping = true }
+    }
+
+    private func enter(insteadOf device: MonthDevice? = nil) {
+        if device != nil || !code.isEmpty { vpn.enter(code, insteadOf: device) }
+    }
+
+    /// The list says what is wrong.
+    private var full: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Five devices use this month").font(.system(size: 13, weight: .semibold))
+            ForEach(vpn.month.full) { one in
+                HStack(spacing: 10) {
+                    Image(systemName: one.icon).foregroundStyle(look.sun).frame(width: 22)
+                    Text(one.name).font(.system(size: 13))
+                    Text(one.mark).font(.system(size: 11).monospaced()).foregroundStyle(look.soft)
+                    Spacer()
+                    Button("Take off") { enter(insteadOf: one) }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(look.trouble)
+                        .accessibilityLabel("Take off \(one.name) \(one.mark)")
+                }
+                .frame(height: 26)
+            }
+            small("Take one of them off, then this Mac has its place. The other one then has its free 2 GB again.")
+        }
+    }
+
+    private var mine: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Amount(status: vpn.status, look: look)
+            HStack {
+                Text("In use on").foregroundStyle(look.soft)
+                Spacer()
+                Text("\(devices) of 5 devices")
+            }
+            .font(.system(size: 12)).padding(.horizontal, 2)
+            if vpn.status?.lastDay() == nil { small("No month is paid at the moment. Once your other device pays the next one, it is here too.") }
+            if isLeaving {
+                small("This Mac then has its free 2 GB again. To bring it back, enter the code again.")
+                HStack(spacing: 18) {
+                    Button("Take it off") {
+                        isLeaving = false
+                        vpn.leaveMonth()
+                    }
+                    .foregroundStyle(look.trouble)
+                    Button("Cancel") { isLeaving = false }.foregroundStyle(look.sun)
+                }
+                .buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 2)
+            } else {
+                Button("Take this Mac off") { isLeaving = true }
+                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(look.trouble).padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private func small(_ text: String) -> some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(look.soft).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
+    }
+}
+
 private struct Places: View {
     @ObservedObject var vpn: VPN
     let look: Look
@@ -285,15 +450,7 @@ private struct Places: View {
     var body: some View {
         let found = vpn.places(for: search)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button { pick(nil) } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Back")
-                Text("Where to?").font(.system(size: 16, weight: .bold).width(.expanded))
-            }
+            PageTitle(title: "Where to?") { pick(nil) }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(look.soft)
                 TextField("City or country", text: $search).textFieldStyle(.plain).focused($isTyping)

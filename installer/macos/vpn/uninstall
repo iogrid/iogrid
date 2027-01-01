@@ -3,8 +3,9 @@
 #
 #   sudo "/Library/Application Support/iogrid-vpn/uninstall" [--forget]
 #
-# The number of this Mac stays, in a file for the system alone: a paid month belongs to it, and the VPN has it again when
-# it is installed again. --forget takes it too, and the month with it.
+# Only the number of this Mac stays, in a file for the system alone: a month that is paid now belongs to it, and goes on
+# when the VPN is installed again. For a later month its code is needed again, and the device that paid shows it. --forget
+# takes the number too, and the month with it.
 set -eu
 [ "$(id -u)" = 0 ] || {
     echo "Only an administrator can do that: sudo \"$0\"" >&2

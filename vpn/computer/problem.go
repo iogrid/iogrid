@@ -15,8 +15,17 @@ const (
 	Stopped     Problem = "stopped"
 	// NoWayBeside: another VPN has a way of its own for some of the traffic, or somebody has changed the firewall so that it does not read our rules.
 	NoWayBeside Problem = "no_way_beside"
+	// SignIn: this network lets nobody out before they have signed in on its page (signin.go).
+	SignIn Problem = "sign_in"
 	// Interrupted: the service has ended by itself twice in a short time.
 	Interrupted Problem = "interrupted"
+	// OtherPerson: somebody else sits at the computer now than the one who has switched it on.
+	OtherPerson Problem = "other_person"
+	// These are about a paid month.
+	NoMonth      Problem = "no_month"
+	MonthFull    Problem = "month_full"
+	MonthWornOut Problem = "month_worn_out"
+	TakenOff     Problem = "taken_off"
 	// These two are about what was asked.
 	NotAllowed    Problem = "not_allowed"
 	NotUnderstood Problem = "not_understood"
@@ -32,7 +41,13 @@ var words = map[Problem]string{
 	Broken:        "That did not work. Try once more. If it stays so, restart the computer.",
 	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
 	NoWayBeside:   "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
+	SignIn:        "This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself.",
 	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
+	OtherPerson:   "Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it.",
+	NoMonth:       "No paid month has this code. Please look at it again.",
+	MonthFull:     "Five devices use this month already. Take one of them off, then this one can use it.",
+	MonthWornOut:  "Ten different devices have used this month, and it takes no more. The next month does.",
+	TakenOff:      "This computer was taken off the month. To bring it back, enter the code again.",
 	NotAllowed:    "Only the person who sits at this computer can do that.",
 	NotUnderstood: "The VPN does not know that.",
 }

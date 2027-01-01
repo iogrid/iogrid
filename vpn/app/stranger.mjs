@@ -28,8 +28,14 @@ if (what === 'month') {
   await page.click('#to-month')
   await page.fill('#code', code)
 }
-if (what === 'hidden') await hide(true)
-await fetch(test + '/end')
+if (what === 'under-way') { // the program ends by itself, with the order in its hands
+  await page.click('#to-month')
+  await page.fill('#code', code)
+  await page.click('#use')
+} else {
+  if (what === 'hidden') await hide(true)
+  await fetch(test + '/end')
+}
 if (what === 'month') await page.click('#use')
 if (what === 'hidden') {
   await pause(6)
@@ -49,6 +55,7 @@ check('it says that it has ended', last.title === 'This page has ended', last)
 const then = await heard()
 check('the stranger was there', then.length > 0 || what === 'late')
 check('no code goes to them', !then.some((line) => line.includes(code)), then)
+if (what === 'under-way') check('the browser has sent them the order', then.some((line) => line.startsWith('POST /ask ') && !line.includes('"do"')), then)
 await hide(true)
 await pause(27) // it says a word each 25 seconds while nobody looks
 const back = await hide(false)

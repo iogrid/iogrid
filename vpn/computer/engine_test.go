@@ -37,16 +37,22 @@ type pretend struct {
 	mu       sync.Mutex
 	noCard   bool
 	index    int
+	router   netip.Addr
 	did      []string
 	now      routes
 	tunnels  map[string]*named
 	refuses  bool
+	clings   bool // what was taken cannot be put back
 	stranger bool
+	sitting  string
 	thinks   chan struct{} // until then the system does not know about those with a name of their own (knock)
 	run      string
 	moved    chan struct{}
 	before   func() *way // the one that is replaced
 	open     []string    // tunnels that could still bring something in when their rules went
+	let      func()      // called at the moment when everything is open again
+	rules    []string    // the tunnels that the firewall knows of
+	most     int         // of them at once, when nothing went into one
 }
 
 // named is a network inside the test with a name of its own.
@@ -69,7 +75,7 @@ func (p *pretend) card() (card, error) {
 	if p.noCard {
 		return card{}, errNoCard
 	}
-	return card{name: fmt.Sprint("en", p.index), index: p.index}, nil
+	return card{name: fmt.Sprint("en", p.index), index: p.index, router: p.router}, nil
 }
 
 func (p *pretend) tie(c card) control {
@@ -85,6 +91,9 @@ func (p *pretend) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	}
 	t := &named{Net: n, name: fmt.Sprint("utun", len(p.tunnels))}
 	p.tunnels[t.name] = t
+	if p.rules = append(p.rules, t.name); p.now == (routes{}) {
+		p.most = max(p.most, len(p.rules))
+	}
 	return t, nil
 }
 
@@ -101,7 +110,7 @@ func (p *pretend) take(r routes) error {
 	if p.refuses {
 		return NoWayBeside
 	}
-	p.did, p.now = append(p.did, fmt.Sprintf("take %s %s %d", r.tunnel, r.card.name, r.turn)), r
+	p.did, p.now, p.rules = append(p.did, fmt.Sprintf("take %s %s %d", r.tunnel, r.card.name, r.turn)), r, []string{r.tunnel}
 	return nil
 }
 
@@ -119,8 +128,15 @@ func (p *pretend) release() error {
 			p.open = append(p.open, name)
 		}
 	}
+	if p.clings {
+		return errors.New("it does not go")
+	}
+	p.rules = nil
 	if p.now != (routes{}) || len(p.did) == 0 {
 		p.did, p.now = append(p.did, "release"), routes{}
+		if p.let != nil {
+			p.let()
+		}
 	}
 	return nil
 }
@@ -140,6 +156,11 @@ func (p *pretend) mayAsk(c net.Conn) bool {
 		return false
 	}
 	return !stranger
+}
+func (p *pretend) sits() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sitting
 }
 func (p *pretend) boot() string           { return p.run }
 func (p *pretend) zone() (string, string) { return "", "" }
@@ -217,17 +238,41 @@ func newHome(t *testing.T, name string, disguised bool) *home {
 
 // ours is our server, with the homes that it knows.
 type ours struct {
-	mu     sync.Mutex
-	homes  map[string]*home
-	status int // of every answer, if it is not 0
-	count  int
-	askers map[string]bool
+	mu      sync.Mutex
+	homes   map[string]*home
+	status  int // of every answer, if it is not 0
+	count   int
+	askers  map[string]bool
+	months  map[string]*paid // by the secret
+	spent   bool             // the free amount is used up
+	hotel   bool             // whatever somebody asks, the network answers with its own page
+	deaf    bool             // and only the page for which it is asked. Everything else gets no answer
+	asApple bool             // it answers in the place of Apple's page alone, and everything else gets through
+	inTurn  bool             // and that only every second time
+	dead    bool             // nobody answers anything
+	tries   int              // for a way, while nobody answers
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
+	if o.inTurn && r.URL.Path == "/hotspot-detect.html" {
+		o.asApple = !o.asApple
+	}
+	if o.dead || o.deaf && r.URL.Path != "/hotspot-detect.html" {
+		if r.URL.Path == "/v1/vpn/sessions/mobile" {
+			o.tries++
+		}
+		o.mu.Unlock()
+		_, _ = io.Copy(io.Discard, r.Body) // or it does not notice that the other side has gone
+		<-r.Context().Done()
+		return
+	}
 	defer o.mu.Unlock()
 	switch {
+	case o.hotel, o.asApple && r.URL.Path == "/hotspot-detect.html":
+		http.Redirect(w, r, "https://sign-in.example/", http.StatusFound)
+	case r.URL.Path == "/hotspot-detect.html" && o.status == 0:
+		_, _ = io.WriteString(w, "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>")
 	case o.status != 0:
 		w.WriteHeader(o.status)
 	case r.URL.Path == "/v1/vpn/regions":
@@ -236,6 +281,10 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, `,{"region":%q,"healthy_providers":1}`, id)
 		}
 		_, _ = io.WriteString(w, `]}`)
+	case strings.HasPrefix(r.URL.Path, "/v1/vpn/months"):
+		o.month(w, r)
+	case strings.HasSuffix(r.URL.Path, "/plan") && o.months != nil:
+		o.plan(w, r.Header.Get("X-API-Key"), nil)
 	case strings.HasSuffix(r.URL.Path, "/plan"):
 		_, _ = io.WriteString(w, `{"used_bytes":5,"free_bytes":2147483648,"paid_until":"2999-02-01T00:00:00Z"}`)
 	case r.URL.Path == "/v1/vpn/sessions/mobile":
@@ -254,6 +303,10 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	h := (*home)(nil)
 	if json.NewDecoder(r.Body).Decode(&in) == nil && in.Customer == (who{Number: in.Number}).customer() {
 		h = o.homes[in.Region]
+	}
+	if o.spent && !o.hasPaid(in.Number) {
+		w.WriteHeader(429)
+		return
 	}
 	if h == nil {
 		w.WriteHeader(503)
@@ -322,6 +375,8 @@ func (w *world) start(t *testing.T) {
 	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", l); err != nil {
 		t.Fatal(err)
 	}
+	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
+	w.engine.ours.isOut = func(netip.Addr) bool { return true }
 	w.before = func() *way { return w.engine.way }
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
@@ -375,12 +430,22 @@ func (w *world) on(t *testing.T, place string) {
 
 func (w *world) expect(t *testing.T, reads string, did ...string) {
 	t.Helper()
-	if got := w.reads(t.Context()); got != reads {
-		t.Errorf("a program reads %q, not %q", got, reads)
-	}
+	w.soon(t, reads)
 	if got := w.done(); !slices.Equal(got, did) {
 		t.Errorf("done to the system: %q, not %q", got, did)
 	}
+}
+
+// soon: the status says "off" a moment before everything is open again.
+func (w *world) soon(t *testing.T, reads string) {
+	t.Helper()
+	got := ""
+	for begun := time.Now(); time.Since(begun) < 5*time.Second; time.Sleep(20 * time.Millisecond) {
+		if got = w.reads(t.Context()); got == reads {
+			return
+		}
+	}
+	t.Errorf("a program reads %q, not %q", got, reads)
 }
 
 func TestOnMoveOff(t *testing.T) {
@@ -550,6 +615,158 @@ func TestTheServiceStartsAgain(t *testing.T) {
 	}
 }
 
+func TestAnotherPersonSitsDown(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sits := func(who string) {
+		w.pretend.mu.Lock()
+		w.sitting = who
+		w.pretend.mu.Unlock()
+		w.moved <- struct{}{}
+	}
+	sits("501")
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 10*time.Second)
+	// The same person signs out and in again.
+	sits("")
+	sits("501")
+	time.Sleep(200 * time.Millisecond)
+	w.until(t, On, "de-frankfurt", time.Second)
+	// Another one has not asked for it.
+	sits("")
+	sits("502")
+	if s := w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != OtherPerson || s.Since != "" {
+		t.Errorf("%+v", s)
+	}
+	w.soon(t, "the open internet")
+	// They can have it as well, and then it is theirs.
+	w.on(t, "")
+	w.until(t, On, "de-frankfurt", 10*time.Second)
+	sits("501")
+	w.until(t, Failed, "de-frankfurt", 10*time.Second)
+}
+
+// Whoever looks never reads that it is on when everything is open again.
+func TestItSaysSoBeforeItOpens(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	said := make(chan Status, 10)
+	opens := func(want State, why Problem) {
+		t.Helper()
+		select {
+		case s := <-said:
+			if s.State != want || s.Reason != why || s.Since != "" {
+				t.Errorf("everything is open, and it says %+v", s)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("it does not open")
+		}
+	}
+	w.pretend.mu.Lock()
+	w.sitting = "501"
+	w.let = func() {
+		w.engine.mu.Lock()
+		defer w.engine.mu.Unlock()
+		said <- w.engine.status
+	}
+	w.pretend.mu.Unlock()
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.pretend.mu.Lock()
+	w.sitting = "502"
+	w.pretend.mu.Unlock()
+	w.moved <- struct{}{}
+	opens(Failed, OtherPerson)
+	// They switch it on and off.
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	opens(Off, "")
+	// The card of the tunnel goes, and no other computer is there. Nobody has switched it off: it goes on trying.
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.ours.mu.Lock()
+	there := w.homes["de-frankfurt"]
+	delete(w.homes, "de-frankfurt")
+	w.ours.mu.Unlock()
+	w.pretend.mu.Lock()
+	mine := w.tunnels[w.now.tunnel]
+	w.pretend.mu.Unlock()
+	_ = mine.Close()
+	opens(Connecting, NobodyThere)
+	w.ours.mu.Lock()
+	w.homes["de-frankfurt"] = there
+	w.ours.mu.Unlock()
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.end()
+	opens(Connecting, "")
+}
+
+// Somebody switches it off, and the system does not give the network back: it does not say that all is well.
+func TestTheNetworkIsNotPutBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	clings := func(is bool) {
+		w.pretend.mu.Lock()
+		defer w.pretend.mu.Unlock()
+		w.clings = is
+	}
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	clings(true)
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.until(t, Failed, "de-frankfurt", 5*time.Second); s.Reason != Broken {
+		t.Errorf("%+v", s)
+	}
+	clings(false)
+	if s := w.until(t, Off, "de-frankfurt", 10*time.Second); s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	w.soon(t, "the open internet")
+}
+
+// guarded is a system that gives the file of the socket to whoever sits at the screen.
+type guarded struct {
+	*pretend
+	opened atomic.Int32
+}
+
+func (g *guarded) opens(string) error {
+	g.opened.Add(1)
+	return nil
+}
+
+// An account that may not ask cannot even knock. So it does not keep the service busy, and it still hears why.
+func TestTheSocketBelongsToWhoeverSits(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.end()
+	door := &guarded{pretend: w.pretend}
+	w.engine.sys = door
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = w.engine.Serve(ctx, w.client.Socket) }()
+	for end := time.Now().Add(5 * time.Second); door.opened.Load() < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it does not look whether somebody else has sat down")
+		}
+	}
+	is, err := os.Stat(w.client.Socket)
+	if err != nil || is.Mode().Perm() != 0o600 {
+		t.Error("others may knock: ", is, err)
+	}
+	if err := os.Chmod(w.client.Socket, 0); err != nil { // as if it were somebody else's
+		t.Fatal(err)
+	}
+	if _, err := w.client.Status(ctx); !errors.Is(err, NotAllowed) {
+		t.Error("whoever is kept out hears: ", err)
+	}
+}
+
 // knock is a connection of somebody else.
 func (w *world) knock(t *testing.T, account, n int) net.Conn {
 	t.Helper()
@@ -604,6 +821,40 @@ func TestManyKnock(t *testing.T) {
 	knows()
 	if said, err := io.ReadAll(waits); err != nil || !strings.Contains(string(said), string(NotAllowed)) {
 		t.Errorf("somebody else hears %q, %v", said, err)
+	}
+}
+
+// Who waits for an answer does not lose it to one who comes later.
+func TestWhoGivesWay(t *testing.T) {
+	t.Parallel()
+	g := guests{unknown: map[string]int{}, known: map[string][]guest{}}
+	comes := func(waits bool) (net.Conn, bool) {
+		c, other := net.Pipe()
+		t.Cleanup(func() { _, _ = c.Close(), other.Close() })
+		return c, g.heard("501", c, waits)
+	}
+	var second net.Conn
+	for n := range mostAtOnce {
+		c, hasPlace := comes(true)
+		if !hasPlace {
+			t.Fatal("no place for number", n)
+		}
+		if n == 1 {
+			second = c
+		}
+	}
+	if _, hasPlace := comes(false); hasPlace {
+		t.Error("one that waits has lost its place")
+	}
+	if c, _ := net.Pipe(); !g.heard("0", c, false) {
+		t.Error("another account has no place")
+	}
+	g.heard("501", second, false)
+	if _, hasPlace := comes(false); !hasPlace {
+		t.Error("one that has its answer keeps its place for ever")
+	}
+	if _, err := second.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("it has not ended: ", err)
 	}
 }
 
@@ -685,6 +936,33 @@ func TestTheSocket(t *testing.T) {
 		if row := fmt.Sprintf("| `%s` | %s |", string(code), said); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
 			t.Error("the contract does not have", row)
 		}
+	}
+	// A program holds more connections than there is room for, and says nothing more. The VPN can be switched all the same, and
+	// whoever spoke last is still there.
+	var all []net.Conn
+	for range 2 * mostAtOnce {
+		c, err := net.Dial("unix", w.client.Socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(c, `{"do":"status"}`+"\n")
+		if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
+			t.Fatal("no answer: ", err)
+		}
+		all = append(all, c)
+	}
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Error("silent connections keep it from going off: ", err)
+	}
+	if _, err := io.ReadAll(all[0]); err != nil {
+		t.Error("the first one has not given way: ", err)
+	}
+	last := all[len(all)-1]
+	_, _ = io.WriteString(last, `{"do":"status"}`+"\n")
+	if got, err := bufio.NewReader(last).ReadString('\n'); err != nil {
+		t.Errorf("the last one is not there any more: %q %v", got, err)
 	}
 	// Somebody else sits down at the screen: the program of the one before may not go on.
 	before, err := net.Dial("unix", w.client.Socket)
