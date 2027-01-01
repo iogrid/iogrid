@@ -310,13 +310,23 @@ updates() {
     [ "$(version) $(number)" = "$new $first" ] || fail "it runs $(version) as $(number)"
 
     step "A program in the volume that is not ours does not start"
+    # It lies there once it has proved itself.
+    local its=iogrid:/var/lib/iogrid/update/kept/$new/iogridd looks=0
+    until docker cp "$its" - >/dev/null 2>&1; do
+        [ $((looks += 1)) -lt 60 ] || fail "$new is not kept"
+        sleep 5
+    done
     docker stop iogrid
-    docker cp "$kit/stand-in" "iogrid:/var/lib/iogrid/update/kept/$new/$(cd "$kit/www/v$new" && echo iogridd-linux-musl-*)"
+    docker cp "$kit/stand-in" "$its"
     docker start iogrid
     well "With another program in the volume"
     docker logs iogrid 2>&1 | grep "$new in the volume does not start" || fail "it does not say so"
     # The order stands, so it is fetched anew.
-    we_read 10 current "$new"
+    for _ in $(seq 120); do
+        [ "$(version)" != "$new" ] || break
+        sleep 5
+    done
+    [ "$(version)" = "$new" ] || fail "$new does not come anew"
     docker rm -f iogrid
     docker volume rm iogrid
 }

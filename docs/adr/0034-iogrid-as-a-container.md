@@ -52,7 +52,7 @@ For this our models have to exist for such cards, and nobody has measured one ye
 5. **The choice stands in the command that makes the container,** with the names that `iogridd configure` has
    (`IOGRID_SHARE_CONNECTION=yes`), or in a file for `--env-file`. Nothing named, nothing shared, whatever an earlier container on the same
    state had. A no by hand (`iogridd configure --share-connection false`) counts at once and holds over a restart; only a container with
-   another choice changes it. There is no yes by hand.
+   another choice changes it. A yes by hand only takes back one's own no: it never adds what the command does not name.
 6. **The code of the account comes by a file or is typed, never by the environment.** `docker inspect` shows the environment to everybody
    who may use Docker, for as long as the container is there. A container with `IOGRID_PAIR_CODE` in it ends and says so. The file is
    `/run/secrets/iogrid-pair-code`, where Docker and Podman put a secret, or the code is typed into `docker exec -it iogrid iogridd pair`.
@@ -108,9 +108,27 @@ A hole in the kernel is a hole for a container too. That is why nobody's program
   away. The state is the volume's, and the computer stays on the page of the account until its owner takes it out there.
 - A computer that is shared twice, by the install command and by a container, is two computers for us. The container sends no mark of the
   computer, as always in one ([`same_computer.rs`](../../daemon/crates/transport/src/same_computer.rs)).
-- Where Docker gives the accounts of a container other numbers on the computer (`userns-remap`), the mark on the file does not count. Then
-  the keeper says that it has no right to set up the network, and ends.
+- Where the mark on the file does not count (a storage of Docker that drops it, a volume for its images that is mounted `nosuid`,
+  `--security-opt no-new-privileges`), the keeper says that it has no right to set up the network, and ends.
 - A release has two files more, and its job builds them before anything is published.
+
+## Measured
+
+With `installer/test/container.sh` on an emulated ARM computer, in Docker 29.10.2 and in Podman 6.2.1 as root and as a person, with the
+commands of the guide and our own services beside it:
+
+- **A phone** goes through the container and comes out with the address the home is seen under. No process in it is root's, and each has
+  `NET_ADMIN` alone. By proxy alone none has any right. The tunnel is not among the networks of the computer.
+- **A no** stops the phone within two seconds. A yes brings it back.
+- **The end:** `docker stop` takes less than ten seconds, without an error. A new container with the volume is the same computer, one with
+  another volume is another one. After the line for "Away again" neither a container nor a volume nor an image is left.
+- **New versions, in Docker:** one that does not start goes back to the one before, and our service reads it as failed. The next one comes by
+  itself, with the same rights and the same computer, a phone goes through it, and it stays in a new container. A program in the volume that is
+  not ours does not start.
+
+The image of the release went as far as the code of an account there, because its program trusts our real services alone. From there on it
+was the same code, built for the trial. Nobody has seen a container on a computer with a graphics card (#864), behind the router of a real
+home, or on Intel and AMD yet. The job in `installer-ci.yml` does the last of these.
 
 ## Not chosen
 
