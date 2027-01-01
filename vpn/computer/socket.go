@@ -8,12 +8,8 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"time"
 )
-
-// Socket is where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there.
-const Socket = "/var/run/iogrid-vpn.sock"
 
 const (
 	mostLine   = 256              // bytes that somebody may say at once
@@ -29,17 +25,9 @@ type order struct {
 
 // Serve answers at the socket until ctx ends.
 func (e *Engine) Serve(ctx context.Context, socket string) error {
-	// What an earlier run has left. Only the system can write in this folder.
-	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	l, err := net.Listen("unix", socket)
+	l, err := listen(socket)
 	if err != nil {
 		return err
-	}
-	// Everybody may knock. Who it is decides, and that the system says.
-	if err := os.Chmod(socket, 0o666); err != nil {
-		return errors.Join(err, l.Close())
 	}
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
 	room := make(chan struct{}, mostAtOnce)
@@ -53,8 +41,7 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		who := c.(*net.UnixConn)
-		if !e.sys.mayAsk(who) {
+		if !e.sys.mayAsk(c) {
 			refuse(c)
 			continue
 		}
@@ -62,7 +49,7 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 		case room <- struct{}{}:
 			go func() {
 				defer func() { <-room }()
-				e.talk(ctx, who)
+				e.talk(ctx, c)
 			}()
 		default:
 			_ = c.Close()
@@ -80,7 +67,7 @@ func refuse(c net.Conn) {
 	_ = c.Close()
 }
 
-func (e *Engine) talk(ctx context.Context, c *net.UnixConn) {
+func (e *Engine) talk(ctx context.Context, c net.Conn) {
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	lines := bufio.NewReaderSize(c, mostLine)
@@ -149,7 +136,7 @@ var ErrNoService = errors.New("the VPN is not installed on this computer, or it 
 func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	s, err := new(net.Dialer).DialContext(ctx, "unix", c.Socket)
+	s, err := dial(ctx, c.Socket)
 	if err != nil {
 		return answer, ErrNoService
 	}

@@ -23,8 +23,7 @@ const computerUsage = `
   iogrid-vpn places [--json]
   iogrid-vpn version
 
-  sudo iogrid-vpn install      makes it a service of this computer
-  sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall [--forget]
+` + installing + ` uninstall [--forget]
                                takes it away again. A paid month belongs to the number of this computer, which
                                stays for the next time; --forget takes that away too`
 
@@ -46,7 +45,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		if err := flags.Parse(args[1:]); err != nil {
 			return true, err
 		}
-		return true, serve(ctx, *server, *folder)
+		return true, computer.AsService(ctx, func(ctx context.Context, to *os.File) error { return serve(ctx, *server, *folder, to) })
 	default:
 		return false, nil
 	}
@@ -102,8 +101,8 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	}
 }
 
-func serve(ctx context.Context, server, folder string) error {
-	l, err := computer.NewLog(os.Stderr)
+func serve(ctx context.Context, server, folder string, to *os.File) error {
+	l, err := computer.NewLog(to)
 	if err != nil {
 		return err
 	}

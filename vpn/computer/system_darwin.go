@@ -424,8 +424,8 @@ func (m *mac) changes(ctx context.Context) <-chan struct{} {
 }
 
 // mayAsk: the system says who is at the other end, and whom the screen belongs to.
-func (m *mac) mayAsk(c *net.UnixConn) bool {
-	raw, err := c.SyscallConn()
+func (m *mac) mayAsk(c net.Conn) bool {
+	raw, err := c.(*net.UnixConn).SyscallConn()
 	if err != nil {
 		return false
 	}

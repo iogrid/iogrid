@@ -104,7 +104,7 @@ func (p *pretend) release() error {
 }
 
 func (p *pretend) changes(context.Context) <-chan struct{} { return p.moved }
-func (p *pretend) mayAsk(*net.UnixConn) bool {
+func (p *pretend) mayAsk(net.Conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.stranger
@@ -292,7 +292,7 @@ func (w *world) start(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
-	w.client = Client{filepath.Join(w.folder, "s")}
+	w.client = Client{socketIn(w.folder)}
 	both.Go(func() { w.engine.Run(ctx) })
 	both.Go(func() {
 		if err := w.engine.Serve(ctx, w.client.Socket); err != nil {
@@ -515,14 +515,18 @@ func TestTheSocket(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	says := func(lines string) (answers []string) {
-		c, err := net.Dial("unix", w.client.Socket)
+		c, err := dial(t.Context(), w.client.Socket)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = c.Close() }()
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 		_, _ = io.WriteString(c, lines)
-		_ = c.(*net.UnixConn).CloseWrite()
+		if half, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = half.CloseWrite()
+		} else { // a pipe of Windows has no half
+			_ = c.SetDeadline(time.Now().Add(300 * time.Millisecond))
+		}
 		for l := bufio.NewScanner(c); l.Scan(); {
 			answers = append(answers, l.Text())
 		}
@@ -565,7 +569,7 @@ func TestTheSocket(t *testing.T) {
 		}
 	}
 	// Somebody else sits down at the screen: the program of the one before may not go on.
-	before, err := net.Dial("unix", w.client.Socket)
+	before, err := dial(t.Context(), w.client.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}

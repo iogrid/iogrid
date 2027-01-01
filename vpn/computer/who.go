@@ -120,7 +120,7 @@ func (m *memory) save() error {
 // write puts a file there in one step, for the system alone.
 func write(file string, b []byte) error {
 	folder := filepath.Dir(file)
-	if err := os.MkdirAll(folder, 0o700); err != nil {
+	if err := private(folder); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(folder, ".new-*") // for its owner only

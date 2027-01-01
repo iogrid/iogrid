@@ -1,61 +1,464 @@
-# on-windows.ps1 : a real trial of the VPN on a Windows that is thrown away afterwards, as an administrator.
-# Beside this folder lie iogrid-vpn.exe, wintun.dll and computer.test.exe. Each line of a check begins with "ok " or
-# "WRONG ", the last line is ENDED. No address is ever printed: only "same", "another" and the country.
+# The VPN for a whole computer, tried on a Windows that is thrown away afterwards, against the live service.
+# It changes the system and uses less than 100 MB of somebody's line at home, so never on a computer that is used.
+# An administrator runs it. Beside this folder lie iogrid-vpn.exe, wintun.dll and computer.test.exe (go test -c ./computer).
+# The addresses that it sees are homes: it says "same" or "another" and the country, and hides every address in what it
+# prints. Each line of a check begins with "ok " or "WRONG ", and the last line is ENDED.
 # Plain ASCII: Windows PowerShell 5.1 reads a file without a mark as the code page of the computer.
+#
+#   on-windows.ps1 [place] [other place]
+param([string]$First = '', [string]$Second = '')
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-Set-StrictMode -Version 2
 
 $here = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path (Join-Path $here 'computer.test.exe'))) { $here = Split-Path -Parent $here }
 $env:ON_A_WINDOWS_TO_THROW_AWAY = '1'
-
-function Say($text) { Write-Output ('{0:HH:mm:ss} {1}' -f (Get-Date), $text) }
-function Check($what, $is) { if ($is) { Write-Output "ok $what" } else { Write-Output "WRONG $what" } }
-# What a program says may hold addresses.
-function Hide($lines) {
-    $lines | ForEach-Object { "$_" -replace '\b\d{1,3}(\.\d{1,3}){3}\b', '<address>' -replace '\b([0-9a-f]{1,4}:){3,}[0-9a-f:]*', '<address>' }
-}
-# A test of ours, in a process of its own.
-function OwnTest($name) {
-    $out = & (Join-Path $here 'computer.test.exe') '-test.run' $name '-test.v' '-test.timeout' '240s' 2>&1
-    $good = $LASTEXITCODE -eq 0
-    Hide $out | ForEach-Object { "    $_" }
-    Check "the test $name" $good
-}
-
-Say '== where'
-Say ((Get-CimInstance Win32_OperatingSystem).Caption + ' ' + [Environment]::OSVersion.Version)
-Check 'an administrator runs this' ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-Say "LOOK account $([Security.Principal.WindowsIdentity]::GetCurrent().User.Value) session $((Get-Process -Id $PID).SessionId)"
-Say "LOOK zone $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\TimeZoneInformation').TimeZoneKeyName)"
-Say "LOOK system process began $((Get-Process -Id 4).StartTime.ToString('o'))"
-Say "LOOK Dnscache: $((& sc.exe qsidtype Dnscache) -join ' ')"
-Say "LOOK sessions: $((& query.exe session 2>&1) -join ' | ')"
-Say "LOOK name servers: $(@(Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses } | ForEach-Object { $_.InterfaceAlias + ' ' + $(if ($_.ServerAddresses[0] -match '^(10|192\.168|172\.(1[6-9]|2\d|3[01])|169\.254)\.') { 'local' } else { 'public' }) }) -join ', ')"
-Say "LOOK https for names: $(@(Get-DnsClientDohServerAddress -ErrorAction SilentlyContinue | Where-Object { $_.AutoUpgrade }).Count) by themselves"
-Say "LOOK signature of wintun.dll: $((Get-AuthenticodeSignature (Join-Path $here 'wintun.dll')).Status)"
-
-Say '== a name is seen without the VPN'
+$new = Join-Path $here 'iogrid-vpn.exe'
+$home_ = Join-Path $env:ProgramFiles 'ioGrid VPN'
+$vpn = Join-Path $home_ 'iogrid-vpn.exe'
+$data = Join-Path $home_ 'Data'
 $dir = Join-Path $env:SystemRoot 'Temp\iogrid-vpn-trial'
 New-Item -ItemType Directory -Force $dir | Out-Null
-$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
-$mac = (Get-NetAdapter -InterfaceIndex $route.ifIndex).MacAddress
-Say "LOOK pktmon list: $((Hide (& pktmon.exe list 2>&1)) -join ' | ')"
-& pktmon.exe filter remove | Out-Null
-& pktmon.exe filter add names -p 53 2>&1 | Out-Null
-Say "LOOK pktmon start: $((& pktmon.exe start --capture --comp nics --pkt-size 0 --file-name "$dir\a.etl" 2>&1) -join ' | ')"
-$name = 'seen-' + [guid]::NewGuid().ToString('N').Substring(0, 10) + '.example.com'
-Resolve-DnsName -Name $name -Type A -ErrorAction SilentlyContinue | Out-Null
-Start-Sleep 2
-& pktmon.exe stop | Out-Null
-& pktmon.exe etl2txt "$dir\a.etl" --out "$dir\a.txt" 2>&1 | Out-Null
-$seen = @(Get-Content "$dir\a.txt" | Where-Object { $_ -match $name.Split('.')[0] })
-Hide ($seen | Select-Object -First 4) | ForEach-Object { "    $_" }
-Check "the look at the card sees a name ($($seen.Count) lines)" ($seen.Count -gt 0)
+& icacls.exe $dir /grant '*S-1-1-0:(OI)(CI)M' | Out-Null
+$own4 = '^(0|10|127|22[4-9]|2[3-5]\d|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.'
 
-Say '== the card of the tunnel'
-OwnTest 'TestOnWindowsTwoCards'
-Check 'no card is left' (@(Get-NetAdapter -IncludeHidden | Where-Object { $_.Name -like 'ioGrid VPN*' }).Count -eq 0)
-Say "LOOK devices left: $(@(Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like '*ioGrid*' -or $_.FriendlyName -like '*Wintun*' } | ForEach-Object { $_.FriendlyName + ' ' + $_.Status }) -join ', ')"
+function Hide($lines) {
+    $lines | Where-Object { $null -ne $_ } | ForEach-Object {
+        "$_" -replace '(?<![\d.])(?!10\.66\.|127\.|1\.1\.1\.1|1\.0\.0\.1|0\.0\.0\.0|224\.|255\.)\d{1,3}(\.\d{1,3}){3}', '<address>' -replace '\b([0-9a-f]{1,4}:){3,}[0-9a-f:]*', '<address>' -replace '(([0-9A-F]{2}-){5}[0-9A-F]{2})', '<card>'
+    }
+}
+function Show($lines, $most = 40) { Hide ($lines | Select-Object -First $most) | ForEach-Object { Write-Output "    $_" } }
+function Say($text) { Write-Output ('{0:HH:mm:ss} {1}' -f (Get-Date), "$(Hide $text)") }
+function Part($text) { Write-Output ''; Say "== $text" }
+function Check($what, $is) { if ($is) { Write-Output "ok $what" } else { Write-Output "WRONG $what" } }
+function Since($began) { '{0:N1} s' -f ((Get-Date) - $began).TotalSeconds }
+
+# Whose address a website sees, and its country.
+function Seen([string[]]$more = @(), [int]$within = 8) { Trace (& curl.exe -s -m $within @more https://www.cloudflare.com/cdn-cgi/trace 2>$null) }
+function Trace($lines) {
+    $ip = ''; $country = ''
+    foreach ($l in $lines) { if ("$l" -match '^ip=(.+)') { $ip = $Matches[1] } elseif ("$l" -match '^loc=(.+)') { $country = $Matches[1] } }
+    [pscustomobject]@{ ip = $ip; country = $country }
+}
+function Status { & $vpn status --json 2>$null | Out-String | ConvertFrom-Json }
+function State { $s = Status; (@($s.state, $s.reason) | Where-Object { $_ }) -join ' ' }
+function Until($state, $seconds) { for ($i = 0; $i -lt $seconds * 2 -and (State) -ne $state; $i++) { Start-Sleep -Milliseconds 500 }; (State) -eq $state }
+function Service_ { (Get-CimInstance Win32_Service -Filter "Name='iogrid-vpn'") }
+
+# A program under another account, in a task of Windows.
+function RunAs($who, $file, $arguments, $password = '') {
+    $id = 'trial-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $out = Join-Path $dir "$id.txt"
+    $a = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/v:on /s /c `"`"$file`" $arguments > `"$out`" 2>&1 & echo exit !errorlevel!>> `"$out`"`""
+    if ($password) { Register-ScheduledTask -TaskName $id -Action $a -User $who -Password $password | Out-Null }
+    else {
+        $kind = $(if ($who -like 'S-1-5-*') { 'ServiceAccount' } else { 'Interactive' })
+        Register-ScheduledTask -TaskName $id -Action $a -Principal (New-ScheduledTaskPrincipal -UserId $who -LogonType $kind) | Out-Null
+    }
+    Start-ScheduledTask -TaskName $id
+    $lines = @()
+    for ($i = 0; $i -lt 180; $i++) {
+        Start-Sleep -Milliseconds 250
+        $lines = @(Get-Content $out -ErrorAction SilentlyContinue)
+        if ($lines.Count -and $lines[-1] -match '^exit ') { break }
+    }
+    Unregister-ScheduledTask -TaskName $id -Confirm:$false
+    $code = $(if ($lines.Count -and $lines[-1] -match '^exit (-?\d+)') { [int]$Matches[1] } else { 'none' })
+    [pscustomobject]@{ code = $code; lines = @($lines | Where-Object { $_ -notmatch '^exit ' }) }
+}
+
+# Everything about the network that the VPN might change.
+function Network {
+    Get-NetRoute | ForEach-Object { "route $($_.DestinationPrefix) $($_.NextHop) $($_.InterfaceAlias) $($_.RouteMetric)" } | Sort-Object
+    Get-NetIPAddress | ForEach-Object { "address $($_.IPAddress) $($_.InterfaceAlias)" } | Sort-Object
+    Get-NetIPInterface | ForEach-Object { "card $($_.InterfaceAlias) $($_.AddressFamily) $($_.InterfaceMetric) $($_.AutomaticMetric) $($_.NlMtu) $($_.Forwarding)" } | Sort-Object
+    Get-DnsClientServerAddress | ForEach-Object { "names $($_.InterfaceAlias) $($_.AddressFamily) $($_.ServerAddresses -join ',')" } | Sort-Object
+    Get-NetAdapter -IncludeHidden | ForEach-Object { "adapter $($_.Name)" } | Sort-Object
+    Get-NetFirewallRule | Where-Object { $_.DisplayName -like '*ioGrid*' } | ForEach-Object { "rule $($_.DisplayName)" }
+    "filters $(Filters)"
+}
+function Filters {
+    & netsh.exe wfp show filters "file=$dir\filters.xml" | Out-Null
+    @(Select-String -Path "$dir\filters.xml" -Pattern 'ioGrid VPN: ' -SimpleMatch).Count
+}
+function AsBefore($what = 'everything is as before') {
+    $d = @(Compare-Object $before @(Network))
+    Check $what ($d.Count -eq 0)
+    Show ($d | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+}
+
+# What goes out at the card itself. The tunnel's own card has no number of this kind.
+function Watch([string[][]]$what) {
+    & pktmon.exe stop | Out-Null
+    & pktmon.exe filter remove | Out-Null
+    $n = 0
+    foreach ($w in $what) { $n++; & pktmon.exe filter add "f$n" @w 2>&1 | Out-Null }
+    & pktmon.exe start --capture --comp nics --pkt-size 0 --file-name "$dir\w.etl" 2>&1 | Out-Null
+    if ($LASTEXITCODE) { Write-Output "WRONG the look at the card does not begin: $LASTEXITCODE" }
+}
+function Unwatch {
+    Start-Sleep 2
+    & pktmon.exe stop | Out-Null
+    Remove-Item "$dir\w.txt" -ErrorAction SilentlyContinue
+    & pktmon.exe etl2txt "$dir\w.etl" --out "$dir\w.txt" 2>&1 | Out-Null
+    @(Get-Content "$dir\w.txt" | Where-Object { $_ -match "^\s*$mac >" } | ForEach-Object { $_.Trim() -replace '^.*?ethertype ', '' } | Where-Object { $_ -notmatch 'api\.iogrid\.org' })
+}
+function ToInternet($lines) {
+    @($lines | Where-Object { ($_ -match '> (\d+\.\d+\.\d+\.\d+)[.:]' -and $Matches[1] -notmatch $own4 -and $services -notcontains $Matches[1]) -or $_ -match '^IPv6.*> [23][0-9a-f]{3}:' })
+}
+$names = @(@('-p', '53'), @('-p', '853'), @('-p', '5353'), @('-p', '5355'), @('-p', '137'))
+$begins = $names + @(, @('-t', 'TCP', 'SYN')) + @(, @('-t', 'UDP', '-p', '443'))
+function Ask($name) { Resolve-DnsName -Name $name -Type A -DnsOnly:$false -ErrorAction SilentlyContinue | Out-Null }
+function NewName { 'seen' + [guid]::NewGuid().ToString('N').Substring(0, 10) + '.example.org' }
+
+# One line for each request, as fast as they come: whose address a website sees. The second kind is a program that has had
+# its connection open all the time.
+$looker = {
+    param($file, $own, $there)
+    $began = Get-Date
+    while (-not (Test-Path "$file.stop")) {
+        $a = ''
+        foreach ($l in (& curl.exe -s -m 2 https://1.1.1.1/cdn-cgi/trace 2>$null)) { if ($l -match '^ip=(.+)') { $a = $Matches[1] } }
+        $a = $(if ($a -eq $own) { 'own' } elseif ($a -eq '') { 'none' } elseif ($a -eq $there) { 'first' } else { 'other' })
+        Add-Content $file ('{0:N1} {1}' -f ((Get-Date) - $began).TotalSeconds, $a)
+        Start-Sleep -Milliseconds 100
+    }
+}
+$keeper = {
+    param($file, $own)
+    [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+    Add-Type -AssemblyName System.Net.Http
+    $c = New-Object Net.Http.HttpClient; $c.Timeout = [TimeSpan]::FromSeconds(3)
+    $began = Get-Date
+    while (-not (Test-Path "$file.stop")) {
+        $a = ''
+        try { foreach ($l in $c.GetStringAsync('https://1.1.1.1/cdn-cgi/trace').Result.Split("`n")) { if ($l -match '^ip=(.+)') { $a = $Matches[1] } } } catch { }
+        $a = $(if ($a -eq $own) { 'own' } elseif ($a -eq '') { 'none' } else { 'another' })
+        Add-Content $file ('{0:N1} {1}' -f ((Get-Date) - $began).TotalSeconds, $a)
+        Start-Sleep -Milliseconds 300
+    }
+}
+function Begin($how, $name, $more) {
+    $f = Join-Path $dir $name
+    Remove-Item $f, "$f.stop" -ErrorAction SilentlyContinue
+    $job = Start-Job $how -ArgumentList (@($f) + $more)
+    for ($i = 0; $i -lt 60 -and -not (Test-Path $f); $i++) { Start-Sleep -Milliseconds 250 }
+    [pscustomobject]@{ file = $f; job = $job }
+}
+function Finish($l) { New-Item "$($l.file).stop" -Force | Out-Null; Wait-Job $l.job -Timeout 15 | Out-Null; Remove-Job $l.job -Force; @(Get-Content $l.file) }
+function Looked($lines) {
+    $was = ''; $all = @()
+    foreach ($l in $lines) { $at, $a = $l.Split(' '); if ($a -ne $was) { $all += "$a from $at s"; $was = $a } }
+    $all -join ', '
+}
+function OwnTest($what, $name) {
+    $out = & (Join-Path $here 'computer.test.exe') '-test.run' $name '-test.v' '-test.timeout' '400s' 2>&1
+    $good = $LASTEXITCODE -eq 0
+    Show ($out | Where-Object { "$_" -notmatch '^=== (RUN|PAUSE|CONT)' }) 200
+    Check $what $good
+}
+
+Part 'where'
+Say ((Get-CimInstance Win32_OperatingSystem).Caption + ' build ' + [Environment]::OSVersion.Version.Build)
+Check 'an administrator runs this' ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+$card = $route.ifIndex; $router = $route.NextHop
+$mac = (Get-NetAdapter -InterfaceIndex $card).MacAddress
+$mine = (Get-NetIPAddress -InterfaceIndex $card -AddressFamily IPv4).IPAddress
+$asked = @((Get-DnsClientServerAddress -InterfaceIndex $card -AddressFamily IPv4).ServerAddresses)[0]
+$services = @(Resolve-DnsName api.iogrid.org -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
+$at = Seen; $own = $at.ip
+Say "this computer goes out in $($at.country)"
+Check 'there is internet' ($own -ne '')
+$ping = Test-Connection $router -Count 2 -Quiet
+Say "the router answers a ping: $ping"
+
+# As ioGrid's program lies there and runs (installer/windows): a program that we have, in its place and under its account.
+$iogridd = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
+New-Item -ItemType Directory -Force (Split-Path $iogridd) | Out-Null
+Copy-Item "$env:SystemRoot\System32\curl.exe" $iogridd
+& sc.exe create iogridd binPath= "\`"$iogridd\`" run" obj= 'NT AUTHORITY\LocalService' | Out-Null
+Say "LOOK the service iogridd: $((Get-CimInstance Win32_Service -Filter "Name='iogridd'").PathName) as $((Get-CimInstance Win32_Service -Filter "Name='iogridd'").StartName)"
+$trace = '-s -m 8 https://www.cloudflare.com/cdn-cgi/trace'
+$r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
+Check 'without the VPN ioGrid''s program goes out' ((Trace $r.lines).ip -eq $own)
+
+# Others on this computer: one is at the screen later, one never.
+$word = 'Aa1!' + [guid]::NewGuid().ToString('N')
+foreach ($who in 'person', 'visitor') {
+    New-LocalUser $who -Password (ConvertTo-SecureString $word -AsPlainText -Force) -PasswordNeverExpires | Out-Null
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $who -ErrorAction SilentlyContinue
+}
+Add-LocalGroupMember -SID 'S-1-5-32-559' -Member visitor # may have tasks
+
+Part 'without the VPN the look at the card sees everything that it looks for below'
+New-NetIPAddress -InterfaceIndex $card -IPAddress 2001:db8:77::5 -PrefixLength 64 -PolicyStore ActiveStore | Out-Null
+New-NetNeighbor -InterfaceIndex $card -IPAddress 2001:db8:77::1 -LinkLayerAddress 02-00-00-00-00-01 -State Permanent -PolicyStore ActiveStore | Out-Null
+New-NetRoute -InterfaceIndex $card -DestinationPrefix ::/0 -NextHop 2001:db8:77::1 -PolicyStore ActiveStore | Out-Null
+Start-Sleep 3
+Watch $begins
+$name = NewName; Ask $name
+Seen | Out-Null
+& curl.exe -6 -s -m 3 -o NUL 'https://[2606:4700:4700::1111]/'
+$out = Unwatch
+Check 'a name' (@($out | Where-Object { $_ -match $name }).Count -gt 0)
+Check 'a connection' (@(ToInternet $out | Where-Object { $_ -match '^IPv4.*Flags \[S' }).Count -gt 0)
+Check 'a connection over IPv6' (@(ToInternet $out | Where-Object { $_ -match '^IPv6' }).Count -gt 0)
+function NoIPv6 {
+    Remove-NetRoute -InterfaceIndex $card -DestinationPrefix ::/0 -Confirm:$false
+    Remove-NetNeighbor -InterfaceIndex $card -IPAddress 2001:db8:77::1 -Confirm:$false
+    Remove-NetIPAddress -InterfaceIndex $card -IPAddress 2001:db8:77::5 -Confirm:$false
+}
+NoIPv6
+Start-Sleep 2
+$before = @(Network)
+
+Part 'what needs a tunnel of the test''s own'
+OwnTest 'nobody comes in through the tunnel, and the rest of system_windows_test.go' 'OnWindows'
+AsBefore
+Part 'the tests of the folder, on Windows'
+OwnTest 'they pass' 'Test([^O]|O[^n]|On[^W])'
+
+Part 'install'
+$r = RunAs 'visitor' $new 'install' $word
+Show $r.lines; Check 'not without an administrator' ($r.code -eq 1)
+Show (& $new install 2>&1); Check 'installed' ($LASTEXITCODE -eq 0)
+Start-Sleep 1
+Show (& $vpn status --json 2>&1)
+Check 'it is off' ((State) -eq 'off')
+Say "LOOK the service: $((Service_).State), $((Service_).StartMode), $((Service_).StartName)"
+Say "LOOK the folder: $((Get-Acl $home_).Sddl)"
+Check 'the number and the log are for the system and administrators alone' ((Get-Acl $data).Sddl -match 'D:PAI\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)$')
+Show (Get-ChildItem $data | ForEach-Object { "$($_.Name) $((Get-Acl $_.FullName).Sddl)" })
+$r = RunAs 'visitor' "$env:SystemRoot\System32\cmd.exe" "/c type `"$data\state.json`"" $word
+Check 'another account does not read the number' ($r.code -ne 0)
+AsBefore 'nothing of the network has changed'
+Show (& $vpn places | Select-Object -First 50) 50
+
+Part 'on'
+$k = Begin $keeper 'kept.txt' @($own)
+Start-Sleep 2
+$began = Get-Date
+if ($First) { Show (& $vpn on $First 2>&1) } else { Show (& $vpn on 2>&1) }
+$rc = $LASTEXITCODE; Say "after $(Since $began)"
+Check 'on' ($rc -eq 0)
+if ($rc) {
+    Show (Get-Content "$data\service.log" | Select-Object -Last 60) 60
+    Show (Compare-Object $before @(Network) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+    Write-Output 'ENDED'; exit 1
+}
+Start-Sleep 3
+Show (& $vpn status --json)
+$First = (Status).place
+$at = Seen; $there = $at.ip
+Say "a website sees $(if ($there -eq $own) { 'the same address' } else { 'another address' }), in $($at.country)"
+Check 'a website sees another address' ($there -and $there -ne $own)
+$r = RunAs 'S-1-5-18' "$env:SystemRoot\System32\curl.exe" $trace
+Check 'the system goes out there too' ((Trace $r.lines).ip -eq $there)
+$r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
+Check 'ioGrid''s program keeps its own address' ((Trace $r.lines).ip -eq $own)
+$r = RunAs 'S-1-5-19' $iogridd $trace
+Check 'ioGrid''s program never goes out at the other one' ((Trace $r.lines).ip -eq '')
+$r = RunAs 'S-1-5-18' $iogridd "--interface $mine $trace"
+Check 'the same file under another account has no way past the tunnel' ((Trace $r.lines).ip -eq '')
+Start-Sleep 2
+$kept = Finish $k
+Say "a program with a connection from before saw: $(Looked $kept)"
+Check 'and its connection does not go on past the tunnel' ("$($kept[0])" -match 'own' -and "$($kept[-1])" -match 'another')
+Show (Compare-Object $before @(Network) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+Say "LOOK what Windows says about the networks: $((Get-NetConnectionProfile | ForEach-Object { "$($_.InterfaceAlias) '$($_.Name)' $($_.IPv4Connectivity) $($_.NetworkCategory)" }) -join ', ')"
+
+Part 'nothing goes past the tunnel'
+New-NetIPAddress -InterfaceIndex $card -IPAddress 2001:db8:77::5 -PrefixLength 64 -PolicyStore ActiveStore | Out-Null
+New-NetNeighbor -InterfaceIndex $card -IPAddress 2001:db8:77::1 -LinkLayerAddress 02-00-00-00-00-01 -State Permanent -PolicyStore ActiveStore | Out-Null
+New-NetRoute -InterfaceIndex $card -DestinationPrefix ::/0 -NextHop 2001:db8:77::1 -PolicyStore ActiveStore | Out-Null
+Start-Sleep 3
+Watch $begins
+1..3 | ForEach-Object { Ask (NewName) }
+Ask 'seen-alone'
+Show (& curl.exe -s -m 8 -o NUL -w 'a page by its name: %{http_code}, its name after %{time_namelookup} s' https://example.com/)
+$began = Get-Date; & curl.exe -6 -s -m 8 -o NUL 'https://[2606:4700:4700::1111]/'; $rc = $LASTEXITCODE
+Say "over IPv6: exit $rc after $(Since $began)"
+Check 'IPv6 is closed, and a program hears it at once' ($rc -eq 7 -and ((Get-Date) - $began).TotalSeconds -lt 2)
+Show (& curl.exe -s -m 60 -o NUL -w '20 MB through the tunnel: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second' 'https://speed.cloudflare.com/__down?bytes=20000000')
+Check 'the router answers as before' ((Test-Connection $router -Count 2 -Quiet) -eq $ping)
+$out = Unwatch
+$past = @($out | Where-Object { $_ -match 'seen' -or $_ -match '\.(53|853): ' })
+Check 'no name is asked past the tunnel' ($past.Count -eq 0); Show $past 8
+$past = @(ToInternet $out)
+Check 'no connection begins beside the tunnel' ($past.Count -eq 0); Show $past 8
+Say "LOOK what else left the card: $($out.Count) packets"; Show $out 8
+NoIPv6
+
+Part 'a network that means ill'
+New-NetRoute -InterfaceIndex $card -DestinationPrefix 1.0.0.1/32 -NextHop $router -PolicyStore ActiveStore | Out-Null
+Start-Sleep 6
+Watch ($names + @(, @('-i', '1.0.0.1')) + @(, @('-i', '1.1.1.1')))
+& curl.exe -s -m 4 -o NUL https://1.0.0.1/; Check 'a route of its own for one address: refused' ($LASTEXITCODE -eq 7)
+& curl.exe -s -m 4 -o NUL --interface $mine https://1.1.1.1/; Check 'a program that asks for the card: refused' ($LASTEXITCODE -ne 0)
+& ping.exe -n 1 -w 1000 1.0.0.1 | Out-Null
+Check 'the name server of the network: refused' (-not (Resolve-DnsName -Name example.com -Server $asked -DnsOnly -ErrorAction SilentlyContinue))
+$past = Unwatch
+Check 'nothing has gone out at the card' ($past.Count -eq 0); Show $past 8
+Check 'it is still on' ((State) -eq 'on')
+Remove-NetRoute -DestinationPrefix 1.0.0.1/32 -Confirm:$false
+# The name server that the network gives can speak https, and Windows takes that by itself.
+Set-DnsClientServerAddress -InterfaceIndex $card -ServerAddresses 8.8.8.8
+Set-DnsClientDohServerAddress -ServerAddress 8.8.8.8 -AutoUpgrade $true -AllowFallbackToUdp $false
+Start-Sleep 3
+Watch $begins
+1..3 | ForEach-Object { Ask (NewName) }
+$past = @(ToInternet (Unwatch))
+Check 'nor does a name go there over https' ($past.Count -eq 0); Show $past 8
+Set-DnsClientDohServerAddress -ServerAddress 8.8.8.8 -AutoUpgrade $false -AllowFallbackToUdp $false
+Set-DnsClientServerAddress -InterfaceIndex $card -ResetServerAddresses
+
+Part 'somebody takes the card of the tunnel away'
+$l = Begin $looker 'card.txt' @($own, $there)
+Disable-NetAdapter -Name 'ioGrid VPN' -Confirm:$false
+Start-Sleep 1; Say "then it is: $(State)"
+Check 'it is on again by itself' (Until 'on' 40)
+Start-Sleep 2; $saw = Finish $l
+Say "a website saw: $(Looked $saw)"
+Check 'never the own address' (-not ($saw -match ' own'))
+Check 'there are filters' ((Filters) -gt 10)
+
+Part 'ioGrid''s program'
+$r = RunAs 'S-1-5-19' $iogridd "--interface $mine -s -m 30 -o NUL -w `"%{http_code} %{size_download} %{speed_download}`" https://speed.cloudflare.com/__down?bytes=5000000"
+Show $r.lines; Check '5 MB come to it' ("$($r.lines)" -match '200 5000000')
+
+Part 'somebody else at the pipe'
+foreach ($what in 'status', 'off') {
+    $r = RunAs 'visitor' $vpn $what $word
+    Show $r.lines; Check "another account, not at the screen: $what is refused" ($r.code -eq 1)
+}
+$r = RunAs 'S-1-5-19' $vpn 'off'
+Show $r.lines; Check 'nor may a service of Windows with few rights' ($r.code -eq 1)
+Check 'it is still on' ((State) -eq 'on')
+function Knock { New-Object IO.Pipes.NamedPipeClientStream('.', 'ProtectedPrefix\Administrators\iogrid-vpn', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification) }
+foreach ($line in '{"do":"on","place":"../x"}', '{"do":"x"}', 'x', ('x' * 9000)) {
+    try {
+        $p = Knock; $p.Connect(3000)
+        $b = [Text.Encoding]::ASCII.GetBytes("$line`n"); $p.Write($b, 0, $b.Length); $p.Flush()
+        $read = New-Object IO.StreamReader($p); Show "$($line.Substring(0, [Math]::Min(30, $line.Length))): $($read.ReadLine())"
+    } catch { Show "$($line.Substring(0, [Math]::Min(30, $line.Length))): $($_.Exception.Message)" } finally { $p.Dispose() }
+}
+$silent = @(1..20 | ForEach-Object { $p = Knock; try { $p.Connect(300) } catch { }; $p })
+$began = Get-Date; $s = State
+Say "beside $(@($silent | Where-Object { $_.IsConnected }).Count) that say nothing: $s after $(Since $began)"
+Check 'those who say nothing keep nobody out' ($s -eq 'on')
+$silent | ForEach-Object { $_.Dispose() }
+
+Part 'another place'
+if (-not $Second) { $Second = @(& $vpn places | ForEach-Object { ($_ -split '\s+')[0] } | Where-Object { $_ -ne $First -and $_ -match 'frankfurt|london|paris|milan|stockholm|virginia|california' })[0] }
+$l = Begin $looker 'move.txt' @($own, $there)
+$began = Get-Date
+Show (& $vpn on $Second 2>&1); $rc = $LASTEXITCODE; Say "after $(Since $began)"
+Start-Sleep 2; $saw = Finish $l
+Check 'moved' ($rc -eq 0)
+Say "a website saw: $(Looked $saw)"
+Check 'never the own address' (-not ($saw -match ' own'))
+$at = Seen; $two = $at.ip; Say "now in $($at.country)"
+Check 'another address' ($two -and $two -ne $own)
+$r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
+Check 'ioGrid''s program keeps its own address' ((Trace $r.lines).ip -eq $own)
+Show (& $vpn on xx-nowhere 2>&1)
+Check 'a place that is not there: it says so, and stays' ($LASTEXITCODE -eq 1 -and (State) -eq 'on' -and (Status).place -eq $Second)
+
+Part 'the network goes away and comes back'
+Remove-NetRoute -InterfaceIndex $card -DestinationPrefix '0.0.0.0/0' -Confirm:$false
+Start-Sleep 7
+Check "it says so: $(State)" ((State) -eq 'connecting offline')
+New-NetRoute -InterfaceIndex $card -DestinationPrefix '0.0.0.0/0' -NextHop $router -RouteMetric $route.RouteMetric -PolicyStore ActiveStore | Out-Null
+Check 'it is on again' (Until 'on' 30)
+Check 'at the same address' ((Seen).ip -eq $two)
+
+Part 'killed'
+$l = Begin $looker 'kill.txt' @($own, $two)
+Stop-Process -Id (Service_).ProcessId -Force
+Start-Sleep 1
+Check 'it goes on by itself' (Until 'on' 30)
+Start-Sleep 2; Say "a website saw: $(Looked (Finish $l))"
+Stop-Process -Id (Service_).ProcessId -Force; Start-Sleep -Milliseconds 300
+Check 'killed again: the own internet is there at once' ((Seen).ip -eq $own)
+Check "and it stays off: $(Start-Sleep 3; State)" ((State) -eq 'failed interrupted')
+AsBefore
+
+Part 'off, with a program that has its connection open all the time'
+Show (& $vpn on $First 2>&1); Check 'on once more' ($LASTEXITCODE -eq 0)
+$k = Begin $keeper 'kept2.txt' @($own); Start-Sleep 3
+$began = Get-Date; Show (& $vpn off 2>&1); Say "after $(Since $began)"
+Start-Sleep 5; $saw = Finish $k
+Say "the program saw: $(Looked $saw)"
+Check 'it was there, and is back at the own address' ("$($saw[0])" -match 'another' -and "$($saw[-1])" -match 'own')
+Check 'the own address' ((Seen).ip -eq $own)
+AsBefore
+
+Part 'the number is deleted while it is on'
+Show (& $vpn on $First 2>&1)
+Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
+Say "LOOK left of it: $(@(Get-ChildItem $data -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ', ')"
+Show (& $vpn off 2>&1); Check 'off' ($LASTEXITCODE -eq 0 -and (State) -eq 'off')
+Check 'the own address' ((Seen).ip -eq $own)
+AsBefore
+Show (& $vpn on $First 2>&1)
+Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
+Stop-Process -Id (Service_).ProcessId -Force; Start-Sleep 4
+Check 'killed in that state: the own address too' ((Seen).ip -eq $own)
+Check "it is off, as a new computer: $(State)" ((State) -eq 'off')
+AsBefore
+
+Part 'beside another VPN'
+New-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -NextHop 0.0.0.0 -PolicyStore ActiveStore | Out-Null
+Show (& $vpn on $First 2>&1)
+Check "it does not go on, and says why: $(State)" ($LASTEXITCODE -eq 1 -and (State) -eq 'failed no_way_beside')
+Check 'the other one has its route as before' (@(Get-NetRoute -DestinationPrefix 128.0.0.0/1 | Where-Object { $_.ifIndex -eq 1 }).Count -eq 1)
+Remove-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -Confirm:$false
+Show (& $vpn off 2>&1)
+AsBefore
+
+Part 'the person at the screen'
+# Windows signs this one in by itself as soon as the screen is free.
+$logon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+foreach ($v in @(@('AutoAdminLogon', '1'), @('ForceAutoLogon', '1'), @('DefaultUserName', 'person'), @('DefaultDomainName', $env:COMPUTERNAME), @('DefaultPassword', $word))) { Set-ItemProperty $logon -Name $v[0] -Value $v[1] }
+& logoff.exe console 2>&1 | Out-Null
+for ($i = 0; $i -lt 90 -and -not ((& query.exe user person 2>$null) -match 'Active'); $i++) {
+    Start-Sleep 1
+    if ($i -eq 20) { Get-Process winlogon -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force }
+}
+if ((& query.exe user person 2>$null) -match 'Active') {
+    Say "signed in after $i s"
+    foreach ($what in 'status', "on $First", 'off') {
+        $r = RunAs 'person' $vpn $what
+        Show $r.lines; Check "may: $($what.Split(' ')[0])" ($r.code -eq 0)
+    }
+    $r = RunAs 'visitor' $vpn 'status' $word
+    Check 'the other one still may not' ($r.code -eq 1)
+    & logoff.exe console 2>&1 | Out-Null
+} else { Say "NOT RUN nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')" }
+
+Part 'uninstall while it is on'
+function Number { (Get-Content "$data\state.json" | ConvertFrom-Json).number }
+Show (& $vpn on $First 2>&1); Check 'on' ($LASTEXITCODE -eq 0)
+$was = Number; Copy-Item "$data\service.log" "$dir\service.log"
+$began = Get-Date; Show (& $vpn uninstall 2>&1); Check 'uninstalled' ($LASTEXITCODE -eq 0); Say "after $(Since $began)"
+Check 'the own address' ((Seen).ip -eq $own)
+AsBefore
+Check 'only the number is left' ((@(Get-ChildItem $home_ -Recurse -File | ForEach-Object { $_.Name }) -join ' ') -eq 'state.json')
+Show (& $new install 2>&1); Start-Sleep 1
+Check 'installed again: the same number, and off' ($was -and (Number) -eq $was -and (State) -eq 'off')
+Show (& $new install 2>&1); Check 'installed over it' ($LASTEXITCODE -eq 0 -and (Number) -eq $was)
+Show (& $new uninstall --forget 2>&1); Check 'uninstalled, with the number' ($LASTEXITCODE -eq 0)
+Check 'no file is left' (-not (Test-Path $home_)); Show (Get-ChildItem $home_ -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+Check 'no process and no service is left' (-not (Get-Process iogrid-vpn -ErrorAction SilentlyContinue) -and -not (Service_))
+Check 'no driver is left' (-not ((& pnputil.exe /enum-drivers) -match 'wintun'))
+Say "LOOK in the folder of Windows until the next restart: $(@(Get-ChildItem "$env:SystemRoot\Temp\iogrid-vpn.exe.*", "$env:SystemRoot\Temp\wintun.dll.*" -ErrorAction SilentlyContinue).Count) files"
+Say "LOOK what Windows itself remembers of the card: $(@(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' | Where-Object { $_.PSChildName -like '{5f6b1f0a*' } | ForEach-Object { "its number, name servers '$($_.GetValue('NameServer'))'" }) -join ', '), networks $(@(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles' | ForEach-Object { $_.GetValue('ProfileName') }) -join ', ')"
+
+Part 'what the service has said'
+$log = @(Get-Content "$dir\service.log"); Show $log 80
+Check 'no place is in it' (-not ($log | Where-Object { $_ -match "$First|$Second" }))
+$again = 0; $was = ''
+foreach ($l in $log) { $text = ($l -split ' ', 3)[-1]; if ($text -eq $was) { $again++ }; $was = $text }
+Check "it does not repeat itself: $again" ($again -le 2)
 Write-Output 'ENDED'

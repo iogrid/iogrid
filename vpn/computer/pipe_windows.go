@@ -1,0 +1,127 @@
+package computer
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"runtime"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/ipc/namedpipe"
+)
+
+// Socket is the pipe where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there. Only an
+// administrator can make one under this name, so nobody else can pretend to be the service.
+const Socket = `\\.\pipe\ProtectedPrefix\Administrators\iogrid-vpn`
+
+// Everybody of this computer may knock, and nobody from the network. Who it is decides, and that Windows says. readAndWrite is
+// without the right to make one more pipe of the same name.
+const (
+	readAndWrite = 0x12019b
+	knocks       = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;AU)"
+)
+
+func listen(socket string) (net.Listener, error) {
+	d, err := windows.SecurityDescriptorFromString(knocks)
+	if err != nil {
+		return nil, err
+	}
+	return (&namedpipe.ListenConfig{SecurityDescriptor: d}).Listen(socket)
+}
+
+// dial lets the service see who asks, and do nothing in their name.
+func dial(ctx context.Context, socket string) (net.Conn, error) {
+	name, err := windows.UTF16PtrFromString(socket)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		h, err := windows.CreateFile(name, readAndWrite, 0, nil, windows.OPEN_EXISTING,
+			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
+		if err == nil {
+			return pipe{os.NewFile(uintptr(h), socket)}, nil
+		}
+		if !errors.Is(err, windows.ERROR_PIPE_BUSY) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+type pipe struct{ *os.File }
+
+func (p pipe) LocalAddr() net.Addr  { return pipeName(p.Name()) }
+func (p pipe) RemoteAddr() net.Addr { return pipeName(p.Name()) }
+
+type pipeName string
+
+func (pipeName) Network() string  { return "pipe" }
+func (n pipeName) String() string { return string(n) }
+
+// mayAsk: Windows says who is at the other end, and who sits at the screen.
+func (w *win) mayAsk(c net.Conn) bool {
+	p, ok := c.(interface{ Handle() windows.Handle })
+	if !ok {
+		return false
+	}
+	who, err := whoAsks(p.Handle())
+	if err != nil {
+		return false
+	}
+	defer func() { _ = who.Close() }()
+	administrators, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return false
+	}
+	if is, err := who.IsMember(administrators); err == nil && is {
+		return true
+	}
+	person, err := who.GetTokenUser()
+	return err == nil && isAtTheScreen(person.User.Sid)
+}
+
+var impersonate = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
+
+// whoAsks is the account of the program at the other end of the pipe.
+func whoAsks(pipe windows.Handle) (who windows.Token, err error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if is, _, err := impersonate.Call(uintptr(pipe)); is == 0 {
+		return 0, err
+	}
+	err = windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &who)
+	if windows.RevertToSelf() != nil {
+		panic("the service cannot be itself again") // Windows starts a new one
+	}
+	return who, err
+}
+
+// isAtTheScreen: somebody with this account has a session that is shown on a screen now, here or over remote desktop.
+func isAtTheScreen(who *windows.SID) bool {
+	var first *windows.WTS_SESSION_INFO
+	var n uint32
+	if windows.WTSEnumerateSessions(0, 0, 1, &first, &n) != nil {
+		return false
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(first)))
+	for _, s := range unsafe.Slice(first, n) {
+		var t windows.Token
+		if s.State != windows.WTSActive || windows.WTSQueryUserToken(s.SessionID, &t) != nil {
+			continue
+		}
+		person, err := t.GetTokenUser()
+		is := err == nil && person.User.Sid.Equals(who)
+		_ = t.Close()
+		if is {
+			return true
+		}
+	}
+	return false
+}

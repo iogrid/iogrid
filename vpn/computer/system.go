@@ -29,7 +29,7 @@ type system interface {
 	// changes says something whenever the network of the computer may be another one.
 	changes(context.Context) <-chan struct{}
 	// mayAsk: whoever is at the other end of this connection sits at this computer, or is its administrator.
-	mayAsk(*net.UnixConn) bool
+	mayAsk(net.Conn) bool
 	// boot names the present run of the system: another one after each restart of the computer.
 	boot() string
 	// zone is the time zone that is set here, like "Europe/Zurich", and the file with where the zones are.
