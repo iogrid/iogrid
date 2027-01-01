@@ -62,9 +62,11 @@ type Engine struct {
 	isEnded   bool // our server has ended the way, because it has given another one
 	isNew     bool // this computer may have come into another network
 	disguised bool // what has worked last
+	n         int  // the wish that these are about
 	pause     time.Duration
-	next      time.Time
-	shut      time.Time // when this network was last seen to want a sign-in first. Zero: it is not waited for
+	next      time.Time // not before that it tries again
+	isAtPage  bool      // the last time this network wanted a sign-in first
+	isStuck   bool      // the network could not be put back
 }
 
 // wish is what the person wants. Each has a number, so that a late answer to an earlier one is not taken for this one's.
@@ -72,6 +74,8 @@ type wish struct {
 	isOn  bool
 	place string
 	n     int
+	// isKept: it has been on, or it waits for the network. From then on only the person ends it, and no failure.
+	isKept bool
 }
 
 // New is the VPN of this computer. The folder keeps what it has to know after its next start.
@@ -116,12 +120,16 @@ func (e *Engine) Run(ctx context.Context) {
 		if e.way != nil {
 			gone = e.way.wg.Wait()
 		}
+		looked := wall()
 		select {
 		case <-ctx.Done():
 		case <-gone:
 		case <-e.poke:
 		case <-changes:
 		case <-tick.C:
+		}
+		if wall().Sub(looked) > nap {
+			e.pause, e.next = 0, time.Time{} // the computer has slept, and somebody sits down at it now
 		}
 	}
 	e.down()
@@ -148,6 +156,7 @@ func (e *Engine) resume() {
 	default:
 		m.Resumed = wall()
 		e.want(true, m.Place)
+		e.wish.isKept = true
 	}
 	e.keep()
 }
@@ -160,8 +169,11 @@ func (e *Engine) on(place string) Status {
 		place = e.memory.Place
 	}
 	who := e.sits()
-	if e.status.Reason = ""; e.wish.isOn && e.wish.place == place && e.memory.For == who {
-		return e.status // it is there, or on its way
+	// Somebody asks once more while the computer is on its own connection: it still is, and the next try begins now.
+	if isBare := e.wish.isOn && e.status.Since == "" && e.status.Reason != ""; !isBare {
+		if e.status.Reason = ""; e.wish.isOn && e.wish.place == place && e.memory.For == who {
+			return e.status // it is there, or on its way
+		}
 	}
 	e.want(true, place)
 	e.memory.On, e.memory.Place, e.memory.Boot, e.memory.For, e.memory.Resumed = true, place, e.sys.boot(), who, time.Time{}
@@ -184,7 +196,7 @@ func (e *Engine) off() Status {
 
 // want needs mu.
 func (e *Engine) want(isOn bool, place string) {
-	e.wish = wish{isOn: isOn, place: place, n: e.wish.n + 1}
+	e.wish = wish{isOn: isOn, place: place, n: e.wish.n + 1, isKept: isOn && e.wish.isOn && e.wish.isKept}
 	if isOn {
 		e.status.State, e.status.Place = Connecting, place
 	}
@@ -254,21 +266,21 @@ func (e *Engine) step(ctx context.Context) {
 	want := e.wish
 	e.stop = cancel
 	e.mu.Unlock()
+	if want.n != e.n {
+		e.n, e.pause, e.next = want.n, 0, time.Time{}
+	}
 	if want.isOn && e.way != nil && e.way.isGone() {
 		// The firewall stays closed until there is another one, or none can be had.
 		e.say(want, func(s *Status) { s.State = Connecting })
 		e.way.wg.Close()
-		e.way, e.isEnded = nil, false
+		e.way, e.isEnded, e.next = nil, false, time.Time{}
 	}
 	if !want.isOn {
-		e.shut = time.Time{}
 		e.down()
 		return
 	}
 	if e.isForAnother() {
-		e.shut = time.Time{}
-		e.down()
-		e.failed(want, OtherPerson)
+		e.end(want, OtherPerson)
 		return
 	}
 	if e.waits(ctx, want) {
@@ -317,26 +329,21 @@ func (e *Engine) step(ctx context.Context) {
 	err := e.seek(ctx, asking, want.place)
 	switch {
 	case err == nil:
-		e.shut = time.Time{}
 		e.arrived(want)
 	case ctx.Err() != nil:
 		// Another wish, or the end.
 	default:
 		e.log.Print("not there: ", fault(err))
-		why := problem(err)
-		if isNetwork(why) && isShut() {
+		switch why := problem(err); {
+		case isNetwork(why) && isShut():
 			e.letGo(want, SignIn)
-			return
+		case e.way != nil:
+			e.failed(want, why)
+		case want.isKept:
+			e.letGo(want, why)
+		default:
+			e.end(want, why)
 		}
-		if e.way == nil {
-			e.down() // the firewall knew of the tunnel already
-		}
-		if isNetwork(why) && wall().Sub(e.shut) < time.Minute {
-			e.say(want, func(s *Status) { s.Reason = why })
-			return // somebody has just signed in, and the network needs a moment
-		}
-		e.shut = time.Time{}
-		e.failed(want, why)
 	}
 }
 
@@ -344,7 +351,7 @@ func (e *Engine) step(ctx context.Context) {
 func (e *Engine) say(w wish, change func(*Status)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.wish == w {
+	if e.wish.n == w.n {
 		change(&e.status)
 	}
 }
@@ -405,9 +412,7 @@ func (e *Engine) seek(ctx, asking context.Context, place string) error {
 	if err = e.sys.take(w.routes(c)); err != nil {
 		w.wg.Close()
 		err = fmt.Errorf("the routes: %w", err)
-		if e.way == nil {
-			err = errors.Join(err, e.sys.release())
-		} else {
+		if e.way != nil {
 			err = errors.Join(err, e.sys.take(e.way.routes(e.card)))
 		}
 		return err
@@ -428,9 +433,10 @@ func (e *Engine) arrived(w wish) {
 	if e.status.Since == "" {
 		e.status.Since = time.Now().UTC().Format(time.RFC3339)
 	}
-	if e.wish != w {
+	if e.wish.n != w.n {
 		return // the next step begins at once
 	}
+	e.wish.isKept = true
 	if w.place == "" {
 		e.wish.place, e.memory.Place = e.way.asked, e.way.asked
 		e.keep()
@@ -438,31 +444,44 @@ func (e *Engine) arrived(w wish) {
 	e.status.State, e.status.Place, e.status.Reason = On, e.way.place, ""
 }
 
-// failed: at the first time it is off, and nothing has changed. Later it stays in the tunnel and looks on; a place that
-// somebody wanted and that is not there is given up for the one before.
+// failed: it stays in the tunnel and looks on. A place that somebody wanted and that is not there is given up for the one
+// before.
 func (e *Engine) failed(w wish, why Problem) {
-	e.pause = min(max(2*e.pause, 5*time.Second), 20*time.Second)
-	e.next = wall().Add(e.pause)
+	e.later(20 * time.Second)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.wish != w {
+	if e.wish.n != w.n {
 		return
 	}
-	e.status.Reason = why
-	switch {
-	case e.way == nil:
-		e.wish = wish{place: w.place, n: w.n + 1}
-		e.status.State, e.memory.On = Failed, false
-		e.keep()
-	case w.place != e.way.asked:
-		e.wish = wish{isOn: true, place: e.way.asked, n: w.n + 1}
+	if e.status.Reason = why; w.place != e.way.asked {
+		e.wish = wish{isOn: true, place: e.way.asked, n: w.n + 1, isKept: true}
 		e.memory.Place, e.status.Place = e.way.asked, e.way.place
 		e.keep()
-		e.next = time.Time{}
 		if !e.isEnded {
 			e.status.State = On
 		}
 	}
+}
+
+// later: each time it waits twice as long as before, and never longer than most.
+func (e *Engine) later(most time.Duration) {
+	e.pause = min(max(2*e.pause, 5*time.Second), most)
+	e.next = wall().Add(e.pause)
+}
+
+// end: it is off without having been asked for that, because the first try has failed or somebody else sits here now. It
+// says so before everything is open again.
+func (e *Engine) end(w wish, why Problem) {
+	e.mu.Lock()
+	if e.wish.n != w.n {
+		e.mu.Unlock()
+		return
+	}
+	e.wish = wish{place: w.place, n: w.n + 1}
+	e.status.State, e.status.Since, e.status.Reason, e.memory.On = Failed, "", why, false
+	e.keep()
+	e.mu.Unlock()
+	e.down()
 }
 
 // follow goes along when the computer comes into another network, and takes back what somebody else has taken away.
@@ -489,8 +508,16 @@ func (e *Engine) follow() error {
 	return nil
 }
 
-// down puts everything back.
+// down puts everything back. It says first that nobody is protected any more.
 func (e *Engine) down() {
+	e.mu.Lock()
+	e.status.Since = ""
+	if e.wish.isOn {
+		e.status.State = Connecting
+	} else if e.status.Reason == "" {
+		e.status.State = Off
+	}
+	e.mu.Unlock()
 	// The tunnel first and its rules after it, as in seek. In between this computer has no internet.
 	isOff := e.way != nil
 	if isOff {
@@ -498,16 +525,22 @@ func (e *Engine) down() {
 		e.way, e.isEnded = nil, false
 	}
 	// Also when there is no way: the last time something may have stayed. With nothing to do it does nothing.
-	if err := e.sys.release(); err != nil {
+	err := e.sys.release()
+	if err != nil {
 		e.log.Print("putting the network back: ", err)
 	}
 	if isOff {
 		e.log.Print("off")
 	}
+	// Somebody who has switched it off and has no internet hears that too, until it is there again.
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.status.Since = ""
-	if !e.wish.isOn && e.status.Reason == "" {
-		e.status.State = Off
+	switch {
+	case e.wish.isOn:
+	case err != nil && e.status.Reason == "":
+		e.status.State, e.status.Reason = Failed, Broken
+	case err == nil && e.isStuck && e.status.Reason == Broken:
+		e.status.State, e.status.Reason = Off, ""
 	}
+	e.isStuck = err != nil
 }

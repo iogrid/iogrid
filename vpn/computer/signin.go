@@ -119,30 +119,50 @@ func (g *gate) ask(ctx context.Context) (asking context.Context, isShut func() b
 	return asking, func() bool { return <-answer }
 }
 
-// waits: nobody has signed in yet. Everything stays let go until then, and the person is told that.
+// waits: the computer is on its own connection, and the time for the next try has not come. In another network it has, and
+// so it has when nobody answers in the place of the page any more. The page alone proves nothing: some networks always
+// answer there, and the tunnel works all the same.
 func (e *Engine) waits(ctx context.Context, w wish) bool {
-	if e.shut.IsZero() {
+	if e.way != nil {
 		return false
 	}
-	if _, err := e.sys.card(); err != nil {
+	c, err := e.sys.card()
+	if c != e.card {
+		e.card, e.pause, e.next = c, 0, time.Time{}
+	}
+	if !w.isKept {
+		return false
+	}
+	if err != nil {
 		e.letGo(w, Offline)
 		return true
 	}
-	if e.gate.isShut(ctx) {
-		e.letGo(w, SignIn)
-		return true
-	}
-	return false
-}
-
-// letGo gives the person their own internet, because without it nobody could open the page. It says so first.
-func (e *Engine) letGo(w wish, why Problem) {
-	e.say(w, func(s *Status) { s.State, s.Since, s.Reason = Connecting, "", why })
-	if e.shut.IsZero() {
-		e.log.Print("this network wants a sign-in first. No VPN until then")
+	if e.isStuck {
 		e.down()
 	}
-	e.shut = wall()
+	return wall().Before(e.next) && !(e.isAtPage && !e.gate.isShut(ctx))
+}
+
+// letGo gives the person their own internet for as long as the VPN cannot be had: nobody could open the page of a hotel
+// without it. It says so first. The wish stays, and the tries go on.
+func (e *Engine) letGo(w wish, why Problem) {
+	if e.isAtPage = why == SignIn; e.isAtPage {
+		e.pause, e.next = 0, wall().Add(30*time.Second)
+	} else {
+		e.later(2 * time.Minute)
+	}
+	e.mu.Lock()
+	if e.wish.n != w.n {
+		e.mu.Unlock()
+		return
+	}
+	isNew := e.status.Since != "" || e.status.Reason != why
+	e.status.State, e.status.Since, e.status.Reason, e.wish.isKept = Connecting, "", why, true
+	e.mu.Unlock()
+	if isNew {
+		e.log.Print("no VPN for now: ", string(why))
+	}
+	e.down()
 }
 
 // isNetwork: nobody has answered. It may be the network.

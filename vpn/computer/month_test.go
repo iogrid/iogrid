@@ -300,3 +300,22 @@ func TestTheNextMonthIsPaidByAnotherDevice(t *testing.T) {
 	w.on(t, "de-frankfurt")
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 }
+
+// It was on, the free amount is used up, and now a month is there: it goes on at once.
+func TestAMonthWhileItWaits(t *testing.T) {
+	t.Parallel()
+	w := monthWorld(t, map[string]*paid{codeOne: {}})
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.network(func(o *ours) { o.spent = true })
+	w.pretend.mu.Lock()
+	mine := w.tunnels[w.now.tunnel]
+	w.pretend.mu.Unlock()
+	_ = mine.Close()
+	w.waits(t, ShareUsed, 5*time.Second)
+	time.Sleep(12 * time.Second) // the pauses grow
+	if _, err := w.client.Month(t.Context(), codeOne); err != nil {
+		t.Fatal(err)
+	}
+	w.until(t, On, "de-frankfurt", 3*time.Second)
+}

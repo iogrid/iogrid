@@ -268,9 +268,14 @@ func (e *Engine) isPaidAfterAll(ctx context.Context) bool {
 // show needs mu.
 func (e *Engine) show(p plan) {
 	e.status.Used, e.status.Free, e.status.PaidUntil = p.Used, p.Free, p.until()
-	if e.status.PaidUntil != "" && e.status.Reason == ShareUsed {
-		if e.status.Reason = ""; e.status.State == Failed {
-			e.status.State = Off
-		}
+	if e.status.PaidUntil == "" || e.status.Reason != ShareUsed {
+		return
+	}
+	if e.wish.isOn && e.status.Since == "" {
+		e.want(true, e.wish.place) // it waited for that on its own connection, and says so until it is on
+		return
+	}
+	if e.status.Reason = ""; e.status.State == Failed {
+		e.status.State = Off
 	}
 }

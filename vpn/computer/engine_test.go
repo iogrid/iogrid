@@ -42,12 +42,16 @@ type pretend struct {
 	now      routes
 	tunnels  map[string]*named
 	refuses  bool
+	clings   bool // what was taken cannot be put back
 	stranger bool
 	sitting  string
 	run      string
 	moved    chan struct{}
 	before   func() *way // the one that is replaced
 	open     []string    // tunnels that could still bring something in when their rules went
+	let      func()      // called at the moment when everything is open again
+	rules    []string    // the tunnels that the firewall knows of
+	most     int         // of them at once, when nothing went into one
 }
 
 // named is a network inside the test with a name of its own.
@@ -86,6 +90,9 @@ func (p *pretend) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	}
 	t := &named{Net: n, name: fmt.Sprint("utun", len(p.tunnels))}
 	p.tunnels[t.name] = t
+	if p.rules = append(p.rules, t.name); p.now == (routes{}) {
+		p.most = max(p.most, len(p.rules))
+	}
 	return t, nil
 }
 
@@ -102,7 +109,7 @@ func (p *pretend) take(r routes) error {
 	if p.refuses {
 		return NoWayBeside
 	}
-	p.did, p.now = append(p.did, fmt.Sprintf("take %s %s %d", r.tunnel, r.card.name, r.turn)), r
+	p.did, p.now, p.rules = append(p.did, fmt.Sprintf("take %s %s %d", r.tunnel, r.card.name, r.turn)), r, []string{r.tunnel}
 	return nil
 }
 
@@ -120,8 +127,15 @@ func (p *pretend) release() error {
 			p.open = append(p.open, name)
 		}
 	}
+	if p.clings {
+		return errors.New("it does not go")
+	}
+	p.rules = nil
 	if p.now != (routes{}) || len(p.did) == 0 {
 		p.did, p.now = append(p.did, "release"), routes{}
+		if p.let != nil {
+			p.let()
+		}
 	}
 	return nil
 }
@@ -223,12 +237,22 @@ type ours struct {
 	hotel   bool             // whatever somebody asks, the network answers with its own page
 	deaf    bool             // and only the page for which it is asked. Everything else gets no answer
 	asApple bool             // it answers in the place of Apple's page alone, and everything else gets through
+	inTurn  bool             // and that only every second time
+	dead    bool             // nobody answers anything
+	tries   int              // for a way, while nobody answers
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
-	if o.deaf && r.URL.Path != "/hotspot-detect.html" {
+	if o.inTurn && r.URL.Path == "/hotspot-detect.html" {
+		o.asApple = !o.asApple
+	}
+	if o.dead || o.deaf && r.URL.Path != "/hotspot-detect.html" {
+		if r.URL.Path == "/v1/vpn/sessions/mobile" {
+			o.tries++
+		}
 		o.mu.Unlock()
+		_, _ = io.Copy(io.Discard, r.Body) // or it does not notice that the other side has gone
 		<-r.Context().Done()
 		return
 	}
@@ -395,12 +419,22 @@ func (w *world) on(t *testing.T, place string) {
 
 func (w *world) expect(t *testing.T, reads string, did ...string) {
 	t.Helper()
-	if got := w.reads(t.Context()); got != reads {
-		t.Errorf("a program reads %q, not %q", got, reads)
-	}
+	w.soon(t, reads)
 	if got := w.done(); !slices.Equal(got, did) {
 		t.Errorf("done to the system: %q, not %q", got, did)
 	}
+}
+
+// soon: the status says "off" a moment before everything is open again.
+func (w *world) soon(t *testing.T, reads string) {
+	t.Helper()
+	got := ""
+	for begun := time.Now(); time.Since(begun) < 5*time.Second; time.Sleep(20 * time.Millisecond) {
+		if got = w.reads(t.Context()); got == reads {
+			return
+		}
+	}
+	t.Errorf("a program reads %q, not %q", got, reads)
 }
 
 func TestOnMoveOff(t *testing.T) {
@@ -593,14 +627,95 @@ func TestAnotherPersonSitsDown(t *testing.T) {
 	if s := w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != OtherPerson || s.Since != "" {
 		t.Errorf("%+v", s)
 	}
-	if got := w.reads(t.Context()); got != "the open internet" {
-		t.Error(got)
-	}
+	w.soon(t, "the open internet")
 	// They can have it as well, and then it is theirs.
 	w.on(t, "")
 	w.until(t, On, "de-frankfurt", 10*time.Second)
 	sits("501")
 	w.until(t, Failed, "de-frankfurt", 10*time.Second)
+}
+
+// Whoever looks never reads that it is on when everything is open again.
+func TestItSaysSoBeforeItOpens(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	said := make(chan Status, 10)
+	opens := func(want State, why Problem) {
+		t.Helper()
+		select {
+		case s := <-said:
+			if s.State != want || s.Reason != why || s.Since != "" {
+				t.Errorf("everything is open, and it says %+v", s)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("it does not open")
+		}
+	}
+	w.pretend.mu.Lock()
+	w.sitting = "501"
+	w.let = func() {
+		w.engine.mu.Lock()
+		defer w.engine.mu.Unlock()
+		said <- w.engine.status
+	}
+	w.pretend.mu.Unlock()
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.pretend.mu.Lock()
+	w.sitting = "502"
+	w.pretend.mu.Unlock()
+	w.moved <- struct{}{}
+	opens(Failed, OtherPerson)
+	// They switch it on and off.
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	opens(Off, "")
+	// The card of the tunnel goes, and no other computer is there. Nobody has switched it off: it goes on trying.
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.ours.mu.Lock()
+	there := w.homes["de-frankfurt"]
+	delete(w.homes, "de-frankfurt")
+	w.ours.mu.Unlock()
+	w.pretend.mu.Lock()
+	mine := w.tunnels[w.now.tunnel]
+	w.pretend.mu.Unlock()
+	_ = mine.Close()
+	opens(Connecting, NobodyThere)
+	w.ours.mu.Lock()
+	w.homes["de-frankfurt"] = there
+	w.ours.mu.Unlock()
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.end()
+	opens(Connecting, "")
+}
+
+// Somebody switches it off, and the system does not give the network back: it does not say that all is well.
+func TestTheNetworkIsNotPutBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	clings := func(is bool) {
+		w.pretend.mu.Lock()
+		defer w.pretend.mu.Unlock()
+		w.clings = is
+	}
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	clings(true)
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.until(t, Failed, "de-frankfurt", 5*time.Second); s.Reason != Broken {
+		t.Errorf("%+v", s)
+	}
+	clings(false)
+	if s := w.until(t, Off, "de-frankfurt", 10*time.Second); s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	w.soon(t, "the open internet")
 }
 
 func TestTheSocket(t *testing.T) {
