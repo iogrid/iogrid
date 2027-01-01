@@ -334,7 +334,11 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration, change
 	s.hub = server.New(cfg)
 	r := chi.NewRouter()
 	s.hub.Mount(r)
-	srv := httptest.NewServer(r)
+	// Our edge writes down which address it has seen.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.Header.Set("X-Forwarded-For", "203.0.113.1")
+		r.ServeHTTP(w, req)
+	}))
 	t.Cleanup(srv.Close)
 
 	s.toHome = newFar(t, srv.Listener.Addr().String(), toServer)
