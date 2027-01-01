@@ -160,6 +160,10 @@ message HeartbeatAck {
   bool config_changed = 1;
   // Server-side directive to pause for operations reasons.
   bool operations_pause = 2;
+  // Its owner has paused it on the website and wants it back, so open phones
+  // move to another one. A stop by an administrator does not set it, and
+  // leaves them open.
+  bool paused_by_owner = 3;
 }
 
 // SchedulingService manages the desired-state config plus the live

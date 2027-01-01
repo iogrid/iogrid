@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 
 # ---- builder ----------------------------------------------------------------
 # Multi-stage build: compile a static Go binary, then drop it into a
@@ -9,7 +9,7 @@
 # go.mod 'replace github.com/iogrid/iogrid/coordinator/shared => ../../shared'
 # and 'replace ...coordinator/internal/pb => ../../internal/pb' resolve
 # against the in-tree shared + pb modules.
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS builder
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26-bookworm AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

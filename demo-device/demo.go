@@ -62,7 +62,8 @@ type demo struct {
 	device  wire.Device
 	form    wire.Form
 	codec   string
-	wide    bool
+	wide    bool      // he has turned the phone on its side, see onItsSide
+	turned  time.Time // when he turned it for the last time
 	state   string
 	phone   *phone
 	pid     int
@@ -552,6 +553,17 @@ func (d *demo) give(s eye) {
 	s.tell("show")
 }
 
+// toTurn is how long the first picture after a turn may take. The page waits as long, then it says that nothing has turned.
+var toTurn = 2500 * time.Millisecond // another one in tests
+
+// onItsSide is how the phone lies. d.mu is locked. iOS can refuse a turn, and nobody says so: only the picture keeps its form.
+func (d *demo) onItsSide() bool {
+	if time.Since(d.turned) < toTurn {
+		return d.wide
+	}
+	return d.form.Width > d.form.Height
+}
+
 // tell passes an order on to the phone, when the visitor has it already.
 func (d *demo) tell(format string, args ...any) {
 	d.mu.Lock()
@@ -739,7 +751,7 @@ func (d *demo) act(ctx context.Context) {
 			d.comeBack(ctx)
 		case "rotate":
 			d.mu.Lock()
-			d.wide = m.To == "landscape"
+			d.wide, d.turned = m.To == "landscape", time.Now()
 			d.mu.Unlock()
 			if m.To == "landscape" || m.To == "portrait" {
 				d.glass = [2]onGlass{} // the screen program forgets them, too

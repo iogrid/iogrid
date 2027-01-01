@@ -1,0 +1,14 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "page": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "The wallet was taken off your account",
+      "text": "The wallet was taken off your account.\n\nNothing more is sent to it. What was on its way already still arrives. If it was you, there is nothing to do.\n\nIf it was not you, sign in and change how you sign in: somebody else has used your account.\n\nSee my wallet:\n{{page}}\n\nReplies to this mail are not read."
+    }
+  }
+}

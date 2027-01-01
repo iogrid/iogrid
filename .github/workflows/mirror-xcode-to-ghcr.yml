@@ -27,6 +27,7 @@ jobs:
     # TestFlight build uses. Change them together. Never take the
     # image's *default* xcode-select: it is a different version.
     runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - name: Select Xcode (26.3 by default, matching mobile-ios-ci)
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0

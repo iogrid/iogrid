@@ -505,7 +505,7 @@ impl Poller {
         };
         // Also 0: so the service knows that this program hears what its owner switches off.
         let mut query = vec![("off_done", self.runner.changes.last_order().to_string())];
-        if self.runner.changes.moves() {
+        if self.runner.moves() {
             query.push(("renews", "true".into()));
         }
         // The service counts what builds here, and knows nothing of the programs.

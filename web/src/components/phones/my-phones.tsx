@@ -65,6 +65,7 @@ export function doesNow(phone: Phone, credit?: PhoneCredit): string {
     if (last && DID_NOT_OPEN.includes(last.reason)) return "Did not open the last time";
     // Why it ended is of no use to him once he has bought more: it reads as if they were gone already.
     if (last?.reason === "no_credit" && needsTokens(phone, credit)) return "Paused, your GRID are used up";
+    if (last?.reason === "moving") return "Paused, its Mac had to go";
     return last ? `Paused ${short(last.at)}` : "Not opened yet";
   }
   if (opening?.state === "waiting") return opening.none_can ? inLine(opening).replace(/\.$/, "") : "Waits for a Mac";

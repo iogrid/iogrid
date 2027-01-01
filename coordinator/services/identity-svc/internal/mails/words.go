@@ -1,10 +1,11 @@
 package mails
 
 import (
-	"bytes"
+	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
+	"io/fs"
 	"net/url"
 	"regexp"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
@@ -23,7 +25,37 @@ const (
 	Leaves  = "leaves" // somebody who looks after ioGrid has set an account to be deleted. store.KeepFor has the word too
 )
 
-// kind is what is the same for all mails of a kind.
+// files are the words: one type of notice for each kind, as the notification service takes it. They go
+// through the filters of spam with the sign-in codes behind them, from the same sender. So none of them
+// may read like an advertisement: words_test.go has the list.
+//
+//go:embed types/*.json
+var files embed.FS
+
+// types reads them. A link may only go to the website.
+func types(site *url.URL) (map[string]notice.Type, error) {
+	all := make(map[string]notice.Type, len(kinds))
+	for name := range kinds {
+		raw, err := fs.ReadFile(files, "types/"+name+".json")
+		if err != nil {
+			return nil, err
+		}
+		var t notice.Type
+		if err := json.Unmarshal(raw, &t); err != nil {
+			return nil, fmt.Errorf("mails: the words of %s: %w", name, err)
+		}
+		for value, rule := range t.Values {
+			if rule.Type == "link" {
+				rule.Hosts = []string{site.Host}
+				t.Values[value] = rule
+			}
+		}
+		all[name] = t
+	}
+	return all, nil
+}
+
+// kind is what is the same for all mails of a kind, besides its words.
 type kind struct {
 	// news is for how long it is news. An older event is not taken, and a mail that could not leave
 	// until then does not leave any more.
@@ -32,8 +64,13 @@ type kind struct {
 	rest time.Duration
 	// key is the name in users.notification_prefs that stops it. Without one it cannot be stopped,
 	// because it is about money or about access, or somebody has asked for this very one.
-	key   string
-	words func(facts) letter
+	key string
+	// page of the website behind the button. The alarm has none: the admin console is not there.
+	page string
+	// values are what stands in the words besides the links.
+	values func(facts) map[string]any
+	// alarm: a person has to hear of it when this mail does not arrive.
+	alarm bool
 }
 
 // facts are those that another service tells, and those of the mails that begin here.
@@ -42,6 +79,8 @@ type facts struct {
 	What string  `json:"what,omitempty"` // that opened
 	Page string  `json:"page,omitempty"` // of the website, where it is
 	In   balance `json:"-"`              // that a payment went into
+	// Waits: whoever told this alarm heard news.Waits, and tells it again.
+	Waits bool `json:"waits,omitempty"`
 
 	At time.Time `json:"at,omitzero"` // when the account is deleted
 }
@@ -53,6 +92,9 @@ type balance struct {
 	Own       bool   // the first one of the person: the page calls it so, and shows no name
 }
 
+// longest is how much of a name stands in a mail.
+const longest = 60
+
 // where says it in a sentence.
 func (b balance) where() string {
 	switch {
@@ -61,133 +103,74 @@ func (b balance) where() string {
 	case b.Own:
 		return "They are in your own balance, and so is the receipt."
 	}
-	name := strings.Join(strings.FieldsFunc(b.Name, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) }), " ")
+	name := strings.Join(strings.FieldsFunc(b.Name, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	// The sentence ends the name with ", and the service takes no address of a page in a value.
+	name = strings.NewReplacer(`"`, "'", "://", " ").Replace(name)
+	if letters := []rune(name); len(letters) > longest {
+		name = strings.TrimSpace(string(letters[:longest-1])) + "…"
+	}
+	if name == "" {
+		return "The receipt is in your balance."
+	}
 	return "They are in the balance of \"" + name + "\", and so is the receipt."
 }
 
-// button opens it. "My" would be wrong for the one of a team.
-func (b balance) button() string {
-	if b.Workspace == uuid.Nil || b.Own {
-		return "Open my balance"
-	}
-	return "Open this balance"
-}
+const day = 24 * time.Hour
 
-// letter is one mail: one thing to know, and at most one button.
-type letter struct {
-	Subject string
-	Head    string
-	Text    []string
-	Button  string
-	Page    string
-	In      uuid.UUID // the workspace that the page shows, where somebody can have several
-	Note    string
-}
-
-// kinds have the words. They go through the filters of spam with the sign-in codes behind them, from
-// the same sender. So none of them may read like an advertisement: words_test.go has the list.
 var kinds = map[string]kind{
-	news.Ready: {news: 24 * time.Hour, key: "computer_ready", words: func(facts) letter {
-		return letter{
-			Subject: "Your computer is ready", Head: "Your computer is ready.",
-			Text:   []string{"We looked at it, and everything works. From now on it takes work by itself. One press pauses it, from any device."},
-			Button: "See my computers", Page: "/macs",
-		}
+	news.Ready:  {news: day, key: "computer_ready", page: "/macs"},
+	news.First:  {news: day, key: "computer_ready", page: "/balance"},
+	news.Silent: {news: 3 * time.Hour, rest: 7 * day, key: "computer_silent", page: "/macs"},
+	news.Low: {news: 10 * time.Minute, rest: day, key: "grid_low", page: "/balance", values: func(f facts) map[string]any {
+		return map[string]any{"left": count(f.Minutes, "minute")}
 	}},
-	news.First: {news: 24 * time.Hour, key: "computer_ready", words: func(facts) letter {
-		return letter{
-			Subject: "Your computer did its first work", Head: "Your computer did its first work.",
-			Text:   []string{"What it brought you is in your balance."},
-			Button: "Open my balance", Page: "/balance",
-		}
+	// "At least" stands in it: nothing is deleted on that day by itself.
+	news.Kept: {news: day, rest: 7 * day, page: "/balance", values: func(f facts) map[string]any {
+		return map[string]any{"day": dayOf(f.Day)}
 	}},
-	news.Silent: {news: 3 * time.Hour, rest: 7 * 24 * time.Hour, key: "computer_silent", words: func(facts) letter {
-		return letter{
-			Subject: "Your computer is silent", Head: "Your computer is silent.",
-			Text: []string{
-				"There was no sign of it for an hour. It sleeps, is switched off, or has no internet.",
-				"What it brought you is safe. When it is back, it goes on by itself. If you have more than one, the page says which one it is.",
-			},
-			Button: "See my computers", Page: "/macs", Note: "We write once, not every hour.",
-		}
-	}},
-	news.Low: {news: 10 * time.Minute, rest: 24 * time.Hour, key: "grid_low", words: func(f facts) letter {
-		left := count(f.Minutes, "minute")
-		return letter{
-			Subject: "Your GRID last for " + left, Head: "Your GRID last for " + left + ".",
-			Text:   []string{"A phone is open. When your GRID are used up it pauses, and everything on it is kept."},
-			Button: f.In.button(), Page: "/balance", In: f.In.Workspace, Note: "We write this at most once a day.",
-		}
-	}},
-	// "At least": nothing is deleted on that day by itself.
-	news.Kept: {news: 24 * time.Hour, rest: 7 * 24 * time.Hour, words: func(f facts) letter {
-		title := "Your phone is kept until at least " + day(f.Day)
-		return letter{
-			Subject: title, Head: title + ".",
-			Text:   []string{"Your GRID are used up, so nothing is taken for what the phone keeps. With new GRID it goes on where it was."},
-			Button: f.In.button(), Page: "/balance", In: f.In.Workspace,
-		}
-	}},
-	news.Paid: {news: 24 * time.Hour, words: func(f facts) letter {
-		l := letter{Subject: "Your GRID are here", Head: "Your GRID are here.", Button: f.In.button(), Page: "/balance", In: f.In.Workspace}
-		if f.Minutes >= long {
-			took := count(f.Minutes, "minute")
-			if f.Minutes >= 120 {
-				took = count(f.Minutes/60, "hour")
-			}
-			l.Text = append(l.Text, "It took "+took+" instead of one minute. Nothing was lost.")
-		}
-		// These two sentences stand on the receipt too.
-		if f.Late {
-			l.Text = append(l.Text, "Your payment came after its time, and it counts all the same.")
-		}
-		if f.Test {
-			l.Text = append(l.Text, "It was a test payment: nobody was charged.")
-		}
-		l.Text = append(l.Text, f.In.where())
-		return l
+	news.Paid: {news: day, page: "/balance", values: func(f facts) map[string]any {
+		return map[string]any{"where": f.In.where(), "how": how(f.Facts)}
 	}},
 	// It pauses after 15 minutes when nobody comes (build-gateway, demos.comesWithin). After that nothing opens any more.
-	news.Opens: {news: 15 * time.Minute, words: func(facts) letter {
-		return letter{
-			Subject: "Your phone is opening", Head: "Your phone is opening.",
-			Text: []string{
-				"A computer that can run it is here. If you do not come within 15 minutes it closes, and only these minutes cost GRID.",
-				"You asked us to tell you. This was the one mail about it.",
-			},
-			Button: "Open my phones", Page: "/phones",
+	news.Opens:     {news: 15 * time.Minute, page: "/phones"},
+	news.Wallet:    {news: 7 * day, page: "/balance/earned", alarm: true, values: func(f facts) map[string]any { return map[string]any{"day": dayOf(f.Day)} }},
+	news.WalletOff: {news: 7 * day, page: "/balance/earned", alarm: true},
+	// The alarms that come in the meantime stand together in the next mail.
+	news.Alarm: {news: 7 * day, rest: 10 * time.Minute, values: func(f facts) map[string]any {
+		if f.Alarms == 1 {
+			return map[string]any{"count": "1 new alarm stands"}
 		}
+		return map[string]any{"count": fmt.Sprintf("%d new alarms stand", f.Alarms)}
 	}},
-	Invited: {news: 7 * 24 * time.Hour, words: func(facts) letter {
-		return letter{
-			Subject: "You are invited", Head: "You are invited.",
-			Text:   []string{"Sign in to ioGrid with this address. We send you a code, there is no password."},
-			Button: "Come in", Page: "/in", Note: "You did not ask? Then do nothing.",
-		}
-	}},
+	Invited: {news: 7 * day, page: "/in"},
 	// Its news is over when the account is.
-	Leaves: {words: func(f facts) letter {
-		return letter{
-			Subject: "Your account will be deleted", Head: "Your account will be deleted.",
-			Text: []string{
-				"We were asked to erase what we have about you, and will do it on " + f.At.UTC().Format("2 January 2006 at 15:04") + " UTC. Nothing changes before.",
-				"If you did not ask for it, or want to stay, sign in before that moment and keep your account. After it nobody can bring it back.",
-			},
-			Button: "Keep my account", Page: "/you/leave", Note: "When that page names no day any more, your account stays.",
-		}
+	Leaves: {page: "/you/leave", values: func(f facts) map[string]any {
+		return map[string]any{"at": f.At.UTC().Format("2 January 2006 at 15:04") + " UTC"}
 	}},
-	Opened: {news: 3 * 24 * time.Hour, key: "opened", words: func(f facts) letter {
-		is := opens[f.What]
-		return letter{
-			Subject: is, Head: is + ".",
-			Text:   []string{"You asked us to tell you. This was the one mail about it."},
-			Button: "Have a look", Page: f.Page, Note: "You did not ask? Then do nothing.",
-		}
-	}},
+	Opened: {news: 3 * day, key: "opened", values: func(f facts) map[string]any { return map[string]any{"what": opens[f.What]} }},
 }
 
 // long is after how many minutes a payment gets a word about its time.
 const long = 5
+
+// how says what there is to know about a payment. The last two sentences stand on the receipt too.
+func how(f news.Facts) string {
+	var said []string
+	if f.Minutes >= long {
+		took := count(f.Minutes, "minute")
+		if f.Minutes >= 120 {
+			took = count(f.Minutes/60, "hour")
+		}
+		said = append(said, "It took "+took+" instead of one minute. Nothing was lost.")
+	}
+	if f.Late {
+		said = append(said, "Your payment came after its time, and it counts all the same.")
+	}
+	if f.Test {
+		said = append(said, "It was a test payment: nobody was charged.")
+	}
+	return strings.Join(said, " ")
+}
 
 // opens says of each thing that people can wait for that it is there.
 var opens = map[string]string{
@@ -205,9 +188,11 @@ func (f facts) complete(k string) bool {
 	switch k {
 	case news.Low:
 		return f.Minutes > 0
-	case news.Kept:
+	case news.Kept, news.Wallet:
 		_, err := time.Parse(time.DateOnly, f.Day)
 		return err == nil
+	case news.Alarm:
+		return f.Alarms > 0
 	case Opened:
 		return opens[f.What] != "" && page.MatchString(f.Page)
 	case Leaves:
@@ -225,7 +210,7 @@ func count(n int, what string) string {
 	return fmt.Sprintf("%d %ss", n, what)
 }
 
-func day(d string) string {
+func dayOf(d string) string {
 	t, err := time.Parse(time.DateOnly, d)
 	if err != nil {
 		return d
@@ -233,93 +218,31 @@ func day(d string) string {
 	return t.Format("2 January")
 }
 
-// written is a mail as it leaves.
-type written struct{ Subject, Text, HTML string }
-
-// write puts the words of a mail into both of its forms. They say the same.
-func write(name string, f facts, site string) (written, error) {
+// write returns the values that go into the words of a mail.
+func write(name string, f facts, site *url.URL) (map[string]any, error) {
 	k, ok := kinds[name]
 	if !ok || !f.complete(name) {
-		return written{}, errFacts
+		return nil, errFacts
 	}
-	l := k.words(f)
-	link, err := url.JoinPath(site, l.Page)
-	if err != nil {
-		return written{}, err
+	values := map[string]any{}
+	if k.values != nil {
+		values = k.values(f)
 	}
-	if l.In != uuid.Nil {
-		link += "?workspace=" + l.In.String()
+	to := k.page
+	if name == Opened {
+		to = f.Page
 	}
-	in := struct {
-		letter
-		Link, Stop string
-	}{letter: l, Link: link}
+	if to != "" {
+		link := site.JoinPath(to)
+		if f.In.Workspace != uuid.Nil {
+			link.RawQuery = "workspace=" + f.In.Workspace.String()
+		}
+		values["page"] = link.String()
+	}
 	if k.key != "" && name != Opened { // after that one no other comes
-		in.Stop = strings.TrimRight(site, "/") + "/you#mails"
+		link := site.JoinPath("/you")
+		link.Fragment = "mails"
+		values["choose"] = link.String()
 	}
-	var text strings.Builder
-	fmt.Fprintf(&text, "%s\n\n%s\n\n%s:\n%s\n\n", l.Head, strings.Join(l.Text, "\n\n"), l.Button, link)
-	if l.Note != "" {
-		fmt.Fprintf(&text, "%s\n\n", l.Note)
-	}
-	if in.Stop != "" {
-		fmt.Fprintf(&text, "%s\n%s\n\n", stops, in.Stop)
-	}
-	fmt.Fprintf(&text, "%s\n", replies)
-	var html bytes.Buffer
-	if err := form.Execute(&html, in); err != nil {
-		return written{}, err
-	}
-	return written{Subject: l.Subject, Text: text.String(), HTML: html.String()}, nil
+	return values, nil
 }
-
-const (
-	stops   = "You choose which of these mails you get:"
-	replies = "Replies to this mail are not read."
-)
-
-// form is the form of the mail with the sign-in code, and the same at night. A mail program that
-// knows nothing of the night takes the colours that stand in the tags.
-var form = template.Must(template.New("mail").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
-<title>{{.Subject}}</title>
-<style>
-:root { color-scheme: light dark; }
-@media (prefers-color-scheme: dark) {
-  .page { background: #15191d !important; color: #e6e9ec !important; }
-  .card { background: #1e2429 !important; border-color: #38424b !important; }
-  .soft, .soft a { color: #a9b4be !important; }
-  .key { background: #e6e9ec !important; }
-  .key a { color: #15191d !important; }
-}
-</style>
-</head>
-<body class="page" style="margin:0;padding:0;background:#f4f5f7;color:#1f2933;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;color:#1f2933">
-<tr><td align="center" style="padding:32px 16px">
-<table role="presentation" class="card" width="480" cellpadding="0" cellspacing="0" style="width:100%;max-width:480px;background:#ffffff;border:1px solid #d9dee4;border-radius:8px">
-<tr><td style="padding:32px;text-align:left;overflow-wrap:anywhere">
-<h1 style="margin:0 0 16px;font-size:18px;line-height:26px;font-weight:600">{{.Head}}</h1>
-{{- range .Text}}
-<p style="margin:0 0 16px;font-size:15px;line-height:22px">{{.}}</p>
-{{- end}}
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td class="key" style="background:#1f2933;border-radius:6px"><a href="{{.Link}}" style="display:inline-block;padding:12px 16px;font-size:15px;line-height:22px;color:#ffffff;text-decoration:none">{{.Button}}</a></td></tr></table>
-{{- with .Note}}
-<p class="soft" style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52606d">{{.}}</p>
-{{- end}}
-{{- with .Stop}}
-<p class="soft" style="margin:0 0 8px;font-size:13px;line-height:20px;color:#52606d">` + stops + `<br><a href="{{.}}" style="color:#52606d">{{.}}</a></p>
-{{- end}}
-<p class="soft" style="margin:0;font-size:13px;line-height:20px;color:#52606d">` + replies + `</p>
-</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>
-`))

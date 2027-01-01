@@ -200,22 +200,24 @@ func insertProvider(ctx context.Context, tx pgx.Tx, pr *Provider) error {
 // full-row rewrite, no transaction). Returns ErrNotFound when the row is
 // missing so the StreamHeartbeats handler can log a warning instead of
 // silently no-oping.
-func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, key []byte, at time.Time, saysPaused bool) (paused bool, err error) {
+func (p *pgStore) UpdateLastSeen(ctx context.Context, idStr string, key []byte, at time.Time, saysPaused bool) (Hears, error) {
 	id, err := parseUUID("id", idStr)
 	if err != nil {
-		return false, ErrNotFound
+		return Hears{}, ErrNotFound
 	}
+	var hears Hears
 	err = p.pool.QueryRow(ctx, `
 		UPDATE providers SET last_seen_at = $2, says_paused = $3 WHERE id = $1 AND public_key IS NOT DISTINCT FROM $4
-		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key)`,
-		id, at, saysPaused, key).Scan(&paused)
+		RETURNING paused_at IS NOT NULL OR EXISTS (SELECT 1 FROM held_computers h WHERE h.public_key = providers.public_key),
+		          paused_at IS NOT NULL`,
+		id, at, saysPaused, key).Scan(&hears.Paused, &hears.ByOwner)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrNotFound
+		return Hears{}, ErrNotFound
 	}
 	if err != nil {
-		return false, fmt.Errorf("update last_seen_at: %w", err)
+		return Hears{}, fmt.Errorf("update last_seen_at: %w", err)
 	}
-	return paused, nil
+	return hears, nil
 }
 
 func (p *pgStore) CountOwnersAt(ctx context.Context, address string, since time.Time) (int, error) {

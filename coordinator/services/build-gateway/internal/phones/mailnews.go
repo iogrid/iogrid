@@ -81,7 +81,8 @@ func (s *Service) begins(ctx context.Context) ([]news.Event, error) {
 	var events []news.Event
 	for _, b := range all {
 		if user, err := uuid.Parse(b.Person); err == nil {
-			events = append(events, news.Event{Kind: news.Opens, Name: b.Demo, About: b.Demo, User: user, At: b.At})
+			// Its Mac can be gone before anybody was told. Then it begins once more, and that is another event.
+			events = append(events, news.Event{Kind: news.Opens, Name: fmt.Sprintf("%s %d", b.Demo, b.At.UnixMilli()), About: b.Demo, User: user, At: b.At})
 		}
 	}
 	return events, nil

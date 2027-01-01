@@ -250,6 +250,8 @@ struct Shared {
     manual_pause_file: Option<PathBuf>,
     /// Coordinator-pushed pause.
     operations_pause: bool,
+    /// See [`SchedulerHandle::wanted_back`].
+    paused_by_owner: bool,
 }
 
 /// Live, shared scheduler handle. Cheap to clone (Arc inside).
@@ -311,9 +313,18 @@ impl SchedulerHandle {
         }
     }
 
-    /// Pause / resume from coordinator.
-    pub fn set_operations_pause(&self, paused: bool) {
-        self.inner.write().operations_pause = paused;
+    /// Pause / resume from coordinator. `by_owner`: the owner has done it on the website, and not ioGrid alone.
+    pub fn set_operations_pause(&self, paused: bool, by_owner: bool) {
+        let mut g = self.inner.write();
+        g.operations_pause = paused;
+        g.paused_by_owner = by_owner;
+    }
+
+    /// The owner wants this machine for himself: he has paused it, here or on the website. When only ioGrid has
+    /// stopped it, what is open here stays open.
+    pub fn wanted_back(&self) -> bool {
+        let g = self.inner.read();
+        g.manual_pause || g.paused_by_owner
     }
 
     /// Record bytes that just flowed through the routing tap. Resets at the
@@ -527,7 +538,7 @@ mod tests {
             ..Default::default()
         });
         h.set_manual_pause(true);
-        h.set_operations_pause(true);
+        h.set_operations_pause(true, true);
         assert_eq!(h.current(), State::Paused(PauseReason::OperationsPause));
     }
 
@@ -540,12 +551,29 @@ mod tests {
             ..Default::default()
         });
         h.set_manual_pause(true);
-        h.set_operations_pause(true);
-        h.set_operations_pause(false);
+        h.set_operations_pause(true, true);
+        h.set_operations_pause(false, false);
         assert_eq!(h.current(), State::Paused(PauseReason::ManuallyPaused));
         h.set_manual_pause(false);
         h.set_sensors(sensors(0, 0, 0, u64::MAX));
         assert_eq!(h.current(), State::Active);
+    }
+
+    #[test]
+    fn a_stop_by_iogrid_alone_does_not_give_it_back_to_its_owner() {
+        let h = SchedulerHandle::new(SchedulerConfig::default());
+        for (here, paused, by_owner, wanted) in [
+            (false, false, false, false),
+            (false, true, false, false), // stopped, or a server that does not say who
+            (false, true, true, true),
+            (true, false, false, true),
+            (true, true, false, true),
+            (false, false, false, false),
+        ] {
+            h.set_manual_pause(here);
+            h.set_operations_pause(paused, by_owner);
+            assert_eq!(h.wanted_back(), wanted, "{here} {paused} {by_owner}");
+        }
     }
 
     #[test]

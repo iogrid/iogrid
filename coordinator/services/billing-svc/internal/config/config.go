@@ -19,7 +19,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/chain"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ping"
-	"github.com/iogrid/iogrid/coordinator/shared/mail"
 )
 
 // Config is the resolved runtime configuration for billing-svc.
@@ -89,11 +88,6 @@ type Config struct {
 	// section 11). Without one of them the earnings wait, with an alarm after a day.
 	IdentityURL, ProvidersURL string
 
-	// AlarmMailTo gets a mail about each new alarm; empty sends none.
-	AlarmMailTo string
-	SMTP        mail.Config
-	// SMTPError is what is wrong with SMTP. It ends the mails, not the service.
-	SMTPError error
 	// EventTooLong is for how long an event may wait in NATS without an alarm.
 	EventTooLong time.Duration
 }
@@ -208,21 +202,6 @@ func Load() (*Config, error) {
 	cfg.CreditLimits.PayoutAllPerDay = int64(number("IOGRID_PAYOUT_ALL_PER_DAY", 50000)) * ledger.Grid
 	if l := cfg.CreditLimits; l.PayoutMin > l.PayoutOwnerPerDay || l.PayoutOwnerPerDay > l.PayoutAllPerDay {
 		bad = append(bad, errors.New("IOGRID_PAYOUT_MIN is at most IOGRID_PAYOUT_OWNER_PER_DAY, and that at most IOGRID_PAYOUT_ALL_PER_DAY"))
-	}
-	cfg.AlarmMailTo = os.Getenv("IOGRID_ALARM_MAIL_TO")
-	port := strings.TrimSpace(getenv("SMTP_PORT", "587"))
-	smtpPort, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || smtpPort == 0 {
-		cfg.SMTPError = fmt.Errorf("SMTP_PORT=%q is not a port", port)
-	}
-	cfg.SMTP = mail.Config{
-		Host:     os.Getenv("SMTP_HOST"),
-		Port:     int(smtpPort),
-		From:     os.Getenv("SMTP_FROM"),
-		FromName: "ioGrid",
-		Username: os.Getenv("SMTP_USERNAME"),
-		Password: os.Getenv("SMTP_PASSWORD"),
-		StartTLS: getenv("SMTP_STARTTLS", "true") == "true",
 	}
 	return cfg, errors.Join(bad...)
 }

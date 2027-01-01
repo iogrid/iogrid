@@ -1,0 +1,21 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "left": {
+      "type": "string",
+      "pattern": "1 minute|[0-9]+ minutes"
+    },
+    "page": {
+      "type": "link"
+    },
+    "choose": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your GRID last for a few minutes",
+      "text": "Your GRID last for {{left}}.\n\nA phone is open. When your GRID are used up it pauses, and everything on it is kept.\n\nOpen the balance:\n{{page}}\n\nWe write this at most once a day.\n\nYou choose which of these mails you get:\n{{choose}}\n\nReplies to this mail are not read."
+    }
+  }
+}

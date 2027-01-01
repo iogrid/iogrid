@@ -118,7 +118,7 @@ tells what it can do, and gets the first builds of the queue that fit:
 | `cannot_fetch` | why it can load no further VM image now, for example for want of space. It then gets only builds whose image it has |
 | `images` | with `cannot_fetch`: the names of the images it has, with commas between them. An image that the Mac made itself has the name that `tart_image` has for its version of Xcode |
 | `off_done` | the number of the last order of the owner to switch something off that this Mac has done, 0 for none ([ADR 0011](0011-a-mac-joins-without-the-terminal.md)). A program that leaves it out does not know such orders and gets none |
-| `renews` | `true`: its owner has changed something, and the program starts again when nothing runs here. It gets nothing new, and the phones on it move |
+| `renews` | `true`: its owner has changed something, has paused it, or a new version waits for its customers. It gets nothing new, and the phones on it move |
 | `cannot_start` | names of images with which no VM starts on this Mac while it can build with others, with commas between them. It gets no build that needs one of them |
 
 Each assignment has these fields besides the old ones:
@@ -424,8 +424,9 @@ would be in its way. Where a phone in use has that memory, builds do go past, an
 phones do not (ADR 0007, section 4).
 
 While a build waits, its status is `queued`, with `queue_position` (1 is next) and
-`waiting_reason`. It names the first thing that is in the way on all connected
-Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
+`waiting_reason`. An order before it that none of the connected Macs for it can run is not
+counted, because it takes none of them. The reason names the first thing that is in
+the way on all connected Macs: none is connected, their macOS is too old for this Xcode, none is trusted,
 their program is too old, they build without a VM, they have a problem at the
 moment, they have no room for the image, phones in use (ADR 0006) have all places, one is
 being prepared, or all are busy. Of the phones it says no more than that: not whose they are. It waits

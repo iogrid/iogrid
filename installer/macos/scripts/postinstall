@@ -23,14 +23,14 @@ number=$(id -u "$person")
 # In the session of the person at the screen: only there is his browser.
 at_screen() { launchctl asuser "$number" sudo -u "$person" -H -- "$@"; }
 
-# Something runs here for a customer, and a new program would end it. The person at the screen says
-# whether this waits. Nobody there: it waits, and gives up after an hour.
+# Something runs here for a customer, and a new program would cut it. The person at the screen says
+# whether this waits. Nobody there: it waits, and gives up after an hour. install.sh has the words.
 wait=60
 export IOGRID_PROGRAM_FILE=/usr/local/iogrid/package/iogridd
 runs=$(SUDO_USER=$person sh "$here/install.sh" customers 2>/dev/null) || runs=
 if [ -n "$runs" ]; then
     answer=$(at_screen osascript -e 'on run what' \
-        -e 'display dialog "This Mac works for customers right now: " & (item 1 of what) & "." & return & return & "The new version ends that, and what is not finished is lost for them. If you wait, it goes on by itself when it has ended. After an hour it gives up and changes nothing." with title "ioGrid" buttons {"Install now", "Wait"} default button "Wait" giving up after 120' \
+        -e 'display dialog (item 1 of what) with title "ioGrid" buttons {"Install now", "Wait"} default button "Wait" giving up after 120' \
         -e 'end run' "$runs") || answer=
     case "$answer" in *"Install now"*) wait=0 ;; esac
 fi

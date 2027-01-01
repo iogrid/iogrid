@@ -15,7 +15,7 @@ import (
 // The same event may be told as often as one likes: there is one mail.
 //
 //	POST /internal/v1/mails, a news.Event
-//	200 {"state":"taken"|"known"|"enough"|"old"|"nobody"|"off"}; 400 there is no such event
+//	200 {"state":"taken"|"waits"|"known"|"enough"|"old"|"nobody"|"off"}; 400 there is no such event
 func (a *API) InternalNews(serviceToken string, callers *workload.Receiver) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !svcauth.Allowed(r, serviceToken) {

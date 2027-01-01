@@ -186,7 +186,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 		slog.String("peer_addr", peerAddr),
 		slog.String("xff", hdr.Get("X-Forwarded-For")),
 	)
-	paused := false // by the owner on the website
+	var hears store.Hears
 	// The key of the program at the other end. The credential was checked when the stream was opened, and a stream
 	// lives for hours: when the machine is set up again, the one of the program from before ends here.
 	var key []byte
@@ -257,7 +257,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 				slog.String("error", err.Error()),
 			)
 		} else {
-			paused = is // else the last answer stands: a fault here ends no pause
+			hears = is // else the last answer stands: a fault here ends no pause
 		}
 
 		// #359: refresh the geo columns when the stream's observed IP
@@ -300,7 +300,7 @@ func (h *SchedulingHandler) StreamHeartbeats(
 			})
 		}
 
-		if err := stream.Send(&providersv1.HeartbeatAck{OperationsPause: paused}); err != nil {
+		if err := stream.Send(&providersv1.HeartbeatAck{OperationsPause: hears.Paused, PausedByOwner: hears.ByOwner}); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,17 @@
+{
+  "defaultLanguage": "en",
+  "values": {
+    "page": {
+      "type": "link"
+    },
+    "choose": {
+      "type": "link"
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your computer is ready",
+      "text": "Your computer is ready.\n\nWe looked at it, and everything works. From now on it takes work by itself. One press pauses it, from any device.\n\nSee my computers:\n{{page}}\n\nYou choose which of these mails you get:\n{{choose}}\n\nReplies to this mail are not read."
+    }
+  }
+}

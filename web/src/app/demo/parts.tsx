@@ -9,7 +9,7 @@ import type { Progress } from "@/lib/demo/progress";
 import { isPhone } from "@/lib/demo/calls";
 import { typed, type DemoState, type ToServer } from "@/lib/demo/protocol";
 import { useVoice } from "@/lib/demo/voice";
-import { LEAVE_IT_OPEN, LOCKED, clock, soon, stayHere } from "@/lib/demo/words";
+import { LEAVE_IT_OPEN, LOCKED, clock, soon, soonExactly, stayHere } from "@/lib/demo/words";
 import { cn } from "@/lib/utils";
 
 import { StartBar } from "./start-bar";
@@ -98,7 +98,7 @@ export function EndsSoon({ warned, toApp }: { warned?: Warned; toApp(): void }) 
         <p role="status" className={buys ? "pt-3" : "py-3"}>
           {shown && (
             <React.Fragment key={`${last}`}>
-              This phone ends <span role="timer">{soon(left)}</span>
+              This phone ends <span role="timer">{(reason === "moving" ? soonExactly : soon)(left)}</span>
               {why && `: ${why}`}.{buys && " Buying keeps this phone open."}
             </React.Fragment>
           )}

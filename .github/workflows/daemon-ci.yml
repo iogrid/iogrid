@@ -1,5 +1,7 @@
 name: daemon-ci
 
+# The program on Linux. What needs a Mac, Windows or a kernel of its own: daemon-other-systems.yml.
+
 on:
   push:
     branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
@@ -24,6 +26,7 @@ jobs:
   fmt-clippy-test:
     name: fmt + clippy + test (linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: daemon
@@ -31,6 +34,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install protoc
         uses: ./.github/actions/install-protoc
+      - name: Install Rust where it is missing
+        uses: ./.github/actions/install-rust
       - name: Cache cargo registry + target
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -48,44 +53,7 @@ jobs:
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test --workspace
-        run: cargo test --workspace --all-targets
-
-  exit-rules-net:
-    name: VPN exit on a real kernel (linux)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: daemon
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Install protoc
-        uses: ./.github/actions/install-protoc
-      - name: Cache cargo registry + target (read only)
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            daemon/target
-          key: daemon-${{ runner.os }}-cargo-${{ hashFiles('daemon/Cargo.toml', 'daemon/rust-toolchain.toml', 'daemon/crates/**/Cargo.toml') }}
-          restore-keys: |
-            daemon-${{ runner.os }}-cargo-
-      - name: Build the test program of iogrid-routing
-        run: |
-          set -euo pipefail
-          cargo test --locked -p iogrid-routing --all-features --lib --no-run --message-format=json > "$RUNNER_TEMP/built.json"
-          jq -r 'select(.executable != null and .target.name == "iogrid_routing") | .executable' "$RUNNER_TEMP/built.json" > "$RUNNER_TEMP/program"
-          test -x "$(cat "$RUNNER_TEMP/program")"
-      - name: Install iptables and nftables
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y iptables nftables
-          sudo modprobe tun
-          sudo modprobe -a iptable_mangle iptable_nat iptable_filter || echo "no iptables-legacy in this kernel"
-      # Prints PASS or FAIL for each case, and SKIPPED where the kernel has no
-      # iptables-legacy.
-      - name: Try the firewall rules and the tunnel device
-        run: sudo python3 scripts/exit-rules-net.py "$(cat "$RUNNER_TEMP/program")"
+        run: bash ../scripts/as-a-person.sh cargo test --workspace --all-targets
 
   build-release:
     name: release build (${{ matrix.target }})
@@ -95,26 +63,11 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
             cross: false
-            binary: iogridd
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
             cross: true
-            binary: iogridd
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            cross: false
-            binary: iogridd
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            cross: false
-            binary: iogridd
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            cross: false
-            binary: iogridd.exe
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: daemon
@@ -122,6 +75,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install protoc
         uses: ./.github/actions/install-protoc
+      - name: Install Rust where it is missing
+        uses: ./.github/actions/install-rust
       - name: Cache cargo
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -140,15 +95,14 @@ jobs:
       - name: cargo build --release
         run: cargo build --workspace --release --target ${{ matrix.target }}
       - name: Stage binary
-        shell: bash
         run: |
           set -euxo pipefail
           mkdir -p "../artifacts/${{ matrix.target }}"
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "../artifacts/${{ matrix.target }}/${{ matrix.binary }}"
+          cp "target/${{ matrix.target }}/release/iogridd" "../artifacts/${{ matrix.target }}/iogridd"
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: iogridd-${{ matrix.target }}
-          path: artifacts/${{ matrix.target }}/${{ matrix.binary }}
+          path: artifacts/${{ matrix.target }}/iogridd
           if-no-files-found: error
           retention-days: 14

@@ -92,7 +92,6 @@ func TestAPingWalletIsConnected(t *testing.T) {
 	if now := call(200, "", "GET", one, nil); now.State != "proven" || now.StartsWith != first[:4] || now.EndsIn != first[len(first)-4:] || now.Link != "" {
 		t.Errorf("%+v", now)
 	}
-	call(400, "bad_request", "POST", one, map[string]string{"mail_to": "Ada <ada@example.org>"})
 	call(400, "bad_request", "GET", mine+"/connect/7", nil)
 	call(410, "ask_expired", "POST", mine+"/connect/"+uuid.NewString(), mail)
 	now := call(200, "", "POST", one, mail).Wallet

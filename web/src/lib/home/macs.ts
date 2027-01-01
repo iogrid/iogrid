@@ -97,6 +97,16 @@ export const kind = (m: HomeMac) => (m.mac ? "Mac" : "computer");
 
 const AT_THE_MAC = "It goes on only there: “iogridd resume” in its Terminal.";
 
+/** What becomes of the work that is on it when it is paused. */
+export const whatItHas = ({ now }: HomeMac) =>
+  [
+    now.some((r) => !r.phone && !r.program) && " A build that runs there goes to its end.",
+    now.some((r) => r.phone) && " A phone that is open there closes within some minutes.",
+    now.some((r) => r.program) && " A program that runs there ends.",
+  ]
+    .filter(Boolean)
+    .join("");
+
 /** A pause closes no connection of a customer. Which are open is not known here, only that there may be some. */
 export const openLines = (m: HomeMac) => (m.about.does.connection ? " Internet connections that others still have open there go to their end." : "");
 
@@ -107,7 +117,7 @@ function paused(m: HomeMac): Says {
   if (!here) return says(`It was paused at the ${kind(m)} itself. ${AT_THE_MAC}`);
   const you = `You paused it${at ? ` ${when(at)}` : ""}`;
   if (there) return says(`${you}, and it was paused at the ${kind(m)} itself too: that one ends only there, with “iogridd resume” in its Terminal.`);
-  return says(`${you}. ${m.now.length > 0 ? "What runs on it goes to its end, then it takes no work until you say so." : "It takes no work until you say so."}`);
+  return says(`${you}.${whatItHas(m)} It takes no work until you say so.`);
 }
 
 /** "Phones and app builds need 8 GB of memory, and this Mac has 4." */

@@ -62,8 +62,9 @@
 #   IOGRID_CHANGE_ACCOUNT=1     the machine is paired, and the code comes from
 #                               another account: move the machine there
 #   IOGRID_WAIT=<minutes>       something runs here for a customer: wait so long for its
-#                               end, normally 60 minutes, and then change nothing. 0
-#                               does not wait and ends it. Without this the installer
+#                               end, normally 60 minutes, and then change nothing. A
+#                               phone tells its user and closes within some minutes. 0
+#                               does not wait and cuts it. Without this the installer
 #                               asks where somebody can answer
 #   IOGRID_PROGRAM_FILE         install this file instead of downloading one
 #                               (the macOS package uses it)
@@ -1739,13 +1740,12 @@ is_busy() {
 wait_for_customers() {
     # The job of root has waited before it starts this script.
     if [ "$BY_ITSELF$PAIRED" != 01 ] || [ -z "$(processes)" ]; then return 0; fi
-    machine=computer
-    [ "$OS" = linux ] || machine=Mac
     waited=0
     shown=
     while is_busy; do
+        its_words
         if [ "${IOGRID_WAIT:-}" = 0 ]; then
-            [ -z "$here" ] || warn "This ends what runs on this $machine for customers: $here."
+            [ -z "$here" ] || warn "This cuts what runs on this $machine for customers: $here."
             return 0
         fi
         if [ "$here" != "$shown" ] && [ -n "$here" ]; then
@@ -1758,7 +1758,7 @@ wait_for_customers() {
             shown=$here
         fi
         if [ "$waited" -ge "$((${IOGRID_WAIT:-60} * 60))" ]; then
-            die 1 "This has waited for ${IOGRID_WAIT:-60} min, and this $machine still works for customers: $here. Nothing was changed. Run this again later. With IOGRID_WAIT=<minutes> in front of 'sh' it waits longer, and with IOGRID_WAIT=0 it ends what runs."
+            die 1 "This has waited for ${IOGRID_WAIT:-60} min, and this $machine still works for customers: $here. Nothing was changed. Run this again later. With IOGRID_WAIT=<minutes> in front of 'sh' it waits longer, and with IOGRID_WAIT=0 it cuts what runs."
         fi
         # Until its service has heard that this machine takes nothing new, it is only seconds.
         pause=2
@@ -1771,20 +1771,29 @@ wait_for_customers() {
     [ -z "$shown" ] || say "Nothing runs for a customer any more. The installation goes on."
 }
 
-# Says what runs, and asks where somebody can answer. No: the owner does not want to wait.
-may_wait() {
-    runs="This $machine works for customers right now: $here. A new program ends that, and what is not finished is lost for them."
-    new="Nothing new begins here meanwhile."
+# What runs, what happens to it while this waits, and what it costs not to wait. The window of the
+# package says the same.
+its_words() {
+    machine=computer
+    [ "$OS" = linux ] || machine=Mac
+    runs="This $machine works for customers right now: $here."
+    new="Nothing new begins here meanwhile. A phone tells its user and closes within some minutes, and everything else goes on to its end."
     [ "$TAKES_NEW" = 0 ] || new="The program that runs can still take something new meanwhile."
+    cuts="cuts all of that, and what is not saved or finished is lost for them."
+}
+
+# Says so, and asks where somebody can answer. No: the owner does not want to wait.
+may_wait() {
     if [ -z "${IOGRID_WAIT:-}" ] && can_answer; then
         answer_to "
 $runs
-This can wait until it has ended, for up to 60 minutes. $new
+This can wait until nothing of it runs, for up to 60 minutes. $new
+Not to wait $cuts
 Wait? [Y/n] "
         case "$reply" in [nN] | [nN][oO]) return 1 ;; esac
-        say "Waiting. Ctrl-C ends this and changes nothing."
+        say "Waiting. Ctrl-C ends this and changes nothing here."
     else
-        say "$runs So this waits for the end, up to ${IOGRID_WAIT:-60} minutes. $new Not to wait: IOGRID_WAIT=0 in front of 'sh'."
+        say "$runs This waits until nothing of it runs, for up to ${IOGRID_WAIT:-60} minutes. $new Not to wait: IOGRID_WAIT=0 in front of 'sh'. That $cuts"
     fi
 }
 
@@ -3198,7 +3207,11 @@ main() {
         look_around
         ADOPT=
         NEW=$PROGRAM_FILE
-        [ -z "$(processes)" ] || ! is_busy || [ -z "$here" ] || printf '%s\n' "$here"
+        if [ -n "$(processes)" ] && is_busy && [ -n "$here" ]; then
+            its_words
+            printf '%s\n\n' "$runs" "If you wait, it goes on by itself when nothing of it runs any more. $new After an hour it gives up and changes nothing here."
+            printf '%s\n' "Not to wait $cuts"
+        fi
         exit 0
     fi
     if [ "${1:-}" = icon ]; then

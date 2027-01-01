@@ -698,6 +698,7 @@ describe("my phones", () => {
     [{}, "Not opened yet"],
     [{ last: { at: "2025-12-26T12:00:00Z", reason: "ended_by_visitor" } }, `Paused ${new Date("2025-12-26T12:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short" })}`],
     [{ last: { at: new Date().toISOString(), reason: "start_failed" } }, "Did not open the last time"],
+    [{ last: { at: new Date().toISOString(), reason: "moving" } }, "Paused, its Mac had to go"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Its Mac went away"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Is being saved"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "paused", away: true } }, "Its Mac went away"],

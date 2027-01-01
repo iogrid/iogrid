@@ -60,7 +60,7 @@ cargo run -p iogrid-core --bin iogridd -- run
 | `iogridd status` | says whether it is up and paired, and on a Mac whether it builds iOS apps. Exit code 0: both, 3: not running, 4: running but not paired |
 | `iogridd connect` | opens the page in the browser that connects this Mac with an account, or changes what a connected one does for others ([ADR 0011](../docs/adr/0011-a-mac-joins-without-the-terminal.md)). The icon at the top of the screen does the same. `--print` only says the address, which has a secret for 30 minutes in it |
 | `iogridd services` | opens the page "What this Mac does", on this Mac alone: whether it stays awake on its charger, whether the visitors of a demo connect straight to it and can see the address of this home ([ADR 0006](../docs/adr/0006-demo-in-the-browser.md)), voice and other AI of ioGrid, programs of other people ([ADR 0027](../docs/adr/0027-a-customers-program-on-a-mac.md)), and help with signing in to Apple ([the contract](../docs/contracts/sign-in-help-v1.md)), also for [other people](../docs/contracts/sign-in-help-find-v1.md). The last four are off until the owner switches them on. Without `sudo`. It stays until the page is given up, ten minutes after the last click. `--sign-in` opens it at that switch. The icon at the top of the screen does the same |
-| `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart. A build, a phone or a connection that is open goes on to its end; programs of customers and the connections of the owner's own iPhone end |
+| `iogridd pause`, `iogridd resume` | takes no new work until `resume`, also after a restart. A build or a connection that is open goes on to its end, and a phone closes within some minutes; programs of customers and the connections of the owner's own iPhone end |
 | `iogridd [options] configure` | keeps the options in `config.toml`, those of the service that runs here. On a Mac and for a Linux system service with `sudo`, on Windows as administrator |
 | `iogridd configure --own-devices yes` | lets the owner's own iPhone, iPad and Mac into the internet through this computer ([ADR 0020](../docs/adr/0020-the-vpn-through-ones-own-home.md)); `no` ends it at once. It is a file of its own, not a line in `config.toml`, and goes when the computer joins another account. On a Mac the page of `iogridd connect` does the same |
 | `iogridd signing-key` | prints the public key with which this Mac signs what builds return, and its fingerprint |
@@ -81,7 +81,7 @@ commands that only ask or pause reach it through a socket (`crates/core/src/cont
 | `aarch64-unknown-linux-gnu`   | `ubuntu-latest` | `iogridd-aarch64-unknown-linux-gnu` (cross via `aarch64-linux-gnu-gcc`) |
 | `x86_64-pc-windows-msvc`      | `windows-latest`| `iogridd-x86_64-pc-windows-msvc.exe` |
 
-The full matrix runs in `.github/workflows/daemon-ci.yml` on every pull request and every push to `main` that touches `daemon/`, and on every `v*` tag.
+Linux runs in `.github/workflows/daemon-ci.yml`, macOS and Windows in `daemon-other-systems.yml`, on every pull request and every push to `main` that touches `daemon/`.
 
 ## Feature flags
 

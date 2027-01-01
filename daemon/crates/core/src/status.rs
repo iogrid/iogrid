@@ -12,10 +12,11 @@ use iogrid_workload_ios::RunnerChoice;
 use crate::{DaemonConfig, DaemonStateView};
 
 /// What a person reads after `iogridd pause`.
-pub const PAUSED: &str = "Paused: this machine takes nothing new, also after a restart. What is \
-                          open for customers goes on to its end: a build, a phone, a \
-                          connection. Their programs end now, and so does the way out for your \
-                          own iPhone. To go on: iogridd resume";
+pub const PAUSED: &str = "Paused: this machine takes nothing new, also after a restart. A build \
+                          or a connection that is open for a customer goes on to its end. A \
+                          phone closes within some minutes, and whoever is at it reads that \
+                          before. Programs of customers end now, and so does the way out for \
+                          your own iPhone. To go on: iogridd resume";
 /// What a person reads after `iogridd resume`.
 pub const RESUMED: &str = "This machine works again.";
 
@@ -76,7 +77,8 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
             );
             match view.pause_reason.as_deref() {
                 Some(reason) => {
-                    if let Some(why) = why_it_waits(reason, cfg.share_connection) {
+                    if let Some(why) = why_it_waits(reason, view.wanted_back, cfg.share_connection)
+                    {
                         words += &format!("\n{why}");
                     }
                 }
@@ -126,16 +128,23 @@ pub async fn report(cfg: &DaemonConfig) -> (String, i32) {
 /// Only the first two are a pause for the owner. The others hold back traffic and no
 /// builds, so they say nothing about a machine that `shares` no connection. The reasons are
 /// those of [`iogrid_scheduler::PauseReason::slug`].
-fn why_it_waits(reason: &str, shares: bool) -> Option<String> {
+fn why_it_waits(reason: &str, wanted_back: bool, shares: bool) -> Option<String> {
     let why = match reason {
         "manually_paused" => {
-            let paused = "You have paused this machine: it takes nothing new, and what is open \
-                          goes on to its end. To go on: iogridd resume";
+            let paused = "You have paused this machine: it takes nothing new. A build or a \
+                          connection goes on to its end, a phone closes within some minutes. \
+                          To go on: iogridd resume";
+            return Some(paused.into());
+        }
+        "operations_pause" if !wanted_back => {
+            let paused = "iogrid has paused this machine: it takes nothing new now, and what is \
+                          open goes on to its end";
             return Some(paused.into());
         }
         "operations_pause" => {
-            let paused = "iogrid has paused this machine: it takes nothing new now, and what is \
-                          open goes on to its end";
+            let paused = "This machine is paused on the website: it takes nothing new. A build \
+                          or a connection goes on to its end, a phone closes within some \
+                          minutes";
             return Some(paused.into());
         }
         "user_active" => "somebody uses this machine (idle_only)",
@@ -348,7 +357,10 @@ mod tests {
     async fn only_a_pause_is_called_a_pause() {
         use crate::SchedPauseReason as Reason;
         let dir = tempfile::tempdir().unwrap();
+        let stopped = "iogrid has paused this machine: it takes nothing new now, and what is open \
+                       goes on to its end";
         for (reason, words) in [
+            (Reason::OperationsPause, stopped),
             (Reason::UserActive, "Traffic waits now: somebody uses"),
             (Reason::CpuCapReached, "Traffic waits now: its processors"),
             (Reason::MemoryCapReached, "Traffic waits now: its memory"),
@@ -361,12 +373,16 @@ mod tests {
                 "Traffic waits now: this is not",
             ),
             (Reason::ManuallyPaused, "You have paused this machine"),
-            (Reason::OperationsPause, "iogrid has paused this machine"),
+            (
+                Reason::OperationsPause,
+                "This machine is paused on the website",
+            ),
         ] {
             let view = DaemonStateView {
                 provider_id: ID.into(),
                 state: "paused".into(),
                 pause_reason: Some(reason.slug().into()),
+                wanted_back: words != stopped,
                 ..Default::default()
             };
             let mut cfg = machine(dir.path(), serve_view(view, None).await, true);
@@ -389,11 +405,10 @@ mod tests {
             assert_eq!(code, 0);
             // What is open is not cut, so no sentence says that there is no traffic any more.
             for says in [second, PAUSED] {
-                assert_eq!(
-                    says.contains("goes on to its end"),
-                    !says.starts_with("Traffic"),
-                    "{says}"
-                );
+                let traffic = says.starts_with("Traffic");
+                assert_eq!(says.contains("goes on to its end"), !traffic, "{says}");
+                let closes = says.contains("phone closes within some minutes");
+                assert_eq!(closes, !traffic && says != stopped, "{says}");
             }
         }
     }

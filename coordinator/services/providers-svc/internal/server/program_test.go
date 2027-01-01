@@ -459,7 +459,7 @@ func TestAVersionComesToAMac(t *testing.T) {
 		t.Errorf("he wanted another one: %v", got)
 	}
 	wants(owner, `"version":"0.1.8"`, http.StatusNoContent)
-	if got := says(id, cred, quiet, http.StatusOK); got["go"] != true {
+	if got := says(id, cred, quiet, http.StatusOK); got["go"] != true || got["asked"] != true {
 		t.Errorf("he pressed the button: %v", got)
 	}
 	wants(owner, `"always":true`, http.StatusNoContent)
@@ -468,8 +468,8 @@ func TestAVersionComesToAMac(t *testing.T) {
 		t.Errorf("all at once: %v", got)
 	}
 	orders(all100+`,"insist":true`, http.StatusOK)
-	if got := says(id, cred, quiet, http.StatusOK); got["version"] != "0.1.9" || got["go"] != true {
-		t.Errorf("he wants each one: %v", got)
+	if got := says(id, cred, quiet, http.StatusOK); got["version"] != "0.1.9" || got["go"] != true || got["asked"] != nil {
+		t.Errorf("he wants each one, and waits for none: %v", got)
 	}
 	if got := says(other, otherCred, quiet, http.StatusOK); got["version"] != "0.1.9" || got["go"] != false {
 		t.Errorf("the other owner decides himself: %v", got)

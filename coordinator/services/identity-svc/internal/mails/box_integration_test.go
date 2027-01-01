@@ -3,21 +3,13 @@
 package mails
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"mime"
-	"mime/multipart"
-	"net"
-	"net/mail"
-	"net/textproto"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,133 +20,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	idb "github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/db"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/notice/standin"
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/store"
-	sharedmail "github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/news"
 )
 
-// These tests empty the PostgreSQL in DATABASE_URL, and talk to a mail server of their own.
+// These tests empty the PostgreSQL in DATABASE_URL, and talk to a notification service of their own.
 
 var bg = context.Background()
-
-// postOffice is a mail server that can fail in each of the ways that matter.
-type postOffice struct {
-	t    *testing.T
-	addr string
-
-	mu      sync.Mutex
-	inbox   []*mail.Message
-	halves  int           // mails that broke off before their dot
-	closed  bool          // takes no connection
-	refuses string        // the answer to an address
-	answers string        // the answer after the dot; "" is yes
-	hangsUp bool          // keeps the mail and says nothing after the dot
-	slow    time.Duration // before the answer after the dot
-	dot     chan struct{} // gets one for each dot
-}
-
-func newPostOffice(t *testing.T) *postOffice {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	o := &postOffice{t: t, addr: l.Addr().String(), dot: make(chan struct{}, 1000)}
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go o.serve(conn)
-		}
-	}()
-	return o
-}
-
-func (o *postOffice) serve(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
-	o.mu.Lock()
-	closed, refuses, answers, hangsUp, slow, dot := o.closed, o.refuses, o.answers, o.hangsUp, o.slow, o.dot
-	o.mu.Unlock()
-	if closed {
-		return
-	}
-	c := textproto.NewConn(conn)
-	_ = c.PrintfLine("220 ready")
-	for {
-		line, err := c.ReadLine()
-		if err != nil {
-			return
-		}
-		switch verb := strings.ToUpper(strings.Fields(line + " x")[0]); {
-		case verb == "RCPT" && refuses != "":
-			_ = c.PrintfLine("%s", refuses)
-		case verb == "DATA":
-			_ = c.PrintfLine("354 go on")
-			body, err := io.ReadAll(c.DotReader())
-			if err != nil {
-				o.mu.Lock()
-				o.halves++
-				o.mu.Unlock()
-				return
-			}
-			m, err := mail.ReadMessage(bufio.NewReader(bytes.NewReader(body)))
-			if err != nil {
-				o.t.Errorf("this is no mail: %v\n%s", err, body)
-				return
-			}
-			o.mu.Lock()
-			if answers == "" {
-				o.inbox = append(o.inbox, m)
-			}
-			o.mu.Unlock()
-			dot <- struct{}{}
-			if hangsUp {
-				return
-			}
-			time.Sleep(slow)
-			if answers == "" {
-				answers = "250 yes"
-			}
-			_ = c.PrintfLine("%s", answers)
-		case verb == "QUIT":
-			_ = c.PrintfLine("221 bye")
-			return
-		default:
-			_ = c.PrintfLine("250 yes")
-		}
-	}
-}
-
-func (o *postOffice) set(change func(*postOffice)) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	change(o)
-}
-
-// got is "address: subject" of all mails, in the order of the alphabet.
-func (o *postOffice) got() []string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	all := []string{}
-	for _, m := range o.inbox {
-		subject, err := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject"))
-		if err != nil {
-			o.t.Error(err)
-		}
-		all = append(all, m.Header.Get("To")+": "+subject)
-	}
-	slices.Sort(all)
-	return all
-}
 
 type env struct {
 	*testing.T
 	pool   *pgxpool.Pool
-	office *postOffice
+	office *standin.Service
 	log    *bytes.Buffer
 	logger *slog.Logger // one for all pods: it is what keeps two lines apart
+	raised []string     // the alarms about a mail
 }
 
 func newEnv(t *testing.T) *env {
@@ -167,7 +49,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	e := &env{T: t, pool: pool, office: newPostOffice(t), log: &bytes.Buffer{}}
+	e := &env{T: t, pool: pool, office: standin.New(t), log: &bytes.Buffer{}}
 	e.logger = slog.New(slog.NewTextHandler(e.log, nil))
 	e.sql(`DROP SCHEMA public CASCADE`)
 	e.sql(`CREATE SCHEMA public`)
@@ -187,13 +69,17 @@ func (e *env) sql(q string, args ...any) {
 // box is a pod that has just started.
 func (e *env) box() *Box {
 	e.Helper()
-	host, port, _ := net.SplitHostPort(e.office.addr)
-	n, _ := strconv.Atoi(port)
-	sender, err := sharedmail.NewSMTP(sharedmail.Config{Host: host, Port: n, From: "no-reply@site.example", FromName: "ioGrid"})
+	service, err := notice.New(e.office.URL, e.office.TokenFile)
 	if err != nil {
 		e.Fatal(err)
 	}
-	b, err := New(e.pool, sender, site, true, e.logger)
+	b, err := New(e.pool, Setting{
+		Site: site, Writes: true, Post: service, Operators: "operators@example.org",
+		Raise: func(_ context.Context, kind, reference, _ string) error {
+			e.raised = append(e.raised, kind+" "+reference)
+			return nil
+		},
+	}, e.logger)
 	if err != nil {
 		e.Fatal(err)
 	}
@@ -212,28 +98,14 @@ func (e *env) person(address string) (user, workspace uuid.UUID) {
 	return user, workspace
 }
 
-// newest is the plain text of the mail that came last, and to whom.
-func (o *postOffice) newest() (to, text string) {
-	o.t.Helper()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if len(o.inbox) == 0 {
-		o.t.Fatal("no mail came")
+// newest is the text of the mail that came last, and to whom.
+func (e *env) newest() (to, text string) {
+	e.Helper()
+	all := e.office.Mails()
+	if len(all) == 0 {
+		e.Fatal("no mail came")
 	}
-	m := o.inbox[len(o.inbox)-1]
-	_, params, err := mime.ParseMediaType(m.Header.Get("Content-Type"))
-	if err != nil {
-		o.t.Fatal(err)
-	}
-	part, err := multipart.NewReader(m.Body, params["boundary"]).NextPart()
-	if err != nil {
-		o.t.Fatal(err)
-	}
-	body, err := io.ReadAll(part)
-	if err != nil {
-		o.t.Fatal(err)
-	}
-	return m.Header.Get("To"), strings.ReplaceAll(string(body), "\r\n", "\n")
+	return all[len(all)-1].To, all[len(all)-1].Text
 }
 
 func (e *env) tell(b *Box, ev news.Event, want string) {
@@ -258,9 +130,15 @@ func (e *env) all(b *Box) (n int) {
 // due lets the pause after a try pass.
 func (e *env) due() { e.Helper(); e.sql(`UPDATE mails SET next_at = now() WHERE state = 'waiting'`) }
 
+// got compares "address: subject" of all mails, in the order of the alphabet.
 func (e *env) got(what string, want ...string) {
 	e.Helper()
-	if got := e.office.got(); !slices.Equal(got, append([]string{}, want...)) {
+	got := []string{}
+	for _, m := range e.office.Mails() {
+		got = append(got, m.To+": "+m.Subject)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, append([]string{}, want...)) {
 		e.Errorf("%s: the mailboxes have %q, want %q", what, got, want)
 	}
 }
@@ -337,9 +215,8 @@ func TestOneMailForOneEvent(t *testing.T) {
 	if strings.Contains(e.log.String(), "example.org") {
 		t.Errorf("an address is in the log:\n%s", e.log)
 	}
-	m := e.office.inbox[0].Header
-	if id := m.Get("Message-Id"); !strings.HasSuffix(id, "@site.example>") || m.Get("Auto-Submitted") != "auto-generated" || m.Get("From") != `"ioGrid" <no-reply@site.example>` {
-		t.Errorf("the headers: %v", m)
+	if m := e.office.Mails()[0]; m.Caller != "ioGrid" {
+		t.Errorf("the mail comes from %q", m.Caller)
 	}
 
 	// After some weeks nothing of it is there.
@@ -395,8 +272,8 @@ func TestTheMailOfAPaymentOpensItsBalance(t *testing.T) {
 		n++
 		e.tell(b, news.Event{Kind: news.Paid, Name: fmt.Sprint("payment ", n), About: workspace.String(), User: ann, At: time.Now()}, news.Taken)
 		e.all(b)
-		got, text := e.office.newest()
-		if got != to || !strings.Contains(text, "\n"+says+"\n") || !strings.Contains(text, "\n"+site+opens+"\n") {
+		got, text := e.newest()
+		if got != to || !strings.Contains(text, "\n"+says) || !strings.Contains(text, "\n"+site+opens+"\n") {
 			t.Errorf("%s: to %s, want %s with %q and %s\n%s", what, got, to, says, opens, text)
 		}
 	}
@@ -409,7 +286,7 @@ func TestTheMailOfAPaymentOpensItsBalance(t *testing.T) {
 		for kind, facts := range map[string]news.Facts{news.Low: {Minutes: 4}, news.Kept: {Day: "2027-01-25"}} {
 			e.tell(b, news.Event{Kind: kind, Name: kind + in.String(), About: in.String(), User: ann, At: time.Now(), Facts: facts}, news.Taken)
 			e.all(b)
-			if _, text := e.office.newest(); !strings.Contains(text, "\n"+site+at(in)+"\n") {
+			if _, text := e.newest(); !strings.Contains(text, "\n"+site+at(in)+"\n") {
 				t.Errorf("%s: the mail does not open %s\n%s", kind, at(in), text)
 			}
 		}
@@ -433,55 +310,81 @@ func TestTheMailOfAPaymentOpensItsBalance(t *testing.T) {
 	}
 }
 
-func TestServerIsAwayAndComesBack(t *testing.T) {
+// aged lets the time pass for which the notification service knows a key.
+func (e *env) aged() {
+	e.Helper()
+	e.sql(`UPDATE mails SET handed_at = handed_at - interval '24 hours', next_at = now() WHERE state = 'waiting'`)
+	e.office.ForgetKeys()
+}
+
+func TestServiceIsAwayAndComesBack(t *testing.T) {
 	e := newEnv(t)
 	ann, _ := e.person("ann@example.org")
 	b := e.box()
-	e.office.set(func(o *postOffice) { o.closed = true })
+	e.office.Set(standin.How{Status: 503})
 	e.tell(b, silent(ann, "a computer", "since nine"), news.Taken)
 	if n := e.all(b); n != 1 {
 		t.Errorf("%d tries at once, want one", n)
 	}
 	e.states("it is away", "silent waiting 1")
-	for i, answer := range []string{"451 not now", "421 not now either"} {
-		e.office.set(func(o *postOffice) { o.closed, o.answers = false, answer })
+	e.office.Set(standin.How{})
+	e.sql(`UPDATE users SET notification_prefs = '{}' WHERE id = $1`, ann)
+	if !b.ready(bg) {
+		t.Fatal("it is back, and does not get the types")
+	}
+	// It has the types and does not take the mail, in each of the ways in which it says so.
+	for i, status := range []int{503, 429, 401, 1} {
+		e.office.Set(standin.How{Status: status})
 		e.due()
 		e.all(b)
-		e.states(answer, fmt.Sprint("silent waiting ", i+2))
+		e.states(fmt.Sprint("answer ", status), fmt.Sprint("silent waiting ", i+2))
 	}
 	e.got("nothing yet")
-	e.office.set(func(o *postOffice) { o.answers = "" })
+	e.office.Set(standin.How{})
 	e.due()
 	e.all(e.box())
-	e.states("it is back", "silent sent 4")
+	e.states("it is back", "silent sent 6")
 	e.got("it is back", "ann@example.org: Your computer is silent")
 
 	// Away until nobody wants to know it any more.
-	e.office.set(func(o *postOffice) { o.closed = true })
+	e.office.Set(standin.How{Status: 429})
 	e.tell(b, silent(ann, "another", "since nine, another"), news.Taken)
 	e.all(b)
 	e.sql(`UPDATE mails SET next_at = now(), ends_at = now() WHERE state = 'waiting'`)
-	e.office.set(func(o *postOffice) { o.closed = false })
+	e.office.Set(standin.How{})
 	e.all(b)
-	e.states("too late", "silent late 2", "silent sent 4")
+	e.states("too late", "silent late 2", "silent sent 6")
 
-	// An address that the server does not take, before the mail and after it.
-	for i, set := range []func(*postOffice){
-		func(o *postOffice) { o.refuses = "550 no such mailbox" },
-		func(o *postOffice) { o.refuses, o.answers = "", "554 not this one" },
-	} {
-		e.office.set(set)
-		e.tell(b, silent(ann, fmt.Sprint("refused ", i), fmt.Sprint("refused ", i)), news.Taken)
-		e.all(b)
-	}
-	e.office.set(func(o *postOffice) { o.answers = "" })
-	e.due()
+	// It has lost what we have registered: the same try gives it back.
+	e.office.ForgetTypes()
+	e.tell(b, silent(ann, "a third", "a third"), news.Taken)
 	e.all(b)
-	e.states("refused", "silent late 2", "silent refused 1", "silent refused 1", "silent sent 4")
-	e.got("only the one", "ann@example.org: Your computer is silent")
+	e.states("it had forgotten the types", "silent late 2", "silent sent 1", "silent sent 6")
+
+	// It takes a mail and cannot deliver it.
+	for reason, state := range map[string]string{"recipient-refused": "refused", "expired": "late"} {
+		e.sql(`DELETE FROM mails`)
+		e.office.Set(standin.How{State: "failed", Reason: reason})
+		e.tell(b, silent(ann, reason, reason), news.Taken)
+		e.all(b)
+		e.due()
+		e.all(b)
+		e.states(reason, "silent "+state+" 1")
+	}
+	// The address of somebody is none that it writes to.
+	e.sql(`DELETE FROM mails`)
+	e.office.Set(standin.How{})
+	if err := put(bg, e.pool, row{kind: Invited, event: "x", about: Invited, address: "no address", ends: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	e.all(b)
+	e.states("no address", "invited refused 1")
+	if len(e.raised) != 0 {
+		t.Errorf("an alarm about a mail that need not have one: %q", e.raised)
+	}
 }
 
-// The service ends, or loses the server, at each place where it matters.
+// The service ends, or loses the notification service, at each place where it matters. One key makes one mail.
 func TestStopInTheMiddle(t *testing.T) {
 	e := newEnv(t)
 	ann, _ := e.person("ann@example.org")
@@ -496,67 +399,272 @@ func TestStopInTheMiddle(t *testing.T) {
 		return m
 	}
 
-	// Before the dot: it is sent once, by the pod that comes after.
-	old := take("before the dot")
+	// Before the mail is handed over: it is sent once, by the pod that comes after.
+	old := take("before")
 	if n := e.all(e.box()); n != 0 {
 		t.Error("two pods have the same mail")
 	}
 	e.due()
 	e.all(e.box())
-	e.got("after the restart", "ann@example.org: Your computer is silent")
-	// The first pod was not dead, only slow. It is at its dot now, and does not make it.
-	host, port, _ := net.SplitHostPort(e.office.addr)
-	n, _ := strconv.Atoi(port)
-	sender, err := sharedmail.NewSMTP(sharedmail.Config{Host: host, Port: n, From: "no-reply@site.example"})
+	const his = "ann@example.org: Your computer is silent"
+	e.got("after the restart", his)
+	// The first pod was not dead, only slow. It would hand it over now, and does not.
+	if _, err := b.handOver(bg, old); !errors.Is(err, errTaken) {
+		t.Errorf("the slow pod: %v", err)
+	}
+
+	// Handed over, and the pod is gone before the answer: the next one asks with the same key, and hears that it was sent.
+	e.sql(`DELETE FROM mails`)
+	e.office.Set(standin.How{Silent: true})
+	e.tell(b, silent(ann, "no answer", "no answer"), news.Taken)
+	e.all(b)
+	e.got("the service has it", his, his)
+	e.states("nobody knows yet", "silent waiting 1")
+	e.office.Set(standin.How{})
+	e.due()
+	e.all(e.box())
+	e.states("it says so", "silent sent 2")
+	e.got("and no second one came", his, his)
+
+	// The same when it is no news any more meanwhile: what is true is that it was sent.
+	e.sql(`DELETE FROM mails`)
+	e.office.Set(standin.How{Silent: true})
+	e.tell(b, silent(ann, "an hour ago", "an hour ago"), news.Taken)
+	e.all(b)
+	e.office.Set(standin.How{Status: 503})
+	e.sql(`UPDATE mails SET next_at = now(), handed_at = handed_at - interval '1 hour'`)
+	e.all(b)
+	e.states("still nobody knows", "silent waiting 2")
+	e.office.Set(standin.How{})
+	e.due()
+	e.all(b)
+	e.states("sent an hour ago", "silent sent 3")
+
+	// It has never got there, and is no news any more.
+	e.sql(`DELETE FROM mails`)
+	e.office.Set(standin.How{Status: 1})
+	e.tell(b, silent(ann, "never there", "never there"), news.Taken)
+	e.all(b)
+	e.sql(`UPDATE mails SET next_at = now(), ends_at = now() - interval '1 second'`)
+	e.office.Set(standin.How{})
+	e.all(b)
+	e.states("never there", "silent late 2")
+
+	// After a day the service does not know the key any more, and would send it again: nobody asks it.
+	e.sql(`DELETE FROM mails`)
+	before := len(e.office.Mails())
+	e.office.Set(standin.How{Silent: true})
+	e.tell(b, silent(ann, "a day", "a day"), news.Taken)
+	e.all(b)
+	e.office.Set(standin.How{})
+	e.aged()
+	e.all(b)
+	e.states("a day later", "silent unsure 2")
+	if n := len(e.office.Mails()); n != before+1 {
+		t.Errorf("%d mails, want %d", n, before+1)
+	}
+
+	// It has a mail and did not send it yet. Then it does.
+	e.sql(`DELETE FROM mails`)
+	e.office.Set(standin.How{State: "queued"})
+	e.tell(b, silent(ann, "queued", "queued"), news.Taken)
+	e.all(b)
+	e.states("it waits there", "silent waiting 1")
+	e.office.Settle("sent", "")
+	e.due()
+	e.all(b)
+	e.states("it was sent", "silent sent 2")
+	if n := len(e.office.Mails()); n != before+2 {
+		t.Errorf("%d mails, want %d", n, before+2)
+	}
+
+	// A pod that is told to end begins no other mail.
+	ctx, stop := context.WithCancel(bg)
+	stop()
+	e.sql(`DELETE FROM mails`)
+	e.tell(b, silent(ann, "for the next pod", "for the next pod"), news.Taken)
+	b.Run(ctx)
+	e.states("at the end of a pod", "silent waiting 0")
+}
+
+// The notification service of the platform is older than ours: it takes no types of its callers. Nobody notices, the log
+// says it once, what is no news any more is dropped, and the rest leaves by itself when the service has learned it.
+func TestTheServiceTakesNoTypesYet(t *testing.T) {
+	e := newEnv(t)
+	ann, hers := e.person("ann@example.org")
+	b := e.box()
+	e.office.Set(standin.How{Old: true})
+	if !b.CanLeave() {
+		t.Error("nobody has asked yet, and it says that no mail can leave")
+	}
+	alarm := news.Event{Kind: news.Alarm, Name: "7", About: "operators", At: time.Now(), Facts: news.Facts{Alarms: 7}}
+	e.tell(b, alarm, news.Waits)
+	e.tell(b, silent(ann, "a computer", "since nine"), news.Taken)
+	e.tell(b, news.Event{Kind: news.Kept, Name: "kept", About: hers.String(), Workspace: hers, At: time.Now(), Facts: news.Facts{Day: "2027-01-25"}}, news.Taken)
+	for range 3 {
+		e.all(b)
+		e.due()
+	}
+	e.states("they wait", "alarm waiting 3", "kept waiting 3", "silent waiting 3")
+	if b.CanLeave() {
+		t.Error("no mail can leave, and it does not say so")
+	}
+	// Whoever sets an account to be deleted is not told that a mail says so.
+	if err := pgx.BeginFunc(bg, e.pool, func(tx pgx.Tx) error {
+		mailed, err := b.Leaves(bg, tx, ann, []string{"ann@example.org"}, time.Now().Add(time.Hour))
+		if mailed {
+			t.Error("it says that a mail leaves")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.sql(`UPDATE mails SET ends_at = now() WHERE kind = 'silent'`)
+	e.all(b)
+	e.due()
+	if n := strings.Count(e.log.String(), "\n"); n != 2 || strings.Count(e.log.String(), "takes no types of its callers yet") != 1 ||
+		strings.Count(e.log.String(), "a mail is kept until") != 1 {
+		t.Errorf("the log has %d lines, want one for all and one for the alarm:\n%s", n, e.log)
+	}
+	e.office.Set(standin.How{})
+	e.all(b)
+	e.tell(b, alarm, news.Known)
+	e.states("it has learned it", "alarm sent 5", "kept sent 5", "leaves sent 2", "silent late 4")
+	e.got("only what is news", "ann@example.org: Your account will be deleted", "ann@example.org: Your phone is kept", "operators@example.org: An alarm stands in the admin console")
+	if !b.CanLeave() {
+		t.Error("they leave, and it says that they cannot")
+	}
+
+	// An installation without such a service.
+	e.sql(`DELETE FROM mails`)
+	e.log.Reset()
+	none, err := New(e.pool, Setting{Site: site, Writes: true}, e.logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = sender.Send(bg, sharedmail.Message{To: old.address, Subject: "again", TextBody: "again", HTMLBody: "again",
-		Handover: func(ctx context.Context) error { return b.handOver(ctx, old) }})
-	if !errors.Is(err, errTaken) {
-		t.Errorf("the slow pod: %v", err)
+	e.tell(none, silent(ann, "none", "none"), news.Taken)
+	e.all(none)
+	e.due()
+	e.all(none)
+	e.states("no service", "silent waiting 2")
+	if n := strings.Count(e.log.String(), "\n"); n != 1 || none.CanLeave() {
+		t.Errorf("the log has %d lines, want one:\n%s", n, e.log)
 	}
-	for range 200 { // the server sees the end of the connection a moment later
-		e.office.mu.Lock()
-		halves := e.office.halves
-		e.office.mu.Unlock()
-		if halves == 1 {
-			break
-		}
+}
+
+// Where somebody's money goes and what an operator has to look at hang on no switch. While the notification service cannot
+// take them they are kept, the log and the list say so, and they leave by themselves.
+func TestNoSwitchStopsWalletsAndAlarms(t *testing.T) {
+	e := newEnv(t)
+	ann, _ := e.person("ann@example.org")
+	wallet := func(name string) news.Event {
+		return news.Event{Kind: news.Wallet, Name: name, About: ann.String(), User: ann, At: time.Now(), Facts: news.Facts{Day: "2027-01-05"}}
+	}
+	alarm := func(name string, n int) news.Event {
+		return news.Event{Kind: news.Alarm, Name: name, About: "operators", At: time.Now(), Facts: news.Facts{Alarms: n}}
+	}
+	e.tell(e.box(), silent(ann, "a computer", "from when it was on"), news.Taken)
+	b := e.box()
+	b.Writes = false
+	e.office.Set(standin.How{Old: true})
+	e.log.Reset()
+
+	e.tell(b, silent(ann, "a computer", "since nine"), news.Off)
+	e.tell(b, wallet("1"), news.Waits)
+	e.tell(b, wallet("1"), news.Known)
+	// billing-svc tells them each minute, and those that came since. It is one mail all the same.
+	e.tell(b, alarm("one", 1), news.Waits)
+	e.tell(b, alarm("one", 1), news.Waits)
+	e.tell(b, alarm("two", 2), news.Waits)
+	e.all(b)
+	e.states("they wait", "alarm waiting 1", "silent waiting 0", "wallet waiting 1")
+	if n := strings.Count(e.log.String(), "a mail is kept until"); n != 2 || strings.Count(e.log.String(), "\n") != 3 {
+		t.Errorf("%d lines about a mail that is kept, want 2 of 3:\n%s", n, e.log)
+	}
+	if _, trouble, err := b.Look(bg); err != nil || len(trouble) != 2 || trouble[0].State != "waiting" || trouble[1].State != "waiting" {
+		t.Errorf("the list: %+v, %v", trouble, err)
+	}
+
+	e.office.Set(standin.How{})
+	if !b.ready(bg) {
+		t.Fatal("it does not take our types")
+	}
+	e.tell(b, alarm("three", 3), news.Taken)
+	e.tell(b, alarm("three", 3), news.Known)
+	e.sql(`UPDATE mails SET next_at = now() WHERE kind <> 'alarm'`)
+	ctx, stop := context.WithTimeout(bg, 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.Run(ctx)
+	}()
+	for len(e.office.Mails()) < 2 && ctx.Err() == nil {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if e.office.halves != 1 {
-		t.Errorf("the server saw %d mails break off, want 1", e.office.halves)
-	}
-	e.got("the slow pod", "ann@example.org: Your computer is silent")
-
-	// After the dot: nobody knows, and it is not sent again.
-	if err := b.handOver(bg, take("after the dot")); err != nil {
-		t.Fatal(err)
-	}
-	e.due()
-	e.all(e.box())
-	e.states("after the dot", "silent sent 2", "silent unsure 2")
-	e.office.set(func(o *postOffice) { o.hangsUp = true })
-	e.tell(b, silent(ann, "no answer", "no answer"), news.Taken)
-	e.all(b)
-	e.office.set(func(o *postOffice) { o.hangsUp = false })
-	e.due()
-	e.all(e.box())
-	e.states("no answer", "silent sent 2", "silent unsure 1", "silent unsure 2")
-	e.got("the server had it", "ann@example.org: Your computer is silent", "ann@example.org: Your computer is silent")
-
-	// A pod that is told to end finishes the mail in its hand, and begins no other one.
-	e.office.set(func(o *postOffice) { o.slow, o.dot = 300*time.Millisecond, make(chan struct{}, 9) })
-	e.tell(b, silent(ann, "the last", "the last"), news.Taken)
-	e.tell(b, silent(ann, "for the next pod", "for the next pod"), news.Taken)
-	ctx, stop := context.WithCancel(bg)
-	done := make(chan struct{})
-	go func() { defer close(done); b.Run(ctx) }()
-	<-e.office.dot
 	stop()
 	<-done
-	e.states("at the end of a pod", "silent sent 1", "silent sent 2", "silent unsure 1", "silent unsure 2", "silent waiting 0")
+	e.got("it has learned it", "ann@example.org: A wallet was connected to your account", "operators@example.org: An alarm stands in the admin console")
+	e.states("it has learned it", "alarm sent 2", "silent waiting 0", "wallet sent 2")
+	if !slices.ContainsFunc(e.office.Mails(), func(m standin.Mail) bool { return strings.Contains(m.Text, "3 new alarms") }) {
+		t.Errorf("not all alarms are in the mail: %+v", e.office.Mails())
+	}
+
+	// It never learned it, and the mail is no news any more: a person hears of that.
+	e.log.Reset()
+	none, err := New(e.pool, Setting{Site: site, Raise: b.Raise}, e.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tell(none, wallet("2"), news.Waits)
+	e.all(none)
+	e.sql(`UPDATE mails SET next_at = now(), ends_at = now() WHERE state = 'waiting' AND kind = 'wallet'`)
+	e.all(none)
+	e.states("too late", "alarm sent 2", "silent waiting 0", "wallet late 2", "wallet sent 2")
+	if len(e.raised) != 1 || !strings.HasPrefix(e.raised[0], "owner_not_mailed ") || !strings.Contains(e.log.String(), "could not leave while it was news") {
+		t.Errorf("the alarms: %q, want one, and a line in the log:\n%s", e.raised, e.log)
+	}
+}
+
+func TestAlarmsAndWallets(t *testing.T) {
+	e := newEnv(t)
+	ann, _ := e.person("ann@example.org")
+	b := e.box()
+	if !b.ready(bg) {
+		t.Fatal("it does not take our types")
+	}
+	alarm := func(name string, n int) news.Event {
+		return news.Event{Kind: news.Alarm, Name: name, About: "operators", At: time.Now(), Facts: news.Facts{Alarms: n}}
+	}
+	e.tell(b, alarm("one", 1), news.Taken)
+	e.tell(b, alarm("one", 1), news.Known)
+	e.tell(b, alarm("two", 2), news.Enough) // in a few minutes they stand together in one mail
+	e.all(b)
+	e.got("the operators", "operators@example.org: An alarm stands in the admin console")
+	whose := alarm("whose", 1)
+	whose.User = ann
+	if state, err := b.Tell(bg, whose); !errors.Is(err, ErrBad) {
+		t.Errorf("an alarm of somebody: %q, %v", state, err)
+	}
+	b.Operators = ""
+	e.sql(`DELETE FROM mails`)
+	e.tell(b, alarm("three", 1), news.Nobody)
+
+	wallet := func(name string) news.Event {
+		return news.Event{Kind: news.Wallet, Name: name, About: ann.String(), User: ann, At: time.Now(), Facts: news.Facts{Day: "2027-01-05"}}
+	}
+	e.tell(b, wallet("1"), news.Taken)
+	e.all(b)
+	if to, text := e.newest(); to != "ann@example.org" || !strings.Contains(text, "before 5 January.") {
+		t.Errorf("to %s:\n%s", to, text)
+	}
+	// Somebody may have used her account, and the mail about it has not arrived: a person hears of it.
+	e.office.Set(standin.How{State: "failed", Reason: "recipient-refused"})
+	e.tell(b, wallet("2"), news.Taken)
+	e.all(b)
+	e.states("it was refused", "wallet refused 1", "wallet sent 1")
+	if len(e.raised) != 1 || !strings.HasPrefix(e.raised[0], "owner_not_mailed ") {
+		t.Errorf("the alarms: %q, want one", e.raised)
+	}
 }
 
 func TestWhoGetsNone(t *testing.T) {
@@ -573,18 +681,18 @@ func TestWhoGetsNone(t *testing.T) {
 	e.tell(b, silent(bob, "his", "his"), news.Taken)
 	e.sql(`UPDATE users SET deleted_at = now() WHERE id = $1`, bob)
 	e.all(b)
-	e.got("switched off, and gone", "ann@example.org: Your phone is kept until at least 25 January")
+	e.got("switched off, and gone", "ann@example.org: Your phone is kept")
 	e.states("switched off, and gone", "kept sent 1", "silent stopped 1", "silent stopped 1")
 
 	// What she has written into her profile is no address of hers.
 	e.sql(`UPDATE users SET primary_email = 'eve@example.org', notification_prefs = NULL WHERE id = $1`, ann)
 	e.tell(b, silent(ann, "another of hers", "another of hers"), news.Taken)
 	e.all(b)
-	e.got("an address that nobody has proven", "ann@example.org: Your computer is silent", "ann@example.org: Your phone is kept until at least 25 January")
+	e.got("an address that nobody has proven", "ann@example.org: Your computer is silent", "ann@example.org: Your phone is kept")
 	e.sql(`UPDATE identifiers SET verified = false WHERE user_id = $1`, ann)
 	e.tell(b, silent(ann, "a third of hers", "a third of hers"), news.Taken)
 	e.all(b)
-	if n := len(e.office.got()); n != 2 {
+	if n := len(e.office.Mails()); n != 2 {
 		t.Errorf("%d mails, want 2", n)
 	}
 
@@ -607,12 +715,12 @@ func TestWhoGetsNone(t *testing.T) {
 	}
 }
 
-// While the switch is off nothing is written, so that nothing leaves on the day it is put on.
+// While the switch is off none of the others is written, so that nothing leaves on the day it is put on.
 func TestSwitchedOff(t *testing.T) {
 	e := newEnv(t)
 	ann, _ := e.person("ann@example.org")
 	e.sql(`INSERT INTO wishes (address, what) VALUES ('ann@example.org', 'vpn')`)
-	off, err := New(e.pool, nil, site, false, slog.New(slog.DiscardHandler))
+	off, err := New(e.pool, Setting{Site: site}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,12 +733,22 @@ func TestSwitchedOff(t *testing.T) {
 	if n, err := off.Open(bg, "vpn", "/", true); err == nil {
 		t.Errorf("it opens for %d", n)
 	}
-	off.Run(bg) // returns at once
+	(*Box)(nil).Run(bg) // returns at once
 	e.states("off")
 	for _, bad := range []string{"", "site.example", "ftp://site.example", "https://a:b@site.example", "https://site.example?x=1"} {
-		if _, err := New(e.pool, nil, bad, true, nil); err == nil {
+		if _, err := New(e.pool, Setting{Site: bad}, nil); err == nil {
 			t.Errorf("%q is an address of a website", bad)
 		}
+	}
+	// Nobody can sign in while identity-svc does not start, so a wrong address of the operators is only a line in the log.
+	e.log.Reset()
+	for given, want := range map[string]string{"Ann <ann@example.org>": "ann@example.org", "ann@example.org, x": "", "": ""} {
+		if b, err := New(e.pool, Setting{Site: site, Operators: given}, e.logger); err != nil || b.Operators != want {
+			t.Errorf("%q: %v", given, err)
+		}
+	}
+	if n := strings.Count(e.log.String(), "IOGRID_ALARM_MAIL_TO"); n != 1 {
+		t.Errorf("%d lines say that the address is none, want 1:\n%s", n, e.log)
 	}
 }
 
@@ -653,6 +771,11 @@ func TestOpen(t *testing.T) {
 			t.Errorf("%q opens for %d, %v", bad, n, err)
 		}
 	}
+	e.office.Set(standin.How{Old: true})
+	if n, err := b.Open(bg, "vpn", "/vpn", false); n != 0 || err == nil {
+		t.Errorf("%d were told of a mail that cannot leave: %v", n, err)
+	}
+	e.office.Set(standin.How{})
 	e.states("nobody was told so far")
 
 	// Two operators at once.
@@ -674,7 +797,7 @@ func TestOpen(t *testing.T) {
 		t.Errorf("%d were told, want 3", told)
 	}
 	e.all(b)
-	e.got("once each", "ann@example.org: The VPN is open", "guest@example.org: The VPN is open")
+	e.got("once each", "ann@example.org: What you waited for is here", "guest@example.org: What you waited for is here")
 	if n, err := b.Open(bg, "vpn", "/vpn", true); err != nil || n != 1 {
 		t.Errorf("then the stranger: %d, %v", n, err)
 	}
@@ -682,19 +805,19 @@ func TestOpen(t *testing.T) {
 	if n, err := b.Open(bg, "vpn", "/vpn", true); err != nil || n != 0 {
 		t.Errorf("and nobody again: %d, %v", n, err)
 	}
-	e.got("and the stranger", "ann@example.org: The VPN is open", "guest@example.org: The VPN is open", "stranger@example.org: The VPN is open")
+	e.got("and the stranger", "ann@example.org: What you waited for is here", "guest@example.org: What you waited for is here", "stranger@example.org: What you waited for is here")
 	counts, trouble, err := b.Look(bg)
 	if err != nil || fmt.Sprint(counts) != "[{opened sent 3} {opened stopped 1}]" || len(trouble) != 0 {
 		t.Errorf("%v %v %v", counts, trouble, err)
 	}
 }
 
-// Somebody is invited while the mail server is away, and then taken off the list: no mail says later that
+// Somebody is invited while the notification service is away, and then taken off the list: no mail says later that
 // they can sign in. Whoever is invited again gets one mail.
 func TestInvitedAndThenNot(t *testing.T) {
 	e := newEnv(t)
 	b, st := e.box(), store.New(e.pool)
-	e.office.set(func(o *postOffice) { o.closed = true })
+	e.office.Set(standin.How{Status: 503})
 	invite := func(address string) {
 		t.Helper()
 		if isNew, err := st.InviteAnd(bg, address, b.Invited); err != nil || !isNew {
@@ -713,14 +836,12 @@ func TestInvitedAndThenNot(t *testing.T) {
 	invite("twice@example.org")
 	off("twice@example.org")
 	invite("twice@example.org")
-	e.office.set(func(o *postOffice) { o.closed = false })
+	e.office.Set(standin.How{})
 	e.due()
 	e.all(b)
-	if got := e.office.got(); len(got) != 1 || !strings.HasPrefix(got[0], "twice@example.org: ") {
-		t.Errorf("one address is on the list, and the mailboxes have %q", got)
-	}
+	e.got("one address is on the list", "twice@example.org: You are invited")
 
-	// What the mail server has got already stays written down, or the same mail would leave once more.
+	// What the notification service has got already stays written down, or the same mail would leave once more.
 	invite("handed@example.org")
 	e.sql(`UPDATE mails SET handed_at = now() WHERE address = 'handed@example.org'`)
 	off("handed@example.org")

@@ -6,7 +6,7 @@
 #   wix extension add -g WixToolset.Util.wixext
 #
 # Inputs:
-#   -DaemonExe   path to a built iogridd.exe (e.g. from daemon-ci artifact)
+#   -DaemonExe   path to a built iogridd.exe (e.g. from daemon-other-systems artifact)
 #   -Arch        x64 | arm64 (default x64)
 #   -Version     version of the program, for example 0.1.4
 #   -OutDir      where to drop the .msi; default dist/

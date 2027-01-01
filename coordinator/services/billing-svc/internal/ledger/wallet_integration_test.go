@@ -5,7 +5,6 @@ package ledger
 import (
 	"context"
 	"crypto/ed25519"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -14,8 +13,6 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/shared/payoutwallet"
 )
-
-const mailTo = "owner@example.org"
 
 // aWallet is a key that lives as long as its test.
 type aWallet struct {
@@ -45,7 +42,7 @@ func (l *Ledger) asked(t *testing.T, owner uuid.UUID, w aWallet) Ask {
 func (l *Ledger) set(t *testing.T, owner uuid.UUID, w aWallet) Wallet {
 	t.Helper()
 	a := l.asked(t, owner, w)
-	if err := l.SetWallet(t.Context(), owner, w.address, a.Number, w.sign(a.Text), mailTo); err != nil {
+	if err := l.SetWallet(t.Context(), owner, w.address, a.Number, w.sign(a.Text)); err != nil {
 		t.Fatal(err)
 	}
 	return l.has1(t, owner, w.address)
@@ -98,7 +95,7 @@ func TestAWalletIsProven(t *testing.T) {
 	}
 	set := func(as uuid.UUID, wallet, number, signature, code string) {
 		t.Helper()
-		refused(t, l.SetWallet(t.Context(), as, wallet, number, signature, ""), code, "")
+		refused(t, l.SetWallet(t.Context(), as, wallet, number, signature), code, "")
 	}
 	// What the same wallet signs to come in, and what somebody else has signed.
 	set(owner, mine.address, a.Number, mine.sign("iogrid.org wants you to sign in with your Solana account: "+mine.address+"\n\nNonce: "+a.Number), BadSignature)
@@ -153,7 +150,7 @@ func TestAWalletWaitsAndIsUndone(t *testing.T) {
 	owner, old, thief, thief2 := uuid.New(), newWallet(), newWallet(), newWallet()
 	undo := func(id int64, code string) {
 		t.Helper()
-		refused(t, l.UndoWallet(t.Context(), owner, id, mailTo), code, "")
+		refused(t, l.UndoWallet(t.Context(), owner, id), code, "")
 	}
 
 	// The first one waits as well, and can be undone to none.
@@ -161,7 +158,7 @@ func TestAWalletWaitsAndIsUndone(t *testing.T) {
 	undo(first.ID, "")
 	undo(first.ID, "") // once more, because the answer was lost
 	l.has1(t, owner, "")
-	refused(t, l.UndoWallet(t.Context(), uuid.New(), first.ID, ""), NothingToUndo, "")
+	refused(t, l.UndoWallet(t.Context(), uuid.New(), first.ID), NothingToUndo, "")
 
 	was := l.setUsable(t, owner, old)
 	if !was.Usable {
@@ -181,7 +178,7 @@ func TestAWalletWaitsAndIsUndone(t *testing.T) {
 		t.Errorf("%+v", now)
 	}
 	undo(was.ID, NothingToUndo)
-	refused(t, l.UndoWallet(t.Context(), uuid.New(), now.ID, ""), NothingToUndo, "")
+	refused(t, l.UndoWallet(t.Context(), uuid.New(), now.ID), NothingToUndo, "")
 	l.has1(t, owner, thief.address)
 	undo(now.ID, "")
 	if back := l.has1(t, owner, old.address); back.ID != was.ID || !back.Usable || back.Before != "" {
@@ -220,7 +217,7 @@ func TestOneWalletForOneAccount(t *testing.T) {
 	}
 	var got []uuid.UUID
 	for i, err := range l.atOnce(t, len(owners), func(i int) error {
-		return l.SetWallet(context.Background(), owners[i], shared.address, asks[i].Number, shared.sign(asks[i].Text), "")
+		return l.SetWallet(context.Background(), owners[i], shared.address, asks[i].Number, shared.sign(asks[i].Text))
 	}) {
 		if err == nil {
 			got = append(got, owners[i])
@@ -235,7 +232,7 @@ func TestOneWalletForOneAccount(t *testing.T) {
 	l.set(t, got[0], newWallet())
 	late := uuid.New()
 	a := l.asked(t, late, shared)
-	refused(t, l.SetWallet(t.Context(), late, shared.address, a.Number, shared.sign(a.Text), ""), WalletTaken, "")
+	refused(t, l.SetWallet(t.Context(), late, shared.address, a.Number, shared.sign(a.Text)), WalletTaken, "")
 }
 
 // Many changes of one owner at the same time: his last number is the only one that is good.
@@ -251,7 +248,7 @@ func TestChangesAtTheSameTime(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return l.SetWallet(context.Background(), owner, w.address, a.Number, w.sign(a.Text), "")
+			return l.SetWallet(context.Background(), owner, w.address, a.Number, w.sign(a.Text))
 		}) {
 			if err != nil {
 				refused(t, err, NumberExpired, "")
@@ -277,9 +274,9 @@ func TestAnUndoAndANewWallet(t *testing.T) {
 		a := l.asked(t, owner, next)
 		errs := l.atOnce(t, 2, func(i int) error {
 			if i == 0 {
-				return l.UndoWallet(context.Background(), owner, first.ID, mailTo)
+				return l.UndoWallet(context.Background(), owner, first.ID)
 			}
-			return l.SetWallet(context.Background(), owner, next.address, a.Number, next.sign(a.Text), mailTo)
+			return l.SetWallet(context.Background(), owner, next.address, a.Number, next.sign(a.Text))
 		})
 		for _, err := range errs {
 			refused(t, err, "", "")
@@ -287,79 +284,6 @@ func TestAnUndoAndANewWallet(t *testing.T) {
 		if now := l.has1(t, owner, next.address); now.Before != "" {
 			t.Errorf("%+v", now)
 		}
-	}
-}
-
-func TestTheOwnerIsMailed(t *testing.T) {
-	l := waiting(t)
-	owner, first, second := uuid.New(), newWallet(), newWallet()
-	l.set(t, owner, first)
-	a := l.asked(t, owner, first)
-	for range 2 { // no change, no mail
-		refused(t, l.SetWallet(t.Context(), owner, first.address, a.Number, first.sign(a.Text), mailTo), "", "")
-	}
-	now := l.set(t, owner, second)
-	refused(t, l.UndoWallet(t.Context(), owner, now.ID, mailTo), "", "")
-	refused(t, l.UndoWallet(t.Context(), owner, now.ID, mailTo), "", "")
-
-	var mails []string
-	down := errors.New("the mail server is down")
-	fail := down
-	send := func(_ context.Context, to, subject, text string) error {
-		if fail != nil {
-			return fail
-		}
-		mails = append(mails, to+" "+subject+" "+text)
-		return nil
-	}
-	if err := l.mailOwners(t.Context(), nil); err != nil {
-		t.Error(err)
-	}
-	if err := l.mailOwners(t.Context(), send); !errors.Is(err, down) {
-		t.Errorf("%v", err)
-	}
-	fail = nil
-	for range 2 {
-		if err := l.mailOwners(t.Context(), send); err != nil {
-			t.Error(err)
-		}
-	}
-	if len(mails) != 2 { // the one that failed is due in a minute
-		t.Fatalf("%d mails: %q", len(mails), mails)
-	}
-	l.exec(t, `UPDATE payout_wallet_mail SET next_at = now()`)
-	if err := l.mailOwners(t.Context(), send); err != nil {
-		t.Error(err)
-	}
-	all := strings.Join(mails, "\n")
-	if len(mails) != 3 || strings.Count(all, mailTo+" ioGrid: a new wallet") != 2 || !strings.Contains(all, first.address) ||
-		strings.Count(all, second.address) != 2 || !strings.Contains(all, "was undone") {
-		t.Errorf("%d mails: %s", len(mails), all)
-	}
-	if n := l.count(t, `payout_wallet_mail`); n != 0 {
-		t.Errorf("%d addresses are kept", n)
-	}
-
-	// What does not leave: an alarm after a day, and the address goes after a week.
-	l.set(t, uuid.New(), newWallet())
-	l.exec(t, `UPDATE payout_wallet_mail SET made_at = now() - interval '25 hours'`)
-	for range 2 {
-		if err := l.mailOwners(t.Context(), nil); err != nil {
-			t.Error(err)
-		}
-	}
-	if n := l.count(t, `alarm WHERE kind = 'owner_not_mailed'`); n != 1 {
-		t.Errorf("%d alarms", n)
-	}
-	if n := l.count(t, `alarm WHERE text LIKE '%' || $1 || '%'`, mailTo); n != 0 {
-		t.Error("the address stands in an alarm")
-	}
-	l.exec(t, `UPDATE payout_wallet_mail SET made_at = now() - interval '8 days'`)
-	if err := l.mailOwners(t.Context(), nil); err != nil {
-		t.Error(err)
-	}
-	if n := l.count(t, `payout_wallet_mail`); n != 0 {
-		t.Errorf("%d addresses are kept", n)
 	}
 }
 

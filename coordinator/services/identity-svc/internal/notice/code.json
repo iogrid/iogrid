@@ -1,0 +1,21 @@
+{
+  "credential": true,
+  "defaultLanguage": "en",
+  "values": {
+    "code": {
+      "type": "string",
+      "pattern": "[0-9]{6}"
+    },
+    "validMinutes": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 15
+    }
+  },
+  "texts": {
+    "en": {
+      "subject": "Your sign-in code for ioGrid",
+      "text": "Someone asked to sign in to ioGrid with this mail address.\n\nYour sign-in code: {{code}}\n\nEnter it on the page where you started to sign in. The code expires in {{validMinutes}} minutes and works once.\n\nIf this was not you, ignore this mail: without the code nobody can sign in. Never pass the code on.\n\nReplies to this mail are not read."
+    }
+  }
+}

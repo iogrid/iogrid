@@ -1,0 +1,114 @@
+name: daemon-other-systems
+
+# What daemon-ci.yml cannot do on our own machine: it plays Linux only, in a container that may not
+# change the firewall. These jobs stay at GitHub.
+
+on:
+  push:
+    branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
+    paths:
+      - "daemon/**"
+      - ".github/workflows/daemon-other-systems.yml"
+  pull_request:
+    paths:
+      - "daemon/**"
+      - ".github/workflows/daemon-other-systems.yml"
+
+concurrency:
+  group: daemon-other-systems-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: short
+
+jobs:
+  exit-rules-net:
+    name: VPN exit on a real kernel (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install protoc
+        uses: ./.github/actions/install-protoc
+      - name: Cache cargo registry + target (read only)
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            daemon/target
+          key: daemon-${{ runner.os }}-cargo-${{ hashFiles('daemon/Cargo.toml', 'daemon/rust-toolchain.toml', 'daemon/crates/**/Cargo.toml') }}
+          restore-keys: |
+            daemon-${{ runner.os }}-cargo-
+      - name: Build the test program of iogrid-routing
+        run: |
+          set -euo pipefail
+          cargo test --locked -p iogrid-routing --all-features --lib --no-run --message-format=json > "$RUNNER_TEMP/built.json"
+          jq -r 'select(.executable != null and .target.name == "iogrid_routing") | .executable' "$RUNNER_TEMP/built.json" > "$RUNNER_TEMP/program"
+          test -x "$(cat "$RUNNER_TEMP/program")"
+      - name: Install iptables and nftables
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iptables nftables
+          sudo modprobe tun
+          sudo modprobe -a iptable_mangle iptable_nat iptable_filter || echo "no iptables-legacy in this kernel"
+      # Prints PASS or FAIL for each case, and SKIPPED where the kernel has no
+      # iptables-legacy.
+      - name: Try the firewall rules and the tunnel device
+        run: sudo python3 scripts/exit-rules-net.py "$(cat "$RUNNER_TEMP/program")"
+
+  build-release:
+    name: release build on its own system (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            binary: iogridd
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            binary: iogridd
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            binary: iogridd.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: daemon
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install protoc
+        uses: ./.github/actions/install-protoc
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            daemon/target
+          key: daemon-${{ matrix.target }}-${{ hashFiles('daemon/Cargo.toml', 'daemon/rust-toolchain.toml', 'daemon/crates/**/Cargo.toml') }}
+          restore-keys: |
+            daemon-${{ matrix.target }}-
+      - name: rustup add target
+        run: rustup target add ${{ matrix.target }}
+      - name: cargo build --release
+        run: cargo build --workspace --release --target ${{ matrix.target }}
+      - name: Stage binary
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p "../artifacts/${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "../artifacts/${{ matrix.target }}/${{ matrix.binary }}"
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: iogridd-${{ matrix.target }}
+          path: artifacts/${{ matrix.target }}/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 14

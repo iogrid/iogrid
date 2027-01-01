@@ -92,8 +92,9 @@ A link can hold a secret. It stands in no log and no error, neither of the relay
   set. Without such a setting the message never comes. `none`: it does not end any more.
 - The same message with `no_credit`: the credit of the one who pays lasts for `seconds` more, at most about 300. With `time_over`: so many
   seconds are left of the minutes that the maker has set for one phone of this link, 60 at first. It comes again when the end moves by more
-  than three seconds, and `none` when it is off, because credit has come. No touch and no `stay` changes these two. A page counts down from
-  the last one it got. A reason it does not know: it ends soon, for whatever reason.
+  than three seconds, and `none` when it is off, because credit has come. With `moving`: the owner of the machine needs it, and the phone
+  ends there in `seconds`, 70 at first; `none` when he does not need it after all. No touch and no `stay` changes these three. A page counts
+  down from the last one it got. A reason it does not know: it ends soon, for whatever reason.
 
 - `{"t":"state","state":"reconnecting"}`: the line between the device and the relay [is broken](#a-line-that-breaks). What the visitor does
   now is dropped, so the page says that and takes nothing. The device's next `state` ends it. No device says this word: it is dropped.

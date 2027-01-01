@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"net/mail"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,26 +57,26 @@ func (d *CreditDeps) walletSet(w http.ResponseWriter, r *http.Request) {
 		Wallet    string `json:"wallet"`
 		Number    string `json:"number"`
 		Signature string `json:"signature"`
-		MailTo    string `json:"mail_to"`
+		MailTo    string `json:"mail_to"` // for the billing-svc before this one. identity-svc knows the address
 	}
 	owner, ok := ownerID(w, r)
-	if !ok || !read(w, r, &in) || !address(w, in.MailTo) {
+	if !ok || !read(w, r, &in) {
 		return
 	}
-	d.answerWallet(w, r, owner, d.Ledger.SetWallet(r.Context(), owner, in.Wallet, in.Number, in.Signature, in.MailTo))
+	d.answerWallet(w, r, owner, d.Ledger.SetWallet(r.Context(), owner, in.Wallet, in.Number, in.Signature))
 }
 
 // walletUndo takes back a wallet that still waits.
 func (d *CreditDeps) walletUndo(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID     int64  `json:"id"`
-		MailTo string `json:"mail_to"`
+		MailTo string `json:"mail_to"` // as above
 	}
 	owner, ok := ownerID(w, r)
-	if !ok || !read(w, r, &in) || !address(w, in.MailTo) {
+	if !ok || !read(w, r, &in) {
 		return
 	}
-	d.answerWallet(w, r, owner, d.Ledger.UndoWallet(r.Context(), owner, in.ID, in.MailTo))
+	d.answerWallet(w, r, owner, d.Ledger.UndoWallet(r.Context(), owner, in.ID))
 }
 
 // answerWallet writes the wallet as it is after the change, or what stood against it.
@@ -92,14 +91,4 @@ func (d *CreditDeps) answerWallet(w http.ResponseWriter, r *http.Request, owner 
 			Usable: now.Usable, Before: now.Before, Ping: now.Ping}
 	}
 	d.answer(w, r, out, err)
-}
-
-// address refuses what is no e-mail address. Nobody has to have one: a wallet can sign in
-// without it.
-func address(w http.ResponseWriter, to string) bool {
-	if a, err := mail.ParseAddress(to); to != "" && (err != nil || a.Address != to || len(to) > longestName) {
-		badRequest(w, "mail_to is not one e-mail address")
-		return false
-	}
-	return true
 }

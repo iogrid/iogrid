@@ -19,24 +19,6 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: iogrid-smtp
-  namespace: iogrid
-  labels:
-    app.kubernetes.io/part-of: iogrid
-type: Opaque
-stringData:
-  # For billing-svc and web, by the names of their settings.
-  SMTP_HOST: smtp.invalid
-  SMTP_PORT: "1025"
-  SMTP_USERNAME: dev
-  SMTP_PASSWORD: dev
-  SMTP_FROM: noreply@iogrid.local
-  EMAIL_SERVER_USER: dev
-  EMAIL_SERVER_PASSWORD: dev
----
-apiVersion: v1
-kind: Secret
-metadata:
   name: admin-mail-secrets
   namespace: iogrid
   labels:

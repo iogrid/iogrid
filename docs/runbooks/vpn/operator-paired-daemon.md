@@ -222,6 +222,6 @@ the next healthy provider in the region (or 503 if none).
 - `daemon/crates/core/src/vpn_wiring.rs` — vpn-svc + health + ice + binder wire-up
 - `daemon/crates/routing/src/ice.rs` — publishes the public address
 - `daemon/crates/routing/src/egress.rs` — what customers may reach
-- `daemon/crates/routing/src/firewall.rs` — the rules of the exit; `daemon/scripts/exit-rules-net.py` tries them on a real kernel (daemon-ci)
+- `daemon/crates/routing/src/firewall.rs` — the rules of the exit; `daemon/scripts/exit-rules-net.py` tries them on a real kernel (daemon-other-systems)
 - `daemon/crates/routing/src/peer_binder.rs` — assigned-session poll loop
 - `daemon/crates/routing/src/boringtun_impl.rs` — WG userspace stack

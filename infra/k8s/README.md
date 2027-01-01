@@ -87,7 +87,7 @@ Use `overlays/dev/` to side-step every operator dependency.
 5. Adds static self-signed `*.iogrid.local` wildcard TLS Secrets in the
    `iogrid` namespace for each Certificate the base referenced
    (`overlays/dev/certs/wildcard-tls.yaml`) — covers app/api/build/proxy
-6. Adds dummy `identity-svc-secrets`, `admin-mail-secrets` and `iogrid-smtp` Secrets
+6. Adds dummy `identity-svc-secrets` and `admin-mail-secrets` Secrets
    (`overlays/dev/data/admin-stand-ins.yaml`), without which the admin pod does not start
 7. Collapses every Deployment to `replicas: 1` and forces every HPA to
    `min=max=1` (kind clusters have no spare capacity)
