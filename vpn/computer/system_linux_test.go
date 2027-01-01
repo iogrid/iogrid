@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/checksum"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 )
 
@@ -300,17 +301,33 @@ func (g *ground) dig(own string, turn int) *far {
 	return f
 }
 
+// segment is a packet of a connection.
+func segment(from, to netip.AddrPort, flags header.TCPFlags, number, ack uint32, text string) []byte {
+	b := append(make([]byte, 40), text...)
+	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
+	ip, tcp := header.IPv4(b), header.TCP(b[20:])
+	ip.Encode(&header.IPv4Fields{TotalLength: uint16(len(b)), TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
+	ip.SetChecksum(^ip.CalculateChecksum())
+	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: number, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
+	sum := header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, uint16(len(tcp)))
+	tcp.SetChecksum(^tcp.CalculateChecksum(checksum.Checksum([]byte(text), sum)))
+	return b
+}
+
+func datagram(from, to netip.AddrPort, text string) []byte {
+	b := append(make([]byte, 28), text...)
+	ip, udp := header.IPv4(b), header.UDP(b[20:])
+	ip.Encode(&header.IPv4Fields{TotalLength: uint16(len(b)), TTL: 64, Protocol: uint8(header.UDPProtocolNumber),
+		SrcAddr: tcpip.AddrFrom4(from.Addr().As4()), DstAddr: tcpip.AddrFrom4(to.Addr().As4())})
+	ip.SetChecksum(^ip.CalculateChecksum())
+	udp.Encode(&header.UDPFields{SrcPort: from.Port(), DstPort: to.Port(), Length: uint16(len(udp))})
+	return b
+}
+
 // send puts a packet of a connection into the tunnel, from the other end.
 func (f *far) send(t *testing.T, from, to netip.AddrPort, flags header.TCPFlags, ack uint32) {
 	t.Helper()
-	b := make([]byte, 16+40)
-	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
-	ip, tcp := header.IPv4(b[16:]), header.TCP(b[36:])
-	ip.Encode(&header.IPv4Fields{TotalLength: 40, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
-	ip.SetChecksum(^ip.CalculateChecksum())
-	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: 7, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
-	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, 20)))
-	if _, err := f.tun.Write([][]byte{b}, 16); err != nil {
+	if _, err := f.tun.Write([][]byte{append(make([]byte, 16), segment(from, to, flags, 7, ack, "")...)}, 16); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -336,15 +353,21 @@ func (f *far) comes(what string, flags header.TCPFlags, within time.Duration) he
 // answers lets a connection to the site begin: it is the other end of the next one that comes.
 func (f *far) answers(t *testing.T, want string) bool {
 	t.Helper()
+	return f.accepts(t, want) != nil
+}
+
+// accepts gives back how that connection began.
+func (f *far) accepts(t *testing.T, want string) header.TCP {
+	t.Helper()
 	ask := f.comes(want, header.TCPFlagSyn, 3*time.Second)
 	if ask == nil {
-		return false
+		return nil
 	}
 	tcp := header.TCP(ask.Payload())
 	from := netip.AddrPortFrom(netip.AddrFrom4(ask.DestinationAddress().As4()), tcp.DestinationPort())
 	to := netip.AddrPortFrom(netip.AddrFrom4(ask.SourceAddress().As4()), tcp.SourcePort())
 	f.send(t, from, to, header.TCPFlagSyn|header.TCPFlagAck, tcp.SequenceNumber()+1)
-	return true
+	return tcp
 }
 
 // connects makes a connection through the tunnel.
@@ -611,6 +634,156 @@ func TestNobodyComesInOnLinux(t *testing.T) {
 	})
 }
 
+// forge: somebody in the same network, or its router, sends a packet with a sender that is not his.
+func (g *ground) forge(packet []byte) {
+	g.t.Helper()
+	to := header.IPv4(packet).DestinationAddress().As4()
+	g.internet.do(g.t, func() error {
+		s, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.IPPROTO_RAW)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = unix.Close(s) }()
+		return unix.Sendto(s, packet, 0, &unix.SockaddrInet4{Addr: to})
+	})
+}
+
+// CVE-2019-14899: he sends as a website, and has even the right numbers.
+func TestNobodySpeaksIntoAConnectionOnLinux(t *testing.T) {
+	inItsOwn(t, func(g *ground) {
+		asDocker(t)
+		g.internet.do(t, func() error { return lead(inside4+"/32", home4) })
+		f := g.dig("10.66.77.77", 1)
+		g.take(f)
+		from, nameServer := netip.MustParseAddrPort(site), netip.MustParseAddrPort("1.1.1.1:53")
+		type talk struct {
+			net.Conn
+			to        netip.AddrPort
+			next, ack uint32
+		}
+		begin := func(to func() (net.Conn, error)) *talk {
+			t.Helper()
+			made := make(chan net.Conn, 1)
+			go func() {
+				c, _ := to()
+				made <- c
+			}()
+			ask := f.accepts(t, "tcp "+f.r.own.String()+">"+site)
+			c := <-made
+			if ask == nil || c == nil {
+				t.Fatal("no connection through the tunnel")
+			}
+			return &talk{c, netip.AddrPortFrom(f.r.own, ask.SourcePort()), 8, ask.SequenceNumber() + 1}
+		}
+		ours := begin(func() (net.Conn, error) { return dial("tcp", site, nil) })
+		theirs := begin(func() (c net.Conn, err error) {
+			g.container.do(t, func() error { c, err = dial("tcp", site, nil); return nil })
+			return c, err
+		})
+		const word = "from somebody else"
+		hears := func(c net.Conn) bool {
+			b := make([]byte, 100)
+			_ = c.SetReadDeadline(time.Now().Add(time.Second))
+			n, _ := c.Read(b)
+			return string(b[:n]) == word
+		}
+		says := func(c *talk, to netip.AddrPort) bool {
+			g.forge(segment(from, to, header.TCPFlagAck|header.TCPFlagPsh, c.next, c.ack, word))
+			heard := hears(c)
+			if heard {
+				c.next += uint32(len(word))
+			}
+			return heard
+		}
+		// At the container's own address he gets nowhere, with or without us: the system gives such a packet another port,
+		// because it knows the pair already.
+		ways := map[string]func() bool{
+			"into a connection":                  func() bool { return says(ours, ours.to) },
+			"into the connection of a container": func() bool { return says(theirs, theirs.to) },
+			"as the answer about a name": func() bool {
+				c, err := dial("udp", nameServer.String(), nil)
+				ok(t, err)
+				defer func() { _ = c.Close() }()
+				_, err = c.Write([]byte("names"))
+				ok(t, err)
+				g.forge(datagram(nameServer, netip.AddrPortFrom(f.r.own, c.LocalAddr().(*net.UDPAddr).AddrPort().Port()), word))
+				return hears(c)
+			},
+		}
+		for what, comes := range ways {
+			if comes() {
+				t.Error("somebody in the same network speaks ", what)
+			}
+		}
+		// Without the rules he does. Otherwise this test would prove nothing.
+		g.l.fire.conn.FlushTable(ourTable)
+		ok(t, g.l.fire.conn.Flush())
+		for _, name := range []string{"all", "eth0"} {
+			ok(t, os.WriteFile("/proc/sys/net/ipv4/conf/"+name+"/rp_filter", []byte("0"), 0o644))
+		}
+		for what, comes := range ways {
+			if !comes() {
+				t.Error("the test does not see it when somebody speaks ", what)
+			}
+		}
+	})
+}
+
+// Nobody in the same network finds out which address this computer has in the tunnel, by asking around for all of them.
+func TestNobodyFindsTheAddressOnLinux(t *testing.T) {
+	inItsOwn(t, func(g *ground) {
+		asks := func(address string) (answered bool) {
+			g.internet.do(t, func() error {
+				way := netlink.Route{Dst: network(netip.MustParsePrefix(address + "/32")), Gw: net.ParseIP(home4)}
+				_ = netlink.RouteDel(&way) // he may know it already (newGround)
+				l, err := netlink.LinkByName("net0")
+				if err != nil {
+					return err
+				}
+				beside := netlink.Route{Dst: way.Dst, LinkIndex: l.Attrs().Index, Scope: netlink.SCOPE_LINK}
+				if err := netlink.RouteReplace(&beside); err != nil {
+					return err
+				}
+				c, err := net.Dial("udp", address+":9")
+				if err != nil {
+					return err
+				}
+				_, _ = c.Write([]byte("x"))
+				_ = c.Close()
+				time.Sleep(500 * time.Millisecond)
+				all, err := netlink.NeighList(l.Attrs().Index, netlink.FAMILY_V4)
+				for _, n := range all {
+					if n.IP.String() == address {
+						answered = answered || len(n.HardwareAddr) > 0
+						err = errors.Join(err, netlink.NeighDel(&n))
+					}
+				}
+				return err
+			})
+			return answered
+		}
+		f := g.dig("10.66.77.77", 1)
+		if asks("10.66.77.77") {
+			t.Error("this computer tells its address in the tunnel before it is on")
+		}
+		g.take(f)
+		g.dig("10.66.88.88", 2)
+		for _, address := range []string{"10.66.77.77", "10.66.88.88"} {
+			if asks(address) {
+				t.Error("this computer tells its address in the tunnel: ", address)
+			}
+		}
+		if !asks(home4) {
+			t.Error("the test does not see an answer")
+		}
+		g.l.fire.conn.FlushTable(arpTable)
+		ok(t, g.l.fire.conn.Flush())
+		if !asks("10.66.77.77") {
+			t.Error("without the rules it does not tell it either, so this test proves nothing")
+		}
+	})
+}
+
 // What ioGrid's program sends goes out at the card, as a service of the system and as one of a person.
 func TestTheProgramOfIoGridGoesItsOwnWayOnLinux(t *testing.T) {
 	inItsOwn(t, func(g *ground) {
@@ -674,15 +847,20 @@ func TestSomebodyAsks(t *testing.T) {
 	ok(t, err)
 }
 
+// asDocker lets the container out as Docker does it.
+func asDocker(t *testing.T) {
+	t.Helper()
+	c, err := nftables.New()
+	ok(t, err)
+	others := c.AddTable(&nftables.Table{Name: "docker", Family: nftables.TableFamilyIPv4})
+	post := c.AddChain(&nftables.Chain{Name: "post", Table: others, Type: nftables.ChainTypeNAT, Hooknum: nftables.ChainHookPostrouting, Priority: nftables.ChainPriorityNATSource})
+	c.AddRule(&nftables.Rule{Table: others, Chain: post, Exprs: then(saddr(expr.CmpOpEq, netip.MustParseAddr(inside4).AsSlice()), rule{&expr.Masq{}})})
+	ok(t, c.Flush())
+}
+
 func TestAContainerGoesIntoTheTunnelOnLinux(t *testing.T) {
 	inItsOwn(t, func(g *ground) {
-		// As Docker does it.
-		c, err := nftables.New()
-		ok(t, err)
-		others := c.AddTable(&nftables.Table{Name: "docker", Family: nftables.TableFamilyIPv4})
-		post := c.AddChain(&nftables.Chain{Name: "post", Table: others, Type: nftables.ChainTypeNAT, Hooknum: nftables.ChainHookPostrouting, Priority: nftables.ChainPriorityNATSource})
-		c.AddRule(&nftables.Rule{Table: others, Chain: post, Exprs: then(saddr(expr.CmpOpEq, netip.MustParseAddr(inside4).AsSlice()), rule{&expr.Masq{}})})
-		ok(t, c.Flush())
+		asDocker(t)
 		asks := func(network, to string) (err error) {
 			g.container.do(t, func() error {
 				var c net.Conn

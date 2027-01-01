@@ -132,7 +132,7 @@ func (l *linux) tunnel(own netip.Addr, _ int) (tun.Device, error) {
 	}
 	l.isLeft = true
 	// From the moment it has an address, whoever is at the other end could knock at this computer.
-	if err := l.fire.shut(); err != nil {
+	if err := l.fire.shut(own); err != nil {
 		return nil, err
 	}
 	t, err := tun.CreateTUN(tunnels+"%d", mtu)
