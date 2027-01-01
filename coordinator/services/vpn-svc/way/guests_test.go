@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
@@ -22,7 +23,7 @@ func guestWorld(t *testing.T, change func(*Config)) (*world, *MemoryGuests) {
 	t.Helper()
 	guests := &MemoryGuests{}
 	return newWorld(t, &Memory{}, func(c *Config) {
-		c.Guests, c.Recheck = guests, 100*time.Millisecond
+		c.Guests, c.Hosts, c.Recheck = guests, []string{Everybody}, 100*time.Millisecond
 		if change != nil {
 			change(c)
 		}
@@ -360,6 +361,9 @@ func TestWhereNobodyIsBrought(t *testing.T) {
 			if at, err := w.hub.Pick(t.Context(), uuid.NewString(), c.asked); !errors.Is(err, ErrNoHome) {
 				t.Errorf("%+v, %v", at, err)
 			}
+			if in := w.hub.Countries(); c.asked == "" && len(in) != 0 {
+				t.Errorf("the apps would show a home in %v", in)
+			}
 		})
 	}
 }
@@ -409,8 +413,8 @@ func TestAHomeGetsNoMoreGuestsThanItTakes(t *testing.T) {
 	if at["pc-1"] != 1 || at["pc-2"] != 2 {
 		t.Errorf("%v", at)
 	}
-	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
-		t.Errorf("both are full: %v", err)
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) || len(w.hub.Countries()) != 0 {
+		t.Errorf("both are full: %v, %v", err, w.hub.Countries())
 	}
 	// Who does not come in a minute loses the place.
 	w.hub.mu.Lock()
@@ -418,6 +422,9 @@ func TestAHomeGetsNoMoreGuestsThanItTakes(t *testing.T) {
 		w.hub.homes["pc-1"].expected[id] = time.Now().Add(-2 * arrives)
 	}
 	w.hub.mu.Unlock()
+	if in := w.hub.Countries(); !slices.Equal(in, []string{"de"}) {
+		t.Errorf("a place is free again in %v", in)
+	}
 	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); err != nil {
 		t.Error(err)
 	}
@@ -433,6 +440,56 @@ func TestAHomeThatIsReachedOnlyThroughUsComesLast(t *testing.T) {
 	for range 20 {
 		if _, _, at := w.guest(guests, 1); at.Computer != "pc-2" {
 			t.Fatal("somebody is brought to the one that is reached only through us")
+		}
+	}
+}
+
+// A guest who hides his address never comes straight to the home. That says nothing about it, and what goes through us is
+// counted apart from the rest.
+func TestAGuestWhoHidesSaysNothingAboutTheHome(t *testing.T) {
+	w, guests := guestWorld(t, nil)
+	home := w.shares("pc-1", "ann", 9, 5)
+	home.next("welcome")
+	_, own := w.device("ann", "phone", 2)
+	met := func(credential, hello string) *end {
+		t.Helper()
+		e := w.end(credential, hello)
+		e.next("welcome")
+		e.say(`{"t":"connect"}`)
+		conn := home.next("meet").Conn
+		w.hub.mu.Lock()
+		w.hub.meetings[conn].since = time.Now().Add(-2 * tries)
+		w.hub.mu.Unlock()
+		e.packets(conn, "out")
+		if got := home.binary(5 * time.Second); got != "out" {
+			t.Fatalf("%q", got)
+		}
+		home.packets(conn, "and back")
+		if got := e.binary(5 * time.Second); got != "and back" {
+			t.Fatalf("%q", got)
+		}
+		return e
+	}
+	byUs := func() bool {
+		time.Sleep(300 * time.Millisecond) // it is looked at ten times a second
+		w.hub.mu.Lock()
+		defer w.hub.mu.Unlock()
+		return w.hub.homes["pc-1"].byUs
+	}
+	_, hidden, _ := w.guest(guests, 1)
+	met(hidden, `{"t":"device","v":1,"hide":true}`)
+	if byUs() {
+		t.Error("the home counts as one that is reached only through us")
+	}
+	_, open, _ := w.guest(guests, 3)
+	met(open, asDevice)
+	if !byUs() {
+		t.Error("one who tries the direct way for so long counts")
+	}
+	_ = met(own, asDevice)
+	for _, who := range []string{"hidden", "guest", "own"} {
+		if out, back := testutil.ToFloat64(w.hub.relayed.WithLabelValues("device", who)), testutil.ToFloat64(w.hub.relayed.WithLabelValues("home", who)); out != 7 || back != 12 {
+			t.Errorf("%s: %v there, %v back", who, out, back)
 		}
 	}
 }
@@ -547,6 +604,58 @@ func TestALineOfADataCenterIsNoHome(t *testing.T) {
 	shows("[map[guests:0 id:pc-1 takes:0 waits:datacenter]]")
 	home.say(`{"t":"takes","takes":0}`)
 	shows("[]")
+}
+
+// While it is tried out, only the computers of some accounts are homes for others. The others hear and show what they do
+// while homes are off, whatever they say.
+func TestOnlyTheAccountsOfTheListAreHomes(t *testing.T) {
+	hosts := []string{"ann"}
+	w, guests := guestWorld(t, func(c *Config) { c.Hosts = hosts })
+	w.stands("pc-1", "ann", "DE")
+	w.stands("pc-2", "bob", "TR")
+	credential, secret := Credential("of-before")
+	guests.Add(Guest{Session: "of-before", Computer: "pc-2", PublicKey: bytes.Repeat([]byte{7}, 32), SecretHash: secret})
+
+	bobs := w.shares("pc-2", "bob", 8, 5)
+	if said := bobs.next("welcome"); said.Shares || said.Guests == nil || len(*said.Guests) != 0 {
+		t.Errorf("bob's home hears that it is one: %+v", said)
+	}
+	w.refuses(credential)
+	if home := w.shares("pc-1", "ann", 9, 5).next("welcome"); !home.Shares {
+		t.Error("ann's home hears that it is none")
+	}
+	bobs.say(`{"t":"takes","takes":6}`)
+	for n := range 5 {
+		if _, _, at := w.guest(guests, byte(20+n)); at.Computer != "pc-1" {
+			t.Fatalf("somebody is brought to %s", at.Computer)
+		}
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Errorf("ann's home is full, and there is another one: %v", err)
+	}
+	if got := w.hub.Countries(); slices.Contains(got, "tr") {
+		t.Errorf("there is a home in %v", got)
+	}
+	if code, _ := w.call("GET", "/internal/v1/vpn/accounts/bob/shared", token, nil); code != http.StatusNotFound {
+		t.Errorf("bob's page offers it: %d", code)
+	}
+	w.sharedBy("ann")
+	// Whoever wants to say no may always do it.
+	if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/bob/homes/pc-2/guests", token, nil); code != http.StatusNoContent {
+		t.Errorf("bob cannot say no: %d", code)
+	}
+	bobs.next("stop")
+}
+
+func TestWithAnEmptyListNobodyIsAHome(t *testing.T) {
+	w, _ := guestWorld(t, func(c *Config) { c.Hosts = nil })
+	w.stands("pc-1", "ann", "DE")
+	if home := w.shares("pc-1", "ann", 9, 5).next("welcome"); home.Shares {
+		t.Error("it hears that it is one")
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Error(err)
+	}
 }
 
 // While the homes of others are off, a home says what it wants and nothing comes of it.
