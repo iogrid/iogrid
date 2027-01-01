@@ -1,0 +1,75 @@
+# ADR 0032 — The VPN for a whole computer: a service of the system, first on the Mac
+
+Date: 2027-01-01. Refs #1199. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
+[ADR 0025](./0025-a-second-key-for-the-vpn.md) (the second key) and [ADR 0028](./0028-a-vpn-in-disguise.md) (the disguise).
+
+## Context
+
+The VPN is there for the iPhone. Somebody who shares a Mac earns with it and has no VPN on it. A Mac of ours is not a phone: ioGrid's
+own program runs on it, and customers pay for the address of that home. A VPN that takes that program along would sell them the
+address of somebody else.
+
+## Decision
+
+1. **A small service of its own, `iogrid-vpn`, runs as the system's.** Only what needs the system's rights is in it. It is no part of
+   `iogridd`, so neither ends with the other. *Pattern: least privilege, one bounded context each.*
+2. **It opens no port.** Whoever sits at the screen switches it over a local socket. The service asks the system who is at the other
+   end and does not rely on the rights of a file. Over the socket come only on, off, status, places and the name of a place: no path, no
+   command, no address ([contract](../contracts/vpn-computer-v1.md)).
+3. **For our server it is a phone.** The same calls, a number of its own, the same free amount and the same paid month.
+4. **One loop compares what is wanted with what is there, and does the next step.** Nothing else changes the system. *Pattern: a
+   level-triggered reconcile loop.*
+5. **The next tunnel stands and has answered before it takes over,** and the one before ends after that. So another place never shows
+   the person's own address in between. *Pattern: blue-green.*
+6. **What is changed hangs on the process,** and macOS takes it back when that ends: routes on the card of the tunnel, name servers on a
+   `scutil` that is held open. The rules of the firewall are the exception. They are written down before they are made, and the next
+   start takes them away before it does anything else. *Pattern: write-ahead.*
+7. **The tunnel's own sockets are tied to the network card,** found anew when the network changes. All other traffic goes in by routes
+   that are more special than the default route, which stays untouched. They do not begin at `0.0.0.0`: macOS would take the first one
+   for the default route of the tied sockets, and the tunnel could not send.
+8. **ioGrid's program goes straight out by a rule of the firewall for its account,** not by a change in the program. The reasons are in
+   the [README](../../vpn/README.md).
+9. **The firewall closes what routes cannot.** Nothing public goes out at the network card except what the system's own account and
+   ioGrid's send, and only answers come in through the tunnel: at its other end is somebody's computer, and no router stands between.
+   The rules stand before the tunnel's card has an address. *Pattern: defence in depth, deny by default.*
+10. **Another VPN is left alone.** When it has a way for some of the internet, ours does not go on, says why, and deletes nothing of it.
+11. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
+
+## What is measured
+
+On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live service, by [`on-a-mac.sh`](../../vpn/test/on-a-mac.sh):
+
+| What | Result |
+|---|---|
+| On, in another country | after less than a second |
+| 20 MB through the tunnel, a page by its name | there |
+| Another place, asked without a pause | never the own address, half a second between the two |
+| IPv6 | a program hears after 0.03 s that it is closed |
+| The account of ioGrid's program, TCP and UDP | the computer's own address; UDP keeps its port |
+| The network away for seven seconds, and back | it says so, and is on again at the same address |
+| `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
+| Off, and uninstall while it is on | routes, names, firewall and cards as before |
+
+Written after that and not yet run on a Mac: points 9 and 10. Not tried at all: other versions of macOS, a Mac with an Intel processor,
+the disguise in a network that stops a VPN, a real restart of a Mac.
+
+## What somebody could do
+
+| Who | can | cannot |
+|---|---|---|
+| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: the service hears who it is from the system, and ends the connection |
+| a program of the person at the screen | switch it on and off, as the person can | give it a command, a path or an address; become administrator through it |
+| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own. What the system's own account sends is the exception |
+| somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools` |
+| the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
+| a false answer of our server | send the traffic to a computer of its choice | run something: keys, addresses and lengths are checked, everything else is thrown away |
+
+## What is not done
+
+- No entry in the network settings of macOS: that takes Apple's framework for network extensions, a signature and the consent of the
+  person. Whether ioGrid's account could be left out there is not looked into.
+- IPv6 is closed and not carried, as on the iPhone.
+- Two countries, and one plan for all devices of a person.
+- Windows and Linux: the program builds there and says that it is not on this system yet.
+
+**Status:** Accepted
