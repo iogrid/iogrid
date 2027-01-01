@@ -40,7 +40,8 @@ address of somebody else.
     says it before the firewall opens, the menu says "Not protected now", and it goes on by itself. The page alone keeps nothing open: the
     tunnel is tried again every 30 seconds whatever the page says, because some networks always answer in its place. Once it has let go,
     only the person ends the wish, not a silence of the network: the pause between two tries grows from 5 seconds to two minutes, for
-    the sake of the battery. The firewall opens whole and not for one page: such a page brings parts from elsewhere, a payment or the sign-in of another company, and nobody knows from where.
+    the sake of the battery. The firewall opens whole and not for one page: such a page brings parts from elsewhere, a payment or the
+    sign-in of another company, and nobody knows from where.
 12. **Go, with WireGuard's own code unchanged,** so that Windows and Linux need one more file each and not one more engine.
 13. **When another person sits down at the computer, the VPN goes off.** The owner of the computer at the other end sees which websites are visited. Whoever has switched it on knows that; the next person at the same Mac has not been asked, and the sign at the top of the screen is only in the account that installed it. A sign for every account would tell them, and still decide for them.
 
@@ -64,12 +65,21 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | The network away for seven seconds, and back | it says so, and is on again at the same address |
 | A made-up hotel, the VPN switched on there | it says so after three seconds, the page opens, and it goes on within five seconds after the sign-in |
 | The same hotel, when the VPN is on already and somebody uses the Mac | it says so after 19 s. In a network that stops only what goes out it took 52 s to more than a minute: websites repeat for a while what they have sent last, and that counts as an answer. Nothing goes past the VPN meanwhile |
+| A network that stops the tunnel once, and then only goes on answering in the place of Apple's page | the VPN is back after 25 s, while the page still answers |
+| The hotel says nothing any more for two minutes | the computer stays on its own connection, and the VPN goes on trying, with longer and longer pauses: back between one and 77 s after the network, in six trials. A website answers at once then; in two of the six it took 4 and 15 s more, and nobody knows why |
+| A network that says nothing at all for two minutes, without a page, while the VPN is on | it says so after 33 s and does not say "on" before somebody answers; the firewall stays closed. Back 3 s after the network |
+| The service stands still for 20 s, as in a sleep, and the computer is in the hotel afterwards | it says so after 22 s; at home again, it is on at once |
 | Another person at the screen | off within five seconds; the one who switched it on may sign out and in again |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
+| An update over a service that hangs, and the new one does not start | it says so after about 10 s, and the network is as without a VPN |
+| The service starts after a restart of the computer that was on (the restart itself is not tried) | off, and the network as before |
 | Off, and uninstall while it is on | routes, names, firewall and cards as before |
+| Uninstalled and installed again | the same number with a new key, and our server takes it |
 
 What the table does not name is not measured. Not tried at all: other versions of macOS, a Mac with an Intel processor,
-the disguise in a network that stops a VPN, a real restart of a Mac, the page of a real hotel.
+the disguise in a network that stops a VPN, the page of a real hotel, and two things that this machine cannot show because it is a
+virtual one. macOS refuses to let it sleep ("Unable to sleep system"), and a restart ends the trial with it. So nobody has seen yet
+how macOS itself starts the service before the network is there, and a network card that comes back after a sleep.
 
 ## What somebody could do
 
