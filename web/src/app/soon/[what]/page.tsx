@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { SOON, type SoonKey } from "@/content/products";
-import { Field, HomeDrawing, Row, Rows } from "@/design";
+import { ButtonLink, Field, HomeDrawing, Row, Rows } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
+import { macVpnDownloadUrl } from "@/lib/hosts";
+import { MAC_STEPS } from "@/lib/vpn";
 import { tellMe } from "@/outside/actions";
 import { Outside } from "@/outside/frame";
 import { TellMe } from "@/outside/tell-me";
@@ -39,6 +41,15 @@ export default async function SoonPage(props: Props) {
       </Field>
       <section className="sec">
         <Rows>
+          {key !== "vpn" ? null : macVpnDownloadUrl() ? (
+            <Row title="The Mac has it" more="Download it, and switch it on.">
+              <ButtonLink look="line" small href={`/vpn#${MAC_STEPS}`}>
+                See how
+              </ButtonLink>
+            </Row>
+          ) : (
+            <Row title="The Mac too" more="It is not there yet either, and it is on the same list." />
+          )}
           {more.map(([title, text]) => (
             <Row key={title} title={title} more={text} />
           ))}

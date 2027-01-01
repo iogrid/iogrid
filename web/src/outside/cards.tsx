@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { FIRST_MINUTES, GRID_DOLLARS, MINUTE_GRID, VPN } from "@/content/products";
 import { ButtonLink } from "@/design";
+import { macVpnDownloadUrl } from "@/lib/hosts";
 import type { Service, ServiceKey } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { FIVE } from "@/outside/five";
@@ -37,7 +38,8 @@ const One = ({ s }: { s: Service }) => {
     <li id={s.key} className={cn("one1", `is-${s.key}`, s.runs && "runs")}>
       <div className="tx">
         <p className="st">
-          <b>{s.name}</b> <span>{s.today}</span>
+          {/* Whoever has a Mac needs no invitation once its package is there. */}
+          <b>{s.name}</b> <span>{s.key === "vpn" && macVpnDownloadUrl() ? "Runs today" : s.today}</span>
         </p>
         <h3>{title}</h3>
         <p>
