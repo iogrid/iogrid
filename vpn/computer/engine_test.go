@@ -194,10 +194,16 @@ type ours struct {
 	months map[string]*paid // by the secret
 	spent  bool             // the free amount is used up
 	hotel  bool             // whatever somebody asks, the network answers with its own page
+	deaf   bool             // and only the page for which it is asked. Everything else gets no answer
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
+	if o.deaf && r.URL.Path != "/hotspot-detect.html" {
+		o.mu.Unlock()
+		<-r.Context().Done()
+		return
+	}
 	defer o.mu.Unlock()
 	switch {
 	case o.hotel:

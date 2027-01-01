@@ -178,11 +178,12 @@ part "a hotel"
 # Its rules are asked before ours, and ours count where both fit. Nothing gets out, and each page is that of the hotel.
 mkdir -p build/hotel; echo '<title>Sign in</title>Welcome to the hotel' | tee build/hotel/index.html >build/hotel/hotspot-detect.html
 python3 -m http.server 8099 --bind 127.0.0.1 --directory build/hotel >build/hotel.log 2>&1 & hotel=$!
+given=$(scutil --dns | awk '/nameserver\[/ && $3 !~ /:/ {print $3}' | sort -u | tr '\n' ' ') # it has name servers
 checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port 80 -> 127.0.0.1 port 8099' \
-  "block drop out on $card inet proto { tcp udp } all" "pass out on $card inet proto { tcp udp } from any to { 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 } no state" \
-  "pass out on $card inet proto { tcp udp } from any to any port { 53 67 } no state" \
-  "pass out on $card route-to (lo0 127.0.0.1) inet proto tcp from any to any port 80" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
-signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; }
+  "block drop out on $card inet proto { tcp udp } all" "pass out on $card inet proto { tcp udp } from any to { 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 $given } no state" \
+  "pass out on $card route-to (lo0 127.0.0.1) inet proto tcp from any to any port 80" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null
+  wants=$(sudo pfctl -E 2>&1 | awk '/^Token/{print $3}'); } # pf is off while nobody wants it
+signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; sudo pfctl -X "$wants" 2>/dev/null; }
 page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
 checks_in
 check "it is on, and the hotel begins: it says so" comes 60 "connecting sign_in"; iogrid-vpn status

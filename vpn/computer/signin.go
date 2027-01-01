@@ -98,6 +98,27 @@ func (g *gate) isShut(ctx context.Context) bool {
 	return answer.StatusCode < 500 // a server on the way that is broken is no page
 }
 
+// ask does so while the engine seeks. What comes back ends a moment after the page is known to be shut: a person in a hotel
+// does not wait until every try to reach our server has ended.
+func (g *gate) ask(ctx context.Context) (asking context.Context, isShut func() bool) {
+	asking, stop := context.WithCancel(ctx)
+	answer := make(chan bool, 1)
+	go func() {
+		defer stop()
+		is := g.isShut(ctx)
+		answer <- is
+		if is {
+			select {
+			case <-time.After(3 * time.Second):
+				return
+			case <-ctx.Done():
+			}
+		}
+		<-ctx.Done()
+	}()
+	return asking, func() bool { return <-answer }
+}
+
 // waits: nobody has signed in yet. Everything stays let go until then, and the person is told that.
 func (e *Engine) waits(ctx context.Context, w wish) bool {
 	if e.shut.IsZero() {

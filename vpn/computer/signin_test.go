@@ -94,6 +94,9 @@ func TestAPageAlone(t *testing.T) {
 func TestOnInAHotel(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.ours.mu.Lock()
+	w.deaf = true
+	w.ours.mu.Unlock()
 	w.enter(t, true, true)
 	w.on(t, "")
 	waits := func(why Problem) {
@@ -123,6 +126,9 @@ func TestOnInAHotel(t *testing.T) {
 	w.on(t, "")
 	waits(SignIn)
 	w.expect(t, "the open internet", "release")
+	w.ours.mu.Lock()
+	w.deaf = false
+	w.ours.mu.Unlock()
 	w.enter(t, false, false)
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 }

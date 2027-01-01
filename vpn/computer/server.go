@@ -188,7 +188,7 @@ func (s *server) ask(ctx context.Context, method, path string, body []byte, numb
 	answer, err := s.web.Do(r)
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, nil, ctx.Err()
+			return 0, nil, errors.Join(ServiceDown, ctx.Err())
 		}
 		// It may have moved, and a network with a page to sign in gives its own address for every name.
 		s.mu.Lock()

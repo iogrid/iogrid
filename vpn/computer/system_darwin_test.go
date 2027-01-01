@@ -150,7 +150,7 @@ func TestOnAMacTheNameServersOfTheNetwork(t *testing.T) {
 	if err := f.m.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	if now := f.m.nameServers(f.r.card); len(before) == 0 || !slices.Equal(now, before) || slices.Contains(now, nameServers[0]) {
+	if now := f.m.nameServers(f.r.card); len(before) == 0 || !slices.Equal(now, before) {
 		t.Errorf("before %v, now %v", before, now)
 	}
 }

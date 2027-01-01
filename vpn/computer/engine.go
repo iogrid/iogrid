@@ -283,7 +283,11 @@ func (e *Engine) step(ctx context.Context) {
 			return
 		}
 	}
-	err := e.seek(ctx, want.place)
+	asking, isShut := ctx, func() bool { return false }
+	if isLost {
+		asking, isShut = e.gate.ask(ctx)
+	}
+	err := e.seek(ctx, asking, want.place)
 	switch {
 	case err == nil:
 		e.shut = time.Time{}
@@ -293,7 +297,7 @@ func (e *Engine) step(ctx context.Context) {
 	default:
 		e.log.Print("not there: ", fault(err))
 		why := problem(err)
-		if isLost && isNetwork(why) && e.gate.isShut(ctx) {
+		if isNetwork(why) && isShut() {
 			e.letGo(want, SignIn)
 			return
 		}
@@ -319,14 +323,14 @@ func (e *Engine) say(w wish, change func(*Status)) {
 }
 
 // seek finds a computer at the place, and sends everything through it as soon as it has answered. Until then nothing of
-// this computer has changed.
-func (e *Engine) seek(ctx context.Context, place string) error {
+// this computer has changed. Asking is for the questions to our server: it may end before the rest.
+func (e *Engine) seek(ctx, asking context.Context, place string) error {
 	c, err := e.sys.card()
 	if err != nil {
 		return errors.Join(Offline, err)
 	}
 	if place == "" {
-		there, err := e.ours.places(ctx)
+		there, err := e.ours.places(asking)
 		if err != nil {
 			return err
 		}
@@ -339,9 +343,9 @@ func (e *Engine) seek(ctx context.Context, place string) error {
 	if err != nil {
 		return err
 	}
-	got, err := e.ours.session(ctx, me, place, ask.question())
-	if problem(err) == ShareUsed && e.isPaidAfterAll(ctx) {
-		got, err = e.ours.session(ctx, me, place, ask.question())
+	got, err := e.ours.session(asking, me, place, ask.question())
+	if problem(err) == ShareUsed && e.isPaidAfterAll(asking) {
+		got, err = e.ours.session(asking, me, place, ask.question())
 	}
 	if err != nil {
 		return err
