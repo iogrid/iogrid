@@ -11,7 +11,7 @@
 #   make program-order, make package-order                          dist/VPN.tar.gz.order, dist/iogrid-vpn.pkg.order
 #
 # What the signing service has to know of each. They stop unless the program says that it is of this very version, so
-# nobody can have the stand-in signed.
+# nobody can have the stand-in signed. The app it has signed before, and its own answer of then says so.
 
 VERSION ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' ../../../daemon/Cargo.toml | head -n 1)
 COMMIT  ?= $(shell git rev-parse HEAD)
@@ -84,7 +84,7 @@ package:
 package-order:
 	$(call IS_REAL,$(FOLDER)/package/$(NAME))
 	python3 ../order.py "$(COMMIT)" $(PKG) $(SCRIPTS) $(PAGES) build/distribution.xml "$(VERSION)" uninstall=uninstall \
-		"$(NAME)=$(FOLDER)/package/$(NAME)" "Mac-signed.tar.gz=$(APPS)" > $(PKG).order
+		"$(NAME)=$(FOLDER)/package/$(NAME)" > $(PKG).order
 	cat $(PKG).order
 
 clean:
