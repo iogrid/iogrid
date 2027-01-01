@@ -17,6 +17,7 @@ daemon/crates/workload-ios/src/android.rs address 1 | no address: the four numbe
 daemon/scripts/exit-rules-net.py address 2 | the public internet of a test network without a way out
 mobile/iphone/Shared/Place.swift address 4 | the public name servers of AdGuard, one of which the tunnel may ask
 mobile/android/app/src/main/kotlin/io/iogrid/vpn/core/Place.kt address 4 | the same name servers, in the app for Android
+mobile/android/trial/trial.sh address 1 | a public website, asked by its address and not by its name
 infra/dynadot/iogrid-org-records.json address 10 | the DNS records of iogrid.org, public by nature
 infra/k8s/gateways/gateway.yaml address 1 | the address in those records, given to the load balancer
 

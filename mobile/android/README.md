@@ -60,8 +60,3 @@ iogrid build --platform android --command 'bash trial.sh' --result 'out/*' --tim
 
 `out` then holds the pictures and `trial.txt`. Our phone has no device for a tunnel, so the script makes one first. On a phone opened
 in the browser nobody does that yet: there the app says that this phone does not let it make a connection.
-
-## Of others
-
-The signs in `res/drawable` are [Material Symbols](https://github.com/google/material-design-icons) by Google (Apache 2.0). WireGuard is
-a registered trademark of Jason A. Donenfeld.
