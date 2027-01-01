@@ -184,6 +184,7 @@ describe("the page itself", () => {
 it("the addresses of before lead on, and none for good", async () => {
   const all = await nextConfig.redirects!();
   expect(all.map((r) => [r.source, r.destination])).toEqual([
+    ["/home", "/"],
     ["/alarms", "/"],
     ["/asked", "/people/asked"],
     ["/providers", "/people/macs"],
