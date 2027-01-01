@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -30,6 +31,8 @@ func (p paidMonths) Claim(_ context.Context, open, claim string) error {
 	paid := fingerprint("paid", open)
 	by, ok := p[paid]
 	switch {
+	case p["away"] == paid:
+		return errors.New("billing-svc is away")
 	case !ok:
 		return errNotPaid
 	case by != "" && by != claim:

@@ -154,8 +154,7 @@ struct MonthEntryView: View {
             (isBusy, trouble) = (true, nil)
             defer { isBusy = false }
             do {
-                if let device { try await pass.takeOff(device, of: code) }
-                try await pass.enter(code)
+                try await pass.enter(code, insteadOf: device)
                 dismiss()
             } catch {
                 full = (error as? Refusal)?.devices ?? []

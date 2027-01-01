@@ -60,6 +60,31 @@ struct MonthCode: Equatable, Sendable {
     }
 }
 
+/// The codes that this iPhone keeps. Whoever enters another one may have paid a month with the one before, and the answer
+/// was lost: so that one stays too, until our server says that nothing is left in it.
+struct MonthCodes: Equatable, Sendable {
+    private(set) var now: MonthCode?
+    private(set) var before: [MonthCode]
+
+    /// One text, so that it is always kept whole. The first word is the code of now.
+    init(_ kept: String?) {
+        let words = (kept ?? "").split(separator: " ").map { MonthCode(String($0)) }
+        (now, before) = (words.first ?? nil, words.dropFirst().compactMap { $0 })
+    }
+
+    var text: String { ([now?.text ?? "-"] + before.map(\.text)).joined(separator: " ") }
+
+    mutating func enter(_ code: MonthCode) {
+        if let now, now != code { before.append(now) }
+        drop(code)
+        now = code
+    }
+
+    mutating func leave() { now = nil }
+
+    mutating func drop(_ code: MonthCode) { before.removeAll { $0 == code } }
+}
+
 /// What this iPhone has: a paid month, or a part of what is free (GET /v1/vpn/customers/{id}/plan).
 struct Plan: Decodable, Equatable, Sendable {
     /// Of an iPhone that has never connected: our server does not know it yet.
@@ -72,6 +97,8 @@ struct Plan: Decodable, Equatable, Sendable {
     var stopped: Stop? = nil
     /// Only for whoever shows a code: how many months are paid of it, and who is on the one that runs.
     var months: Int? = nil
+    /// Not true: one more may be paid, and our server does not know it yet.
+    var complete: Bool? = nil
     var devices: [Device]? = nil
 
     struct Stop: Decodable, Equatable, Sendable { let reason: String }

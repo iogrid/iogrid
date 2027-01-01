@@ -16,7 +16,7 @@ Whoever has paid a month uses it on **five devices at the same time**: iPhone, i
 
 To check a program: the code `0123456789ABCDEFGHJK` gives `s1` = `86e286c9f691e82c03ff0058b133cf503db7865f552633f83fbf2caa1bcdae0e`, `s2` = `010e0b84123ef4da3d54aa07b2bd72ad9db343570bf23294ac2c1d90806d02a2`, and the first month is paid with `7c887656f2785f4cdca309d28cdbeba1259d3b8e72672884c2de6f456af8068f`.
 
-A device keeps the code for ever, where the system keeps passwords, and shows it only to its owner. It goes to us in no form: we get `s1`, in the body of the two calls below and nowhere else.
+A device keeps the code for ever, where the system keeps passwords, and shows it only to its owner. When a person enters another code, it keeps the one before as well and asks with both, until the answer to the one before is `404`, `taken_off` or `"complete": true`: a payment whose answer was lost is in there. It goes to us in no form: we get `s1`, in the body of the two calls below and nowhere else.
 
 ## 2. The calls
 
@@ -26,7 +26,7 @@ Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_
 
 | Answer | Meaning |
 |---|---|
-| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it |
+| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `complete`: `false` while we do not know whether one more is paid; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it |
 | `404` | Nobody has paid a month with this code |
 | `409` `taken_off` | This device was taken off. Drop the code. When a person enters it again, send `"back": true` |
 | `409` `month_full` | Five use it. `devices` says which: let the person choose one to take off, then ask again |

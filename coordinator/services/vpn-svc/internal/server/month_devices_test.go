@@ -20,6 +20,7 @@ type onMonth struct {
 	PaidUntil *time.Time     `json:"paid_until"`
 	Used      uint64         `json:"used_bytes"`
 	Months    int            `json:"months"`
+	Complete  bool           `json:"complete"`
 	Devices   []listedDevice `json:"devices"`
 }
 
@@ -226,6 +227,26 @@ func TestMonthDevices_AnotherDeviceCanFinish(t *testing.T) {
 	m.pay(aSecret)
 	m.join(t, aDevice(0), http.StatusInternalServerError)
 	m.join(t, aDevice(1), http.StatusOK)
+}
+
+// A device that goes over to another code drops this one only when nothing that is paid can be left in it.
+func TestMonthDevices_WhetherOneMoreIsPaid(t *testing.T) {
+	m := bootMonths(t)
+	m.pay(aSecret)
+	next := fingerprint("next", aSecret)
+	m.pay(next)
+	paidMu.Lock()
+	m.paid["away"] = paidWith(next)
+	paidMu.Unlock()
+	if got := m.join(t, aDevice(0), http.StatusOK); got.Months != 1 || got.Complete {
+		t.Errorf("nobody knows of the second month: %+v", got)
+	}
+	paidMu.Lock()
+	delete(m.paid, "away")
+	paidMu.Unlock()
+	if got := m.join(t, aDevice(0), http.StatusOK); got.Months != 2 || !got.Complete {
+		t.Errorf("both are open and no third one is paid: %+v", got)
+	}
 }
 
 func TestMonthDevices_TakenOffFallsBackAtOnce(t *testing.T) {

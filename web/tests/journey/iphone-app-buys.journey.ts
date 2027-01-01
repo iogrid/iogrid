@@ -310,7 +310,7 @@ test("a month of the VPN from the balance, paid once", async () => {
   expect(used.status).toBe(200);
   kept("plan-paid", used.answer);
   expect((await useMonth()).answer).toEqual(used.answer); // the answer was lost: still one month
-  const { months, devices, ...paidPlan } = used.answer;
+  const { months, complete, devices, ...paidPlan } = used.answer;
   expect({ months, devices }).toEqual({ months: 1, devices: [{ device: expect.stringMatching(/^[0-9a-f]{16}$/), kind: "iphone", this: true }] });
   expect((await plan()).answer).toEqual(paidPlan);
 });

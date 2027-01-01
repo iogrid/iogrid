@@ -197,6 +197,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var on []store.MonthDevice
+	var complete bool
 	for {
 		if n > 0 {
 			// Before it opens another one: whoever has no place here does not get the first one there.
@@ -205,7 +206,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if n == maxMonths {
+		if complete = n == maxMonths; complete {
 			break
 		}
 		after := ""
@@ -219,7 +220,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case n > 0:
-		if err != nil && !errors.Is(err, errNotPaid) {
+		if complete = complete || errors.Is(err, errNotPaid); !complete {
 			m.logger.Warn("whether a next month is paid: nobody knows, and the app asks again", slog.String("error", err.Error()))
 		}
 	case errors.Is(err, errNotPaid):
@@ -233,7 +234,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		respondFault(w, r, fmt.Errorf("a paid month is not written down: %w", err))
 		return
 	}
-	m.answer(w, r, customer, &monthAnswer{Months: n, Devices: listOf(on, customer)})
+	m.answer(w, r, customer, &monthAnswer{Months: n, Complete: complete, Devices: listOf(on, customer)})
 }
 
 // open opens one month, if it is paid, and it follows the one that after names.
@@ -320,6 +321,8 @@ func listOf(on []store.MonthDevice, customer uuid.UUID) []listedDevice {
 type monthAnswer struct {
 	// Months is how many are opened of this code. The next one is paid with the secret that follows that many times.
 	Months int `json:"months"`
+	// Complete is false while nobody knows whether one more is paid.
+	Complete bool `json:"complete"`
 	// Devices use the month that runs.
 	Devices []listedDevice `json:"devices"`
 }
