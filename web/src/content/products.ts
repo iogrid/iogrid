@@ -117,6 +117,13 @@ export const VPN = {
 export const MAC_USES_MONTH: boolean = true;
 export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
 
+/**
+ * Whose the computers are that the VPN leads through: one sentence for the page about privacy, for that of the app and
+ * for its licence. It changes on the day when the first home of somebody else is one of them.
+ */
+export const EXITS_ARE =
+  "one of our own in a data center today. Later there are also homes of people who share their connection, each only after a yes of its owner.";
+
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 
 /** What 1 GRID costs (billing-svc has it). */
@@ -176,7 +183,7 @@ export const SOON = {
     opens: "computers open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
+      ["No price and no date yet", "We say both before they open."],
     ],
   },
   gpu: {
@@ -186,7 +193,7 @@ export const SOON = {
     opens: "AI models open",
     more: [
       ["From the same balance", "One balance pays for all of ioGrid."],
-      ["No price and no date yet", "We say both when we know them."],
+      ["No price and no date yet", "We say both before they open."],
     ],
   },
   home: {
