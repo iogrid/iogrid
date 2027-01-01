@@ -147,7 +147,7 @@ func respondFault(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	if errors.Is(err, errTooManyNew) {
-		svcauth.Error(w, http.StatusServiceUnavailable, CodeTooManyNew, err.Error())
+		svcauth.Error(w, http.StatusServiceUnavailable, CodeTooManyNew, tooManyNew)
 		return
 	}
 	a := fault.New(r, err, fault.TryAgain)
