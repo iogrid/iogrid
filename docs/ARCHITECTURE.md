@@ -899,6 +899,10 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). `IOGRID_MAC_DOWNLOAD_URL` of `web` offers it; empty, no page does.
 `IOGRID_MAC_VPN_DOWNLOAD_URL` does the same on `/vpn` for the small package with the VPN alone.
 
+For Docker and Podman the same address serves `iogrid-container-amd64.tar.gz` and `-arm64`: an image around the program of the
+release, for the shared internet alone ([ADR 0034](adr/0034-iogrid-as-a-container.md)). `IOGRID_CONTAINER_FOLDER_URL` of `web`
+offers it on `/install`; empty, no page does.
+
 ### 11.4 Settings of a machine
 
 Apart from the builds and phones that its owner allows (`ios_runner`, `android_builds`), the connection of a machine

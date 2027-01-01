@@ -16,6 +16,8 @@ path = "src/lib.rs"
 default = []
 # A world in memory around the guard, for the tests of other crates. Never in a release.
 made-up = []
+# Trusts the certificate authority in IOGRID_TEST_CA as well. Never in a release.
+test-ca = []
 # `routing-real` pulls in the real WireGuard userspace stack (boringtun)
 # + per-peer state + UDP packet pump. Without this feature the crate
 # compiles `NoopTunnel` only — the scaffold path tests + cargo check use.
