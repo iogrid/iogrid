@@ -2,11 +2,15 @@
 
 What a menu, a window or a script says to the VPN of the computer it runs on. The service runs as the system's own and does the work; whoever sits at the computer switches it. The code: `vpn/computer`, and `vpn/cmd/iogrid-vpn`.
 
-| | |
-|---|---|
-| Program | `/usr/local/bin/iogrid-vpn` |
-| Socket | `/var/run/iogrid-vpn.sock`, a stream of lines |
-| Who may use it | the person who sits at the screen, and the administrator (root). The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends |
+| | macOS | Linux |
+|---|---|---|
+| Program | `/usr/local/bin/iogrid-vpn` | `/usr/bin/iogrid-vpn` from the package, `/usr/local/bin/iogrid-vpn` after `iogrid-vpn install` |
+| Socket, a stream of lines | `/var/run/iogrid-vpn.sock` | `/run/iogrid-vpn/iogrid-vpn.sock` |
+| Folder, for the system alone | `/Library/Application Support/iogrid-vpn` | `/var/lib/iogrid-vpn` |
+| Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` |
+| Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself |
+
+The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends.
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 
@@ -38,9 +42,9 @@ Every field is always there.
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
 | `version` | of the service |
 
-**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `/Library/Application Support/iogrid-vpn/state.json`, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` leaves it there, and whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes it away. A file that cannot be read is kept beside the new one, and the log says so.
+**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` leaves it there (on a Mac `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall`), and whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes it away, or `apt purge` of the package. A file that cannot be read is kept beside the new one, and the log says so.
 
-**The log**, `/var/log/iogrid-vpn.log`, is for the system alone and at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
+**The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
 ## The codes
 

@@ -24,7 +24,7 @@ const computerUsage = `
   iogrid-vpn version
 
   sudo iogrid-vpn install      makes it a service of this computer
-  sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall [--forget]
+  sudo ` + computer.Program + ` uninstall [--forget]
                                takes it away again. A paid month belongs to the number of this computer, which
                                stays for the next time; --forget takes that away too`
 
@@ -32,12 +32,14 @@ const computerUsage = `
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := computer.Client{Socket: computer.Socket}
-	isJSON, forget := false, false
+	isJSON, forget, isOff := false, false, false
 	switch args[0] {
 	case "status", "places":
 		flags.BoolVar(&isJSON, "json", false, "for programs (docs/contracts/vpn-computer-v1.md)")
 	case "uninstall":
 		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
+	case "put-back": // for what starts the service, after it has ended
+		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
 	case "on", "off", "version", "install":
 	case "serve":
 		// For a trial. The service that is installed uses none of them.
@@ -97,6 +99,8 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		return true, say(out, version)
 	case "install":
 		return true, computer.Install()
+	case "put-back":
+		return true, computer.PutBack(isOff)
 	default:
 		return true, computer.Uninstall(forget)
 	}

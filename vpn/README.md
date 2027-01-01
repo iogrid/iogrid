@@ -4,7 +4,7 @@
 
 | Use | Commands | What it is |
 |---|---|---|
-| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). **macOS only so far** |
+| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS and Linux |
 | Single programs go out at your own computer at home | `join`, `up` | needs no administrator and changes nothing in the system: `way/`, `inside/` |
 
 This page is about the first one. What a menu says to the service: [vpn-computer-v1.md](../docs/contracts/vpn-computer-v1.md).
@@ -74,12 +74,73 @@ The answers need a second rule. They come to the tunnel's address at the network
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
 - **After a restart of the Mac it is off**, as on the iPhone.
 
+## On Linux
+
+The package `iogrid-vpn` is in the repositories of ioGrid for apt and dnf ([how to add them](../installer/README.md)). It stands beside `iogrid`, and neither needs the other.
+
+```
+sudo apt install iogrid-vpn      # or: sudo dnf install iogrid-vpn
+iogrid-vpn places
+iogrid-vpn on gb-london
+iogrid-vpn off
+sudo apt remove iogrid-vpn       # leaves only the number of this computer; "purge" nothing
+```
+
+Where there is no package of ours (Arch, Alpine), the program makes itself a service of systemd or OpenRC: `sudo ./iogrid-vpn install`, and `sudo iogrid-vpn uninstall`. It is one file that needs no library, for amd64 and arm64, and Linux 5.12 or newer.
+
+The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
+
+**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. Restart the computer to get it back; the VPN is off then.
+
+The table of the Mac is true here too. What is different:
+
+| | |
+|---|---|
+| The way into the tunnel | rules of our own (`ip rule` 5200 to 5209) lead into a table of routes of our own (26983). The person's routes, also the default route, are not touched, and a route that the network sends along counts for nothing |
+| The firewall | one table of nftables of our own, `inet iogrid-vpn`, and no iptables. It belongs to the service: no other program can change or empty it, and Linux takes it away when the service ends, in whatever way |
+| Every card that leads outside is closed | not only the one with the internet. What is not known is closed too |
+| Names | where systemd-resolved runs it hears that our name servers are for everything. Else `/etc/resolv.conf` changes its place with a file of ours in one step, and what was there, a file or a link, comes back whole |
+| The person's containers and virtual machines | go through the tunnel, and their questions for names too, whatever name server they were told. They need a network inside this computer, as Docker, Podman and libvirt make one |
+| ioGrid's program | goes straight out: as a service of the system by its account `iogrid`, as the service of a person by the name of its service, for that runs under the person's own account |
+| Customers' programs (`iogrid-programs`) | straight out as well, by the name of their service |
+| Rights | `CAP_NET_ADMIN` and no other, in the closed doors of systemd ([`iogrid-vpn.service`](./computer/iogrid-vpn.service)). OpenRC takes the others away too |
+
+### How the internet comes back on Linux
+
+The card of the tunnel goes with the process, and with it our default route: the rules then lead on to the routes of before. The firewall goes with it too, and systemd-resolved forgets a card that is gone. Only the rules stay, and our `/etc/resolv.conf`. Both are known by what they are, without a note that could get lost. systemd takes them back the moment the process is gone (`ExecStopPost`, `iogrid-vpn put-back`), and the next start does it before anything else.
+
+What was connected through the tunnel ends then, and its program hears that at once and begins anew. Otherwise it would wait for minutes, and what it still sends would show the network where it was connected.
+
+### Why the firewall marks, and does not send
+
+ioGrid's program of a person begins its connections with the address of the tunnel, because Linux chooses that before the firewall can say anything. The firewall then marks the packet, Linux looks for its way once more, and it leaves at the card with the address of the card. For the answers many systems ask whether the sender would be reached at the same card (`rp_filter`), and there the tunnel's address says no. So the firewall writes a type of service into the answer that nobody else uses, and a rule for it says yes.
+
+### What it does not do on Linux
+
+- What the Mac's list says about a hotel, devices with public addresses, connections from before and a restart is true here too.
+- **Nobody reaches this computer from the internet** while it is on, not even by ssh, and no web server on it answers outside. Its own network reaches it as before.
+- **A container with a card of its own in the home network** (macvlan, or a virtual machine on a bridge over the card) is another computer for us. It goes out as before.
+- **ioGrid's program of a person has no IPv6** while it is on. As a service of the system it has.
+- **An update while it is on** takes the tunnel away for two or three seconds, and the computer is on its own connection for that time.
+- **When ioGrid's program starts while it is on**, what it asks in its first second may go into the tunnel.
+- **Names that only the router knows** are not found. They are asked in the tunnel.
+- **Another VPN** is known by its card (WireGuard, tun). One of another kind is not, and then nothing but our tunnel goes out.
+- **`/etc/resolv.conf` that nobody can change** (`chattr +i`) and no systemd-resolved: it does not go on.
+
 ## Trying it
 
 `go test ./...` needs no Mac. [`test/on-a-mac.sh`](./test/on-a-mac.sh) does everything above on a real macOS, against the live service, and says for each point whether it is so. It changes the system, so run it only on a Mac that is thrown away afterwards.
 
-## Windows and Linux
+[`test/on-linux.sh`](./test/on-linux.sh) does the same on Linux. [`test/on-qemu.sh`](./test/on-qemu.sh) runs it in a Linux of its own, an arm64 one made in software, and nothing changes on the computer you start it on:
 
-Everything but one interface is the same: `system` in [`computer/system.go`](./computer/system.go). Each system needs a file with it, as `system_darwin.go`, and one with `Install` and `Uninstall`. Until then the program builds there and says that it is not on this system yet.
+```
+bash test/on-qemu.sh ubuntu                                                 # with systemd-resolved
+bash test/on-qemu.sh debian                                                 # without
+bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
+```
+
+## Windows
+
+Everything but one interface is the same: `system` in [`computer/system.go`](./computer/system.go). Each system needs a file with it, as `system_darwin.go` and `system_linux.go`, and one with `Install` and `Uninstall`. Until then the program builds there and says that it is not on this system yet.
 
 Kept twice, so a change belongs in both places: the disguise, the calls to our server, when a computer counts as silent, and the words for what went wrong. The iPhone has them in `mobile/`, because its engine is built with WireGuard's own for Apple.

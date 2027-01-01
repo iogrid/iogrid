@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// Socket is where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there.
-const Socket = "/var/run/iogrid-vpn.sock"
-
 const (
 	mostLine   = 256              // bytes that somebody may say at once
 	mostAtOnce = 16               // connections
