@@ -1,0 +1,59 @@
+# The VPN service of a computer, version 1
+
+What a menu, a window or a script says to the VPN of the computer it runs on. The service runs as the system's own and does the work; whoever sits at the computer switches it. The code: `vpn/computer`, and `vpn/cmd/iogrid-vpn`.
+
+| | |
+|---|---|
+| Program | `/usr/local/bin/iogrid-vpn` |
+| Socket | `/var/run/iogrid-vpn.sock`, a stream of lines |
+| Who may use it | the person who sits at the screen, and the administrator (root). The service asks the system who is at the other end; anybody else hears `{"error":"not_allowed"}` and the connection ends |
+
+Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
+
+## Ask
+
+| Line | Answer |
+|---|---|
+| `{"do":"status"}` | the status, at once |
+| `{"do":"on","place":"gb-london"}` | the status, at once: it is `connecting` then. Ask for the status until it is something else. Without `place`: the last one, else the nearest. While it is on, another place moves it there |
+| `{"do":"off"}` | the status, at once. Ask until it is `off` |
+| `{"do":"places"}` | `{"places":[{"id":"gb-london","computers":2}]}`: where computers are on now. It takes up to 15 seconds when the network is bad |
+| anything else, also a field that is not named here | `{"error":"not_understood"}` |
+
+## The status
+
+```json
+{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","version":"0.1.0"}
+```
+
+Every field is always there.
+
+| Field | |
+|---|---|
+| `state` | `off`; `connecting`; `on`; `failed`: it is off, and `reason` says why |
+| `place` | where it goes out, or is on the way to; while it is off, the last one. Empty: none yet |
+| `since` | since when the person is protected. Empty while they are not. `connecting` with a `since`: the way is being changed or repaired, and until it is there nothing leaves the computer past the VPN |
+| `reason` | a code from below, empty when all is well. `on` with a reason: the other place did not work, and it has stayed where it was. `connecting` with a reason: it keeps trying |
+| `used_bytes`, `free_bytes` | what this computer has used this month, and what is free each month. Both 0: not known yet. The service asks for it at most once a minute, while somebody asks for the status |
+| `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
+| `version` | of the service |
+
+## The codes
+
+The words are those of the iPhone app; `iogrid-vpn` says the same.
+
+| Code | In words |
+|---|---|
+| `nobody_there` | Nobody is there right now. The computer in this place is switched off. Pick another one. |
+| `no_answer` | This place does not answer. Pick another place, or try once more. |
+| `share_used` | Your free 2 GB are used up. They begin anew on the first of the month. |
+| `stopped` | We have stopped your VPN. Questions? Write to support@iogrid.org. |
+| `offline` | You are offline. Look at your network, then try again. |
+| `service_down` | ioGrid does not answer. Try again in a minute. |
+| `no_way_beside` | The VPN cannot share this computer with ioGrid. Another program has changed its firewall. Restart the computer, then try again. |
+| `interrupted` | The VPN has stopped by itself. You are on your own connection now. Switch it on again. |
+| `broken` | That did not work. Try once more. If it stays so, restart the computer. |
+
+As `error` come `not_allowed` and `not_understood`, and after `places` also `offline`, `service_down` and `broken`. A program that does not know a code treats it as `broken`.
+
+A new field or a new code may come in this version. A field that is here keeps its name and its meaning.
