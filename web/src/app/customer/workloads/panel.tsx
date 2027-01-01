@@ -6,6 +6,7 @@ import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { browserApi } from "@/lib/api";
+import { CATEGORIES } from "@/lib/categories";
 import { formatRelativeTime } from "@/lib/format";
 import type { UUIDValue, WorkloadType } from "@/lib/types";
 import { useWorkspace } from "@/lib/use-workspace";
@@ -18,20 +19,33 @@ interface RecentRow {
   submittedAt: string;
 }
 
-/** For the list of what ran; the form offers residential bandwidth only. */
+/** For the list of what ran; the form sends a request through a home and nothing else. */
 const TYPE_LABELS: Record<string, string> = {
-  WORKLOAD_TYPE_BANDWIDTH: "Bandwidth (residential)",
-  WORKLOAD_TYPE_DOCKER: "Docker container",
-  WORKLOAD_TYPE_GPU: "GPU compute",
-  WORKLOAD_TYPE_IOS_BUILD: "iOS build",
-  WORKLOAD_TYPE_ANDROID_BUILD: "Android build",
+  WORKLOAD_TYPE_BANDWIDTH: "An address through a home",
+  WORKLOAD_TYPE_DOCKER: "A program on a computer",
+  WORKLOAD_TYPE_GPU: "An AI model",
+  WORKLOAD_TYPE_IOS_BUILD: "An app for iPhone",
+  WORKLOAD_TYPE_ANDROID_BUILD: "An app for Android",
 };
+
+/** As workloads-svc names them (internal/store/store.go). */
+const STATES: Record<string, string> = {
+  queued: "Waits",
+  dispatched: "On its way",
+  running: "Runs",
+  succeeded: "Done",
+  failed: "Did not work",
+  timed_out: "Took too long",
+  cancelled: "Stopped",
+  rejected: "Refused",
+};
+const stateOf = (status: string) => STATES[status.toLowerCase()] ?? status;
 
 const TYPES = Object.keys(TYPE_LABELS) as WorkloadType[];
 
 export function WorkloadsPanel() {
   const [destination, setDestination] = React.useState("");
-  const [category, setCategory] = React.useState("e_commerce");
+  const [category, setCategory] = React.useState(CATEGORIES[0]![0]);
   const [submitting, setSubmitting] = React.useState(false);
   const [missing, setMissing] = React.useState(false);
   const [recent, setRecent] = React.useState<RecentRow[]>([]);
@@ -51,7 +65,7 @@ export function WorkloadsPanel() {
         (res.workloads ?? []).map((w) => ({
           id: w.id,
           type: w.type as WorkloadType,
-          status: w.status || "SUBMITTED",
+          status: w.status || "queued",
           submittedAt: w.submittedAt ?? "",
         })),
       );
@@ -101,7 +115,7 @@ export function WorkloadsPanel() {
             id,
             type,
             destination,
-            status: "SUBMITTED",
+            status: "queued",
             submittedAt: new Date().toISOString(),
           },
           ...r,
@@ -137,15 +151,19 @@ export function WorkloadsPanel() {
         >
           <label className="text-sm">
             <span className="block text-xs font-medium text-muted-foreground dark:text-muted-foreground">
-              Category
+              What is it for?
             </span>
-            <Input
-              type="text"
+            <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              placeholder="e_commerce"
-              className="mt-1"
-            />
+              className="mt-1 h-10 w-full rounded-md border border-border-strong bg-transparent px-3 text-sm"
+            >
+              {CATEGORIES.map(([slug, words]) => (
+                <option key={slug} value={slug}>
+                  {words}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="text-sm">
             <span className="block text-xs font-medium text-muted-foreground dark:text-muted-foreground">
@@ -180,14 +198,14 @@ export function WorkloadsPanel() {
 
       <section>
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-medium">Your last jobs</h2>
+          <h2 className="text-sm font-medium">What ran last</h2>
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            aria-label="Filter by type"
+            aria-label="Show only"
             className="h-8 rounded-md border border-border-strong bg-transparent px-2 text-xs dark:border-border-strong"
           >
-            <option value="all">All types</option>
+            <option value="all">All of it</option>
             {TYPES.map((t) => (
               <option key={t} value={t}>
                 {TYPE_LABELS[t]}
@@ -214,7 +232,7 @@ export function WorkloadsPanel() {
                 </div>
                 <div className="text-right">
                   <p className="text-xs font-medium text-muted-foreground dark:text-muted-foreground">
-                    {r.status}
+                    {stateOf(r.status)}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {formatRelativeTime(r.submittedAt)}

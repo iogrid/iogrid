@@ -106,7 +106,7 @@ test("what was bought and what was earned is one number on every page", async ()
     await expect(page.getByTestId("balance")).toHaveText("178");
     await expect(page.getByTestId("balance")).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId("bar-balance"), "never twice in sight").toBeHidden();
-    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/builds", "/builds/addresses", "/you"]) {
+    for (const path of ["/macs", "/macs/new", "/macs/reports", "/phones", "/balance", "/balance/earned", "/builds", "/you"]) {
       await page.goto(`${web.site}${path}`);
       await expect(page.getByTestId("bar-balance"), path).toHaveText("178");
       await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
@@ -250,9 +250,9 @@ test("every address of the two sides leads on, with what stands behind it", asyn
     await page.goto(`${web.site}${old}`);
     await expect(page, old).toHaveURL(`${web.site}${now}`);
   }
-  // The key for the VPN's program is made where all keys are, and the rest of its line stands there.
-  await page.goto(`${web.site}/customer/vpn`);
-  await expect(page.getByText(`iogrid login --api-key=KEY --customer-id=${WORKSPACE}`)).toBeVisible();
+  // What is not open yet is not shown, also not to somebody who has its address.
+  await page.goto(`${web.site}/builds/addresses`);
+  await expect(page).toHaveURL(`${web.site}/soon/home`);
   const lost = await page.goto(`${web.site}/no-such-page`);
   expect(lost?.status()).toBe(404);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page is not here.");

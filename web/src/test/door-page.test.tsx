@@ -1,10 +1,10 @@
 /** /in and /ask as the server gives them, and the steps that they take. */
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AskPage from "@/app/ask/page";
-import { joinList, sendCode } from "@/app/in/actions";
+import { askForApp, joinList, sendCode } from "@/app/in/actions";
 import InPage from "@/app/in/page";
 import { after, door, wanted } from "@/lib/door";
 import { googleSignInEnabled } from "@/lib/google-oauth";
@@ -113,6 +113,9 @@ describe("the page that was wanted", () => {
     await expect(open(InPage, { to: "/phones" })).rejects.toThrow("to /phones");
     await expect(open(InPage, { callbackUrl: "https://grid.example/macs" })).rejects.toThrow("to /macs");
     await expect(open(AskPage)).rejects.toThrow("to /home");
+    // What others ask for he has already.
+    await expect(open(AskPage, { for: "phone" })).rejects.toThrow("to /phones");
+    await expect(open(AskPage, { for: "mac" })).rejects.toThrow("to /macs/new");
   });
 });
 
@@ -168,6 +171,43 @@ it("/ask is the way in for everybody when ioGrid is not closed", async () => {
   vi.stubEnv("IOGRID_PRIVATE_BETA", "");
   await expect(open(AskPage)).rejects.toThrow("to /in");
   await expect(open(AskPage, { callbackUrl: "/customer" })).rejects.toThrow("to /in?to=%2Fcustomer");
+});
+
+describe("somebody who is signed in asks for the app of the iPhone", () => {
+  beforeEach(() => {
+    now.user = { email: "ann@example.org" };
+  });
+
+  it.each(["true", ""])("with one click, and hears that it is written down, while ioGrid is closed: %j", async (closed) => {
+    vi.stubEnv("IOGRID_PRIVATE_BETA", closed);
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", "https://releases.example.org/latest/iogrid-vpn.pkg");
+    await open(AskPage, { for: "vpn" });
+    expect(screen.getByRole("heading", { level: 1, name: "Ask for the iPhone app" })).toBeVisible();
+    expect(screen.getByText("ann@example.org")).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ask for the app" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "You are on the list." })).toBeVisible();
+    expect(now.leaveWish).toHaveBeenCalledExactlyOnceWith({ mail: "ann@example.org", wants: "vpn" });
+    expect(screen.getByRole("status")).toHaveTextContent("A person reads it and writes to ann@example.org.");
+    // And he need not wait for it.
+    expect(screen.getByText(/^A Mac and a computer with Linux can have the VPN at once\./)).toBeVisible();
+    expect(screen.getByRole("link", { name: "See how" })).toHaveAttribute("href", "/vpn#devices");
+    expect(screen.getByRole("link", { name: "Good" })).toHaveAttribute("href", "/home");
+  });
+
+  it("hears it when it was not written down, and can try again", async () => {
+    now.leaveWish.mockResolvedValue("away");
+    await open(AskPage, { for: "vpn" });
+    fireEvent.click(screen.getByRole("button", { name: "Ask for the app" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This does not work just now. Try it again in a minute.");
+    expect(screen.getByRole("button", { name: "Ask for the app" })).toBeEnabled();
+  });
+
+  it("signs in again when his session has ended meanwhile", async () => {
+    now.user = undefined;
+    expect(await askForApp()).toEqual({ to: "/in?to=%2Fvpn&error=SignedOut", at: expect.any(Number) });
+    expect(now.leaveWish).not.toHaveBeenCalled();
+  });
 });
 
 describe("the address is sent", () => {

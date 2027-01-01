@@ -1,7 +1,7 @@
 /** The code of a month of the VPN, as every device and our server read it (docs/contracts/vpn-month-v1.md). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, newCode, paidWith, pictured, readMonth, typed } from "@/lib/month";
+import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, newCode, paidWith, pictured, readMonth, running, typed } from "@/lib/month";
 
 const CODE = "0123456789ABCDEFGHJK";
 const PERSON = "11111111-1111-4111-8111-111111111111";
@@ -92,5 +92,25 @@ describe("the code of a month", () => {
       window.localStorage.setItem(PLACE, text);
       expect(readMonth(PLACE), text).toBeNull();
     }
+  });
+});
+
+describe("what another page says of a paid month", () => {
+  const NOW = Date.UTC(2027, 0, 2, 12);
+  const at = (days: number) => new Date(NOW + days * DAY).toISOString();
+  const month = (more: object) => ({ code: CODE, kept: true, paid: 1, ...more });
+  const line = (days: number, kind = "vpn") => ({ kind, at: at(days) });
+  it.each([
+    ["nothing paid", null, [], null],
+    ["a code that is not paid", month({ paid: 0 }), [], null],
+    ["here, and it runs", month({ until: NOW + 5 * DAY }), [], { until: NOW + 5 * DAY, over: false, here: true }],
+    ["here, and perhaps over", month({ until: NOW - DAY }), [line(-31)], { over: true, here: true }],
+    ["here, from before the day was kept", month({}), [], { over: false, here: true }],
+    ["paid in another browser", null, [line(-1), line(-20), line(0, "topup")], { until: NOW + 29 * DAY, over: false, here: false }],
+    ["paid in another browser long ago", null, [line(-31)], null],
+    ["another line of the balance", null, [line(-1, "topup")], null],
+  ])("%s", (_, kept, lines, says) => {
+    vi.useFakeTimers({ now: NOW });
+    expect(running(kept, lines)).toEqual(says);
   });
 });

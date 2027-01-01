@@ -82,7 +82,8 @@ func TestAPersonAnswersAProgram(t *testing.T) {
 		"no":                {body: `{"code":"WDJB-MJHT","yes":false}`, role: identityv1.Role_ROLE_READ_ONLY, want: 204, to: answer + `{"code":"WDJB-MJHT","yes":false}`},
 		"neither":           {body: `{"code":"WDJB-MJHT","workspace_id":"` + mine + `"}`, want: 400},
 		"nobody signed in":  {body: `{"code":"WDJB-MJHT","yes":false}`, nobody: true, want: 401},
-		"something, no doc": {body: `yes`, want: 400},
+		"something, no doc": {body: `yes`, want: 400, says: `{"code":"bad_request","message":"the body is not valid JSON: it breaks at byte 1"}`},
+		"look, broken":      {path: "/look", body: `{broken`, want: 400, says: `{"code":"bad_request","message":"the body is not valid JSON: it breaks at byte 2"}`},
 	} {
 		got = ""
 		if c.role == identityv1.Role_ROLE_UNSPECIFIED {

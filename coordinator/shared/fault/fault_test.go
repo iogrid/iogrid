@@ -83,7 +83,6 @@ func brokenLogin(t *testing.T) error {
 
 func TestOf(t *testing.T) {
 	_, number := strconv.Atoi("x")
-	half := json.Unmarshal([]byte("{"), &struct{}{})
 	_, id := uuid.Parse("x")
 	ours := errors.New("a handle has 3 to 30 characters")
 	pg := func(code string) error { return &pgconn.PgError{Code: code, Message: "the_table"} }
@@ -103,7 +102,6 @@ func TestOf(t *testing.T) {
 		"away beside ours":         {errors.Join(ours, Away("away")), 503},
 		"no connection":            {fmt.Errorf("get: %w", dialError(t)), 503},
 		"no database":              {fmt.Errorf("store: %w", brokenLogin(t)), 503},
-		"a body that breaks off":   {fmt.Errorf("the body: %w", io.ErrUnexpectedEOF), 400},
 		"a library without types":  {fmt.Errorf("publish: %w", errors.New("nats: no responders available for request")), 500},
 		"no row, without types":    {sql.ErrNoRows, 500},
 		"a closed pool":            {puddle.ErrClosedPool, 503},
@@ -118,7 +116,6 @@ func TestOf(t *testing.T) {
 		"no row":                   {pgx.ErrNoRows, 500},
 		"a file":                   {&os.PathError{Op: "open", Path: "/etc/x", Err: os.ErrNotExist}, 500},
 		"a service away":           {connect.NewError(connect.CodeUnavailable, dialError(t)), 503},
-		"half a body":              {fmt.Errorf("the body: %w", half), 400},
 	} {
 		t.Run(name, func(t *testing.T) {
 			log := records(t)
@@ -162,6 +159,40 @@ func TestAWrongTypeNamesOnlyTheField(t *testing.T) {
 				t.Errorf("%s: %+v, want %q", body, a, want)
 			}
 		}
+	}
+}
+
+// A body that cannot be read is the caller's: he hears where it breaks, and not how our library reads it.
+func TestABrokenBodyGetsASentenceOfOurs(t *testing.T) {
+	log := records(t)
+	for body, want := range map[string]string{
+		`{broken`:             "the body is not valid JSON: it breaks at byte 2",
+		`yes`:                 "the body is not valid JSON: it breaks at byte 1",
+		`{"code":"a"`:         "the body ends too early",
+		``:                    "the body is empty",
+		`{"code":"a","b":1}`:  `the field "b" is not known here`,
+		`{"code":["a", "b"]}`: `the field "code" has the wrong type`,
+	} {
+		dec := json.NewDecoder(strings.NewReader(body))
+		dec.DisallowUnknownFields()
+		err := dec.Decode(&struct {
+			Code string `json:"code"`
+		}{})
+		if a := Of(httptest.NewRequest("POST", "/", nil), 400, "bad_request", err); a != (Answer{400, "bad_request", want}) {
+			t.Errorf("%s: %+v, want %q", body, a, want)
+		}
+	}
+	half := json.Unmarshal([]byte("{"), &struct{}{})
+	for err, want := range map[error]string{
+		fmt.Errorf("the body: %w", half):                "the body is not valid JSON: it breaks at byte 1",
+		fmt.Errorf("the body: %w", io.ErrUnexpectedEOF): "the body ends too early",
+	} {
+		if a := Of(httptest.NewRequest("POST", "/", nil), 400, "bad_request", err); a.Status != 400 || a.Message != want {
+			t.Errorf("%v: %+v, want %q", err, a, want)
+		}
+	}
+	if log.Len() > 0 {
+		t.Errorf("in the log: %s", log)
 	}
 }
 

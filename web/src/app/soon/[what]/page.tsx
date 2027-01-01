@@ -5,7 +5,7 @@ import { SOON, type SoonKey } from "@/content/products";
 import { ButtonLink, Field, HomeDrawing, Row, Rows } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
 import { macVpnDownloadUrl } from "@/lib/hosts";
-import { MAC_STEPS } from "@/lib/vpn";
+import { LINUX_PAGE, MAC_STEPS } from "@/lib/vpn";
 import { tellMe } from "@/outside/actions";
 import { Outside } from "@/outside/frame";
 import { TellMe } from "@/outside/tell-me";
@@ -43,13 +43,20 @@ export default async function SoonPage(props: Props) {
         <Rows>
           {key !== "vpn" ? null : macVpnDownloadUrl() ? (
             <Row title="The Mac has it" more="Download it, and switch it on.">
-              <ButtonLink look="line" small href={`/vpn#${MAC_STEPS}`}>
+              <ButtonLink look="line" small href={`/vpn#${MAC_STEPS}`} about="the VPN comes onto a Mac">
                 See how
               </ButtonLink>
             </Row>
           ) : (
             <Row title="The Mac too" more="It is not there yet either, and it is on the same list." />
           )}
+          {key === "vpn" ? (
+            <Row title="Linux has it" more="A command today, from our signed repository.">
+              <ButtonLink look="line" small href={LINUX_PAGE} about="the VPN comes onto Linux">
+                See how
+              </ButtonLink>
+            </Row>
+          ) : null}
           {more.map(([title, text]) => (
             <Row key={title} title={title} more={text} />
           ))}

@@ -53,3 +53,24 @@ func (s *Service) ForgetWishes(ctx context.Context, typed string) error {
 	}
 	return err
 }
+
+// WaitsFor names what we tell somebody of on the day it opens.
+func (s *Service) WaitsFor(ctx context.Context, typed string) ([]string, error) {
+	address, err := plainAddress(typed)
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.WaitsFor(ctx, address)
+}
+
+// TakeWishBack ends one of these. Who may do it is checked by whoever calls: the address is that of a login.
+func (s *Service) TakeWishBack(ctx context.Context, typed, what string) error {
+	address, err := plainAddress(typed)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(notOpenYet, what) {
+		return ErrNoWish
+	}
+	return s.Store.TakeWishBack(ctx, address, what)
+}

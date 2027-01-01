@@ -7,6 +7,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { Button, ButtonLink, CodeInput, Details, Input, Row, Rows } from "@/design";
 import { codeMessage } from "@/lib/code-message";
 import { ask, door } from "@/lib/door";
+import { START } from "@/lib/landing";
 
 /** How a step has ended, and when. */
 export interface Said {
@@ -124,22 +125,60 @@ function SignIn({ closed, after, message, calm, sendCode, sendLink, wants, child
   );
 }
 
+/** `next`: where "Good" leads. */
+const Listed = ({ mail, next, children }: { mail: string; next: string; children?: ReactNode }) => (
+  <div role="status">
+    <h1>You are on the list.</h1>
+    <p className="soft" style={{ marginBottom: 20 }}>
+      A person reads it and writes to <Mail>{mail}</Mail>. You need do nothing until then.
+    </p>
+    {children}
+    <ButtonLink href={next} wide>
+      Good
+    </ButtonLink>
+  </div>
+);
+
+/** For somebody who is signed in: he asks for the app of the iPhone, with the address of his login. `others`: what has the VPN at once. */
+export function AskForApp({ mail, others, askForApp }: { mail: string; others: string; askForApp: Step }) {
+  const send = useStep(askForApp);
+  const meanwhile = (
+    <p className="small soft" style={{ margin: "16px 0" }}>
+      {others} can have the VPN at once. <Link href={"/vpn#devices" as Route}>See how</Link>
+    </p>
+  );
+  if (send.said?.listed) {
+    return (
+      <Listed mail={send.said.listed} next={START}>
+        {meanwhile}
+      </Listed>
+    );
+  }
+  return (
+    <>
+      <h1>Ask for the iPhone app</h1>
+      <p className="soft">
+        Today it is by invitation. Ask with one click, and we write to <Mail>{mail}</Mail>.
+      </p>
+      <form action={askForApp as never} onSubmit={send.submit}>
+        <Button type="submit" wide busy={send.busy}>
+          Ask for the app
+        </Button>
+        {send.said?.problem ? (
+          <p key={send.said.at} role="alert" className="mistake" style={{ marginTop: 12 }}>
+            {send.said.problem}
+          </p>
+        ) : null}
+      </form>
+      {meanwhile}
+    </>
+  );
+}
+
 function Ask({ sendCode, joinList, wants }: Omit<DoorProps, "sent">) {
   const step = sendCode ?? joinList;
   const send = useStep(step);
-  if (send.said?.listed) {
-    return (
-      <div role="status">
-        <h1>You are on the list.</h1>
-        <p className="soft" style={{ marginBottom: 20 }}>
-          A person reads it and writes to <Mail>{send.said.listed}</Mail>. You need do nothing until then.
-        </p>
-        <ButtonLink href="/" wide>
-          Good
-        </ButtonLink>
-      </div>
-    );
-  }
+  if (send.said?.listed) return <Listed mail={send.said.listed} next="/" />;
   return (
     <>
       <h1>Ask for an invitation</h1>
