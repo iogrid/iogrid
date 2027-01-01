@@ -521,7 +521,7 @@ describe("whoever has nothing yet", () => {
       ["Linux", ["Mozilla/5.0 (X11; Linux x86_64)", "Linux x86_64"], { mac: false, windows: false }, VPN_STEP, FREE],
       ["Windows", WINDOWS, { mac: false, windows: true }, VPN_STEP, FREE],
       ["Windows without a package for it", WINDOWS, { mac: true, windows: false }, PHONES_STEP, LOOK],
-      ["an iPhone", ["Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", "iPhone", 5], { mac: true, windows: true }, ["Ask for the app", "/ask?for=vpn"], FREE],
+      ["an iPhone", ["Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", "iPhone", 5], { mac: true, windows: true }, ["Get the VPN", "/ask?for=vpn"], FREE],
       ["an iPad", [...MAC_OS, 5], { mac: true, windows: true }, PHONES_STEP, LOOK],
       ["Android", ["Mozilla/5.0 (Linux; Android 16; Pixel 9)", "Linux armv81", 5], { mac: true, windows: true }, PHONES_STEP, LOOK],
     ] as [string, [string, string?, number?], HomeProps["packages"], string[], string][])("that works there without any GRID: %s", async (_, browser, packages, step, says) => {

@@ -24,9 +24,9 @@ export interface FirstStep {
  */
 export function useFirstStep(guess: Here | null, { mac, windows }: Packages): FirstStep {
   const here = useHere(guess);
-  const says = `The VPN needs none: ${VPN.freeGB} GB a month are free.`;
+  const vpn = { says: `The VPN needs none: ${VPN.freeGB} GB a month are free.`, word: "Get the VPN" };
   // As on /vpn: whoever is signed in is invited already, and asks for the app.
-  if (here === "iPhone") return { says, word: "Ask for the app", href: ask("vpn") };
-  if (here === "Linux" || (here === "Mac" && mac) || (here === "Windows" && windows)) return { says, word: "Get the VPN", href: VPN.page };
+  if (here === "iPhone") return { ...vpn, href: ask("vpn") };
+  if (here === "Linux" || (here === "Mac" && mac) || (here === "Windows" && windows)) return { ...vpn, href: VPN.page };
   return { says: "A phone in this browser is the first thing to try.", word: "See the phones", href: PLACES.phones };
 }

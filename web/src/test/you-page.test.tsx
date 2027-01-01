@@ -25,5 +25,5 @@ it("says in one sentence which mails always come, and not in a list that looks l
   render(await YouPage());
   const mails = screen.getByRole("heading", { name: "When we write to you" }).parentElement!;
   expect(within(mails).getAllByRole("list").map((l) => l.getAttribute("aria-label"))).toEqual(["Mails that you can switch off"]);
-  expect(mails).toHaveTextContent("These always come: the code to sign in, and a word when another way in is joined or when your wallet changes.");
+  expect(mails).toHaveTextContent("What always comes: the code to sign in, and a word when another way in is joined or when your wallet changes.");
 });
