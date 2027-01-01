@@ -268,7 +268,8 @@ docker exec -it iogrid iogridd pair
   new one does not start. `curl`, `iptables` and the certificates beside it are those of the image. To renew them, load a newer
   file, take the container away (`docker rm -f iogrid`) and start it again with the same command.
 - **Podman** takes the same commands with its own name, as root or as you. To start it with the computer it needs `--restart
-  always`, and once `systemctl enable podman-restart` (as you: `systemctl --user`, and `loginctl enable-linger`).
+  always`, and once `systemctl enable podman-restart` (as you: `systemctl --user`, and `loginctl enable-linger`). Where Docker
+  runs on the same computer, start it as you: Docker keeps the containers of root's Podman from the internet.
 - **Compose:** [`container/compose.yaml`](./container/compose.yaml).
 - **A graphics card** that the container has (`--gpus all`, with NVIDIA's container tools) is named in `iogridd status`. Nothing uses it yet.
 - **Away again:** `docker rm -f iogrid && docker volume rm iogrid && docker rmi localhost/iogrid`. Nothing else of it is on the

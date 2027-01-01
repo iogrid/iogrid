@@ -450,8 +450,12 @@ jobs:
           retention-days: 3
       - name: Docker
         run: installer/test/container.sh docker kit
+      # While Docker runs, it keeps the containers of root's Podman from the internet.
       - name: Podman as root
-        run: sudo installer/test/container.sh podman kit way
+        run: |
+          sudo systemctl stop docker.socket docker
+          sudo iptables -P FORWARD ACCEPT
+          sudo installer/test/container.sh podman kit way
       - name: Podman as a person
         run: installer/test/container.sh podman kit way
       # The job that publishes writes the sums itself.

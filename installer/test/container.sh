@@ -4,11 +4,14 @@
 #
 #   container.sh <docker|podman> <folder> [way|updates]
 #
-# The folder is the one of container-kit.sh, with the image of the release in it.
+# The folder is the one of container-kit.sh, with the image of the release in it. The program of a release trusts the
+# certificates of the web alone, so it never takes the services of this trial for ours. Its image goes as far as that,
+# and from there on it is the image of the kit: the same code, which knows the authority of this trial as well.
 #   way      from the file to the last trace of it, with a phone that goes through it
 #   updates  a new version comes by itself, one that does not start goes again. Takes a quarter of an hour
 # Without a word both. Podman runs as whoever starts this, root or a person. Needed: curl, jq, openssl, python3, ip, and
-# the internet; the containers have to reach this machine.
+# the internet; the containers have to reach this machine, and the internet: Docker keeps that from Podman as root while
+# it runs (stop it, and iptables -P FORWARD ACCEPT).
 set -euo pipefail
 
 engine=$1
@@ -50,7 +53,7 @@ trap 'clean >/dev/null 2>&1' EXIT
 step() { printf '\n=== %s %s\n' "$(date +%H:%M:%S)" "$*"; }
 fail() {
     printf 'FAIL: %s\n' "$*" >&2
-    docker logs --tail 40 iogrid >&2 || true
+    docker logs iogrid >&2 || true
     tail -n 8 "$work"/*.log >&2
     exit 1
 }
@@ -63,6 +66,16 @@ LISTEN_ADDR=$host:$api IOGRID_SERVICE_TOKEN=$service_token PROGRAM_RELEASES=http
 LISTEN_ADDR=$host:$vpn STUN_LISTEN_ADDR=127.0.0.1:0 PROVIDERS_SVC_URL=http://$host:$api IOGRID_SERVICE_TOKEN=$service_token \
     BILLING_SVC_URL=http://$host:$accounts "$kit/vpn-svc" >vpn.log 2>&1 &
 python3 -m http.server "$web" --bind "$host" --directory "$kit/www" >web.log 2>&1 &
+printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%s\n' "$name" >tls.conf
+sign() { openssl req -x509 -config tls.conf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 "$@" 2>openssl.log; }
+sign -subj "/CN=of this test" -addext basicConstraints=critical,CA:TRUE -keyout ca.key -out ca.crt
+sign -CA ca.crt -CAkey ca.key -addext "subjectAltName=DNS:$name" -addext basicConstraints=critical,CA:FALSE -keyout edge.key -out edge.crt
+# The account in the container reads it.
+chmod 711 "$work"
+chmod 644 ca.crt
+EDGE_CERT=edge.crt EDGE_KEY=edge.key "$kit/edge" "$host:$tls" "http://$host:$api" http://127.0.0.1:9 >edge.log 2>&1 &
+curl -s --retry 30 --retry-delay 1 --retry-connrefused --cacert ca.crt --resolve "$name:$tls:$host" -o /dev/null \
+    "https://$name:$tls" || fail "the edge does not answer"
 for url in "http://$host:$api/readyz" "http://$host:$vpn/readyz" "http://$host:$accounts" "http://$host:$web"; do
     curl -fs --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null "$url" || fail "$url does not answer"
 done
@@ -72,15 +85,21 @@ code() {
         "http://$host:$api/iogrid.providers.v1.ProviderRegistrationService/IssuePairingToken" | jq -er .pairingToken
 }
 
-# The exit says under which address it is reached. Here that is this machine, and not the router of a home.
-trial=(-e "IOGRID_COORDINATOR_URL=http://$name:$api" -e "IOGRID_VPN_SVC_URL=http://$name:$vpn" -e "IOGRID_PUBLIC_IP=$host")
+roots=/etc/ssl/certs/ca-certificates.crt
+trial=(-e "IOGRID_COORDINATOR_URL=https://$name:$tls" -e "IOGRID_VPN_SVC_URL=http://$name:$vpn"
+    -e "IOGRID_KIT_RELEASES=http://$name:$web" -e "IOGRID_TEST_CA=$roots" -v "$work/ca.crt:$roots:ro"
+    -e "IOGRID_KIT_SERVICE=https://$name:$tls/api/v1/providers/00000000-0000-0000-0000-000000000000/program")
 way_here=()
 if [ "$engine" = docker ] || [ "$(id -u)" = 0 ]; then way_here=(--add-host "$name:$host"); fi
 trial+=("${way_here[@]}")
 
 # ------------------------------------------------------------------ what each step asks
 the_command() { sed -n '/^docker run -d /,/[^\\]$/p' "$installer/README.md"; }
-load() { (cd "$1" && sha256sum -c iogrid-container-*.tar.gz.sha256 && docker load -i iogrid-container-*.tar.gz); }
+load() {
+    (cd "$1" && sha256sum -c iogrid-container-*.tar.gz.sha256 && docker load -i iogrid-container-*.tar.gz)
+    command "$engine" run --rm --cap-drop ALL --entrypoint curl "$image" -4 -fsS -m 30 -o /dev/null "$page" ||
+        fail "no container of $engine reaches the internet here"
+}
 iogridd() { docker exec -i iogrid iogridd "$@"; }
 pair() { iogridd pair <<<"$(code)"; }
 number() { iogridd status | sed -n 's/.* is paired as provider \([0-9a-f-]*\).*/\1/p'; }
@@ -108,14 +127,14 @@ outside=$(curl -4 -fsS "$page" | sed -n 's/^ip=//p')
 phone=
 phone() { # <when>: a new one connects and goes on asking; phone.txt has the seconds of its answers
     [ -z "$phone" ] || kill "$phone" || true
-    "$kit/stand-in" phone "http://$host:$vpn" "$page" >phone.txt 2>phone.log &
+    "$kit/stand-in" phone "http://$host:$vpn" "$page" "$host" >phone.txt 2>phone.log &
     phone=$!
     for _ in $(seq 120); do
         [ ! -s phone.txt ] || break
         sleep 2
     done
     [ "$(tail -n 1 phone.txt | cut -d ' ' -f 2)" = "$outside" ] || fail "$1 a phone does not come out of this machine: $(cat phone.txt)"
-    echo "a phone goes out through it"
+    echo "a phone goes out through it: $(cat phone.log)"
 }
 refuses() { # <what it says> <options>...
     local words=$1
@@ -124,21 +143,44 @@ refuses() { # <what it says> <options>...
     grep -F -- "$words" said.txt || fail "with $* it says: $(cat said.txt)"
 }
 
+ends_cleanly() {
+    local begun
+    begun=$(date +%s)
+    docker stop iogrid
+    [ $(($(date +%s) - begun)) -lt 10 ] || fail "it does not end by itself"
+    [ "$(docker inspect -f '{{.State.ExitCode}}' iogrid)" = 0 ] || fail "it ends with an error"
+}
+away() {
+    # shellcheck disable=SC2016 # these are the quotes of the README
+    eval "$(sed -n 's/^- \*\*Away again:\*\* `\([^`]*\)`.*/\1/p' "$installer/README.md")"
+    if { docker container ls -a && docker volume ls && docker image ls -a; } | grep iogrid; then fail "that is still there"; fi
+}
+
 way() {
-    step "The file"
+    step "The file of the release"
     load "$kit"
 
     step "What it does not do, it says"
     refuses "Take IOGRID_PAIR_CODE out" -e IOGRID_PAIR_CODE=x
     refuses "nothing else yet" -e IOGRID_PROGRAMS=true
-    refuses "--cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv4.ip_forward=1" -e IOGRID_SHARE_CONNECTION=yes
+    refuses "-v iogrid:/var/lib/iogrid" -e IOGRID_SHARE_CONNECTION=yes
+    # It names what is missing, and the switch for forwarding is on already where Docker runs.
+    refuses "--cap-add NET_ADMIN --device /dev/net/tun" -e IOGRID_SHARE_CONNECTION=yes -v /var/lib/iogrid
 
-    step "The command, and a code that is typed"
+    step "It starts with the command, and ends cleanly"
     eval "$(the_command)"
     sleep 5
     docker logs iogrid
     docker logs iogrid 2>&1 | grep "in no account yet" >/dev/null || fail "it does not say what is missing"
     if iogridd container --check; then fail "it is well without an account"; fi
+    rights "$net_admin"
+    ends_cleanly
+    away
+
+    step "The same code, and a code that is typed"
+    load "$kit/updates"
+    eval "$(the_command)"
+    sleep 5
     pair
     well "After the code"
     iogridd status
@@ -171,11 +213,7 @@ way() {
     phone "After the yes"
 
     step "It ends cleanly, and with its volume it is the same computer"
-    local begun
-    begun=$(date +%s)
-    docker stop iogrid
-    [ $(($(date +%s) - begun)) -lt 10 ] || fail "it does not end by itself"
-    [ "$(docker inspect -f '{{.State.ExitCode}}' iogrid)" = 0 ] || fail "it ends with an error"
+    ends_cleanly
     docker rm iogrid
     eval "$(the_command)"
     well "In a new container"
@@ -204,8 +242,10 @@ way() {
 
     if [ "$engine" = docker ] && docker compose version; then
         step "Compose"
-        printf 'services:\n  iogrid:\n    extra_hosts: ["%s:%s"]\n    environment:\n' "$name" "$host" >trial.yaml
-        printf '      %s\n' "IOGRID_COORDINATOR_URL: http://$name:$api" "IOGRID_VPN_SVC_URL: http://$name:$vpn" "IOGRID_PUBLIC_IP: $host" >>trial.yaml
+        printf 'services:\n  iogrid:\n    extra_hosts: ["%s:%s"]\n    volumes: ["%s:%s:ro"]\n    environment:\n' \
+            "$name" "$host" "$work/ca.crt" "$roots" >trial.yaml
+        printf '      %s\n' "IOGRID_COORDINATOR_URL: https://$name:$tls" "IOGRID_VPN_SVC_URL: http://$name:$vpn" \
+            "IOGRID_TEST_CA: $roots" >>trial.yaml
         docker compose -f "$installer/container/compose.yaml" -f trial.yaml up -d
         well "With compose"
         [ "$(number)" = "$first" ] || fail "with compose it is another computer"
@@ -213,9 +253,7 @@ way() {
     fi
 
     step "Away again"
-    # shellcheck disable=SC2016 # these are the quotes of the README
-    eval "$(sed -n 's/^- \*\*Away again:\*\* `\([^`]*\)`.*/\1/p' "$installer/README.md")"
-    if { docker container ls -a && docker volume ls && docker image ls -a; } | grep iogrid; then fail "that is still there"; fi
+    away
 }
 
 # ------------------------------------------------------------------ new versions
@@ -238,16 +276,7 @@ we_read() { # <minutes> <state> <version>: what our service knows of it
 
 updates() {
     step "The versions of this trial"
-    printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%s\n' "$name" >tls.conf
-    sign() { openssl req -x509 -config tls.conf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 "$@" 2>/dev/null; }
-    sign -subj "/CN=of this test" -addext basicConstraints=critical,CA:TRUE -keyout ca.key -out ca.crt
-    sign -CA ca.crt -CAkey ca.key -addext "subjectAltName=DNS:$name" -addext basicConstraints=critical,CA:FALSE -keyout edge.key -out edge.crt
-    EDGE_CERT=edge.crt EDGE_KEY=edge.key "$kit/edge" "$host:$tls" "http://$host:$api" http://127.0.0.1:9 >edge.log 2>&1 &
-    chmod 644 ca.crt
-    local roots=/etc/ssl/certs/ca-certificates.crt bad new old
-    trial=(-e "IOGRID_COORDINATOR_URL=https://$name:$tls" -e "IOGRID_VPN_SVC_URL=http://$name:$vpn" -e "IOGRID_PUBLIC_IP=$host"
-        -e "IOGRID_KIT_RELEASES=http://$name:$web" -e "IOGRID_TEST_CA=$roots" -v "$work/ca.crt:$roots:ro"
-        -e "IOGRID_KIT_SERVICE=https://$name:$tls/api/v1/providers/00000000-0000-0000-0000-000000000000/program" "${way_here[@]}")
+    local bad new old
     read -r bad new <<<"$(cd "$kit/www" && printf '%s\n' v* | sort -V | tr -d v | xargs)"
     load "$kit/updates"
     eval "$(the_command)"

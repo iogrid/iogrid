@@ -4,9 +4,12 @@
 //
 //	go build -C vpn -o stand-in ../installer/test/stand-in.go
 //
-//	stand-in phone <vpn-svc> <page>   connects as the app of a phone does, and asks for the page through the VPN until
-//	                                  somebody ends it. A line for each answer: the second, and the address the page saw
-//	stand-in account <address>        billing-svc, for which every key is good
+//	stand-in phone <vpn-svc> <page> <machine>
+//		connects as the app of a phone does, and asks for the page through the VPN until somebody ends it. A line for
+//		each answer: the second, and the address the page saw. The router of a home passes the port on to the machine.
+//		Here the phone goes to the machine itself
+//	stand-in account <address>
+//		billing-svc, for which every key is good
 //
 // Built with -ldflags "-X main.version=0.1.2" it is a program of ours that does not start.
 package main
@@ -23,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -47,12 +51,12 @@ func main() {
 	case version != "" && arguments == "update-host --can":
 	case version != "":
 		log.Fatal("it does not start")
-	case len(os.Args) == 4 && os.Args[1] == "phone":
-		log.Fatal(phone(os.Args[2], os.Args[3]))
+	case len(os.Args) == 5 && os.Args[1] == "phone":
+		log.Fatal(phone(os.Args[2], os.Args[3], os.Args[4]))
 	case len(os.Args) == 3 && os.Args[1] == "account":
 		log.Fatal(http.ListenAndServe(os.Args[2], http.HandlerFunc(account)))
 	default:
-		log.Fatal("phone <vpn-svc> <page> | account <address>")
+		log.Fatal("phone <vpn-svc> <page> <machine> | account <address>")
 	}
 }
 
@@ -74,7 +78,7 @@ type way struct {
 	Names   []string `json:"dns_servers"`
 }
 
-func phone(server, page string) error {
+func phone(server, page, machine string) error {
 	private, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return err
@@ -84,6 +88,10 @@ func phone(server, page string) error {
 		return err
 	}
 	log.Printf("the exit is at %s", its.At)
+	_, port, err := net.SplitHostPort(its.At)
+	if err != nil {
+		return err
+	}
 	key, err := base64.StdEncoding.DecodeString(its.Key)
 	if err != nil {
 		return err
@@ -102,7 +110,7 @@ func phone(server, page string) error {
 	}
 	tunnel := device.NewDevice(card, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, ""))
 	err = tunnel.IpcSet(fmt.Sprintf("private_key=%s\npublic_key=%s\nendpoint=%s\nallowed_ip=0.0.0.0/0\n",
-		hex.EncodeToString(private.Bytes()), hex.EncodeToString(key), its.At))
+		hex.EncodeToString(private.Bytes()), hex.EncodeToString(key), net.JoinHostPort(machine, port)))
 	if err := errors.Join(err, tunnel.Up()); err != nil {
 		return err
 	}
