@@ -46,6 +46,17 @@ final class VPNTests: XCTestCase {
         XCTAssertFalse(status(["state": "connecting", "since": "2027-01-01T12:00:00Z", "reason": "offline"]).isBare, "the firewall is closed")
     }
 
+    func testTheSignSaysHowItIs() {
+        let all = [
+            VPNSign(nil), VPNSign(status(["state": "on"])), VPNSign(status(["state": "connecting"])), VPNSign(status(["state": "connecting", "reason": "sign_in"])),
+            VPNSign(status(["state": "connecting", "since": "2027-01-01T12:00:00Z", "reason": "offline"])),
+        ]
+        XCTAssertEqual(Set(all.map(\.words)).count, all.count)
+        XCTAssertEqual(Set(all.map(\.picture)).count, 4)
+        for sign in all { XCTAssertNotNil(NSImage(systemSymbolName: sign.picture, accessibilityDescription: nil), sign.picture) }
+        XCTAssertEqual(VPNSign(status(["state": "failed", "reason": "no_answer"])), VPNSign(status()))
+    }
+
     func testWhatIsLeft() {
         XCTAssertEqual("\(sizeText(status().left)) of \(sizeText(status().free))", "1.15 GB of 2 GB")
         XCTAssertEqual(status(["used_bytes": 3_000_000_000]).left, 0)
@@ -258,6 +269,14 @@ final class VPNTests: XCTestCase {
                 try write(NSBitmapImageRep(cgImage: XCTUnwrap(picture.cgImage)), "\(folder)/\(name)-\(scheme == .dark ? "dark" : "light").png")
             }
         }
+        let signs = HStack(spacing: 12) {
+            ForEach([status(), status(["state": "connecting"]), status(["state": "connecting", "reason": "sign_in"]), status(["state": "on"])].map { VPNSign($0).picture }, id: \.self) {
+                Image(systemName: $0)
+            }
+        }
+        let row = ImageRenderer(content: signs.font(.system(size: 15)).padding(8).background(.white))
+        row.scale = 4
+        try write(NSBitmapImageRep(cgImage: XCTUnwrap(row.cgImage)), "\(folder)/signs.png")
         // These have parts that only a window draws.
         let five = zip(["3f0c", "81aa", "b2e7", "c90d", "e411"], ["iphone", "iphone", "windows", "ipad", "android"]).compactMap { MonthDevice(["device": $0, "kind": $1]) }
         let pages: [(String, Panel.Page, VPN)] = [

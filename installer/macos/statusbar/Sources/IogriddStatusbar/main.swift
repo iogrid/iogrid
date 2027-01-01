@@ -244,12 +244,12 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         return menu
     }
 
-    /// The sign at the top of the screen: filled while the VPN is on, and beside it what is left to do.
+    /// The sign at the top of the screen, and beside it what is left to do.
     private func showSign(_ beside: String) {
         guard let button = statusItem?.button else { return }
-        let isOn = hasVPN && vpn.status?.state == .on
-        let words = !hasVPN ? "iogrid" : isOn ? "ioGrid VPN: on" : "ioGrid VPN: off"
-        let image = NSImage(systemSymbolName: isOn ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle", accessibilityDescription: words)
+        let sign = VPNSign(hasVPN ? vpn.status : nil)
+        let words = hasVPN ? sign.words : "iogrid"
+        let image = NSImage(systemSymbolName: sign.picture, accessibilityDescription: words)
         image?.isTemplate = true
         button.image = image
         button.toolTip = words

@@ -60,6 +60,24 @@ struct VPNStatus: Equatable {
     }
 }
 
+/// What the sign at the top of the screen shows.
+struct VPNSign: Equatable {
+    /// Of SF Symbols.
+    let picture: String
+    let words: String
+
+    init(_ status: VPNStatus?) {
+        switch status?.state {
+        case .on: (picture, words) = ("bolt.horizontal.circle.fill", "ioGrid VPN: on")
+        case .connecting where status?.isBare == true: (picture, words) = ("exclamationmark.circle", "ioGrid VPN: not protected now")
+        // It has lost its way: whoever has no internet then sees here why.
+        case .connecting where status?.since != nil: (picture, words) = ("ellipsis.circle", "ioGrid VPN: connecting again. Until then nothing leaves your Mac")
+        case .connecting: (picture, words) = ("ellipsis.circle", "ioGrid VPN: connecting")
+        case .off, .failed, nil: (picture, words) = ("bolt.horizontal.circle", "ioGrid VPN: off")
+        }
+    }
+}
+
 /// Why it does not work, in the words of the iPhone app.
 struct VPNTrouble: Equatable {
     let title: String
@@ -347,7 +365,8 @@ final class VPN: ObservableObject {
         case (.connecting, _): pause = 0.5
         case (nil, _): pause = refused.isEmpty || isOpen ? 2 : 20
         case (_, true): pause = 1.5
-        case (.on, false): pause = 10
+        // Only the service of this Mac is asked so often.
+        case (.on, false): pause = 3
         default: pause = 300
         }
         let work = DispatchWorkItem { [weak self] in self?.look() }
