@@ -1,0 +1,121 @@
+# ADR 0033 — "Share my internet": a home is a place of the VPN
+
+Date: 2027-01-01. Refs #1211. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
+[ADR 0020](./0020-the-vpn-through-ones-own-home.md) (where the VPN is not offered) and
+[ADR 0011](./0011-a-mac-joins-without-the-terminal.md) (the owner's switches). The messages:
+[`vpn-way-v1.md`, section 7](../contracts/vpn-way-v1.md).
+
+Two words here: the **owner** has the computer and the line, a **guest** is somebody at the VPN who goes out through that home.
+
+## Context
+
+All places of the VPN are machines of ours in data centers. Some websites work only from a home. Whoever has the VPN on a computer
+should be able to switch on "Share my internet", and then that home is a place for others.
+
+There are two ways into the internet in our program:
+
+| | Our machines today | One's own home (ADR 0024) |
+|---|---|---|
+| Where it runs | Linux, as administrator, with an open port | Linux, Windows, macOS, as an ordinary program |
+| Behind a home's router | no | yes: direct where the router allows it, else through our server |
+| Whose traffic | anybody's | the owner's own devices only |
+
+The second one has everything that a home needs. What is missing is that it knows strangers.
+
+## Decision
+
+1. **The direct way gets a second kind of visitor, the guest.** The same line to our server, the same introduction, the same tunnel that
+   ends inside the program. The app at the other end uses the library that is there (`vpn/way`) unchanged. *Pattern: rendezvous with a
+   relay as graceful degradation, as in ADR 0024; one engine and two policies, no second engine.*
+2. **A yes of its own.** "Share my internet" is neither `share_connection`, which was given for other things and is on at our own
+   machines, nor the yes to one's own devices. It is a file at the computer. Only the owner at the computer writes yes: in the page
+   that opens there, or with `iogridd configure --share-my-internet yes`. An update never does, and a computer that gets a new owner begins with no.
+3. **Everybody who may say no can say it, and it counts at once.** The owner at the computer, the owner on the website, an administrator,
+   and the computer itself when it waits. What is open ends with it. Our server can switch off and never on. *Pattern: fail closed.*
+4. **The guard is at the computer and has the last word.** `EgressGuard` gets a third kind, the guest, and it is the strictest one: see the
+   table below. Our server asks first, and nothing relies on that.
+5. **No attack and no scan goes out.** Each guest has a limit for new connections, for those open at once, for targets that do not
+   answer, and for datagrams to somebody who has not answered yet. A page with a hundred pictures stays below them, a scan does not.
+   All guests together have one as well, because a router at home holds only a few thousand connections. *Pattern: token bucket.*
+6. **A home stays a home.** At most 20 Mbit/s and 100 GB in a month, and five guests, until the owner says otherwise. While the line is
+   needed in the home, guests go slower: the program watches how long a small packet takes, and when that grows, they give way.
+   *Pattern: less than best effort, as LEDBAT (RFC 6817).* It sees everybody in the home with that, not only this computer.
+7. **Only on the home's own network and on the charger.** The network is remembered by its router (the hardware address) at the moment of the
+   yes. In any other network, on a phone's hotspot and on a battery it waits, and goes on by itself when it is back. A network whose
+   router cannot be recognised is none.
+8. **Where the VPN is not offered, no home is a place.** The one list of ADR 0020, point 8 (`shared/ownhome`). Here the country has to be
+   known: a computer whose country we do not know does not share.
+9. **Whoever shares has the month of the VPN for nothing.** When a home of an account was there for 24 hours in the last seven days, the
+   account's month costs 0, one in 30 days. It is the month of [ADR 0004, section 10](./0004-paying-for-builds.md#10-a-month-of-the-vpn), bought the same way with the same code, and it
+   stays when the home goes. No second pass, and no payout.
+10. **The guest's credential is a connection like any other.** Whoever may connect today may here: the same key, the same free share, the same
+    stop by an administrator. It is a row of `vpn_sessions` and lasts a day.
+11. **Behind a switch of our server, `VPN_HOMES`, that is off.** Until it is on, no home is brought to anybody, whatever its owner has said.
+
+For CAP: as in ADR 0024, a tunnel that stands goes on without our server for 15 minutes, and a new one needs us. A no of the owner at the
+computer needs nobody.
+
+## What can never go out of a home for a guest
+
+| What | How it is held |
+|---|---|
+| This computer, the home's network, its router, other private networks, carriers' inside, multicast | the guard of today, unchanged: refused unless public, and refused while the home's own address is not known |
+| The home's own address and its neighbours | the guard of today (`/24`) |
+| IPv6 | the guard of today |
+| Our own server | new for guests: whatever the way they came |
+| Mail: 25, 465, 587, 2525 | 25 as today, the others new for guests |
+| Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for names, time, QUIC and calls over Wi-Fi |
+| Remote control (SSH, Telnet, RDP, VNC), file shares, databases | not in that list |
+| Addresses and ports on the lists of `antiabuse-svc` | the filter that is there, asked for each name and each connection |
+| A false sender, other protocols | there is no way for them: each connection goes on through a socket of the program |
+
+## Who sees what
+
+| Who | sees | does not see |
+|---|---|---|
+| The **owner** | how many guests there are, how much went through, whether straight or through us. Whoever knows how to look at their own line can see which addresses are visited and, on the direct way, the guest's address | the guest's number, name or device; what is encrypted (https); which names are asked for, when the app asks them encrypted |
+| The **guest** | the home's address, as every website they visit | the owner's name, the computer, the addresses inside the home. Home and guest have a new number for each introduction |
+| **ioGrid** | which VPN number used which computer, from when to when, and how many bytes | what is visited: that never comes to us, and what passes through us is sealed between the two ends |
+| **A website** | the home's address | the guest's |
+
+**"Hide my address from the owner"** is the guest's choice: then the two never learn each other's address, everything goes through our server, and
+there is no way when that is not there. The app says which of the two it is.
+
+## After a complaint
+
+A letter about a line comes to its owner. Who was it?
+
+- **What we can say:** which VPN numbers had a connection through this computer at that time. That stands in `vpn_sessions` already, and nothing new
+  is written down. With several guests at once it is all of them and not the one.
+- **For how long: 31 days,** the time after which the link between number and connection is cut today. The rows are needed for so long
+  to count a month's free share, and a letter mostly comes within that time. Longer would need a reason of its own.
+- **What we do:** the number is stopped, for all places. The owner gets in writing that the address was used by others through us at that time.
+- **What we cannot say:** what was visited. Nobody writes it down, neither here nor at the computer.
+
+## What somebody could do
+
+| Who | can | cannot |
+|---|---|---|
+| A guest who means ill | visit what a browser can, with the home's address, until their number is stopped; use up what the owner has allowed | reach the home, scan, send mail, flood somebody, or take more than the owner allows |
+| An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us |
+| Somebody who steals the owner's sign-in on the website | switch sharing off | switch it on: that needs somebody at the computer |
+| A false answer of our server | bring a guest whom we should not have brought | get past the guard: it asks nobody |
+| Somebody at the line to our server | nothing: the tunnel is between two keys that never leave the ends | |
+
+## The routers
+
+Measured for the direct way in `e2e/vpn-direct` with made-up routers, and the same for a guest since the engine is the same: usual routers on both
+ends, or one end that gives each other end a new port, go straight. Where both ends have such a router, or datagrams are blocked, all of it
+goes through our server: every byte comes in and goes out there once, at most 25 Mbit/s for one tunnel and 400 Mbit/s for all. Sixteen busy
+tunnels fill that. A home that can only be reached through us is offered last.
+
+## What is not done
+
+- **No payment.** Nobody earns with it, and no page says so.
+- **Phones do not share.** Only computers do.
+- **No app yet:** the phone, the Mac's menu and the website's list of places come in their own work. The list of places has its own decision on what
+  counts as a home (#1212).
+- **No picture of a real day.** It runs in the tests of a made-up world. A home of ours comes first, with a phone of ours, for a day.
+- **No second line, no IPv6, no port of a guest that is open to the outside.** Nobody from the internet can begin to speak to a guest.
+
+**Status:** Accepted
