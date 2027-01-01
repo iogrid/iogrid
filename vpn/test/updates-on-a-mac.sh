@@ -89,9 +89,9 @@ build() { # <file> <folder> <-X ...>: for both kinds of Mac, as programs.sh does
 ours() { # <version> [-X ...]: our program, as a release has it but for a faster clock, and where it looks
   build "$1" ./cmd/iogrid-vpn "-X main.version=$1 -X $its.signer=$key -X $its.versions=http://$here -X $its.pace=6s ${2:--X $its.team=$team -X $its.kit=$PWD/build/kit}"
 }
-list() { # <version>: as for every version, and the VPN is not in it
-  mkdir -p build/programs; echo "$1" >build/programs/iogridd-linux-amd64
-  ../installer/list.sh "$1" build/programs >"build/www/v$1/iogridd.json"; build/versions sign build/key "build/www/v$1/iogridd.json"
+list() { # <version>: the published one under this number. The VPN is not in it
+  sed "s/^{\"version\":\"$published\"/{\"version\":\"$1\"/" build/iogridd.json >"build/www/v$1/iogridd.json"
+  build/versions sign build/key "build/www/v$1/iogridd.json"
 }
 newest() { mkdir -p build/www/latest; cp "build/www/v$1/iogridd.json" build/www/latest/; }
 pack() { # <version>: its package, the list of the version and our signature, where the service looks for them
@@ -117,6 +117,7 @@ home=$(asks); check "there is internet" test -n "$home"
 go build -o build/versions ./test/versions && key=$(build/versions key build/key) || exit 1
 rm -rf build/www; mkdir -p "build/www/v$published" build/kit; : >build/asked.txt
 curl -fsSL --retry 3 -o "build/www/v$published/iogrid-vpn.pkg" "https://releases.iogrid.org/v$published/iogrid-vpn.pkg" || exit 1
+curl -fsSL --retry 3 -o build/iogridd.json "https://releases.iogrid.org/v$published/iogridd.json" || exit 1
 # What macOS says of a package that is ours, and there is our number at Apple.
 pkgutil --check-signature "build/www/v$published/iogrid-vpn.pkg" >build/kit/says; team=$(sed -n 's/.*1\. Developer ID Installer: .* (\([A-Z0-9]*\))$/\1/p' build/kit/says)
 check "the package that people have is signed" test -n "$team"
