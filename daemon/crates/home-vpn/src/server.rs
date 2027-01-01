@@ -42,16 +42,17 @@ pub enum FromServer {
         /// The devices of this account. One that is missing has been removed.
         #[serde(default)]
         devices: Option<Vec<String>>,
-    },
-    /// A device of this account wants to come in.
-    Meet {
-        conn: u32,
-        key: String,
-        psk: String,
-        device: String,
+        /// The guests who may be here.
         #[serde(default)]
-        name: String,
+        guests: Vec<String>,
+        /// Whether guests are brought to a home like this one.
+        #[serde(default)]
+        shares: bool,
+        #[serde(default)]
+        why: String,
     },
+    /// A device of this account wants to come in, or a guest.
+    Meet(Meet),
     Gone {
         conn: u32,
     },
@@ -59,9 +60,23 @@ pub enum FromServer {
     Removed {
         device: String,
     },
+    /// The owner has said no to guests on our website.
+    Stop,
     /// Something newer than this program.
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Meet {
+    pub conn: u32,
+    pub key: String,
+    pub psk: String,
+    pub device: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub guest: bool,
 }
 
 pub enum Event {
@@ -100,7 +115,8 @@ impl Line {
 pub struct Access {
     pub server: String,
     pub credential: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    pub hello: serde_json::Value,
+    /// The first words, made for each line.
+    pub hello: Box<dyn Fn() -> serde_json::Value>,
 }
 
 /// Keeps the line open. `line` is set while it is.
@@ -181,7 +197,7 @@ async fn once(
         to,
         waiting: waiting.clone(),
     };
-    ours.say(&access.hello);
+    ours.say(&(access.hello)());
 
     let writes = async {
         let mut ping = tokio::time::interval_at(Instant::now() + PING, PING);
@@ -285,7 +301,11 @@ mod tests {
         let said = r#"{"t":"meet","conn":7,"key":"a","psk":"b","device":"d","new":[]}"#;
         assert!(matches!(
             serde_json::from_str(said).unwrap(),
-            FromServer::Meet { conn: 7, .. }
+            FromServer::Meet(Meet {
+                conn: 7,
+                guest: false,
+                ..
+            })
         ));
     }
 }

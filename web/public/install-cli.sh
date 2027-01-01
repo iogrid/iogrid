@@ -6,14 +6,15 @@
 #
 # Downloads the latest release binary for the user's OS+arch from
 # https://github.com/iogrid/iogrid/releases/latest and drops it in
-# /usr/local/bin (or ~/.local/bin if no sudo). After install:
+# /usr/local/bin (or ~/.local/bin if no sudo). After install, with a key
+# from https://iogrid.org/builds:
 #
-#   iogrid login --api-key=KEY --customer-id=ID
-#   iogrid vpn connect
+#   export IOGRID_API_KEY=KEY
+#   iogrid build --help
 #
-# Closes #527. Distinct from installer/install.sh which installs the
-# provider-side `iogridd` daemon — that's the residential machine
-# making bandwidth available; this is the customer using bandwidth.
+# Closes #527. Two others are not this tool: installer/install.sh installs
+# the program of a computer that works for ioGrid (`iogridd`), and the VPN
+# for a whole Linux computer is the package `iogrid-vpn` (vpn/).
 #
 # Env knobs:
 #   IOGRID_VERSION   pin to a tag (e.g. v0.2.0); default "latest"
@@ -113,8 +114,13 @@ else
 fi
 
 echo
-echo "Next steps:"
-echo "  1. Get an API key + customer ID at https://iogrid.org/builds"
-echo "  2. iogrid login --api-key=YOUR_KEY --customer-id=YOUR_ID"
-echo "  3. iogrid vpn connect    # Ctrl-C ends it"
-echo "  4. curl ifconfig.me      # in a second terminal: another address than before"
+echo "Next steps, to have an app built:"
+echo "  1. Make a key for builds at https://iogrid.org/builds"
+echo "  2. export IOGRID_API_KEY=YOUR_KEY"
+echo "  3. iogrid build --help"
+echo
+case "$OS" in
+  linux) vpn="https://iogrid.org/vpn?on=linux" ;;
+  *)     vpn="https://iogrid.org/vpn" ;;
+esac
+echo "The VPN is another program, and needs no key: $vpn"

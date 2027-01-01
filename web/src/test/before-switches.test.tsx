@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { programHasSwitches } from "@/lib/hosts";
+import { homesArePlaces, programHasSwitches } from "@/lib/hosts";
 import ProvidersPage from "@/app/providers/page";
 import MacsPage from "@/app/(mine)/macs/page";
 import GetsPage from "@/app/(mine)/macs/new/gets/page";
@@ -35,11 +35,30 @@ it("takes nothing but true for a yes", () => {
 });
 
 // An owner accepts the text that he reads, and its date is stored.
-it.each([["", "2026-12-26"], ["true", "2026-12-28"]])("the terms name the version for owners with the setting %j", (value, date) => {
+it.each([
+  ["", "", "2026-12-26"],
+  ["true", "", "2026-12-28"],
+  ["true", "off", "2026-12-28"],
+  ["true", "on", "2027-01-01"],
+])("the terms name the version for owners with the settings %j and %j", (value, homes, date) => {
   vi.stubEnv(SETTING, value);
+  vi.stubEnv("VPN_HOMES", homes);
   const { container } = render(<TermsPage />);
   expect(container).toHaveTextContent("Last updated 2027-01-01.");
   expect(container).toHaveTextContent(`Version of ${date}`);
+  // Nobody reads of guests in his home before they can come.
+  expect(/Share my internet|people at our VPN/i.test(container.textContent!)).toBe(homes === "on");
+});
+
+it("takes nothing but on for homes that are places of the VPN", () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(homesArePlaces()).toBe(false);
+  for (const [value, is] of [["", false], ["off", false], ["on", true], ["true", false]] as const) {
+    vi.stubEnv("VPN_HOMES", value);
+    expect(homesArePlaces(), value).toBe(is);
+  }
+  expect(log.mock.calls).toEqual([["VPN_HOMES is not used: it is not on or off"]]);
+  log.mockRestore();
 });
 
 // While the installers fetch a program without switches, an owner has to read that customers use

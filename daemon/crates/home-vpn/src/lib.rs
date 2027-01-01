@@ -8,6 +8,10 @@
 //! Windows, Linux and macOS. So the device's TCP ends here as well (`tcp.rs`), and each connection goes on through a
 //! socket like any other program's, if the home's guard lets it (`outside.rs`).
 //!
+//! Where the owner shares the connection, guests come in the same way (ADR 0033): strangers at the VPN, for whom the home
+//! is the exit. They reach less, and only so much (`guests.rs`), and less than that while the home needs its line
+//! (`gives_way.rs`).
+//!
 //! - `engine.rs`: the loop that brings all of it together
 //! - `paths.rs`: which way the packets go; `seal.rs`: what the two ends say about that
 //! - `server.rs`: the line to our server; `stun.rs`, `socket.rs`: the direct way
@@ -17,6 +21,8 @@ mod bbr;
 mod buffer;
 mod clock;
 mod engine;
+mod gives_way;
+mod guests;
 mod outside;
 pub mod packet;
 mod paths;
@@ -38,6 +44,7 @@ use iogrid_routing::beside_vpn;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+pub use guests::ForGuests;
 pub use outside::{Dial, Found, Outside};
 use socket::{Sender, Socket};
 
@@ -77,9 +84,51 @@ pub struct Config {
     /// The file in which the devices' keys are remembered.
     pub state: PathBuf,
     pub outside: Arc<dyn Outside>,
+    /// The same for guests.
+    pub outside_for_guests: Arc<dyn Outside>,
+    /// The owner has said no to guests on our website. It writes that down here, and says whether it is written.
+    pub stop: Arc<dyn Fn() -> bool + Send + Sync>,
     pub clock: Clock,
     #[cfg(feature = "pretend")]
     pub pretend: Option<Pretend>,
+}
+
+type Takes = (usize, bool, Option<&'static str>);
+
+/// For whom the home is open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Open {
+    /// The owner's own devices.
+    pub own: bool,
+    pub guests: Option<Guests>,
+    /// The owner has said yes to guests, and none may come now: why, in one word for our server. The line stays, so
+    /// that the owner sees it on our website and can say no there.
+    pub waits: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guests {
+    /// So many at once.
+    pub most: usize,
+    /// At most so many bytes a second for all of them together, both directions counted.
+    pub rate: u64,
+}
+
+impl Open {
+    /// Whether our server hears of this home.
+    pub fn any(&self) -> bool {
+        self.waits.is_some() || self.lets_in()
+    }
+
+    /// Whether anybody may come.
+    fn lets_in(&self) -> bool {
+        self.own || self.guests.is_some()
+    }
+
+    /// What our server hears: how many guests, whether only they, and why none although the owner has said yes.
+    fn takes(&self) -> Takes {
+        (self.guests.map_or(0, |g| g.most), !self.own, self.waits)
+    }
 }
 
 /// A made-up network instead of the real one, for `e2e/vpn-direct`.
@@ -205,12 +254,56 @@ fn helpers(wanted: usize) -> usize {
     wanted
 }
 
+/// A program that macOS or Linux has started may open 256 files or 1024. With guests it needs some more.
+fn more_files() {
+    #[cfg(unix)]
+    {
+        use nix::sys::resource::{getrlimit, setrlimit, Resource};
+        const WANTED: u64 = 8192;
+        if let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE) {
+            if soft < WANTED.min(hard) {
+                let _ = setrlimit(Resource::RLIMIT_NOFILE, WANTED.min(hard), hard);
+            }
+        }
+    }
+}
+
 /// What the owner's page shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Status {
     /// The line to our server is open.
     pub server: bool,
     pub devices: Vec<DeviceStatus>,
+    /// Nobody is shown these: how many they are is all that the owner learns. Our server counts by them.
+    pub guests: Vec<GuestStatus>,
+    /// All bytes of guests in both directions since the program started.
+    pub guest_bytes: u64,
+    pub brings: Brings,
+}
+
+/// Whether our server brings guests to this home, if the owner wants some.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub enum Brings {
+    /// It has not said so yet.
+    #[default]
+    Unknown,
+    Yes,
+    /// No home has any yet.
+    NotYet,
+    /// The VPN is not offered where this home stands, or nobody knows where that is.
+    NotHere,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct GuestStatus {
+    /// The number of the connection at our server.
+    pub id: String,
+    pub direct: Option<bool>,
+    pub rtt_us: Option<u64>,
+    /// Bytes that the guest has sent, and that have gone to them.
+    pub came: u64,
+    pub went: u64,
+    pub connections: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -225,13 +318,13 @@ pub struct DeviceStatus {
     pub connections: usize,
 }
 
-/// Starts the home's end on a thread of its own. It works while `on` says so and ends with its sender. Nothing is
-/// open while it is off: no line, no socket, no port at the router.
+/// Starts the home's end on a thread of its own. It works while it is `open` for somebody and ends with its sender.
+/// Nothing is open while it is not: no line, no socket, no port at the router.
 ///
 /// `alongside` runs on the same thread while it is on, for what `outside` needs to be kept current.
 pub fn start<F, A>(
     config: Config,
-    mut on: watch::Receiver<bool>,
+    mut open: watch::Receiver<Open>,
     alongside: F,
 ) -> watch::Receiver<Status>
 where
@@ -249,13 +342,13 @@ where
             Err(error) => return tracing::error!(%error, "the VPN cannot start"),
         };
         runtime.block_on(async move {
-            while on.wait_for(|on| *on).await.is_ok() {
+            while open.wait_for(Open::any).await.is_ok() {
                 // All that was started ends with this set.
                 let tasks = tokio::task::LocalSet::new();
                 tasks
                     .run_until(async {
                         let beside = tokio::task::spawn_local(alongside());
-                        engine::run(config.clone(), status.clone(), on.clone()).await;
+                        engine::run(config.clone(), status.clone(), open.clone()).await;
                         beside.abort();
                         // The last words are on their way.
                         tokio::time::sleep(Duration::from_millis(50)).await;

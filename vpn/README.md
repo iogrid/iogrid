@@ -95,6 +95,8 @@ sudo apt remove iogrid-vpn       # leaves only the number of this computer; "pur
 
 Where there is no package of ours (Arch, Alpine), the program makes itself a service of systemd or OpenRC: `sudo ./iogrid-vpn install`, and `sudo iogrid-vpn uninstall`. It is one file that needs no library, for amd64 and arm64, and Linux 5.12 or newer.
 
+For some containers of a computer, and not for all of it, the same program is [an image for Docker and Podman](../installer/README.md#the-vpn-as-a-container) ([ADR 0037](../docs/adr/0037-the-vpn-as-a-container.md)). What is different there is in the files `container*.go` and in [`keeper/`](./keeper).
+
 The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
 
 **Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. So `on` asks first when somebody is here over ssh, and without an answer nothing changes. It looks at its own shell, at the connections that stand, and at the sessions of `loginctl`: a shell in tmux was there before its person came back from elsewhere. `iogrid-vpn on --yes` does not ask. Restart the computer to get it back; the VPN is off then.
@@ -261,6 +263,8 @@ bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # on
 ```
 PANEL_WALK=<that folder> go test -run 'TestInABrowser|TestSomebodyElse|TestTheMonthInThePanel' ./app ./computer
 ```
+
+For the container it is [`installer/test/vpn-container.sh`](../installer/test/vpn-container.sh).
 
 ## On another system
 

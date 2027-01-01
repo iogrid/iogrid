@@ -198,9 +198,10 @@ Good to know:
   close the disk to the program as systemd does, so there only the rights of its account hold it. Alpine gets
   a program of its own (`iogridd-linux-musl-*`), and no programs of customers.
 - **With apt and dnf.** `releases.iogrid.org/latest` is also a repository for both, so that new
-  versions come with the updates of the system. Once, for Debian and Ubuntu:
+  versions come with the updates of the system. Once, for Debian and Ubuntu, where a new one may not have `curl` yet:
 
   ```sh
+  sudo apt update && sudo apt install -y curl
   sudo curl -fsSLo /etc/apt/sources.list.d/iogrid.sources https://releases.iogrid.org/latest/iogrid.sources
   sudo apt update && sudo apt install iogrid
   ```
@@ -291,6 +292,48 @@ docker exec -it iogrid iogridd pair
 - **Away again:** `docker rm -f iogrid && docker volume rm iogrid && docker rmi localhost/iogrid`. Nothing else of it is on the
   computer. On your page you take the computer out of your account.
 
+## The VPN as a container
+
+For a server at home where only some of the containers go online from another country. One container has the VPN, the others use
+its network, and the rest of the computer stays as it is. It needs no account
+([ADR 0037](../docs/adr/0037-the-vpn-as-a-container.md)).
+
+The image is a file of each release from 0.1.24 on. Load it:
+
+```bash
+file=iogrid-vpn-container-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz
+curl -fL --remote-name-all "https://releases.iogrid.org/latest/$file" "https://releases.iogrid.org/latest/$file.sha256"
+sha256sum -c "$file.sha256" && docker load -i "$file"
+```
+
+Start it with the country:
+
+```bash
+docker run -d --name vpn --restart unless-stopped --read-only \
+    --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun \
+    -e IOGRID_VPN_PLACE=de -v iogrid-vpn:/var/lib/iogrid-vpn localhost/iogrid-vpn
+```
+
+Each container with `--network container:vpn --cap-drop NET_RAW` in its command goes out there. In a compose file these are
+`network_mode: service:vpn` and `cap_drop: [NET_RAW]`: [`container/compose-vpn.yaml`](./container/compose-vpn.yaml).
+`docker exec vpn iogrid-vpn status` says how it is.
+
+- **Without the VPN nothing gets out.** The others reach the internet through it or not at all: before it is on, when it falls, when
+  its program ends, and after `off`. Your home network they always reach. IPv6 goes nowhere.
+- **Another country:** `docker exec vpn iogrid-vpn on gb`, or a place, `on gb-london`. `places` shows all, and there are `off` and
+  `on`. This holds until you choose again, or make the container with another `IOGRID_VPN_PLACE`.
+- **After a new start of the VPN's container start the others again, too:** it has a new network then. Until that they reach nothing.
+- **Their ports** belong into the command of the VPN's container, `-p 8080:80`. They answer in your home network, and not to the
+  internet. Names of other containers are not known there; their addresses work.
+- **`--cap-drop NET_RAW`** because with that right, which Docker gives by itself, a program could send packets past the VPN.
+- **A paid month:** `docker exec -it vpn iogrid-vpn month` asks for its code. Where nobody can type it, it is a file:
+  `-v "$PWD/month:/run/secrets/iogrid-vpn-month:ro"`, which the account 10001 has to be allowed to read. In the environment the program refuses it.
+- **The volume `iogrid-vpn`** has the number that the free amount and a paid month belong to, and a newer program.
+- **New versions** come by themselves, and the one of the image stays for the day when a new one does not work. The others keep their
+  network meanwhile. The certificates are renewed with a newer file, as above.
+- **Podman** takes the same commands, as above. It takes the VPN's container away only after the others that use its network.
+- **Away again:** `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
+
 ## Files
 
 | Path | What it is |
@@ -299,12 +342,12 @@ docker exec -it iogrid iogridd pair
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests; in `windows/vpn/` the one of the VPN alone, with its programs from Linux (`programs.sh`); `resources.sh`, the version that Windows shows of a program |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), and in `linux/vpn/` those of the VPN alone |
-| `container/` | the image for Docker and Podman, made without them (`build.sh`), its name (`name`), and an example for compose |
+| `container/` | the images for Docker and Podman, of ioGrid and of the VPN alone, made without them (`build.sh`), the name (`name`), and an example for compose of each |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too; `container-image.py`, what is in the image for Docker and Podman and what is not, and `container.sh`, all of its life in the real ones, with what `container-kit.sh` builds |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too; `container-image.py`, what is in the image for Docker and Podman and what is not, and `container.sh`, all of its life in the real ones, with what `container-kit.sh` builds; `vpn-container.sh` and `vpn-container-kit.sh`, the same for the container of the VPN, against the live one |
 | `auto-update/` | how a machine gets a new version without all this |
-| `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
+| `install-cli.sh` | another program: the command-line tool `iogrid`, which orders builds and phones |
 
 The packages for Windows and Linux install the program and the service and point to
 <https://iogrid.org/onboard>; they do not pair. The `.pkg` runs the same `install.sh`, and then

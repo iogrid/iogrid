@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Home } from "@/components/home/home";
+import { Home, type HomeProps } from "@/components/home/home";
 import { Frame } from "@/components/layout/frame";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
@@ -102,10 +102,10 @@ afterEach(() => {
 });
 
 const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-async function open() {
+async function open(more: Partial<HomeProps> = {}) {
   const page = render(
     <Frame me="Sam">
-      <Home tellMe={tellMe} />
+      <Home tellMe={tellMe} {...more} />
     </Frame>,
   );
   await passes(0);
@@ -497,6 +497,66 @@ describe("whoever has nothing yet", () => {
     ]);
     expect(comes()).toHaveTextContent("A Mac earns with an Apple chip, from 8 GB on.");
     expect(bar().map(text)).toEqual(["Computers none yet", "0 GRID", "Phones none yet"]);
+  });
+
+  describe("has one bright button on the whole page", () => {
+    /** What his browser says of itself. */
+    const at = (userAgent: string, platform = "", maxTouchPoints = 0) => {
+      for (const [name, value] of Object.entries({ userAgent, platform, maxTouchPoints })) Object.defineProperty(window.navigator, name, { value, configurable: true });
+    };
+    afterEach(() => {
+      for (const name of ["userAgent", "platform", "maxTouchPoints"]) Reflect.deleteProperty(window.navigator, name);
+    });
+    const bright = () => [...screen.getByRole("main").querySelectorAll(".btn:not(.line)")].map((b) => [text(b), b.getAttribute("href")]);
+    const MAC_OS = ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "MacIntel"] as const;
+    const WINDOWS = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32"] as const;
+    const FREE = "Nothing yet. The VPN needs none: 2 GB a month are free.";
+    const LOOK = "Nothing yet. A phone in this browser is the first thing to try.";
+    const VPN_STEP = ["Get the VPN", "/vpn"];
+    const PHONES_STEP = ["See the phones", "/phones"];
+
+    it.each([
+      ["a Mac", MAC_OS, { mac: true, windows: false }, VPN_STEP, FREE],
+      ["a Mac without a package for it", MAC_OS, { mac: false, windows: true }, PHONES_STEP, LOOK],
+      ["Linux", ["Mozilla/5.0 (X11; Linux x86_64)", "Linux x86_64"], { mac: false, windows: false }, VPN_STEP, FREE],
+      ["Windows", WINDOWS, { mac: false, windows: true }, VPN_STEP, FREE],
+      ["Windows without a package for it", WINDOWS, { mac: true, windows: false }, PHONES_STEP, LOOK],
+      ["an iPhone", ["Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", "iPhone", 5], { mac: true, windows: true }, ["Get the VPN", "/ask?for=vpn"], FREE],
+      ["an iPad", [...MAC_OS, 5], { mac: true, windows: true }, PHONES_STEP, LOOK],
+      ["Android", ["Mozilla/5.0 (Linux; Android 16; Pixel 9)", "Linux armv81", 5], { mac: true, windows: true }, PHONES_STEP, LOOK],
+    ] as [string, [string, string?, number?], HomeProps["packages"], string[], string][])("that works there without any GRID: %s", async (_, browser, packages, step, says) => {
+      at(...browser);
+      await open({ packages });
+      expect(bright()).toEqual([step]);
+      expect(plate()).toHaveTextContent(says);
+      expect(within(plate()).getByRole("link", { name: "Buy" })).toHaveAttribute("href", "/balance/buy");
+      expect(within(plate()).queryByRole("link", { name: "Send" }), "there is nothing to send").toBeNull();
+      expect(text(screen.getByRole("main")).match(/first thing/g) ?? [], "one first thing, not two").toHaveLength(step === PHONES_STEP ? 1 : 0);
+    });
+
+    it("before the phones have answered, too", async () => {
+      at(...MAC_OS);
+      delete answers[PHONES];
+      await open({ packages: { mac: true, windows: false } });
+      expect(bright()).toEqual([VPN_STEP]);
+    });
+
+    it("but not any more once something came in, also when all of it is used", async () => {
+      at(...MAC_OS);
+      answers[BALANCE] = books(0, { lines: [{ id: 1, at: "2026-12-26T12:51:00Z", kind: "topup", amount: grid(5), test: true }] });
+      await open({ packages: { mac: true, windows: false } });
+      expect(within(plate()).getAllByRole("link").map(text)).toEqual(["0", "Buy"]);
+      expect(within(plate()).getByRole("link", { name: "Buy" })).not.toHaveClass("line");
+      expect(plate()).toHaveTextContent("Nothing left right now. It grows when I share, and I use it here.");
+    });
+
+    it("and nothing is offered where the account is stopped", async () => {
+      at(...MAC_OS);
+      answers[BALANCE] = books(0, { frozen: true });
+      await open({ packages: { mac: true, windows: false } });
+      expect(bright()).toEqual([]);
+      expect(plate()).toHaveTextContent("Your GRID cannot be used right now.");
+    });
   });
 
   it("opens one with what he has as soon as there is something", async () => {

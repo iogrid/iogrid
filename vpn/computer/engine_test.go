@@ -344,6 +344,8 @@ type world struct {
 	engine *Engine
 	client Client
 	end    func() // the service ends as the system ends it
+	// command is the place in the command of a container, if this is one.
+	command *string
 }
 
 func newWorld(t *testing.T) *world {
@@ -375,6 +377,9 @@ func (w *world) start(t *testing.T) {
 	}
 	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", l); err != nil {
 		t.Fatal(err)
+	}
+	if w.command != nil {
+		w.engine.contain(*w.command)
 	}
 	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
 	w.engine.ours.isOut = func(netip.Addr) bool { return true }

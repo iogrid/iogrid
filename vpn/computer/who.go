@@ -72,7 +72,10 @@ type memory struct {
 	Month       string   `json:"month,omitempty"`
 	Before      []string `json:"months_before,omitempty"`
 	MonthReason Problem  `json:"month_reason,omitempty"`
-	file        string
+	// Told is the place in the command that has made the container, and File stands for the code that came with it.
+	Told string `json:"told,omitempty"`
+	File string `json:"file,omitempty"`
+	file string
 	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
 	aside string
 }

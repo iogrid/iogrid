@@ -45,7 +45,7 @@ spec:
         # cache-identical. Treated as an opaque ISO-8601 string by the
         # deploy-bot sed in the workflow — do not hand-edit unless you intend
         # to roll the pods.
-        kubectl.kubernetes.io/restartedAt: "2027-01-01T21:13:10Z"
+        kubectl.kubernetes.io/restartedAt: "2027-01-01T23:23:55Z"
     spec:
       priorityClassName: iogrid-serving
       serviceAccountName: web
@@ -69,7 +69,7 @@ spec:
           #   (c) the node fetches it only once: a digest never changes, and so a start
           #       does not need the registry.
           # Refs #332.
-          image: harbor.openova.io/iogrid/web@sha256:8e6fcc4f394bfdf145b162710ce2285bfd140465ceb547200a55517f57f40635
+          image: harbor.openova.io/iogrid/web@sha256:bbb2efa3d3b10beb12c2acbe7e434d9b622603024cf65b3bd1afd64a067dbbc8
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -104,6 +104,11 @@ spec:
             - name: IOGRID_ADMIN_EMAILS
               valueFrom:
                 configMapKeyRef: {name: admin-config, key: IOGRID_ADMIN_EMAILS, optional: true}
+            # The switch of vpn-svc: the pages and the terms for owners speak of guests in a home only once it is on
+            # (docs/adr/0033). Both are restarted after a change.
+            - name: VPN_HOMES
+              valueFrom:
+                configMapKeyRef: {name: vpn-svc-config, key: VPN_HOMES, optional: true}
           envFrom:
             - configMapRef:
                 name: web-config

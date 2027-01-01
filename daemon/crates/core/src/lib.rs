@@ -46,6 +46,7 @@ mod run_ai;
 pub mod run_programs;
 #[cfg(unix)]
 pub mod services;
+pub mod sharing;
 pub mod status;
 mod the_line;
 pub mod tunnel;
@@ -1035,6 +1036,13 @@ impl Supervisor {
                 Ok(())
             });
         }
+        let pauses = self.scheduler.clone();
+        let sharing = Arc::new(sharing::Sharing::new(
+            &self.config.state_dir,
+            guard.clone(),
+            Arc::new(sharing::System),
+            move || why_paused(&pauses).is_some(),
+        ));
         let shares = self.config.share_connection;
         let runs = eligible_workload_types(shares, &self.builds);
         let (offer, offered_types) = tokio::sync::watch::channel(types_on_offer(&runs, false));
@@ -1199,9 +1207,19 @@ impl Supervisor {
                     keeps.await;
                     Ok(())
                 });
-                let (config, own) = (self.config.clone(), guard.clone());
+                let (keeps, view) = (sharing.clone(), self.bridge.view.clone());
                 tasks.spawn(async move {
-                    the_line::direct_way(config, own).await;
+                    keeps.keep(move |words| view.lock().sharing = words).await;
+                    Ok(())
+                });
+                let direct = the_line::direct_way(
+                    self.config.clone(),
+                    guard.clone(),
+                    self.filter.clone(),
+                    sharing.clone(),
+                );
+                tasks.spawn(async move {
+                    direct.await;
                     Ok(())
                 });
                 #[cfg(target_os = "macos")]
@@ -1405,8 +1423,9 @@ impl Supervisor {
         // see the cancellation token.
         wait_for_shutdown(self.shutdown.clone()).await;
         tracing::info!("iogridd shutdown requested");
-        // Their devices hear at once that this computer is gone.
+        // Their devices hear at once that this computer is gone, and guests are out.
         self.guard.let_own_devices(false);
+        sharing.end();
         for (cancel, _) in self.build_poller.iter().chain(&self.programs) {
             let _ = cancel.send(true);
         }
