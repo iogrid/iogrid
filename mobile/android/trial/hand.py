@@ -5,14 +5,18 @@ import sys
 import time
 
 
+def shell(line):
+    return subprocess.run(["adb", "shell", line], capture_output=True, text=True, timeout=20).stdout
+
+
 def screen():
     for _ in range(4):
-        subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/look.xml"], capture_output=True, text=True, timeout=20)
-        got = subprocess.run(["adb", "shell", "cat", "/sdcard/look.xml"], capture_output=True, text=True, timeout=20).stdout
+        # Without the old one: after a look that failed, that would be shown.
+        got = shell("rm -f /sdcard/look.xml; uiautomator dump /sdcard/look.xml >/dev/null 2>&1; cat /sdcard/look.xml")
         if "<node" in got:
             return got
         time.sleep(1)
-    return ""
+    return '<node text="(the screen cannot be read)" bounds="[0,0][0,0]" />'
 
 
 def nodes():
@@ -28,7 +32,7 @@ if what == "above":  # hand.py above <word> <pixels>: a tap so far above the mid
     for words, (a, b, c, d) in nodes():
         if wanted[0] in words:
             x, y = (540, (b + d) // 2 - way) if way > 0 else (200, 200)
-            subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
+            shell(f"input tap {x} {y}")
             print("tap", x, y)
             sys.exit(0)
     sys.exit("nothing to tap above")
@@ -41,7 +45,7 @@ for _ in range(6):
         for words, (a, b, c, d) in seen:
             if any(w.lower() == want.lower() or (want.endswith("*") and want[:-1].lower() in w.lower()) for w in words):
                 if what == "tap":
-                    subprocess.run(["adb", "shell", "input", "tap", str((a + c) // 2), str((b + d) // 2)])
+                    shell(f"input tap {(a + c) // 2} {(b + d) // 2}")
                 print(what, want, (a, b, c, d))
                 sys.exit(0)
     time.sleep(1)
