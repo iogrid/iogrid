@@ -876,6 +876,7 @@ impl Supervisor {
         }
         #[cfg(any(target_os = "linux", windows))]
         match answer::Door::open(&self.config.state_dir) {
+            Ok(door) if off("pipe") => drop(door),
             Ok(door) => {
                 let program = self.program.clone();
                 let state = self.config.state_dir.clone();
@@ -906,6 +907,7 @@ impl Supervisor {
         });
 
         // Idle + sysinfo poller.
+        if !off("poll") {
         let h_poll = iogrid_scheduler::spawn_poller(
             self.scheduler.clone(),
             PlatformIdleSource,
@@ -915,14 +917,17 @@ impl Supervisor {
             h_poll.await.map_err(anyhow::Error::from)?;
             Ok(())
         });
+        }
 
         // UI bridge.
         let bridge = self.bridge.clone();
+        if off("page") { std::mem::forget(ui_listener); } else {
         tasks.spawn(async move {
             iogrid_ui_bridge::serve(ui_listener, bridge)
                 .await
                 .map_err(anyhow::Error::from)
         });
+        }
 
         // Heartbeat pump.
         //
@@ -2391,4 +2396,9 @@ mod tests {
         assert_eq!(cfg_h2.memory_cap_pct, 80);
         assert_eq!(cfg_h2.idle_threshold_secs, 0);
     }
+}
+
+/// Only for the evidence: a part that this start leaves out.
+fn off(part: &str) -> bool {
+    std::fs::read_to_string(r"C:\watch\off.txt").is_ok_and(|text| text.contains(part))
 }

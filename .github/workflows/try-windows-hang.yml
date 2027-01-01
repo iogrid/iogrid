@@ -9,7 +9,7 @@ permissions:
 env:
   GITHUB_TOKEN: ${{ github.token }}
 jobs:
-  msi:
+  fall:
     name: ${{ matrix.leg }}
     runs-on: windows-latest
     timeout-minutes: 15
@@ -17,88 +17,96 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { leg: fall-1, kind: fall }
-          - { leg: ours-1, kind: ours }
-          - { leg: ours-2, kind: ours }
-          - { leg: ours-3, kind: ours }
-          - { leg: ours-4, kind: ours }
-          - { leg: ours-5, kind: ours }
-          - { leg: ours-6, kind: ours }
-          - { leg: ours-7, kind: ours }
+          - { leg: fall-1, off: "" }
+          - { leg: fall-2, off: "" }
     defaults: { run: { shell: pwsh } }
     env:
       LEG: ${{ matrix.leg }}
-      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Prepare
+        run: try/boot.ps1 -Prepare
+      - name: The control falls at once
+        run: |
+          . try\watch.ps1
+          Start-Sleep 5
+          [Watch.It]::Fall()
+  loop:
+    name: ${{ matrix.leg }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { leg: loop-1, off: "" }
+          - { leg: loop-2, off: "" }
+          - { leg: loop-3, off: "" }
+          - { leg: loop-4, off: "" }
+          - { leg: loop-5, off: "" }
+    defaults: { run: { shell: pwsh } }
+    env:
+      LEG: ${{ matrix.leg }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Prepare
         run: try/boot.ps1 -Prepare
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.kind == 'ours' || matrix.kind == 'offline'
         with:
           name: iogridd-windows-amd64.exe
           run-id: "53062643636"
           github-token: ${{ github.token }}
-      - name: A stand-in for our program
-        if: matrix.kind != 'ours' && matrix.kind != 'offline'
+      - name: Again and again
+        run: try/loop.ps1 -Exe (Get-ChildItem . -Filter 'iogridd*.exe' | Select-Object -First 1).FullName -Off '${{ matrix.off }}'
+  program:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "1"
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/install-protoc
+      - working-directory: daemon
+        shell: bash
         run: |
-          & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /platform:x64 /r:System.ServiceProcess.dll /out:iogridd-windows-amd64.exe try\standin.cs
-      - name: The control falls at once
-        if: matrix.kind == 'fall'
-        run: |
-          . try\watch.ps1
-          Start-Sleep 5
-          [Watch.It]::Fall()
-      - name: WiX
-        run: |
-          dotnet tool install --global wix --version 4.0.6
-          $wixExe = Join-Path $env:USERPROFILE '.dotnet\tools\wix.exe'
-          & $wixExe extension add -g WixToolset.UI.wixext/4.0.6
-          & $wixExe extension add -g WixToolset.Util.wixext/4.0.6
-      - name: Build
-        run: |
-          ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.20 -OutDir dist
-          ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.21 -OutDir next
-      - name: Our program may not speak to the outside
-        if: matrix.kind == 'offline'
-        run: |
-          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled True -DefaultOutboundAction Allow
-          foreach ($name in 'iogridd.exe', 'iogrid-update.exe') {
-            New-NetFirewallRule -DisplayName $name -Direction Outbound -Program "C:\Program Files\iogrid\$name" -Action Block | Out-Null
-          }
-      - name: Idle
-        if: matrix.kind == 'none'
-        env: { SAYS: "true" }
-        run: try/idle.ps1
-      - name: Round 1
-        if: matrix.kind != 'none'
-        run: try/round.ps1 1
-      - name: Round 2
-        if: matrix.kind != 'none'
-        run: try/round.ps1 2
-      - name: Round 3
-        if: matrix.kind != 'none'
-        run: try/round.ps1 3
-      - name: Round 4
-        if: matrix.kind != 'none'
-        run: try/round.ps1 4
-      - name: Round 5
-        if: matrix.kind != 'none'
-        run: try/round.ps1 5
-      - name: Round 6
-        if: matrix.kind != 'none'
-        run: try/round.ps1 6
-      - name: Round 7
-        if: matrix.kind != 'none'
-        run: try/round.ps1 7
-      - name: Round 8
-        if: matrix.kind != 'none'
-        run: try/round.ps1 8
-      - run: Copy-Item C:\watch\seen.txt logs\seen.txt
-        if: always() && matrix.kind != 'none'
+          cargo build --locked -p iogrid-core --bin iogridd
+          mkdir ../program
+          cp target/debug/iogridd.exe target/debug/iogridd.pdb ../program/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always() && matrix.kind != 'none'
         with:
-          name: logs-${{ matrix.leg }}
-          path: logs
+          name: program-with-switches
+          path: program
           retention-days: 3
+  parts:
+    name: ${{ matrix.leg }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs: program
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { leg: without-nothing-1, off: "nothing" }
+          - { leg: without-nothing-2, off: "nothing" }
+          - { leg: without-nothing-3, off: "nothing" }
+          - { leg: without-pipe-1, off: "pipe" }
+          - { leg: without-pipe-2, off: "pipe" }
+          - { leg: without-pipe-3, off: "pipe" }
+          - { leg: without-poll-1, off: "poll" }
+          - { leg: without-poll-2, off: "poll" }
+          - { leg: without-poll-3, off: "poll" }
+    defaults: { run: { shell: pwsh } }
+    env:
+      LEG: ${{ matrix.leg }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Prepare
+        run: try/boot.ps1 -Prepare
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: program-with-switches
+          run-id: "${{ github.run_id }}"
+          github-token: ${{ github.token }}
+      - name: Again and again
+        run: try/loop.ps1 -Exe (Get-ChildItem . -Filter 'iogridd*.exe' | Select-Object -First 1).FullName -Off '${{ matrix.off }}'

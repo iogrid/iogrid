@@ -16,6 +16,9 @@ if ($Prepare) {
     Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize | Format-List | Out-String
     Get-CimInstance Win32_OperatingSystem | Select-Object Version, BuildNumber, LastBootUpTime, FreePhysicalMemory | Format-List | Out-String
     (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+    # A crash waits for nobody: what this script has set up must lie on the disk.
+    foreach ($hive in 'SOFTWARE', 'SYSTEM') { [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($hive, $true).Flush() }
+    Write-VolumeCache -DriveLetter C
     Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object RealTimeProtectionEnabled, AntivirusEnabled | Format-List | Out-String
     return
 }
