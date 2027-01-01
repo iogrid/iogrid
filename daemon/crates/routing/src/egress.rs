@@ -211,8 +211,12 @@ const GUESTS_TCP_PORTS: [u16; 17] = [
 const GUESTS_LOW_UDP_PORTS: [u16; 6] = [53, 123, 443, 500, 853, 4500];
 
 /// Services above 1023 that are only attacked from far away: databases, remote
-/// control, and those that answer with much more than they were asked.
-const GUESTS_REFUSED_UDP_PORTS: [u16; 7] = [1434, 1900, 3389, 3702, 5353, 5683, 11211];
+/// control, and those that answer with much more than they were asked. And the
+/// one port that our own exits have open (installer/linux), so that no guest
+/// reaches them and we need not tell a home where they all are.
+const GUESTS_REFUSED_UDP_PORTS: [u16; 8] =
+    [1434, 1900, 3389, 3702, 5353, 5683, 11211, OUR_EXITS_PORT];
+const OUR_EXITS_PORT: u16 = 51820;
 
 fn refused_port(port: u16) -> bool {
     port == MAIL_PORT || REFUSED_PORTS.contains(&port)
@@ -2683,7 +2687,7 @@ mod tests {
         let low_udp = [53, 123, 443, 500, 853, 4500];
         let high_udp_refused = [
             1434, 1701, 1719, 1720, 1723, 1900, 2000, 3389, 3702, 5060, 5061, 5353, 5683, 6566,
-            6667, 7070, 8554, 10080, 11211,
+            6667, 7070, 8554, 10080, 11211, 51820,
         ];
         for port in 0..=u16::MAX {
             let passes = |yes: bool| yes.then_some(()).ok_or("refused_port");

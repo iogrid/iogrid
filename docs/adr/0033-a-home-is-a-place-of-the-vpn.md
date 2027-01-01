@@ -34,15 +34,18 @@ The second one has everything that a home needs. What is missing is that it know
    and the computer itself when it waits. What is open ends with it. Our server can switch off and never on. *Pattern: fail closed.*
 4. **The guard is at the computer and has the last word.** `EgressGuard` gets a third kind, the guest, and it is the strictest one: see the
    table below. Our server asks first, and nothing relies on that.
-5. **No attack and no scan goes out.** Each guest has a limit for new connections, for those open at once, for targets that do not
-   answer, and for datagrams to somebody who has not answered yet. A page with a hundred pictures stays below them, a scan does not.
-   All guests together have one as well, because a router at home holds only a few thousand connections. *Pattern: token bucket.*
+5. **No attack and no scan goes out.** Each guest has limits, and all guests together have them as well, because a router at home
+   holds only a few thousand connections. The numbers stand below. A page with a hundred pictures stays below them, a scan does
+   not. *Pattern: token bucket.*
 6. **A home stays a home.** At most 20 Mbit/s and 100 GB in a month, and five guests, until the owner says otherwise. While the line is
-   needed in the home, guests go slower: the program watches how long a small packet takes, and when that grows, they give way.
-   *Pattern: less than best effort, as LEDBAT (RFC 6817).* It sees everybody in the home with that, not only this computer.
+   needed in the home, guests go slower. While they are active the program asks a server twice a second how long a small packet takes.
+   When that takes 30 ms longer than in quiet times, or nothing comes back, they get a third less, again and again, down to
+   16 KB/s. Otherwise it grows by a tenth a step. *Pattern: less than best effort, as LEDBAT (RFC 6817).* So it sees everybody
+   in the home, not only this computer.
 7. **Only on the home's own network and on the charger.** The network is remembered by its router (the hardware address) at the moment of the
    yes. In any other network, on a phone's hotspot and on a battery it waits, and goes on by itself when it is back. A network whose
-   router cannot be recognised is none.
+   router cannot be recognised is none. Another network is noticed at once when the computer's own address is another one or it has
+   slept, and else within 15 seconds. The owner's page says why it waits.
 8. **Where the VPN is not offered, no home is a place.** The one list of ADR 0020, point 8 (`shared/ownhome`). Here the country has to be
    known: a computer whose country we do not know does not share.
 9. **Whoever shares has the month of the VPN for nothing.** When a home of an account was there for 24 hours in the last seven days, the
@@ -63,11 +66,22 @@ computer needs nobody.
 | The home's own address and its neighbours | the guard of today (`/24`) |
 | IPv6 | the guard of today |
 | Our own server | new for guests: whatever the way they came |
-| Mail: 25, 465, 587, 2525 | 25 as today, the others new for guests |
+| The other places of our VPN | new for guests: the one port that those machines have open, 51820, is closed to every address. So no home has to be told where they all are |
+| Mail: 25, 465, 587, 2525 | 25 as today, the others new for guests. Ports for reading mail (110, 143, 993, 995) are not open either: whoever reads mail in the browser can |
 | Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for names, time, QUIC and calls over Wi-Fi |
 | Remote control (SSH, Telnet, RDP, VNC), file shares, databases | not in that list |
-| Addresses and ports on the lists of `antiabuse-svc` | the filter that is there, asked for each name and each connection |
-| A false sender, other protocols | there is no way for them: each connection goes on through a socket of the program |
+| Names and addresses on the lists of `antiabuse-svc` | the filter that is there, asked for each name and each connection. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
+| A false sender, other protocols, `ping`, packets in pieces | there is no way for them: each connection goes on through a socket of the program |
+
+**How much**, so that a scan and an attack stay small:
+
+| | One guest | All guests |
+|---|---|---|
+| New connections | 120 at once, then 10 a second | 300, then 30 |
+| Those that nobody answers | 60, then one in 4 seconds | 120, then one in 2 seconds |
+| Questions for names | 300, then 20 a second | 600, then 60 |
+| Open at the same time | 200, and 64 to one address | 1,000, and 128 to one address |
+| Datagrams to somebody who has not answered | 32, then 1,024 for each answer | |
 
 ## Who sees what
 
@@ -78,8 +92,9 @@ computer needs nobody.
 | **ioGrid** | which VPN number used which computer, from when to when, and how many bytes | what is visited: that never comes to us, and what passes through us is sealed between the two ends |
 | **A website** | the home's address | the guest's |
 
-**"Hide my address from the owner"** is the guest's choice: then the two never learn each other's address, everything goes through our server, and
-there is no way when that is not there. The app says which of the two it is.
+**"Hide my address from the owner"** will be the guest's choice: then the two never learn each other's address, everything goes through our server, and
+there is no way when that is not there. The contract says how an app does it. None does yet, so until then the page of the VPN says that the
+owner can see it.
 
 ## After a complaint
 
@@ -104,10 +119,20 @@ A letter about a line comes to its owner. Who was it?
 
 ## The routers
 
-Measured for the direct way in `e2e/vpn-direct` with made-up routers, and the same for a guest since the engine is the same: usual routers on both
-ends, or one end that gives each other end a new port, go straight. Where both ends have such a router, or datagrams are blocked, all of it
-goes through our server: every byte comes in and goes out there once, at most 25 Mbit/s for one tunnel and 400 Mbit/s for all. Sixteen busy
-tunnels fill that. A home that can only be reached through us is offered last.
+Measured for a guest with made-up routers (`TestRoutersForAGuest` in `e2e/vpn-direct`), five connections each, the first byte after about 300 ms:
+
+| The home's router | The guest in a usual Wi-Fi | Mobile, one port | Mobile with IPv6 | Mobile, a new port for everybody | No datagrams (some companies) |
+|---|---|---|---|---|---|
+| opens a port when asked (most at home) | straight | straight | straight | straight | through us |
+| does not | straight | straight | through us | through us | through us |
+| does not, and has IPv6 | straight | straight | straight | through us | through us |
+| gives a new port to everybody | through us | straight | through us | through us | through us |
+
+The owner's own devices do better in some of these cells: for them an end opens many sockets and tries many ports of the other one. For guests
+it does not, because from a home that looks like a scan, and a guest could name somebody else's address as the own one.
+
+What does not go straight goes through our server: every byte comes in and goes out there once, at most 25 Mbit/s for one tunnel and
+400 Mbit/s for all. Sixteen busy tunnels fill that. A home that can only be reached through us is offered last.
 
 ## What is not done
 

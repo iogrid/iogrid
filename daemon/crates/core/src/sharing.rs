@@ -1,7 +1,7 @@
 //! "Share my internet": the owner's yes to guests, people at the VPN who go out through this home
 //! (docs/adr/0033-a-home-is-a-place-of-the-vpn.md).
 //!
-//! The yes is a file in the state folder, and only somebody at this computer writes it ([`yes`]). In it stands the
+//! The yes is a file in the state folder, and only somebody at this computer writes it ([`Wish`]). In it stands the
 //! network in which it was said, and it counts there alone. Our server can say no and never yes. The owner's limits are
 //! in another file, so that no change of them can bring a yes back that somebody has taken away at the same moment.
 //!
@@ -93,7 +93,7 @@ impl Limits {
     }
 
     /// Keep them. Another process, or this one: they count within a second.
-    pub fn write(&self, state_dir: &Path) -> Result<(), String> {
+    fn write(&self, state_dir: &Path) -> Result<(), String> {
         if !self.fits() {
             let Self {
                 mbits,
@@ -104,9 +104,83 @@ impl Limits {
                 "1 to {mbits} Mbit/s, 1 to {month_gb} GB in a month and 1 to {guests} people are possible"
             ));
         }
-        let text = serde_json::to_vec(self).map_err(|e| e.to_string())?;
-        write_private(&state_dir.join(LIMITS), &text).map_err(|e| e.to_string())
+        let text = serde_json::to_vec(self).map_err(not_stored)?;
+        write_private(&state_dir.join(LIMITS), &text).map_err(not_stored)
     }
+}
+
+/// What the owner changes, in the page on this computer or in its command line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wish {
+    /// Yes or no.
+    pub share: Option<bool>,
+    /// See [`Limits::mbits`].
+    pub mbits: Option<u32>,
+    /// See [`Limits::month_gb`].
+    pub month_gb: Option<u32>,
+    /// See [`Limits::guests`].
+    pub guests: Option<u32>,
+}
+
+impl Wish {
+    /// What counts once it is done.
+    pub fn limits(&self, state_dir: &Path) -> Limits {
+        let was = Limits::read(state_dir);
+        Limits {
+            mbits: self.mbits.unwrap_or(was.mbits),
+            month_gb: self.month_gb.unwrap_or(was.month_gb),
+            guests: self.guests.unwrap_or(was.guests),
+        }
+    }
+
+    /// Does it: a no before all else, and the limits before a yes, because it is a yes to those. Can take a second.
+    pub fn does(&self, state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
+        if self.share == Some(false) {
+            no(state_dir).map_err(not_stored)?;
+        }
+        let limits = self.limits(state_dir);
+        if limits != Limits::read(state_dir) {
+            limits.write(state_dir)?;
+        }
+        if self.share == Some(true) {
+            yes(state_dir, senses)?;
+        }
+        Ok(())
+    }
+}
+
+fn not_stored(e: impl std::fmt::Display) -> String {
+    format!("This computer could not store what you have chosen: {e}")
+}
+
+/// What the owner says yes to. The website asks in the same words (`shareYes` in web/src/content/owner-yes.ts).
+pub fn means(limits: Limits) -> [String; 7] {
+    let Limits {
+        mbits, month_gb, ..
+    } = limits;
+    [
+        "People whom you do not know go into the internet through this computer. Websites see the address of your home, \
+         as if somebody in your home were there."
+            .into(),
+        "They reach neither this computer nor the other devices in your home, and they can send no mail. Only what a \
+         browser and ordinary apps need goes out. The program on this computer holds that, whatever anybody sends."
+            .into(),
+        format!(
+            "Together they get at most {mbits} Mbit/s and {month_gb} GB in a month, and they go slower while somebody in \
+             your home needs the line."
+        ),
+        "The address is yours, so a question about it can come to you. Write to support@iogrid.org then: for 31 days we \
+         can say which numbers of our VPN were here at that time, and we stop whoever did wrong. Nobody writes down what \
+         they visit."
+            .into(),
+        "Whether you may share your line depends on your country and your contract. You decide.".into(),
+        "It runs only in the network in which you say yes, and on a laptop only on the charger. You can stop at any \
+         time, here or on the website, and it ends at once."
+            .into(),
+        "You earn nothing with it. Once your home was there for a day within a week, a month of the VPN costs you \
+         nothing, once in 30 days."
+            .into(),
+    ]
 }
 
 /// Whether the owner shares the connection, wherever this computer is now.
@@ -123,11 +197,11 @@ fn home(state_dir: &Path) -> Option<String> {
 
 /// The owner says yes, here at this computer, for the network in which it is now. Looks at the network first, which can
 /// take a second.
-pub fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
+pub(crate) fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
     match senses.look().network {
         Network::Router(router) => {
             write_private(&state_dir.join(YES), format!("{router}\n").as_bytes())
-                .map_err(|e| e.to_string())
+                .map_err(not_stored)
         }
         Network::Phone => Err(
             "This computer goes into the internet through a phone. Your internet is shared from your home only: say yes \
@@ -143,7 +217,7 @@ pub fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
 }
 
 /// The owner says no, here or anywhere, or this computer gets another owner.
-pub fn no(state_dir: &Path) -> std::io::Result<()> {
+pub(crate) fn no(state_dir: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(state_dir.join(YES)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
