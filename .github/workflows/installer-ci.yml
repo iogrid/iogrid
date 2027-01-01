@@ -92,7 +92,7 @@ jobs:
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh \
-            installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall
+            installer/macos/vpn/*.sh installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall
 
       - name: The VPN of the Mac has the places of the iPhone
         run: |
@@ -518,7 +518,7 @@ jobs:
 
   # One package for every Mac. It is not published: without Apple's signature macOS refuses
   # to open a downloaded one. What the release gets are the two unsigned programs that go to
-  # the signing service, and mac-release.yml makes the package of them when they come back.
+  # the signing service, and that of the VPN. mac-release.yml makes the packages of them when they come back.
   macos-package:
     name: .pkg
     needs: [version, build-mac]
@@ -540,6 +540,21 @@ jobs:
         run: make -C installer/macos package VERSION="$VERSION"
       - name: Install it
         run: installer/test/mac-package.sh installer/macos/dist/iogrid.pkg
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+          cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
+      - name: The program of the VPN
+        run: installer/macos/vpn/programs.sh "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-vpn
+          path: |
+            installer/macos/vpn/dist/VPN.tar.gz
+            installer/macos/vpn/dist/VPN.tar.gz.order
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mac-programs
@@ -601,6 +616,8 @@ jobs:
             build/Mac.tar.gz
             build/iogrid.pkg
             build/iogrid.pkg.order
+            build/VPN.tar.gz
+            build/VPN.tar.gz.order
           signed-by: .github/our-macs.pub
           # Made for tests, public in this repository, used nowhere else.
           allow-key-files: |
@@ -632,6 +649,14 @@ jobs:
           path: |
             iogrid-results/iogrid.pkg
             iogrid-results/iogrid.pkg.order
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-vpn
+          path: |
+            iogrid-results/VPN.tar.gz
+            iogrid-results/VPN.tar.gz.order
           if-no-files-found: error
           retention-days: 14
 
@@ -813,11 +838,16 @@ jobs:
         with:
           name: mac-programs
           path: mac
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mac-vpn
+          path: mac
       # GitHub signs that this workflow has made it, of the commit of this tag, so that the signing service can ask for it.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             mac/Mac.tar.gz
+            mac/VPN.tar.gz
             files/iogridd.json
       - name: The Mac programs, for the signing service
         working-directory: mac
@@ -825,4 +855,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -- Mac.tar.gz >Mac.tar.gz.sha256
-          gh release upload "$GITHUB_REF_NAME" Mac.tar.gz Mac.tar.gz.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" Mac.tar.gz Mac.tar.gz.sha256 VPN.tar.gz VPN.tar.gz.order --repo "$GITHUB_REPOSITORY" --clobber

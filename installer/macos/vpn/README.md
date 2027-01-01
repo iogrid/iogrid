@@ -7,6 +7,7 @@ part of it, so such a Mac does nothing for others.
 | File | What it is |
 |---|---|
 | `Makefile` | makes the program of both kinds of Mac one file, then the package, and for each what the signing service has to know |
+| `programs.sh` | builds the program of a release out of `vpn/` and leaves it for the signing service. `installer-ci.yml` runs it |
 | `scripts/postinstall` | starts the service, and the sign for the person at the screen |
 | `uninstall` | takes all of it away again. The menu calls it too |
 | `stand-in.swift` | answers the menu as the service does, and changes nobody's connection. For trials and tests |

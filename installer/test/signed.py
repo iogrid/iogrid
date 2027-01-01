@@ -654,7 +654,8 @@ def builders():
                 assert not runs("publish", event, ref, **well | {name: "skipped"}), f"published without {name}"
     assert [name for name, job in jobs.items() if "IOGRID_API_KEY" in json.dumps(job)] == ["mac"]
     # The list says to a computer with Linux what the programs of this version are (docs/adr/0029).
-    states(jobs["publish"], ["mac/Mac.tar.gz", "files/iogridd.json"], 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz')
+    given = 'gh release upload "$GITHUB_REF_NAME" Mac.tar.gz Mac.tar.gz.sha256 VPN.tar.gz VPN.tar.gz.order '
+    states(jobs["publish"], ["mac/Mac.tar.gz", "mac/VPN.tar.gz", "files/iogridd.json"], given)
     assert [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})] == ["publish"]
     assert jobs["e2e-mac"]["needs"] == "build-mac" and "build-mac" in jobs["macos-package"]["needs"]
     # What a release is built from comes with its checksum from Cargo.lock, and not out of a cache that other jobs have written.
@@ -662,7 +663,7 @@ def builders():
         kept = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache")]
         assert all(step.get("if") == "github.ref_type != 'tag'" for step in kept), f"{name} takes a cache for a release"
     assert any(step.get("uses", "").startswith("actions/cache") for step in jobs["build-mac"]["steps"])
-    for step in (step for name in ("phone", "build", "build-mac") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
+    for step in (step for name in ("phone", "build", "build-mac", "macos-package") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
         assert step["uses"].startswith("actions/setup-java@") and "cache" not in step["with"] or step["with"].get("cache") == "${{ github.ref_type != 'tag' }}", step
     # A tag on a commit that is not on main stops in the first job, before anything could be published.
     first = jobs["version"]["steps"]
@@ -686,6 +687,8 @@ def builders():
     assert given == programs | gives(jobs["macos-package"]["steps"])
     back = {Path(line).name for line in steps[order]["with"]["results"].split()}
     assert back == set().union(*given.values())
+    taken = {step["with"]["name"] for step in jobs["publish"]["steps"] if step.get("with", {}).get("path") == "mac"}
+    assert set().union(*(given[name] for name in taken)) == {"Mac.tar.gz", "VPN.tar.gz", "VPN.tar.gz.order"}
     print("passed: installer-ci.yml has the files of a release from one of two ways, and orders none for a pull request")
 
 
