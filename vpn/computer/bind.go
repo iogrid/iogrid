@@ -24,6 +24,8 @@ type control func(network, address string, c syscall.RawConn) error
 // looks who it is from.
 type outside struct {
 	wears atomic.Pointer[disguise]
+	// sent is what WireGuard wanted to send, in bytes, also where the system has refused it: no answer comes to that either.
+	sent atomic.Uint64
 
 	mu     sync.Mutex
 	tie    control
@@ -114,6 +116,9 @@ func (o *outside) Send(messages [][]byte, to conn.Endpoint) error {
 	at, ok := to.(end)
 	if !ok {
 		return conn.ErrWrongEndpointType
+	}
+	for _, message := range messages {
+		o.sent.Add(uint64(len(message)))
 	}
 	o.mu.Lock()
 	c := o.v4

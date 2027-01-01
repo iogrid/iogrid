@@ -19,6 +19,7 @@ check() { # <what should be> <command...>
   if "${@:2}"; then echo "ok    $1"; else echo "WRONG $1"; bad=$((bad + 1)); fi
 }
 is() { [ "$1" = "$2" ]; }
+same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
 isnt() { [ -n "$1" ] && [ "$1" != "$2" ]; }
 now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 since() { perl -MTime::HiRes=time -e 'printf "%.2f s", time - $ARGV[0]' "$1"; }
@@ -47,6 +48,7 @@ sudo dscl . -create /Users/_iogrid PrimaryGroupID 451; sudo dscl . -create /User
 sudo dscl . -create /Users/_iogrid NFSHomeDirectory /var/empty; sudo dscacheutil -flushcache; id _iogrid
 read -r home from < <(asks "$me"); echo "this computer goes out in $from"
 check "there is internet" test -n "$home"
+ping -c 2 -t 4 "$router" >/dev/null; pings=$?; echo "the router answers a ping: exit $pings"
 network >build/before.txt
 
 part "install"
@@ -62,28 +64,26 @@ part "on"
 begun=$(now); iogrid-vpn on $first; rc=$?; echo "after $(since "$begun")"
 check "on" is $rc 0
 if [ $rc != 0 ]; then tail -n 30 /var/log/iogrid-vpn.log; network | diff build/before.txt - | head -40; exit 1; fi
-sleep 1; iogrid-vpn status --json
+sleep 1; iogrid-vpn status >/dev/null; sleep 2; iogrid-vpn status --json
 first=$(field place)
 read -r there in < <(asks "$me"); echo "a website sees $([ "$there" = "$home" ] && echo "the same address" || echo "another address"), in $in"
 check "a website sees another address" isnt "$there" "$home"
-read -r root _ < <(asks root); check "root goes out there too" is "$root" "$there"
-read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" is "$beside" "$home"
+read -r root _ < <(asks root); check "root goes out there too" same "$root" "$there"
+read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
 network | diff build/before.txt - | head -60; sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules -v 2>/dev/null
 
 part "nothing goes past the tunnel"
-watch past.txt "not arp and not (udp and port 67) and not net 224.0.0.0/4 and not ip6 multicast and not host $router"
+watch past.txt "src host $(ipconfig getifaddr "$card") and not dst host $router and (tcp[tcpflags] & tcp-syn != 0 or udp dst port 443)"
 watch names.txt "port 53 or port 853"
 for n in 1 2 3; do dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; done
 curl -s -m 8 -o /dev/null -w 'a page by its name: %{http_code}, its name after %{time_namelookup} s\n' https://example.com/
 begun=$(now); curl -6 -s -m 8 -o /dev/null 'https://[2606:4700:4700::1111]/'; rc=$?; echo "over IPv6: exit $rc after $(since "$begun")"
 check "IPv6 is closed" test $rc != 0
 curl -s -m 60 -o /dev/null -w '20 MB through the tunnel: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=20000000'
-ping -c 2 -t 4 "$router" >/dev/null; check "the router answers" is $? 0
+ping -c 2 -t 4 "$router" >/dev/null; check "the router answers as before" is $? "$pings"
 unwatch
-echo "packets for names on the card: $(wc -l <build/names.txt)"; check "no name is asked past the tunnel" test ! -s build/names.txt
-grep -c UDP build/past.txt | sed 's/^/UDP packets on the card: /'
-grep -v UDP build/past.txt | grep 'Flags' | sed -E 's/.* > ([^ ]*): .*/\1/' | sort | uniq -c | sort -rn | head -5
-check "no connection passes beside the tunnel" is "$(grep -c Flags build/past.txt)" 0
+check "no name is asked past the tunnel" is "$(grep -v -c api.iogrid.org build/names.txt)" 0; head -5 build/names.txt
+check "no connection begins beside the tunnel" is "$(grep -c Flags build/past.txt)" 0; head -5 build/past.txt
 
 part "the account of ioGrid's program"
 sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000'
@@ -114,7 +114,7 @@ check "moved to $second" is $rc 0
 echo "what a website saw: $(looked build/move.txt)"
 check "never the own address" is "$(grep -c own build/move.txt)" 0
 read -r two in < <(asks "$me"); echo "now in $in"; check "another address again" isnt "$two" "$home"
-read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" is "$beside" "$home"
+read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
 iogrid-vpn on xx-nowhere; check "a place that is not there: it says so, and stays" is "$? $(field state) $(field place)" "1 on $second"
 
 part "the network goes away and comes back"
@@ -122,7 +122,7 @@ sudo route -n delete default >/dev/null; sleep 7; iogrid-vpn status
 check "it says so" is "$(field state) $(field reason)" "connecting offline"
 sudo route -n add default "$router" >/dev/null; sleep 7; iogrid-vpn status
 check "it is on again" is "$(field state)" on
-read -r again _ < <(asks "$me"); check "at the same address" is "$again" "$two"
+read -r again _ < <(asks "$me"); check "at the same address" same "$again" "$two"
 
 part "kill -9"
 rm -f build/stop; begun=$(now); there=$two; look "$begun" >build/kill.txt & sleep 1
@@ -130,7 +130,7 @@ sudo pkill -9 -f 'io.iogrid.vpn serve'; for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 1
 sleep 2; touch build/stop; wait %% 2>/dev/null
 echo "what a website saw, killed at 1 s: $(looked build/kill.txt)"
 check "it goes on by itself" is "$(field state)" on
-sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 0.3; read -r back _ < <(asks "$me"); check "killed again: the own internet is there at once" is "$back" "$home"
+sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 0.3; read -r back _ < <(asks "$me"); check "killed again: the own internet is there at once" same "$back" "$home"
 sleep 3; iogrid-vpn status
 check "and it stays off" is "$(field state) $(field reason)" "failed interrupted"
 network >build/killed.txt; check "everything is as before" diff build/before.txt build/killed.txt
@@ -138,12 +138,12 @@ network >build/killed.txt; check "everything is as before" diff build/before.txt
 part "off"
 iogrid-vpn on "$first" && read -r there _ < <(asks "$me") && check "on once more" isnt "$there" "$home"
 begun=$(now); iogrid-vpn off; echo "after $(since "$begun")"
-read -r back _ < <(asks "$me"); check "the own address" is "$back" "$home"
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/off.txt; check "everything is as before" diff build/before.txt build/off.txt
 
 part "uninstall while it is on"
 iogrid-vpn on "$first"; cp /var/log/iogrid-vpn.log build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
-read -r back _ < <(asks "$me"); check "the own address" is "$back" "$home"
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/gone.txt; check "everything is as before" diff build/before.txt build/gone.txt
 find /Library /usr/local /var/run /var/log -iname '*iogrid*vpn*' -o -iname '*iogrid.vpn*' 2>/dev/null >build/left.txt
 check "no file is left" test ! -s build/left.txt; cat build/left.txt

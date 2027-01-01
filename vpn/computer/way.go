@@ -102,7 +102,9 @@ func (w *way) counters() counters {
 	if err != nil {
 		return counters{}
 	}
-	return read(text)
+	c := read(text)
+	c.sent = w.out.sent.Load()
+	return c
 }
 
 // move goes out at another card: new sockets, and a word to the other end so that it knows the new address.

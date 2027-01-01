@@ -120,18 +120,9 @@ func (m *mac) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	return t, nil
 }
 
-// halves are the whole internet in parts. The tunnels take turns with larger and smaller ones, so the routes of the next
-// tunnel can stand beside those of the one before.
-func halves(turn int) (v4, v6 []string) {
-	if turn%2 == 1 {
-		return []string{"0.0.0.0/1", "128.0.0.0/1"}, []string{"::/1", "8000::/1"}
-	}
-	return []string{"0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2"}, []string{"::/2", "4000::/2", "8000::/2", "c000::/2"}
-}
-
 func lead(how, tunnel string, turn int) error {
 	var all error
-	v4, v6 := halves(turn)
+	v4, v6 := parts(turn)
 	for _, part := range v4 {
 		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet", part, "-interface", tunnel))
 	}
@@ -168,8 +159,9 @@ func (m *mac) holds(r routes) bool {
 		return false
 	}
 	// One address in each part. To "connect" like this sends nothing; the system only chooses the way.
-	for _, to := range []string{"1.1.1.1:53", "65.0.0.1:53", "129.0.0.1:53", "193.0.0.1:53"} {
-		c, err := net.Dial("udp4", to)
+	v4, _ := parts(r.turn)
+	for _, part := range v4 {
+		c, err := net.Dial("udp4", netip.AddrPortFrom(netip.MustParsePrefix(part).Addr().Next(), 53).String())
 		if err != nil {
 			return false
 		}

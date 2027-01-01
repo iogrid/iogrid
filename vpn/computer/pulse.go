@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// counters are WireGuard's own, out of the text in which it gives them.
+// counters are WireGuard's own, out of the text in which it gives them; what is sent is counted in bind.go.
 type counters struct {
 	received, sent uint64
 	// shaken: the other side has proved who it is.
@@ -20,8 +20,6 @@ func read(text string) (c counters) {
 		switch name {
 		case "rx_bytes":
 			c.received += n
-		case "tx_bytes":
-			c.sent += n
 		case "last_handshake_time_sec":
 			c.shaken = c.shaken || n > 0
 		}
