@@ -181,7 +181,11 @@ func (m *mac) take(r routes) error {
 	if err := m.put(rules); err != nil {
 		return err
 	}
-	if m.names == nil || m.names.hasEnded() {
+	if m.names != nil && !areNamesThere() {
+		m.names.end()
+		m.names = nil
+	}
+	if m.names == nil {
 		if m.names, err = holdNames(); err != nil {
 			return err
 		}
@@ -203,7 +207,7 @@ func (m *mac) holds(r routes) bool {
 		return false
 	}
 	rules, err := rulesFor(r, all)
-	if err != nil || rules != m.rules || m.names == nil || m.names.hasEnded() || !leads(r, all) {
+	if err != nil || rules != m.rules || m.names == nil || !areNamesThere() || !leads(r, all) {
 		return false
 	}
 	stands, err := standing()
@@ -523,10 +527,17 @@ type held struct {
 	ended chan struct{}
 }
 
+const names = "State:/Network/Service/io.iogrid.vpn/DNS"
+
+// areNamesThere: the entry goes with the program that holds it, and any other program of the system can take it away.
+func areNamesThere() bool {
+	said, _ := output("show "+names+"\n", "/usr/sbin/scutil")
+	return strings.Contains(said, nameServers[0].String())
+}
+
 // holdNames sends all questions for names to the name servers in the tunnel. An entry for every name ("") comes before the
 // name servers of the network, and those stay as they are.
 func holdNames() (*held, error) {
-	const key = "State:/Network/Service/io.iogrid.vpn/DNS"
 	servers := make([]string, len(nameServers))
 	for i, s := range nameServers {
 		servers[i] = s.String()
@@ -545,28 +556,19 @@ func holdNames() (*held, error) {
 		close(h.ended)
 	}()
 	if _, err := fmt.Fprintf(in, "open\nd.init\nd.add ServerAddresses * %s\nd.add SupplementalMatchDomains * \"\"\nadd %s temporary\n",
-		strings.Join(servers, " "), key); err != nil {
+		strings.Join(servers, " "), names); err != nil {
 		h.end()
 		return nil, err
 	}
 	// Until it stands, questions would still go past the tunnel.
 	for range 40 {
-		if said, _ := output("show "+key+"\n", "/usr/sbin/scutil"); strings.Contains(said, servers[0]) {
+		if areNamesThere() {
 			return h, nil
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 	h.end()
 	return nil, errors.New("the name servers are not taken")
-}
-
-func (h *held) hasEnded() bool {
-	select {
-	case <-h.ended:
-		return true
-	default:
-		return false
-	}
 }
 
 func (h *held) end() {
