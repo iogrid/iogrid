@@ -43,6 +43,8 @@ type Computer struct {
 	Ask func(ctx context.Context, line []byte) ([]byte, error)
 	// Here is roughly where it is, in degrees.
 	Here func() (north, east float64, isKnown bool)
+	// Earn is nil where no part can be added. Then the page leads to the website.
+	Earn *Earning
 }
 
 // This is the computer that we are on.
@@ -55,6 +57,7 @@ func This() Computer {
 //	GET  /        the page, and its files beside it
 //	POST /ask     one line of the contract; the answer is that of the service, or {"error":"silent"} where there is none
 //	GET  /here    {"north":47.4,"east":8.5}, or {} when it is not known
+//	GET, POST /earn   the parts with which a computer earns, docs/contracts/earn-computer-v1.md; {} without them
 //
 // It does not look at who asks. A window hands the requests over inside the program; a server needs a door before it.
 func Panel(c Computer) http.Handler {
@@ -81,6 +84,8 @@ func Panel(c Computer) http.Handler {
 		}
 		say(w, at)
 	})
+	all.HandleFunc("GET /earn", c.Earn.serve)
+	all.HandleFunc("POST /earn", c.Earn.serve)
 	all.HandleFunc("POST /ask", func(w http.ResponseWriter, r *http.Request) {
 		line, err := io.ReadAll(io.LimitReader(r.Body, mostLine+1))
 		if err != nil || len(line) > mostLine || !json.Valid(line) {

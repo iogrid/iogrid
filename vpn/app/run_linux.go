@@ -28,7 +28,6 @@ const (
 	ownPath   = dbus.ObjectPath("/org/iogrid/vpn")
 	programs  = "org.freedesktop.Application"
 	mostLast  = 5 // places in the menu
-	earnPage  = "https://iogrid.org/providers"
 	signIn    = computer.Problem("sign_in")
 	signInWeb = "http://captive.apple.com/hotspot-detect.html" // a network that wants a sign-in answers it with its own page
 )
@@ -69,7 +68,9 @@ func Run(onlySign bool) error {
 	if err != nil {
 		return err
 	}
-	a := newAgent(This(), filepath.Join(homeOr("XDG_STATE_HOME", ".local/state"), "iogrid-vpn", "places"))
+	this := This()
+	this.Earn = earning()
+	a := newAgent(this, filepath.Join(homeOr("XDG_STATE_HOME", ".local/state"), "iogrid-vpn", "places"))
 	a.stop, a.show = stop, browseAlone
 
 	bus, err := session()
@@ -107,7 +108,7 @@ func Run(onlySign bool) error {
 			switch isNew, isGone := replaced(self); {
 			case isGone:
 				return nil
-			case isNew && !a.door.isOpen():
+			case isNew && !a.door.isOpen() && !this.Earn.IsBusy():
 				_ = bus.Close()
 				return syscall.Exec(self, []string{self, "--sign"}, os.Environ()) //nolint:gosec // this program itself, after an update
 			}
@@ -119,7 +120,7 @@ func newAgent(c Computer, memory string) *agent {
 	a := &agent{c: c, memory: memory, last: recall(memory), poke: make(chan struct{}, 1), stop: func() {},
 		show: func(string) error { return nil }, tell: func(_, words string) { log.Print(words) }}
 	// What the page hears, the sign knows at once.
-	a.door = newDoor(Panel(Computer{Here: c.Here, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
+	a.door = newDoor(Panel(Computer{Here: c.Here, Earn: c.Earn, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
 		n := a.number()
 		answer, err := c.Ask(ctx, line)
 		if s := statusIn(answer); err == nil && s != nil {
@@ -417,7 +418,7 @@ func (a *agent) menu() []entry {
 		entry{id: "places", words: "Choose a place…", do: func() { _ = a.open("#places") }},
 		entry{id: "line 2"},
 		entry{id: "panel", words: "Show ioGrid VPN", do: func() { _ = a.open("") }},
-		entry{id: "earn", words: "Earn with this computer", do: func() { _ = browse(earnPage) }})
+		entry{id: "earn", words: "Earn with this computer", do: func() { _ = a.open("#earn") }})
 	if a.isOn {
 		return append(all, entry{id: "off and quit", words: "Switch off and quit", do: a.quit})
 	}
