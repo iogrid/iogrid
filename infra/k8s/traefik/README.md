@@ -129,6 +129,11 @@ or one IPv6 network (/64):
 
 `infra/k8s/base/identity-svc/configmap.yaml` sets `MAGIC_LINK_UNKNOWN_IP_PER_HOUR` to 3000.
 
+vpn-svc counts two more things by the line of the internet, which for IPv6 is a whole /56 there: tries to join a device to an account, ten
+at once and then one in six seconds, and ten times as many for all without an address; and the hours in which a home was there for
+others (ADR 0033, decision 9). Without an address no hour counts for anybody, so nobody gets a free month for sharing until the
+entry passes it on.
+
 The common limits are for an entry that does not pass the address on. With one
 that does, every caller has a limit of its own.
 

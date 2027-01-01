@@ -62,7 +62,7 @@ func TestNoCustomerStandsInTheLog(t *testing.T) {
 	v := &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{
 		aNumber: {customer.String(), customer.String(), "SUBSCRIPTION_TIER_FREE"}, "nobody's": {"", "", ""},
 	}}
-	if err := Mount(r, st, logger, v, nil); err != nil {
+	if err := Mount(r, st, logger, v, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	MountHomes(r, st, v, Homes{}, logger)

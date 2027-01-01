@@ -5,7 +5,7 @@ import { NO_VALUE_TODAY } from "@/content/owner-yes";
 import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
-import { androidVpnDownloadUrl, apiUrl, linuxVpnHasSign, macVpnDownloadUrl, vpnContainerFolderUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { androidVpnDownloadUrl, apiUrl, homesArePlaces, linuxVpnHasSign, macVpnDownloadUrl, vpnContainerFolderUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { whoIsHere } from "@/lib/has-session";
 import { all, deviceOf, LINUX_PAGE, LINUX_STEPS, WHO_SEES_WHAT } from "@/lib/vpn";
 import { AndroidSteps } from "@/outside/android-steps";
@@ -41,6 +41,7 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
  */
 export default async function VpnPage({ searchParams }: { searchParams: Promise<{ on?: string | string[] }> }) {
   const mac = macVpnDownloadUrl();
+  const homes = homesArePlaces();
   const windows = windowsVpnDownloadUrl();
   const android = androidVpnDownloadUrl();
   const containers = vpnContainerFolderUrl();
@@ -132,7 +133,11 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
 
         <section className="sec" id="places">
           <h2 className="h1">Where to?</h2>
-          <WhoNeedsWhich>Each of these places is a data center today, and the computers in it are ioGrid’s own.</WhoNeedsWhich>
+          <WhoNeedsWhich>
+            {homes
+              ? "Each of these places is a data center, and the computers in it are ioGrid’s own. In some countries the iPhone app also has homes of people who share their connection."
+              : "Each of these places is a data center today, and the computers in it are ioGrid’s own."}
+          </WhoNeedsWhich>
           <PlaceList />
         </section>
       </LivePlaces>
@@ -147,7 +152,11 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
             />
             <Row
               title="Whose computer that is"
-              more="Today they are ioGrid’s own, in data centers. Later there are also homes of people who share their connection, each only after a yes of its owner."
+              more={
+                homes
+                  ? "In a city they are ioGrid’s own, in data centers. A home belongs to somebody who shares their connection and has said yes to it. It sees which servers you reach. The iPhone app keeps your address from it."
+                  : "Today they are ioGrid’s own, in data centers. Later there are also homes of people who share their connection, each only after a yes of its owner."
+              }
             />
             <Row title="Your internet provider, or the WLAN of a hotel" more="They see that you use a VPN, and not what you open." />
             <Row title="ioGrid" more="It knows a number and no name, and counts how much goes through, not what.">

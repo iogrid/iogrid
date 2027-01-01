@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
-import { EXITS_ARE } from "@/content/products";
+import { exitsAre } from "@/content/products";
+import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid VPN for iPhone and Android: what it knows about you" },
@@ -9,6 +10,7 @@ export const metadata: Metadata = {
 
 /** The privacy address of both apps (mobile/iphone, mobile/android) at the stores. Every sentence has to hold for what runs. */
 export default function MobilePrivacyPage() {
+  const homes = homesArePlaces();
   return (
     <LegalPage title="ioGrid VPN for iPhone and Android: what it knows about you" lastUpdated="2027-01-02">
       <h2>In short</h2>
@@ -59,10 +61,18 @@ export default function MobilePrivacyPage() {
       <h2>What others see</h2>
       <ul>
         <li>
-          <strong>The computer that you go out through</strong> is {EXITS_ARE} It sees the address of your internet
+          <strong>The computer that you go out through</strong> is {exitsAre(homes)} It sees the address of your internet
           connection and which servers you reach, as your internet provider does without a VPN.
           What you read and write on websites with a lock stays closed to it.
         </li>
+        {homes ? (
+          <li>
+            <strong>If you choose a home,</strong> what you send goes through our server first, which has no key to
+            open it. So that home sees which servers you reach, but not the address of your internet connection. The
+            names that your iPhone looks up go past it encrypted, but the name of a website can still be seen when your
+            browser does not hide it.
+          </li>
+        ) : null}
         <li>
           <strong>The name servers</strong> that the app asks through the VPN see which names are looked up, with the
           address of the computer and not with yours: Cloudflare, or AdGuard or Quad9 when you have something blocked.

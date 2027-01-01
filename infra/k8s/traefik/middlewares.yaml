@@ -104,6 +104,7 @@ spec:
       Forwarded: ""
       True-Client-Ip: ""
       Cf-Connecting-Ip: ""
+      X-Real-Ip: ""
       X-Iogrid-From-Outside: "1"
 
 ---

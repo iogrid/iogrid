@@ -52,7 +52,7 @@ second key's place, the way through two countries and the disguise), the shape o
 (`../iphone/Common/land.bin`, `zones.txt`).
 
 Written a second time, in Kotlin: the driver, the movement of the globe, the texts. Who changes one of these on the iPhone looks here
-too. `engine/main.go` stands beside `api-apple.go` for the same reason: that one speaks Apple's language.
+too. `engine/main.go` stands beside `api/api-apple.go` for the same reason: that one speaks Apple's language.
 
 ## Building
 

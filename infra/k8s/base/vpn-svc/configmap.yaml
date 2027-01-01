@@ -25,3 +25,6 @@ data:
   VPN_DIRECT: "off"
   # Homes whose owners share their internet are places of the VPN for others (ADR 0033). Only together with VPN_DIRECT.
   VPN_HOMES: "off"
+  # Whose computers may be such a home: ids of accounts with commas, or all for everybody's. Empty: nobody's. All others
+  # read on the website what they read while homes are off.
+  VPN_HOMES_OF: ""
