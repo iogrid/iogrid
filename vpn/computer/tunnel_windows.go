@@ -47,11 +47,11 @@ func newCard() (*tun.NativeTun, error) {
 // after that moment. One that it had no room for is never counted: so a while without any movement is enough too. False is
 // when not all came back.
 func settle(ours winipcfg.LUID, in uint64) bool {
-	// Windows also keeps what a program has not read yet, for up to two seconds (measured), or until its connection ends.
-	// Without the address no new one begins.
+	// Windows also keeps what a program has not read yet, for up to two seconds, or until its connection ends. That has to be
+	// before the address goes: afterwards Windows refuses it (317). Measured.
 	all, _ := addresses(ours)
-	_ = ours.FlushIPAddresses(windows.AF_INET)
 	hangUp(all)
+	_ = ours.FlushIPAddresses(windows.AF_INET)
 	var last uint64
 	for moved := time.Now(); time.Since(moved) < 2*time.Second; time.Sleep(10 * time.Millisecond) {
 		row, err := ours.Interface()
