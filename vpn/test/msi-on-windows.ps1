@@ -92,6 +92,7 @@ $port = 8765
 $from = "http://127.0.0.1:$port"
 New-Item -ItemType Directory -Force "$dir\site\latest" | Out-Null
 Copy-Item "$here\installer\install-vpn.ps1" "$dir\site\vpn-win"
+Set-Content "$dir\site\updated" "Set-Content '$dir\updated.txt' yes" -Encoding Ascii
 function Offer($package, $sum = (Get-FileHash $package).Hash.ToLower()) {
     Copy-Item $package "$dir\site\latest\iogrid-vpn-windows-x64.msi"
     Set-Content "$dir\site\latest\iogrid-vpn-windows-x64.msi.sha256" "$sum  iogrid-vpn-windows-x64.msi" -Encoding Ascii
@@ -113,8 +114,27 @@ $site = Start-Job -ArgumentList "$dir\site", "$from/" -ScriptBlock {
     }
 }
 $env:IOGRID_RELEASE_URL = $from
-function Line_ { InShell '-Command', "iwr -useb $from/vpn-win | iex" }
+# As a person types it into a window that is open. In the command line of a new process a scanner for viruses may refuse the
+# same words, and Windows PowerShell then hides the refusal and runs something else.
+Set-Content "$dir\line.ps1" "iwr -useb $from/vpn-win | iex" -Encoding Ascii
+function Line_ { InShell '-File', "$dir\line.ps1" }
+# What a program hears that starts it that way, as the button "Update ioGrid" does.
+function Order($when) {
+    $s = Get-MpComputerStatus -ErrorAction SilentlyContinue; $began = Get-Date
+    Say "LOOK Defender ${when}: live $($s.RealTimeProtectionEnabled), its list of $($s.AntivirusSignatureLastUpdated)"
+    foreach ($words in "iwr -useb $from/updated | iex", 'exit 0; iwr -useb https://iogrid.org/install/win | iex') {
+        $i = New-Object Diagnostics.ProcessStartInfo $shell, "-NoProfile -ExecutionPolicy Bypass -Command `"$words`""
+        $i.UseShellExecute = $false
+        $said = try { $p = [Diagnostics.Process]::Start($i); $p.WaitForExit(); "starts, and ends with $($p.ExitCode)" } catch { "does not start: $($_.Exception.GetBaseException().Message)" }
+        Say "LOOK '$words' $said"
+    }
+    Start-Sleep 3
+    Show (Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $began; Id = 1006, 1007, 1116, 1117, 1121 } -ErrorAction SilentlyContinue |
+            ForEach-Object { "$($_.Id) $(($_.Message -replace '\s+', ' ') -replace '^(.{900}).*', '$1')" })
+    Remove-Item "$dir\updated.txt" -ErrorAction SilentlyContinue
+}
 Start-Sleep 3
+Order 'as Windows came'
 Offer $old ('0' * 64)
 $r = Line_
 Check 'a wrong checksum: nothing is installed' ($r.code -ne 0 -and "$($r.lines)" -match 'checksum is wrong' -and (NothingLeft)); Show $r.lines
@@ -182,6 +202,8 @@ Stage 'msi-away' 300 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
 Check 'the own internet is back' ((Seen).ip -eq $at.ip)
+Show (Update-MpSignature 2>&1)
+Order 'with its newest list'
 Stop-Job $site; Remove-Job $site -Force
 
 Part 'pictures'

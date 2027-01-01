@@ -339,15 +339,16 @@ switch ($Stage) {
         } else { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
         Check 'it is closed' ([bool](Within 10 { (Front) -notmatch 'publisher|protected' }))
     }
-    'msi-old' { # the button would bring the real ioGrid, so it gets other words
-        Open_ "UPDATECOMMAND=`"Set-Content $dir\updated.txt yes`""
+    'msi-old' { # the button would bring the real ioGrid, so its command gets another address
+        Open_ 'UPDATECOMMAND="iwr -useb http://127.0.0.1:8765/updated | iex"'
         Check 'beside an older ioGrid: "Update ioGrid first"' (Page 'Update ioGrid first' 60)
         Say "its words: $(Words)"
         PictureOf 'msi-old' (Page_)
         Button 'Update ioGrid' | Out-Null
         Check 'its button opens the window that updates' ([bool](Within 40 { Test-Path "$dir\updated.txt" }))
         Check 'and the installer is closed' ([bool](Within 20 { -not (Page_) }))
-        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*updated.txt*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        $h = [Hand]::GetForegroundWindow(); Say "LOOK what lies in front then: $(Front)"; PictureOf 'msi-old-after' $h
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*8765/updated*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
     }
     'msi-first' {
         Open_

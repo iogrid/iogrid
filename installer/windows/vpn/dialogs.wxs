@@ -46,8 +46,9 @@
 
             <Dialog Id="OldDlg" Width="370" Height="270" Title="[ProductName]">
                 <Control Id="Update" Type="PushButton" X="212" Y="243" Width="84" Height="17" Default="yes" Text="&amp;Update ioGrid">
-                    <Publish Event="DoAction" Value="UpdateIogrid" Order="1"/>
-                    <Publish Event="EndDialog" Value="Exit" Order="2"/>
+                    <Publish Property="POWERSHELL" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" Order="1"/>
+                    <Publish Event="DoAction" Value="UpdateIogrid" Order="2"/>
+                    <Publish Event="EndDialog" Value="Exit" Order="3"/>
                 </Control>
                 <Control Id="Close" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Close">
                     <Publish Event="EndDialog" Value="Exit"/>
@@ -134,9 +135,10 @@
         </UI>
         <UIRef Id="WixUI_Common"/>
 
-        <!-- Both as the person who sits there. The command asks for the rights itself. -->
-        <CustomAction Id="UpdateIogrid" Directory="System64Folder" Impersonate="yes" Return="asyncNoWait"
-                      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NoExit -ExecutionPolicy Bypass -Command &quot;[UPDATECOMMAND]&quot;"/>
+        <!-- Both as the person who sits there. The command asks for the rights itself. Its page comes before Windows Installer
+             knows any folder (error 2732 for an action with Directory), so its program stands in a property. -->
+        <CustomAction Id="UpdateIogrid" Property="POWERSHELL" Impersonate="yes" Return="asyncNoWait"
+                      ExeCommand="-NoProfile -NoExit -ExecutionPolicy Bypass -Command &quot;[UPDATECOMMAND]&quot;"/>
         <CustomAction Id="OpenSwitch" Directory="INSTALLDIR" Impersonate="yes" Return="asyncNoWait"
                       ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot;"/>
     </Fragment>
