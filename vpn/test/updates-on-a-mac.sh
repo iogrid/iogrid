@@ -253,10 +253,11 @@ newest $now; rm build/www/slow; iogrid-vpn off; check "it goes off on a full dis
 serves STOP; sudo hdiutil detach -quiet -force "$mine"; serves KILL
 check "the disk is its own again, and it runs" within 10 runs "$now off"
 
-# Root removes no file that is locked, and here is one in the app. And a link to one that is not ours.
+# macOS removes no file that is locked, also for root, and here is one in the app. (Its rm unlocks it first, so that one
+# proves nothing.) And a link to one that is not ours.
 lock() {
   sudo touch $app/Contents/locked; sudo chflags uchg $app/Contents/locked
-  check "a file in the app is locked, also for root" not sudo rm -f $app/Contents/locked
+  check "a file in the app is locked, also for root" not sudo perl -e 'exit !unlink shift' $app/Contents/locked
   touch build/far; chflags uchg build/far; sudo ln -s "$PWD/build/far" $app/Contents/far
 }
 far_is_locked() { check "what a link in the app leads to is still locked" is "$(stat -f %Sf build/far)" uchg; }

@@ -31,8 +31,6 @@ pkgutil --forget io.iogrid.vpn >/dev/null 2>&1 || true
 
 # The sign at the top of the screen and its app are also those of the whole ioGrid. The last one takes them along.
 [ ! -e /Library/LaunchDaemons/org.iogrid.daemon.plist ] || exit 0
-# A file that somebody has locked in there is locked for root too.
-chflags -R nouchg,noschg,nouappnd,nosappnd /Applications/iogridd.app 2>/dev/null || true
 rm -rf /Applications/iogridd.app
 signs=
 for home in /Users/*; do
