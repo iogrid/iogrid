@@ -253,14 +253,14 @@ checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port
 signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; sudo pfctl -X "$wants" 2>/dev/null; }
 page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
 falls_silent() { printf '%s\n' "block drop on $card inet proto { tcp udp } all" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
+named() { for ((n = 0; n < 30; n++)); do read -r got _ < <(asks "$me" 3); [ -n "$got" ] && break; sleep 0.3; done; }
 comes_out() { # a website sees another address, and how long that takes, with its name and without one
-  local begun n got
+  local begun n got waited
   begun=$(now)
   for ((n = 0; n < 30; n++)); do got=$(curl -s -m 3 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}'); [ -n "$got" ] && break; sleep 0.3; done
-  echo "without a name after $(since "$begun")"
-  for ((n = 0; n < 30; n++)); do read -r got _ < <(asks "$me" 3); [ -n "$got" ] && break; sleep 0.3; done
-  echo "with its name after $(since "$begun")"
-  isnt "$got" "$home"
+  waited=$(since "$begun"); echo "without a name after $waited"
+  named; echo "with its name after $(since "$begun")"
+  [ "${waited%%.*}" -lt 4 ] && isnt "$got" "$home"
 }
 # The network card stays the same, so only somebody who wants something finds the tunnel silent.
 wants_out() { { for _ in {1..90}; do curl -s -m 2 http://example.com/ >/dev/null; sleep 1; done; } & wanting=$!; }
@@ -299,9 +299,11 @@ opens; checks_in; wants_out; check "its page first" comes 60 "connecting sign_in
 falls_silent; begun=$(now)
 for _ in 1 2 3 4; do sleep 30; check "after $(since "$begun") it still tries, and this Mac is on its own connection" own_connection; done
 check "nothing of ours is in the firewall" is "$(our_rules)" ""; iogrid-vpn status
-signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "; check "not at the own address" comes_out
-checks_in; wants_out; check "the hotel once more" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null; falls_silent; sleep 40
-iogrid-vpn off; check "the person ends it" is "$? $(field state)" "0 off"; signs_in; sleep 15; check "and then it stays off" is "$(field state)" off
+signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "; check "a website comes at once, and not at the own address" comes_out
+checks_in; wants_out; check "the hotel once more" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null; falls_silent; sleep 115
+iogrid-vpn off; check "the person ends it" is "$? $(field state)" "0 off"; signs_in
+# To compare: how long macOS itself takes for a name after such a silence.
+begun=$(now); named; echo "without the VPN, a website with its name after $(since "$begun")"; sleep 15; check "and then it stays off" is "$(field state)" off
 
 part "a network that says nothing any more, not even with a page"
 iogrid-vpn on "$second"; falls_silent; wants=$(sudo pfctl -E 2>&1 | awk '/^Token/{print $3}'); wants_out
@@ -311,7 +313,7 @@ while sleep 1; do
 done
 check "for $(since "$begun") it says nothing else" is "$(tr ' ' '\n' <<<"$said" | sort -u | tr -d '\n')" connecting
 check "and nothing leaves: our rules are in the firewall" test -n "$(our_rules)"; kill $wanting 2>/dev/null
-signs_in; check "the network speaks again: it goes on by itself" comes 40 "on "; check "not at the own address" comes_out
+signs_in; check "the network speaks again: it goes on by itself" comes 40 "on "; check "a website comes at once, and not at the own address" comes_out
 
 part "asleep at one place, awake at another"
 # No sleep of the whole Mac: the service alone stands still, and the clock on the wall goes on.
