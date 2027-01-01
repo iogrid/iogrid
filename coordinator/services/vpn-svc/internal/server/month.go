@@ -238,11 +238,15 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 
 // open opens one month, if it is paid, and it follows the one that after names.
 func (m monthRoutes) open(ctx context.Context, customer uuid.UUID, secret, after, kind string) error {
-	open := fingerprint("open", secret)
-	err := m.months.Claim(ctx, open, fingerprint("whose", secret))
+	// The claim is set once. Until January 2027 it was one of a customer. An app of that time sends no kind and throws
+	// its month away at a 409, and its next try may reach a server of that time: so it gets the claim that both know.
+	open, claims := fingerprint("open", secret), [2]string{fingerprint("whose", secret), fingerprint("whose", customer.String(), secret)}
+	if kind == "" {
+		claims[0], claims[1] = claims[1], claims[0]
+	}
+	err := m.months.Claim(ctx, open, claims[0])
 	if errors.Is(err, errMonthUsed) {
-		// Until January 2027 the claim was one of a customer: his app may have had no answer to it.
-		err = m.months.Claim(ctx, open, fingerprint("whose", customer.String(), secret))
+		err = m.months.Claim(ctx, open, claims[1])
 	}
 	if err != nil {
 		return err

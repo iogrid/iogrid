@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 )
 
@@ -190,6 +192,40 @@ func TestMonthDevices_AClaimFromBefore(t *testing.T) {
 	m.join(t, aDevice(0), http.StatusConflict)
 	m.join(t, keyOne, http.StatusOK)
 	m.join(t, aDevice(0), http.StatusOK)
+}
+
+// notWrittenDown loses the first month between the claim and its own books.
+type notWrittenDown struct {
+	store.Store
+	lost bool
+}
+
+func (s *notWrittenDown) AddMonth(ctx context.Context, customer uuid.UUID, used, after, kind string) error {
+	if !s.lost {
+		s.lost = true
+		return errors.New("the database is away")
+	}
+	return s.Store.AddMonth(ctx, customer, used, after, kind)
+}
+
+// App 2.4 sends no kind and throws its month away at a 409. In a roll-out its next try may reach the version before this
+// one, which knows the claim of the customer alone.
+func TestMonthDevices_TheVersionBeforeCanFinish(t *testing.T) {
+	m := bootMonthsOn(t, func(st store.Store) store.Store { return &notWrittenDown{Store: st} })
+	m.pay(aSecret)
+	m.use(t, keyOne, aSecret, http.StatusInternalServerError)
+	if err := m.paid.Claim(t.Context(), fingerprint("open", aSecret), fingerprint("whose", m.one.String(), aSecret)); err != nil {
+		t.Errorf("the version before this one reads: %v", err)
+	}
+	m.use(t, keyOne, aSecret, http.StatusOK)
+}
+
+// Whoever shows the secret with a kind has it from a code, so any other device of that code can finish it.
+func TestMonthDevices_AnotherDeviceCanFinish(t *testing.T) {
+	m := bootMonthsOn(t, func(st store.Store) store.Store { return &notWrittenDown{Store: st} })
+	m.pay(aSecret)
+	m.join(t, aDevice(0), http.StatusInternalServerError)
+	m.join(t, aDevice(1), http.StatusOK)
 }
 
 func TestMonthDevices_TakenOffFallsBackAtOnce(t *testing.T) {

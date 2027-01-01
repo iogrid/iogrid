@@ -22,7 +22,7 @@ A device keeps the code for ever, where the system keeps passwords, and shows it
 
 Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_key`. Never with the sign-in of a person.
 
-**`POST /v1/vpn/months`** `{"api_key", "secret": s1, "kind"}`: when somebody enters a code, at every start of the program, and after a payment. `kind` is `iphone`, `ipad`, `mac`, `windows`, `android` or `linux`.
+**`POST /v1/vpn/months`** `{"api_key", "secret": s1, "kind"}`: when somebody enters a code, at every start of the program, and after a payment. `kind` is `iphone`, `ipad`, `mac`, `windows`, `android` or `linux`, and always there: without it our server takes the app for version 2.4, whose month is for one device.
 
 | Answer | Meaning |
 |---|---|
