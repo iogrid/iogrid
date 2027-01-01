@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 pub mod answer;
 #[cfg(target_os = "linux")]
+pub mod container;
+#[cfg(target_os = "linux")]
 mod folders;
 #[cfg(target_os = "linux")]
 pub mod update_host;

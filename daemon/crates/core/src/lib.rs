@@ -23,6 +23,8 @@ pub mod answer;
 mod awake;
 pub mod capability_report;
 pub mod connect;
+#[cfg(target_os = "linux")]
+pub mod container;
 #[cfg(unix)]
 pub mod control;
 pub mod host;
