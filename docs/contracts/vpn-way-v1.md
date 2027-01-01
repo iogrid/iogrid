@@ -6,7 +6,7 @@ Why it is so: [ADR 0024](../adr/0024-the-vpn-on-the-direct-way.md). The tests of
 | End | Code |
 |---|---|
 | The home's | `daemon/crates/home-vpn` |
-| The device's | `vpn/way`, Go: for Linux, macOS and Windows as `vpn/cmd/iogrid-vpn`, for an iPhone app as a C library in `vpn/iphone` |
+| The device's | `vpn/way`, Go: for Linux, macOS and Windows as `vpn/cmd/iogrid-vpn`, for the iPhone app as a C library in `mobile/iphone/engine` |
 | Ours | `coordinator/services/vpn-svc/way` |
 | Both ends together, in a made-up world of routers | `e2e/vpn-direct` |
 
@@ -36,14 +36,14 @@ Sec-WebSocket-Protocol: iogrid-vpn-1
 Authorization: Bearer <the computer's credential as for its other calls, or that of the device>
 ```
 
-`401`: not known here. A device then stops and says so; a home tries again. `403`, `kind_not_allowed`: this computer was added for other work only, so it is no home; pairing it again changes nothing. This is asked again once a minute while a line stands: a home that may not be one any more hears `welcome` without a device, and its line ends. After every other end: again after 0.5 s, then 1, 2, 4 … 30 s, with a random half. We ask every 15 s whether the end is there (a ping); 40 s without a word end the line. An end that comes again takes the place of its older line.
+`401`: not known here. A device then stops and says so; a home tries again. `403`, `kind_not_allowed`: this computer was added for other work only, so it is no home; pairing it again changes nothing. This is asked again once a minute while a line stands: a home that may not be one any more hears `welcome` without a device, and its line ends. After every other end: again after 0.5 s, then 1, 2, 4 … 30 s, with a random half. We ask every 15 s whether the end is there (a ping); 40 s without a word end the line. A device that has sent something and heard nothing for 3 s asks whether we are there, and after 5 s more without an answer it opens a new line. An end that comes again takes the place of its older line.
 
 **Text** is one JSON object with its kind in `t`. An end leaves out what it does not know.
 
 | `t` | From | Fields | Meaning |
 |---|---|---|---|
 | `home` | home | `v` = 1, `key`, `version`, `takes`, `only_guests`, `waits` | Its first words. `key` is its public WireGuard key. `takes`: how many guests it lets in now (section 7); none when it does not say so. `only_guests`: its owner has not said yes to the own devices, and they do not see this home. `waits`: its owner has said yes to guests and it lets in none now, because it runs on its `battery`, is `elsewhere`, has used up the `month`, is `paused`, or `looks` which network this is |
-| `device` | device, guest | `v` = 1 | Its first words |
+| `device` | device, guest | `v` = 1, `hide` | Its first words. `hide` = true: it keeps its address from the home (section 7), so that it comes through us says nothing about the home |
 | `welcome` | us | `stun`; to a home `devices`, `guests`, perhaps `why` and `shares`, to a device `homes` | `devices`, `guests`: the ids of all that may come in; whoever is not among them is out at once, also directly. `why` = `not_offered`: this home is brought to nobody, because of where it stands. `shares` = true: a home that `takes` guests gets some; missing: we bring nobody to any home yet, or not to this one. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer. A `welcome` may come again at any time |
 | `homes` | us → device | `homes` | It has changed |
 | `connect` | device | `home`; without it the only one | Introduce me. It may come right behind the first words |
@@ -139,13 +139,13 @@ We keep a device's name, its public key, the hash of its credential, when it was
 
 ## 7. Somebody else's home as the exit
 
-Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest** is somebody at the VPN who goes out through a home that is not theirs. To the home's program it is a second kind of visitor on the same line: what sections 3 to 5 say holds for a guest as well, and the program of the device needs nothing new.
+Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest** is somebody at the VPN who goes out through a home that is not theirs. To the home's program it is a second kind of visitor on the same line: what sections 3 to 5 say holds for a guest as well, and the program of the device needs nothing new but a way to hide, which is at the end of this section.
 
-**Switched on** with `VPN_HOMES=on` at vpn-svc, only together with `VPN_DIRECT`; it is off. While it is off a home may say `takes`, and nothing comes of it.
+**Switched on** with `VPN_HOMES=on` at vpn-svc, only together with `VPN_DIRECT`; it is off. While it is off a home may say `takes`, and nothing comes of it. While it is on, `GET /v1/vpn/regions` has `homes` beside `regions`: the countries in which a home has room now, as `["de","tr"]`. An app shows homes only when that is there.
 
 | Call | Who | |
 |---|---|---|
-| `POST /v1/vpn/sessions/home` with `{"api_key","client_public_key","region"}` | the app of the guest | `201 {"session_id","credential","region","expires_at","quota_state"}`. `region`: a country, two letters, or nothing for anywhere. It lets in whom `POST /v1/vpn/sessions/mobile` lets in, and refuses with the same answers; `503`, `no_provider`: no home has a place now |
+| `POST /v1/vpn/sessions/home` with `{"api_key","client_public_key","region"}` | the app of the guest | `201 {"session_id","credential","region","expires_at","quota_state","your_address"}`. `region`: a country, two letters, or `auto` for anywhere. `your_address`: where the app comes from, as it sees itself before the VPN is on. It lets in whom `POST /v1/vpn/sessions/mobile` lets in, and refuses with the same answers; `503`, `no_provider`: no home has a place now |
 | `GET /internal/v1/vpn/accounts/{account}/shared` | our own services | `homes`: `[{"id","takes","guests","waits"}]`, the computers that are here and whose owner shares; `not_offered_in`; `minutes`, `needs_minutes`, `days`, `enough`: how long the computers of this account were there for others in the last days, as it is counted below, and whether that gives the month for nothing |
 | `DELETE /internal/v1/vpn/accounts/{account}/homes/{id}/guests` | our own services, for the owner's page | `204`: the owner shares no more. All guests are out at once. If the computer is away, it hears `stop` when it comes |
 
@@ -167,13 +167,17 @@ Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest
 
 | | Which addresses are visited | Who the guest is |
 |---|---|---|
-| The owner of the home | yes, whoever knows how to look at the own line; not what is encrypted | on the direct way the guest's internet address; no name, no number |
+| The owner of the home | yes, whoever knows how to look at the own line; not what is encrypted | of a guest who hides: nothing. Of another one on the direct way: the internet address; never a name or a number |
 | We, on the direct way | no | the number of the customer, the computer, from when to when, and how much |
 | We, while the packets go through us | no: they are sealed for the other end | the same |
 | The home's internet provider | what it sees of every computer there | that a tunnel stands, on the direct way to which address |
 | A website | is the one visited | the home's address |
 
-**"Hide my address from the owner".** On the direct way the owner sees the guest's address *and* the addresses that are visited; through us the owner sees only the second, and we see only the first. Direct stays the rule. An app can let the guest choose otherwise before the first packet, which costs speed and is said so. None does it yet, and `vpn/way` cannot do it today:
+**A guest hides from the home.** On the direct way the owner sees the guest's address *and* the addresses that are visited; through us the owner sees only the second, and we see only the first. So a guest goes through us by default, and an app that lets him go directly says before the first packet what the owner sees then. In `vpn/way` it is `Config.Hide`:
 
-- A device with this choice tells the home none of its addresses, asks no STUN server and opens no socket for the direct way. It does not answer the home's addresses either.
+- The device says `hide`, tells the home none of its addresses, asks no STUN server and opens no socket for the direct way. What the home says of its own addresses it does not answer.
 - If the way through us is not there, there is no way. It never falls back to the direct one.
+
+What it costs stands in [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). One's own devices go directly as ever: nobody has to hide from his own home.
+
+**What goes through us is counted** in `vpn_way_relayed_bytes_total{from,for}`, each message once: `from` = `home` or `device`, `for` = `own`, `guest`, `hidden` or `visit`. On the wire each byte is there twice, in and out. It is the sum of all, with no number of a customer.
