@@ -203,6 +203,9 @@ func (s *server) ask(ctx context.Context, method, path string, body []byte, numb
 	return answer.StatusCode, b, nil
 }
 
+// inTheTunnel are the addresses that our server gives (vpn-svc). Any other could be one of the network that this computer is in.
+var inTheTunnel = netip.MustParsePrefix("10.66.0.0/16")
+
 func readSession(status int, body []byte, place string) (session, error) {
 	var no struct{ Code, Error string }
 	switch {
@@ -239,7 +242,7 @@ func readSession(status int, body []byte, place string) (session, error) {
 	own, errOwn := netip.ParsePrefix(yes.Own)
 	switch {
 	case err != nil || errAt != nil || errOwn != nil, len(peer) != 32, at.Port() == 0, at.Addr().Zone() != "",
-		!own.Addr().Is4(), !own.Addr().IsPrivate(), !own.IsSingleIP():
+		!inTheTunnel.Contains(own.Addr()), !own.IsSingleIP():
 		return session{}, Broken
 	}
 	if placeName.MatchString(yes.Place) {

@@ -105,9 +105,13 @@ func (p *pretend) release() error {
 }
 
 func (p *pretend) changes(context.Context) <-chan struct{} { return p.moved }
-func (p *pretend) mayAsk(*net.UnixConn) bool               { return !p.stranger }
-func (p *pretend) boot() string                            { return p.run }
-func (p *pretend) zone() (string, string)                  { return "", "" }
+func (p *pretend) mayAsk(*net.UnixConn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.stranger
+}
+func (p *pretend) boot() string           { return p.run }
+func (p *pretend) zone() (string, string) { return "", "" }
 
 // done is what has been done to the system so far.
 func (p *pretend) done() []string {
@@ -545,8 +549,24 @@ func TestTheSocket(t *testing.T) {
 			t.Error("the contract does not have", row)
 		}
 	}
+	// Somebody else sits down at the screen: the program of the one before may not go on.
+	before, err := net.Dial("unix", w.client.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = before.Close() }()
+	_ = before.SetDeadline(time.Now().Add(5 * time.Second))
+	answers := bufio.NewReader(before)
+	for _, allowed := range []bool{true, false} {
+		w.pretend.mu.Lock()
+		w.stranger = !allowed
+		w.pretend.mu.Unlock()
+		_, _ = io.WriteString(before, `{"do":"status"}`+"\n")
+		if got, _ := answers.ReadString('\n'); strings.Contains(got, "not_allowed") == allowed {
+			t.Errorf("allowed %t: %q", allowed, got)
+		}
+	}
 	w.end()
-	w.stranger = true
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() { _ = w.engine.Serve(ctx, w.client.Socket) }()

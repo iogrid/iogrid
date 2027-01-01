@@ -25,8 +25,8 @@ const computerUsage = `
   iogrid-vpn version
 
   sudo iogrid-vpn install      makes it a service of this computer
-  sudo iogrid-vpn uninstall [--forget]
-                               and takes it away again. A paid month belongs to the number of this computer, which
+  sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall [--forget]
+                               takes it away again. A paid month belongs to the number of this computer, which
                                stays for the next time; --forget takes that away too`
 
 // whole are the commands for the VPN of the whole computer. They ask its service; only "serve" is the service itself.

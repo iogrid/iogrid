@@ -53,17 +53,16 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		if !e.sys.mayAsk(c.(*net.UnixConn)) {
-			_ = c.SetDeadline(time.Now().Add(time.Second))
-			_ = json.NewEncoder(c).Encode(refusal{NotAllowed})
-			_ = c.Close()
+		who := c.(*net.UnixConn)
+		if !e.sys.mayAsk(who) {
+			refuse(c)
 			continue
 		}
 		select {
 		case room <- struct{}{}:
 			go func() {
 				defer func() { <-room }()
-				e.talk(ctx, c)
+				e.talk(ctx, who)
 			}()
 		default:
 			_ = c.Close()
@@ -75,7 +74,13 @@ type refusal struct {
 	Error Problem `json:"error"`
 }
 
-func (e *Engine) talk(ctx context.Context, c net.Conn) {
+func refuse(c net.Conn) {
+	_ = c.SetDeadline(time.Now().Add(time.Second))
+	_ = json.NewEncoder(c).Encode(refusal{NotAllowed})
+	_ = c.Close()
+}
+
+func (e *Engine) talk(ctx context.Context, c *net.UnixConn) {
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	lines := bufio.NewReaderSize(c, mostLine)
@@ -83,6 +88,10 @@ func (e *Engine) talk(ctx context.Context, c net.Conn) {
 		_ = c.SetDeadline(time.Now().Add(quiet))
 		line, err := lines.ReadSlice('\n') // never more than its buffer
 		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return
+		}
+		if !e.sys.mayAsk(c) { // somebody else may sit at the screen by now
+			refuse(c)
 			return
 		}
 		if json.NewEncoder(c).Encode(e.answer(ctx, line)) != nil || err != nil {

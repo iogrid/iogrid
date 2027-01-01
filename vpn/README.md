@@ -17,7 +17,8 @@ sudo ./iogrid-vpn install      # a copy that only the administrator can change, 
 iogrid-vpn places
 iogrid-vpn on gb-london
 iogrid-vpn off
-sudo iogrid-vpn uninstall      # leaves only the number of this computer; with --forget nothing
+# The copy of the system: in /usr/local/bin others may be able to put a file.
+sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer; with --forget nothing
 ```
 
 **A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` keeps that file, and a new install goes on with it. Without the file it is a new computer.
