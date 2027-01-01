@@ -35,6 +35,15 @@ class MotionTest {
     private fun Motion.at(place: Place) = place.point!!.onEarth().let { Spot(x(it), y(it)) }
 
     @Test
+    fun `the globe lies in the free part from the first picture on`() {
+        val motion = Motion()
+        motion.step(1.0) // before the screen has been measured
+        motion.fit(Free(0f, 357f, 1078f, 1795f))
+        motion.aim()
+        assertEquals(357.0, motion.centerY - motion.radius, 0.5)
+    }
+
+    @Test
     fun `the chosen place comes to the front, inside the part that nothing covers`() {
         for (place in listOf(zurich, tokyo, Place("au-sydney"), Place("us-california"))) {
             val motion = motion(place)

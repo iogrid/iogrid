@@ -116,6 +116,8 @@ class Motion {
 
     fun fit(free: Free) {
         if (free == this.free) return
+        // The first time it lies there at once, and does not slide down from the edge.
+        if (this.free.width <= 1) top = null
         this.free = free
         if (isLeft) face()
     }

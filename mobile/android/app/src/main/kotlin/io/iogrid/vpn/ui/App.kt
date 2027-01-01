@@ -312,7 +312,7 @@ private fun Chips(places: List<Place>, favourites: Set<String>, report: Report, 
 private fun Plate(modifier: Modifier, report: Report, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.padding(horizontal = 12.dp).widthIn(max = 560.dp).plate()) {
         Column(
-            modifier.verticalScroll(rememberScrollState()).padding(16.dp).animateContentSize(tween(if (report.phase == Phase.ON) 400 else 250)),
+            modifier.verticalScroll(rememberScrollState()).animateContentSize(tween(if (report.phase == Phase.ON) 400 else 250)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
         )
     }

@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -73,7 +77,14 @@ fun Theme(content: @Composable () -> Unit) {
         onSurface = Look.ink, onSurfaceVariant = Look.soft, surfaceContainerLow = Look.night, surfaceContainerHighest = Color(0xFF1C2644),
         surfaceContainerHigh = Color(0xFF141D38), error = Look.trouble, outline = Look.soft, outlineVariant = Look.veil.copy(alpha = 0.14f),
     )
-    MaterialTheme(colorScheme = colors, content = content)
+    // The letters as the typeface sets them: Material would space them wider.
+    val letters = Typography(
+        bodyLarge = TextStyle(fontSize = 16.sp), bodyMedium = TextStyle(fontSize = 14.sp), bodySmall = TextStyle(fontSize = 12.sp),
+        labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+    )
+    MaterialTheme(colorScheme = colors, typography = letters) {
+        CompositionLocalProvider(LocalContentColor provides Look.ink, content = content)
+    }
 }
 
 /** A plate above the globe. What lies under it still shines through a little. */

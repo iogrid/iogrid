@@ -1,0 +1,45 @@
+# ioGrid VPN for Android
+
+Kotlin and Jetpack Compose, Android 10 and later. The VPN of [the iPhone app](../iphone/README.md) and nothing else: no wallet, no
+buying, no advertisement, no library that reports to anybody.
+
+| Folder | What is in it |
+|---|---|
+| `app/src/main/kotlin/io/iogrid/vpn/core` | What is no Android: the driver of a connection, the movement of the globe, the numbers. Tested without a phone |
+| `…/tunnel` | The service that Android runs while the VPN is on, its notification, the tile of the quick settings, what is kept |
+| `…/ui` | The screens |
+| `engine` | WireGuard for Android: a thin layer over the Go code of the iPhone app |
+
+- **The driver** (`core/Driver.kt`) is `Tunnel/PacketTunnelProvider.swift` of the iPhone in Kotlin: it asks our server for a computer,
+  brings WireGuard up, and finds another computer when one goes away. It knows Android only through `Wire` and `Ground`.
+- **Nothing goes past the tunnel.** It takes all of IPv4 and IPv6, and names are asked through it. The sockets of the engine and our
+  own calls to our server go over the phone's network (`protect`, `Web.kt`).
+- **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android
+  Keystore, and no backup takes it along (`tunnel/Identity.kt`).
+
+## The same twice
+
+Not copied but used from where the iPhone has it: the engine (`../ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo`, with the
+second key's place, the way through two countries and the disguise), the shape of the land and the cities of the time zones
+(`../iphone/Common/land.bin`, `zones.txt`).
+
+Written a second time, in Kotlin: the driver, the movement of the globe, the texts. Who changes one of these on the iPhone looks here
+too. `engine/main.go` stands beside `api-apple.go` for the same reason: that one speaks Apple's language.
+
+## Building
+
+Needed: Java 17, Go as `engine/go.mod` says, Android's platform 37.0, build tools 37.0.0 and NDK 27.1.
+
+```
+./gradlew testDebugUnitTest lintDebug assembleDebug
+./gradlew assembleRelease -Pprocessors=arm64-v8a      # for one kind of phone only
+(cd engine && go vet ./inner && go test ./inner)
+```
+
+Lint and the compiler stop at each remark. The release package is signed with the key for trials of the machine that builds it. What
+people get is signed elsewhere.
+
+## Of others
+
+The signs in `res/drawable` are [Material Symbols](https://github.com/google/material-design-icons) by Google (Apache 2.0). WireGuard is
+a registered trademark of Jason A. Donenfeld.
