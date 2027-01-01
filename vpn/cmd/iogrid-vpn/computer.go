@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/iogrid/iogrid/vpn/computer"
@@ -21,12 +23,16 @@ const computerUsage = `
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
+  iogrid-vpn month             uses a month that another device has paid: it asks for the code
+  iogrid-vpn month-off [device]
+                               takes this computer off that month, or another device
   iogrid-vpn version
 
   sudo iogrid-vpn install      makes it a service of this computer
   sudo ` + computer.Program + ` uninstall [--forget]
-                               takes it away again. A paid month belongs to the number of this computer, which
-                               stays for the next time; --forget takes that away too`
+                               takes it away again. Only the number of this computer stays: a month that is
+                               paid now goes on when the VPN is installed again. For a later one you enter its
+                               code again; the device that paid shows it. --forget takes the number away too`
 
 // whole are the commands for the VPN of the whole computer. They ask its service; only "serve" is the service itself.
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
@@ -40,7 +46,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
 	case "put-back": // for what starts the service, after it has ended
 		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
-	case "on", "off", "version", "install":
+	case "on", "off", "month", "month-off", "version", "install":
 	case "serve":
 		// For a trial. The service that is installed uses none of them.
 		server := flags.String("server", "https://api.iogrid.org", "the address of the service")
@@ -55,23 +61,14 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	if err := flags.Parse(args[1:]); err != nil {
 		return true, err
 	}
-	if flags.NArg() > 1 || flags.NArg() == 1 && args[0] != "on" {
+	if flags.NArg() > 1 || flags.NArg() == 1 && args[0] != "on" && args[0] != "month-off" {
 		return true, errors.New(usage)
 	}
 	switch args[0] {
 	case "on":
 		return true, on(ctx, c, flags.Arg(0), out)
 	case "off":
-		s, err := c.Off(ctx)
-		for ; err == nil && s.State != computer.Off; s, err = c.Status(ctx) {
-			if err := wait(ctx); err != nil {
-				return true, err
-			}
-		}
-		if err != nil {
-			return true, err
-		}
-		return true, say(out, "Off. This computer is on its own connection.")
+		return true, off(ctx, c, out)
 	case "status":
 		s, err := c.Status(ctx)
 		if err != nil {
@@ -95,6 +92,28 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 			}
 		}
 		return true, nil
+	case "month":
+		// Not behind the command: there every account of this computer could read it.
+		if err := say(out, "The code of the month:"); err != nil {
+			return true, err
+		}
+		code, err := bufio.NewReader(io.LimitReader(os.Stdin, 200)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return true, err
+		}
+		if code = strings.TrimSpace(code); code == "" {
+			return true, computer.NoMonth
+		}
+		return true, month(ctx, c, code, out)
+	case "month-off":
+		s, err := c.MonthOff(ctx, flags.Arg(0))
+		if err != nil {
+			return true, err
+		}
+		if flags.Arg(0) != "" {
+			return true, say(out, "That device is off the month.")
+		}
+		return true, say(out, "This computer is off the month."+"\n"+paidOf(s))
 	case "version":
 		return true, say(out, version)
 	case "install":
@@ -127,12 +146,21 @@ func serve(ctx context.Context, server, folder string) error {
 	return <-ended
 }
 
+// patience is for a try that says nothing new.
+const patience = 20 * time.Second
+
+// isBare: it is wanted, and for now this computer is on its own connection.
+func isBare(s computer.Status) bool {
+	return s.State == computer.Connecting && s.Since == "" && s.Reason != ""
+}
+
 // on waits until it is on, or has not worked.
 func on(ctx context.Context, c computer.Client, place string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	s, err := c.On(ctx, place)
-	why := computer.NoAnswer
+	// Where it has been waiting already, the first answers still say why, and the next try has only begun.
+	why, old, begun := computer.NoAnswer, s.Reason, time.Now()
 	for ; err == nil; s, err = c.Status(ctx) {
 		if s.Reason != "" {
 			why = s.Reason
@@ -144,12 +172,64 @@ func on(ctx context.Context, c computer.Client, place string, out io.Writer) err
 			return fmt.Errorf("%w It stays on in %s.", why, computer.Name(s.Place))
 		case s.State == computer.Failed, s.State == computer.Off:
 			return why
+		case isBare(s) && (s.Reason != old || time.Since(begun) > patience):
+			if why == computer.SignIn {
+				return why
+			}
+			return fmt.Errorf("%w The VPN goes on trying until you switch it off. This computer is on its own connection until then.", why)
 		}
 		if wait(ctx) != nil {
 			return why
 		}
 	}
 	return err
+}
+
+func off(ctx context.Context, c computer.Client, out io.Writer) error {
+	s, err := c.Off(ctx)
+	for ; err == nil && s.State != computer.Off; s, err = c.Status(ctx) {
+		if s.State == computer.Failed {
+			return s.Reason // the network could not be put back
+		}
+		if err := wait(ctx); err != nil {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return say(out, "Off. This computer is on its own connection.")
+}
+
+func month(ctx context.Context, c computer.Client, code string, out io.Writer) error {
+	s, err := c.Month(ctx, code)
+	var no computer.Refusal
+	if errors.As(err, &no) && len(no.Devices) > 0 {
+		for _, d := range no.Devices {
+			if err := say(out, fmt.Sprintf("%-18s %s", d.ID, d.Kind)); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("%w\n  iogrid-vpn month-off <device>", err)
+	}
+	if err != nil {
+		return err
+	}
+	return say(out, paidOf(s))
+}
+
+// paidOf says what this computer has.
+func paidOf(s computer.Status) string {
+	until, err := time.Parse(time.RFC3339, s.PaidUntil)
+	if err != nil {
+		left := max(s.Free, s.Used) - s.Used
+		return fmt.Sprintf("Free this month: %.2f of %.0f GB left.", float64(left)/(1<<30), float64(s.Free)/(1<<30))
+	}
+	line := "No limit. Paid until " + until.Add(-time.Second).Format("2 January") + "."
+	if s.Devices > 0 {
+		line += fmt.Sprintf(" %d of 5 devices.", s.Devices)
+	}
+	return line
 }
 
 func wait(ctx context.Context) error {
@@ -175,10 +255,18 @@ func sentenceOf(s computer.Status) string {
 		line = "Connecting."
 		if s.Since != "" {
 			line = "Looking for another computer. Until then nothing leaves this one past the VPN."
+		} else if isBare(s) {
+			line = "Not protected now. This computer is on its own connection, and the VPN goes on trying."
 		}
 	}
 	if s.Reason != "" {
 		line += "\n" + s.Reason.Error()
+	}
+	if s.Free > 0 {
+		line += "\n" + paidOf(s)
+	}
+	if s.MonthReason != "" {
+		line += "\n" + s.MonthReason.Error()
 	}
 	return line
 }

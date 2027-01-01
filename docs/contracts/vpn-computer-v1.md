@@ -10,7 +10,9 @@ What a menu, a window or a script says to the VPN of the computer it runs on. Th
 | Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` |
 | Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself |
 
-The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. Each account has places of its own, so nobody can take those of somebody else: at most 16 connections, then the one that has said nothing for the longest time ends, and at most 8 that wait for the system to say who they are, then one more ends without a word. Try again after a moment.
+The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. On a Mac the socket belongs to the person at the screen, so anybody else does not even get a connection (`EACCES`): that means `not_allowed` too. A second after somebody else has sat down it is theirs.
+
+Each account has places of its own, so nobody can take those of somebody else: at most 16 connections, then the one that has said nothing for the longest time ends, and at most 8 that wait for the system to say who they are, then one more ends without a word. Try again after a moment.
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
 
@@ -20,14 +22,16 @@ Each line is one JSON object, at most 256 bytes long, and gets one line back, in
 |---|---|
 | `{"do":"status"}` | the status, at once |
 | `{"do":"on","place":"gb-london"}` | the status, at once: it is `connecting` then. Ask for the status until it is something else. Without `place`: the last one, else the nearest. While it is on, another place moves it there |
-| `{"do":"off"}` | the status, at once. Ask until it is `off` |
+| `{"do":"off"}` | the status, at once. Ask until it is `off`. A moment later the computer is on its own connection. `failed` with `broken`: the network could not be put back yet. The service goes on trying, and says `off` when it has worked |
 | `{"do":"places"}` | `{"places":[{"id":"gb-london","computers":2}]}`: where computers are on now. It takes up to 15 seconds when the network is bad |
+| `{"do":"month","code":"7K3M-…"}` | the status, once our server has answered: this computer uses the paid month that has this code, as [the contract of the month](./vpn-month-v1.md) says. The code as a person types it, or as the QR code says it. Without `code`: once more with the one that is here. Five devices use it already: `{"error":"month_full","devices":[{"device":"3f0c…","kind":"iphone","this":false}]}`. Let the person choose one, take it off with the next line, then send the code again |
+| `{"do":"month-off","device":"3f0c…"}` | the status: that device is off the month whose list it stood in. A device that this service has not shown since its start: `not_understood`. Without `device`: this computer, and the service forgets the code |
 | anything else, also a field that is not named here | `{"error":"not_understood"}` |
 
 ## The status
 
 ```json
-{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","version":"0.1.0"}
+{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","devices":0,"month_reason":"","version":"0.1.0"}
 ```
 
 Every field is always there.
@@ -37,12 +41,22 @@ Every field is always there.
 | `state` | `off`; `connecting`; `on`; `failed`: it is off, and `reason` says why |
 | `place` | where it goes out, or is on the way to; while it is off, the last one. Empty: none yet |
 | `since` | since when the person is protected. Empty while they are not. `connecting` with a `since`: the way is being changed or repaired, and until it is there nothing leaves the computer past the VPN |
-| `reason` | a code from below, empty when all is well. `on` with a reason: the other place did not work, and it has stayed where it was. `connecting` with a reason: it keeps trying |
+| `reason` | a code from below, empty when all is well. `on` with a reason: the other place did not work, and it has stayed where it was. `connecting` with a reason: it keeps trying, until the person switches it off. `connecting` with a reason and without a `since`: meanwhile the computer is on its own connection, and whoever shows the state has to say that |
 | `used_bytes`, `free_bytes` | what this computer has used this month, and what is free each month. Both 0: not known yet. The service asks for it at most once a minute, while somebody asks for the status |
 | `paid_until` | the end of the paid month, empty without one. Until then the free amount does not matter |
+| `devices` | how many devices use the paid month whose code is here, with this computer. 0: there is none |
+| `month_reason` | why that month does not count here (any more): `taken_off`, `month_full` or `month_worn_out`. Else empty |
 | `version` | of the service |
 
-**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` leaves it there (on a Mac `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall`), and whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes it away, or `apt purge` of the package. A file that cannot be read is kept beside the new one, and the log says so.
+**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` (on a Mac `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall`) leaves the file there with the number alone, and takes the key and the codes out of it. A month that is paid then goes on after a new installation. For a later one the code has to be entered again, and the device that paid shows it; whoever offers to remove the VPN says so before. Whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes the number away too, or `apt purge` of the package. A file that cannot be read is kept beside the new one, and the log says so.
+
+**The code of a paid month** lies in the same file. Nobody gets it back over the socket, and it never stands in the log. Our server gets a fingerprint of it. The service asks with it at its first look, then about once an hour, and when the free amount is used up. When a person enters another code, it keeps the one before as well, until our server has said that nothing more is paid with that one.
+
+**A network with a page to sign in, as in a hotel** (`sign_in`, always with `connecting`). When the tunnel gets no answer (on the way to "on", in another network, or about twenty seconds after something was sent, in some networks a minute or two), the service asks at the network card for the page with which macOS looks for such a network, `http://captive.apple.com/hotspot-detect.html`. When something else answers in its place, nobody gets out before they have signed in: the service takes its routes, names and firewall back. It tries the tunnel again every 30 seconds, whatever the page says, and at once when the page is gone, in another network and after a sleep. A menu opens the same address in the browser; the network answers with its own page.
+
+**When nothing answers** and the computer is on its own connection already (a hotel whose page goes silent, our server away, a place where nobody is), the wish stays. The service tries again after 5 seconds, then after twice as long each time, at most every two minutes; in another network, after a sleep and when somebody asks for "on" at once. Only the person ends that, with `off`, or another person who sits down. The very first try of a person is the exception: when it does not work it is `failed`, and they decide. While the firewall is closed it stays closed.
+
+**When another person sits down** at a Mac (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on. On Linux the service does not look for that yet: there it stays on, and whoever sits down can switch it off.
 
 **The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
@@ -59,9 +73,15 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `offline` | You are offline. Look at your network, then try again. |
 | `service_down` | ioGrid does not answer. Try again in a minute. |
 | `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
+| `sign_in` | This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself. |
+| `other_person` | Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it. |
 | `interrupted` | The VPN has stopped by itself. You are on your own connection now. Switch it on again. |
+| `no_month` | No paid month has this code. Please look at it again. |
+| `month_full` | Five devices use this month already. Take one of them off, then this one can use it. |
+| `month_worn_out` | Ten different devices have used this month, and it takes no more. The next month does. |
+| `taken_off` | This computer was taken off the month. To bring it back, enter the code again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
 
-As `error` come `not_allowed` and `not_understood`, and after `places` also `offline`, `service_down` and `broken`. A program that does not know a code treats it as `broken`.
+As `error` come `not_allowed` and `not_understood`, after `places` also `offline`, `service_down` and `broken`, and after `month` and `month-off` these three and those of a month. A program that does not know a code treats it as `broken`.
 
 A new field or a new code may come in this version. A field that is here keeps its name and its meaning.

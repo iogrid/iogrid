@@ -85,6 +85,13 @@ func (w *way) shake(ctx context.Context, disguised bool) error {
 	return NoAnswer
 }
 
+// answers: the other end is there from here too. It may take four seconds.
+func (w *way) answers(ctx context.Context, disguised bool) bool {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	return w.shake(ctx, disguised) == nil
+}
+
 func (w *way) routes(c card) routes { return routes{tunnel: w.name, own: w.own, card: c, turn: w.turn} }
 
 // isGone: its card is not there any more, and what went into it goes out as without a VPN.

@@ -4,7 +4,7 @@
 
 | Use | Commands | What it is |
 |---|---|---|
-| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS and Linux |
+| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `month`, `month-off`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS and Linux |
 | Single programs go out at your own computer at home | `join`, `up` | needs no administrator and changes nothing in the system: `way/`, `inside/` |
 
 This page is about the first one. What a menu says to the service: [vpn-computer-v1.md](../docs/contracts/vpn-computer-v1.md).
@@ -18,10 +18,10 @@ iogrid-vpn places
 iogrid-vpn on gb-london
 iogrid-vpn off
 # The copy of the system: in /usr/local/bin others may be able to put a file.
-sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer; with --forget nothing
+sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer, without its key; with --forget nothing
 ```
 
-**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` keeps that file, and a new install goes on with it. Without the file it is a new computer.
+**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` leaves the number there, and a new install goes on with the month that is paid. The key and the code go, and for a later month the code is entered again: the device that paid shows it. Without the file it is a new computer. `iogrid-vpn month` asks for the code of a month that another device has paid ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)); nothing can be paid here.
 
 | While it is on | |
 |---|---|
@@ -29,17 +29,24 @@ sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the 
 | Names | asked in the tunnel, at 1.1.1.1 and 1.0.0.1 |
 | IPv6 | closed, as on the iPhone. A program hears that at once and takes IPv4 |
 | Printer, router and other devices at home | as before |
+| Private addresses outside the Mac's own network (a company's servers behind its router) | no answer. At the other end of the tunnel somebody could answer for them, so nothing for them goes there |
 | What comes in through the tunnel | only answers to what this Mac has asked. Nobody at the other end reaches what listens here |
 | ioGrid's own program on this Mac | out at this Mac's own address, see below |
 | A computer that goes silent | the next one in the same place takes over. Until it does, nothing leaves the Mac past the VPN |
 
 ### Nothing goes past the tunnel
 
-The routes lead everything into it, and the firewall lets nothing public out at the network card, and no question for a name. So neither a network that sends routes of its own along (DHCP option 121) nor a program that asks for the card gets past. Two accounts may: ioGrid's (below) and the system's own (user 0), because the service is one of those. Every few seconds, and when something changes, the service reads the whole table of routes. When another VPN has a way of its own for some of the internet, ours does not say "on" but why (`no_way_beside`), and it does not touch that one's routes.
+The routes lead everything into it, and the firewall lets nothing public out at any network card, and no question for a name. So neither a network that sends routes of its own along (DHCP option 121) nor a program that asks for a card gets past, also where the Mac has cable and Wi-Fi at once. Two may: the account of ioGrid's program (below), and this service, which the firewall knows by a group of its own. Every few seconds, and when something changes, the service reads the whole table of routes. When another VPN has a way of its own for some of the internet, ours does not say "on" but why (`no_way_beside`), and it does not touch that one's routes.
 
 ### How the internet comes back
 
 The routes hang on the tunnel's card, and the name servers on a `scutil` that the service holds open. macOS takes both away when the service ends, in whatever way. Only the rules of the firewall would stay, and with them nobody gets out at the card: the next start takes them away before it does anything else, also when somebody has deleted the folder of the service. launchd starts the service again at once, and it goes on where it was. A restart of the Mac takes them away too. When it ends a second time within ten minutes it stays off and says so (`interrupted`).
+
+### A network with a page to sign in
+
+A hotel lets nobody out before they have signed in on its page, and with the firewall closed that page does not open. So when the tunnel gets no answer, the service asks at the card for the page with which macOS looks for such a network ([`signin.go`](./computer/signin.go)). Its name is asked at the name server that the network has given, not at ours. When somebody else answers in its place, the service lets go and says so: "not protected now". It tries the tunnel again every 30 seconds, whatever the page says, and at once when the page is gone. So a network that always answers in the place of that page keeps the VPN away only for as long as it stops the tunnel itself. Where the tunnel answers in spite of the page, nothing changes.
+
+When the network says nothing any more, the wish stays as well: it goes on trying, more and more rarely and at least every two minutes, until the person switches it off.
 
 ### Why the routes are not two halves
 
@@ -63,15 +70,15 @@ The answers need a second rule. They come to the tunnel's address at the network
 ## What it does not do
 
 - **It is no entry in the network settings of macOS.** That needs Apple's own framework, a signed app and the consent of the person.
-- **What the system's own account sends can go past it**, when a program of that account asks for the card or the network has a route for it. The firewall cannot tell this service from the others of that account.
-- **A network with a page to sign in, as in a hotel:** switch the VPN off for that page.
 - **Devices at home with public addresses** (some universities) are not reached while it is on.
-- **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone.
+- **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone. macOS runs QUIC for some programs outside its own network code, where no firewall sees it. Such a connection does not go on either, and none begins at the card while our rules stand, but one from before may still say goodbye there, with the Mac's own address.
 - **Names that ioGrid's program asks for** are asked in the tunnel, because macOS asks for them in the name of all programs. Its connections are its own.
-- **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card.
+- **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card. So ioGrid's program takes no builds and no phones meanwhile and tells the owner why; a build that runs when the VPN goes on ends, and its customer reads that the machine has no internet now. Nobody else hears that it is a VPN.
 - **When another program switches the firewall off or takes our rules away**, it is open for the few seconds until the service looks again. Then it puts them back, or says `no_way_beside`.
-- **Only the network card that the Mac uses for the internet is closed.** With cable and Wi-Fi at once, a program that asks for the other one goes past.
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
+- **What comes through the tunnel in pieces does not arrive.** The firewall cannot tell to which connection a piece belongs. Websites are not hit, only UDP packets that are larger than the tunnel takes at once. What this Mac sends may be larger.
+- **The card of another VPN that leads only to private addresses** is not closed. Whoever is at its other end could send a false answer to a question for a name, as without our VPN.
+- **When another person sits down at the Mac it goes off.** They have not asked for it, and the sign at the top of the screen is not in their account.
 - **After a restart of the Mac it is off**, as on the iPhone.
 
 ## On Linux
@@ -98,7 +105,7 @@ The table of the Mac is true here too. What is different:
 |---|---|
 | The way into the tunnel | rules of our own (`ip rule` 5200 to 5209) lead into a table of routes of our own (26983). The person's routes, also the default route, are not touched, and a route that the network sends along counts for nothing |
 | The firewall | two tables of nftables of our own, `inet iogrid-vpn` and a small `arp iogrid-vpn`, and no iptables. They belong to the service: no other program can change or empty them, and Linux takes them away when the service ends, in whatever way |
-| Who is in the same network | does not learn our address in the tunnel, and what he sends to it is thrown away. So he cannot speak into a connection (CVE-2019-14899) |
+| Who is in the same network | does not learn our address in the tunnel, and what he sends to it is thrown away. So he cannot speak into a connection (CVE-2019-14899). An answer about a name that he sends to the computer's own address is thrown away too |
 | Every card that leads outside is closed | not only the one with the internet. What is not known is closed too |
 | Names | where systemd-resolved runs it hears that our name servers are for everything. Else `/etc/resolv.conf` changes its place with a file of ours in one step, and what was there, a file or a link, comes back whole |
 | The person's containers and virtual machines | go through the tunnel, and their questions for names too, whatever name server they were told. They need a network inside this computer, as Docker, Podman and libvirt make one |
