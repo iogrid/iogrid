@@ -1,7 +1,7 @@
 /** /vpn and the pages that lead to it: what each device gets, with the package for the Mac and without it. */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,13 @@ import { Cards } from "@/outside/cards";
 const asked = vi.hoisted(() => ({ agent: "" }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": asked.agent }), cookies: async () => ({ getAll: () => [] }) }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+const macUses = vi.hoisted(() => ({ month: false }));
+vi.mock("@/content/products", async (original) => ({
+  ...(await original<object>()),
+  get MAC_USES_MONTH() {
+    return macUses.month;
+  },
+}));
 
 const PKG = "https://releases.example.org/latest/iogrid-vpn.pkg";
 const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 0 };
@@ -93,7 +100,6 @@ describe("the package for the Mac", () => {
     const page = await open();
     expect(within(row(page, "Mac")).getByRole("link", { name: "Download for Mac" })).toHaveAttribute("href", PKG);
     expect(row(page, "Mac")).toHaveTextContent("macOS 13 or later, with an Apple or an Intel chip.");
-    expect(page).toHaveTextContent("A Mac cannot use it yet.");
     expect(generateMetadata()).toEqual({
       title: "VPN: online from another country",
       description: "Go online from another country with one tap: on the iPhone by invitation, on the Mac as a download.",
@@ -207,10 +213,12 @@ describe("the page", () => {
     for (const fact of [
       "2 GB a month are free On each of your devices.",
       "One paid month counts for five devices",
+      "You buy it here or in the iPhone app.",
       "Your VPN is already encrypted. This adds a second stop.",
       "Off by default.",
       "Sign in there first, then switch the VPN on.",
     ]) expect(page.textContent!.replace(/free(?=On)/, "free ")).toContain(fact);
+    expect(within(page).getByRole("link", { name: "Buy a month" })).toHaveAttribute("href", "/balance/vpn");
     expect(part(page, "places")).toHaveTextContent("Each of these places is a data center today, and the computers in it are ioGrid’s own.");
   });
 });
@@ -219,6 +227,7 @@ it("the terms know the VPN, and lead to who sees what", () => {
   const { container } = render(<TermsPage />);
   const vpn = screen.getByText("C6. The VPN").parentElement!;
   expect(vpn).toHaveTextContent("2 GB a month are free for each device. A paid month comes out of your balance and does not renew itself.");
+  expect(vpn).toHaveTextContent("It costs 60 GRID and is for five devices at the same time, for 30 days from when the first of them uses its code.");
   expect(vpn).toHaveTextContent("The Acceptable Use Policy below holds for the VPN too.");
   expect(within(vpn).getByRole("link", { name: "who sees what" })).toHaveAttribute("href", "/vpn#who-sees-what");
   expect(container).toHaveTextContent("Last updated 2027-01-01.");
@@ -232,4 +241,23 @@ it("the privacy notice has the same facts, and says who looks up the names", () 
     "sees which servers you reach and from which address you come, as your internet provider does without a VPN.",
     "with the address of the computer that you go out through, and not with yours.",
   ]) expect(container).toHaveTextContent(fact);
+});
+
+it.each([
+  ["", false, false],
+  [PKG, false, true],
+  [PKG, true, false],
+])("with the package %j and a program that uses a month: %j, it says that a Mac cannot use it yet: %j", async (value, uses, says) => {
+  vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", value);
+  macUses.month = uses;
+  const page = await open();
+  expect(page.textContent!.includes("A Mac cannot use it yet.")).toBe(says);
+  macUses.month = false;
+});
+
+it("says nowhere that only the iPhone app sells a month", () => {
+  const src = path.join(process.cwd(), "src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !f.startsWith("test"));
+  expect(files.length).toBeGreaterThan(100);
+  for (const f of files) expect(readFileSync(path.join(src, f), "utf8"), f).not.toContain("You buy it in the iPhone app");
 });

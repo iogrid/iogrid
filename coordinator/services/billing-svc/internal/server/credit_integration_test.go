@@ -210,6 +210,7 @@ func TestTheAnswersOfTheLedger(t *testing.T) {
 
 		{"a month of the VPN before it is sold", "POST", "/v1/credit/vpn-months", month, 404, map[string]any{"code": "not_offered"}},
 		{"a month without its fingerprint", "POST", "/v1/credit/vpn-months", strings.Replace(month, "ab", "xy", 1), 400, nil},
+		{"whether nothing is paid", "POST", "/v1/credit/vpn-months/paid", `{"paid":"ab"}`, 400, nil},
 		{"a month nobody has paid", "POST", "/v1/credit/vpn-months/claim", used, 404, map[string]any{"code": "unknown_month"}},
 		{"a claim without its fingerprint", "POST", "/v1/credit/vpn-months/claim", `{"open":"ab","claim":"cd"}`, 400, nil},
 
