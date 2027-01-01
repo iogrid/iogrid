@@ -21,6 +21,7 @@ type Earning struct {
 	Daemon earn.Daemon
 	// These are the functions of the package earn.
 	Here        func() earn.Problem
+	Open        func(ctx context.Context) []string
 	Parts       func() []string
 	IsReady     func(part string) bool
 	IsAwaited   func() bool
@@ -33,7 +34,13 @@ type Earning struct {
 	mu      sync.Mutex
 	work    *work // one at a time
 	trouble earn.Problem
+	isOpen  []string // what our service has said last; nil before its first answer
+	openAt  time.Time
+	isAsked bool
 }
+
+// openStays is for how long an answer of our service counts.
+const openStays = 30 * time.Second
 
 type work struct {
 	Part    string `json:"part,omitempty"`
@@ -54,6 +61,7 @@ type answer struct {
 	Modules   *earn.Modules `json:"modules,omitempty"`
 	Offers    []string      `json:"offers"`
 	Ready     []string      `json:"ready"` // those of them for which a switch is enough
+	Open      []string      `json:"open"`  // the parts that are open today; null: our service is being asked
 	Work      *work         `json:"work,omitempty"`
 	Trouble   earn.Problem  `json:"trouble"`
 	Removable bool          `json:"removable"`
@@ -61,7 +69,7 @@ type answer struct {
 
 func (e *Earning) now(ctx context.Context) answer {
 	m, err := e.Daemon.Modules(ctx)
-	is := answer{There: err == nil, Can: true, Offers: []string{}, Ready: []string{}, Removable: e.IsRemovable()}
+	is := answer{There: err == nil, Can: true, Offers: []string{}, Ready: []string{}, Open: e.open(), Removable: e.IsRemovable()}
 	if is.There {
 		is.Modules = &m
 	} else {
@@ -81,6 +89,22 @@ func (e *Earning) now(ctx context.Context) answer {
 	defer e.mu.Unlock()
 	is.Work, is.Trouble = e.work, e.trouble
 	return is
+}
+
+// open asks our service beside the page, which never waits for it.
+func (e *Earning) open() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.isAsked && time.Since(e.openAt) >= openStays {
+		e.isAsked = true
+		go func() {
+			now := e.Open(context.Background())
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.isOpen, e.openAt, e.isAsked = now, time.Now(), false
+		}()
+	}
+	return e.isOpen
 }
 
 // order is what the page may say.
@@ -122,6 +146,11 @@ func (e *Earning) turn(ctx context.Context, part string, isOn bool) {
 			return
 		}
 		e.begin(part, nil, part, "off")
+		return
+	}
+	// The page says "on" only for a part that is off. One that is on needs no word of our service.
+	if !slices.Contains(e.open(), part) {
+		e.done(earn.Coming)
 		return
 	}
 	if e.IsReady(part) && !e.IsBusy() {

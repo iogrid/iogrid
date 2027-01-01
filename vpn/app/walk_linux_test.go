@@ -95,7 +95,7 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 			var end func()
 			var isTaken atomic.Bool
 			no := func() bool { return false }
-			nothing := &Earning{Daemon: earn.Daemon{Socket: "/nobody"}, Here: func() earn.Problem { return "" }, Parts: earn.Parts, IsReady: func(string) bool { return false }, IsAwaited: no, IsRemovable: no}
+			nothing := &Earning{Daemon: earn.Daemon{Socket: "/nobody"}, Here: func() earn.Problem { return "" }, Open: func(context.Context) []string { return nil }, Parts: earn.Parts, IsReady: func(string) bool { return false }, IsAwaited: no, IsRemovable: no}
 			panel := Panel(Computer{Here: pretend().Here, Earn: nothing, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
 				if strings.Contains(string(line), `"code":"WALK-MONTH-CODE"`) {
 					isTaken.Store(true)

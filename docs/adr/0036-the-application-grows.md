@@ -19,7 +19,7 @@ for a person without a terminal, and a way to ask it which switches it has.
 ## Decision
 
 1. **The panel shows a second page, "Earn with this computer".** One switch for each part that this computer can do. What it takes and what
-   it gives stand there before anything is fetched, also when it earns nothing yet. Who never opens the page has nothing of it: no
+   it gives stand there before anything is fetched. Who never opens the page has nothing of it: no
    program, no service, no question. *Pattern: progressive disclosure.*
 2. **The VPN's own service learns nothing.** It is root and answers everybody at the screen, so it must never install. Each installation is a run
    of its own, `iogrid-vpn earn`, which the panel starts through the system's question for the administrator, and which ends when it
@@ -49,6 +49,9 @@ for a person without a terminal, and a way to ask it which switches it has.
     What was there before stays: if the computer already has an `iogridd` that came in another way, the page says so and touches nothing.
 12. **The VPN stays as it is.** The traffic of the big one goes out beside it, as with any `iogridd` (ADR 0032): on Linux the VPN knows it by its
     service, also when that comes while the VPN is on. The installation restarts nothing of the small one.
+13. **A part has a switch only from the day on which it brings something.** Before that it stands there as coming, with a link that tells when it opens. Our service says
+    what is open, in one public answer that is the same for everybody and comes from a setting, so the day needs no new version on any computer. No answer
+    means closed. What is on is not touched by it. *Pattern: a switch for a feature, closed by default.*
 
 For CAP: without our server nothing can be added, and everything that is there can be switched off and taken away.
 
@@ -89,6 +92,7 @@ Without a desktop: `sudo iogrid-vpn earn programs on` does the same, says the sa
 | A website switches something on | It can send a browser to the local page, and without the secret nothing happens (ADR 0011). `modules` and `switch` are only on the socket, which no browser reaches |
 | The switch says on and nothing runs | Point 8, and a test that ends the place while the switch is on |
 | Taking away takes what belongs to somebody | The note of point 11 is written before the installation, and holds only what was not there |
+| Somebody answers in the place of our service that a part is open | Only over TLS as `api.iogrid.org`. Even then it only shows a switch: the packages are still those that our key has signed |
 | The power goes in the middle | The package manager ends the work the next time, or says what it needs. The note is there already, so that both can be taken away |
 
 When an administrator types his password for somebody else, that person has set it up, and it is his account.
@@ -107,6 +111,8 @@ When an administrator types his password for somebody else, that person has set 
 - **Snap or Flatpak.** Neither can hold a service of root that locks in programs.
 - **Everything in the first package, switched off.** 130 MB more for everybody, and 300 MB on the disk, for something most never use.
 - **The installer from the website, started by the panel.** It works, and it is a download of ours that runs as root.
+- **What is open stands in the program.** Then the day on which a part opens waits for everybody's next update.
+- **The switch is there, with the words that it earns nothing yet.** It was so at first. Who turns it on gives 300 MB of his disk and has nothing of it.
 - **A switch that stays where it was put.** Simpler, and it says on when nothing runs.
 
 **Status:** Accepted

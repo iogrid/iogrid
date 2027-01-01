@@ -2,11 +2,12 @@
 
 How the panel of the VPN adds the parts with which a computer earns, and switches them. Why it is so: [ADR 0036](../adr/0036-the-application-grows.md). The **small one** is `iogrid-vpn` with its panel, the **big one** is `iogridd`. The VPN itself is [another contract](./vpn-computer-v1.md), and nothing of it changes.
 
-Three talk to each other:
+Four talk to each other:
 
 ```
 panel ── 1. which parts, how are they, on, off, connect ──> iogridd
   └───── 2. add a part, take all away (asks for the administrator) ──> iogrid-vpn earn ── the system's package manager
+  └───── which parts are open today (so does iogrid-vpn earn) ─────> api.iogrid.org
 ```
 
 | | Linux | macOS | Windows |
@@ -26,6 +27,17 @@ panel ── 1. which parts, how are they, on, off, connect ──> iogridd
 | `iphone`, `android` | Builds and phones | a Mac with an Apple chip |
 
 Whoever does not know a word leaves the part out.
+
+**A part can be switched on only on a day on which it is open.** Our service says which ones are, to everybody and without a sign-in:
+
+```
+GET https://api.iogrid.org/api/v1/earn/open
+{"open":["programs"]}
+```
+
+Each other answer, and none within 5 seconds, means that nothing is open. Such a part is shown as "Coming: customers cannot order this yet" and has no switch,
+and the command says the same. So a part opens with a setting of ours (`IOGRID_EARN_OPEN` of gateway-bff) and needs no new version of the application. What somebody
+has on stays on when the part closes, also when it is broken or waits for the account; it can be put right and switched off, and off it is coming again.
 
 ## 1. What the panel asks `iogridd`
 
@@ -65,7 +77,7 @@ The settings are those of `iogridd configure`, in the same file. Whoever changes
 | Command | |
 |---|---|
 | `iogrid-vpn earn` | which parts this computer can have, and how each is |
-| `sudo iogrid-vpn earn programs on` | adds what is missing, starts it, switches it on, and shows the address that connects the computer if it is in no account |
+| `sudo iogrid-vpn earn programs on` | if the part is open, or on already: adds what is missing, starts it, switches it on, and shows the address that connects the computer if it is in no account |
 | `iogrid-vpn earn programs off` | switches it off. What was added stays. With `sudo`, unless one has set it up oneself |
 | `sudo iogrid-vpn earn remove` | switches everything off and takes away what was added here, nothing else |
 
@@ -84,6 +96,7 @@ The panel runs the same file as root, through the system's question, with one mo
 
 | Code | In words |
 |---|---|
+| `coming` | Coming: customers cannot order this yet. Said before anybody is asked for a password. |
 | `offline` | ioGrid's list of programs cannot be reached. Look at your network, then try again. |
 | `busy` | This computer is installing something else just now. Try again when that is done. |
 | `no_room` | There is not enough free space for this part. |
@@ -120,12 +133,12 @@ Beside `/ask` of the VPN, behind the same door:
 
 | | |
 |---|---|
-| `GET /earn` | `{"can":true,"why":"","there":true,"awaited":false,"modules":{…},"offers":["programs"],"ready":["programs"],"work":{"part":"programs","step":"fetch","percent":40},"trouble":"","removable":true}` |
+| `GET /earn` | `{"can":true,"why":"","there":true,"awaited":false,"modules":{…},"offers":["programs"],"ready":["programs"],"open":["programs"],"work":{"part":"programs","step":"fetch","percent":40},"trouble":"","removable":true}` |
 | `POST /earn` with `{"part":"programs","on":true}` | starts it, and answers as `GET`. What is there is switched on at the socket; what is missing is added first |
 | `POST /earn` with `{"connect":true}` | opens the browser of the person with the address |
 | `POST /earn` with `{"remove":true}` | takes away what was added |
 
-`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `awaited`: it does not, and it is on, so it is just starting. A part that was off before comes back off, and the page shows it so. `offers`: the parts that this computer can have. `ready`: those of them for which a switch is enough; with the others the page first says what will be fetched. `work` is there while something is being added or taken away; one at a time. Its first step is `ask`: the system's question for the administrator stands on the screen. Whoever closes that question has changed nothing, and that is no trouble. `trouble`: the code with which the last one ended.
+`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `awaited`: it does not, and it is on, so it is just starting. A part that was off before comes back off, and the page shows it so. `offers`: the parts that this computer can have. `ready`: those of them for which a switch is enough; with the others the page first says what will be fetched. `open`: the parts that are open today, asked anew every 30 seconds while the page is open; `null` while our service has not answered for the first time. `work` is there while something is being added or taken away; one at a time. Its first step is `ask`: the system's question for the administrator stands on the screen. Whoever closes that question has changed nothing, and that is no trouble. `trouble`: the code with which the last one ended.
 
 Where no part can be added yet, as on a Mac and on Windows today, the answer is `{}`, and the page leads to iogrid.org.
 

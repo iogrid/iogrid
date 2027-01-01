@@ -17,6 +17,7 @@ import (
 type Problem string
 
 const (
+	Coming      Problem = "coming"
 	Offline     Problem = "offline"
 	Busy        Problem = "busy"
 	NoRoom      Problem = "no_room"
@@ -29,6 +30,7 @@ const (
 )
 
 var words = map[Problem]string{
+	Coming:      "Coming: customers cannot order this yet.",
 	Offline:     "ioGrid's list of programs cannot be reached. Look at your network, then try again.",
 	Busy:        "This computer is installing something else just now. Try again when that is done.",
 	NoRoom:      "There is not enough free space for this part. It needs about 500 MB.",

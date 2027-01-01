@@ -368,7 +368,7 @@ describe("a Windows PC", () => {
     macs = {};
     await open();
     expect(within(page()).queryByRole("switch")).toBeNull();
-    expect(page()).toHaveTextContent("Share this computerCustomers cannot order anything for a Windows or Linux computer yet, so there is nothing to switch on here.");
+    expect(page()).toHaveTextContent("Share this computerioGrid brings no work to a Windows or Linux computer yet, so there is nothing to switch on here.");
     expect(page()).toHaveTextContent("Its turn comes with the programs of other people. That is not open yet.");
     expect(screen.getByTestId("line")).toHaveTextContent("Not open yet");
   });

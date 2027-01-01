@@ -14,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,7 +52,7 @@ func earning(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 	switch what := strings.Join(said, " "); {
 	case what == "":
 		now, err := d.Modules(ctx)
-		return tellParts(now, err, out)
+		return tellParts(ctx, now, err, out)
 	case what == "remove":
 	case len(said) == 2 && earn.Names[said[0]] != "" && (said[1] == "on" || said[1] == "off"):
 	default:
@@ -87,7 +89,7 @@ func earning(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 			return err
 		}
 	}
-	return tellParts(now, err, out)
+	return tellParts(ctx, now, err, out)
 }
 
 func change(ctx context.Context, d earn.Daemon, said []string, tell func(earn.Step)) error {
@@ -95,6 +97,11 @@ func change(ctx context.Context, d earn.Daemon, said []string, tell func(earn.St
 		return earn.Remove(ctx, tell)
 	}
 	part, isOn := said[0], said[1] == "on"
+	if isOn {
+		if err := earn.Offered(ctx, part); err != nil {
+			return err
+		}
+	}
 	if isOn && (os.Geteuid() == 0 || !earn.IsReady(part)) {
 		_, err := earn.Add(ctx, part, earn.Caller(), tell)
 		return err
@@ -121,7 +128,8 @@ func sentenceOfStep(s earn.Step) string {
 	}[s.Step])
 }
 
-func tellParts(now earn.Modules, err error, out io.Writer) error {
+func tellParts(ctx context.Context, now earn.Modules, err error, out io.Writer) error {
+	open := sync.OnceValue(func() []string { return earn.Open(ctx) })
 	isStarting := errors.Is(err, earn.ErrNotThere) && earn.IsAwaited()
 	if err != nil {
 		if why := earn.Here(); why != "" {
@@ -150,6 +158,9 @@ func tellParts(now earn.Modules, err error, out io.Writer) error {
 		}[p.State])
 		if p.Words != "" {
 			line += " (" + p.Words + ")"
+		}
+		if p.State == earn.StateOff && !slices.Contains(open(), id) {
+			line += ". " + earn.Coming.Error()
 		}
 		if err := say(out, line); err != nil {
 			return err

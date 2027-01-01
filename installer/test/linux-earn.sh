@@ -15,7 +15,8 @@ public=$(realpath "$3")
 work=$(mktemp -d)
 said=$work/said
 server=
-trap '[ -z "$server" ] || kill "$server"; rm -rf "$work"' EXIT
+api=
+trap 'for one in $server $api; do kill "$one" || true; done; rm -rf "$work"' EXIT
 
 fail() {
     echo "FAIL: $*" >&2
@@ -34,8 +35,16 @@ serve() {
     curl -fsS --retry 20 --retry-delay 1 --retry-connrefused "$url/latest/iogrid.sources" >/dev/null
 }
 "$here/as-a-stranger.sh" "$new" "$work/stranger"
-echo "127.0.0.1 releases.iogrid.org" >>/etc/hosts
+echo "127.0.0.1 releases.iogrid.org api.iogrid.org" >>/etc/hosts
 serve
+
+# Our service says which parts are open today. This one stands in for it, and only the command trusts it.
+chmod 711 "$work"
+mkdir -p "$work/api/v1/earn"
+trust=$work/api.pem
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=a trial' -addext subjectAltName=DNS:api.iogrid.org \
+    -keyout "$work/api.key" -out "$trust" 2>/dev/null
+today() { echo "{\"open\":[$1]}" >"$work/api/v1/earn/open"; }
 
 packages=(iogrid iogrid-programs)
 if command -v apt-get >/dev/null; then
@@ -67,8 +76,8 @@ after=$(sed -n 's/^Version: //p' "$new/Packages" | sort | head -n 1)
 useradd --create-home person
 useradd --create-home other
 person=$(id -u person)
-as() { runuser -u "$1" -- "${@:2}"; }
-earn() { SUDO_UID=$person iogrid-vpn earn "$@" --lines >"$said" 2>&1; }
+as() { runuser -u "$1" -- env SSL_CERT_FILE="$trust" "${@:2}"; }
+earn() { SSL_CERT_FILE=$trust SUDO_UID=$person iogrid-vpn earn "$@" --lines >"$said" 2>&1; }
 last() { tail -n 1 "$said"; }
 because() { # <code> <what>; the sentence for people may come before or after its line
     grep -qxF "{\"error\":\"$1\"}" "$said" || fail "$2: another reason"
@@ -90,12 +99,33 @@ works() { # <what>
     same "$1"
     ok "$1"
 }
+coming='Coming: customers cannot order this yet\.'
+waits() { # <what>: nobody can switch it on, and nobody is asked for a password before he hears that
+    if earn programs on; then fail "$1: it works"; fi
+    because coming "$1"
+    if as person iogrid-vpn earn programs on --lines >"$said" 2>&1; then fail "$1: it works for anybody"; fi
+    because coming "$1, for anybody"
+    as person iogrid-vpn earn >"$said" 2>&1 || fail "$1: it does not say how it is"
+    grep -qx "programs .*: off\. $coming" "$said" || fail "$1: it does not say that it is coming"
+    same "$1"
+    ok "$1"
+}
 process() { systemctl show -p MainPID --value iogrid-vpn.service; }
 same() { [ "$(process)" = "$vpn_runs" ] || fail "$1: the VPN has started again"; }
 
 install "$vpn" >"$said" 2>&1 || fail "the package of the VPN cannot be installed"
 vpn_runs=$(process)
 [ "$vpn_runs" != 0 ] || fail "the VPN does not run"
+
+waits "without an answer of our service nothing is open"
+today ''
+(cd "$work" && exec openssl s_server -quiet -accept 443 -key api.key -cert api.pem -WWW) >/dev/null 2>&1 &
+api=$!
+curl -fsS --retry 20 --retry-delay 1 --retry-connrefused --cacert "$trust" https://api.iogrid.org/api/v1/earn/open >"$said" || fail "no service"
+grep -qxF '{"open":[]}' "$said" || fail "no service"
+waits "what is not open yet is coming"
+[ -z "$(version iogrid)" ] || fail "something is installed"
+today '"programs"'
 
 as person iogrid-vpn earn >"$said" 2>&1 || fail "it does not say what it could do"
 grep -qx "programs .*: off" "$said" || fail "it does not say what it could do"
@@ -112,7 +142,7 @@ wrong not_signed "with lists that a stranger has signed"
 now 0
 
 # Its first run is killed in the middle of the download. What it has started may go on, and the next one waits for that.
-SUDO_UID=$person iogrid-vpn earn programs on --lines >"$said" 2>&1 &
+SSL_CERT_FILE=$trust SUDO_UID=$person iogrid-vpn earn programs on --lines >"$said" 2>&1 &
 half=$!
 for _ in {1..300}; do
     ! grep -q '"step":"fetch","percent":[1-6][0-9]' "$said" || break
@@ -142,6 +172,14 @@ if as person iogrid-vpn earn programs on </dev/null >"$said" 2>&1; then fail "wi
 grep -q "iogrid.org/connect?code" "$said" || fail "it does not say how the account comes"
 grep -q "one step is left" <(as person iogrid-vpn earn) || fail "its person cannot switch it on"
 ok "its person switches it, and nobody else"
+
+today ''
+earn programs on || fail "closed: what is on cannot be put right"
+works "when it closes, what is on stays on"
+as person iogrid-vpn earn programs off >"$said" 2>&1 || fail "closed: its person cannot switch it off"
+waits "and once it is off it waits again"
+today '"programs"'
+earn programs on || fail "open again"
 
 now 1
 next >"$said" 2>&1 || fail "the update of the system"

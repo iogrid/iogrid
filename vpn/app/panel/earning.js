@@ -4,6 +4,7 @@
 import { $, text, showTrouble } from './dom.js'
 
 const troubles = {
+  coming: ['This is not open yet', 'Customers cannot order it. Nothing has changed.'],
   offline: ['ioGrid cannot be reached', 'Look at your network, then try again.'],
   busy: ['Something else is being installed', 'Try again when that is done.'],
   no_room: ['There is not enough free space', 'This part needs about 500 MB.'],
@@ -114,6 +115,8 @@ export class Earning {
 
   #isFresh() { return !!this.#now && Date.now() - this.#heard < FRESH }
   #isFree() { return this.#isFresh() && !this.#isAsking && !this.#now.work && !this.#now.awaited }
+  /** What our service does not call open cannot be switched on, and only what is off is not there yet. */
+  #isComing({ id, state }) { return state === 'off' && this.#now.work?.part !== id && !this.#now.open?.includes(id) }
 
   #part(id) {
     if (!this.#isFresh()) return { id, state: 'unknown' }
@@ -124,7 +127,7 @@ export class Earning {
 
   #show() {
     if (!this.#now) return
-    const { can, why, offers, modules, work, trouble, removable } = this.#now, isFree = this.#isFree()
+    const { can, why, offers, open, modules, work, trouble, removable } = this.#now, isFree = this.#isFree()
     const parts = offers.map((id) => this.#part(id)), isOff = parts.every((p) => p.state === 'off')
     const said = []
 
@@ -132,27 +135,35 @@ export class Earning {
       const part = parts.find((p) => p.id === box.dataset.part)
       box.hidden = !part
       if (!part) continue
-      const { state, words, cards = [] } = part, button = box.querySelector('.switch'), isHere = work?.part === part.id
+      const { state, words, cards = [] } = part, button = box.querySelector('.switch'), isHere = work?.part === part.id, isComing = this.#isComing(part)
+      // An answer that is too old shows no switch that was not there before.
+      if (state !== 'unknown') button.hidden = isComing
+      box.querySelector('.closed').hidden = !open || open.includes(part.id)
+      box.querySelector('.open').hidden = !open?.includes(part.id)
       button.setAttribute('aria-checked', ['on', 'waits', 'broken'].includes(state))
       button.setAttribute('aria-disabled', !isFree)
       button.classList.toggle('none', state === 'unknown')
       // Between off and on until it really runs, also with a state that only a later iogridd knows.
       button.classList.toggle('half', isHere || !['off', 'unknown', 'on', 'waits'].includes(state))
       button.classList.toggle('going', isHere || this.#isAsking || state === 'starting')
-      const how = isHere ? 'One moment' : [states[state] ?? 'One moment', state !== 'broken' && words].filter(Boolean).join(': ')
+      const how = isComing && open ? 'Coming: customers cannot order this yet' : isHere || isComing ? 'One moment' : [states[state] ?? 'One moment', state !== 'broken' && words].filter(Boolean).join(': ')
       text(box.querySelector('.how'), how)
       box.querySelector('.how').classList.toggle('red', state === 'broken')
       text(box.querySelector('.cards'), cards.map((c) => c.cannot ? `${c.name}: ${c.cannot}` : c.name).join(', '))
       box.querySelector('.cards').parentElement.hidden = !cards.length
       said.push(how)
     }
+    const first = $('earning').querySelector('.part:not([hidden]) .switch:not([hidden])')
+    $('earn-intro').hidden = !can || !open
+    text($('earn-intro'), first ? 'Turn on a part, and this application gets it. Your VPN stays as it is.'
+      : 'This is what comes. There is nothing to switch on yet, and your VPN stays as it is.')
 
     const broken = parts.find((p) => p.state === 'broken')
-    showTrouble($('earn-trouble'), work ? null : troubleOf(can ? trouble : why) ?? (broken && ['This part does not run', `${sentence(broken.words)} Switch it off and on again.`]))
+    showTrouble($('earn-trouble'), work ? null : troubleOf(can ? trouble : why) ?? (broken && ['This part does not run', `${sentence(broken.words)}${open?.includes(broken.id) ? ' Switch it off and on again.' : ''}`]))
     $('earn-other').hidden = can || why !== 'other_iogrid'
     $('earn-elsewhere').hidden = can || why !== 'not_here'
 
-    $('adding').hidden = !isFree || !offers.includes(this.#sure)
+    $('adding').hidden = !isFree || !offers.includes(this.#sure) || !open?.includes(this.#sure)
     $('work').hidden = !work
     if (work) {
       const what = steps[work.step] ?? 'One moment', isCounted = work.percent > 0
@@ -179,6 +190,6 @@ export class Earning {
 
     text($('earn-said'), said.join('. '))
     // Whoever is here with the keys does not lose the place when a button goes.
-    if (document.activeElement.closest('#earning [hidden]')) ($('earning').querySelector('.part:not([hidden]) .switch') ?? $('earning').querySelector('.back')).focus()
+    if (document.activeElement.closest('#earning [hidden]')) (first ?? $('earning').querySelector('.back')).focus()
   }
 }

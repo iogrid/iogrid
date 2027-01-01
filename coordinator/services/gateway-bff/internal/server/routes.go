@@ -10,6 +10,7 @@
 //	/api/v1/customer/*             —  GET/POST/DELETE (auth, customer role)
 //	/api/v1/admin/*                —  any  (auth, ADMIN role)
 //	/api/v1/vpn/*                  —  GET/POST (auth)
+//	/api/v1/earn/open              —  GET   (anon)
 //	/v1/builds*, /v1/xcode-versions — any  (anon — 403, only with BUILDS_OFF)
 //
 // Cross-cutting middleware (CORS, JWT parse, rate-limit) is layered
@@ -229,6 +230,9 @@ func Mount(deps Deps) func(chi.Router) {
 			// limits it by the address and the caller, and mails nothing.
 			r.Post("/ask", api.Ask)
 			r.Post("/tell-me", api.TellMe)
+
+			// The application on a computer asks it before anybody has signed in.
+			r.Get("/earn/open", handlers.EarnOpen(deps.Config.EarnOpen))
 
 			// /onboard ----------------------------------------------------
 			// /customer is the self-service B2B customer signup endpoint —

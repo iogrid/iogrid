@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -397,6 +398,52 @@ func TestOffWaitsForOneThatStarts(t *testing.T) {
 	time.AfterFunc(100*time.Millisecond, func() { listen(t, m.daemon.Socket, isOn) })
 	if now, err := m.off(t.Context(), Programs); err != nil || now.Parts == nil {
 		t.Error(now, err)
+	}
+}
+
+// Nobody begins what is not open. What somebody has on stays on, and can be put right and connected.
+func TestOffered(t *testing.T) {
+	const open, closed = `{"open":["programs"]}`, `{"open":[]}`
+	in := func(state string) string { return strings.Replace(isOn, `"state":"on"`, `"state":"`+state+`"`, 1) }
+	for name, one := range map[string]struct {
+		files  []string
+		daemon string // what iogridd says; empty: it is not there
+		ours   string // what our service says; empty: no answer
+		want   error
+	}{
+		"closed, nothing of it here":   {nil, "", closed, Coming},
+		"closed, off":                  {nil, in("off"), closed, Coming},
+		"closed, on":                   {nil, isOn, closed, nil},
+		"closed, not connected":        {nil, in("needs_account"), closed, nil},
+		"closed, awaited and silent":   {[]string{units + service, wanted + service}, "", closed, nil},
+		"closed, a program that waits": {[]string{units + service}, "", closed, Coming},
+		"open, nothing of it here":     {nil, "", open, nil},
+		"open, off":                    {nil, in("off"), open, nil},
+		"no answer, nothing here":      {nil, "", "", Coming},
+		"no answer, off":               {nil, in("off"), "", Coming},
+		"no answer, on":                {nil, isOn, "", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := prepare(t, one.files...)
+			if one.daemon != "" {
+				listen(t, m.daemon.Socket, one.daemon)
+			}
+			number := http.StatusOK
+			if one.ours == "" {
+				number = 0
+			}
+			serves(t, number, one.ours)
+			if err := m.offered(t.Context(), Programs); !errors.Is(err, one.want) {
+				t.Error(err)
+			}
+			if len(m.lines) > 0 {
+				t.Error("it did something: ", m.lines)
+			}
+		})
+	}
+	serves(t, http.StatusOK, `{"open":["programs","voice"]}`)
+	if err := prepare(t).offered(t.Context(), "voice"); !errors.Is(err, NotHere) {
+		t.Error("open, but this program does not know it: ", err)
 	}
 }
 

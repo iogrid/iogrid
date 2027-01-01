@@ -201,6 +201,22 @@ func (s *system) alone() (open func(), err error) {
 	return func() { _ = f.Close() }, nil
 }
 
+// Offered is nil when the part may be switched on now. One that is off waits until our service says that it is open. One that
+// is on stays on, and can be put right.
+func Offered(ctx context.Context, part string) error { return this().offered(ctx, part) }
+
+func (s *system) offered(ctx context.Context, part string) error {
+	if !slices.Contains(Parts(), part) {
+		return NotHere
+	}
+	now, err := s.settled(ctx, part)
+	isOn := err == nil && now.Part(part).State != StateOff || errors.Is(err, ErrNotThere) && s.isAwaited()
+	if isOn || slices.Contains(Open(ctx), part) {
+		return nil
+	}
+	return Coming
+}
+
 // Add fetches and starts what the part needs, and switches it on for that person, who may change it from then on. Broken off,
 // the next run goes on where this one has stopped.
 func Add(ctx context.Context, part string, person int, tell func(Step)) (Modules, error) {

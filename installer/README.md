@@ -222,7 +222,7 @@ Good to know:
   `sudo dnf install iogrid-vpn`. It needs no account and no pairing, and `iogrid` is not part of it. After the installation it is off;
   `iogrid-vpn on` switches it on. On a desktop "ioGrid VPN" in the list of programs does it too, and from the next sign-in on the sign beside the clock. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
   that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. The switch for a desktop is `iogrid-vpn-app-linux-amd64` and `-arm64`: start it as yourself. These bare files have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
-  **It can grow:** "Earn with this computer" in its window, or `sudo iogrid-vpn earn programs on`, lets apt or dnf add `iogrid` and
+  **It can grow,** once a part is open: "Earn with this computer" in its window, or `sudo iogrid-vpn earn programs on`, lets apt or dnf add `iogrid` and
   `iogrid-programs` from our repository and switches their services on; `sudo iogrid-vpn earn remove` takes away what it has added
   ([ADR 0036](../docs/adr/0036-the-application-grows.md)). Without that, the services in `iogrid` are off.
   More: [`vpn/README.md`](../vpn/README.md).

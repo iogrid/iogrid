@@ -34,11 +34,27 @@ func TestEarnWithoutRights(t *testing.T) {
 	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
 		t.Skip("for somebody without rights on Linux")
 	}
-	for _, args := range []string{"programs on --lines", "--lines programs on", "remove --lines"} {
+	says := `{"open":["programs"]}`
+	ours := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, says) }))
+	t.Cleanup(ours.Close)
+	was := earn.Service
+	earn.Service = ours.URL
+	t.Cleanup(func() { earn.Service = was })
+	try := func(args string, want earn.Problem) {
+		t.Helper()
 		var out bytes.Buffer
-		if err := earning(t.Context(), strings.Fields(args), strings.NewReader(""), &out); !errors.Is(err, earn.NotAllowed) || out.String() != `{"error":"not_allowed"}`+"\n" {
+		if err := earning(t.Context(), strings.Fields(args), strings.NewReader(""), &out); !errors.Is(err, want) || out.String() != `{"error":"`+string(want)+`"}`+"\n" {
 			t.Errorf("%q: %v %q", args, err, out.String())
 		}
+	}
+	for _, args := range []string{"programs on --lines", "--lines programs on", "remove --lines"} {
+		try(args, earn.NotAllowed)
+	}
+	// Nobody is sent for a password for something that is not open yet.
+	says = `{"open":[]}`
+	try("programs on --lines", earn.Coming)
+	if earn.Coming.Error() != "Coming: customers cannot order this yet." { // as the page and the contract say it
+		t.Error(earn.Coming)
 	}
 }
 

@@ -146,7 +146,7 @@ function Connect({
               </ul>
             </section>
           ) : (
-            <p className="what">Nothing is switched on there, so it does nothing for others. You choose that in ioGrid on this computer, now or later.</p>
+            <p className="what">Nothing is switched on there, so it does nothing for others. You choose that at the computer itself.</p>
           )}
           <div role="alert">
             {error ? <p className="mistake">{error}</p> : sent && !busy ? <p className="mistake">If this browser did not reach the program on this computer: {AGAIN}</p> : null}
@@ -183,7 +183,7 @@ function Done({ computer, sent, os }: { computer: ThisComputer; sent: ComputerVi
         <p className="what">
           {computer.programs
             ? "Go back to ioGrid on this computer: the switch stands on there in a moment. Customers cannot order this yet, so it earns nothing today."
-            : "It does nothing for others yet. You choose that in ioGrid on this computer."}
+            : "It does nothing for others yet. You choose that at the computer itself."}
         </p>
         <div className="row acts1">
           <ButtonLink href={watch.end === "online" && watch.machine ? `${PLACES.macs}/${watch.machine.id}` : PLACES.macs}>See what it does</ButtonLink>

@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/iogrid/iogrid/vpn/earn"
@@ -64,6 +66,7 @@ func newAttic(t *testing.T) *attic {
 		}
 	}()
 	a.Earning = &Earning{Daemon: earn.Daemon{Socket: l.Addr().String()}, Here: func() earn.Problem { return "" }, Parts: func() []string { return []string{"programs"} },
+		Open:    func(context.Context) []string { return []string{"programs"} },
 		IsReady: func(string) bool { return a.says() != "" }, IsAwaited: func() bool { return false }, IsRemovable: func() bool { return a.says() != "" },
 		Off: func(context.Context, string) (earn.Modules, error) {
 			a.mu.Lock()
@@ -90,6 +93,7 @@ func newAttic(t *testing.T) *attic {
 			return nil
 		}}
 	a.panel = Panel(Computer{Here: pretend().Here, Ask: pretend().Ask, Earn: a.Earning})
+	a.until(t, "what is open today", func(is answer) bool { return is.Open != nil })
 	return a
 }
 
@@ -186,6 +190,55 @@ func TestEarnAddsAPart(t *testing.T) {
 	if _, opened := a.done(); len(opened) != 2 {
 		t.Error("the browser: ", opened)
 	}
+}
+
+// What our service does not call open nobody begins. What is on stays on, and can go off.
+func TestEarnWhatIsNotOpen(t *testing.T) {
+	a := newAttic(t)
+	a.Earning.mu.Lock()
+	a.isOpen = []string{}
+	a.Earning.mu.Unlock()
+	for _, daemon := range []string{"", isOld} {
+		a.set(daemon)
+		if is := a.ask(t, on); is.Trouble != earn.Coming || is.Work != nil || is.Open == nil || len(is.Open) > 0 {
+			t.Errorf("%+v", is)
+		}
+	}
+	a.set(strings.Replace(isOld, `"off"`, `"on"`, 1))
+	if is := a.ask(t, `{"part":"programs","on":false}`); is.Trouble != "" || is.Modules.Part("programs").State != "on" {
+		t.Errorf("%+v", is)
+	}
+	if changes, opened := a.done(); len(changes)+len(opened) != 0 {
+		t.Errorf("%q %q", changes, opened)
+	}
+}
+
+// The page comes at once, however long our service takes, and it asks for no more than one answer at a time.
+func TestEarnAsksWhatIsOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var asked atomic.Int32
+		e := &Earning{Open: func(context.Context) []string {
+			time.Sleep(5 * time.Second)
+			if asked.Add(1) == 2 {
+				return []string{} // no answer
+			}
+			return []string{"programs"}
+		}}
+		for _, one := range []struct {
+			after  time.Duration
+			isOpen bool
+		}{{0, false}, {4 * time.Second, false}, {2 * time.Second, true}, {20 * time.Second, true},
+			{openStays, true}, {6 * time.Second, false}, {openStays, false}, {6 * time.Second, true}} {
+			time.Sleep(one.after)
+			synctest.Wait()
+			if open := e.open(); slices.Contains(open, "programs") != one.isOpen || (open == nil) != (asked.Load() == 0) {
+				t.Errorf("after %v: %#v", one.after, open)
+			}
+		}
+		if asked.Load() != 3 {
+			t.Error("asked: ", asked.Load())
+		}
+	})
 }
 
 // What is there already is switched at the socket, and nobody is asked for a password.

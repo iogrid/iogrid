@@ -169,7 +169,7 @@ Another program of the same person can do all of this too, as it can with the co
 
 ### "Earn with this computer"
 
-The same application can do more, and gets it only when its person wants it ([ADR 0036](../docs/adr/0036-the-application-grows.md), [the contract](../docs/contracts/earn-computer-v1.md)). The page has a switch for each part that this computer can have: today customers' programs, on Linux. It says first what the part does, takes and gives. Then the system asks for the administrator, apt or dnf fetches the packages from our repository with a bar on the page, and the browser opens once to connect the computer to an account.
+The same application can do more, and gets it only when its person wants it ([ADR 0036](../docs/adr/0036-the-application-grows.md), [the contract](../docs/contracts/earn-computer-v1.md)). The page has a switch for each part that this computer can have: customers' programs, on Linux. It says first what the part does, takes and gives. A part that is not open yet, as this one today, stands there as coming, without a switch: `GET /api/v1/earn/open` of our service says what is open, and no answer means nothing. Then the system asks for the administrator, apt or dnf fetches the packages from our repository with a bar on the page, and the browser opens once to connect the computer to an account.
 
 | | |
 |---|---|

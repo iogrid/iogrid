@@ -21,6 +21,9 @@ func IsReady(string) bool { return false }
 // IsAwaited: it is on and may be starting.
 func IsAwaited() bool { return false }
 
+// Offered is nil when the part may be switched on now.
+func Offered(context.Context, string) error { return NotHere }
+
 // Off switches a part off.
 func Off(context.Context, string) (Modules, error) { return Modules{}, NotHere }
 

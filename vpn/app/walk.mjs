@@ -21,12 +21,13 @@ const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString()
 const five = ['iphone', 'mac', 'windows', 'android', 'linux'].map((kind, i) => ({ device: `${i}a${i}f00000000`, kind }))
 const places = ['de-frankfurt', 'gb-london', 'us-virginia', 'ch-zurich', 'jp-tokyo', 'au-sydney', 'br-sao-paulo', 'fr-paris', 'it-milan', 'ca-montreal', 'mx-queretaro', 'xx-new-town']
 const open = (button) => (page) => page.click(button)
-const nothing = { can: true, why: '', there: false, awaited: false, offers: ['programs'], ready: [], trouble: '', removable: false }
+const nothing = { can: true, why: '', there: false, awaited: false, offers: ['programs'], ready: [], open: ['programs'], trouble: '', removable: false }
 /** What iogridd says of the programs, and what it says beside that. */
 const earns = (state, words = '', more = {}) => ({
   ...nothing, there: true, ready: ['programs'], removable: true,
   modules: { version: '1', mine: true, connected: true, account: 'somebody@example.org', parts: [{ id: 'programs', state, words }], ...more },
 })
+const closed = (is) => ({ ...is, open: [] })
 const working = (step, percent = 0) => ({ ...nothing, work: { part: 'programs', step, percent } })
 const card = (cannot = '') => ({ parts: [{ id: 'programs', state: 'on', words: 'waits for a program', cards: [{ name: 'NVIDIA GeForce RTX 4090', cannot }] }] })
 const ofOthers = { mine: false, account: '' }
@@ -64,6 +65,12 @@ const states = {
   'in-a-tab': { status: { ...at, place: 'us-virginia', state: 'on', since: ago(61) }, size: { width: 1000, height: 800 } },
   'taken-off': { status: { ...at, month_reason: 'taken_off' } },
   'earn': { earn: nothing },
+  'earn-coming': { earn: closed(nothing) },
+  'earn-asks-service': { earn: { ...nothing, open: null } },
+  'earn-off-coming': { earn: closed(earns('off')) },
+  'earn-on-coming': { earn: closed(earns('on', 'waits for a program')) },
+  'earn-broken-coming': { earn: closed(earns('broken', 'the part of ioGrid that runs programs does not answer in time')) },
+  'earn-closed-meanwhile': { earn: closed({ ...nothing, trouble: 'coming' }) },
   'earn-sure': { earn: nothing, act: open('#earning .switch') },
   'earn-asks': { earn: working('ask') },
   'earn-others-install': { earn: working('wait', 5) },
@@ -151,7 +158,7 @@ check('the page has nothing to complain about', complaints.length === 0, complai
 // MARK: how a computer begins to earn and ends it, with the keys alone. What iogridd says is played here.
 const earner = await first.newPage(), orders = []
 listen(earner)
-let itSays = nothing
+let itSays = { ...nothing, open: null }
 await play(earner, { status: at })
 await earner.route('**/earn', (route) => {
   if (route.request().method() === 'POST') orders.push(route.request().postDataJSON())
@@ -160,7 +167,12 @@ await earner.route('**/earn', (route) => {
 await earner.goto(own + '/#earn')
 const toggle = earner.getByRole('switch', { name: 'Programs of customers' }), keys = (id) => earner.evaluate((id) => document.activeElement.id === id, id)
 const reads = (words) => earner.waitForFunction((words) => document.getElementById('earn-said').textContent === words, words, { timeout: 8000 }).then(() => true, () => false)
+check('no switch before our service has said what is open', await reads('One moment') && await toggle.isHidden() && await earner.locator('#earn-intro').isHidden())
+itSays = closed(nothing)
+check('a part that is not open is coming', await reads('Coming: customers cannot order this yet') && await toggle.isHidden())
+itSays = nothing
 await toggle.waitFor()
+check('on the day it opens it has its switch', await reads('Off') && await earner.locator('.closed').isHidden() && await earner.locator('.open').isVisible())
 await earner.keyboard.press('Tab')
 await earner.keyboard.press('Space')
 check('nothing begins before one has read what it takes', orders.length === 0 && await keys('add') && await toggle.getAttribute('aria-checked') === 'false')
@@ -185,6 +197,16 @@ check('nor with a state that it does not know', await reads('One moment') && !aw
 itSays = earns('on', 'waits for a program')
 check('and it is on', await reads('On: waits for a program') && await earner.locator('#one-step').isHidden() && await looksOn())
 check('nothing is offered to be taken away', await earner.locator('#take-away').isHidden())
+itSays = closed(itSays)
+await earner.locator('.closed').waitFor()
+check('what is on stays on when it closes, with its switch', await looksOn() && await toggle.isVisible())
+await toggle.focus()
+itSays = closed(earns('off'))
+check('off while it is closed, it is coming again', await reads('Coming: customers cannot order this yet') && await toggle.isHidden(), await earner.textContent('#earn-said'))
+const holder = await earner.evaluate(() => document.activeElement.outerHTML)
+check('the keys are not lost when the switch goes', holder.includes('class="back"'), holder)
+itSays = earns('on', 'waits for a program')
+await reads('On: waits for a program')
 itSays = earns('off')
 await toggle.press('Space')
 check('and off', await reads('Off') && await toggle.getAttribute('aria-checked') === 'false')
