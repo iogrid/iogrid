@@ -76,6 +76,10 @@ func New(server, folder, version string, out *log.Logger) (*Engine, error) {
 }
 
 func newEngine(s system, server, folder, version string, out *log.Logger) (*Engine, error) {
+	// What an earlier run has left behind comes first, before anything else can go wrong.
+	if err := s.release(); err != nil {
+		out.Print("cleaning up after the run before: ", err)
+	}
 	m, err := remember(filepath.Join(folder, "state.json"))
 	if err != nil {
 		return nil, err
@@ -86,10 +90,6 @@ func newEngine(s system, server, folder, version string, out *log.Logger) (*Engi
 
 // Run does everything until ctx ends. Then the network is as it was without the VPN.
 func (e *Engine) Run(ctx context.Context) {
-	// What an earlier run has left behind comes first, before anything else can go wrong.
-	if err := e.sys.release(); err != nil {
-		e.log.Print("cleaning up after the run before: ", err)
-	}
 	e.resume()
 	changes := e.sys.changes(ctx)
 	tick := time.NewTicker(5 * time.Second)
@@ -222,9 +222,10 @@ func (e *Engine) step(ctx context.Context) {
 	e.stop = cancel
 	e.mu.Unlock()
 	if want.isOn && e.way != nil && e.way.isGone() {
-		// Said first: from here on, what leaves this computer goes out at its own address again.
+		// The firewall stays closed until there is another one, or none can be had.
 		e.say(want, func(s *Status) { s.State = Connecting })
-		e.down()
+		e.way.wg.Close()
+		e.way, e.isEnded = nil, false
 	}
 	if !want.isOn {
 		e.down()

@@ -13,7 +13,7 @@ const (
 	ServiceDown Problem = "service_down"
 	Broken      Problem = "broken"
 	Stopped     Problem = "stopped"
-	// NoWayBeside: the program of ioGrid would use the VPN of the person, and the traffic of customers with it.
+	// NoWayBeside: another VPN has a way of its own for some of the traffic, or somebody has changed the firewall so that it does not read our rules.
 	NoWayBeside Problem = "no_way_beside"
 	// Interrupted: the service has ended by itself twice in a short time.
 	Interrupted Problem = "interrupted"
@@ -31,7 +31,7 @@ var words = map[Problem]string{
 	ServiceDown:   "ioGrid does not answer. Try again in a minute.",
 	Broken:        "That did not work. Try once more. If it stays so, restart the computer.",
 	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
-	NoWayBeside:   "The VPN cannot protect this computer. Another program has changed its firewall. Restart the computer, then try again.",
+	NoWayBeside:   "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
 	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
 	NotAllowed:    "Only the person who sits at this computer can do that.",
 	NotUnderstood: "The VPN does not know that.",

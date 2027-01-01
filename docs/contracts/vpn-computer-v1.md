@@ -50,7 +50,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `stopped` | We have stopped your VPN. Questions? Write to support@iogrid.org. |
 | `offline` | You are offline. Look at your network, then try again. |
 | `service_down` | ioGrid does not answer. Try again in a minute. |
-| `no_way_beside` | The VPN cannot protect this computer. Another program has changed its firewall. Restart the computer, then try again. |
+| `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
 | `interrupted` | The VPN has stopped by itself. You are on your own connection now. Switch it on again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
 

@@ -443,6 +443,9 @@ func TestTheTunnelIsGone(t *testing.T) {
 	w.pretend.mu.Unlock()
 	_ = mine.Close()
 	w.until(t, Connecting, "de-frankfurt", time.Second)
+	if got := w.reads(t.Context()); got != "nothing" {
+		t.Errorf("a program reads %q", got)
+	}
 	w.ours.mu.Unlock()
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 }

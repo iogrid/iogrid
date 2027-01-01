@@ -33,7 +33,11 @@ network() {
   scutil --dns; sudo pfctl -s rules 2>/dev/null; sudo pfctl -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null
   sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s Tables 2>/dev/null; sudo pfctl -s info 2>/dev/null | awk '/^Status/{print $2}'; ifconfig -l
 }
-watch() { sudo tcpdump -n -i "$card" -l "$2" >"build/$1" 2>/dev/null & sleep 1; } # <file> <filter>
+watch() { # <file> <filter>
+  sudo tcpdump -n -i "$card" -l "$2" >"build/$1" 2>build/tcpdump.txt &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; grep -q listening build/tcpdump.txt && return; done
+  echo "tcpdump does not begin"
+}
 unwatch() { sudo pkill tcpdump; sleep 0.5; }
 
 part "where"
@@ -90,6 +94,18 @@ ping -c 2 -t 4 "$router" >/dev/null; check "the router answers as before" is $? 
 unwatch
 check "no name is asked past the tunnel" is "$(grep ' IP' build/names.txt | grep -v -c api.iogrid.org)" 0; head -5 build/names.txt
 check "no connection begins beside the tunnel" is "$(grep -c Flags build/past.txt)" 0; head -5 build/past.txt
+
+part "a network that means ill"
+sudo route -n add 1.0.0.1/32 "$router" >/dev/null; sleep 6
+watch ill.txt "host 1.0.0.1 or port 53"
+curl -s -m 4 -o /dev/null https://1.0.0.1/; check "a route of its own for one address: refused" is $? 7
+curl -s -m 4 -o /dev/null --interface "$card" https://1.1.1.1/; check "a program that asks for the card: refused" test $? != 0
+ping -c 1 -t 2 1.0.0.1 >/dev/null; dig +time=2 +tries=1 "@$router" example.com >/dev/null; nc -u -w 1 1.0.0.1 443 </dev/null; unwatch
+check "nothing has gone out at the card" is "$(grep ' IP' build/ill.txt | grep -v -c api.iogrid.org)" 0; head -5 build/ill.txt
+check "it is still on" is "$(field state)" on
+sudo route -n delete 1.0.0.1/32 >/dev/null
+sudo route -n delete -inet6 2000::/3 >/dev/null; sleep 7
+check "IPv6 was opened, and is closed again" grep -q REJECT <(route -n get -inet6 2001:db8::1)
 
 part "the account of ioGrid's program"
 sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt

@@ -28,8 +28,9 @@ import (
 //   - The routes lead to our card, and the card goes with the process. They are more special than the default route of the
 //     person, which stays as it is.
 //   - The name servers are a temporary entry of a scutil that we hold open. It ends with us, and its entry with it.
-//   - Only the rules of the firewall stay. They have a place of their own, and a file says that they are there before they
-//     are: the next start takes them away first.
+//   - Only the rules of the firewall stay, and with them nobody gets out at the card. They have a place of their own, and a
+//     file says that they are there before they are: the next start, which launchd sees to at once, takes them away before
+//     it does anything else.
 type mac struct {
 	left   string // that file
 	isLeft bool
@@ -161,7 +162,7 @@ func (m *mac) take(r routes) error {
 	}
 	m.led = r.tunnel
 	if !leads(r) {
-		return errors.Join(errors.New("the routes do not lead into the tunnel"), err)
+		return errors.Join(NoWayBeside, errors.New("the routes do not lead into the tunnel"), err)
 	}
 	return nil
 }
@@ -171,27 +172,66 @@ func (m *mac) holds(r routes) bool {
 	return err == nil && rules == m.rules && m.names != nil && !m.names.hasEnded() && leads(r)
 }
 
-// leads: what leaves this computer goes into the tunnel.
+// leads: what leaves this computer goes into the tunnel, and nobody else has a way for some of it.
 func leads(r routes) bool {
-	// One address in each part. To "connect" like this sends nothing; the system only chooses the way.
-	v4, _ := parts(r.turn)
-	for _, part := range v4 {
-		c, err := net.Dial("udp4", netip.AddrPortFrom(netip.MustParsePrefix(part).Addr().Next(), 53).String())
-		if err != nil {
-			return false
-		}
-		own := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-		_ = c.Close()
-		if own != r.own {
-			return false
-		}
+	t, err := net.InterfaceByName(r.tunnel)
+	if err != nil {
+		return false
 	}
-	return true
+	lines, err := table()
+	return err == nil && stands(lines, r.turn, t.Index, r.card.index)
+}
+
+// table is the one the system goes by. Left out is what belongs to a single card, for those who ask for that card, what
+// the system has derived from another line, and what stays inside this computer.
+func table() ([]line, error) {
+	b, err := route.FetchRIB(unix.AF_UNSPEC, route.RIBTypeRoute, 0)
+	if err != nil {
+		return nil, err
+	}
+	all, err := route.ParseRIB(route.RIBTypeRoute, b)
+	if err != nil {
+		return nil, err
+	}
+	inside, err := net.InterfaceByName("lo0")
+	if err != nil {
+		return nil, err
+	}
+	const not = unix.RTF_IFSCOPE | unix.RTF_WASCLONED | unix.RTF_LLINFO
+	var lines []line
+	for _, one := range all {
+		r, ok := one.(*route.RouteMessage)
+		if !ok || r.Flags&unix.RTF_UP == 0 || r.Flags&not != 0 || r.Index == inside.Index || len(r.Addrs) <= unix.RTAX_NETMASK {
+			continue
+		}
+		var to netip.Addr
+		bits := 0
+		switch a := r.Addrs[unix.RTAX_DST].(type) {
+		case *route.Inet4Addr:
+			to = netip.AddrFrom4(a.IP)
+			if mask, ok := r.Addrs[unix.RTAX_NETMASK].(*route.Inet4Addr); ok {
+				bits, _ = net.IPMask(mask.IP[:]).Size()
+			}
+		case *route.Inet6Addr:
+			to = netip.AddrFrom16(a.IP)
+			if mask, ok := r.Addrs[unix.RTAX_NETMASK].(*route.Inet6Addr); ok {
+				bits, _ = net.IPMask(mask.IP[:]).Size()
+			}
+		default:
+			continue
+		}
+		if r.Flags&unix.RTF_HOST != 0 {
+			bits = to.BitLen()
+		}
+		lines = append(lines, line{netip.PrefixFrom(to, bits).Masked(), r.Index})
+	}
+	return lines, nil
 }
 
 // rulesFor are the rules of the firewall while everything goes into this tunnel. The first that fits counts.
 func rulesFor(r routes) (string, error) {
 	var rules strings.Builder
+	fmt.Fprintf(&rules, "table <local> const { %s }\n", strings.Join(local, " "))
 	if u, err := user.Lookup(provider); err == nil {
 		id, err := strconv.ParseUint(u.Uid, 10, 32)
 		if err != nil {
@@ -211,7 +251,18 @@ func rulesFor(r routes) (string, error) {
 		fmt.Fprintf(&rules, "nat on %s inet from %s to any -> (%s) static-port\n", r.card.name, r.own, r.card.name)
 		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state tag iogrid\n", r.tunnel, out, id)
 		fmt.Fprintf(&rules, "pass out quick on %s reply-to (lo0 127.0.0.1) inet all tagged iogrid keep state (if-bound)\n", r.card.name)
+		fmt.Fprintf(&rules, "pass out quick on %s proto { tcp udp } all user %d no state\n", r.card.name, id)
 	}
+	// A network can send routes along that are narrower than ours, and a program can ask for the card. So at the card
+	// nothing goes out to the internet, and no question for a name to anybody, except what the system itself sends (user
+	// 0): this service is one of those.
+	_, v6 := parts(1)
+	for _, to := range []string{"inet proto %s from any to ! <local>", "inet6 proto %s from any to { " + strings.Join(v6, " ") + " }"} {
+		fmt.Fprintf(&rules, "block return out quick on %s "+to+" user != 0\n", r.card.name, "{ tcp udp }")
+	}
+	fmt.Fprintf(&rules, "block return out quick on %s inet proto icmp from any to ! <local>\n", r.card.name)
+	fmt.Fprintf(&rules, "block return out quick on %s inet6 proto ipv6-icmp from any to { %s }\n", r.card.name, strings.Join(v6, " "))
+	fmt.Fprintf(&rules, "block return out quick on %s proto { tcp udp } from any to any port 53 user != 0\n", r.card.name)
 	// Out goes what has our address, and in comes only the answer to it: at the other end is somebody's computer, and no
 	// router stands between that one and what listens here. A connection from before hears that its way has gone.
 	fmt.Fprintf(&rules, "pass out quick on %s inet from %s to any keep state (if-bound)\n", r.tunnel, r.own)

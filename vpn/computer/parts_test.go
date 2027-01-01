@@ -2,6 +2,7 @@ package computer
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -42,6 +43,37 @@ func TestTheParts(t *testing.T) {
 			if leads(netip.AddrFrom16(a)) != 1 {
 				t.Errorf("turn %d: no way for %s", turn, netip.AddrFrom16(a))
 			}
+		}
+	}
+}
+
+// Who else may be in the table of routes, and whether the VPN may still say that it is on.
+func TestTheTableOfRoutes(t *testing.T) {
+	const card, tunnel, other = 4, 9, 11
+	v4, v6 := parts(1)
+	ours := []line{{netip.PrefixFrom(netip.IPv4Unspecified(), 0), card}}
+	for _, text := range append(v4, v6...) {
+		ours = append(ours, line{netip.MustParsePrefix(text), tunnel})
+	}
+	public4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{203, 0, 113, 0}), 24)
+	public6 := netip.PrefixFrom(netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8}), 32)
+	for name, c := range map[string]struct {
+		more   []line
+		less   string
+		stands bool
+	}{
+		"ours alone":                        {stands: true},
+		"one of ours is gone":               {less: v4[3]},
+		"IPv6 is open again":                {less: v6[0]},
+		"narrower, to the card":             {more: []line{{public4, card}}, stands: true}, // the firewall is there
+		"narrower, to another card":         {more: []line{{public4, other}}},
+		"narrower, to another card, IPv6":   {more: []line{{public6, other}}},
+		"a network of its own, as at home":  {more: []line{{netip.MustParsePrefix("192.168.0.0/16"), other}}, stands: true},
+		"half the internet, to another VPN": {more: []line{{netip.PrefixFrom(netip.IPv4Unspecified(), 1), other}}},
+	} {
+		table := slices.DeleteFunc(slices.Clone(ours), func(l line) bool { return l.to.String() == c.less })
+		if got := stands(append(table, c.more...), 1, tunnel, card); got != c.stands {
+			t.Errorf("%s: %t", name, got)
 		}
 	}
 }
