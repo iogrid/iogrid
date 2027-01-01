@@ -57,6 +57,23 @@ func stands(table []line, turn, tunnel, card int) bool {
 	return len(missing) == 0
 }
 
+// ofCard are the parts that lead to this card. Another VPN may have the same ones, and those are not ours to delete.
+func ofCard(table []line, card int) (v4, v6 []string) {
+	for turn := 1; turn <= 2; turn++ {
+		four, six := parts(turn)
+		for _, l := range table {
+			switch text := l.to.String(); {
+			case l.card != card:
+			case slices.Contains(four, text):
+				v4 = append(v4, text)
+			case slices.Contains(six, text):
+				v6 = append(v6, text)
+			}
+		}
+	}
+	return v4, v6
+}
+
 // isPublic: some of it is the internet. The default route is not meant; ours are narrower.
 func isPublic(p netip.Prefix) bool {
 	if p.Bits() == 0 {

@@ -168,6 +168,13 @@ check "and is back at the own address" is "$(tail -1 build/open.txt | awk '{prin
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
 network >build/off.txt; check "everything is as before" diff build/before.txt build/off.txt
 
+part "beside another VPN"
+sudo ifconfig feth77 create; sudo ifconfig feth77 inet 10.77.0.1 netmask 255.255.255.0 up
+sudo route -n add -net 128.0.0.0/1 -interface feth77; sleep 1
+iogrid-vpn on "$first"; check "it does not go on, and says why" is "$? $(field state) $(field reason)" "1 failed no_way_beside"
+check "the other one has its route as before" grep -q feth77 <(route -n get 203.0.113.1)
+sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; sleep 1
+
 part "uninstall while it is on"
 iogrid-vpn on "$first"; cp /var/log/iogrid-vpn.log build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
 read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"

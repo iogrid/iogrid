@@ -77,3 +77,30 @@ func TestTheTableOfRoutes(t *testing.T) {
 		}
 	}
 }
+
+// Another VPN has one of the same routes: when ours goes, that one stays.
+func TestWhatIsOurs(t *testing.T) {
+	const tunnel, other = 9, 11
+	var table []line
+	var want []string
+	for turn := 1; turn <= 2; turn++ {
+		v4, v6 := parts(turn)
+		for _, text := range append(v4, v6...) {
+			l := line{netip.MustParsePrefix(text), tunnel}
+			if text == "128.0.0.0/1" {
+				l.card = other
+			} else {
+				want = append(want, text)
+			}
+			table = append(table, l)
+		}
+	}
+	table = append(table, line{netip.MustParsePrefix("10.66.0.0/16"), tunnel})
+	v4, v6 := ofCard(table, tunnel)
+	got := append(v4, v6...)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("%v", got)
+	}
+}

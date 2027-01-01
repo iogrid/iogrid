@@ -126,17 +126,37 @@ func (m *mac) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	return t, nil
 }
 
-func lead(how, tunnel string, turn int) error {
+// lead adds the routes into the tunnel. route complains about what is there already, and leaves it.
+func lead(tunnel string, turn int) error {
 	var all error
 	v4, v6 := parts(turn)
 	for _, part := range v4 {
-		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet", part, "-interface", tunnel))
+		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", "add", "-inet", part, "-interface", tunnel))
 	}
 	for _, part := range v6 {
 		// IPv6 has no way through the tunnel: a program hears that at once, and takes IPv4.
-		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", how, "-inet6", part, "-interface", tunnel, "-reject"))
+		all = errors.Join(all, run("", "/sbin/route", "-q", "-n", "add", "-inet6", part, "-interface", tunnel, "-reject"))
 	}
 	return all
+}
+
+// unlead deletes them. route looks at the range alone and not at the card, so it gets only what leads to ours.
+func unlead(tunnel string) {
+	t, err := net.InterfaceByName(tunnel)
+	if err != nil {
+		return // they have gone with it
+	}
+	lines, err := table()
+	if err != nil {
+		return // they go with it
+	}
+	v4, v6 := ofCard(lines, t.Index)
+	for _, part := range v4 {
+		_ = run("", "/sbin/route", "-q", "-n", "delete", "-inet", part, "-interface", tunnel)
+	}
+	for _, part := range v6 {
+		_ = run("", "/sbin/route", "-q", "-n", "delete", "-inet6", part, "-interface", tunnel)
+	}
 }
 
 func (m *mac) take(r routes) error {
@@ -155,10 +175,9 @@ func (m *mac) take(r routes) error {
 			return err
 		}
 	}
-	// route complains about what is there already. Whether it is right is looked at below.
-	err = lead("add", r.tunnel, r.turn)
+	err = lead(r.tunnel, r.turn) // whether it is right is looked at below
 	if m.led != "" && m.led != r.tunnel {
-		_ = lead("delete", m.led, r.turn+1)
+		unlead(m.led)
 	}
 	m.led = r.tunnel
 	if !leads(r) {
@@ -303,7 +322,7 @@ func (m *mac) put(rules string) error {
 func (m *mac) release() error {
 	if m.led != "" {
 		// They would go with the card too, but a moment later than the rest.
-		_ = errors.Join(lead("delete", m.led, 1), lead("delete", m.led, 2))
+		unlead(m.led)
 		m.led = ""
 	}
 	if m.names != nil {
