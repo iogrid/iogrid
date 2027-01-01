@@ -26,7 +26,7 @@ load() {
   got=$(timeout 45 docker exec -u "$other:3003" iogrid-phone /system/bin/sh -c "(printf 'GET /__down?bytes=5000000 HTTP/1.0\r\nHost: speed.cloudflare.com\r\n\r\n'; sleep 20) | /system/bin/nc -w 6 speed.cloudflare.com 80 | tail -c 5000000 | wc -c" 2>&1 | tr -d '\r')
   echo "   another app fetched $got bytes; through tun0 came $(($(tuns) - ${before:-0}))"
 }
-settle() { for _ in $(seq 1 "${1:-12}"); do sleep 3; words 160 | grep -q "You are in" && return; done; echo "   not on after all that time"; }
+settle() { for _ in $(seq 1 "${1:-12}"); do sleep 3; grep -q "You are in" <<<"$(words 160)" && return; done; echo "   not on after all that time"; }
 installed() { inside "dumpsys package $app" | grep -E "versionCode|versionName|lastUpdateTime" | tr -s ' ' | tr '\n' ' '; echo; }
 # As on the next day: what it has looked up is forgotten.
 tomorrow() { inside "am force-stop $app; rm -f /data/data/$app/shared_prefs/newer.xml"; }

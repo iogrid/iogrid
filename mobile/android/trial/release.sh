@@ -84,8 +84,8 @@ stand_in -D
 echo "== and it is the same phone as before, and connects"
 tomorrow; words
 is yes "$([ "$(number)" = "$mine" ] && echo yes || echo no)" "the number of before"
-hand tap Connect; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; words 160 | grep -q "You are in" && break; done; words 300; pic 5-on
-is yes "$(words 160 | grep -q "You are in" && echo yes || echo no)" "connected"
+hand tap Connect; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; grep -q "You are in" <<<"$(words 160)" && break; done; words 300; pic 5-on
+is yes "$(grep -q "You are in" <<<"$(words 160)" && echo yes || echo no)" "connected"
 inside "logcat -d -v time" 2>/dev/null >out/log-end.txt
 grep -E "FATAL|AndroidRuntime: |PackageInstaller|PackageManager.*$app" out/log-end.txt | tail -30 | cut -c1-230 | short
 echo "== end, $bad bad"
