@@ -216,6 +216,9 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
         return;
       }
       const body = { workspace_id: workspace, paid: await paidWith(code, next), most: shop.vpn_month };
+      // Another tab pays with it at this moment. This one only asks, for a no to it must not end what the other has written down.
+      const there = readMonth(place);
+      if (there?.code === code && there.sent) return setMonth(there);
       // Written down before the money goes: then a page that is loaded after a lost answer knows that one may be on its way.
       const now = changeMonth(place, code, { sent: Date.now() });
       setMonth(now);

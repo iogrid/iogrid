@@ -588,6 +588,20 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     }
   });
 
+  it("leaves the payment of another tab alone that came in the same moment, and only asks", async () => {
+    keep({ code: CODE, kept: true, paid: 0 });
+    open();
+    await settled();
+    // The other tab has written it down, and this one has not heard of it yet.
+    keep({ code: CODE, kept: true, paid: 0, sent: Date.now() });
+    fate = [new ApiError(429, "too_many", "wait")];
+    await press("Pay 60 GRID");
+    await screen.findByRole("heading", { name: "We do not know yet whether this code is paid." });
+    expect(bought()).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Take the code out" })).toBeNull();
+    expect(readMonth(PLACE)?.sent).toBeTruthy();
+  });
+
   it("does not put a code back that was taken out while it was paid, and shows it once more", async () => {
     keep({ code: CODE, kept: true, paid: 0 });
     let go = () => {};
