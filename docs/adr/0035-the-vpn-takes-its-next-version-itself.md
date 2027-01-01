@@ -58,9 +58,11 @@ versions were made there and their lists signed with a key made for the trial. W
 | No room, or the disk is full in the middle | the same. What had come is gone, and the VPN can be switched off |
 | A new version that ends at once | the old one is back and on again within a second |
 | One that runs and says nothing | the old one is back after a minute, and on four seconds later. Until then nothing leaves the Mac |
+| One that works and ends after 15 seconds, each time | the old one is back and on again within a second after it has ended, and the next try is a day later. Nothing leaves the Mac. Without the three minutes it got the place, and the VPN stayed off |
 | The power goes while the package comes, or while the new one shows that it works | the old one runs, the VPN is off as after every restart, and nothing of the new one is left |
 | The next version, with the VPN off | it goes on, off as before, with the new app and the script that takes it away |
 | The next version, with the VPN on | a website does not answer for 0.3 s, and never sees the own address. The same place as before |
+| Somebody has locked a file in the app | the next versions come all the same, and the VPN can be taken away. What a link in there leads to stays locked |
 | Beside the whole ioGrid | the VPN waits until that one has run for 15 minutes, goes to its version, and never asks for the newest |
 | The VPN taken away afterwards | no file is left |
 
