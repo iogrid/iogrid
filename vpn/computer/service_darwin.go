@@ -37,7 +37,8 @@ const description = `<?xml version="1.0" encoding="UTF-8"?>
 
 var errNotRoot = errors.New("only an administrator can do that: sudo iogrid-vpn ...")
 
-// Install makes this program a service of the system and starts it. Over an older one it is an update.
+// Install makes this program a service of the system and starts it. Over an older one it is an update. When the new one
+// does not run, the network is as it is without a VPN.
 func Install() error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
@@ -60,32 +61,43 @@ func Install() error {
 	if err := os.WriteFile(plist, []byte(description), 0o644); err != nil {
 		return err
 	}
-	if err := stop(); err != nil {
-		return err
+	if err = stop(); err == nil {
+		err = start()
 	}
-	return start()
+	if err == nil {
+		return nil
+	}
+	// The old one may have died with its rules still in the firewall, and then this computer has no internet.
+	if no := putBack(); no != nil {
+		return errors.Join(err, no, errors.New("the network is not as it was. Restart the computer"))
+	}
+	return errors.Join(err, errors.New("this computer is on its own connection"))
 }
 
-// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it loses what is
-// left of a paid month.
+// putBack does what the service does when it ends, for one that could not.
+func putBack() error {
+	s, err := thisSystem(Folder)
+	if err != nil {
+		return err
+	}
+	return s.release()
+}
+
+// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it too loses what
+// is left of a paid month.
 func Uninstall(forget bool) error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
 	}
 	if err := stop(); err != nil {
-		return err
+		return errors.Join(err, putBack())
 	}
-	// It has put everything back when it ended. If it could not, this does.
-	s, err := thisSystem(Folder)
-	if err == nil {
-		err = s.release()
-	}
-	if err != nil {
+	if err := putBack(); err != nil {
 		// The rules of the firewall may still stand, and without this program nobody would take them away. The service goes
 		// on trying.
-		return errors.Join(errors.New("the network is not as it was yet, so the VPN stays on this computer, switched off; try again"), err, rest(Folder), start())
+		return errors.Join(errors.New("the network is not as it was yet, so the VPN stays on this computer, switched off; try again"), err, switchedOff(Folder), start())
 	}
-	err = errors.Join(removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
+	err := errors.Join(removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
 	if forget {
 		return errors.Join(err, os.RemoveAll(Folder))
 	}
@@ -103,14 +115,14 @@ func start() (err error) {
 	return err
 }
 
-// stop waits until the service has ended.
+// stop waits until the service has ended. After 20 seconds macOS ends one that does not end by itself.
 func stop() error {
 	target := "system/" + job
 	if run("", "/bin/launchctl", "print", target) != nil {
 		return nil // there is none
 	}
 	err := run("", "/bin/launchctl", "bootout", target)
-	for range 100 {
+	for range 150 {
 		if run("", "/bin/launchctl", "print", target) != nil {
 			return nil
 		}

@@ -15,7 +15,8 @@ fail() {
     if [ -z "$was" ]; then
         "$folder/uninstall" || true
     elif ! launchctl print system/io.iogrid.vpn >/dev/null 2>&1; then
-        echo "[iogrid-vpn] The VPN does not run now, and this Mac is on its own connection. Restart the Mac, or install the package again." >&2
+        # How its connection is now, "install" has said before.
+        echo "[iogrid-vpn] The VPN does not run now. Restart the Mac, or install the package again." >&2
     fi
     exit 1
 }
