@@ -2118,10 +2118,13 @@ Each order is a new row in `program_orders` with who, when and why. **The newest
 
 Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
-**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It looks every two to six hours, and takes the newest version once the list of that one is signed (`iogridd.json.sig`) and `iogrid-vpn.pkg` is in its release ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So those two are the order, for all of them. To stop a version there, take the package out of its release; Linux and Windows go on. Who has the version keeps it, so repair it under a higher number:
+**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It looks every two to six hours, and takes the newest version once the list of that one is signed (`iogridd.json.sig`) and `iogrid-vpn.pkg` is in its release ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So those two are the order, for all of them. To stop a version there, take the package out of its release; Linux and Windows go on. The website gives out the package in `provider-latest`, so put the one of the version before there too. Who has the version keeps it, so repair it under a higher number: the Macs that are awake have that one about six hours later.
 
 ```bash
 gh release delete-asset provider-v0.1.24 iogrid-vpn.pkg --repo iogrid/iogrid
+before=$(mktemp -d)
+gh release download provider-v0.1.23 --repo iogrid/iogrid --pattern 'iogrid-vpn.pkg*' --dir "$before"
+gh release upload provider-latest "$before"/iogrid-vpn.pkg* --repo iogrid/iogrid --clobber
 ```
 
 What happened on such a Mac says `/var/log/iogrid-vpn.log`. A Mac with the whole ioGrid and the VPN is in here: its VPN follows a quarter of an hour after the program.

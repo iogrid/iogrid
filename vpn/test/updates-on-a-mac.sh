@@ -157,7 +157,7 @@ rm "build/www/v$published/iogrid-vpn.pkg"; look_in 0
 check "the version is out and its package is not yet" within 60 logged "$published: the place of the versions answers 404 for /v$published/iogrid-vpn.pkg"
 mv build/whole.pkg "build/www/v$published/iogrid-vpn.pkg"; look_in 0
 check "ours does" within 60 runs "$published off"
-check "it stays" within 30 codesign --verify --strict "-R=anchor apple generic and certificate leaf[subject.OU] = \"$team\"" /Library/PrivilegedHelperTools/io.iogrid.vpn
+check "it stays" within 240 codesign --verify --strict "-R=anchor apple generic and certificate leaf[subject.OU] = \"$team\"" /Library/PrivilegedHelperTools/io.iogrid.vpn
 sudo cat $journal; sudo iogrid-vpn uninstall --forget; check "uninstalled" is $? 0
 
 part "a new one is installed by hand"
@@ -259,7 +259,7 @@ part "the next version, with the VPN off"
 iogrid-vpn off; was=$(sign); rm -f build/stop
 while [ ! -e build/stop ]; do echo "$(field state) $(perl -MTime::HiRes=time -e 'printf "%.2f", time')"; done >>build/away.txt &
 newest 0.1.91; look_in 5; sleep 3; : >build/away.txt
-check "it takes over" within 30 logged "0.1.91 has taken over from 0.1.90"
+check "it takes over" within 240 logged "0.1.91 has taken over from 0.1.90"
 now=0.1.91; touch build/stop; awk '$1 == "off" {if (last && $2 - last > most) most = $2 - last; last = $2; n++} END {printf "      %d answers, and %.2f s at most between two\n", n, most}' build/away.txt
 check "it is off, as before" runs "$now off"; check "this Mac has its own internet" is "$(asks)" "$home"
 check "it is the one that the system starts" is "$(/Library/PrivilegedHelperTools/io.iogrid.vpn version)" $now
@@ -272,7 +272,7 @@ iogrid-vpn on >/dev/null; is_still $now; iogrid-vpn off; check "and off" is "$(a
 
 part "the next version, with the VPN on"
 newest 0.1.92; on_and_look 15; place_was=$(field place); watch
-check "it takes over" within 60 logged "0.1.92 has taken over from 0.1.91"
+check "it takes over" within 240 logged "0.1.92 has taken over from 0.1.91"
 now=0.1.92; unwatch; is_still $now; check "at the same place" is "$(field place)" "$place_was"
 check "nothing lies around" within 5 not sudo test -e "$mine/update"
 sleep 15; check "it looks again, and stays" runs "$now on"
@@ -285,7 +285,7 @@ sleep 1; sudo touch $whole; sleep 5; newest 0.1.95; : >build/asked.txt; on_and_l
 check "it asks that one" within 20 grep -q status build/whole.txt; sleep 10
 check "which has no newer one: nothing is asked of us" is "$(cat build/asked.txt)" ""
 says 0.1.95 300; check "it has only begun: the VPN waits" within 20 logged "the whole ioGrid has only begun"; is_still $now
-says 0.1.95 900; check "it has shown that it works: the VPN follows" within 60 logged "0.1.95 has taken over from 0.1.92"
+says 0.1.95 900; check "it has shown that it works: the VPN follows" within 240 logged "0.1.95 has taken over from 0.1.92"
 now=0.1.95; is_still $now; check "the newest was never asked for" not grep -q latest build/asked.txt
 sudo rm $whole; sudo pkill -f 'versions whole'; sudo rm -rf "/Library/Application Support/iogrid"
 

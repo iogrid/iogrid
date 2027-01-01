@@ -47,7 +47,7 @@ func play(self, version, fault string) int {
 	case "guard":
 		parent, _ := strconv.Atoi(os.Args[2])
 		dir := filepath.Dir(self)
-		if err := watch(os.Stdin, parent, Client{filepath.Join(dir, "s")}, self, 10*time.Second, time.Second); err != nil {
+		if err := watch(os.Stdin, parent, Client{filepath.Join(dir, "s")}, self, 10*time.Second, time.Second, 2*time.Second); err != nil {
 			return 1
 		}
 		return 0
@@ -62,6 +62,8 @@ func play(self, version, fault string) int {
 		return 3
 	case "says nothing":
 		time.Sleep(time.Hour)
+	case "ends after a moment": // the guard has seen it work by then
+		time.AfterFunc(1700*time.Millisecond, func() { os.Exit(3) })
 	case "reaches nobody":
 		is.Server = "http://127.0.0.1:1"
 	}
@@ -256,7 +258,7 @@ func TestFromOneVersionToTheNext(t *testing.T) {
 // Whatever is wrong with the new one, the old one goes on, nothing gets past it, and it does not try that again at once.
 func TestANewVersionThatDoesNotWork(t *testing.T) {
 	t.Parallel()
-	for _, fault := range []string{"ends at once", "says nothing", "reaches nobody"} {
+	for _, fault := range []string{"ends at once", "ends after a moment", "says nothing", "reaches nobody"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
 			c := newTrial(t)
@@ -536,7 +538,7 @@ func TestWhoeverIsSwitchingItOnGoesFirst(t *testing.T) {
 // The service has ended before it could say anything: then there is nothing to guard.
 func TestNobodyTellsTheGuard(t *testing.T) {
 	t.Parallel()
-	if err := watch(strings.NewReader(""), os.Getppid(), Client{"/no/such/socket"}, "/no/such/program", time.Hour, time.Hour); err == nil {
+	if err := watch(strings.NewReader(""), os.Getppid(), Client{"/no/such/socket"}, "/no/such/program", time.Hour, time.Hour, time.Hour); err == nil {
 		t.Error("it guards nothing")
 	}
 }

@@ -29,7 +29,8 @@ program that works for customers onto a Mac whose owner only wants a VPN.
    the new one works. Whatever happens before that, a crash or a power cut, leads back to the old one without anybody doing anything.
    *Pattern: a write-ahead journal, with the rename as the commit.*
 6. **The old version decides whether the new one works.** It leaves a child behind, the guard, which asks the new service for its status as
-   the menu does. When that has said the right version for ten seconds, with the VPN on again if it was on, the guard puts the program into its place.
+   the menu does. When that has said the right version for ten seconds, with the VPN on again if it was on, and it has run for three minutes without ending, the guard puts the program into its place:
+   a version that ends sooner each time would never come to its first look, and so never to its repair.
    When it has not within a minute the guard ends it, and launchd starts the old one. *Pattern: a supervisor with a deadline.*
 7. **Nothing leaves the Mac past the VPN meanwhile.** The firewall closes before the change and stays closed until the tunnel of the new version, or
    of the old one again, is there, for 90 seconds at most. Then the rules of ADR 0032 hold again: a computer whose VPN cannot be had gets its own internet back, and says so.

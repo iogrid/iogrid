@@ -336,7 +336,7 @@ func belongs(folder string) error {
 }
 
 func synced(file string) error {
-	f, err := os.OpenFile(file, os.O_RDWR, 0)
+	f, err := os.Open(file) // not to write: it has just run, and may count as running for a moment longer
 	if err != nil {
 		return err
 	}

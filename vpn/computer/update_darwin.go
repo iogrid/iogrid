@@ -56,5 +56,5 @@ func Guard(in io.Reader, parent string) error {
 	if err != nil || process != os.Getppid() {
 		return errors.New("this is for the service alone")
 	}
-	return watch(in, process, Client{Socket}, program, trust, steady)
+	return watch(in, process, Client{Socket}, program, trust, steady, proven)
 }

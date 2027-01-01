@@ -23,6 +23,9 @@ import (
 const (
 	trust  = time.Minute      // so long the new version has to show that it works
 	steady = 10 * time.Second // and so long it has to work without a break
+	// So long it has to run without ending before it gets its place: until its own first look (renew), and then long enough
+	// for a package. One that ends sooner each time would never hear of its repair.
+	proven = 3 * time.Minute
 	// So long nothing gets past the VPN while it changes hands, whether the new one goes on or the old one is back.
 	shutFor = trust + 30*time.Second
 )
@@ -161,7 +164,7 @@ func (u *updates) leave() (*exec.Cmd, io.WriteCloser, error) {
 // watch is the guard. The new version works when it answers, and when the VPN is on again if it was: somebody may have
 // switched it off meanwhile. Otherwise the guard ends it the hard way, so that the firewall stays as it is, and the system
 // starts the old one.
-func watch(in io.Reader, parent int, c Client, program string, trust, steady time.Duration) error {
+func watch(in io.Reader, parent int, c Client, program string, trust, steady, proven time.Duration) error {
 	var h handover
 	if err := json.NewDecoder(in).Decode(&h); err != nil {
 		return err
@@ -174,21 +177,27 @@ func watch(in io.Reader, parent int, c Client, program string, trust, steady tim
 	}
 	begun := time.Now()
 	since := begun
+	hasWorked := false
 	// Without its parent there is nothing to decide: the system has started the old one already.
-	for os.Getppid() == parent {
+	for ; os.Getppid() == parent; time.Sleep(min(500*time.Millisecond, steady/4)) {
 		now := time.Now()
-		if !works() {
-			since = time.Now()
-			if now.Sub(begun) > trust {
-				return kill(parent)
+		switch {
+		case hasWorked: // from here on another network or a person may change what it says
+			if now.Sub(begun) < proven {
+				continue
 			}
-		} else if now.Sub(since) > steady {
 			if err := os.Rename(h.Program, program); err != nil {
 				return errors.Join(err, kill(parent))
 			}
 			return nil
+		case !works():
+			since = time.Now()
+			if now.Sub(begun) > trust {
+				return kill(parent)
+			}
+		case now.Sub(since) > steady:
+			hasWorked = true
 		}
-		time.Sleep(min(500*time.Millisecond, steady/4))
 	}
 	return nil
 }
