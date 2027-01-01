@@ -254,20 +254,20 @@ func TestOnWindowsTheTunnelStaysAtTheCard(t *testing.T) {
 // looks are for a printer, a television, or whoever is there: a program sends them out and names no card.
 var looks = []string{"224.0.0.251:5353", "239.255.255.250:1900", "255.255.255.255:9", "169.254.1.1:9", "[ff02::fb]:5353", "[ff05::c]:1900"}
 
-// look gives the address at whose card it goes out; not valid where it goes out at none.
-func look(to string) netip.Addr {
+// look gives the address at whose card it goes out, or why it goes out at none.
+func look(to string) string {
 	c, err := net.Dial("udp", to)
 	if err != nil {
-		return netip.Addr{}
+		return err.Error()
 	}
 	defer func() { _ = c.Close() }()
-	return netip.MustParseAddrPort(c.LocalAddr().String()).Addr()
+	return netip.MustParseAddrPort(c.LocalAddr().String()).Addr().String()
 }
 
 // Each end of the card is a moment in which the driver can stop Windows. So "off" leaves it, and it changes nothing.
 func TestOnWindowsTheCardStaysAndChangesNothing(t *testing.T) {
 	onWindows(t)
-	before := map[string]netip.Addr{}
+	before := map[string]string{}
 	for _, to := range looks {
 		before[to] = look(to)
 	}
