@@ -7,7 +7,7 @@ struct PlacesView: View {
     @State private var world = World.shared
     @State private var choices = Choices.shared
     @State private var vpn = VPN.shared
-    @State private var search = ""
+    @State private var search = Pictures.scene == "found" ? Pictures.place.name : ""
     @State private var isByWay = false
     @Environment(\.dismiss) private var dismiss
 
