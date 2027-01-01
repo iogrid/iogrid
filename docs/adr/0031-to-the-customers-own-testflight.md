@@ -36,13 +36,16 @@ there. An app has to be signed before Apple takes it, and that happens where Xco
 - **One for each workspace.** An owner or an admin gives it on the page of a build, or a program with an API key for builds.
   A new one takes the place of the old one.
 - **Asked at Apple before it is kept.** `GET /v1/apps?limit=1` with it has to be answered well. So a wrong issuer or a revoked key
-  shows at once and not after the first build. Whether the role is large enough shows at the first upload.
+  shows at once and not after the first build. Whether the role is large enough shows at the first upload. *Pattern: compare and
+  set.* A key that is deleted or replaced in the seconds of this question stays deleted or replaced, and the person who gave the
+  other one reads it. If there was no key yet, there is nothing to delete, and the new one is kept.
 - **Kept as this service keeps every secret:** AES-256-GCM with a key out of `BUILD_GATEWAY_SECRETS_KEY`, of its own for this use.
   Workspace and key ID are bound into it, so a row that somebody copies to another workspace does not open.
 - **Never readable again.** An answer has the key ID, the kind and the date. In the program the key has a type that prints as
   `[an Apple key]`, also in JSON and in an error.
 - **Kept until the customer takes it away,** unlike the secrets of a build, which go when it ends. Else every upload would ask for
-  it. It goes when somebody deletes it, with the workspace, and with the account of the person who gave it.
+  it. It goes when somebody deletes it, with the workspace, and with the account of the person who gave it. At the start and every
+  hour the service looks for closed accounts that still have a key or an upload here, and erases them.
 - The page says that `Developer` is enough, that a team key sees all apps of the account and an individual one only those of its
   user, and where a key is revoked at Apple.
 
@@ -60,9 +63,15 @@ at-least-once steps that Apple's own state makes effectively-once; consistency b
 4. **Then we ask Apple** every 15 seconds, later every minute and every five. *Not Apple's webhook: it needs a public address, a
    second secret of each customer and a role that may set it up, and polling is needed beside it anyway.*
 5. **"Ready" is said only when Apple says it,** in `buildBetaDetail`. If Apple says no, its own words stand beside ours. If Apple
-   does not let the key see `buildBetaDetail`, only `COMPLETE` is left, of which
-   [Apple's help](https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses) says "now ready for testing". Then
-   the person reads that the app is through Apple's check, and that we cannot see whether testers have it.
+   shows no `buildBetaDetail` for five minutes after `COMPLETE`, it is a question to the person and not "ready": a question about
+   encryption may be open there. [Apple's help](https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses)
+   calls `COMPLETE` "now ready for testing", and we do not rely on that. The person reads where to look and what to answer, the tool
+   ends with 122, and we go on asking for 14 days.
+6. **One no is not Apple's last word** about an upload that it has or may have: a 404 or a 401 while it checks can be gone a moment
+   later. We ask again, and six in a row, over about five minutes, end it. A redirect, or a page without Apple's own list of
+   errors, is no answer of Apple's at all.
+7. **"Apple has the app" is said only when Apple has said so:** it has answered "uploaded" well, or calls the upload `PROCESSING` or
+   `COMPLETE`. Before that the person reads that the upload has stopped, or that Apple may have the app.
 
 Limits: 3 uploads of a workspace at once, 4 in one pod, 12 tries over about half an hour while Apple does not answer, 26 hours for
 Apple's check, and one hour in which Apple may still wait for a file that we have called whole. After that the person reads what is
@@ -101,21 +110,24 @@ invites, reads testers, or gives a version to the App Store. A call that is not 
   network allows the public internet on 443 already.
 - **Without `BUILD_GATEWAY_SECRETS_KEY` there is no TestFlight,** and the answer says so. After a change of it the kept keys do not
   open any more: uploads end with "give your key again", and nothing else breaks.
-- Two new tables and nothing changed in others, so an older image runs on the same database.
+- Two new tables and nothing changed in others, so an older image runs on the same database. It does not know them when it closes an
+  account; the round of every hour erases what it has left.
 - Uploads that have ended are kept 90 days, for the page of the build.
 - What stays open: a key that is deleted while a part is on its way is in memory until that part has ended, ten minutes at most. The
   key of a member who leaves a team stays, because the team works with it; the page shows it, and an owner deletes it.
 - Between our note that the file is whole and Apple's answer to it lies a moment in which a cut leaves us not knowing. Then we ask
   Apple, and only send again what Apple does not have.
-- **From memory, not from a page of Apple:** that the codes 90189, 90186 and 90062 mean a used number and a closed version, and that
-  a code with `AGREEMENT` means a missing agreement. If one of them is wrong, the person reads our general sentence and Apple's words.
+- **Apple's numbers are in no page that we found.** We take 90189 and a code with `DUPLICATE` as a used build number, 90186 and 90062
+  as a closed version, and a code with `AGREEMENT` as a missing agreement. One that we do not know gives our general sentence. Apple's
+  own text stands beside it in every case, so the person also sees it if we have one of them wrong.
 
 ### To try it with the real Apple, after the roll-out
 
 1. In App Store Connect take an app that may get a test build, and make a team key with the role Developer.
 2. `iogrid build apple-key --file AuthKey_<ID>.p8 --issuer <issuer ID>`, then `iogrid build apple-key`: only the ID comes back.
 3. Order a build that exports with the method `app-store-connect`, with a new build number and `--testflight`. The exit code is 0 only
-   when Apple says "ready". Compare with App Store Connect, TestFlight.
+   when Apple says "ready". Compare with App Store Connect, TestFlight. If it is 122 with "does not show us whether your testers can
+   have it", the role Developer may not read `buildBetaDetail`: note it, for then the page has to ask for another role.
 4. `iogrid build testflight <build>` again: it says "ready" at once, and App Store Connect has no second build. Then order the same
    number again: "is in App Store Connect already". Note Apple's code if the sentence is another one.
 5. `iogrid build --test <scheme>` on any project: open the page of the build, play the film in Safari and in Chrome, and note its size

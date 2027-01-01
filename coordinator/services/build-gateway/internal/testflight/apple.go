@@ -151,12 +151,16 @@ func awayOr(ctx context.Context) error {
 
 const longestSaid = 600 // letters of Apple's words that we keep
 
-func refusal(status int, raw []byte) *refused {
+// refusal is a no of Apple's, or errAway for a redirect or a page of something in between.
+func refusal(status int, raw []byte) error {
 	var body struct {
 		Errors []struct{ Code, Title, Detail string }
 	}
-	_ = json.Unmarshal(raw, &body) // without a reason, the number has to do
-	r := &refused{status: status}
+	_ = json.Unmarshal(raw, &body)
+	if status < 400 || len(body.Errors) == 0 && len(bytes.TrimSpace(raw)) > 0 {
+		return errAway
+	}
+	r := &refused{status: status} // without a reason, the number has to do
 	var said []string
 	for _, e := range body.Errors {
 		r.codes = append(r.codes, e.Code)

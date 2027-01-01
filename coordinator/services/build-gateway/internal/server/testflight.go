@@ -161,7 +161,7 @@ func (h *handlers) testFlightError(w http.ResponseWriter, r *http.Request, err e
 	case errors.As(err, &no):
 		status := http.StatusUnprocessableEntity
 		switch no.Code {
-		case testflight.NoKey, testflight.NotFinished:
+		case testflight.NoKey, testflight.KeyChanged, testflight.NotFinished:
 			status = http.StatusConflict
 		case testflight.TooMany:
 			w.Header().Set("Retry-After", "60")

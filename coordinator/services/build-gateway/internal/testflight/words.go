@@ -32,6 +32,7 @@ const (
 	appleAway        Reason = "apple_away"
 	appleSlow        Reason = "apple_slow"
 	notTaken         Reason = "not_taken"
+	notShown         Reason = "not_shown" // Apple had the upload, and says no to every question about it
 	withdrawn        Reason = "withdrawn"
 	fileGone         Reason = "file_gone"
 	ourSide          Reason = "internal"
@@ -40,7 +41,7 @@ const (
 	encryptionAsked   Reason = "encryption_question"
 	encryptionChecked Reason = "encryption_review"
 
-	// testersUnseen: Apple calls the build ready for testing, and does not let the key see whether testers have it.
+	// testersUnseen: Apple has finished checking, and does not let the key see whether testers can have it or a question is open.
 	testersUnseen Reason = "testers_unseen"
 )
 
@@ -61,7 +62,8 @@ func reasonOf(r *refused) Reason {
 	return appleRefused
 }
 
-// reasonAfter is reasonOf for what Apple finds in the file. The numbers are those that Xcode and Transporter show, too.
+// reasonAfter is reasonOf for what Apple finds in the file. The numbers are those that Xcode and Transporter show, too; no page
+// of Apple's that we found lists them.
 func reasonAfter(codes []string) Reason {
 	for _, c := range codes {
 		switch {
@@ -102,16 +104,19 @@ func (j *job) words() string {
 		}
 		return "The upload to Apple is being completed."
 	case Checking:
+		if !j.taken {
+			return "We have sent " + which + " to Apple, and wait until Apple says that it has it. This goes on without you."
+		}
 		return which + " is with Apple, and Apple is checking it. This can take from some minutes to some hours, and goes on without you."
 	case Question:
-		if j.Reason == encryptionChecked {
+		switch j.Reason {
+		case encryptionChecked:
 			return which + " is with Apple, and Apple is looking at your papers about encryption. Your testers get it after that."
+		case testersUnseen:
+			return "Apple has finished checking " + which + " and does not show us whether your testers can have it. Look in App Store Connect, at this build under TestFlight. If Apple asks there whether your app uses encryption, answer it, and your testers get it."
 		}
 		return which + " is with Apple, and Apple asks one question first: whether your app uses encryption. Answer it in App Store Connect, at this build under TestFlight. Then your testers get it."
 	case Ready:
-		if j.Reason == testersUnseen {
-			return which + " is through Apple's check. We cannot see whether your testers can have it, so look in App Store Connect, under TestFlight: Apple may ask there whether your app uses encryption."
-		}
 		return which + " is ready in TestFlight. In App Store Connect you choose who may test it."
 	}
 	return withApple(j.why(which), j.AppleSays)
@@ -138,6 +143,8 @@ func (j *job) why(which string) string {
 		return "Apple has had " + which + " for more than a day and has not finished checking it. Look in App Store Connect, under TestFlight, and ask Apple if it does not move."
 	case notTaken:
 		return "We have sent " + which + " to Apple, and Apple still says that it has no file. Send the app again."
+	case notShown:
+		return "Apple does not tell us any more how " + which + " stands. Look in App Store Connect, under TestFlight. If it is not there, send the app again."
 	case withdrawn:
 		return which + " is not open for testing: it has run out, or somebody has ended it in App Store Connect."
 	case fileGone:
@@ -152,8 +159,11 @@ func (j *job) why(which string) string {
 
 // unfinished is true to what Apple may have already.
 func (j *job) unfinished() string {
-	if j.committed {
+	switch {
+	case j.taken:
 		return "Apple has the app, and we can no longer see how it stands,"
+	case j.committed:
+		return "Apple may have the app already, and we cannot see how it stands,"
 	}
 	return "The upload has stopped,"
 }

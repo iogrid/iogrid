@@ -234,6 +234,7 @@ func TestAnAppGoesToTestFlight(t *testing.T) {
 				again  bool
 			}{
 				{&testflight.Problem{Code: testflight.NoKey, Message: "words"}, 409, "no_apple_key", false},
+				{&testflight.Problem{Code: testflight.KeyChanged, Message: "words"}, 409, "apple_key_changed", false},
 				{&testflight.Problem{Code: testflight.NotFinished, Message: "words"}, 409, "build_not_finished", false},
 				{&testflight.Problem{Code: testflight.NotForStore, Message: "words"}, 422, "not_for_testflight", false},
 				{&testflight.Problem{Code: testflight.TooMany, Message: "words"}, 429, "too_many_uploads", true},

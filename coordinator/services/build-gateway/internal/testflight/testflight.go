@@ -37,6 +37,7 @@ func (p *Problem) Error() string { return "testflight: " + p.Code }
 const (
 	NoKey       = "no_apple_key"
 	KeyRefused  = "apple_refuses_key"
+	KeyChanged  = "apple_key_changed"
 	NotFinished = "build_not_finished"
 	NoApp       = "no_app"
 	SeveralApps = "several_apps"
@@ -80,6 +81,10 @@ func New(pool *pgxpool.Pool, from Builds, setting string, logger *slog.Logger) (
 // SetKey asks Apple whether the key is good for anything, and keeps it for the workspace in place of the one before. Uploads
 // that still go on with another key end.
 func (s *Service) SetKey(ctx context.Context, workspaceID, userID string, k *Key) (*KeyInfo, error) {
+	before, err := s.tables.sealedKey(ctx, workspaceID, "")
+	if err != nil {
+		return nil, err
+	}
 	soon, cancel := context.WithTimeout(ctx, s.check)
 	defer cancel()
 	if err := s.apple.check(soon, k); err != nil {
@@ -100,7 +105,7 @@ func (s *Service) SetKey(ctx context.Context, workspaceID, userID string, k *Key
 		return nil, err
 	}
 	info := &KeyInfo{KeyID: k.id, Kind: k.Kind(), SetAt: s.now().UTC()}
-	return info, s.tables.setKey(ctx, workspaceID, userID, info, sealed)
+	return info, s.tables.setKey(ctx, workspaceID, userID, info, sealed, before)
 }
 
 // Key says which key a workspace has, never the key itself. Nil: none.

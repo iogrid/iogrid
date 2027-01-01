@@ -35,6 +35,7 @@ export const wrongPart = {
 const IN_ITS_WORDS = new Set([
   "no_apple_key",
   "apple_refuses_key",
+  "apple_key_changed",
   "build_not_finished",
   "no_app",
   "several_apps",

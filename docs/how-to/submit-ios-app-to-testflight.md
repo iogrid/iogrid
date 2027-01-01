@@ -62,7 +62,8 @@ iogrid build testflight BUILD_ID
 ```
 
 The tool waits until Apple has decided. That takes from some minutes to some hours; Ctrl-C ends only the waiting, and `--no-wait` does
-not begin it. The exit code is 0 only when the app is ready in TestFlight, and 122 when the build is good but the app did not get there.
+not begin it. The exit code is 0 only when the app is ready in TestFlight. It is 122 when the build is good but the app did not get
+there, or Apple waits for an answer of yours.
 
 On the website it is the button "Send to TestFlight" on the page of the build.
 
@@ -72,7 +73,7 @@ On the website it is the button "Send to TestFlight" on the page of the build.
 |---|---|
 | uploading | the app is on its way to Apple |
 | Apple is checking it | nothing to do; it goes on without you |
-| Apple asks a question | whether your app uses encryption. Answer it in App Store Connect, at this build under TestFlight. To be asked no more, put `ITSAppUsesNonExemptEncryption` into the `Info.plist` |
+| Apple asks a question | whether your app uses encryption. Answer it in App Store Connect, at this build under TestFlight. To be asked no more, put `ITSAppUsesNonExemptEncryption` into the `Info.plist`. You read this also when Apple does not show us whether a question is open: then look there |
 | ready in TestFlight | Apple has said so. In App Store Connect, under TestFlight, you choose who may test it |
 | it did not work | the reason in plain words, and Apple's own words beside them |
 
@@ -95,7 +96,8 @@ curl -H "Authorization: Bearer $IOGRID_API_KEY" https://build.iogrid.org/v1/buil
 - `PUT /v1/apple-key` takes `{"key_id", "issuer_id", "private_key"}`, without `issuer_id` for an individual key; `GET` says which one is
   there, and `DELETE` deletes it.
 - A no has a code in `error` and a sentence in `message`: `no_apple_key`, `build_not_finished`, `not_from_trusted_mac`,
-  `not_for_testflight` (not signed, or only for single iPhones), `no_app`, `several_apps`, `apple_refuses_key`, `apple_away`.
+  `not_for_testflight` (not signed, or only for single iPhones), `no_app`, `several_apps`, `apple_refuses_key`, `apple_key_changed`
+  (somebody deleted or replaced the key while you gave yours), `apple_away`.
 
 ## If you want to upload it yourself
 

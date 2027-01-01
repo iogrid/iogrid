@@ -34,9 +34,10 @@ const (
 	appleTakes = 26 * time.Hour
 	// answerTakes is how long we look whether the customer has answered Apple's question. The build stays with Apple after that, too.
 	answerTakes = 14 * 24 * time.Hour
-	// silent is how long an upload that is through may say nothing about testers. Apple's help says of the state COMPLETE itself
-	// that the build is ready for testing.
+	// silent is how long Apple may say nothing about testers of an upload that is through, before the customer is asked to look.
 	silent = 5 * time.Minute
+	// mostRefusals in a row about an upload that Apple has are its last word. By the pauses between them that takes five minutes.
+	mostRefusals = 6
 	// unheard is how long Apple may still wait for a file that we have called whole. After that it never took our word for it.
 	unheard = time.Hour
 )
@@ -120,7 +121,7 @@ func (s *Service) work(ctx context.Context, j *job) {
 	no, isNo := errors.AsType[*refused](err)
 	switch {
 	case err == nil:
-		j.tries = 0
+		j.tries, j.refusals = 0, 0
 	case isOver:
 		j.end(Failed, over.why, over.said, now)
 	case isNo:
@@ -192,7 +193,7 @@ func (j *job) end(state State, why Reason, said string, now time.Time) {
 
 // forget gives up a reservation at Apple that never became a build. Apple counts it for nothing.
 func (j *job) forget() {
-	j.appleUpload, j.appleFile, j.partsDone, j.BytesSent, j.committed = "", "", 0, 0, false
+	j.appleUpload, j.appleFile, j.partsDone, j.BytesSent, j.committed, j.taken, j.refusals = "", "", 0, 0, false, false, 0
 }
 
 // save writes down how far it is. errLost: stop.
@@ -253,29 +254,47 @@ func (s *Service) send(ctx context.Context, j *job, k *Key) error {
 		reason := reasonOf(no)
 		switch {
 		case reason == keyRefused || reason == agreementMissing:
+			j.committed = again // a first no is a known one: the parts are there, and Apple has not taken the file
 			return err
 		case !again:
 			j.forget() // a known no: Apple has no build of it
 			return err
 		}
-		// The earlier try has gone through, although its answer was lost.
+		// The earlier try has gone through, it seems, although its answer was lost. Apple's own state says it for sure.
 	} else if err != nil {
 		return err
+	} else {
+		j.taken = true
 	}
 	s.handed(j)
 	return nil
 }
 
-// handed: Apple has the whole file.
+// handed: from now on Apple is asked how it stands.
 func (s *Service) handed(j *job) {
 	now := s.now()
 	j.State, j.committed, j.BytesSent, j.handedAt, j.nextAt = Checking, true, j.Bytes, &now, now.Add(lookEvery)
 }
 
+// doubt does not take Apple's word for a no about an upload that Apple has, or may have: a moment later it may say something
+// else, and everything would be over, or sent twice. Nil: that was the last word.
+func (j *job) doubt(no *refused) error {
+	if j.refusals++; j.refusals < mostRefusals {
+		return fmt.Errorf("%w, or it does not mean it: %v", errAway, no) // no *refused for errors.AsType
+	}
+	return nil
+}
+
 // resume asks Apple how far an earlier try has come. It returns the parts if there are more to send.
 func (s *Service) resume(ctx context.Context, j *job, k *Key) ([]part, error) {
 	u, err := s.apple.upload(ctx, k, j.appleUpload)
-	if no, ok := errors.AsType[*refused](err); ok && (no.status == http.StatusNotFound || no.status == http.StatusForbidden) {
+	no, isNo := errors.AsType[*refused](err)
+	if isNo && j.committed {
+		if err := j.doubt(no); err != nil {
+			return nil, err
+		}
+	}
+	if isNo && (no.status == http.StatusNotFound || no.status == http.StatusForbidden) {
 		if err := s.apple.check(ctx, k); err != nil {
 			return nil, err // it is the key
 		}
@@ -285,8 +304,10 @@ func (s *Service) resume(ctx context.Context, j *job, k *Key) ([]part, error) {
 	if err != nil {
 		return nil, err
 	}
+	j.refusals = 0
 	switch u.state() {
 	case processing, complete:
+		j.taken = true
 		s.handed(j)
 		return nil, nil
 	case broken:
@@ -435,9 +456,11 @@ func (p *piece) Read(b []byte) (int, error) {
 func (s *Service) look(ctx context.Context, j *job, k *Key) error {
 	u, err := s.apple.upload(ctx, k, j.appleUpload)
 	if err != nil {
-		return s.late(j, err)
+		return s.unseen(j, err)
 	}
 	switch u.state() {
+	case processing:
+		j.taken = true
 	case broken:
 		return s.broken(j, u)
 	case awaiting:
@@ -446,20 +469,19 @@ func (s *Service) look(ctx context.Context, j *job, k *Key) error {
 			return &ended{why: notTaken}
 		}
 	case complete:
+		j.taken = true
 		if u.Relationships.Build.Data == nil {
 			break
 		}
-		now := s.now()
-		if j.throughAt == nil {
-			j.throughAt = &now
-		}
 		stands, err := s.apple.testing(ctx, k, u.Relationships.Build.Data.ID)
-		no, isNo := errors.AsType[*refused](err)
-		switch {
-		case isNo && reasonOf(no) == agreementMissing:
-			return err
-		case err != nil && !isNo:
-			return s.late(j, err)
+		if no, ok := errors.AsType[*refused](err); err != nil && (!ok || reasonOf(no) == agreementMissing) {
+			return s.unseen(j, err)
+		}
+		now := s.now()
+		if stands != "" {
+			j.silentSince = nil
+		} else if j.silentSince == nil {
+			j.silentSince = &now
 		}
 		switch stands {
 		case "READY_FOR_BETA_TESTING", "IN_BETA_TESTING":
@@ -475,14 +497,29 @@ func (s *Service) look(ctx context.Context, j *job, k *Key) error {
 			return &ended{appleRefused, said}
 		case "EXPIRED":
 			return &ended{why: withdrawn}
+		case "PROCESSING":
+			j.State, j.Reason = Checking, ""
 		case "":
-			if now.Sub(*j.throughAt) >= silent {
-				j.end(Ready, testersUnseen, "", now)
-				return nil
+			// A question that is open stays the one that it is.
+			if j.State == Checking && now.Sub(*j.silentSince) >= silent {
+				return s.ask(j, testersUnseen)
 			}
 		}
 	}
 	return s.late(j, nil)
+}
+
+// unseen is for a look that Apple did not answer, or with a no.
+func (s *Service) unseen(j *job, err error) error {
+	if no, ok := errors.AsType[*refused](err); ok {
+		if err = j.doubt(no); err == nil {
+			if why := reasonOf(no); why == keyRefused || why == agreementMissing {
+				return &ended{why, no.said}
+			}
+			return &ended{notShown, no.said}
+		}
+	}
+	return s.late(j, err)
 }
 
 // broken: Apple has looked at the file and does not take it. The same number can be used again after that.
@@ -496,13 +533,15 @@ func (s *Service) broken(j *job, u *upload) error {
 func (s *Service) late(j *job, err error) error {
 	now := s.now()
 	has := now.Sub(*j.handedAt)
-	if j.State == Question {
-		if has >= answerTakes {
-			j.EndedAt = &now
-			return nil
-		}
-	} else if has >= appleTakes {
+	switch {
+	case j.State == Question && has >= answerTakes:
+		j.EndedAt = &now
+		return nil
+	case j.State == Question || has < appleTakes:
+	case err == nil:
 		return &ended{why: appleSlow}
+	case j.tries >= mostTries: // so it is not only this look that finds nothing
+		return &ended{why: appleAway}
 	}
 	if err != nil {
 		return err

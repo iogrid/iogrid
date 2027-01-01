@@ -46,7 +46,7 @@ var Kept = []kept.Table{
 	{Name: "build_gateway_apple_keys", What: "Your key for App Store Connect, without the key itself", Whose: inTheirs + ` OR x.user_id` + byThem, Without: "sealed",
 		Instead: kept.OnlyTheirs("user_id")},
 	{Name: "build_gateway_testflight", What: "Your apps that we have sent to TestFlight", Whose: inTheirs + ` OR x.user_id` + byThem, Newest: "started_at",
-		Without: "sha256 md5 apple_upload apple_file parts_done tries next_at lease busy_until", Instead: kept.OnlyTheirs("user_id")},
+		Without: "sha256 md5 apple_upload apple_file parts_done silent_since tries refusals next_at lease busy_until", Instead: kept.OnlyTheirs("user_id")},
 	{Name: "build_gateway_closed_workspaces", What: "Your workspaces that are closed", Whose: inTheirs},
 	{Name: "programs", What: "Programs that you have started", Whose: inTheirs + ` OR x.user_id` + byThem, Without: "sealed order_key order_print", Newest: "created_at",
 		Instead: kept.OnlyTheirs("user_id")},

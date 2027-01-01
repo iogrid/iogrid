@@ -144,6 +144,15 @@ func (w *world) giveKey() {
 	}
 }
 
+// replaceKey is what SetKey does when Apple has said that the key is good.
+func (w *world) replaceKey() error {
+	before, err := w.s.tables.sealedKey(w.Context(), oneSpace, "")
+	if err != nil {
+		return err
+	}
+	return w.s.tables.setKey(w.Context(), oneSpace, person, &KeyInfo{KeyID: "ZZZZZ12345", Kind: "team", SetAt: w.at}, []byte("sealed"), before)
+}
+
 func (w *world) send(build string) *Upload {
 	w.Helper()
 	u, err := w.s.Send(w.Context(), oneSpace, person, build, "")
@@ -541,7 +550,7 @@ func TestAppleNeverFinishes(t *testing.T) {
 	w.counted(map[string]int{reserving: 1, committing: 1})
 }
 
-// A key that may upload and may not see testers: the state of the upload says that the build is ready.
+// A key that may upload and may not see testers, or Apple says nothing yet. A question may be open then, so it is not ready.
 func TestThroughWithoutAWordAboutTesters(t *testing.T) {
 	w := newWorld(t)
 	w.giveKey()
@@ -559,7 +568,281 @@ func TestThroughWithoutAWordAboutTesters(t *testing.T) {
 	w.stands(Checking, "", "")
 	w.later(silent)
 	w.turn(w.s)
-	w.stands(Ready, testersUnseen, "look in App Store Connect")
+	u := w.stands(Question, testersUnseen, "whether your app uses encryption, answer it")
+	if !strings.Contains(u.Message, "in App Store Connect, at this build under TestFlight") {
+		t.Errorf("it does not say where: %q", u.Message)
+	}
+	w.later(time.Hour)
+	w.turn(w.s)
+	w.stands(Question, testersUnseen, "")
+	w.apple.first = nil
+	w.later(time.Hour)
+	w.turn(w.s)
+	w.stands(Checking, "", "Apple is checking it")
+	w.apple.set(0, func(u *atApple) { u.stands = "READY_FOR_BETA_TESTING" })
+	w.later(time.Hour)
+	w.turn(w.s)
+	w.stands(Ready, "", "")
+}
+
+// oddly lets Apple answer like this, once or always, when it is asked what ends with path.
+func (w *world) oddly(path string, always bool, status int, body string) {
+	done := false
+	w.apple.first = func(r *http.Request) (int, string) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, path) && (always || !done) {
+			done = true
+			return status, body
+		}
+		return 0, ""
+	}
+}
+
+var (
+	unknownThere  = refusalOf("NOT_FOUND", "There is no resource with this id.")
+	notAuthorized = refusalOf("NOT_AUTHORIZED", "Authentication credentials are missing or invalid.")
+	needsPapers   = refusalOf("FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED", "A required agreement is missing or has expired.")
+)
+
+const anUpload, testersOf = "/v1/buildUploads/up-0", "/buildBetaDetail"
+
+func TestAnOpenQuestionIsNeverReady(t *testing.T) {
+	for name, answer := range map[string]struct {
+		status int
+		body   string
+	}{
+		"refused": {http.StatusNotFound, unknownThere},
+		"empty":   {http.StatusOK, `{"data":{"type":"buildBetaDetails","id":"build-0","attributes":{}}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			w.send(aBuild)
+			w.turn(w.s)
+			w.apple.set(0, func(u *atApple) { u.state, u.stands = complete, "MISSING_EXPORT_COMPLIANCE" })
+			w.later(time.Minute)
+			w.turn(w.s)
+			w.stands(Question, encryptionAsked, "Answer it in App Store Connect, at this build under TestFlight")
+			w.oddly(testersOf, true, answer.status, answer.body)
+			for range 20 {
+				w.later(silent)
+				w.turn(w.s)
+				w.stands(Question, encryptionAsked, "")
+			}
+			w.apple.first = nil
+			w.apple.set(0, func(u *atApple) { u.stands = "IN_BETA_TESTING" }) // the person has answered
+			w.later(silent)
+			w.turn(w.s)
+			w.stands(Ready, "", "")
+		})
+	}
+}
+
+// Apple, or something in between, says once what it does not mean.
+func TestOneOddAnswerEndsNothing(t *testing.T) {
+	for name, odd := range map[string]struct {
+		path   string
+		status int
+		body   string
+	}{
+		"not there":                        {anUpload, http.StatusNotFound, unknownThere},
+		"not you":                          {anUpload, http.StatusUnauthorized, notAuthorized},
+		"not you, without a word":          {anUpload, http.StatusUnauthorized, ""},
+		"no agreement":                     {anUpload, http.StatusForbidden, needsPapers},
+		"a page of something in between":   {anUpload, http.StatusForbidden, "<html>Access Denied</html>"},
+		"somewhere else":                   {anUpload, http.StatusFound, ""},
+		"not changed":                      {anUpload, http.StatusNotModified, ""},
+		"no agreement, about testers":      {testersOf, http.StatusForbidden, needsPapers},
+		"not there, about testers":         {testersOf, http.StatusNotFound, unknownThere},
+		"a page in between, about testers": {testersOf, http.StatusForbidden, "<html>Access Denied</html>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			w.send(aBuild)
+			w.turn(w.s)
+			w.apple.set(0, func(u *atApple) { u.state = complete })
+			for range 3 * mostRefusals { // each time a good one comes between
+				w.oddly(odd.path, false, odd.status, odd.body)
+				for range 2 {
+					w.later(longestWait)
+					w.turn(w.s)
+					w.stands(Checking, "", "Apple is checking it")
+				}
+			}
+			w.apple.set(0, func(u *atApple) { u.stands = "READY_FOR_BETA_TESTING" })
+			w.later(longestWait)
+			w.turn(w.s)
+			w.stands(Ready, "", "")
+			w.counted(map[string]int{reserving: 1, committing: 1})
+		})
+	}
+}
+
+// The same when nobody has heard yet that Apple has the file: it is not sent a second time for that.
+func TestOneOddAnswerAfterALostOneSendsNothingTwice(t *testing.T) {
+	for name, odd := range map[string]struct {
+		status int
+		body   string
+	}{"not there": {http.StatusNotFound, unknownThere}, "not you": {http.StatusUnauthorized, notAuthorized}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			w.send(aBuild)
+			w.apple.after = func(r *http.Request) int {
+				if r.Method == http.MethodPatch {
+					return cut
+				}
+				return 0
+			}
+			w.turn(w.s)
+			w.oddly(anUpload, false, odd.status, odd.body)
+			w.later(time.Minute)
+			w.turn(w.s)
+			w.stands(Uploading, "", "We try again")
+			w.later(time.Minute)
+			w.turn(w.s)
+			w.stands(Checking, "", "Apple is checking it")
+			w.counted(map[string]int{reserving: 1, committing: 1})
+		})
+	}
+}
+
+func TestANoThatStaysEndsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		path   string
+		status int
+		body   string
+		why    Reason
+		words  string
+	}{
+		"not there":                   {anUpload, http.StatusNotFound, unknownThere, notShown, "Apple does not tell us any more how Version 1.2 (57) stands. Look in App Store Connect"},
+		"the key is revoked":          {anUpload, http.StatusUnauthorized, notAuthorized, keyRefused, "Apple has the app, and we can no longer see how it stands, because Apple does not take your key any more"},
+		"no agreement":                {anUpload, http.StatusForbidden, needsPapers, agreementMissing, "The Account Holder accepts it"},
+		"no agreement, about testers": {testersOf, http.StatusForbidden, needsPapers, agreementMissing, "The Account Holder accepts it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			w.send(aBuild)
+			w.turn(w.s)
+			w.apple.set(0, func(u *atApple) { u.state = complete })
+			w.oddly(c.path, true, c.status, c.body)
+			began, looks := w.at, 0
+			for ; w.now().EndedAt == nil && looks <= mostRefusals; w.later(time.Second) {
+				if w.turn(w.s) {
+					looks++
+				}
+			}
+			w.stands(Failed, c.why, c.words)
+			if took := w.at.Sub(began); looks != mostRefusals || took < 5*time.Minute || took > 10*time.Minute {
+				t.Errorf("%d looks in %s", looks, took)
+			}
+			// Nothing is lost: whoever sends it again finds it at Apple.
+			w.apple.first = nil
+			w.apple.set(0, func(u *atApple) { u.stands = "IN_BETA_TESTING" })
+			w.send(aBuild)
+			w.turn(w.s)
+			w.later(time.Minute)
+			w.turn(w.s)
+			w.stands(Ready, "", "")
+			w.counted(map[string]int{reserving: 1, committing: 1})
+		})
+	}
+}
+
+func TestNobodyIsThereWhileAppleChecks(t *testing.T) {
+	w := newWorld(t)
+	w.giveKey()
+	w.send(aBuild)
+	w.turn(w.s)
+	w.oddly(anUpload, true, http.StatusFound, "")
+	began := w.at
+	for w.now().EndedAt == nil && w.at.Sub(began) < 2*appleTakes {
+		w.later(longestWait)
+		w.turn(w.s)
+	}
+	w.stands(Failed, appleAway, "Apple has the app, and we can no longer see how it stands, because Apple did not answer for a long time")
+	if took := w.at.Sub(began); took < appleTakes {
+		t.Errorf("it has ended after %s", took)
+	}
+}
+
+// What a person reads when it stops around the moment in which Apple hears that the file is whole.
+func TestAppleHasTheAppOnlyWhenItSaysSo(t *testing.T) {
+	refuses := func(body string) func(*world) {
+		return func(w *world) {
+			w.apple.first = func(r *http.Request) (int, string) {
+				if r.Method == http.MethodPatch {
+					return http.StatusForbidden, body
+				}
+				return 0, ""
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		apple func(w *world)
+		turns int
+		then  func(w *world) error
+		why   Reason
+		words string
+	}{
+		"Apple refuses it, for an agreement": {refuses(needsPapers), 1, nil, agreementMissing, "The upload has stopped, because an agreement"},
+		"Apple refuses it, for the key":      {refuses(refusalOf("FORBIDDEN_ERROR", "No.")), 1, nil, keyRefused, "The upload has stopped, because Apple does not take your key"},
+		"it never arrives": {func(w *world) {
+			w.apple.first = func(r *http.Request) (int, string) {
+				if r.Method == http.MethodPatch {
+					return cut, ""
+				}
+				return 0, ""
+			}
+		}, mostTries, nil, appleAway, "Apple may have the app already, and we cannot see how it stands, because Apple did not answer"},
+		"it does not arrive, and then Apple refuses it": {func(w *world) {
+			w.apple.first = func(r *http.Request) (int, string) {
+				if r.Method != http.MethodPatch {
+					return 0, ""
+				}
+				if w.apple.count[committing] == 1 {
+					return cut, ""
+				}
+				return http.StatusConflict, refusalOf("STATE_ERROR", "Not now.")
+			}
+		}, 3, func(w *world) error {
+			w.stands(Checking, "", "wait until Apple says that it has it")
+			return w.s.RemoveKey(w.Context(), oneSpace)
+		}, keyGone, "Apple may have the app already"},
+		"Apple has taken it": {func(*world) {}, 1, func(w *world) error { return w.s.RemoveKey(w.Context(), oneSpace) }, keyGone, "Apple has the app, and we can no longer see how it stands, because your Apple key was deleted"},
+		"its answer was lost": {func(w *world) {
+			w.apple.after = func(r *http.Request) int {
+				if r.Method == http.MethodPatch {
+					return cut
+				}
+				return 0
+			}
+		}, 2, func(w *world) error { return w.s.RemoveKey(w.Context(), oneSpace) }, keyGone, "Apple has the app, and"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			w.send(aBuild)
+			c.apple(w)
+			for range c.turns {
+				w.turn(w.s)
+				w.later(longestWait)
+			}
+			if c.then != nil {
+				if err := c.then(w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.stands(Failed, c.why, c.words)
+			w.apple.first, w.apple.after = nil, nil
+			w.giveKey()
+			w.send(aBuild)
+			w.turn(w.s)
+			w.stands(Checking, "", "Apple is checking it")
+			w.counted(map[string]int{reserving: 1, sending: len(w.apple.uploads[0].parts)})
+		})
+	}
 }
 
 func TestTheKeyIsTakenAwayInTheMiddle(t *testing.T) {
@@ -570,7 +853,7 @@ func TestTheKeyIsTakenAwayInTheMiddle(t *testing.T) {
 	}{
 		"deleted": {func(w *world) error { return w.s.RemoveKey(t.Context(), oneSpace) }, true, keyGone},
 		"replaced": {func(w *world) error {
-			return w.s.tables.setKey(t.Context(), oneSpace, person, &KeyInfo{KeyID: "ZZZZZ12345", Kind: "team", SetAt: w.at}, []byte("sealed"))
+			return w.replaceKey()
 		}, true, keyGone},
 		"the person goes":    {func(w *world) error { return w.s.tables.EndPerson(t.Context(), strings.ToUpper(person)) }, true, senderGone},
 		"the workspace goes": {func(w *world) error { return w.s.tables.EndWorkspace(t.Context(), oneSpace) }, false, ""},
@@ -641,6 +924,99 @@ func TestWhatAPersonLeavesBehind(t *testing.T) {
 	}
 	if all, err := w.s.Uploads(t.Context(), oneSpace, aBuild); err != nil || len(all) != 0 {
 		t.Errorf("an old one stays: %+v, %v", all, err)
+	}
+}
+
+func (w *world) hasKey(want string) {
+	w.Helper()
+	k, err := w.s.Key(w.Context(), oneSpace)
+	if err != nil || (k == nil) != (want == "") || k != nil && k.KeyID != want {
+		w.Errorf("the key is %+v, %v; want %q", k, err, want)
+	}
+}
+
+// Apple takes some seconds to say whether a key is good. What happens to the key in them holds.
+func TestAKeyThatGoesWhileAppleIsAskedStaysAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		meanwhile func(w *world) error
+		err       func(error) bool
+		left      string
+	}{
+		"it is deleted": {func(w *world) error { return w.s.RemoveKey(w.Context(), oneSpace) },
+			func(err error) bool { return code(err) == KeyChanged }, ""},
+		"it is replaced": {(*world).replaceKey, func(err error) bool { return code(err) == KeyChanged }, "ZZZZZ12345"},
+		"the person deletes the account": {func(w *world) error {
+			return errors.Join(w.store.Close(w.Context(), person), w.s.tables.EndPerson(w.Context(), person))
+		}, func(err error) bool { return errors.Is(err, builds.ErrWorkspaceClosed) }, ""},
+		"the workspace is closed": {func(w *world) error {
+			return errors.Join(w.store.Close(w.Context(), oneSpace), w.s.tables.EndWorkspace(w.Context(), oneSpace))
+		}, func(err error) bool { return errors.Is(err, builds.ErrWorkspaceClosed) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			var failed error
+			w.apple.first = func(*http.Request) (int, string) { failed = c.meanwhile(w); return 0, "" }
+			_, err := w.s.SetKey(t.Context(), oneSpace, person, w.key)
+			if failed != nil {
+				t.Fatal(failed)
+			}
+			if !c.err(err) {
+				t.Errorf("SetKey says %v", err)
+			}
+			w.hasKey(c.left)
+		})
+	}
+
+	t.Run("there was none, and somebody else is faster", func(t *testing.T) {
+		w := newWorld(t)
+		w.apple.first = func(*http.Request) (int, string) {
+			if err := w.replaceKey(); err != nil {
+				t.Error(err)
+			}
+			return 0, ""
+		}
+		if _, err := w.s.SetKey(t.Context(), oneSpace, person, w.key); code(err) != KeyChanged {
+			t.Errorf("SetKey says %v", err)
+		}
+		w.hasKey("ZZZZZ12345")
+	})
+}
+
+// The older image writes down that an account is closed, and knows nothing of our tables.
+func TestWhatAnOlderImageLeavesOfAClosedAccountGoes(t *testing.T) {
+	for name, c := range map[string]struct {
+		gone string
+		left bool // the upload is still on the page
+	}{"a workspace": {oneSpace, false}, "a person in the workspace of somebody else": {person, true}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.giveKey()
+			w.send(aBuild)
+			w.turn(w.s)
+			if err := w.s.tables.Tidy(t.Context(), w.at); err != nil {
+				t.Fatal(err)
+			}
+			w.hasKey(anID)
+			w.stands(Checking, "", "")
+			if err := w.store.Close(t.Context(), strings.ToUpper(c.gone)); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := w.s.tables.Tidy(t.Context(), w.at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.hasKey("")
+			all, err := w.s.Uploads(t.Context(), oneSpace, aBuild)
+			if err != nil || (len(all) == 1) != c.left || c.left && all[0].State != Failed {
+				t.Errorf("%+v, %v", all, err)
+			}
+			var named int
+			if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM build_gateway_testflight WHERE user_id <> ''`).Scan(&named); err != nil || named != 0 {
+				t.Errorf("%d uploads name the person, %v", named, err)
+			}
+		})
 	}
 }
 
@@ -803,8 +1179,10 @@ func TestGoingOnWithOneThatWasCut(t *testing.T) {
 			w.stands(Uploading, "", "We try again")
 			w.apple.first, w.apple.after = nil, nil
 			c.before(w)
-			w.later(time.Minute)
-			w.turn(w.s)
+			for range mostRefusals { // Apple has to stay with its no when the whole file may be there
+				w.later(longestWait)
+				w.turn(w.s)
+			}
 			w.stands(c.state, c.why, "")
 			w.counted(map[string]int{reserving: c.places})
 			if last := c.places - 1; c.state == Checking && !bytes.Equal(w.apple.content(last), w.app) {

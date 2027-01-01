@@ -50,12 +50,14 @@ type job struct {
 	partsDone              int
 	// committed is written down before Apple hears that the file is whole. From then on no new reservation is made
 	// without Apple's word that this one has failed.
-	committed bool
-	handedAt  *time.Time // when Apple had the whole file
-	throughAt *time.Time // when Apple was through with it
-	tries     int        // that have come to nothing since it last went on
-	nextAt    time.Time
-	lease     string
+	committed   bool
+	taken       bool       // Apple has said that it has the whole file
+	handedAt    *time.Time // since when Apple is asked how it stands
+	silentSince *time.Time // since when Apple is through with it and says nothing about testers
+	tries       int        // that have come to nothing since it last went on
+	refusals    int        // of Apple's in a row, about an upload that it has or may have
+	nextAt      time.Time
+	lease       string
 }
 
 const (
@@ -109,9 +111,11 @@ CREATE TABLE IF NOT EXISTS build_gateway_testflight (
     parts_done   INTEGER NOT NULL DEFAULT 0,
     bytes_sent   BIGINT NOT NULL DEFAULT 0,
     committed    BOOLEAN NOT NULL DEFAULT false,
+    taken        BOOLEAN NOT NULL DEFAULT false,
     handed_at    TIMESTAMPTZ,
-    through_at   TIMESTAMPTZ,
+    silent_since TIMESTAMPTZ,
     tries        INTEGER NOT NULL DEFAULT 0,
+    refusals     INTEGER NOT NULL DEFAULT 0,
     started_at   TIMESTAMPTZ NOT NULL,
     updated_at   TIMESTAMPTZ NOT NULL,
     ended_at     TIMESTAMPTZ,
@@ -135,16 +139,30 @@ UPDATE build_gateway_testflight SET state = $1, reason = $2, apple_says = '', en
 	return err
 }
 
-func (t *Tables) setKey(ctx context.Context, workspaceID, userID string, k *KeyInfo, sealed []byte) error {
+// setKey keeps a key in place of before, which is what sealedKey gave when Apple was not asked yet. If that is not there any
+// more, somebody has deleted or replaced it meanwhile, and that holds.
+func (t *Tables) setKey(ctx context.Context, workspaceID, userID string, k *KeyInfo, sealed, before []byte) error {
 	if err := pgx.BeginFunc(ctx, t.pool, func(tx pgx.Tx) error {
-		if err := store.KeepOpen(ctx, tx, workspaceID); err != nil {
+		for _, id := range []string{workspaceID, userID} { // the account of the person may be deleted, too
+			if id == "" {
+				continue
+			}
+			if err := store.KeepOpen(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		keep, args := `INSERT INTO build_gateway_apple_keys (workspace_id, key_id, kind, sealed, user_id, set_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (workspace_id) DO NOTHING`,
+			[]any{workspaceID, k.KeyID, k.Kind, sealed, userID, k.SetAt}
+		if before != nil { // no two are the same, also not of one key: each has a random part
+			keep = `UPDATE build_gateway_apple_keys SET key_id = $2, kind = $3, sealed = $4, user_id = $5, set_at = $6 WHERE workspace_id = $1 AND sealed = $7`
+			args = append(args, before)
+		}
+		tag, err := tx.Exec(ctx, keep, args...)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_apple_keys (workspace_id, key_id, kind, sealed, user_id, set_at) VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (workspace_id) DO UPDATE SET key_id = $2, kind = $3, sealed = $4, user_id = $5, set_at = $6`,
-			workspaceID, k.KeyID, k.Kind, sealed, userID, k.SetAt); err != nil {
-			return err
+		if tag.RowsAffected() == 0 {
+			return &Problem{KeyChanged, "Somebody has deleted or changed the Apple key of this account while we asked Apple about yours, so we have not kept yours. Look which key is there now. If you still want yours, give it again."}
 		}
 		return endOpen(ctx, tx, keyGone, k.SetAt, `workspace_id = $4 AND key_id <> $5`, workspaceID, k.KeyID)
 	}); err != nil {
@@ -165,10 +183,10 @@ func (t *Tables) key(ctx context.Context, workspaceID string) (*KeyInfo, error) 
 	return &k, nil
 }
 
-// sealedKey is for the worker. Nil: it is not there any more.
+// sealedKey is the key with this ID, or without one whichever is there. Nil: there is none.
 func (t *Tables) sealedKey(ctx context.Context, workspaceID, keyID string) ([]byte, error) {
 	var sealed []byte
-	err := t.pool.QueryRow(ctx, `SELECT sealed FROM build_gateway_apple_keys WHERE workspace_id = $1 AND key_id = $2`, workspaceID, keyID).Scan(&sealed)
+	err := t.pool.QueryRow(ctx, `SELECT sealed FROM build_gateway_apple_keys WHERE workspace_id = $1 AND $2 IN ('', key_id)`, workspaceID, keyID).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -191,11 +209,11 @@ func (t *Tables) removeKey(ctx context.Context, workspaceID string, now time.Tim
 }
 
 const shown = `build_id, file, state, reason, apple_says, bundle_id, version, build_number, key_id, bytes, bytes_sent, started_at, updated_at, ended_at,
- committed, tries`
+ committed, taken, tries`
 
 func (j *job) shown() []any {
 	return []any{&j.BuildID, &j.File, &j.State, &j.Reason, &j.AppleSays, &j.BundleID, &j.Version, &j.BuildNumber, &j.KeyID, &j.Bytes, &j.BytesSent,
-		&j.StartedAt, &j.UpdatedAt, &j.EndedAt, &j.committed, &j.tries}
+		&j.StartedAt, &j.UpdatedAt, &j.EndedAt, &j.committed, &j.taken, &j.tries}
 }
 
 // begin writes an upload down. One that is on its way or through is returned as it is; one that has failed begins again, and
@@ -236,7 +254,7 @@ func (t *Tables) begin(ctx context.Context, j *job, now time.Time) (*Upload, err
 		if _, err := tx.Exec(ctx, `
 INSERT INTO build_gateway_testflight AS u (build_id, file, workspace_id, user_id, key_id, bundle_id, version, build_number, bytes, sha256, state, started_at, updated_at, next_at, busy_until)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12, $12)
-ON CONFLICT (build_id, file) DO UPDATE SET user_id = $4, key_id = $5, state = $11, reason = '', apple_says = '', tries = 0, handed_at = NULL, through_at = NULL,
+ON CONFLICT (build_id, file) DO UPDATE SET user_id = $4, key_id = $5, state = $11, reason = '', apple_says = '', tries = 0, refusals = 0, handed_at = NULL, silent_since = NULL,
  started_at = $12, updated_at = $12, ended_at = NULL, next_at = $12, lease = '', busy_until = $12`,
 			j.BuildID, j.File, j.workspaceID, j.userID, j.KeyID, j.BundleID, j.Version, j.BuildNumber, j.Bytes, j.sha256, Uploading, now); err != nil {
 			return err
@@ -272,9 +290,9 @@ func (t *Tables) claim(ctx context.Context, lease string, now time.Time) (*job, 
 UPDATE build_gateway_testflight SET lease = $1, busy_until = $2
  WHERE (build_id, file) = (SELECT build_id, file FROM build_gateway_testflight WHERE ended_at IS NULL AND next_at <= $3 AND busy_until <= $3
                             ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING `+shown+`, workspace_id, user_id, sha256, md5, apple_upload, apple_file, parts_done, handed_at, through_at, next_at`,
+RETURNING `+shown+`, workspace_id, user_id, sha256, md5, apple_upload, apple_file, parts_done, handed_at, silent_since, refusals, next_at`,
 		lease, now.Add(leaseLasts), now).
-		Scan(append(j.shown(), &j.workspaceID, &j.userID, &j.sha256, &j.md5, &j.appleUpload, &j.appleFile, &j.partsDone, &j.handedAt, &j.throughAt, &j.nextAt)...)
+		Scan(append(j.shown(), &j.workspaceID, &j.userID, &j.sha256, &j.md5, &j.appleUpload, &j.appleFile, &j.partsDone, &j.handedAt, &j.silentSince, &j.refusals, &j.nextAt)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -294,17 +312,34 @@ func (t *Tables) extend(ctx context.Context, j *job, now time.Time) error {
 func (t *Tables) save(ctx context.Context, j *job, now time.Time, free bool) error {
 	return ours(t.pool.Exec(ctx, `
 UPDATE build_gateway_testflight SET state = $4, reason = $5, apple_says = $6, md5 = $7, apple_upload = $8, apple_file = $9, parts_done = $10, bytes_sent = $11,
- committed = $12, handed_at = $13, through_at = $14, tries = $15, next_at = $16, ended_at = $17, updated_at = $18,
+ committed = $12, handed_at = $13, silent_since = $14, tries = $15, next_at = $16, ended_at = $17, updated_at = $18, taken = $20, refusals = $21,
  lease = CASE WHEN $19 THEN '' ELSE lease END, busy_until = CASE WHEN $19 THEN $18 ELSE busy_until END
  WHERE build_id = $1 AND file = $2 AND lease = $3`,
 		j.BuildID, j.File, j.lease, j.State, j.Reason, j.AppleSays, j.md5, j.appleUpload, j.appleFile, j.partsDone, j.BytesSent,
-		j.committed, j.handedAt, j.throughAt, j.tries, j.nextAt, j.EndedAt, now, free))
+		j.committed, j.handedAt, j.silentSince, j.tries, j.nextAt, j.EndedAt, now, free, j.taken, j.refusals))
 }
 
-// Tidy forgets the uploads that are long over.
+// Tidy forgets the uploads that are long over, and what closed accounts have left here: an older image that closes one does
+// not know these tables.
 func (t *Tables) Tidy(ctx context.Context, now time.Time) error {
 	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_testflight WHERE ended_at < $1`, now.Add(-keptFor)); err != nil {
 		return fmt.Errorf("testflight: forget old uploads: %w", err)
+	}
+	rows, err := t.pool.Query(ctx, `
+SELECT workspace_id FROM build_gateway_closed_workspaces
+ WHERE lower(workspace_id) IN (SELECT lower(workspace_id) FROM build_gateway_apple_keys UNION SELECT lower(user_id) FROM build_gateway_apple_keys
+                         UNION SELECT lower(workspace_id) FROM build_gateway_testflight UNION SELECT lower(user_id) FROM build_gateway_testflight)`)
+	if err != nil {
+		return fmt.Errorf("testflight: look for closed accounts: %w", err)
+	}
+	gone, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("testflight: look for closed accounts: %w", err)
+	}
+	for _, id := range gone { // of a workspace or of a person
+		if err := errors.Join(t.EndWorkspace(ctx, id), t.EndPerson(ctx, id)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
