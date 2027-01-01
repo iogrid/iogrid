@@ -22,7 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A container on Linux whose network others use (docs/adr/0035-the-vpn-as-a-container.md). Its firewall is closed before
+// A container on Linux whose network others use (docs/adr/0037-the-vpn-as-a-container.md). Its firewall is closed before
 // the first tunnel and after the last one, and its rules belong to nobody: they stay when this process ends, in whatever way.
 
 const (

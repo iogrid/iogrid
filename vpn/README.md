@@ -95,7 +95,7 @@ sudo apt remove iogrid-vpn       # leaves only the number of this computer; "pur
 
 Where there is no package of ours (Arch, Alpine), the program makes itself a service of systemd or OpenRC: `sudo ./iogrid-vpn install`, and `sudo iogrid-vpn uninstall`. It is one file that needs no library, for amd64 and arm64, and Linux 5.12 or newer.
 
-For some containers of a computer, and not for all of it, the same program is [an image for Docker and Podman](../installer/README.md#the-vpn-as-a-container) ([ADR 0035](../docs/adr/0035-the-vpn-as-a-container.md)). What is different there is in the files `container*.go` and in [`keeper/`](./keeper).
+For some containers of a computer, and not for all of it, the same program is [an image for Docker and Podman](../installer/README.md#the-vpn-as-a-container) ([ADR 0037](../docs/adr/0037-the-vpn-as-a-container.md)). What is different there is in the files `container*.go` and in [`keeper/`](./keeper).
 
 The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
 
