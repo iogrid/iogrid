@@ -1,12 +1,12 @@
 # The VPN alone, for a Mac
 
 A small package beside the big one (`..`): the program `iogrid-vpn` with its service, and the app with the sign at the top of
-the screen ([`../statusbar`](../statusbar/README.md)). People download `iogrid-vpn.dmg`, with the one package "ioGrid VPN.pkg"
-in it. `iogridd` is not part of it, so such a Mac does nothing for others.
+the screen ([`../statusbar`](../statusbar/README.md)). People download the package itself, `iogrid-vpn.pkg`. `iogridd` is not
+part of it, so such a Mac does nothing for others.
 
 | File | What it is |
 |---|---|
-| `Makefile` | makes the program of both kinds of Mac one file, then the package, then the DMG |
+| `Makefile` | makes the program of both kinds of Mac one file, then the package, and for each what the signing service has to know |
 | `scripts/postinstall` | starts the service, and the sign for the person at the screen |
 | `uninstall` | takes all of it away again. The menu calls it too |
 | `stand-in.swift` | answers the menu as the service does, and changes nobody's connection. For trials and tests |
@@ -27,4 +27,5 @@ the app along; the VPN goes on then, and its package brings the sign back.
 `installer/test/vpn-package.sh` tries all of that on a Mac that is thrown away afterwards.
 
 There are no updates by themselves yet: on a Mac with `iogridd` its job `org.iogrid.update` fetches new versions
-([ADR 0012](../../../docs/adr/0012-a-mac-gets-new-versions-from-us.md)), and a Mac with the VPN alone has nothing of the kind. A new DMG over the old one works.
+([ADR 0012](../../../docs/adr/0012-a-mac-gets-new-versions-from-us.md)), and a Mac with the VPN alone has nothing of the kind.
+A new package over the old one works.

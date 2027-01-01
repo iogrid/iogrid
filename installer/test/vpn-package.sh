@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The small package of the VPN on a Mac: made, installed from its DMG, switched, updated, uninstalled, and nothing of it
+# The small package of the VPN on a Mac: made, installed, switched, updated, uninstalled, and nothing of it
 # is left. Then both packages together, in both orders. Only on a Mac that can be thrown away, and sudo may not ask.
 #
 #   vpn-package.sh [address of a released iogrid.pkg]
@@ -66,18 +66,21 @@ for arch in arm64 x86_64; do
     swiftc -O -target "$arch-apple-macos13.0" installer/macos/vpn/stand-in.swift -o "build/other-$arch"
 done
 make -C installer/macos programs VERSION="$version" ARM64="$PWD/build/other-arm64" AMD64="$PWD/build/other-x86_64"
-make -C installer/macos/vpn program package dmg VERSION="$version" COMMIT="${COMMIT:-$(printf '0%.0s' {1..40})}"
-cp installer/macos/vpn/dist/iogrid-vpn.pkg.order "$out/"
+small() { make -C installer/macos/vpn "$@" VERSION="$version" COMMIT="${COMMIT:-$(printf '0%.0s' {1..40})}"; }
+small program package
+if [ -n "${ARM64:-}" ]; then
+    small program-order package-order
+    cp installer/macos/vpn/dist/*.order "$out/"
+else
+    check "nobody can have the stand-in signed" not small program-order
+    check "nor the package with it" not small package-order
+fi
 pkgutil --payload-files installer/macos/vpn/dist/iogrid-vpn.pkg
 left >"$out/before.txt"
 cat "$out/before.txt"
 
-part "install it from the DMG"
-hdiutil attach -nobrowse -readonly installer/macos/vpn/dist/iogrid-vpn.dmg
-ls -l "/Volumes/ioGrid VPN"
-check "one thing is in the DMG" [ "$(ls "/Volumes/ioGrid VPN")" = "ioGrid VPN.pkg" ]
-put "/Volumes/ioGrid VPN/ioGrid VPN.pkg"
-hdiutil detach "/Volumes/ioGrid VPN"
+part "install it"
+put installer/macos/vpn/dist/iogrid-vpn.pkg
 check "the service runs" soon vpn_runs
 check "it is off" soon state_is off
 check "the sign is there" soon sign_runs

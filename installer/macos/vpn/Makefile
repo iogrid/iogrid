@@ -3,11 +3,15 @@
 # byte, so a Mac with both packages has one.
 #
 #   make program ARM64=<iogrid-vpn file> AMD64=<iogrid-vpn file>    dist/VPN.tar.gz
-#   make package                                                    dist/iogrid-vpn.pkg, and its order
-#   make dmg                                                        dist/iogrid-vpn.dmg, which people download
+#   make package                                                    dist/iogrid-vpn.pkg, which people download
 #
-# Three steps, because Apple's signature comes in between, as for the big package: first into the program, then onto
-# the package. `package` takes the signed app out of the Mac.tar.gz of the same version. Nothing here needs a key.
+# Two steps, because Apple's signature comes in between, as for the big package: first into the program, then onto the
+# package. `package` takes the signed app out of the Mac.tar.gz of the same version. Nothing here needs a key.
+#
+#   make program-order, make package-order                          dist/VPN.tar.gz.order, dist/iogrid-vpn.pkg.order
+#
+# What the signing service has to know of each. They stop unless the program says that it is of this very version, so
+# nobody can have the stand-in signed.
 
 VERSION ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' ../../../daemon/Cargo.toml | head -n 1)
 COMMIT  ?= $(shell git rev-parse HEAD)
@@ -19,7 +23,6 @@ APPS    ?= ../dist/Mac.tar.gz
 
 PROGRAM := dist/VPN.tar.gz
 PKG     := dist/iogrid-vpn.pkg
-DMG     := dist/iogrid-vpn.dmg
 # The program, its service and the package have one name.
 NAME    := io.iogrid.vpn
 
@@ -28,7 +31,9 @@ FOLDER  := $(ROOT)/Library/Application Support/iogrid-vpn
 SCRIPTS := build/scripts
 PAGES   := build/pages
 
-.PHONY: program package dmg clean
+IS_REAL = test "$$("$(1)" version)" = "$(VERSION)"
+
+.PHONY: program program-order package package-order clean
 
 build/stand-in-%: stand-in.swift
 	mkdir -p build
@@ -41,12 +46,15 @@ program: $(ARM64) $(AMD64)
 	lipo build/program/$(NAME) -verify_arch arm64 x86_64
 	../oldest.sh build/program/$(NAME)
 	chmod 755 build/program/$(NAME)
-	# For whoever releases the order to sign it.
-	shasum -a 256 build/program/$(NAME)
-	build/program/$(NAME) version
 	COPYFILE_DISABLE=1 tar --format ustar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
 		-czf $(PROGRAM) -C build/program $(NAME)
 	python3 ../plain-tar.py $(PROGRAM) 1
+
+program-order:
+	$(call IS_REAL,build/program/$(NAME))
+	printf 'commit %s\nversion %s\n' "$(COMMIT)" "$(VERSION)" > $(PROGRAM).order
+	cd build/program && shasum -a 256 $(NAME) >> ../../$(PROGRAM).order
+	cat $(PROGRAM).order
 
 package:
 	test -n "$(VERSION)"
@@ -72,16 +80,12 @@ package:
 		--ownership recommended build/iogrid-vpn-component.pkg
 	sed -e 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources $(PAGES) --package-path build $(PKG)
-	python3 ../order.py "$(COMMIT)" $(PKG) $(SCRIPTS) $(PAGES) build/distribution.xml > $(PKG).order
-	shasum -a 256 uninstall >> $(PKG).order
-	cat $(PKG).order
 
-# Around the package as it is then: signed, and with Apple's ticket.
-dmg:
-	rm -rf build/dmg $(DMG)
-	mkdir -p build/dmg
-	cp $(PKG) "build/dmg/ioGrid VPN.pkg"
-	hdiutil create -volname "ioGrid VPN" -srcfolder build/dmg -fs HFS+ -format UDZO $(DMG)
+package-order:
+	$(call IS_REAL,$(FOLDER)/package/$(NAME))
+	python3 ../order.py "$(COMMIT)" $(PKG) $(SCRIPTS) $(PAGES) build/distribution.xml "$(VERSION)" uninstall=uninstall \
+		"$(NAME)=$(FOLDER)/package/$(NAME)" "Mac-signed.tar.gz=$(APPS)" > $(PKG).order
+	cat $(PKG).order
 
 clean:
 	rm -rf build dist
