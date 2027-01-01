@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 import { asOwner } from "../owner";
-import { onAMac, signIn } from "../session";
+import { onA, onAMac, signIn } from "../session";
 
 /**
  * Accessibility — WCAG 2.2 AA scan of the publicly-reachable surfaces.
@@ -18,7 +18,8 @@ import { onAMac, signIn } from "../session";
  *   - /vpn (consumer SOCKS5 landing — many CTAs)
  *   - /macs/new and the pages below it (the last one signed in, before and
  *     after the line is made; light and dark)
- *   - /connect (a Mac that joins without the Terminal, step by step)
+ *   - /connect (a Mac that joins without the Terminal, and a computer with
+ *     Linux, step by step)
  *   - the pages of an owner of machines (signed in; light and dark, and
  *     on a mobile)
  *
@@ -202,6 +203,40 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.reload();
     await expect(page.getByText("Not on this one")).toBeVisible();
     await scan(page, `connect, an Intel Mac, ${colorScheme}`);
+  });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`WCAG 2.2 AA — /connect at a computer with Linux, ${colorScheme}`, async ({ page, context }) => {
+    const computer = `v=1&s=${"0f".repeat(32)}&system=linux&name=laptop&memory=16&cpus=8&programs=on`;
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await onA(context, "Win32");
+    await page.goto(`/connect#${computer}`);
+    await expect(page.getByRole("heading", { name: "Open this on the computer itself" })).toBeVisible();
+    await scan(page, `connect on another device, ${colorScheme}`);
+    await page.goto("/connect?code");
+    await scan(page, `the code without a session, ${colorScheme}`);
+
+    await onA(context, "Linux x86_64");
+    await signIn(context, { id: "00000000-0000-4000-8000-0000000000aa", email: "alice@example.com" });
+    await page.route("**/api/v1/provide/pairing-tokens/the-id", (r) => r.fulfill({ json: { state: "waiting" } }));
+    await page.route("**/api/v1/provide/pairing-tokens", (r) =>
+      r.fulfill({ status: 201, json: { id: "the-id", token: `${"0f".repeat(16)}.YWzigKZAZXhhbXBsZS5jb20`, expires_at: "2026-01-01T10:29:00Z", expires_in: 1800 } }),
+    );
+    await page.goto(`/connect#${computer}`);
+    await expect(page.getByRole("heading", { name: "Connect this computer?" })).toBeVisible();
+    await scan(page, `connect, ${colorScheme}`);
+    await context.route("http://127.0.0.1:7777/**", (r) => r.abort("connectionrefused"));
+    await page.getByRole("button", { name: "Connect it" }).press("Enter");
+    await expect.poll(() => page.url()).toMatch(/chrome-error/);
+    await page.goto("/connect#connected");
+    await expect(page.getByRole("heading", { name: "laptop is connected" })).toBeVisible();
+    await scan(page, `connect, done, ${colorScheme}`);
+
+    await page.goto("/connect?code");
+    await page.getByRole("button", { name: "Show the code" }).press("Enter");
+    await expect(page.getByRole("region", { name: "The code" })).toBeVisible();
+    await scan(page, `the code, ${colorScheme}`);
   });
 }
 

@@ -4,7 +4,6 @@ import * as React from "react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signOut } from "next-auth/react";
 
 import { OwnDevicesSwitch } from "@/components/vpn/at-computer";
 import { ANDROID_TAKES, iphoneTakes, NO_VALUE_TODAY, OWNER_YES, OWNER_YES_PHONES, STAY_AWAKE, STAYS_AWAKE } from "@/content/owner-yes";
@@ -18,19 +17,21 @@ import {
   tooSmall,
 } from "@/content/products";
 import { Button, ButtonLink, Details, Head, Device, PLACES, Row, Rows, Steps, Switch, Tag } from "@/design";
-import { ApiError, browserApi } from "@/lib/api";
-import { door, MY } from "@/lib/door";
+import { browserApi } from "@/lib/api";
 import { limitWords } from "@/lib/home/macs";
 import { leaves, onlyOf } from "@/lib/machine";
 import { stillOn } from "@/lib/running";
 import { COUNTS_DOWN, makeRoom, tooLittle } from "@/lib/space";
 import {
+  type AnyVisit,
   type Choice,
   doorOf,
   isSmall,
   keep,
   kept,
+  onA,
   onAMac,
+  readThisComputer,
   readThisMac,
   type ThisMac,
   type Visit,
@@ -38,37 +39,26 @@ import {
   whatItLacks,
 } from "@/lib/this-mac";
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
-import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
+import { PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 import { isWhereNotOffered, VPN_HOME, VPN_PAGE, type VpnHome } from "@/lib/vpn";
+import { ConnectComputer } from "./connect-computer";
+import { type Account, AnotherAccount, errorText, isAnother, isIn, LEAVES_MS, OneMoment, SignInFirst, Status, theAccount } from "./parts";
 
 const DASHBOARD = "/api/v1/provide/dashboard";
 
 /** Why a kind of work has no switch on a Mac that is held to others. The sentence above the switches says the rest. */
 const NOT_ADDED_FOR = "it was not added for that";
 
-/** The sign-in page, which leads back here. */
-const SIGN_IN = door("/connect") as Route;
-/** A browser that has not left the page by then does not leave it any more. */
-const LEAVES_MS = 10_000;
-
-/** Who is signed in. `email` may be "". */
-interface Account {
-  id: string;
-  email: string;
-}
-
 /** Of a small Mac whose program is from before it could run anything there. */
 const NEWER_FIRST = `the program on it has to be version ${MAC_NEEDS.phones.since} or newer`;
 /** Whether that is all that is in the way of the phones. One that builds for its owner without a virtual machine runs none. */
 const needsNewer = (mac: ThisMac) => isSmall(mac) && !mac.onlyPhones && mac.iphone !== "own";
 
-const isIn = (email: string) => `It is in your account${email ? ` ${email}` : ""}.`;
-
 /**
  * Connects the Mac at which somebody sits with his account, and asks what it may do for
  * others. The answer goes to the Mac itself, over his browser (lib/this-mac.ts): a link that
- * somebody else has made leads to no Mac.
+ * somebody else has made leads to no Mac. Another computer comes the same way, and only connects.
  */
 export function ConnectMac({
   account,
@@ -79,21 +69,22 @@ export function ConnectMac({
   leave?: (address: string) => void;
 }) {
   /** undefined: not looked yet, for the server sees nothing of it. */
-  const [visit, setVisit] = React.useState<Visit | "elsewhere" | null | undefined>();
+  const [visit, setVisit] = React.useState<AnyVisit | { elsewhere: "Mac" | "computer" } | null | undefined>();
 
   React.useEffect(() => {
     const look = () => {
       const { hash, pathname } = window.location;
       const mac = readThisMac(hash);
-      if (mac && !onAMac()) {
+      const computer = mac ? null : readThisComputer(hash);
+      if (mac ? !onAMac() : computer && !onA(computer.system)) {
         window.history.replaceState(null, "", pathname);
-        setVisit("elsewhere");
+        setVisit({ elsewhere: mac ? "Mac" : "computer" });
         return;
       }
-      let now = kept();
-      if (mac) now = { mac, until: Date.now() + VISIT_MS };
+      const until = Date.now() + VISIT_MS;
+      let now = mac ? { mac, until } : computer ? { computer, until } : kept();
       if (hash === "#connected" && now?.sent) {
-        now = { ...now, mac: { ...now.mac, secret: "" }, done: true };
+        now = "mac" in now ? { ...now, mac: { ...now.mac, secret: "" }, done: true } : { ...now, computer: { ...now.computer, secret: "" }, done: true };
       }
       // Neither the address nor the history keeps the secret.
       if (hash) window.history.replaceState(null, "", pathname);
@@ -110,33 +101,34 @@ export function ConnectMac({
   }, []);
 
   if (visit === undefined) return <OneMoment />;
-  if (!visit) return <NoMac />;
-  if (visit === "elsewhere") return <Elsewhere />;
+  if (!visit) return <Nothing />;
+  if ("elsewhere" in visit) return <Elsewhere it={visit.elsewhere} />;
+  const store = (next: AnyVisit) => {
+    keep(next);
+    setVisit(next);
+  };
+  if ("computer" in visit) {
+    return <ConnectComputer key={visit.until} visit={visit} account={account} onSent={(sent) => store({ ...visit, sent })} leave={leave} />;
+  }
   if (visit.done) return <Done visit={visit} />;
-  if (!account) return <SignInFirst mac={visit.mac} />;
+  if (!account) return <SignInFirst name={visit.mac.name} os="mac" machine={visit.mac.machine} />;
   return (
     <WhoseMac
       // A Mac that has looked at itself again starts with what it is now.
       key={visit.until}
       visit={visit}
       account={account}
-      onSent={(sent, mac) => {
-        const next = { ...visit, mac, sent };
-        keep(next);
-        setVisit(next);
-      }}
+      onSent={(sent, mac) => store({ ...visit, mac, sent })}
       leave={leave}
     />
   );
 }
 
-const OneMoment = () => <Head tone="sun" title="One moment" />;
-
-function NoMac() {
+function Nothing() {
   return (
     <Head
       tone="sun"
-      title="Connect a Mac"
+      title="Connect a computer"
       lead={
         <>
           <TheIcon /> That opens this page again, today or any other day.
@@ -144,7 +136,10 @@ function NoMac() {
       }
     >
       <p className="mt-6">
-        Is ioGrid not on it yet? <Link href="/macs/new/mac">Connect a Mac</Link>
+        <TheApp />
+      </p>
+      <p className="mt-3">
+        Is ioGrid not on it yet? <Link href="/macs/new">Connect a computer</Link>
       </p>
     </Head>
   );
@@ -159,35 +154,27 @@ function TheIcon() {
   );
 }
 
-/** Somebody has sent him the address, or he has copied it. */
-function Elsewhere() {
-  return (
-    <Head
-      tone="sun"
-      title="Open this on the Mac itself"
-      lead="A Mac is connected only in a browser on that Mac, and this is another device. Nothing was connected."
-    >
-      <p className="mt-6 max-w-[40rem]">
-        <TheIcon />
-      </p>
-    </Head>
-  );
-}
+/** The same at a computer with Linux. */
+const TheApp = () => (
+  <>
+    On a computer with Linux, open ioGrid, then “Earn with this computer”, and press “Connect”. Without a desktop, run this there: <code>iogridd connect</code>.
+  </>
+);
 
-function SignInFirst({ mac }: { mac: ThisMac }) {
+/** Somebody has sent him the address, or he has copied it. */
+function Elsewhere({ it }: { it: "Mac" | "computer" }) {
   return (
     <Head
       tone="sun"
-      picture={<Device os="mac" />}
-      title={mac.machine ? `Sign in to change ${mac.name}` : `Sign in to connect ${mac.name}`}
-      lead="Then you come back to this page."
+      title={`Open this on the ${it} itself`}
+      lead={`A ${it} is connected only in a browser on that ${it}, and this is another device. Nothing was connected.`}
     >
-      <div className="row acts1">
-        <ButtonLink href={SIGN_IN}>Sign in</ButtonLink>
-      </div>
-      <p className="small soft mt-5">
-        ioGrid is open to people whom we have invited. <Link href="/ask?for=mac">Ask for an invitation</Link>
-      </p>
+      <p className="mt-6 max-w-[40rem]">{it === "Mac" ? <TheIcon /> : <TheApp />}</p>
+      {it === "Mac" ? null : (
+        <p className="mt-3 max-w-[40rem]">
+          Has it no browser? <Link href={"/connect?code" as Route}>Connect it with a code</Link>
+        </p>
+      )}
     </Head>
   );
 }
@@ -287,9 +274,8 @@ function Choose({
       leave(doorOf(mac, choice, token));
       setTimeout(() => setBusy(false), LEAVES_MS);
     } catch (err) {
-      const another = err instanceof ApiError && err.code === "another_account";
-      if (another) router.refresh();
-      setError(another ? "another" : errorText(err));
+      if (isAnother(err)) router.refresh();
+      setError(isAnother(err) ? "another" : errorText(err));
       setBusy(false);
     }
   };
@@ -328,14 +314,10 @@ function Choose({
           ) : (
             <>
               <p className="lead break-words">
-                “{mac.name}”, at which you sit now, to {account.email ? `the account ${account.email}` : "your account"}.
+                “{mac.name}”, at which you sit now, to {theAccount(account)}.
               </p>
               {before ? <p className="mt-2">It was connected before, but it is not among your computers now.</p> : null}
-              <p className="mt-1">
-                <Button look="word" onClick={() => signOut({ callbackUrl: SIGN_IN })}>
-                  Use another account
-                </Button>
-              </p>
+              <AnotherAccount />
             </>
           )}
           <div className="hide-m mt-8 text-[9rem] leading-none">
@@ -561,7 +543,7 @@ function Done({ visit: { mac, sent } }: { visit: Visit }) {
         {stops && mac.machine ? <LastOnes machine={mac.machine} /> : null}
         {sent?.id ? (
           <div role="status" data-testid="machine-status" data-state={watch.end ?? "waiting"} className="mt-4">
-            <Status watch={watch} />
+            <Status watch={watch} it="the Mac" />
           </div>
         ) : null}
         {some && machine ? <Room machine={machine} /> : null}
@@ -635,32 +617,4 @@ function Room({ machine }: { machine: string }) {
       )}
     </p>
   );
-}
-
-function Status({ watch: { machine, end, failing } }: { watch: MachineWatch }) {
-  if (end === "online") return <b className="break-words">{machine?.name ?? "It"} has given its first sign.</b>;
-  if (end === "signed-out") {
-    return (
-      <p>
-        You were signed out, so this page cannot look for the Mac. <Link href={door(MY.macs) as Route}>Sign in again</Link>
-      </p>
-    );
-  }
-  if (end === "expired") return <p>There was no sign of the program on the Mac yet. Look whether it is awake and has internet.</p>;
-  return (
-    <p>{failing ? "ioGrid does not answer right now. This page goes on asking." : "The program on the Mac starts again. We wait for its first sign, in a moment."}</p>
-  );
-}
-
-function errorText(err: unknown): React.ReactNode {
-  const status = err instanceof ApiError ? err.status : 0;
-  if (status === 401) {
-    return (
-      <>
-        You were signed out. <Link href={SIGN_IN}>Sign in again</Link>
-      </>
-    );
-  }
-  if (status === 429) return "You have tried too often. Try again in a few minutes.";
-  return "ioGrid does not answer. Try again in a moment.";
 }

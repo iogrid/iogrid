@@ -5,7 +5,7 @@ import * as React from "react";
 import { ButtonLink, Switch, Tag } from "@/design";
 import { LINE_IS_YOURS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
-import { countsAs, kind, never, press } from "@/lib/home/macs";
+import { countsAs, kind, never, osOf, press } from "@/lib/home/macs";
 import { leaves } from "@/lib/machine";
 import type { Pauses } from "@/lib/home/use-pauses";
 
@@ -24,7 +24,10 @@ export function ShareSwitch({ mac, pauses }: { mac: HomeMac; pauses: Pauses }) {
           <h2>Share this computer</h2>
           <span className="none1" aria-hidden="true" />
         </div>
-        <p>Nothing runs on a Windows or Linux computer yet, so there is nothing to switch on. It is connected, and waits for the day.</p>
+        <p>
+          Customers cannot order anything for a Windows or Linux computer yet, so there is nothing to switch on here. It is connected, and waits for the day.
+          {osOf(mac) === "linux" ? " Your yes to their programs you can give already, in ioGrid on the computer itself." : null}
+        </p>
         <p>
           <ButtonLink look="word" href="/soon/box">
             Tell me when it can earn
