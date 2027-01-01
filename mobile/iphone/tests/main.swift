@@ -256,6 +256,31 @@ _ = pulse.isLost(counters(1000, 2000, start), at: at(5))
 check("a phone that has slept begins to count anew", !pulse.isLost(counters(1000, 3000, start), at: at(4000)) && !pulse.isLost(counters(1000, 4000, start), at: at(4005)))
 check("another computer begins to count anew", !pulse.isLost(counters(92, 148, at(4030)), at: at(4010)))
 
+// ── Somebody's home as a place ──
+
+let german = Place.home(in: "DE")
+check("a home is a place of its country", german.id == "de-home" && german.isHome && german.country == "DE" && german.point == nil)
+check("its label is Home, and one is in the country", german.name == "Home" && german.spoken == german.countryName)
+check("a city is no home", !zurich.isHome && zurich.spoken == zurich.name)
+let now = #"{"regions":[{"region":"ch-zurich","healthy_providers":2},{"region":"jp-tokyo","healthy_providers":0}]"#
+check("a server that says nothing of homes: there are none to see", try Coordinator.places(in: Data((now + "}").utf8)) == [zurich: 2])
+check("homes stand in the list beside the cities", try Coordinator.places(in: Data((now + #","homes":["de","tr"]}"#).utf8)) == [zurich: 2, german: 1, .home(in: "tr"): 1])
+check("nobody shares right now", try Coordinator.places(in: Data((now + #","homes":[]}"#).utf8)) == [zurich: 2])
+
+func home(_ body: String, _ status: Int) -> Result<Coordinator.Home, Error> { Result { try Coordinator.readHome(Data(body.utf8), status: status) } }
+func homeProblem(_ body: String, _ status: Int) -> Problem? {
+    if case .failure(let error) = home(body, status) { error as? Problem } else { nil }
+}
+let invited = #"{"session_id":"s","credential":"c","region":"de","expires_at":"2027-01-03T00:00:00Z","quota_state":"ok","your_address":"203.0.113.9"}"#
+check("the way to a home is a word for our server", try home(invited, 201).get() == Coordinator.Home(id: "s", credential: "c", country: "de"))
+check("no home in this country: nobody is there", homeProblem(#"{"code":"no_provider"}"#, 503) == .nobodyThere)
+check("no homes at the VPN any more: nobody is there", homeProblem("404 page not found", 404) == .nobodyThere && homeProblem("", 405) == .nobodyThere)
+check("the free share and a stop count at a home too", homeProblem("{}", 429) == .shareUsed && homeProblem(#"{"code":"vpn_stopped"}"#, 403) == .stopped)
+check("a fault stays one", homeProblem("", 500) == .serviceDown && homeProblem("{}", 201) == .nobodyThere)
+check("a home that has not greeted yet", Counters(received: 1, sent: 2, handshake: 0) == Counters("rx_bytes=1\ntx_bytes=2\n"))
+check("a home that has", Counters(received: 1, sent: 2, handshake: 1_800_000_000).handshake == start)
+check("every shield has a name server that is asked encrypted", Shield.allCases.allSatisfy { ($0.encrypted == nil) == ($0 == .off) })
+
 // ── What a website sees ──
 
 let trace = "fl=1\nh=1.1.1.1\nip=203.0.113.7\nts=1\nvisit_scheme=https\nloc=CH\ntls=TLSv1.3\n"
