@@ -358,7 +358,7 @@ private fun Live(seen: Seen?, isThere: Boolean, history: List<Speed>, open: () -
                 CircularProgressIndicator(Modifier.size(14.dp), Look.soft, 2.dp)
                 Text(stringResource(R.string.checking), Modifier.weight(1f), color = Look.soft, fontSize = 13.sp)
             } else {
-                Sign(R.drawable.ic_verified, if (isThere) Look.sun else Look.soft, 16.dp)
+                if (isThere) Sign(R.drawable.ic_verified, size = 16.dp) else Sign(R.drawable.ic_warning, Look.trouble, 16.dp)
                 Text(stringResource(R.string.websites_see, Place.countryName(seen.country)), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(seen.address, Modifier.weight(1f), color = Look.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
