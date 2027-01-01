@@ -19,6 +19,7 @@ const troubles = {
   interrupted: ['The VPN has stopped by itself', 'You are on your own connection now. Switch it on again.'],
   not_allowed: ['Somebody else sits at this computer', 'Only the person at the screen can switch the VPN.'],
   no_month: ['No paid month has this code', 'Please look at it again.'],
+  month_over: ['The paid month is over', 'The next one counts here too, once it is paid. If it has a new code, enter that one.'],
   month_full: ['Five devices use this month', 'Take one of them off, then this computer can use it.'],
   month_worn_out: ['This month takes no more devices', 'Ten different ones have used it. The next month takes new ones.'],
   taken_off: ['This computer was taken off the month', 'To bring it back, enter the code again.'],
@@ -315,6 +316,7 @@ function showMonth(s) {
   $('mine').hidden = !count
   $('entry').hidden = !isKnown || !!count
   $('month-full').hidden = !!count || !m.full.length
+  $('forget').hidden = !!count || s?.month_reason !== 'month_over'
   $('month').classList.toggle('asking', m.isAsking)
   $('use').setAttribute('aria-disabled', m.isAsking || !$('code').value.trim())
   text($('used-on'), `${count} of 5 devices`)
@@ -430,6 +432,7 @@ for (const back of document.querySelectorAll('.back')) back.addEventListener('cl
 $('search').addEventListener('input', () => { list(); $('list').scrollTop = 0 })
 $('code').addEventListener('input', show)
 $('entry').addEventListener('submit', (e) => { e.preventDefault(); enter() })
+$('forget').addEventListener('click', () => askMonth({ do: 'month-off' }))
 $('leave').addEventListener('click', () => leaving(true))
 $('leave-no').addEventListener('click', () => leaving(false))
 $('leave-yes').addEventListener('click', () => { leaving(false); askMonth({ do: 'month-off' }) })

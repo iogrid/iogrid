@@ -51,6 +51,7 @@ const states = {
   'month-enter': { status: at, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12-CD34-EF56') } },
   'month-wrong': { status: at, month: { error: 'no_month' }, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12'); await p.click('#use') } },
   'month-full': { status: at, month: { devices: five, error: 'month_full' }, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12'); await p.click('#use') } },
+  'month-over': { status: { ...at, month_reason: 'month_over' }, act: open('#to-month') },
   'month-mine': { status: { ...at, paid_until: '2027-02-01T00:00:00Z', devices: 3 }, act: open('#to-month') },
   'month-leave': { status: { ...at, devices: 1 }, act: async (p) => { await p.click('#to-month'); await p.click('#leave') } },
   'in-a-tab': { status: { ...at, place: 'us-virginia', state: 'on', since: ago(61) }, size: { width: 1000, height: 800 } },
