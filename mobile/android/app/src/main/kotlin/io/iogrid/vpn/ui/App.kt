@@ -87,6 +87,7 @@ import io.iogrid.vpn.core.Speed
 import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.core.Trouble
 import io.iogrid.vpn.core.suggested
+import io.iogrid.vpn.newer.NewerLine
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Pass
 import io.iogrid.vpn.tunnel.Vpn
@@ -175,6 +176,7 @@ fun App(go: (Place) -> Unit) = Theme {
                 val below: @Composable ColumnScope.() -> Unit = {
                     Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
                     Plate(Modifier.heightIn(max = most), report) {
+                        NewerLine()
                         news?.let { NewsBox(it, pass::forget) { page = Page.MONTH } }
                         // That the phone is offline stands above already.
                         if (standing != Standing.OFFLINE) report.problem?.let {

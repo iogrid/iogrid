@@ -8,6 +8,7 @@ buying, no advertisement, no library that reports to anybody.
 | `app/src/main/kotlin/io/iogrid/vpn/core` | What is no Android: the driver of a connection, the movement of the globe, the numbers. Tested without a phone |
 | `…/tunnel` | The service that Android runs while the VPN is on, its notification, the tile of the quick settings, what is kept |
 | `…/ui` | The screens |
+| `app/src/store`, `app/src/page` | The two ways to get the app: from a store, or from our own page. Only the one from our page looks for a newer version |
 | `engine` | WireGuard for Android: a thin layer over the Go code of the iPhone app |
 | `trial` | A run of the app on one of our Android phones, with pictures |
 
@@ -35,6 +36,9 @@ buying, no advertisement, no library that reports to anybody.
   is off.
 - **It looks for another computer only while that can help.** With the free part used up, with the VPN stopped by us or without
   Android's yes, it says so and waits for the person. Nothing leaves the phone meanwhile.
+- **Without a store it finds its newer version itself** (`app/src/page`, `newer/Newer.kt`). Once a day, when somebody opens it, it reads
+  `iogrid-vpn-android.json` on our page. A newer package is loaded, and only one that is signed by who signed the app itself is offered:
+  one line with a button, and Android asks before it puts it in. The app for a store has neither this code nor the right to do it.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.
 - **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android
   Keystore, and no backup takes it along (`tunnel/Identity.kt`). When Android has lost that key, the phone gets another number and the
@@ -55,8 +59,8 @@ too. `engine/main.go` stands beside `api-apple.go` for the same reason: that one
 Needed: Java 17, Go as `engine/go.mod` says, Android's platform 37.0, build tools 37.0.0 and NDK 27.1.
 
 ```
-./gradlew testDebugUnitTest lintDebug assembleDebug
-./gradlew assembleRelease -Ptrial -Pprocessors=arm64-v8a      # for a phone of ours, and for one kind of processor only
+./gradlew testStoreDebugUnitTest testPageDebugUnitTest lintStoreDebug lintPageDebug
+./gradlew assemblePageRelease -Ptrial -Pprocessors=arm64-v8a      # for a phone of ours, and for one kind of processor only
 (cd engine && go vet ./inner && go test ./inner)
 ```
 
@@ -81,3 +85,5 @@ in the browser nobody does that yet: there the app says that this phone does not
 
 `trial.sh` is a walk through the app. `falls.sh` instead is for what goes wrong: the app killed, updated, without an answer, with the
 free part used up (`stand-in.py` is our server then) and without a network. It counts what leaves the phone past the tunnel meanwhile.
+`newer.sh` is for the app from our own page: it finds its next version and Android puts it in. Beside `app.apk` that needs the next package,
+with the same key, as `iogrid-vpn.apk` and its list as `iogrid-vpn-android.json`.
