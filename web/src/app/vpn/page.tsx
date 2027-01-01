@@ -46,7 +46,7 @@ export default function VpnPage() {
             <div>
               <h2 className="h1">Made for one thumb.</h2>
               <Rows>
-                <Row title="Through two countries" more="In at one computer, out at another. So no computer on the way knows both you and where you go." />
+                <Row title="Extra privacy" more="Your VPN is already encrypted. This adds a second stop, so no computer on the way knows both you and where you go." />
                 <Row title="Leaves things out" more="Ads, dangerous sites or sites for adults, in every app and not only in the browser." />
                 <Row title="Closed to those around you" more="What you open stays closed to your internet provider and to the WLAN of a hotel. They see only that you use a VPN." />
                 <Row title="Goes on by itself" more="With Siri, with the Action button, or when you arrive somewhere." />

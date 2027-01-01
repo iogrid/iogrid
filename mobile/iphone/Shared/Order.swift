@@ -127,7 +127,7 @@ enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, Localized
         case .broken: String(localized: "Try once more. If it stays so, restart the iPhone.")
         case .locked: String(localized: "Then ioGrid can connect.")
         case .silent: String(localized: "Its computer is there and nothing comes back. Pick another place.")
-        case .noEntry: String(localized: "Try again in a minute, or switch “Through two countries” off under Protection.")
+        case .noEntry: String(localized: "Try again in a minute, or switch “Extra privacy” off under Protection.")
         case .stopped: String(localized: "Questions? Write to support@iogrid.org.")
         }
     }
