@@ -114,6 +114,15 @@ sudo route -n delete 1.0.0.1/32 >/dev/null
 sudo route -n delete -inet6 2000::/3 >/dev/null; sleep 7
 check "IPv6 was opened, and is closed again" grep -q REJECT <(route -n get -inet6 2001:db8::1)
 
+part "a second network card"
+sudo ifconfig bridge77 create; sudo ifconfig bridge77 inet 10.77.0.1 netmask 255.255.255.0 up
+sudo route -n add -net 198.51.100.0/24 10.77.0.2 >/dev/null; sleep 7
+check "its network leads to some of the internet, and it is on all the same" is "$(field state)" on
+curl -s -m 4 -o /dev/null https://198.51.100.1/; check "what would go out there: refused" is $? 7
+check "the rules are for that card too" grep -q 'on bridge77' <(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)
+sudo route -n delete -net 198.51.100.0/24 >/dev/null; sudo ifconfig bridge77 destroy; sleep 7
+check "the card has gone, and it is on" is "$(field state)" on
+
 part "another program changes the firewall"
 sudo pfctl -d 2>/dev/null; sleep 7
 check "switched off: it is on again" grep -q 'Status: Enabled' <(sudo pfctl -s info 2>/dev/null)

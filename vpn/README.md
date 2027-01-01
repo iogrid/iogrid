@@ -35,7 +35,7 @@ sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the 
 
 ### Nothing goes past the tunnel
 
-The routes lead everything into it, and the firewall lets nothing public out at the network card, and no question for a name. So neither a network that sends routes of its own along (DHCP option 121) nor a program that asks for the card gets past. Two accounts may: ioGrid's (below) and the system's own (user 0), because the service is one of those. Every few seconds, and when something changes, the service reads the whole table of routes. When another VPN has a way of its own for some of the internet, ours does not say "on" but why (`no_way_beside`), and it does not touch that one's routes.
+The routes lead everything into it, and the firewall lets nothing public out at any network card, and no question for a name. So neither a network that sends routes of its own along (DHCP option 121) nor a program that asks for a card gets past, also where the Mac has cable and Wi-Fi at once. Two accounts may: ioGrid's (below) and the system's own (user 0), because the service is one of those. Every few seconds, and when something changes, the service reads the whole table of routes. When another VPN has a way of its own for some of the internet, ours does not say "on" but why (`no_way_beside`), and it does not touch that one's routes.
 
 ### How the internet comes back
 
@@ -73,7 +73,6 @@ The answers need a second rule. They come to the tunnel's address at the network
 - **Names that ioGrid's program asks for** are asked in the tunnel, because macOS asks for them in the name of all programs. Its connections are its own.
 - **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card.
 - **When another program switches the firewall off or takes our rules away**, it is open for the few seconds until the service looks again. Then it puts them back, or says `no_way_beside`.
-- **Only the network card that the Mac uses for the internet is closed.** With cable and Wi-Fi at once, a program that asks for the other one goes past.
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
 - **After a restart of the Mac it is off**, as on the iPhone.
 

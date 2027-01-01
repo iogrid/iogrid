@@ -39,8 +39,8 @@ type line struct {
 }
 
 // stands: the table leads the whole internet into the tunnel. A network may send routes along that are narrower than
-// ours, and so may another VPN. Those to the card of the computer do not count: there the firewall lets nothing out.
-func stands(table []line, turn, tunnel, card int) bool {
+// ours, and so may another VPN. Those to the cards of the computer do not count: there the firewall lets nothing out.
+func stands(table []line, turn, tunnel int, cards ...int) bool {
 	v4, v6 := parts(turn)
 	missing := map[netip.Prefix]bool{}
 	for _, text := range append(v4, v6...) {
@@ -50,7 +50,7 @@ func stands(table []line, turn, tunnel, card int) bool {
 		switch {
 		case l.card == tunnel:
 			delete(missing, l.to)
-		case l.card != card && isPublic(l.to):
+		case !slices.Contains(cards, l.card) && isPublic(l.to):
 			return false
 		}
 	}

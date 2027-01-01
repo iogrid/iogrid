@@ -161,7 +161,11 @@ func unlead(tunnel string) {
 }
 
 func (m *mac) take(r routes) error {
-	rules, err := rulesFor(r)
+	all, err := cards()
+	if err != nil {
+		return err
+	}
+	rules, err := rulesFor(r, all)
 	if err != nil {
 		return err
 	}
@@ -181,29 +185,46 @@ func (m *mac) take(r routes) error {
 		unlead(m.led)
 	}
 	m.led = r.tunnel
-	if !leads(r) {
+	if !leads(r, all) {
 		return errors.Join(NoWayBeside, errors.New("the routes do not lead into the tunnel"), err)
 	}
 	return nil
 }
 
 func (m *mac) holds(r routes) bool {
-	rules, err := rulesFor(r)
-	if err != nil || rules != m.rules || m.names == nil || m.names.hasEnded() || !leads(r) {
+	all, err := cards()
+	if err != nil {
+		return false
+	}
+	rules, err := rulesFor(r, all)
+	if err != nil || rules != m.rules || m.names == nil || m.names.hasEnded() || !leads(r, all) {
 		return false
 	}
 	stands, err := standing()
 	return err == nil && stands == m.stood
 }
 
+// cards are all that this computer has, also those that nobody uses now: one that comes up later is closed already. A tunnel
+// of somebody else is none of them (feth is how some of those look).
+func cards() ([]net.Interface, error) {
+	all, err := net.Interfaces()
+	return slices.DeleteFunc(all, func(i net.Interface) bool {
+		return i.Flags&net.FlagBroadcast == 0 || strings.HasPrefix(i.Name, "feth")
+	}), err
+}
+
 // leads: what leaves this computer goes into the tunnel, and nobody else has a way for some of it.
-func leads(r routes) bool {
+func leads(r routes, cards []net.Interface) bool {
 	t, err := net.InterfaceByName(r.tunnel)
 	if err != nil {
 		return false
 	}
+	closed := []int{r.card.index}
+	for _, c := range cards {
+		closed = append(closed, c.Index)
+	}
 	lines, err := table()
-	return err == nil && stands(lines, r.turn, t.Index, r.card.index)
+	return err == nil && stands(lines, r.turn, t.Index, closed...)
 }
 
 // table is the one the system goes by. Left out is what belongs to a single card, for those who ask for that card, what
@@ -253,7 +274,13 @@ func table() ([]line, error) {
 }
 
 // rulesFor are the rules of the firewall while everything goes into this tunnel. The first that fits counts.
-func rulesFor(r routes) (string, error) {
+func rulesFor(r routes, cards []net.Interface) (string, error) {
+	closed := r.card.name
+	for _, c := range cards {
+		if c.Name != r.card.name {
+			closed += " " + c.Name
+		}
+	}
 	var rules strings.Builder
 	fmt.Fprintf(&rules, "table <local> const { %s }\n", strings.Join(local, " "))
 	if u, err := user.Lookup(provider); err == nil {
@@ -275,18 +302,18 @@ func rulesFor(r routes) (string, error) {
 		fmt.Fprintf(&rules, "nat on %s inet from %s to any -> (%s) static-port\n", r.card.name, r.own, r.card.name)
 		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state tag iogrid\n", r.tunnel, out, id)
 		fmt.Fprintf(&rules, "pass out quick on %s reply-to (lo0 127.0.0.1) inet all tagged iogrid keep state (if-bound)\n", r.card.name)
-		fmt.Fprintf(&rules, "pass out quick on %s proto { tcp udp } all user %d no state\n", r.card.name, id)
+		fmt.Fprintf(&rules, "pass out quick on { %s } proto { tcp udp } all user %d no state\n", closed, id)
 	}
-	// A network can send routes along that are narrower than ours, and a program can ask for the card. So at the card
-	// nothing goes out to the internet, and no question for a name to anybody, except what the system itself sends (user
+	// A network can send routes along that are narrower than ours, and a program can ask for a card. So at no card does
+	// anything go out to the internet, and no question for a name to anybody, except what the system itself sends (user
 	// 0): this service is one of those.
 	_, v6 := parts(1)
 	for _, to := range []string{"inet proto %s from any to ! <local>", "inet6 proto %s from any to { " + strings.Join(v6, " ") + " }"} {
-		fmt.Fprintf(&rules, "block return out quick on %s "+to+" user != 0\n", r.card.name, "{ tcp udp }")
+		fmt.Fprintf(&rules, "block return out quick on { %s } "+to+" user != 0\n", closed, "{ tcp udp }")
 	}
-	fmt.Fprintf(&rules, "block return out quick on %s inet proto icmp from any to ! <local>\n", r.card.name)
-	fmt.Fprintf(&rules, "block return out quick on %s inet6 proto ipv6-icmp from any to { %s }\n", r.card.name, strings.Join(v6, " "))
-	fmt.Fprintf(&rules, "block return out quick on %s proto { tcp udp } from any to any port 53 user != 0\n", r.card.name)
+	fmt.Fprintf(&rules, "block return out quick on { %s } inet proto icmp from any to ! <local>\n", closed)
+	fmt.Fprintf(&rules, "block return out quick on { %s } inet6 proto ipv6-icmp from any to { %s }\n", closed, strings.Join(v6, " "))
+	fmt.Fprintf(&rules, "block return out quick on { %s } proto { tcp udp } from any to any port 53 user != 0\n", closed)
 	// Out goes what has our address, and in comes only the answer to it: at the other end is somebody's computer, and no
 	// router stands between that one and what listens here. A connection from before hears that its way has gone.
 	fmt.Fprintf(&rules, "pass out quick on %s inet from %s to any keep state (if-bound)\n", r.tunnel, r.own)

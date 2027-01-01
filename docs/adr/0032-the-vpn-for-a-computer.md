@@ -31,7 +31,7 @@ address of somebody else.
    for the default route of the tied sockets, and the tunnel could not send.
 8. **ioGrid's program goes straight out by a rule of the firewall for its account,** not by a change in the program. The reasons are in
    the [README](../../vpn/README.md).
-9. **The firewall closes what routes cannot.** Nothing public goes out at the network card except what the system's own account and
+9. **The firewall closes what routes cannot.** Nothing public goes out at any network card except what the system's own account and
    ioGrid's send, and only answers come in through the tunnel: at its other end is somebody's computer, and no router stands between.
    The rules stand before the tunnel's card has an address. *Pattern: defence in depth, deny by default.*
 10. **Another VPN is left alone.** When it has a way for some of the internet, ours does not go on, says why, and deletes nothing of it.
