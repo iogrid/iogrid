@@ -197,22 +197,34 @@ var (
 	ErrNoAnswer = errors.New("the VPN is installed on this computer but does not answer; try again in a moment")
 )
 
-func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
+// Say hands one line on as it is, and gives back the answer as it is: for a program whose page knows the contract itself.
+func (c Client) Say(ctx context.Context, line []byte) (answer []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	s, err := dial(ctx, c.Socket)
 	if errors.Is(err, syscall.EAGAIN) {
-		return answer, ErrNoAnswer
+		return nil, ErrNoAnswer
 	}
 	if err != nil {
-		return answer, ErrNoService
+		return nil, ErrNoService
 	}
 	defer func() { _ = s.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = s.Close() })()
-	_ = json.NewEncoder(s).Encode(o) // whoever may not ask hears so, also when the other side has closed already
-	line, err := bufio.NewReader(io.LimitReader(s, mostAnswer)).ReadBytes('\n')
+	_ = json.NewEncoder(s).Encode(json.RawMessage(line)) // whoever may not ask hears so, also when the other side has closed already
+	answer, err = bufio.NewReader(io.LimitReader(s, mostAnswer)).ReadBytes('\n')
 	if err != nil {
-		return answer, ErrNoAnswer
+		return nil, ErrNoAnswer
+	}
+	return answer, nil
+}
+
+func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
+	line, err := json.Marshal(o)
+	if err != nil {
+		return answer, err
+	}
+	if line, err = c.Say(ctx, line); err != nil {
+		return answer, err
 	}
 	var no refusal
 	if json.Unmarshal(line, &no) == nil && no.Error != "" {

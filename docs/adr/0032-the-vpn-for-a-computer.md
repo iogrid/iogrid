@@ -211,6 +211,6 @@ five seconds and puts it back, but until then something can go past.
 - For Windows there is the service and its command, and no window, no installer and no signature of ours on the program yet.
 - On Windows a word without a dot is asked in the local network, as before: that is how a printer is found by its name. Who sits in the
   same network can see such a word.
-- No switch on the desktop of Linux: only the command.
+- A plain GNOME shows no sign beside the clock: there the list of programs opens the panel.
 
 **Status:** Accepted

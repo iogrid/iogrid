@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ioGrid VPN
+Comment=The switch beside the clock
+Icon=iogrid-vpn
+Exec=/usr/bin/iogrid-vpn-app --sign
+TryExec=/usr/bin/iogrid-vpn-app
+Terminal=false
+StartupNotify=false
+NoDisplay=true

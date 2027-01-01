@@ -90,7 +90,7 @@ Where there is no package of ours (Arch, Alpine), the program makes itself a ser
 
 The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
 
-**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. Restart the computer to get it back; the VPN is off then.
+**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. So `on` asks first there, and without an answer nothing changes; `iogrid-vpn on --yes` does not ask. Restart the computer to get it back; the VPN is off then.
 
 The table of the Mac is true here too. What is different:
 
@@ -131,7 +131,7 @@ ioGrid's program of a person begins its connections with the address of the tunn
 - **The names that ioGrid's program asks for** are asked in the tunnel too, where systemd-resolved does it for the whole computer. What it connects to goes straight out.
 - **Another VPN** is known by its card (WireGuard, tun). One of another kind is not, and then nothing but our tunnel goes out. One that leads only to a company stays as it is, and the questions for that company's names go to it.
 - **Another VPN that writes `/etc/resolv.conf` too,** without systemd-resolved: switch off first what was switched on last. In the other order the name servers of the other one can stay there after both are off.
-- **After a second crash within ten minutes it is off,** and only `iogrid-vpn status` says so: there is no sign on the desktop yet.
+- **After a second crash within ten minutes it is off.** The panel, the sign and `iogrid-vpn status` say so; on a computer without a screen nobody is told.
 - **`/etc/resolv.conf` that nobody can change** (`chattr +i`) and no systemd-resolved: it does not go on.
 
 ## On Windows
@@ -167,6 +167,47 @@ While it is on, all is as on a Mac, with these differences:
 
 **ioGrid's program goes past by itself.** Windows has no rule that sends packets of one program another way. So `iogridd` asks Windows which card leads outside and binds its sockets there, for as long as the tunnel takes the traffic (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it. At the tunnel's card they refuse it. So an `iogridd` from before this has no connection while the VPN is on, and never sends a customer through it. Two things of it go through the tunnel all the same: names, for Windows asks for those of all programs, and its update, which `curl.exe` fetches.
 
+## The panel with the switch
+
+[`app/`](./app) is what a person sees: one page with the switch, the places, the free amount and the month, in the words and the look of the panel on the Mac (`installer/macos/statusbar`). It is the same page on Linux and on Windows. It speaks [the contract](../docs/contracts/vpn-computer-v1.md) with the service and nothing else, and shows what the service says, never what was clicked. The program runs as the person, without rights of its own.
+
+### On a Linux desktop
+
+The package brings `iogrid-vpn-app` ([`app/`](./app), [`cmd/iogrid-vpn-app`](./cmd/iogrid-vpn-app)). It needs no library, and nothing of it runs on a computer without a screen.
+
+| | |
+|---|---|
+| The sign beside the clock | over D-Bus (`org.kde.StatusNotifierItem`, and `com.canonical.dbusmenu` for its menu): KDE, Xfce, Cinnamon, MATE, LXQt, the bars of Sway, and GNOME with the extension AppIndicator, which Ubuntu has. Its menu switches the VPN on and off and has the last five places, so all of it goes without a window |
+| Plain GNOME, as on Fedora and Debian | shows no such sign. There "ioGrid VPN" in the list of programs opens the panel, and everything is in it. When a bar comes later, the sign does too |
+| When it starts | at the sign-in, by `/etc/xdg/autostart/iogrid-vpn.desktop`, with the sign alone (`--sign`). The settings of the desktop can switch that off for one person. It runs once for each person: a second start opens the panel of the first |
+| The panel | a window of its own in Chrome, Chromium, Edge, Brave and Vivaldi, when one of them is the person's browser. In Firefox and others it is a tab |
+| "Quit" | switches the VPN off first. Without the sign hardly anybody would find the switch |
+| What it keeps | the last places, in `~/.local/state/iogrid-vpn/places` |
+| After an update | the program that runs takes the new one within a minute, once the panel is closed |
+
+**Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request. Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
+
+### How a window shows it, without a port
+
+`app.Panel(app.This())` is an `http.Handler`. A window hands the requests of its page over to it inside the program, and nothing listens anywhere:
+
+| | For WebView2 |
+|---|---|
+| The address | one that exists nowhere, so that nothing ever leaves: `https://iogrid-vpn.invalid/`. Set `AddWebResourceRequestedFilter("https://iogrid-vpn.invalid/*", ...)` before you go there |
+| `WebResourceRequested` | make an `http.Request` of the method, the path and the content, hand it to `ServeHTTP`, and give the status, **all headers** and the body back. Take a deferral and do it in a goroutine: a list of places may take 15 seconds and a month 40, and "off" must not wait for them |
+| `NewWindowRequested`, and `NavigationStarting` to another address | the links of the page. Open `https://` and `http://` addresses in the person's browser, and never in this window |
+| The size | `app.Width` and `app.Height`. The page scrolls when it has less |
+| Light or dark | the page asks `prefers-color-scheme`, which follows Windows |
+| Closed or hidden | the page asks nobody while it is hidden. One that is closed needs no goodbye |
+
+| Request | Answer |
+|---|---|
+| `GET /` and the files beside it | the page |
+| `POST /ask` with one line of the contract | the answer of the service as it is, or `{"error":"silent"}` where none answers |
+| `GET /here` | `{"north":47.4,"east":8.5}`, roughly where this computer is, by its time zone; or `{}` |
+
+`app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door_linux.go` does.
+
 ## Trying it
 
 `go test ./...` needs no Mac. [`test/on-a-mac.sh`](./test/on-a-mac.sh) does everything above on a real macOS, against the live service, and says for each point whether it is so. It changes the system, so run it only on a Mac that is thrown away afterwards.
@@ -180,6 +221,12 @@ bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # on
 ```
 
 [`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator.
+
+[`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. In a folder with `npm install playwright @axe-core/playwright` and a copy of it:
+
+```
+PANEL_WALK=<that folder> go test -run TestInABrowser ./app
+```
 
 ## On another system
 

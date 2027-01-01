@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The package of the VPN on a system with systemd that is thrown away afterwards: install, update, take away, purge, and
 # over what "iogrid-vpn install" has put there by hand. The VPN stays off all the time: vpn/test/on-linux.sh tries that.
+# The switch for a desktop has tests of its own in vpn/app; here are its files, and who may open its panel.
 #
 #   linux-vpn.sh <the .deb or .rpm>
 #
@@ -21,10 +22,12 @@ case "$package" in
     *.deb)
         put() { dpkg --install "$package" >"$said" 2>&1 || fail "the package cannot be installed"; }
         take() { dpkg --remove iogrid-vpn >"$said" 2>&1 || fail "the package cannot be taken away"; }
+        list() { dpkg -L iogrid-vpn; }
         ;;
     *)
         put() { rpm --upgrade --force "$package" >"$said" 2>&1 || fail "the package cannot be installed"; }
         take() { rpm --erase iogrid-vpn >"$said" 2>&1 || fail "the package cannot be taken away"; }
+        list() { rpm -ql iogrid-vpn; }
         ;;
 esac
 process() { systemctl show -p MainPID --value "$service"; }
@@ -46,6 +49,44 @@ systemctl is-enabled --quiet "$service" || fail "it does not start with the comp
 was=$(sha256sum <"$number")
 if runuser -u nobody -- iogrid-vpn off; then fail "anybody may switch it"; fi
 
+switch=(/usr/bin/iogrid-vpn-app /usr/share/applications/iogrid-vpn.desktop /etc/xdg/autostart/iogrid-vpn.desktop
+    /usr/share/icons/hicolor/256x256/apps/iogrid-vpn.png)
+for file in "${switch[@]}"; do
+    [ "$(stat -c %U:%G "$file")" = root:root ] || fail "$file is not of root"
+    runuser -u nobody -- test -r "$file" || fail "$file is not for everybody"
+done
+list >"$said" # some systems leave out what goes to /usr/share/doc
+for file in THIRD_PARTY.md licenses/gvisor-Apache-2.0.txt licenses/dbus-BSD-2-Clause.txt; do
+    grep -qx "/usr/share/doc/iogrid-vpn/$file" "$said" || fail "the package has no $file"
+done
+[ "$(iogrid-vpn-app --version)" = "$(iogrid-vpn version)" ] || fail "the switch is of another version"
+if pgrep -f /usr/bin/iogrid-vpn-app; then fail "the switch runs without a desktop"; fi
+if env -u DISPLAY -u WAYLAND_DISPLAY runuser -u nobody -- iogrid-vpn-app --sign 2>"$said"; then fail "it starts without a screen"; fi
+grep -q "no screen" "$said" || fail "without a screen it does not say so"
+
+# The panel opens for the account that has started it, once, and for no other one, not even for root. The xdg-open here only
+# writes the address down.
+there=$(mktemp -d)
+# shellcheck disable=SC2016 # its own $1
+printf '#!/bin/sh\necho "$1" >"%s/address"\n' "$there" >"$there/xdg-open"
+chmod 755 "$there" "$there/xdg-open"
+chown nobody "$there"
+DISPLAY=:77 HOME=$there PATH=$there:$PATH runuser -u nobody -- /usr/bin/iogrid-vpn-app 2>"$said" &
+for _ in {1..30}; do
+    [ ! -s "$there/address" ] || break
+    sleep 1
+done
+[ -s "$there/address" ] || fail "the panel does not open"
+opens() { runuser -u "$1" -- curl -sL -b "" -o - "$(cat "$there/address")" >"$said" 2>&1 && grep -q "<title>ioGrid VPN" "$said"; }
+for who in root daemon; do
+    if opens "$who"; then fail "the panel opens for $who"; fi
+done
+opens nobody || fail "the panel does not open for the one who has started it"
+if opens nobody; then fail "the address opens twice"; fi
+pkill -f /usr/bin/iogrid-vpn-app
+wait
+rm -r "$there"
+
 before=$(process)
 put
 runs "after an update"
@@ -61,6 +102,10 @@ runs "switched on again"
 take
 if pgrep -x iogrid-vpn; then fail "it runs still"; fi
 if [ -e /usr/bin/iogrid-vpn ] || [ -e /run/iogrid-vpn ]; then fail "something has stayed"; fi
+for file in "${switch[@]}"; do
+    case "$package:$file" in *.deb:/etc/*) continue ;; esac # a setting, which goes with "purge"
+    [ ! -e "$file" ] || fail "$file has stayed"
+done
 same "taken away"
 put
 if [ "${package%.deb}" = "$package" ]; then systemctl is-enabled --quiet "$service" || fail "it does not start with the computer"; fi
@@ -71,6 +116,7 @@ same "back again"
 take
 case "$package" in *.deb) dpkg --purge iogrid-vpn >"$said" 2>&1 || fail "purge" ;; *) rm -r /var/lib/iogrid-vpn ;; esac
 [ ! -e /var/lib/iogrid-vpn ] || fail "purge leaves the number"
+[ ! -e /etc/xdg/autostart/iogrid-vpn.desktop ] || fail "purge leaves a setting"
 put
 cp /usr/bin/iogrid-vpn /root/by-hand
 if /root/by-hand install 2>"$said"; then fail "a second one beside the package"; fi
