@@ -899,7 +899,9 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)). `IOGRID_MAC_DOWNLOAD_URL` of `web` offers it; empty, no page does.
 `IOGRID_MAC_VPN_DOWNLOAD_URL` does the same on `/vpn` for the small package with the VPN alone, and
 `IOGRID_ANDROID_VPN_DOWNLOAD_URL` for the Android app without a store. That app finds its newer versions itself: it reads
-`iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app.
+`iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app, or
+by the key that this one has named as the next. A tag `android-v*` signs and publishes it
+([mobile/android/RELEASE.md](../mobile/android/RELEASE.md)).
 
 ### 11.4 Settings of a machine
 

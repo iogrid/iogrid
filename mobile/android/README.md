@@ -10,6 +10,7 @@ buying, no advertisement, no library that reports to anybody.
 | `…/ui` | The screens |
 | `app/src/store`, `app/src/page` | The two ways to get the app: from a store, or from our own page. Only the one from our page looks for a newer version |
 | `engine` | WireGuard for Android: a thin layer over the Go code of the iPhone app |
+| `release` | How a version is signed and gets onto our page, and who signs |
 | `trial` | A run of the app on one of our Android phones, with pictures |
 
 - **The driver** (`core/Driver.kt`) is `Tunnel/PacketTunnelProvider.swift` of the iPhone in Kotlin: it asks our server for a computer,
@@ -37,7 +38,7 @@ buying, no advertisement, no library that reports to anybody.
 - **It looks for another computer only while that can help.** With the free part used up, with the VPN stopped by us or without
   Android's yes, it says so and waits for the person. Nothing leaves the phone meanwhile.
 - **Without a store it finds its newer version itself** (`app/src/page`, `newer/Newer.kt`). Once a day, when somebody opens it, it reads
-  `iogrid-vpn-android.json` on our page. A newer package is loaded, and only one that is signed by who signed the app itself is offered:
+  `iogrid-vpn-android.json` on our page. A newer package is loaded, and only one that is signed by who signed the app itself, or by who he has named, is offered:
   one line with a button, and Android asks before it puts it in. The app for a store has neither this code nor the right to do it.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.
 - **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android

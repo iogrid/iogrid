@@ -2256,3 +2256,18 @@ An entry names the kinds, the end and the `pairing_id` of the code, never the co
 | `providers-svc`, while one of the other three is new | It refuses a code with a limit. The new ones take it for one that does not answer. A pod that has just started has no answer from before, so there **no computer at all gets in from its first minute**, limited or not; one that knows a computer goes by the last answer for 15 minutes. It ends when a new `providers-svc` is there |
 
 **The way back** is the other way round: first remove the limited Macs on the page of their owner, or stop them, because four older services let them do everything. Then `workloads-svc`, `vpn-svc` and `program-gateway`, and `providers-svc` last.
+
+## 14. The key of the Android app
+
+A phone takes a newer version only from the key that signed the one it has, or from one that this key has named. What the keys are and where they lie: [mobile/android/RELEASE.md](../mobile/android/RELEASE.md#the-keys). `android-key.sh` is the script that made them, on the computer where they lie.
+
+1. **Done on the first day, because it cannot be done later:** the next key is made, and the first one has signed that it may follow (`proof` in `mobile/android/release/signer.txt`). Without this, a lost key means a new app that everybody has to install again.
+2. **GitHub has lost it:** `android-key.sh make` puts it back. It never makes a second one.
+3. **Our two copies are gone, and GitHub's is there:** releases go on, but GitHub gives no key back and the next one is gone too. Before anything else a run of the tag's workflow has to let the first key name a new next one (`apksigner rotate`).
+4. **The first key is gone everywhere, or somebody has it:** `android-key.sh replace` puts the next one into the environment and prints the new `signer.txt`. Put that on main, count `versionCode` up, and press the tag. The next key signs alone, with the proof; the first one is not needed.
+5. **There is no way back.** A phone with that version takes nothing from the first key any more, neither from a thief nor from us. So `signer.txt` on main has to say the same as the environment, or nothing is signed.
+6. **What a thief can do:** sign a package that phones take for ours. He cannot put it on our page, and the app looks nowhere else, so somebody has to install it by hand from him. Each phone is safe from the moment it has the version of point 4. Say on `/vpn` what has happened, and that the app comes from there alone.
+7. **How he got it** comes before the new tag. When it was through GitHub, he can have the environment's new key as well: first take the rights and logins away that led there.
+8. **Google's store:** ask there for another key for the app, and for another upload key. What we hand in is signed with the upload key alone.
+9. **Why signature v3 and not v3.1:** v3.1 gives Android 13 and later the new key, and all others the old one, which then has to sign every version as well. All our phones have Android 10 or later and read v3, so one key is enough.
+10. **After it** there is no next key. Make one the same week, and let the key of that day name it.
