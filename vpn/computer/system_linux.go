@@ -86,9 +86,6 @@ var providerGroups = []string{
 	"user.slice/user-*.slice/user@*.service/app.slice/iogridd.service",
 }
 
-// These stay with the network that the computer is in, like local.
-var local6 = []string{"fc00::/7", "fe80::/10", "ff00::/8"}
-
 // anywhere6 stands for the whole internet over IPv6, when the system is asked where that is.
 var anywhere6 = netip.MustParseAddr("2606:4700:4700::1111")
 

@@ -220,8 +220,8 @@ Good to know:
   The key that dnf asks about is `5506 0335 4B25 5EAF F2C5 C3E6 A87C C39B F5A4 8365`.
 - **The VPN alone, for a whole Linux computer,** is a package of its own in the same repositories: `sudo apt install iogrid-vpn` or
   `sudo dnf install iogrid-vpn`. It needs no account and no pairing, and `iogrid` is not part of it. After the installation it is off;
-  `iogrid-vpn on` switches it on. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
-  that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. Those two have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
+  `iogrid-vpn on` switches it on. On a desktop "ioGrid VPN" in the list of programs does it too, and from the next sign-in on the sign beside the clock. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
+  that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. The switch for a desktop is `iogrid-vpn-app-linux-amd64` and `-arm64`: start it as yourself. These bare files have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
   More: [`vpn/README.md`](../vpn/README.md).
 - **Windows on ARM** runs the amd64 program.
 
@@ -320,7 +320,7 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
 - **The volume `iogrid-vpn`** has the number that the free amount and a paid month belong to, and a newer program.
 - **New versions** come by themselves, and the one of the image stays for the day when a new one does not work. The others keep their
   network meanwhile. The certificates are renewed with a newer file, as above.
-- **Podman** takes the same commands, as above.
+- **Podman** takes the same commands, as above. It takes the VPN's container away only after the others that use its network.
 - **Away again:** `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
 
 ## Files

@@ -92,8 +92,13 @@ asking='while :; do
 done'
 # What leaves the container beside the tunnel: the line has to be there before it can be seen.
 watching=(tcpdump -Z root -nn -l -i eth0 "host $elsewhere or port 53")
+alone() { docker rm -f vpn-other vpn-watch >/dev/null 2>&1 || true; }
+gone() { # Podman takes the VPN away only after those that use its network
+    alone
+    docker rm -f vpn
+}
 with_it() { # the two beside the VPN, anew
-    docker rm -f vpn-other vpn-watch >/dev/null 2>&1 || true
+    alone
     command "$engine" run -d --name vpn-watch --network container:vpn --cap-add NET_RAW "$tools" "${watching[@]}" >/dev/null
     command "$engine" run -d --name vpn-other --network container:vpn --cap-drop NET_RAW "$tools" sh -c "$asking" - "$elsewhere" "$word" "$page" >/dev/null
 }
@@ -157,7 +162,7 @@ ends_cleanly() {
     [ "$(docker inspect -f '{{.State.ExitCode}}' vpn)" = 0 ] || fail "it ends with an error"
 }
 away() {
-    docker rm -f vpn-other vpn-watch >/dev/null
+    alone
     # shellcheck disable=SC2016 # these are the quotes of the README
     eval "$(sed -n 's/^- \*\*Away again:\*\* `\(docker rm -f vpn [^`]*\)`.*/\1/p' "$installer/README.md")"
     if { docker container ls -a && docker volume ls && docker image ls -a; } | grep iogrid; then fail "that is still there"; fi
@@ -282,7 +287,8 @@ way() {
 
     step "It ends cleanly, and with its volume it goes on where it was"
     ends_cleanly
-    docker rm -f vpn
+    nothing_past "After it has ended"
+    gone
     echo "XXXX-XXXY" >month
     chmod 711 "$work"
     chmod 644 month
@@ -300,7 +306,7 @@ way() {
     nothing_past "In a new container"
 
     step "With another country in the command it goes there"
-    docker rm -f vpn
+    gone
     eval "$(the_command | sed 's/IOGRID_VPN_PLACE=de/IOGRID_VPN_PLACE=us/')"
     with_it
     well "With another command"
@@ -309,7 +315,7 @@ way() {
 
     if [ "$engine" = docker ] && docker compose version; then
         step "Compose, where Docker itself answers the questions for names"
-        docker rm -f vpn vpn-other vpn-watch
+        gone
         docker compose -f "$installer/container/compose-vpn.yaml" -p vpn up -d
         with_it
         for _ in $(seq 30); do
@@ -324,7 +330,7 @@ way() {
         vpn off
         closed "With compose and off"
         nothing_past "With compose and off"
-        docker rm -f vpn-other vpn-watch
+        alone
         docker compose -f "$installer/container/compose-vpn.yaml" -p vpn down -v
         load "$kit" >/dev/null
         eval "$(the_command)"
@@ -337,7 +343,7 @@ way() {
 # ------------------------------------------------------------------ new versions
 version() { field version; }
 start() { # with the releases of this trial instead of ours
-    docker rm -f vpn 2>/dev/null || true
+    gone 2>/dev/null || true
     eval "$(the_command) container --releases http://$near:$web --first ${1:-20s}"
     with_it
     well "With the releases of this trial"

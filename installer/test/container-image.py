@@ -91,6 +91,12 @@ def look(settings, tags, files, program, version, arch):
             to = os.path.normpath(os.path.join("/", os.path.dirname(path), it.linkname))
             check(to[1:] in files, f"{path} leads to {to}, which is not there")
     check(files[home][0].mode == 0o700, "others can read the state")
+    if kind == "-vpn":
+        vpn = HERE.parents[1] / "vpn"
+        licences = {str(it.relative_to(vpn)): it.read_bytes() for it in [vpn / "THIRD_PARTY.md", *vpn.glob("licenses/*")]}
+        docs = "usr/share/doc/iogrid-vpn/"
+        brought = {path.removeprefix(docs): content for path, (it, content) in files.items() if it.isfile() and path.startswith(docs)}
+        check(len(licences) > 1 and brought == licences, "the licences of what is in the program are not in it")
 
     # Only our program may have a right, and it has to take that itself: one that it gets by itself would stop it
     # where the right is not given.
