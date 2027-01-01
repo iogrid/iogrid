@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // Whoever uses the VPN has no account here: he is a number of 16 digits that his phone has made up. So the number is all
@@ -123,7 +124,11 @@ func (b *BillingNumbers) Delete(ctx context.Context, number string) (customer uu
 		Customer uuid.UUID `json:"customer"`
 		Known    bool      `json:"known"`
 	}
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusServiceUnavailable:
+		return customer, false, fault.Away("delete a number: billing-svc cannot do it just now")
+	default:
 		return customer, false, fmt.Errorf("delete a number: billing-svc answered %d", resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out); err != nil {

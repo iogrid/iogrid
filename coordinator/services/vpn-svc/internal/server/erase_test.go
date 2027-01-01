@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
 // books are both halves of a deletion, billing-svc and the database: what they were asked, in order.
@@ -123,6 +124,9 @@ func TestForget_WhatBillingSays(t *testing.T) {
 		srv.Close()
 		if (err == nil) != c.ok || c.ok && (customer != ann || !known) {
 			t.Errorf("%d %s: %s %v %v", c.status, c.body, customer, known, err)
+		}
+		if _, away := errors.AsType[fault.Away](err); away != (c.status == http.StatusServiceUnavailable) {
+			t.Errorf("%d: %v", c.status, err)
 		}
 	}
 }
