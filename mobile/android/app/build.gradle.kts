@@ -25,8 +25,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
-            // For trials only. What people get needs the key of the store, and that one is not here.
-            signingConfig = signingConfigs.getByName("debug")
+            // The key of what people get is not here (RELEASE.md), and a package with another one must not go out by mistake.
+            // So it has none, unless it is for a trial: -Ptrial.
+            if (providers.gradleProperty("trial").isPresent) signingConfig = signingConfigs.getByName("debug")
         }
     }
 
