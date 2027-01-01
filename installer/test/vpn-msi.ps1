@@ -20,6 +20,7 @@ $faults = @()
 function Check([string]$what, [bool]$is) {
     if ($is) { Write-Host "ok $what" } else { Write-Host "WRONG $what"; $script:faults += $what }
 }
+# Windows PowerShell gives a single thing without its list, and that has no Count.
 function Entry { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'ioGrid VPN' }) }
 function Version([string]$file) { $v = (Get-Item $file).VersionInfo; "$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart)" }
 function Path_ { @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_.TrimEnd('\') -eq $own }).Count }
@@ -43,7 +44,7 @@ function Writers([string]$folder) {
 }
 function There([string]$when, [string]$version) {
     Check "${when}: the service runs, and the VPN is off" ((Get-Service iogrid-vpn -ErrorAction SilentlyContinue).Status -eq 'Running' -and (Off))
-    Check "${when}: one entry in the settings of Windows, with its version" ((Entry).Count -eq 1 -and (Entry)[0].DisplayVersion -eq $version)
+    Check "${when}: one entry in the settings of Windows, with its version" (@(Entry).Count -eq 1 -and @(Entry)[0].DisplayVersion -eq $version)
     Check "${when}: its folder is once in the PATH, and its sign comes at the sign-in" ((Path_) -eq 1 -and (Sign_))
     # The system, administrators, the installer of Windows, and whoever has made a thing what he has made.
     $may = Writers $own | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' }
@@ -51,7 +52,7 @@ function There([string]$when, [string]$version) {
     Check "${when}: and the number is for the system alone" (((Get-Acl $data).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique) -join ' ' -eq 'S-1-5-18 S-1-5-32-544')
 }
 function Gone([string]$when, [string[]]$rest) {
-    Check "${when}: no service, no entry, no PATH, no sign" (-not (Get-Service iogrid-vpn -ErrorAction SilentlyContinue) -and -not (Entry).Count -and -not (Path_) -and -not (Sign_) -and -not (Test-Path 'HKLM:\SOFTWARE\ioGrid VPN'))
+    Check "${when}: no service, no entry, no PATH, no sign" (-not (Get-Service iogrid-vpn -ErrorAction SilentlyContinue) -and -not @(Entry).Count -and -not (Path_) -and -not (Sign_) -and -not (Test-Path 'HKLM:\SOFTWARE\ioGrid VPN'))
     Check "${when}: no program of ours runs" (-not (Get-Process iogrid-vpn, iogrid-vpn-app -ErrorAction SilentlyContinue))
     $left = @(if (Test-Path $own) { Get-ChildItem $own -Recurse -Force | ForEach-Object { $_.FullName.Substring($own.Length + 1) } })
     Check "${when}: what is left: '$($left -join ', ')'" (($left -join '|') -eq ($rest -join '|') -and ($rest -or -not (Test-Path $own)))

@@ -125,7 +125,7 @@ Check 'beside an older ioGrid: "Update ioGrid first"' ($r.code -ne 0 -and "$($r.
 Remove-Item $iogrid -Recurse
 $r = Line_
 Check 'it installs' ($r.code -eq 0 -and (Service_).State -eq 'Running' -and (Version_) -eq '0.0.1' -and (State) -eq 'off'); Show $r.lines
-Check 'and leaves no file of its own' (-not (Get-ChildItem $env:ProgramFiles -Filter 'ioGrid VPN.*'))
+Check 'and leaves no file of its own' (-not (Get-ChildItem $env:ProgramFiles | Where-Object { $_.Name -like 'ioGrid VPN.*' }))
 Show (& $vpn on 2>&1)
 Check 'on' (Until 'on' 60)
 $place = (Status).place

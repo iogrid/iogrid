@@ -168,6 +168,9 @@ function Switch_($state, $seconds) { # the one in the page
 # The installer: each page is a window in the place of the one before.
 function Page_ { Window_ 'MsiDialogCloseClass' }
 function Seen_ { $h = Page_; if ($h) { @(All (Of $h) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name }) } }
+function Front { ((All (Of ([Hand]::GetForegroundWindow())) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | ') }
+# The letter between "Don" and "t" is not the one of the keyboard.
+function InFront($name) { Press (All (Of ([Hand]::GetForegroundWindow())) | Where-Object { $_.Current.Name -like $name.Replace("'", '?') -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1) | Out-Null }
 function Words { ((Seen_ | ForEach-Object { $_.Current.Name }) -join ' | ') }
 function Page($words, $seconds) { [bool](Within $seconds { (Words) -like "*$words*" }) }
 function Button($name) { Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -eq $name -and $_.Current.IsEnabled } | Select-Object -First 1 }) }
@@ -325,11 +328,16 @@ switch ($Stage) {
         Set-Content $Package -Stream Zone.Identifier @('[ZoneTransfer]', 'ZoneId=3')
         Start-Process explorer.exe "`"$Package`""
         $until = (Get-Date).AddSeconds(45)
-        do { Start-Sleep 1; $h = [Hand]::GetForegroundWindow(); $words = (All (Of $h) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | ' } while ((Get-Date) -lt $until -and $words -notmatch 'publisher|protected|ioGrid')
+        do { Start-Sleep 1; $h = [Hand]::GetForegroundWindow(); $words = Front } while ((Get-Date) -lt $until -and $words -notmatch 'publisher|protected|ioGrid')
         Say "LOOK what Windows says of a package without a signature: $words"
-        Start-Sleep 2; PictureOf 'msi-warning' ([Hand]::GetForegroundWindow())
-        [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
-        if (Page_) { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+        Start-Sleep 2; PictureOf 'msi-warning' $h
+        if ($words -match 'More info') {
+            InFront 'More info'; Start-Sleep 2
+            Say "LOOK after More info: $(Front)"
+            PictureOf 'msi-warning-more' $h
+            InFront "Don't run"
+        } else { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+        Check 'it is closed' ([bool](Within 10 { (Front) -notmatch 'publisher|protected' }))
     }
     'msi-old' { # the button would bring the real ioGrid, so it gets other words
         Open_ "UPDATECOMMAND=`"Set-Content $dir\updated.txt yes`""
