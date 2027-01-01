@@ -44,18 +44,18 @@ expect() { # <pass|fail> <name> <text the output must contain> <manifest>...
   fi
 }
 
-its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc; do deployment "$s" "$s"; done)"
+its_callers="$(for s in gateway-bff build-gateway program-gateway proxy-gateway vpn-svc workloads-svc; do deployment "$s" "$s"; done)"
 without_identity="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 its_callers+=$'\n'"$(deployment identity-svc identity-svc)"
 billing="$(deployment billing-svc billing-svc)"$'\n'"$its_callers"
 pods='{matchLabels: {app.kubernetes.io/name: billing-svc}}'
-callers="$(peers gateway-bff build-gateway identity-svc program-gateway proxy-gateway vpn-svc)"
+callers="$(peers gateway-bff build-gateway identity-svc program-gateway proxy-gateway vpn-svc workloads-svc)"
 api='ports: [{protocol: TCP, port: 8080}]'
 metrics='{from: [{namespaceSelector: {}}], ports: [{port: 9090}]}'
 good="$(policy "$pods" "{from: [$callers], $api}, $metrics")"
-must='must let in build-gateway, gateway-bff, identity-svc, program-gateway, proxy-gateway, vpn-svc'
+must='must let in build-gateway, gateway-bff, identity-svc, program-gateway, proxy-gateway, vpn-svc, workloads-svc'
 
-expect pass "the six callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
+expect pass "its callers, metrics open" ", 0 wrong" "$billing"$'\n'"$good"
 expect pass "the same in the chart, for all ports" ", 0 wrong" \
   "$(deployment iogrid-billing-svc billing-svc)"$'\n'"$(policy "$pods" "{from: [$callers]}")"
 expect pass "a policy that says nothing about who comes in" ", 0 wrong" \

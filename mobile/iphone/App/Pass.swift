@@ -66,8 +66,8 @@ final class Pass {
     }
 
     #if targetEnvironment(simulator)
-    func play(isPaid: Bool) {
-        plan = Plan(paid_until: isPaid ? Date.now.addingTimeInterval(30 * 86_400).formatted(.iso8601) : nil, used_bytes: 1_310_000_000, free_bytes: Plan.unused.free_bytes)
+    func play(isPaid: Bool, stopped: String? = nil) {
+        plan = Plan(paid_until: isPaid ? Date.now.addingTimeInterval(30 * 86_400).formatted(.iso8601) : nil, used_bytes: 1_310_000_000, free_bytes: Plan.unused.free_bytes, stopped: stopped.map(Plan.Stop.init))
     }
     #endif
 }

@@ -32,6 +32,10 @@ struct Plan: Decodable, Equatable, Sendable {
     let paid_until: String?
     let used_bytes: UInt64
     let free_bytes: UInt64
+    /// We have stopped the VPN of this iPhone.
+    var stopped: Stop? = nil
+
+    struct Stop: Decodable, Equatable, Sendable { let reason: String }
 
     var until: Date? { paid_until.flatMap(Date.init(server:)).flatMap { $0 > .now ? $0 : nil } }
     /// The last day that is paid for the whole world.

@@ -64,11 +64,12 @@ in `Authorization: Bearer <jwt>`.
 | GET    | `/admin/providers/{id}/audit/stream` | **SSE** — transparency feed of any provider.        |
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
+| GET, PUT | `/admin/vpn/customers/{id}/stop`  | Whether the VPN of a customer is stopped, by whom and why, and the stops before; stops it, or lets it go on. |
 | GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
 | GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
 | GET, POST | `/admin/misuse`                  | Who has told us of a misuse, the open ones with `?open=yes`; a new report. |
 | GET    | `/admin/misuse/{id}`, `/exit`       | One report; which computer had the exit then, and who used it. |
-| POST   | `/admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/end`, `/forget` | What is done about it; who told us is taken out. |
+| POST   | `/admin/misuse/{id}/computers/{machine}/stop`, `/customers/{workspace}/stop`, `/vpn/{customer}/stop`, `/end`, `/forget` | What is done about it; who told us is taken out. |
 | POST   | `/admin/people/{id}/requests/{request}/file`, `/erase`, `/end` | What we keep about them; the account is deleted in seven days; how it ended. |
 
 ### Consumer VPN (`/vpn`)

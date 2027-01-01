@@ -124,8 +124,12 @@ func respondNoProvider(w http.ResponseWriter, message string) {
 }
 
 // respondFault answers r when err came of it, which is no fault of the caller. Package fault
-// says what he hears of it.
+// says what he hears of it. A customer whose VPN is stopped reads that, and why.
 func respondFault(w http.ResponseWriter, r *http.Request, err error) {
+	if stop, ok := isStopped(err); ok {
+		respondStopped(w, r, stop)
+		return
+	}
 	a := fault.New(r, err, fault.TryAgain)
 	respondError(w, a.Status, a.Message)
 }

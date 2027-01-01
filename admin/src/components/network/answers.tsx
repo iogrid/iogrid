@@ -5,25 +5,13 @@ import * as React from "react";
 import { Details } from "@/design";
 import { when } from "@/lib/words";
 
-import type { AiAnswers, AiGoal, AiReport, AiSpan } from "./data";
-import { dayName, type Line, ms, Numbers, number, share, spanName, within } from "./numbers";
+import type { AiReport, AiSpan } from "./data";
+import { Against, stayed, type Words } from "./goals";
+import { dayName, ms, number, share, within } from "./numbers";
 import { Table } from "./table";
 
 const KINDS: Record<string, string> = { chat: "Answers to questions", transcription: "Speech to text", speech: "Text to speech" };
 const kindOf = (kind: string) => KINDS[kind] ?? kind;
-
-/** Whoever went away before the end is no failure of ours, and counts for no goal. */
-const stayed = (a: AiAnswers) => a.asked - a.left;
-
-/** What misses its goal says so in words too: a colour alone is not seen by everybody. */
-const Held = ({ missed, says = "too slow", children }: { missed: boolean; says?: string; children: React.ReactNode }) =>
-  missed ? (
-    <b style={{ color: "var(--bad)" }}>
-      {children} <span style={{ display: "block" }}>{says}</span>
-    </b>
-  ) : (
-    children
-  );
 
 /** How the calls for AI ended, against the goals of the service. Sums only: nobody, and no word of anybody, can be seen here. */
 export function Answers({ report: { goals, spans, hours, days } }: { report: AiReport }) {
@@ -33,7 +21,7 @@ export function Answers({ report: { goals, spans, hours, days } }: { report: AiR
     <>
       {asked.map((goal) => (
         <div key={goal.kind} style={{ marginBottom: 32 }}>
-          <Kind goal={goal} spans={spans} />
+          <Against goal={goal} spans={spans} words={words(goal.kind)} />
         </div>
       ))}
       <Details title="The last 24 hours, by hour">
@@ -50,36 +38,21 @@ export function Answers({ report: { goals, spans, hours, days } }: { report: AiR
   );
 }
 
-function Kind({ goal, spans }: { goal: AiGoal; spans: AiSpan[] }) {
-  const all = spans.map((s) => s.kinds.find((k) => k.kind === goal.kind) ?? NOTHING);
-  const line = (name: string, of: (a: AiAnswers) => React.ReactNode, to: React.ReactNode = ""): Line => [name, [...all.map(of), to]];
-  const [begins, part] = goal.kind === "speech" ? ["began to speak", "sound"] : ["began", "word"];
-  return (
-    <Numbers
-      about={kindOf(goal.kind)}
-      columns={[...spans.map((s) => spanName(s.hours)), "Goal"]}
-      lines={[
-        line("Asked", (a) => number(a.asked)),
-        line("Answered", (a) => <Held missed={a.misses.includes("answered")} says="too few">{share(a.answered, stayed(a), Math.floor)}</Held>, `${goal.answered_percent} %`),
-        line("Refused, no computer was there", (a) => share(a.none, stayed(a))),
-        line("Refused, all computers were at work", (a) => share(a.busy, stayed(a))),
-        line("Broke off at a computer or at ioGrid", (a) => share(a.broken, stayed(a))),
-        line("Took too long and was stopped", (a) => share(a.late, stayed(a))),
-        line("The customer went away before the end", (a) => number(a.left)),
-        ...(goal.first_ms
-          ? [
-              line(`Half ${begins} within (first ${part})`, (a) => within(ms(a.first_half_ms))),
-              line(`Nine of ten ${begins} within`, (a) => <Held missed={a.misses.includes("first")}>{within(ms(a.first_nine_ms))}</Held>, within(ms(goal.first_ms))),
-            ]
-          : []),
-        line("Half were whole within", (a) => within(ms(a.whole_half_ms))),
-        line("Nine of ten were whole within", (a) => <Held missed={a.misses.includes("whole")}>{within(ms(a.whole_nine_ms))}</Held>, within(ms(goal.whole_ms))),
-      ]}
-    />
-  );
-}
-
-const NOTHING: AiAnswers = { kind: "", asked: 0, answered: 0, none: 0, busy: 0, broken: 0, late: 0, left: 0, misses: [] };
+const words = (kind: string): Words => {
+  const [begins, part] = kind === "speech" ? ["began to speak", "sound"] : ["began", "word"];
+  return {
+    about: kindOf(kind),
+    asked: "Asked",
+    answered: "Answered",
+    none: "Refused, no computer was there",
+    busy: "Refused, all computers were at work",
+    broken: "Broke off at a computer or at ioGrid",
+    late: "Took too long and was stopped",
+    left: "The customer went away before the end",
+    first: kind === "transcription" ? undefined : [`Half ${begins} within (first ${part})`, `Nine of ten ${begins} within`],
+    whole: ["Half were whole within", "Nine of ten were whole within"],
+  };
+};
 
 /** One line for each hour or day and kind, the newest on top. Those without a call are not there. */
 function Times({ label, spans, name }: { label: string; spans: AiSpan[]; name: (s: AiSpan) => string }) {

@@ -60,8 +60,8 @@ func share(ctx context.Context, st store.Store, customer uuid.UUID, tier string)
 }
 
 // MountMonths registers the routes of the paid months.
-func MountMonths(r chi.Router, st store.Store, customers APIKeyValidator, months Months, logger *slog.Logger) {
-	m := monthRoutes{st, customers, months, logger}
+func MountMonths(r chi.Router, st store.Store, customers APIKeyValidator, months Months, stops Stops, logger *slog.Logger) {
+	m := monthRoutes{st, customers, months, stops, logger}
 	r.Post("/v1/vpn/months", m.use)
 	r.Get("/v1/vpn/customers/{customerID}/plan", m.plan)
 }
@@ -70,6 +70,7 @@ type monthRoutes struct {
 	st        store.Store
 	customers APIKeyValidator
 	months    Months
+	stops     Stops
 	logger    *slog.Logger
 }
 
@@ -91,12 +92,12 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed")
 		return
 	}
-	_, id, _, err := m.customers.Validate(r.Context(), in.APIKey)
+	key, err := m.customers.Validate(r.Context(), in.APIKey)
 	if err != nil && !errors.Is(err, errInvalidKey) {
 		respondFault(w, r, err)
 		return
 	}
-	customer, idErr := uuid.Parse(id)
+	customer, idErr := uuid.Parse(key.Customer)
 	if err != nil || idErr != nil || customer == uuid.Nil {
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
 		return
@@ -124,7 +125,8 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 	m.answer(w, r, customer)
 }
 
-// plan is what a customer has: until when he has paid, and what he has used of the free share.
+// plan is what a customer has: until when he has paid, what he has used of the free share, and why his VPN is stopped if
+// it is.
 func (m monthRoutes) plan(w http.ResponseWriter, r *http.Request) {
 	customer, err := uuid.Parse(chi.URLParam(r, "customerID"))
 	if err != nil {
@@ -146,10 +148,22 @@ func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uui
 		return
 	}
 	out := struct {
-		PaidUntil *time.Time `json:"paid_until,omitempty"`
-		Used      uint64     `json:"used_bytes"`
-		Free      uint64     `json:"free_bytes"`
+		PaidUntil *time.Time  `json:"paid_until,omitempty"`
+		Used      uint64      `json:"used_bytes"`
+		Free      uint64      `json:"free_bytes"`
+		Stopped   *store.Stop `json:"stopped,omitempty"`
 	}{Used: used, Free: FreeTierQuotaBytes}
+	if m.stops != nil {
+		is, err := m.stops.Of(r.Context(), customer)
+		if err != nil {
+			respondFault(w, r, err)
+			return
+		}
+		if is != nil {
+			as := asRead(customer, *is)
+			out.Stopped = &as
+		}
+	}
 	if time.Now().Before(until) {
 		out.PaidUntil = &until
 	}

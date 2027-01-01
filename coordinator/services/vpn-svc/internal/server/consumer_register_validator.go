@@ -50,13 +50,13 @@ func NewConsumerRegisteringValidator(inner APIKeyValidator, baseURL string, http
 }
 
 // Validate implements APIKeyValidator.
-func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey string) (string, string, string, error) {
-	ws, cust, tier, err := v.inner.Validate(ctx, apiKey)
+func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey string) (Key, error) {
+	key, err := v.inner.Validate(ctx, apiKey)
 	if err == nil {
-		return ws, cust, tier, nil
+		return key, nil
 	}
 	if !errors.Is(err, errInvalidKey) || !consumerNumberRe.MatchString(apiKey) {
-		return "", "", "", err
+		return Key{}, err
 	}
 	// Register-on-first-use (idempotent server-side; a lost race still
 	// resolves to the same identity).
@@ -64,7 +64,7 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 		AccountNumber: apiKey,
 	})); rerr != nil {
 		// Fail closed, but say that nobody knows: the number may be good.
-		return "", "", "", fmt.Errorf("register an account number at billing-svc: %w", rerr)
+		return Key{}, fmt.Errorf("register an account number at billing-svc: %w", rerr)
 	}
 	return v.inner.Validate(ctx, apiKey)
 }

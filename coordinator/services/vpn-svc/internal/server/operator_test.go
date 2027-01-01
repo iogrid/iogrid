@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 )
 
 // told is a Traffic that notes what it was asked.
@@ -49,6 +50,10 @@ func (f *told) Health(_ context.Context, span time.Duration) (store.Health, erro
 	half, nine := 1500.0, 4200.0
 	f.days = int(span.Hours()/24) + 1 // the refusals are those of every day that the span touches
 	return store.Health{Connected: f.days, Failed: 1, Timed: 1, Half: &half, Nine: &nine}, f.fault
+}
+
+func (f *told) Did(context.Context, time.Time) ([]goal.Did, error) {
+	return []goal.Did{{Kind: store.Connections, Asked: 9, Misses: []string{"answered"}}}, f.fault
 }
 
 func TestTraffic_AComputerReportsForItself(t *testing.T) {
@@ -110,6 +115,8 @@ func TestOperator_AsksForWhatIsNamed(t *testing.T) {
 	for _, want := range []string{
 		`"spans":[{"hours":24,"connected":2,"failed":1,"unknown":0,"timed":1,"half_ms":1500,"nine_ms":4200,"turned_away":{"no_peer":4},"turned_since":"`,
 		`{"hours":168,"connected":8,`,
+		`"did":[{"kind":"connection","asked":9,"answered":0,"none":0,"busy":0,"broken":0,"late":0,"left":0,"misses":["answered"]}]`,
+		`"goals":[{"kind":"connection","answered_percent":95,"whole_ms":5000}]`,
 	} {
 		if code != http.StatusOK || !strings.Contains(body, want) {
 			t.Errorf("%d, without %s: %s", code, want, body)

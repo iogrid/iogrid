@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -65,7 +66,7 @@ type Connection struct {
 	// Unregister doesn't evict a newer live stream for the same provider
 	// (#806). Assigned by Register.
 	seq uint64
-	// leaving is set by Leave and closed when the last tunnel has ended (tunMu).
+	// leaving is set by Leave or UnregisterConn and closed when the last tunnel has ended (tunMu).
 	leaving chan struct{}
 	// dropped is closed by Drop.
 	dropped chan struct{}
@@ -205,6 +206,13 @@ func (d *D) UnregisterTunnel(attemptID string) {
 	if ok && t.home.leaving != nil && len(d.tunnelsOf(t.home)) == 0 {
 		close(t.home.leaving)
 	}
+}
+
+// OpenTunnels are the attempts that this pod carries a tunnel for.
+func (d *D) OpenTunnels() []string {
+	d.tunMu.RLock()
+	defer d.tunMu.RUnlock()
+	return slices.Collect(maps.Keys(d.tunnels))
 }
 
 // tunnelsOf returns the tunnels that go through a home. The caller has tunMu.
@@ -383,15 +391,27 @@ func (d *D) Unregister(providerID string) {
 
 // UnregisterConn removes a SPECIFIC connection, leaving a newer concurrent
 // stream for the same provider in place. Falls back to a provider-id delete
-// only when the slot still holds this exact connection.
+// only when the slot still holds this exact connection. The tunnels of that
+// stream end with it: nobody carries them any more, and their customers would
+// wait, and count as users of this computer, until one of them sends something.
 func (d *D) UnregisterConn(c *Connection) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if c != nil {
-		close(c.disconnected)
-	}
+	close(c.disconnected)
 	if cur, ok := d.connections[c.ProviderID]; ok && cur == c {
 		delete(d.connections, c.ProviderID)
+	}
+	d.mu.Unlock()
+
+	d.tunMu.Lock()
+	if c.leaving != nil { // Leave has ended them
+		d.tunMu.Unlock()
+		return
+	}
+	c.leaving = make(chan struct{})
+	left := d.tunnelsOf(c)
+	d.tunMu.Unlock()
+	for _, sink := range left {
+		sink.OnTunnelClose("provider_disconnected")
 	}
 }
 

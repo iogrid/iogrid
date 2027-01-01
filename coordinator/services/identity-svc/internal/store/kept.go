@@ -41,7 +41,7 @@ var Kept = []kept.Table{
 	{Name: "misuse_reports", What: "What you have told us about misuse of ioGrid", Whose: theyTold},
 	{Name: "misuse_steps", What: "What came of it", Without: "by",
 		Whose: `x.what IN ('came', 'answered', 'nothing') AND x.report_id IN (SELECT x.id FROM misuse_reports x WHERE ` + theyTold + `)`},
-	{Name: "misuse_steps", What: "That we have stopped your balance after somebody had told us of misuse", Whose: `x.workspace_id = ANY(the_workspaces)`, Without: "by report_id"},
+	{Name: "misuse_steps", What: "That we have stopped your balance or your VPN after somebody had told us of misuse", Whose: `x.workspace_id = ANY(the_workspaces || the_person)`, Without: "by report_id"},
 	{Name: "admin_acts", What: "When somebody of ioGrid has looked at your account or changed something there", Whose: `
 		EXISTS (SELECT 1 FROM unnest(the_workspaces || the_person) his WHERE strpos(x.act, his::text) > 0 OR strpos(x.said::text, his::text) > 0)`,
 		Without: "by", Newest: "id", Instead: map[string]string{"act": lookedAt}},

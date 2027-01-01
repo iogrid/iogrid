@@ -361,6 +361,9 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/network/connections", api.Network("connections"))
 				r.Get("/network/traffic", api.Network("traffic"))
 				r.Get("/network/health", api.Network("health"))
+				// Whether the VPN of a customer is stopped: he gets no connection until it is lifted.
+				r.Get("/vpn/customers/{id}/stop", api.StopVPN)
+				r.Put("/vpn/customers/{id}/stop", api.StopVPN)
 				// The rest of the work: what each computer does, who has ordered what, how much.
 				r.Get("/work/offers", api.Work("offers"))
 				r.Get("/work/orders", api.Work("orders"))
@@ -430,6 +433,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/misuse/{id}/exit", api.MisuseExit)
 				r.Post("/misuse/{id}/computers/{machine}/stop", api.StopComputerFor())
 				r.Post("/misuse/{id}/customers/{workspace}/stop", api.StopCustomerFor())
+				r.Post("/misuse/{id}/vpn/{customer}/stop", api.StopVPNFor())
 				r.Post("/misuse/{id}/end", api.EndMisuse)
 				r.Post("/misuse/{id}/forget", api.ForgetWhoTold)
 			})

@@ -22,7 +22,7 @@ func (k *keysOfBilling) ValidateApiKey(
 	_ context.Context, _ *connect.Request[billingv1.ValidateApiKeyRequest],
 ) (*connect.Response[billingv1.ValidateApiKeyResponse], error) {
 	return connect.NewResponse(&billingv1.ValidateApiKeyResponse{
-		Valid: k.valid, WorkspaceId: &commonv1.UUID{Value: "ws-ada"},
+		Valid: k.valid, WorkspaceId: &commonv1.UUID{Value: "ws-ada"}, UserId: &commonv1.UUID{Value: "ada"},
 	}), nil
 }
 
@@ -34,11 +34,11 @@ func TestBillingValidator_RevokedKeyEndsAtOnce(t *testing.T) {
 	defer billing.Close()
 	v := NewBillingValidator(billing.URL, billing.Client())
 
-	if workspace, _, _, err := v.Validate(t.Context(), "sk_ada"); err != nil || workspace != "ws-ada" {
-		t.Fatalf("a good key: %q %v", workspace, err)
+	if key, err := v.Validate(t.Context(), "sk_ada"); err != nil || key.Workspace != "ws-ada" || key.Maker != "ada" {
+		t.Fatalf("a good key: %+v %v", key, err)
 	}
 	keys.valid = false
-	if _, _, _, err := v.Validate(t.Context(), "sk_ada"); !errors.Is(err, errInvalidKey) {
+	if _, err := v.Validate(t.Context(), "sk_ada"); !errors.Is(err, errInvalidKey) {
 		t.Fatalf("the same key after it was revoked: %v, want %v", err, errInvalidKey)
 	}
 }

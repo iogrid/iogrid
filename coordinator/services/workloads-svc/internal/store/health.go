@@ -38,19 +38,23 @@ func (p *pgStore) BuildHealth(ctx context.Context, span time.Duration) ([]BuildH
 		       percentile_cont(0.9) WITHIN GROUP (ORDER BY waited) FILTER (WHERE waited IS NOT NULL),
 		       percentile_cont(0.5) WITHIN GROUP (ORDER BY ran) FILTER (WHERE status = 'succeeded' AND ran IS NOT NULL),
 		       percentile_cont(0.9) WITHIN GROUP (ORDER BY ran) FILTER (WHERE status = 'succeeded' AND ran IS NOT NULL)
-		  FROM (
-			SELECT type, status, status IN ('failed', 'timed_out', 'rejected') AS bad,
-			       CASE WHEN COALESCE((result->>'Abandoned')::boolean, false) OR result->>'Failure' IN ('machine', 'results') THEN 'ours'
-			            WHEN result->>'Failure' IN ('command', 'time_limit', 'source', 'refused') THEN 'theirs' ELSE '' END AS whose,
-			       CASE WHEN started_at >= submitted_at THEN extract(epoch FROM started_at - submitted_at)::float8 END AS waited,
-			       CASE WHEN finished_at >= started_at THEN extract(epoch FROM finished_at - started_at)::float8 END AS ran
-			  FROM workloads
-			 WHERE submitted_at >= now() - $1::interval AND type IN ('ios_build', 'android_build')
-			   AND labels->>'demo' IS DISTINCT FROM 'true' AND android_build_spec->>'Demo' IS DISTINCT FROM 'true'
-		  ) b
+		  FROM (`+buildsSince("now() - $1::interval")+`) b
 		 GROUP BY type ORDER BY type DESC`, span, stillLive)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[BuildHealth])
+}
+
+// buildsSince are the builds that were ordered since then, with whose fault it was, and how long they waited and ran in seconds.
+func buildsSince(since string) string {
+	return `
+			SELECT type, status, submitted_at, started_at, status IN ('failed', 'timed_out', 'rejected') AS bad,
+			       CASE WHEN COALESCE((result->>'Abandoned')::boolean, false) OR result->>'Failure' IN ('machine', 'results') THEN 'ours'
+			            WHEN result->>'Failure' IN ('command', 'time_limit', 'source', 'refused') THEN 'theirs' ELSE '' END AS whose,
+			       CASE WHEN started_at >= submitted_at THEN extract(epoch FROM started_at - submitted_at)::float8 END AS waited,
+			       CASE WHEN finished_at >= started_at THEN extract(epoch FROM finished_at - started_at)::float8 END AS ran
+			  FROM workloads
+			 WHERE submitted_at >= ` + since + ` AND type IN ('ios_build', 'android_build')
+			   AND labels->>'demo' IS DISTINCT FROM 'true' AND android_build_spec->>'Demo' IS DISTINCT FROM 'true'`
 }

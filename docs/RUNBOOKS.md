@@ -699,8 +699,10 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
 
 **Somebody writes that ioGrid was misused.** In the console: `Network`, then `Reports of misuse`, then "Write one down", with the day on which it came, about when it happened, and the address of the exit that they saw or the number of an order. An open report is also on `Today`, with its age.
 
-- **Which computer it was, and who used it:** the page of the report shows the computers that had the address from an hour before to an hour after, and who was connected or had something running there. When more than one customer was there, nobody can say which of them it was: ioGrid does not keep what anybody visits, nor which connection had which port. After a month it does not know the customer of a VPN connection any more, nor which computer had an address that it no longer has. Addresses are written down since the version with migration 0019 of `providers-svc`; of the time before only the last one of each computer is known.
-- **What can be done:** the computer gets nothing new, or the balance of the customer is stopped. Both end nothing that runs, and both are let go on where they always are: on the page of the computer, on the page of the customer. A customer of the VPN alone has no such stop. Whoever is stopped can read the reason, so never write there who told us.
+- **Which computer it was, and who used it:** the page of the report shows the computers that had the address from an hour before to an hour after, and who was connected or had something running there. When more than one customer was there, nobody can say which of them it was: ioGrid does not keep what anybody visits, nor which connection had which port. After a month it does not know the customer of a VPN connection any more, nor which computer had an address that it no longer has. Addresses are written down since the version with migration 0019 of `providers-svc`; of the time before only the last one of each computer is known. When a proxy connection ended is written down since the version with migration 0014 of `workloads-svc`; for a time before that the page says that somebody can be missing.
+- **What can be done:** the computer gets nothing new, or the balance of the customer is stopped, or their VPN. The first two end nothing that runs. A VPN that is stopped ends within two minutes, and they get no new connection, with the free share or a paid month alike. All three are let go on where they always are: on the page of the computer, on the page of the customer under `Network`, and on the page of the person under `People`, where the VPN is stopped by each number that they have. Whoever is stopped can read the reason, so never write there who told us.
+- **Whom the stop of a VPN hits:** the person, where the person is known. The console stops their account and every workspace that they own, and says so before the click; whoever else works in these workspaces has no VPN there either, and reads only that it is stopped, not why. `vpn-svc` also refuses each key that a stopped person has made, for whatever workspace, so a new workspace or one of somebody else gets nobody round it. What still gets round it: a new account; another phone, or the app without the account, because there a customer is only the number of a phone; a key of which nobody knows who made it. A connection that they have opened with their key for the workspace of somebody else goes on until it connects anew. What goes over a computer of their own at home goes on always. When the console says that the account is not on its page, search for the address under `People` first and stop the VPN there.
+- **Who stopped a VPN, when, why, and who let it go on** stays in `vpn_stops` of `vpn-svc` and stands on the page of the customer and of the person, also after it was let go on. A version of `vpn-svc` from before this table does not know the stops: after a roll-back to one, everybody who was stopped can connect, and nothing says so.
 - **An order of a court or of the police** is a matter for a lawyer before anything is answered.
 - **Who told us** is forgotten 90 days after the end of the report, with their words, the exit and our notes. When they ask for it earlier: "Forget who told us" on the page of the report. With an account it also goes with the account.
 
@@ -1659,6 +1661,10 @@ Nothing checks that a workspace exists: a grant to a mistyped id stays there. Th
 | … has not stored an event of … | An [event that waits](#9-dead-letters) for more than an hour |
 | In the last 24 hours … iPhones that ioGrid did not know came with a pass for a Mac | From `program-gateway`. Until the first of them is a day old, no new iPhone gets a Mac. Many people, or one who makes many: [passes for a Mac](operator/passes-for-a-mac.md#when-the-alarm-comes-the-new-iphones-of-a-day-are-used-up) |
 | The AI misses its goal for … | From `program-gateway`, once a day at most for each kind of call. The text says why the others got no answer, or that the answers came too late: [when the AI misses its goal](operator/ai-models.md#when-the-ai-misses-its-goal) |
+| The VPN misses its goal | From `vpn-svc`, once a day at most: [the VPN misses its goal](#83-the-vpn-misses-its-goal) |
+| The VPN has no exit | From `vpn-svc`: no computer gives the VPN, and nobody can connect: [the VPN has no exit](#85-the-vpn-has-no-exit) |
+| Exits of the VPN carry nothing | From `vpn-svc`: phones send through them, and nothing comes back: [the same section](#85-the-vpn-has-no-exit) |
+| The builds for … miss their goal | From `workloads-svc`, once a day at most for iPhones and for Android: [the builds miss their goal](#84-the-builds-miss-their-goal) |
 
 **The limits** are the settings `IOGRID_CREDIT_…` in `billing-svc-config`; `billing-svc` reads them at its start. **The price** is a row that only a migration changes. A hold keeps the price it was made with.
 
@@ -1854,6 +1860,32 @@ An old shop is gone for good: compare its open payments with the balances by han
 **The way back** is to take `IOGRID_PING_URL` out and to leave wallet and files: nothing more is sold, the page shows only the orders that are there, and what is open is still asked for and becomes credit. The image before this one works with the new tables, but it does not know what came through Ping: as long as it runs, write no money down. An image that does not know Ping's public keys can come back only while the file `events` is there and Ping still signs with it (see "Without the secret `events`"). Never run the migration backwards on a system with credit.
 
 ---
+
+### 8.3 The VPN misses its goal
+
+The goal stands in `coordinator/services/vpn-svc/internal/store/goal.go`: of 100 phones that ask for a connection 95 get one, nine of ten of them within 5 seconds. It is what we want, and was never measured. `Network`, `How the service does` shows the last 24 hours and 7 days against it.
+
+The alarm looks every five minutes at this hour and the one before, and at the day (UTC) so far. It needs 20 phones, or 5 when none of them was connected, and comes once a day. A phone whose free share is used up, whose VPN we stopped, or that went away within two minutes is not counted. What its text says, and what to do:
+
+- **No computer was there:** `Network` shows which computers serve the VPN now and when the others were last heard of.
+- **Their computer did not answer them, or ioGrid failed:** `/admin/reports` shows the last connections with their computer. When it is always the same computer, stop it on its page and look at it afterwards. When it is all of them, look at the log of `vpn-svc` and at `vpn-gateway`, which carries what cannot go directly.
+- **It took longer than half a minute, or nine of ten took too long:** a phone that reaches its computer directly is connected in a second or two. Look at whether the others all go over `vpn-gateway`.
+
+### 8.4 The builds miss their goal
+
+The goal stands in `coordinator/services/workloads-svc/internal/store/goal.go`: of 100 builds 95 go well, and nine of ten begin within 10 minutes. A build that failed at the customer's own command, source or time limit is not counted, and neither is a phone in the browser. The alarm looks as in [8.3](#83-the-vpn-misses-its-goal), for iPhones and for Android by itself.
+
+- **A computer or ioGrid failed:** the log of `workloads-svc` names the build and its Mac. When it is always the same Mac, pause it on its page.
+- **They wait longer for a computer than the goal, or nine of ten began too late:** `Network` shows whether a Mac for such builds is there, and what waits. One Mac takes one build at a time.
+
+### 8.5 The VPN has no exit
+
+`vpn-svc` looks every five minutes and says each of the two once a day at most. After you have closed an alarm it comes no more on the same day (UTC), so look at `Network` whether it is good again.
+
+- **No computer gives it:** none that is switched on for the VPN was heard of in the last five minutes. The text says when the last one was. When all went at the same moment, the way to us is broken and not the computers: look at `vpn-svc`, then at `providers-svc`, which checks their keys. When it is a few, look at the machines themselves. A computer that you have stopped by hand does not count as one that is there.
+- **Exits carry nothing:** in this hour or the one before, phones have sent something through these computers, and less than a thousandth of it came back. The computer is there, but it has no internet, or its system passes nothing on. Stop it on its page, then nobody gets it any more, and look at its network. An exit that nobody uses is not noticed this way, and neither is one that answers with errors.
+
+When `vpn-svc` itself stands still, nothing of this is said.
 
 ## 9. Dead letters
 

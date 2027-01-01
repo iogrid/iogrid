@@ -43,7 +43,7 @@ export type ExitComputer = {
 };
 
 /** Which computers had the exit from an hour before to an hour after, and who used them then. */
-export type Exit = { from: string; to: string; forgotten: boolean; computers: ExitComputer[]; more: boolean; order?: WorkOrder };
+export type Exit = { from: string; to: string; forgotten: boolean; computers: ExitComputer[]; more: boolean; /** Whoever had a proxy connection can be missing. */ proxy_unsure?: boolean; order?: WorkOrder };
 
 export const MISUSE = "/api/v1/admin/misuse";
 export const pathOfMisuse = (id: string) => `${MISUSE}/${encodeURIComponent(id)}`;
@@ -67,7 +67,7 @@ export function openWords(open: Misuse[], now = Date.now()): string {
 
 /** How a report stands, in one or two sentences. */
 export function standingOf(r: Misuse): string {
-  const stopped = [r.did.includes("computer") && "a computer", r.did.includes("customer") && "a customer"].filter(Boolean).join(" and ");
+  const stopped = [r.did.includes("computer") && "a computer", r.did.some((d) => d === "customer" || d === "vpn") && "a customer"].filter(Boolean).join(" and ");
   const did = stopped ? `We stopped ${stopped}. ` : "";
   if (!r.ended_at) return `${did}It is open.`;
   return `${did}${r.ended_how === "answered" ? "Answered" : "Ended"} on ${day(r.ended_at)}${r.ended_how === "nothing" && !stopped ? ": nothing had to be done" : ""}.`;
@@ -79,6 +79,7 @@ const STEPS: Record<string, string> = {
   came: "Written down",
   computer: "Stopped a computer",
   customer: "Stopped the balance of a customer",
+  vpn: "Stopped the VPN of a customer",
   answered: "Answered",
   nothing: "Ended: nothing more had to be done",
   forgotten: "Forgot who told us",
@@ -92,20 +93,23 @@ export type User = {
   /** A person, a workspace, or the number of a phone. Missing when it is forgotten who that was. */
   customer?: string;
   account?: Account;
-  /** What one of us can stop. Empty for a phone without an account. */
+  /** Their balances. Empty for a phone without an account. */
   workspaces: string[];
+  /** Who has ordered something there, as far as an order says it, and is not the person of the account. */
+  others: string[];
   used: Used[];
 };
 
 /** The VPN names a customer by the account and everything else by the workspace: here one person is one user. */
 export function usersOf(c: Pick<ExitComputer, "connections" | "orders">, accounts?: Account[]): User[] {
   const users = new Map<string, User>();
-  const add = (what: string, customer: string | undefined, isWorkspace: boolean, began: string, ended: string | undefined, open: boolean) => {
+  const add = (what: string, customer: string | undefined, isWorkspace: boolean, began: string, ended: string | undefined, open: boolean, by?: string) => {
     const account = customer ? whose(accounts, customer) : undefined;
     const key = account?.user ?? customer ?? "forgotten";
-    const user = users.get(key) ?? { key, customer, account, workspaces: isWorkspace ? [customer!] : (account?.workspaces ?? []), used: [] };
+    const user = users.get(key) ?? { key, customer, account, workspaces: isWorkspace ? [customer!] : (account?.workspaces ?? []), others: [], used: [] };
     users.set(key, user);
     if (isWorkspace && !user.workspaces.includes(customer!)) user.workspaces = [...user.workspaces, customer!];
+    if (by && by !== account?.user && !user.others.includes(by)) user.others = [...user.others, by];
     const so = user.used.find((u) => u.what === what);
     if (!so) return void user.used.push({ what, times: 1, first: began, last: ended, open });
     so.times++;
@@ -114,8 +118,8 @@ export function usersOf(c: Pick<ExitComputer, "connections" | "orders">, account
     if (ended && !(Date.parse(so.last ?? "") >= Date.parse(ended))) so.last = ended;
   };
   for (const v of c.connections) add("vpn", v.customer, false, v.began, v.ended, v.open);
-  // Nobody writes down when a connection of the proxy ends, so it is not said to be open.
-  for (const o of c.orders) add(o.kind, o.customer, true, o.began ?? o.ordered, o.ended, o.kind !== "bandwidth" && !o.ended);
+  // Of a proxy connection that nobody saw begin, nobody saw the end either, so it is not said to be open.
+  for (const o of c.orders) add(o.kind, o.customer, true, o.began ?? o.ordered, o.ended, !o.ended && (o.kind !== "bandwidth" || o.began !== undefined), o.person);
   return [...users.values()];
 }
 
@@ -131,7 +135,7 @@ export function usedWords({ what, times, first, last, open }: Used): string {
  * What the exit says about who it was, and what it does not. `users`: everybody on all of these computers at that time;
  * whoever is forgotten counts as one, for nobody knows how many they are.
  */
-export function canSay({ forgotten, computers, more }: Exit, users: User[]): string[] {
+export function canSay({ forgotten, computers, more, proxy_unsure }: Exit, users: User[]): string[] {
   if (!computers.length)
     return [
       forgotten
@@ -143,11 +147,14 @@ export function canSay({ forgotten, computers, more }: Exit, users: User[]): str
     ...(computers.length > 1 || more ? ["More than one computer had this address. A home has one address for all of its computers, so nobody can say which one it was."] : []),
     lost || forgotten
       ? "This is a month ago or longer, and whose a connection was is forgotten by then."
-      : known > 1 || cut
-        ? `${cut ? "At least " : ""}${count(known, "customer")} used it at that time. Nobody can say which of them it was.`
+      : known > 1 || cut || (known && proxy_unsure)
+        ? `${cut || proxy_unsure ? "At least " : ""}${count(known, "customer")} used it at that time. Nobody can say which of them it was.`
         : known === 1
           ? "Only one customer used it at that time. That points at them and proves nothing."
-          : "No customer used it at that time.",
+          : proxy_unsure
+            ? "No customer is written down for that time."
+            : "No customer used it at that time.",
+    ...(proxy_unsure && !lost && !forgotten ? ["For all or a part of that time we did not write down yet when a proxy connection ended, so somebody who had one for more than an hour can be missing here."] : []),
     "At a home, whoever lives there goes out by the same address too, without ioGrid. We do not keep what anybody visits, nor which connection had which port.",
   ];
 }

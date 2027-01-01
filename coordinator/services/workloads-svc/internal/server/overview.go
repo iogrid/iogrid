@@ -11,6 +11,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/workloads-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
+	"github.com/iogrid/iogrid/coordinator/shared/goal"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -76,7 +77,12 @@ func mountOverview(r chi.Router, s store.Overseer) {
 		if more {
 			all = all[:ordersShown]
 		}
-		return map[string]any{"orders": some(all), "more": more}, err
+		said := map[string]any{"orders": some(all), "more": more}
+		if err == nil && which.Since != nil {
+			// Whoever asks who was there then has to know from when on that is whole.
+			said["connections_known_since"], err = s.ConnectionsKnownSince(r.Context())
+		}
+		return said, err
 	}))
 	r.Get("/internal/v1/operator/days", answer(func(r *http.Request) (map[string]any, error) {
 		days := 30
@@ -94,6 +100,7 @@ func mountOverview(r chi.Router, s store.Overseer) {
 		type span struct {
 			Hours int                 `json:"hours"`
 			Kinds []store.BuildHealth `json:"kinds"`
+			Did   []goal.Did          `json:"did"` // the same time against the goals
 		}
 		spans := []span{}
 		for _, hours := range []int{24, 7 * 24} {
@@ -101,9 +108,13 @@ func mountOverview(r chi.Router, s store.Overseer) {
 			if err != nil {
 				return nil, err
 			}
-			spans = append(spans, span{hours, some(all)})
+			did, err := s.BuildsDid(r.Context(), time.Now().Add(-time.Duration(hours)*time.Hour))
+			if err != nil {
+				return nil, err
+			}
+			spans = append(spans, span{hours, some(all), some(did)})
 		}
-		return map[string]any{"spans": spans}, nil
+		return map[string]any{"goals": store.Goals, "spans": spans}, nil
 	}))
 }
 

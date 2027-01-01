@@ -31,31 +31,42 @@ const (
 // twoKeys knows the keys of two customers.
 type twoKeys map[string]uuid.UUID
 
-func (k twoKeys) Validate(_ context.Context, key string) (string, string, string, error) {
+func (k twoKeys) Validate(_ context.Context, key string) (Key, error) {
 	id, ok := k[key]
 	if !ok {
-		return "", "", "", errInvalidKey
+		return Key{}, errInvalidKey
 	}
-	return id.String(), id.String(), "SUBSCRIPTION_TIER_GROWTH", nil
+	out := Key{Workspace: id.String(), Customer: id.String(), Tier: "SUBSCRIPTION_TIER_GROWTH"}
+	if maker, ok := k[madeBy+key]; ok {
+		out.Maker = maker.String()
+	}
+	return out, nil
 }
 
+// madeBy and a key are who has made it.
+const madeBy = "made by "
+
 // guardedVPN is a running vpn-svc with one session: it belongs to customer one
-// and is assigned to provider A.
+// and is assigned to provider A. Customer one is a phone without an account, customer two a workspace, and somebody has
+// made its key.
 type guardedVPN struct {
 	url          string
 	st           store.Store
 	one, two     uuid.UUID
+	maker        uuid.UUID
 	provA, provB uuid.UUID
 	credA, credB string
 	session      uuid.UUID
 	router       chi.Routes
 	traffic      *told
 	held         map[string]bool // the computers that get nothing new
+	stops        *written
 }
 
 func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) guardedVPN {
 	t.Helper()
-	g := guardedVPN{st: store.NewMemory(), one: uuid.New(), two: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{}}
+	g := guardedVPN{st: store.NewMemory(), one: uuid.NewSHA1(uuid.NameSpaceOID, []byte(t.Name())), two: uuid.New(), maker: uuid.New(), session: uuid.New(), traffic: &told{}, held: map[string]bool{},
+		stops: &written{all: map[uuid.UUID][]store.KeptStop{}}}
 	keys := map[string][]byte{}
 	provider := func() (uuid.UUID, string) {
 		id := uuid.New()
@@ -85,8 +96,9 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 	access.HeldNow = func(_ context.Context, id string) bool { return g.held[id] }
 	access.Traffic = g.traffic
 	access.Months = paidMonths{}
+	access.Stops = g.stops
 	if validator != nil {
-		v := twoKeys{keyOne: g.one, keyTwo: g.two}
+		v := twoKeys{keyOne: g.one, keyTwo: g.two, madeBy + keyTwo: g.maker}
 		validator, access.Customers = v, v
 	}
 	if err := g.st.CreateSession(context.Background(), &store.Session{
@@ -109,7 +121,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 // path fills in the parameters of a route.
 func (g guardedVPN) path(route string) string {
 	return strings.NewReplacer("{sessionID}", g.session.String(), "{providerID}", g.provA.String(),
-		"{customerID}", g.one.String(), "{region}", "us-east-1").Replace(route)
+		"{customerID}", g.one.String(), "{customer}", g.one.String(), "{region}", "us-east-1").Replace(route)
 }
 
 func (g guardedVPN) call(t *testing.T, method, path, header, value, body string) (int, string) {
@@ -181,8 +193,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 27 {
-		t.Errorf("%d routes checked, want 27: add the new route's caller to guard.go and to this test", n)
+	if n != 29 {
+		t.Errorf("%d routes checked, want 29: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {

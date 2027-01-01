@@ -4937,6 +4937,41 @@
     }
    }
   },
+  "Questions? Write to support@iogrid.org.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لديك أسئلة؟ اكتب إلى support@iogrid.org."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Fragen? Schreib an support@iogrid.org."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "¿Preguntas? Escribe a support@iogrid.org."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Des questions ? Écrivez à support@iogrid.org."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Soruların mı var? support@iogrid.org adresine yaz."
+     }
+    }
+   }
+  },
   "Received": {
    "extractionState": "manual",
    "localizations": {
@@ -7418,6 +7453,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Cüzdan"
+     }
+    }
+   }
+  },
+  "We have stopped your VPN": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "أوقفنا خدمة VPN لديك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Wir haben dein VPN gestoppt"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hemos detenido tu VPN"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Nous avons arrêté votre VPN"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "VPN’ini durdurduk"
      }
     }
    }
