@@ -114,11 +114,11 @@ afterEach(() => {
 });
 
 const passes = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
-async function open({ id, switches = true }: { id?: string; switches?: boolean } = {}) {
+async function open({ id, switches = true, homes = true }: { id?: string; switches?: boolean; homes?: boolean } = {}) {
   cleanup();
   render(
     <Frame me="Sam">
-      <Macs id={id} switches={switches} />
+      <Macs id={id} switches={switches} version={ownerTermsVersion(switches, homes)} />
     </Frame>,
   );
   await passes();
@@ -757,7 +757,7 @@ describe("a home that people at our VPN go out through", () => {
 
 describe("the new terms for owners", () => {
   const card = () => screen.queryByTestId("new-terms");
-  const NOW = ownerTermsVersion(true);
+  const NOW = ownerTermsVersion(true, true);
   const AT_TERMS = "/api/v1/provide/terms";
 
   it("are asked about once, and a yes switches nothing on", async () => {
@@ -797,9 +797,9 @@ describe("the new terms for owners", () => {
     expect(page()).not.toHaveTextContent("You have not agreed to the new ones");
   });
 
-  it("ask nobody again who answered the ones that named AI and programs", async () => {
+  it.each([[true], [false]])("ask nobody again who answered the ones that named AI and programs, with homes: %s", async (homes) => {
     terms = { accepted: TERMS_FOR_PROGRAMS, answered: TERMS_FOR_PROGRAMS };
-    await open();
+    await open({ homes });
     expect(card()).toBeNull();
     expect(screen.queryByRole("button", { name: "Agree to the new terms" })).toBeNull();
   });
@@ -942,14 +942,14 @@ describe("a computer that may be one he has already", () => {
 describe("our look at it", () => {
   const box = () => screen.queryByTestId("ask-us");
 
-  it.each([[true], [false]])("is asked for with the terms that he reads there: %s", async (switches) => {
+  it.each([[true, true], [true, false], [false, false]])("is asked for with the terms that he reads there: %s, %s", async (switches, homes) => {
     providers = [mac({ buildCheck: {} })];
-    await open({ switches });
+    await open({ switches, homes });
     expect(headline()).toBe("Mac mini waits for our look.");
     expect(box()).toHaveTextContent("you do not look into the apps and data of the people who use it, and you keep none of them");
     expect(within(box()!).getByRole("link", { name: "terms for owners" })).toHaveAttribute("href", "/terms#owners");
     await press(/^Ask us to look/);
-    expect(post).toHaveBeenCalledWith(`${AT}/build-check`, { terms: ownerTermsVersion(switches) });
+    expect(post).toHaveBeenCalledWith(`${AT}/build-check`, { terms: ownerTermsVersion(switches, homes) });
   });
 
   it("can be asked for while it still gets ready", async () => {

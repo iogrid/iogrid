@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import { Button, Section, useSay } from "@/design";
-import { ownerTermsVersion, TERMS_FOR_PROGRAMS } from "@/content/owner-terms";
+import { TERMS_FOR_PROGRAMS } from "@/content/owner-terms";
 import { browserApi } from "@/lib/api";
 import type { HomeMac } from "@/lib/home/answer";
 import { never } from "@/lib/home/macs";
@@ -27,16 +27,15 @@ function useAnswer(yes: boolean, version: string, done: () => void) {
 
 /**
  * Whoever joined before the terms that name AI and programs is asked once for a yes or a no. Without a yes none of
- * them comes to the computers of this owner, and nothing else changes. `switches`: see programHasSwitches().
+ * them comes to the computers of this owner, and nothing else changes. `version`: the text that /terms shows.
  */
-export function NewTerms({ macs, switches }: { macs: HomeMac[]; switches: boolean }) {
+export function NewTerms({ macs, version }: { macs: HomeMac[]; version: string }) {
   const { terms } = useWallet();
-  const version = ownerTermsVersion(switches);
   const [answered, setAnswered] = React.useState(false);
   const yes = useAnswer(true, version, () => setAnswered(true));
   const no = useAnswer(false, version, () => setAnswered(true));
   // The dates compare as texts. The older text has nothing new in it.
-  if (!switches || !terms || terms.answered >= TERMS_FOR_PROGRAMS || answered || !macs.some((m) => m.mac && !never(m))) return null;
+  if (version < TERMS_FOR_PROGRAMS || !terms || terms.answered >= TERMS_FOR_PROGRAMS || answered || !macs.some((m) => m.mac && !never(m))) return null;
   return (
     <Section>
       <div className="card" data-testid="new-terms">
@@ -69,12 +68,11 @@ export function NewTerms({ macs, switches }: { macs: HomeMac[]; switches: boolea
 }
 
 /** The last line of the page of a computer: what its owner agreed to, and the way to agree later. */
-export function Agreed({ mac, switches }: { mac: HomeMac; switches: boolean }) {
+export function Agreed({ mac, version }: { mac: HomeMac; version: string }) {
   const { terms } = useWallet();
-  const version = ownerTermsVersion(switches);
   const yes = useAnswer(true, version, () => {});
   // Before the first answer the card asks, but not for a computer that is no Mac.
-  const later = switches && !!terms && terms.accepted < TERMS_FOR_PROGRAMS && (terms.answered >= TERMS_FOR_PROGRAMS || !mac.mac);
+  const later = version >= TERMS_FOR_PROGRAMS && !!terms && terms.accepted < TERMS_FOR_PROGRAMS && (terms.answered >= TERMS_FOR_PROGRAMS || !mac.mac);
   return (
     <div className="small soft mt-4">
       <p>

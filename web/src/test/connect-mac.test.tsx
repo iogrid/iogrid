@@ -187,7 +187,7 @@ describe("/connect", () => {
     }
     // The third one is not open: a word, and no switch that does nothing.
     expect(screen.getAllByRole("switch")).toHaveLength(2);
-    expect(document.body).toHaveTextContent("Share my internetNot open yet. It stays off until you switch it on yourself.");
+    expect(document.body).toHaveTextContent("Your internet, for othersNot open yet. It stays off until you switch it on yourself.");
     expect(document.body).toHaveTextContent(/carries nobody's traffic unless you switch that on/);
     expect(screen.queryByText("Before you say yes")).toBeNull();
 
@@ -432,8 +432,6 @@ describe("/connect", () => {
     const line = () => screen.getByText(NAME).closest("li")!;
 
     it.each<[string, object, Record<string, string>, string | null, RegExp]>([
-      ["it is not open", { on: false }, KNOWS, null, /Not open yet/],
-      ["nobody answers", { code: "x" }, KNOWS, null, /Not open yet/],
       ["the program knows nothing of it", its(), { machine: MACHINE }, null, /needs the next version of the program/],
       ["the Mac is not connected", its(), { share: "off", mbits: "20", gb: "100" }, null, /Connect this Mac first/],
       ["the law there does not allow it", its({ offered: false }), KNOWS, null, /the law there forbids it or asks for a permit, or we do not know the country/],
@@ -445,6 +443,14 @@ describe("/connect", () => {
       await open(facts(more));
       expect(screen.queryByRole("switch", { name: NAME })).toBeNull();
       expect(line()).toHaveTextContent(words);
+    });
+
+    it.each([["it is not open", { on: false }], ["nobody answers", { code: "x" }]])("and reads nothing of them while %s", async (_, answer) => {
+      shares = answer;
+      await open(facts(KNOWS));
+      expect(screen.queryByText(NAME)).toBeNull();
+      expect(document.body).not.toHaveTextContent("People at our VPN");
+      expect(screen.getByText("Your internet, for others").closest("li")).toHaveTextContent("Not open yet. It stays off until you switch it on yourself.");
     });
 
     it("only after he has read what it means, with the limits that he chooses", async () => {

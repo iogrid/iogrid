@@ -40,7 +40,7 @@ export function ShareSwitch({ mac, shares, may, on, onSwitch }: { mac: ThisMac; 
       </Row>
     );
   }
-  if (!shares?.on) return <Row title={NAME} more="Not open yet. It stays off until you switch it on yourself." />;
+  if (!shares?.on) return <Row title="Your internet, for others" more="Not open yet. It stays off until you switch it on yourself." />;
   if (!may) {
     return (
       <Row title={NAME} more="This Mac was added for other work.">
