@@ -43,3 +43,4 @@
 - [0029 — A Linux computer gets new versions as a Mac does, and our own key says whose they are](./0029-a-linux-computer-updates-itself.md)
 - [0030 — A Windows computer gets new versions by itself, through a service of the system](./0030-a-windows-computer-updates-itself.md)
 - [0031 — A finished app goes to TestFlight in the customer's own Apple account](./0031-to-the-customers-own-testflight.md)
+- [0032 — The VPN for a whole computer: a service of the system, first on the Mac](./0032-the-vpn-for-a-computer.md)
