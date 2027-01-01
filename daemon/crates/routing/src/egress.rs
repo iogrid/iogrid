@@ -206,9 +206,10 @@ const GUESTS_TCP_PORTS: [u16; 17] = [
     5228, 5229, 5230, // Google's messages
 ];
 
-/// The ports below 1024 to which guests may send datagrams: names, time, QUIC,
-/// and calls over Wi-Fi. Calls and games have theirs above.
-const GUESTS_LOW_UDP_PORTS: [u16; 6] = [53, 123, 443, 500, 853, 4500];
+/// The ports below 1024 to which guests may send datagrams: time, QUIC, encrypted
+/// names, and calls over Wi-Fi. Calls and games have theirs above. Plain names are
+/// asked of this home, which has the lists for them.
+const GUESTS_LOW_UDP_PORTS: [u16; 5] = [123, 443, 500, 853, 4500];
 
 /// Services above 1023 that are only attacked from far away: databases, remote
 /// control, and those that answer with much more than they were asked. And the
@@ -2684,7 +2685,7 @@ mod tests {
             80, 443, 853, 3478, 3479, 3480, 3481, 4244, 5222, 5223, 5228, 5229, 5230, 5242, 5349,
             8080, 8443,
         ];
-        let low_udp = [53, 123, 443, 500, 853, 4500];
+        let low_udp = [123, 443, 500, 853, 4500];
         let high_udp_refused = [
             1434, 1701, 1719, 1720, 1723, 1900, 2000, 3389, 3702, 5060, 5061, 5353, 5683, 6566,
             6667, 7070, 8554, 10080, 11211, 51820,

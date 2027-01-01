@@ -9,6 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::FutureExt;
 use iogrid_anti_abuse::{Filter, FilterRequest, Verdict};
 use iogrid_routing::egress::{EgressError, EgressGuard};
 use tokio::sync::Semaphore;
@@ -24,7 +25,7 @@ pub struct ForGuests {
 }
 
 impl ForGuests {
-    async fn is_listed(&self, host: String, port: Option<u16>) -> bool {
+    async fn lists_have(&self, host: String, port: Option<u16>) -> bool {
         let asked = FilterRequest {
             destination_url: host,
             customer_id: String::new(),
@@ -39,7 +40,7 @@ impl ForGuests {
 impl Outside for ForGuests {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {
-            if self.is_listed(to.ip().to_string(), Some(to.port())).await {
+            if self.lists_have(to.ip().to_string(), Some(to.port())).await {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             let why = |why| match why {
@@ -55,9 +56,16 @@ impl Outside for ForGuests {
         Some(to.into())
     }
 
+    /// A datagram waits for nobody: lists that do not answer at once keep it here.
+    fn is_listed(&self, to: SocketAddrV4) -> bool {
+        self.lists_have(to.ip().to_string(), Some(to.port()))
+            .now_or_never()
+            .unwrap_or(true)
+    }
+
     fn addresses<'a>(&'a self, name: &'a str) -> Found<'a> {
         Box::pin(async move {
-            if self.is_listed(name.into(), None).await {
+            if self.lists_have(name.into(), None).await {
                 return Err(EgressError::Blocked("listed"));
             }
             self.guard.addresses_for_guest(name).await
@@ -360,6 +368,17 @@ mod tests {
             assert_eq!(
                 no.unwrap_err().kind(),
                 io::ErrorKind::PermissionDenied,
+                "{to:?}"
+            );
+        }
+        for (to, listed) in [
+            ((good, 443), false),
+            ((bad, 443), true),
+            ((good, 8443), true),
+        ] {
+            assert_eq!(
+                home.is_listed(SocketAddrV4::new(to.0, to.1)),
+                listed,
                 "{to:?}"
             );
         }

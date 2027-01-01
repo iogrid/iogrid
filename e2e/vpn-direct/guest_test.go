@@ -91,7 +91,7 @@ func TestAGuest(t *testing.T) {
 		_ = c.Close()
 	}
 	for _, to := range []string{"127.0.0.1:80", "192.168.1.1:80", "10.0.0.1:443", "172.16.0.1:443", "169.254.169.254:80",
-		"100.64.0.1:443", "224.0.0.251:443", "203.0.113.80:80", way.Home.String() + ":80", at(34, 25), at(34, 22), at(34, 445)} {
+		"100.64.0.1:443", "224.0.0.251:443", "203.0.113.80:80", way.Home.String() + ":80", at(34, 25), at(34, 22), at(34, 445), at(66, 443)} {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		if c, err := guest.net.DialContext(ctx, "tcp", to); err == nil {
 			t.Errorf("a guest reaches %s", to)
@@ -110,7 +110,7 @@ func TestAGuest(t *testing.T) {
 		}
 	}
 	datagram(at(34, 443), true)
-	for _, to := range []string{"192.168.1.1:443", "224.0.0.251:5353", "203.0.113.80:443", at(34, 1900), at(34, 69)} {
+	for _, to := range []string{"192.168.1.1:443", "224.0.0.251:5353", "203.0.113.80:443", at(34, 1900), at(34, 69), at(34, 53), at(66, 443)} {
 		datagram(to, false)
 	}
 

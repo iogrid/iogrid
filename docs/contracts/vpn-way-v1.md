@@ -157,9 +157,9 @@ Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest
 
 **Where nobody is brought:** to a home that stands in one of the countries of section 1, or in one that we do not know; whose owner has paused it; that an administrator has stopped; whose internet connection counts as one of a data center (`waits` is then `datacenter`; one that nobody can tell is taken); that is full; or whose owner has said no on the website, until the computer has written that down. We look once a minute, and whatever is no longer so ends the guests who are there. We choose the one with the fewest guests, and those that were reached only through us last.
 
-**What the home decides alone:** whether it takes any, how many, and everything that a guest reaches. The guard of iogridd has a kind of its own for guests. Beside what is refused to customers and to the owner's own devices it refuses our own server, every port for mail, and all that no browser and no app needs; each guest has limits for new connections, for those that are open at once, and for targets that do not answer; what the lists of ioGrid name is refused.
+**What the home decides alone:** whether it takes any, how many, and everything that a guest reaches. The guard of iogridd has a kind of its own for guests. Beside what is refused to customers and to the owner's own devices it refuses our own server, every port for mail, and all that no browser and no app needs; each guest has limits for new connections, for those that are open at once, and for targets that do not answer; what the lists of ioGrid name is refused, for a connection as for the first datagram to somebody.
 
-**Names.** The home answers questions for names as in section 3, so its owner could read them. An app that does not want that asks a resolver itself, encrypted, through the tunnel: that is an ordinary connection to port 443 or 853.
+**Names.** The home answers questions for names as in section 3, so its owner could read them. It is the only one that answers plain questions: to port 53 of anybody else nothing goes, and the sender hears so (ICMP). An app that does not want that asks a resolver itself, encrypted, through the tunnel: that is an ordinary connection to port 443 or 853.
 
 **Who sees what**
 

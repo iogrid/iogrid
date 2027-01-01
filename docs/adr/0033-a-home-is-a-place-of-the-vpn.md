@@ -70,9 +70,9 @@ computer needs nobody.
 | Our own server | new for guests: whatever the way they came |
 | The other places of our VPN | new for guests: the one port that those machines have open, 51820, is closed to every address. So no home has to be told where they all are |
 | Mail: 25, 465, 587, 2525 | 25 as today, the others new for guests. Ports for reading mail (110, 143, 993, 995) are not open either: whoever reads mail in the browser can |
-| Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for names, time, QUIC and calls over Wi-Fi |
+| Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for time, QUIC, encrypted names and calls over Wi-Fi. Plain names (53) are asked of the home's program and of nobody else |
 | Remote control (SSH, Telnet, RDP, VNC), file shares, databases | not in that list |
-| Names and addresses on the lists of `antiabuse-svc` | the filter that is there, asked for each name and each connection. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
+| Names and addresses on the lists of `antiabuse-svc` | the filter that is there, asked for each name, each connection and the first datagram to somebody. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
 | A false sender, other protocols, `ping`, packets in pieces | there is no way for them: each connection goes on through a socket of the program |
 
 **How much**, so that a scan and an attack stay small:

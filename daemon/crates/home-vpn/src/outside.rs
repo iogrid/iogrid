@@ -37,6 +37,11 @@ pub trait Outside: Send + Sync {
     /// Where the datagram in this packet goes; None when nobody lets it.
     fn datagram(&self, packet: &[u8], to: SocketAddrV4) -> Option<SocketAddr>;
 
+    /// Whether a list keeps datagrams away from there. It is asked once for each new receiver, not for each datagram.
+    fn is_listed(&self, _to: SocketAddrV4) -> bool {
+        false
+    }
+
     /// The addresses of a name, as this home sees it.
     fn addresses<'a>(&'a self, name: &'a str) -> Found<'a>;
 
@@ -338,8 +343,15 @@ impl Ports {
             .get(&port)
             .is_some_and(|p| p.peers.contains_key(&real));
         let limits = s.limits.as_ref().filter(|_| !known);
-        if limits.is_some_and(|l| !l.somebody_new(s.clock.now())) {
-            return;
+        if let Some(limits) = limits {
+            if !limits.somebody_new(s.clock.now()) {
+                return;
+            }
+            if s.outside.is_listed(to) {
+                limits.answered();
+                refused(s, packet, 13);
+                return;
+            }
         }
         if !ports.contains_key(&port) {
             let unused = |ports: &mut HashMap<u16, Port>| {

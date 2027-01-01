@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iogrid_anti_abuse::InMemoryFilter;
+use iogrid_anti_abuse::{InMemoryFilter, RulesetSnapshot};
 use iogrid_home_vpn::{Clock, Config, Dial, ForGuests, Found, Guests, Open, Outside, Pretend};
 use iogrid_routing::egress::fake::{self, FakeNetwork};
 use tokio::net::TcpStream;
@@ -102,6 +102,10 @@ impl Outside for InTheTests {
         self.0.datagram(packet, to).map(|_| self.1)
     }
 
+    fn is_listed(&self, to: SocketAddrV4) -> bool {
+        self.0.is_listed(to)
+    }
+
     fn addresses<'a>(&'a self, name: &'a str) -> Found<'a> {
         self.0.addresses(name)
     }
@@ -128,9 +132,15 @@ fn for_guests(internet: SocketAddr) -> InTheTests {
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>()
         .into();
+    let lists = InMemoryFilter::new();
+    let snapshot = RulesetSnapshot {
+        blocked_destinations: vec![there(66).to_string()],
+        ..Default::default()
+    };
+    lists.install(snapshot, [].into(), [].into());
     let guests = ForGuests {
         guard: Arc::new(fake::guard(&Arc::new(network))),
-        lists: Arc::new(InMemoryFilter::new()),
+        lists: Arc::new(lists),
     };
     InTheTests(guests, internet)
 }
