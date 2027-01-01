@@ -47,8 +47,8 @@ for a person without a terminal, and a way to ask it which switches it has.
     this computer with the permission of the account (ADR 0011). On Linux that was only possible with a command.
 11. **When nothing is switched on, the page offers to take the parts away.** Only what this way has installed goes, by a note that root keeps.
     What was there before stays: if the computer already has an `iogridd` that came in another way, the page says so and touches nothing.
-12. **The VPN stays as it is.** The traffic of the big one goes out beside it, as with any `iogridd` (`beside_vpn`, ADR 0032). The installation
-    restarts nothing of the small one.
+12. **The VPN stays as it is.** The traffic of the big one goes out beside it, as with any `iogridd` (ADR 0032): on Linux the VPN knows it by its
+    service, also when that comes while the VPN is on. The installation restarts nothing of the small one.
 
 For CAP: without our server nothing can be added, and everything that is there can be switched off and taken away.
 
