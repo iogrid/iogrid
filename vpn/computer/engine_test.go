@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -45,15 +46,23 @@ type pretend struct {
 	sitting  string
 	run      string
 	moved    chan struct{}
+	before   func() *way // the one that is replaced
+	open     []string    // tunnels that could still bring something in when their rules went
 }
 
 // named is a network inside the test with a name of its own.
 type named struct {
 	*inside.Net
-	name string
+	name     string
+	isClosed atomic.Bool
 }
 
 func (n *named) Name() (string, error) { return n.name, nil }
+
+func (n *named) Close() error {
+	n.isClosed.Store(true)
+	return n.Net.Close()
+}
 
 func (p *pretend) card() (card, error) {
 	p.mu.Lock()
@@ -75,7 +84,7 @@ func (p *pretend) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &named{n, fmt.Sprint("utun", len(p.tunnels))}
+	t := &named{Net: n, name: fmt.Sprint("utun", len(p.tunnels))}
 	p.tunnels[t.name] = t
 	return t, nil
 }
@@ -83,6 +92,13 @@ func (p *pretend) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 func (p *pretend) take(r routes) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if old := p.before(); old != nil && old.name != r.tunnel {
+		old.out.mu.Lock()
+		if old.out.v4 != nil || old.out.v6 != nil {
+			p.open = append(p.open, old.name)
+		}
+		old.out.mu.Unlock()
+	}
 	if p.refuses {
 		return NoWayBeside
 	}
@@ -99,6 +115,11 @@ func (p *pretend) holds(r routes) bool {
 func (p *pretend) release() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	for name, tunnel := range p.tunnels {
+		if !tunnel.isClosed.Load() {
+			p.open = append(p.open, name)
+		}
+	}
 	if p.now != (routes{}) || len(p.did) == 0 {
 		p.did, p.now = append(p.did, "release"), routes{}
 	}
@@ -192,15 +213,16 @@ func newHome(t *testing.T, name string, disguised bool) *home {
 
 // ours is our server, with the homes that it knows.
 type ours struct {
-	mu     sync.Mutex
-	homes  map[string]*home
-	status int // of every answer, if it is not 0
-	count  int
-	askers map[string]bool
-	months map[string]*paid // by the secret
-	spent  bool             // the free amount is used up
-	hotel  bool             // whatever somebody asks, the network answers with its own page
-	deaf   bool             // and only the page for which it is asked. Everything else gets no answer
+	mu      sync.Mutex
+	homes   map[string]*home
+	status  int // of every answer, if it is not 0
+	count   int
+	askers  map[string]bool
+	months  map[string]*paid // by the secret
+	spent   bool             // the free amount is used up
+	hotel   bool             // whatever somebody asks, the network answers with its own page
+	deaf    bool             // and only the page for which it is asked. Everything else gets no answer
+	asApple bool             // it answers in the place of Apple's page alone, and everything else gets through
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +234,7 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer o.mu.Unlock()
 	switch {
-	case o.hotel:
+	case o.hotel, o.asApple && r.URL.Path == "/hotspot-detect.html":
 		http.Redirect(w, r, "https://sign-in.example/", http.StatusFound)
 	case r.URL.Path == "/hotspot-detect.html" && o.status == 0:
 		_, _ = io.WriteString(w, "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>")
@@ -320,6 +342,7 @@ func (w *world) start(t *testing.T) {
 	}
 	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
 	w.engine.ours.isOut = func(netip.Addr) bool { return true }
+	w.before = func() *way { return w.engine.way }
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
 	w.client = Client{filepath.Join(w.folder, "s")}
@@ -330,7 +353,13 @@ func (w *world) start(t *testing.T) {
 		}
 	})
 	w.end = sync.OnceFunc(func() { cancel(); both.Wait() })
-	t.Cleanup(w.end)
+	// The other end is somebody else. While a tunnel is open, the rules that let in nothing but answers are there.
+	t.Cleanup(func() {
+		w.end()
+		if len(w.open) > 0 {
+			t.Error("without its rules, and still open:", w.open)
+		}
+	})
 	for range 100 {
 		if _, err := w.client.Status(ctx); err == nil {
 			return

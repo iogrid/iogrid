@@ -90,6 +90,40 @@ func TestAPageAlone(t *testing.T) {
 	w.expect(t, "frankfurt", "release", "take utun0 en1 1", "take utun0 en2 1")
 }
 
+// A tunnel is lowered before another one takes over. Where that one could not, it answers nobody any more, and a page in
+// the next network is no reason to let go before our server has been asked.
+func TestAPageAndATunnelThatHasEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.pretend.mu.Lock()
+	w.refuses = true
+	w.pretend.mu.Unlock()
+	w.on(t, "ch-zurich")
+	var s Status
+	for begun := time.Now(); s.Reason != NoWayBeside && time.Since(begun) < 20*time.Second; time.Sleep(20 * time.Millisecond) {
+		s, _ = w.client.Status(t.Context())
+	}
+	if s.Reason != NoWayBeside || s.State == Off || s.State == Failed {
+		t.Fatalf("%+v", s)
+	}
+	w.ours.mu.Lock()
+	w.asApple = true
+	w.ours.mu.Unlock()
+	w.pretend.mu.Lock()
+	w.refuses = false
+	w.pretend.mu.Unlock()
+	w.enter(t, false, false)
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	if did := w.done(); len(did) != 4 || did[0] != "release" || did[2] != "take utun0 en2 1" {
+		t.Errorf("done to the system: %q", did)
+	}
+	if got := w.reads(t.Context()); got != "frankfurt" {
+		t.Errorf("a program reads %q", got)
+	}
+}
+
 // It is switched on in the hotel.
 func TestOnInAHotel(t *testing.T) {
 	t.Parallel()
