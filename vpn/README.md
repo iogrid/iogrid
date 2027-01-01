@@ -76,6 +76,8 @@ The answers need a second rule. They come to the tunnel's address at the network
 - **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card. So ioGrid's program takes no builds and no phones meanwhile and tells the owner why; a build that runs when the VPN goes on ends, and its customer reads that the machine has no internet now. Nobody else hears that it is a VPN.
 - **When another program switches the firewall off or takes our rules away**, it is open for the few seconds until the service looks again. Then it puts them back, or says `no_way_beside`.
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
+- **What comes through the tunnel in pieces does not arrive.** The firewall cannot tell to which connection a piece belongs. Websites are not hit, only UDP packets that are larger than the tunnel takes at once. What this Mac sends may be larger.
+- **The card of another VPN that leads only to private addresses** is not closed. Whoever is at its other end could send a false answer to a question for a name, as without our VPN.
 - **When another person sits down at the Mac it goes off.** They have not asked for it, and the sign at the top of the screen is not in their account.
 - **After a restart of the Mac it is off**, as on the iPhone.
 

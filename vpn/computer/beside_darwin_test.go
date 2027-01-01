@@ -2,10 +2,12 @@ package computer
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"net"
 	"net/netip"
+	"os/exec"
 	"os/user"
 	"strconv"
 	"strings"
@@ -133,6 +135,25 @@ func datagram(from, to netip.AddrPort, what []byte) []byte {
 	return b
 }
 
+// pieces is a packet as a network brings it that is too narrow for it.
+func pieces(packet []byte, size int) (all [][]byte) {
+	ip := header.IPv4(packet)
+	what, number := ip.Payload(), uint16(time.Now().UnixMicro()>>6)|1
+	for at := 0; at < len(what); at += size {
+		end := min(at+size, len(what))
+		one := header.IPv4(append(make([]byte, 20), what[at:end]...))
+		f := header.IPv4Fields{TotalLength: uint16(len(one)), ID: number, TTL: 64, Protocol: ip.Protocol(),
+			SrcAddr: ip.SourceAddress(), DstAddr: ip.DestinationAddress(), FragmentOffset: uint16(at)}
+		if end < len(what) {
+			f.Flags = header.IPv4FlagMoreFragments
+		}
+		one.Encode(&f)
+		one.SetChecksum(^one.CalculateChecksum())
+		all = append(all, one)
+	}
+	return all
+}
+
 // forwarding makes this computer a router, as the sharing of its internet does, and the machines that build on it.
 func forwarding(t *testing.T, is string) {
 	t.Helper()
@@ -188,7 +209,7 @@ func TestOnAMacSomebodyInTheSameNetwork(t *testing.T) {
 				}
 				done <- err
 			}()
-			ask := f.comes(header.TCPFlagSyn, 3*time.Second)
+			ask := f.comes(site.Addr(), header.TCPFlagSyn, 3*time.Second)
 			if ask == nil {
 				t.Fatal("the connection does not begin")
 			}
@@ -225,10 +246,15 @@ func TestOnAMacAFalseNameServer(t *testing.T) {
 		what      string
 		to        netip.Addr
 		in, isFor bool
+		from      uint16
+		size      int
 	}{
-		{"for the address in the tunnel", f.r.own, true, false},
-		{"for the address of the card", b.own, true, false},
-		{"through the tunnel", f.r.own, false, true},
+		{"for the address in the tunnel", f.r.own, true, false, 53, 1400},
+		{"for the address of the card", b.own, true, false, 53, 1400},
+		{"in pieces for the address in the tunnel", f.r.own, true, false, 53, 24},
+		{"in pieces for the address of the card", b.own, true, false, 53, 24},
+		{"from another port", b.own, true, false, 5353, 1400},
+		{"through the tunnel", f.r.own, false, true, 53, 1400},
 	} {
 		name := "a" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".example.org"
 		said := make(chan string, 1)
@@ -240,11 +266,13 @@ func TestOnAMacAFalseNameServer(t *testing.T) {
 		if ask == nil {
 			t.Fatal("nobody asks for the name: ", <-said)
 		}
-		packet := datagram(server, netip.AddrPortFrom(one.to, port), answerTo(ask, lie))
-		if one.in {
-			b.sendIP(packet)
-		} else {
-			f.sendIP(packet)
+		packet := datagram(netip.AddrPortFrom(server.Addr(), one.from), netip.AddrPortFrom(one.to, port), answerTo(ask, lie))
+		for _, piece := range pieces(packet, one.size) {
+			if one.in {
+				b.sendIP(piece)
+			} else {
+				f.sendIP(piece)
+			}
 		}
 		isTaken := false
 		select {
@@ -292,6 +320,76 @@ func TestOnAMacAnAnswerPastTheTunnel(t *testing.T) {
 	if id, _ := strconv.Atoi(u.Uid); !hears(unix.Seteuid, id) {
 		t.Error("the program of ioGrid does not hear it")
 	}
+}
+
+// What a virtual machine sends in pieces, or a device that shares the internet of this computer, does not go past the tunnel
+// as if it came from ioGrid's program.
+func TestOnAMacPiecesOfAGuest(t *testing.T) {
+	if _, err := user.Lookup(provider); err != nil {
+		t.Skip("the program of ioGrid is not on this Mac: ", err)
+	}
+	f, b := dig(t), sitDownBeside(t)
+	forwarding(t, "1")
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	look := exec.CommandContext(ctx, "/usr/sbin/tcpdump", "-n", "-l", "-i", f.r.card.name, "host", "198.51.100.7")
+	var seen bytes.Buffer
+	look.Stdout = &seen
+	if err := look.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	packet := datagram(netip.AddrPortFrom(b.them, 5000), netip.MustParseAddrPort("198.51.100.7:4433"), make([]byte, 1000))
+	for _, piece := range pieces(packet, 504) {
+		b.sendIP(piece)
+	}
+	_ = look.Wait()
+	if seen.Len() > 0 {
+		t.Errorf("it goes out at the card: %s", &seen)
+	}
+}
+
+// A program of the person sends more than fits into the tunnel at once, as a game or another VPN does.
+func TestOnAMacALargePacket(t *testing.T) {
+	f := dig(t)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	site := netip.MustParseAddrPort("198.51.100.7:4433")
+	c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(site))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if _, err := c.Write(make([]byte, 3000)); err != nil {
+		t.Fatal(err)
+	}
+	got := 0
+	for end := time.After(3 * time.Second); got < 3008; {
+		select {
+		case <-end:
+			t.Fatalf("%d of 3008 bytes go into the tunnel", got)
+		case p := <-f.came:
+			if ip := header.IPv4(p); p[0]>>4 == 4 && ip.DestinationAddress().As4() == site.Addr().As4() {
+				got += len(ip.Payload())
+			}
+		}
+	}
+	hears := func(size int) bool {
+		for _, piece := range pieces(datagram(site, c.LocalAddr().(*net.UDPAddr).AddrPort(), make([]byte, 1200)), size) {
+			f.sendIP(piece)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(time.Second))
+		n, err := c.Read(make([]byte, 4000))
+		return err == nil && n == 1200
+	}
+	if !hears(1400) {
+		t.Error("the answer does not come")
+	}
+	t.Logf("an answer in pieces comes: %v", hears(504))
 }
 
 func (f *far) sendIP(packet []byte) {

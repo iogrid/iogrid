@@ -322,6 +322,9 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 		// in the network can look for a tunnel (xnu, ip_input_check_interface). Over lo0 it is taken, and only an answer
 		// that pf knows goes there.
 		fmt.Fprintf(&rules, "nat on %s inet from %s to any -> (%s) static-port\n", r.card.name, r.own, r.card.name)
+		// pf does not see the account of a piece of a packet, and would take each for one of ioGrid's program. What a program
+		// here sends is whole when pf sees it, so pieces are those of others: virtual machines, and who shares this internet.
+		fmt.Fprintf(&rules, "block drop out quick on { %s %s } proto { tcp udp } from any to ! <local> fragment\n", closed, r.tunnel)
 		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state tag iogrid\n", r.tunnel, out, id)
 		fmt.Fprintf(&rules, "pass out quick on %s reply-to (lo0 127.0.0.1) inet all tagged iogrid keep state (if-bound)\n", r.card.name)
 		fmt.Fprintf(&rules, "pass out quick on { %s } proto { tcp udp } all user %d no state\n", closed, id)
@@ -343,6 +346,9 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 	// So nobody is waiting for an answer there. macOS would believe one that comes to the address of the card, although it
 	// has asked in the tunnel: whoever shares the network could send it to another website.
 	fmt.Fprintf(&rules, "block drop in quick on { %s } proto udp from any port 53 to any group != %d\n", closed, group)
+	// A piece of a packet fits no rule that names a port, and macOS puts the pieces together behind the firewall. So what
+	// says that it comes from our name servers does not come in at a card at all.
+	fmt.Fprintf(&rules, "block drop in quick on { %s } inet proto udp from { %s %s } to any group != %d\n", closed, nameServers[0], nameServers[1], group)
 	// Out goes what has our address, and in comes only the answer to it: at the other end is somebody's computer, and no
 	// router stands between that one and what listens here. A connection from before hears that its way has gone.
 	// An address that nobody has on the internet is not at the other end either: whoever sits there could answer for the
