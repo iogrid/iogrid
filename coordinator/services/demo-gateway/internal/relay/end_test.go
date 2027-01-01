@@ -96,7 +96,7 @@ func TestEnd_WithoutBuildGateway(t *testing.T) {
 				if is(v.last("demo"), "state") == control.Ended {
 					t.Error("he reads that it is over, and it runs")
 				}
-				d = e.back(p, 2)
+				d = e.backToItsEnd(p, 2)
 			}
 			d.closes("the machine", websocket.StatusNormalClosure)
 			v.closes("the visitor", websocket.StatusNormalClosure)
@@ -159,7 +159,7 @@ func TestEnd_InThePodThatHasLostIt(t *testing.T) {
 	v.send(`{"t":"end"}`)
 	time.Sleep(3 * second)
 	e.notEnded("nobody has heard it")
-	d = e.back(b, 2)
+	d = e.backToItsEnd(b, 2)
 	e.endsWith(control.EndedByVisitor)
 	d.closes("the machine", websocket.StatusNormalClosure)
 }
