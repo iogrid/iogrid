@@ -23,7 +23,16 @@ vendor: iogrid
 homepage: https://iogrid.org
 license: Apache-2.0
 
-# The programs need no library and no other program. The switch opens its panel in the browser that is there.
+# The programs need no library and no other program: the switch opens its panel in the browser that is there. Only the step
+# after the installation does: groupadd makes the group, and a small system (Amazon Linux in a container) comes without it.
+overrides:
+  deb:
+    depends:
+      - passwd
+  rpm:
+    depends:
+      - shadow-utils
+
 contents:
   - src: ${IOGRID_BIN}
     dst: /usr/bin/iogrid-vpn
