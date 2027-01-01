@@ -22,7 +22,7 @@ const troubles = {
   month_full: ['Five devices use this month', 'Take one of them off, then this computer can use it.'],
   month_worn_out: ['This month takes no more devices', 'Ten different ones have used it. The next month takes new ones.'],
   taken_off: ['This computer was taken off the month', 'To bring it back, enter the code again.'],
-  // Two of ours: the service does not answer, and the program that has shown this page has ended.
+  // Two of ours: the service does not answer, and the program that has shown this page does not either.
   silent: ['The VPN does not run', 'It starts again by itself. If it stays so, restart the computer.'],
   gone: ['Open “ioGrid VPN” again', 'It is in the list of your programs. The VPN stays as it is.'],
 }
@@ -30,6 +30,8 @@ const troubleOf = (code) => code ? troubles[code] ?? ['That did not work', 'Try 
 
 const vpn = {
   status: null, // the last answer. null: none yet, a refusal, or the service does not run
+  heard: 0, // when that was
+  hasEnded: false, // the program that has shown this page
   places: [],
   here: null,
   isAsking: false, // an order is under way, and a second click would be one too many
@@ -42,13 +44,40 @@ const vpn = {
 
 const pause = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000))
 
-/** One line to the service. "lost": nobody has answered this page itself. */
-async function ask(order) {
+// Once our program has ended, any account of this computer can have its port and answer here. So each answer has to prove
+// that it knows the secret that came with the page (door_linux.go). In a window without a port there is none.
+const bytes = (words) => new TextEncoder().encode(words)
+const secret = $('secret') && crypto.subtle.importKey('raw', bytes($('secret').value), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])
+$('secret')?.remove()
+
+/** What our program answers. null: nobody does, or somebody else. */
+async function call(path, order) {
+  if (vpn.hasEnded) return null
+  const question = crypto.getRandomValues(new Uint32Array(4)).join()
   try {
-    const r = await fetch('ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(order) })
-    if (r.ok) return await r.json()
-  } catch { /* below */ }
-  return { error: 'lost' }
+    const r = await fetch(path, {
+      headers: { 'Iogrid-Question': question, ...order && { 'Content-Type': 'application/json' } },
+      ...order && { method: 'POST', body: JSON.stringify(order) },
+      signal: AbortSignal.timeout(45000), // ours gives up before that
+    })
+    const proof = Uint8Array.from(r.headers.get('Iogrid-Proof')?.match(/../g) ?? [], (two) => parseInt(two, 16))
+    if (r.ok && (!secret || await crypto.subtle.verify('HMAC', await secret, proof, bytes(question)))) return await r.json()
+  } catch (e) {
+    if (e.name === 'TimeoutError') end()
+  }
+  // It may have ended just now, and the VPN with it.
+  if (vpn.status?.state === 'on' && vpn.heard) {
+    vpn.heard = 0
+    show()
+  }
+  return null
+}
+
+/** One line to the service. "lost": our program has not answered. */
+async function ask(order) {
+  // The code is worth a month. It goes only where the right answer has come from this very moment.
+  if (order.code && !await call('ask', { do: 'status' })) return { error: 'lost' }
+  return await call('ask', order) ?? { error: 'lost' }
 }
 
 /** For what may be said twice. When the network changes, as it does here, a browser breaks off what it has just begun. */
@@ -56,17 +85,29 @@ async function askOn(order) {
   let answer
   for (const wait of [0.3, 0.7, 2, 0]) {
     answer = await ask(order)
-    if (answer.error !== 'lost') break
+    if (answer.error !== 'lost' || vpn.hasEnded) return answer
     await pause(wait)
   }
+  end()
   return answer
+}
+
+/** Our program has ended. Whoever is at its port from now on is somebody else, so this page asks nobody any more. */
+function end() {
+  if (vpn.hasEnded) return
+  clearTimeout(next)
+  round++
+  Object.assign(vpn, { hasEnded: true, status: null, refused: 'gone', isAsking: false })
+  $('code').value = ''
+  if ($('home').hidden) open('home')
+  show()
 }
 
 let next = 0, round = 0, silentSince = 0
 
 async function look(order) {
   clearTimeout(next)
-  if (!order && vpn.isAsking) return
+  if (vpn.hasEnded || !order && vpn.isAsking) return
   const mine = ++round
   vpn.isAsking = !!order
   if (order) show()
@@ -76,19 +117,20 @@ async function look(order) {
   vpn.isAsking = false
   take(answer)
   show()
-  if (!document.hidden && vpn.refused !== 'gone') next = setTimeout(look, 1000 * (vpn.status?.state === 'connecting' ? 0.5 : vpn.status ? 1.5 : 2))
+  if (!document.hidden) next = setTimeout(look, 1000 * (vpn.status?.state === 'connecting' ? 0.5 : vpn.status ? 1.5 : 2))
 }
 
 function take(answer) {
   if (!answer.error) {
     silentSince = 0
     vpn.status = answer.state ? answer : null
+    vpn.heard = Date.now()
     vpn.refused = answer.state ? '' : 'broken'
     return
   }
   // What was true before may be over, and nobody reads "on" who is not told so.
   vpn.status = null
-  vpn.refused = answer.error === 'lost' ? 'gone' : answer.error
+  vpn.refused = answer.error
   if (answer.error === 'silent') {
     // It is just starting, or an update puts a new one there. That is no trouble yet.
     silentSince ||= Date.now()
@@ -120,7 +162,7 @@ async function askMonth(...orders) {
     if (answer.error) break
   }
   vpn.month = { isAsking: false, refused: answer.error ?? '', full: answer.devices?.length ? answer.devices : [] }
-  if (!answer.error) vpn.status = answer
+  if (!answer.error) take(answer)
   show()
   look()
 }
@@ -137,6 +179,9 @@ function enter(device) {
 
 // MARK: showing
 
+/** The last answer, while it is one of now. Whoever reads "Protected" relies on it. */
+const fresh = () => Math.abs(Date.now() - vpn.heard) < 5000 ? vpn.status : null
+
 /** The place of the service, or for somebody who has not chosen yet the one that it would take. */
 const now = () => vpn.status?.place ? placeOf(vpn.status.place) : suggested(vpn.places, vpn.here)
 
@@ -146,7 +191,7 @@ const isBare = (s) => s.state === 'connecting' && !s.since && !!s.reason
 function words(s, place) {
   const own = 'This computer is on its own connection'
   switch (s?.state) {
-    case undefined: return [vpn.refused === 'gone' ? 'This page has ended' : vpn.refused ? 'The VPN is off' : 'One moment', '\u00a0']
+    case undefined: return [vpn.hasEnded ? 'This page has ended' : vpn.refused ? 'The VPN is off' : 'One moment', '\u00a0']
     case 'on': return [`You are in ${place.name}`, '']
     case 'failed': return ['The VPN is off', own]
     case 'connecting':
@@ -199,6 +244,7 @@ function showAmounts(s) {
 }
 
 function showTimer() {
+  if (fresh()?.state !== 'on' && !$('safe').hidden) return show()
   const since = Date.parse(vpn.status?.since ?? '')
   if (vpn.status?.state !== 'on' || !since) return text($('timer'), '')
   const s = Math.max(0, Math.floor((Date.now() - since) / 1000)), two = (n) => String(n).padStart(2, '0')
@@ -206,7 +252,7 @@ function showTimer() {
 }
 
 function show() {
-  const s = vpn.status, place = now(), isOn = s?.state === 'on', isGoing = s?.state === 'connecting' || vpn.isAsking
+  const s = fresh(), place = now(), isOn = s?.state === 'on', isGoing = s?.state === 'connecting' || vpn.isAsking
   const [title, under] = words(s, place), code = vpn.refused || s?.reason || ''
   text($('title'), title)
   text($('under'), under)
@@ -217,19 +263,19 @@ function show() {
   button.setAttribute('aria-checked', isOn || s?.state === 'connecting')
   button.setAttribute('aria-disabled', !s || vpn.isAsking)
   button.classList.toggle('none', !s)
-  button.hidden = $('choice').hidden = vpn.refused === 'gone'
+  button.hidden = $('choice').hidden = vpn.hasEnded
   button.classList.toggle('going', isGoing)
   showTrouble($('trouble'), code)
   $('sign-in').hidden = code !== 'sign_in'
   text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? []].filter(Boolean).join('. '))
 
   text($('choice-name'), place?.name ?? 'Choose a place')
-  text($('choice-note'), !place ? '' : s?.place ? place.country : 'Suggested')
+  text($('choice-note'), !place ? '' : vpn.status?.place ? place.country : 'Suggested')
   $('choice-world').toggleAttribute('hidden', !!place)
   $('choice-flag').hidden = !place
   if (place) flag($('choice-flag'), place)
-  showAmounts(s)
-  showMonth(s)
+  showAmounts(vpn.status)
+  showMonth(vpn.status)
   globe.aim({ places: vpn.places, chosen: place, here: vpn.here, isOn, isGoing })
 }
 
@@ -347,10 +393,10 @@ function open(page) {
   ;($('entry').hidden ? $('month').querySelector('.back') : $('code')).focus()
 }
 
-const globe = new Globe($('globe'), (place) => { if (vpn.status && !vpn.isAsking) go(place) })
+const globe = new Globe($('globe'), (place) => { if (fresh() && !vpn.isAsking) go(place) })
 
 $('switch').addEventListener('click', () => {
-  if (!vpn.status || vpn.isAsking) return
+  if (!fresh() || vpn.isAsking) return
   if (vpn.status.state === 'on' || vpn.status.state === 'connecting') look({ do: 'off' })
   else go()
 })
@@ -383,19 +429,19 @@ addEventListener('keydown', (e) => {
 })
 
 /** Nobody asks while nobody looks. A word now and then says that this page is still there, but not for days. */
-const stay = () => fetch('here').then((r) => r.json()).catch(() => null)
 let hiddenSince = Date.now()
-setInterval(() => { if (document.hidden && Date.now() - hiddenSince < 3600e3) stay() }, 25000)
+setInterval(() => { if (document.hidden && Date.now() - hiddenSince < 3600e3) askOn({ do: 'status' }) }, 25000)
 document.addEventListener('visibilitychange', () => {
   globe.show(!document.hidden && !$('home').hidden)
   hiddenSince = Date.now()
-  if (document.hidden) clearTimeout(next)
-  else look()
+  if (document.hidden) return clearTimeout(next)
+  show() // without what has become old meanwhile
+  look()
 })
 setInterval(showTimer, 1000)
 
 globe.show(!document.hidden)
-stay().then((at) => {
+call('here').then((at) => {
   if (at?.north !== undefined) vpn.here = at
   show()
 })

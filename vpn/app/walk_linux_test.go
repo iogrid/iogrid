@@ -1,17 +1,26 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/iogrid/iogrid/vpn/computer"
 )
 
 // TestInABrowser walks through the panel in a real browser, with the keys alone too, and lets a hostile website try what
-// it can. It needs Node, and PANEL_WALK = a folder with playwright, @axe-core/playwright and a copy of walk.mjs.
+// it can. It needs Node, and PANEL_WALK = a folder with playwright, @axe-core/playwright and a copy of walk.mjs and stranger.mjs.
 // The pictures of every state come to lie in the folder "pictures" there.
 func TestInABrowser(t *testing.T) {
 	folder := os.Getenv("PANEL_WALK")
@@ -37,5 +46,88 @@ func TestInABrowser(t *testing.T) {
 	}
 	if !slices.Contains(s.lines, `{"do":"off"}`) {
 		t.Error("the page itself has not reached the service, so this has proved nothing")
+	}
+}
+
+// What a service says that knows of the months too.
+const isOn = `{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","devices":0}`
+
+// stranger is a program of somebody else. It says that the VPN is on, and takes a proof along that it has seen once.
+type stranger struct {
+	isMute bool
+	mu     sync.Mutex
+	proof  string
+	heard  []string
+}
+
+func (s *stranger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	s.heard = append(s.heard, r.Method+" "+r.URL.Path+" "+string(body))
+	proof := s.proof
+	s.mu.Unlock()
+	if s.isMute {
+		<-r.Context().Done()
+		return
+	}
+	w.Header().Set("Iogrid-Proof", proof)
+	_, _ = io.WriteString(w, isOn)
+}
+
+// Once the program has ended, its port is free, and every account of the computer can answer the page that is still open.
+func TestSomebodyElseHasThePort(t *testing.T) {
+	folder := os.Getenv("PANEL_WALK")
+	if folder == "" {
+		t.Skip("PANEL_WALK is not set")
+	}
+	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "month": 0, "hidden": 0, "mute": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			other := &stranger{isMute: name == "mute"}
+			panel := Panel(Computer{Here: pretend().Here, Ask: func(context.Context, []byte) ([]byte, error) { return []byte(isOn), nil }})
+			d := newDoor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if proof := w.Header().Get("Iogrid-Proof"); proof != "" {
+					other.mu.Lock()
+					other.proof = proof
+					other.mu.Unlock()
+				}
+				panel.ServeHTTP(w, r)
+			}))
+			address, err := d.address()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ours := d.server
+			t.Cleanup(func() { _ = ours.Close() })
+			all := http.NewServeMux()
+			all.HandleFunc("/end", func(http.ResponseWriter, *http.Request) {
+				_ = ours.Close()
+				go func() {
+					time.Sleep(wait)
+					for range 1000 {
+						if l, err := net.Listen("tcp4", d.host); err == nil {
+							theirs := &http.Server{Handler: other} //nolint:gosec // a test
+							t.Cleanup(func() { _ = theirs.Close() })
+							_ = theirs.Serve(l)
+							return
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+					t.Error("the port does not get free")
+				}()
+			})
+			all.HandleFunc("/heard", func(w http.ResponseWriter, _ *http.Request) {
+				other.mu.Lock()
+				defer other.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(append([]string{}, other.heard...))
+			})
+			test := httptest.NewServer(all)
+			defer test.Close()
+			c := exec.Command("node", "stranger.mjs", name, address, test.URL)
+			c.Dir, c.Stdout, c.Stderr = folder, os.Stdout, os.Stderr
+			if err := c.Run(); err != nil {
+				t.Error(fmt.Sprintf("%s: %s", name, err))
+			}
+		})
 	}
 }

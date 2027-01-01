@@ -90,7 +90,7 @@ Where there is no package of ours (Arch, Alpine), the program makes itself a ser
 
 The person in front of the computer may switch it, and root. On a computer without a screen also who is in the group `iogrid-vpn`: `sudo usermod -aG iogrid-vpn <name>`, and sign in anew.
 
-**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. So `on` asks first there, and without an answer nothing changes; `iogrid-vpn on --yes` does not ask. Restart the computer to get it back; the VPN is off then.
+**Whoever works on a distant computer over ssh loses that connection when the VPN goes on**, unless both are in the same network: everything else of the computer goes into the tunnel. So `on` asks first when somebody is here over ssh, and without an answer nothing changes. It looks at its own shell, at the connections that stand, and at the sessions of `loginctl`: a shell in tmux was there before its person came back from elsewhere. `iogrid-vpn on --yes` does not ask. Restart the computer to get it back; the VPN is off then.
 
 The table of the Mac is true here too. What is different:
 
@@ -152,7 +152,11 @@ The package brings `iogrid-vpn-app` ([`app/`](./app), [`cmd/iogrid-vpn-app`](./c
 | What it keeps | the last places, in `~/.local/state/iogrid-vpn/places` |
 | After an update | the program that runs takes the new one within a minute, once the panel is closed |
 
-**Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request. Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
+**Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request.
+
+The same the other way round: once the program has ended, its port is free for every account, and a page that is still open must not believe who answers there. So the page gets a secret when it opens, new each time. With each request it sends a random question, and the answer proves (HMAC-SHA256 of the question) that it comes from who has that secret. A page without such an answer says that it has ended, and asks nobody any more; what it showed last is gone after five seconds at most, and the code of a month goes out only right after a proof. What stays: whoever loads the page anew after its program has ended sees what is at the port then. So the page says to open the program again.
+
+Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
 
 ### How a window shows it, without a port
 
@@ -187,10 +191,10 @@ bash test/on-qemu.sh debian                                                 # wi
 bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
 ```
 
-[`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. In a folder with `npm install playwright @axe-core/playwright` and a copy of it:
+[`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. [`app/stranger.mjs`](./app/stranger.mjs) lets somebody else take the port. In a folder with `npm install playwright @axe-core/playwright` and a copy of both:
 
 ```
-PANEL_WALK=<that folder> go test -run TestInABrowser ./app
+PANEL_WALK=<that folder> go test -run 'TestInABrowser|TestSomebodyElse' ./app
 ```
 
 ## Windows
