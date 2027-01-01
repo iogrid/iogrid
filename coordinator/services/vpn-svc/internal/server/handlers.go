@@ -389,6 +389,11 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 	if session.TerminatedAt == nil && (session.ExpiresAt == nil || time.Now().Before(*session.ExpiresAt)) {
 		candidates, _ = h.st.GetProviderCandidates(r.Context(), session.CurrentProvider)
 	}
+	first, computer, key := session.PrimaryProvider.String(), session.CurrentProvider.String(), session.ProviderWgPublicKey
+	if session.ThroughHome {
+		// A guest is not told whose home it is.
+		first, computer, key, candidates = "", "", "", nil
+	}
 	// quota_state (#573): compute against the customer's month-to-date
 	// bytes total. GET has no API key, so we can't ask billing-svc for
 	// the tier — we default to free-tier semantics, which is the
@@ -401,15 +406,15 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"session_id":             session.ID.String(),
 		"customer_id":            session.CustomerID.String(),
 		"region":                 session.Region,
-		"primary_provider_id":    session.PrimaryProvider.String(),
-		"current_provider_id":    session.CurrentProvider.String(),
+		"primary_provider_id":    first,
+		"current_provider_id":    computer,
 		"state":                  session.State.String(),
 		"bytes_in":               session.BytesIn,
 		"bytes_out":              session.BytesOut,
 		"created_at":             session.CreatedAt,
 		"last_activity_at":       session.LastActivityAt,
-		"provider_id":            session.CurrentProvider.String(),
-		"provider_wg_public_key": session.ProviderWgPublicKey,
+		"provider_id":            computer,
+		"provider_wg_public_key": key,
 		"customer_wg_public_key": session.CustomerWgPublicKey,
 		// #738: surface the per-session tunnel-inner IP here too so the
 		// mobile app can re-fetch it post-connect (issue option b — the
@@ -1291,10 +1296,14 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 		if s.TerminatedAt != nil {
 			continue
 		}
+		computer := s.CurrentProvider.String()
+		if s.ThroughHome {
+			computer = ""
+		}
 		out = append(out, map[string]interface{}{
 			"session_id":          s.ID.String(),
 			"region":              s.Region,
-			"current_provider_id": s.CurrentProvider.String(),
+			"current_provider_id": computer,
 			"state":               s.State.String(),
 			"bytes_in":            s.BytesIn,
 			"bytes_out":           s.BytesOut,
@@ -1451,6 +1460,58 @@ func (h *RequestMobileSession) refused(r *http.Request, region, why string) {
 	}
 }
 
+// letIn says which customer asks, and whether they may connect now: the key counts, nobody has stopped them, and their
+// share is not used up. byMonth: only a paid month lets them in. When ok is false it has answered.
+func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req *requestMobileSessionReq) (customer uuid.UUID, quota pb.QuotaState, byMonth, ok bool) {
+	if req.APIKey == "" {
+		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
+		respondError(w, http.StatusUnauthorized, "api_key required")
+		return customer, quota, false, false
+	}
+	key, vErr := h.validator.Validate(from(r), req.APIKey)
+	if vErr != nil && !errors.Is(vErr, errInvalidKey) {
+		why := store.RefusedFault
+		if _, ok := isStopped(vErr); ok {
+			why = store.RefusedStopped
+		} else if errors.Is(vErr, errTooManyNew) {
+			why = store.RefusedTooManyNew
+		}
+		h.refused(r, req.Region, why)
+		respondFault(w, r, vErr)
+		return customer, quota, false, false
+	}
+	if vErr != nil {
+		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
+		claimed, _ := uuid.Parse(req.CustomerID)
+		h.logger.Warn("mobile session: api key rejected",
+			someone(claimed),
+			slog.String("error", vErr.Error()))
+		respondError(w, http.StatusUnauthorized, "invalid api_key")
+		return customer, quota, false, false
+	}
+	// The customer decides whose earlier sessions are ended below, so
+	// it has to come from the key, never from the request body.
+	customer, vErr = uuid.Parse(key.Customer)
+	if vErr != nil {
+		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
+		h.logger.Warn("mobile session: api key has no customer")
+		respondError(w, http.StatusUnauthorized, "invalid api_key")
+		return customer, quota, false, false
+	}
+
+	var used uint64
+	if used, quota, vErr = share(r.Context(), h.st, customer, key.Tier); vErr != nil {
+		h.logger.Warn("mobile session: nobody knows how much of the free share is used, so it is not asked",
+			slog.String("error", vErr.Error()))
+	}
+	if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
+		h.refused(r, req.Region, store.RefusedShareUsed)
+		respondShareUsed(w, used)
+		return customer, quota, false, false
+	}
+	return customer, quota, letInByAMonth(used, quota), true
+}
+
 // Handle implements http.Handler for RequestMobileSession.
 func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	req := &requestMobileSessionReq{}
@@ -1495,52 +1556,10 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// Optional API-key validation (#531 parity with the legacy handler).
 	quota, byMonth := pb.QuotaState_QUOTA_STATE_OK, false
 	if h.validator != nil {
-		if req.APIKey == "" {
-			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
-			respondError(w, http.StatusUnauthorized, "api_key required")
+		var ok bool
+		if customerUUID, quota, byMonth, ok = h.letIn(w, r, req); !ok {
 			return
 		}
-		key, vErr := h.validator.Validate(from(r), req.APIKey)
-		if vErr != nil && !errors.Is(vErr, errInvalidKey) {
-			why := store.RefusedFault
-			if _, ok := isStopped(vErr); ok {
-				why = store.RefusedStopped
-			} else if errors.Is(vErr, errTooManyNew) {
-				why = store.RefusedTooManyNew
-			}
-			h.refused(r, req.Region, why)
-			respondFault(w, r, vErr)
-			return
-		}
-		if vErr != nil {
-			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
-			h.logger.Warn("mobile session: api key rejected",
-				someone(customerUUID),
-				slog.String("error", vErr.Error()))
-			respondError(w, http.StatusUnauthorized, "invalid api_key")
-			return
-		}
-		// The customer decides whose earlier sessions are ended below, so
-		// it has to come from the key, never from the request body.
-		customerUUID, vErr = uuid.Parse(key.Customer)
-		if vErr != nil {
-			MobileSessionRequests.WithLabelValues("unauthorized").Inc()
-			h.logger.Warn("mobile session: api key has no customer")
-			respondError(w, http.StatusUnauthorized, "invalid api_key")
-			return
-		}
-
-		var used uint64
-		if used, quota, vErr = share(r.Context(), h.st, customerUUID, key.Tier); vErr != nil {
-			h.logger.Warn("mobile session: nobody knows how much of the free share is used, so it is not asked",
-				slog.String("error", vErr.Error()))
-		}
-		if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
-			h.refused(r, req.Region, store.RefusedShareUsed)
-			respondShareUsed(w, used)
-			return
-		}
-		byMonth = letInByAMonth(used, quota)
 	}
 
 	// payment_authorization is captured opaquely. Track 5 (#596) will

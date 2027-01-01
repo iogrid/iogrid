@@ -24,6 +24,7 @@ import (
 type books struct {
 	customer          uuid.UUID
 	known, found      bool
+	guests, over      []string
 	noBilling, noBase error
 	did               []string
 }
@@ -33,9 +34,9 @@ func (b *books) Delete(_ context.Context, number string) (uuid.UUID, bool, error
 	return b.customer, b.known, b.noBilling
 }
 
-func (b *books) Erase(_ context.Context, customer uuid.UUID) (bool, error) {
+func (b *books) Erase(_ context.Context, customer uuid.UUID) (bool, []string, error) {
 	b.did = append(b.did, "customer "+customer.String())
-	return b.found, b.noBase
+	return b.found, b.guests, b.noBase
 }
 
 const aNumber = "1234567890123456"
@@ -49,7 +50,7 @@ func TestForget_ANumber(t *testing.T) {
 		b = now
 		b.customer = ann
 		r := chi.NewRouter()
-		if err := MountGuarded(r, st, slog.New(slog.DiscardHandler), nil, nil, Access{ServiceToken: svcToken, Numbers: b, Eraser: b, Stops: stops}); err != nil {
+		if err := MountGuarded(r, st, slog.New(slog.DiscardHandler), nil, nil, Access{ServiceToken: svcToken, Numbers: b, Eraser: b, Stops: stops, Homes: &Homes{Over: func(s []string) { b.over = append(b.over, s...) }}}); err != nil {
 			t.Fatal(err)
 		}
 		w := httptest.NewRecorder()
@@ -75,6 +76,11 @@ func TestForget_ANumber(t *testing.T) {
 		if want := []string{"number " + aNumber, "customer " + ann.String()}; !slices.Equal(b.did, want) {
 			t.Errorf("it did %v, want %v", b.did, want)
 		}
+	}
+
+	// He goes out through somebody's home: it has to hear that at once, also when the rest cannot be told him.
+	if code, body := ask(mine, &books{known: true, found: true, guests: []string{"a", "b"}}); code != http.StatusOK || !slices.Equal(b.over, b.guests) {
+		t.Errorf("a guest: %d %s, and %v are over", code, body, b.over)
 	}
 
 	// Nobody hears that it is done before both are.

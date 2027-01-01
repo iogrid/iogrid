@@ -37,7 +37,7 @@ func TestTheDirectWayIsInNoTrace(t *testing.T) {
 	defer pool.Close()
 	t.Setenv("PROVIDERS_SVC_URL", "http://127.0.0.1:1")
 	t.Setenv("VPN_DIRECT", "on")
-	mount, err := buildDirect(pool, "a-service-token-that-is-long-enough", slog.Default())
+	mount, _, err := buildDirect(pool, "a-service-token-that-is-long-enough", nil, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,9 +95,12 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 	}
 	defer pool.Close()
 	t.Setenv("PROVIDERS_SVC_URL", "http://127.0.0.1:1")
+	counts := prometheus.DefaultRegisterer
+	defer func() { prometheus.DefaultRegisterer = counts }()
 	code := func(method, path string) int {
 		t.Helper()
-		mount, err := buildDirect(pool, token, slog.Default())
+		prometheus.DefaultRegisterer = prometheus.NewRegistry() // each name may stand there once
+		mount, _, err := buildDirect(pool, token, nil, slog.Default())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +125,7 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 		}
 	}
 	// Without a database none was ever kept. That is an answer: with a refusal an account could never go.
-	mount, err := buildDirect(nil, token, slog.Default())
+	mount, _, err := buildDirect(nil, token, nil, slog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,18 +140,36 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 	for _, wrong := range []struct{ name, value, says string }{
 		{"VPN_DIRECT", "yes", "neither on nor off"},
 		{"VPN_NOT_OFFERED_IN", "France", "no country code"},
+		{"VPN_HOMES", "yes", "neither on nor off"},
+		{"VPN_HOMES", "on", "VPN_DIRECT must be on as well"},
 	} {
 		t.Run(wrong.name, func(t *testing.T) {
 			t.Setenv(wrong.name, wrong.value)
-			if _, err := buildDirect(pool, token, slog.Default()); err == nil || !strings.Contains(err.Error(), wrong.says) {
+			if _, _, err := buildDirect(pool, token, nil, slog.Default()); err == nil || !strings.Contains(err.Error(), wrong.says) {
 				t.Errorf("%s=%s: %v", wrong.name, wrong.value, err)
 			}
 		})
 	}
 	t.Setenv("VPN_DIRECT", "on")
+	prometheus.DefaultRegisterer = prometheus.NewRegistry()
+	if _, homes, err := buildDirect(pool, token, nil, slog.Default()); homes != nil || err != nil {
+		t.Errorf("somebody can go out through a home that is not theirs, and nobody has switched that on: %v", err)
+	}
+	const noGuests = account + "/homes/one/guests"
+	if got := code("DELETE", noGuests); got != http.StatusNotFound {
+		t.Errorf("the homes of others are off: %d", got)
+	}
+	t.Setenv("VPN_HOMES", "on")
+	prometheus.DefaultRegisterer = prometheus.NewRegistry()
+	if _, homes, err := buildDirect(pool, token, nil, slog.Default()); homes == nil || homes.Pick == nil || homes.Add == nil || homes.Over == nil || err != nil {
+		t.Errorf("the homes of others are on: %+v, %v", homes, err)
+	}
+	if got := code("DELETE", noGuests); got != http.StatusUnauthorized {
+		t.Errorf("the homes of others are on: %d", got)
+	}
 	for what, build := range map[string]func() error{
-		"no database": func() error { _, err := buildDirect(nil, token, slog.Default()); return err },
-		"no token":    func() error { _, err := buildDirect(pool, "", slog.Default()); return err },
+		"no database": func() error { _, _, err := buildDirect(nil, token, nil, slog.Default()); return err },
+		"no token":    func() error { _, _, err := buildDirect(pool, "", nil, slog.Default()); return err },
 	} {
 		if err := build(); err == nil || !strings.Contains(err.Error(), "must be set") {
 			t.Errorf("%s: %v", what, err)

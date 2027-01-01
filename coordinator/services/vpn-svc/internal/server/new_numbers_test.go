@@ -185,7 +185,7 @@ func TestNewNumbers_APaidMonthIsNotCountedForItsNetwork(t *testing.T) {
 	for range most {
 		want("the other network has them all left", other, unpaid, http.StatusNotFound, "not paid")
 	}
-	for range most - 5 {
+	for range 20 - 5 {
 		want("more devices than a month has places", other, aSecret, http.StatusConflict, codeMonthFull)
 	}
 	want("numbers without end", other, aSecret, http.StatusServiceUnavailable, CodeTooManyNew)
@@ -211,6 +211,33 @@ func TestNewNumbers_OnlyWhatIsMadeCounts(t *testing.T) {
 	for n := range 2 {
 		if _, err := v.Validate(from(r.WithContext(gone)), fmt.Sprintf("%016d", n)); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if _, err := v.Validate(from(r), aNumber); !errors.Is(err, errTooManyNew) {
+		t.Errorf("one more than two: %v", err)
+	}
+}
+
+// slowBook is billing-svc on a day when it answers too late: nobody knows whether the number is written in.
+type slowBook struct {
+	billingv1connect.UnimplementedApiKeyServiceHandler
+}
+
+func (slowBook) RegisterConsumerAccount(ctx context.Context, _ *connect.Request[billingv1.RegisterConsumerAccountRequest]) (*connect.Response[billingv1.RegisterConsumerAccountResponse], error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Whoever makes billing-svc slow gets no numbers that are not counted.
+func TestNewNumbers_ALateAnswerCounts(t *testing.T) {
+	_, h := billingv1connect.NewApiKeyServiceHandler(slowBook{})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	v := NewConsumerRegisteringValidator(&numberBook{}, srv.URL, &http.Client{Timeout: 100 * time.Millisecond}, 2)
+	r := cameFrom(edge, "203.0.113.7")
+	for range 2 {
+		if _, err := v.Validate(from(r), aNumber); err == nil || errors.Is(err, errTooManyNew) {
+			t.Fatalf("an answer that is too late: %v", err)
 		}
 	}
 	if _, err := v.Validate(from(r), aNumber); !errors.Is(err, errTooManyNew) {

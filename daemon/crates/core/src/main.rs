@@ -8,8 +8,9 @@
 //!    identity bundle, then exit. The code comes from `IOGRID_PAIR_CODE` or
 //!    the standard input.
 //!  * `iogridd status`            — is it up and paired? The exit code says it.
-//!  * `iogridd [options] configure` — store the options in config.toml, and with
-//!    `--own-devices yes` let the owner's own iPhone out through this computer.
+//!  * `iogridd [options] configure` — store the options in config.toml, with
+//!    `--own-devices yes` let the owner's own iPhone out through this computer, and with
+//!    `--share-my-internet yes` other people at the VPN.
 //!  * `iogridd ios-image`         — make, fetch, list and delete the images for
 //!    iOS builds on this Mac.
 //!  * `iogridd signing-key`       — print the public key for the results of iOS
@@ -39,6 +40,7 @@ use clap::{Parser, Subcommand};
 use iogrid_core::container;
 use iogrid_core::ios_image::{self, ImageCmd};
 use iogrid_core::pair::{refusal, run_pair};
+use iogrid_core::sharing::{self, Senses, Wish};
 use iogrid_core::status::{self, Health};
 use iogrid_core::{init_tracing, DaemonConfig, Supervisor};
 use iogrid_line::own_devices;
@@ -163,6 +165,36 @@ struct Cli {
     command: Option<Cmd>,
 }
 
+/// "Share my internet". Only here and in the browser on this computer, so that no start of the program and no website
+/// can switch it on.
+#[derive(clap::Args, Clone, Copy)]
+struct ShareArgs {
+    /// Whether people at ioGrid's VPN go into the internet through this computer (yes or no). Normally not. Before a
+    /// yes you read what it means. Both count at once.
+    #[arg(long, value_parser = BoolishValueParser::new())]
+    share_my_internet: Option<bool>,
+    /// How fast they are, all of them together, in Mbit/s. Normally 20.
+    #[arg(long, value_name = "MBIT")]
+    share_speed: Option<u32>,
+    /// How much they use in a month at most, in GB. Normally 100.
+    #[arg(long, value_name = "GB")]
+    share_month: Option<u32>,
+    /// How many of them may be here at the same time. Normally 5.
+    #[arg(long, value_name = "NUMBER")]
+    share_people: Option<u32>,
+}
+
+impl ShareArgs {
+    fn wish(self) -> Wish {
+        Wish {
+            share: self.share_my_internet,
+            mbits: self.share_speed,
+            month_gb: self.share_month,
+            guests: self.share_people,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Run the daemon in the foreground until it is stopped.
@@ -221,6 +253,8 @@ enum Cmd {
         /// the internet. Only here and in the browser on this Mac. Counts from the next phone on.
         #[arg(long, value_parser = BoolishValueParser::new())]
         demo_direct: Option<bool>,
+        #[command(flatten)]
+        share: ShareArgs,
     },
     /// Print an operator-pasteable diagnostic bundle: state-dir contents,
     /// config snapshot, pair status, bearer presence, recent log tail,
@@ -592,6 +626,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             ai_models,
             own_devices,
             demo_direct,
+            share,
         }) => {
             #[cfg(target_os = "linux")]
             let share_connection = if container::is_here() {
@@ -603,6 +638,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
             };
             if let Some(yes) = own_devices {
                 println!("{}", let_own_devices(&state_dir, yes)?);
+            }
+            let wish = share.wish();
+            if wish != Wish::default() {
+                let words = share_my_internet(&state_dir, wish, &sharing::System, ask_for_yes)?;
+                println!("{words}");
             }
             run_configure(
                 &state_dir,
@@ -1016,9 +1056,9 @@ fn apply_cli_settings(config: &mut DaemonConfig, cli: &Cli) {
     }
 }
 
-/// The owner's word about their own devices. Only the program that is connected with an account hears
-/// it: in another folder it would be a yes, or a no, that nobody hears.
-fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
+/// The settings of the program that is connected with an account. Only that one hears a word of the owner: in
+/// another folder it would be a yes, or a no, that nobody hears.
+fn connected(state_dir: &Path) -> Result<DaemonConfig> {
     let folder = state_dir.display();
     if let Err(e) = std::fs::read(state_dir.join("key.pem")) {
         anyhow::ensure!(
@@ -1044,7 +1084,14 @@ fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
         },
         config.web_url
     );
-    own_devices::choose(state_dir, yes).with_context(|| format!("write into {folder}"))?;
+    Ok(config)
+}
+
+/// The owner's word about their own devices.
+fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
+    let config = connected(state_dir)?;
+    own_devices::choose(state_dir, yes)
+        .with_context(|| format!("write into {}", state_dir.display()))?;
     Ok(if yes {
         format!(
             "Your own devices may go into the internet through this computer. Websites then see the internet \
@@ -1054,6 +1101,60 @@ fn let_own_devices(state_dir: &Path, yes: bool) -> Result<String> {
     } else {
         "None of your devices goes into the internet through this computer any more.".into()
     })
+}
+
+/// The owner's word about "Share my internet" (docs/adr/0033). Before a yes stands what it means, and it is asked for
+/// once more.
+fn share_my_internet(
+    state_dir: &Path,
+    wish: Wish,
+    senses: &dyn Senses,
+    ask: impl FnOnce(&str) -> std::io::Result<String>,
+) -> Result<String> {
+    let config = connected(state_dir)?;
+    let limits = wish.limits(state_dir);
+    if wish.share == Some(true) {
+        let means = sharing::means(limits).map(|line| format!("  - {line}\n"));
+        let question = format!(
+            "To share your internet means:\n\n{}\nType yes if you want that: ",
+            means.concat()
+        );
+        let answer = ask(&question)?;
+        anyhow::ensure!(
+            answer.trim().eq_ignore_ascii_case("yes"),
+            "You have not said yes, so nothing was changed"
+        );
+    }
+    wish.does(state_dir, senses).map_err(anyhow::Error::msg)?;
+    Ok(match wish.share {
+        Some(true) => format!(
+            "People at the VPN may go into the internet through this computer. How it stands: iogridd status, or {}/macs. \
+             To stop it: iogridd configure --share-my-internet no",
+            config.web_url
+        ),
+        Some(false) => {
+            "Nobody else goes into the internet through this computer any more.".into()
+        }
+        None => format!(
+            "People at the VPN get at most {} Mbit/s and {} GB in a month, and {} of them may be here at the same time. \
+             {}",
+            limits.mbits,
+            limits.month_gb,
+            limits.guests,
+            if sharing::chosen(state_dir) {
+                "That counts at once."
+            } else {
+                "Nobody is here before you say yes: iogridd configure --share-my-internet yes"
+            }
+        ),
+    })
+}
+
+fn ask_for_yes(question: &str) -> std::io::Result<String> {
+    eprint!("{question}");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line)
 }
 
 /// Keep the settings for every later start, so that an update or a restart
@@ -1982,6 +2083,20 @@ mod cli_tests {
         }
     }
 
+    /// A computer that is connected with an account has its state there.
+    fn paired(state: &Path) {
+        let mut config = DaemonConfig::load_or_init(state).unwrap();
+        config.provider_id = "a-machine".into();
+        config.save().unwrap();
+        let pem = |kind| format!("-----BEGIN {kind}-----\nx\n-----END {kind}-----\n");
+        iogrid_transport::identity::IdentityBundle {
+            cert_pem: pem("CERTIFICATE").into_bytes(),
+            key_pem: pem("PRIVATE KEY").into_bytes(),
+        }
+        .save(state)
+        .unwrap();
+    }
+
     /// The yes at a computer without an icon: Windows and Linux, and a Mac in its Terminal.
     #[test]
     fn the_own_devices_are_let_out_only_where_somebody_hears_it() {
@@ -2006,17 +2121,9 @@ mod cli_tests {
         }
         assert!(!state.exists(), "it leaves something in a wrong folder");
 
-        let mut config = DaemonConfig::load_or_init(&state).unwrap();
+        DaemonConfig::load_or_init(&state).unwrap();
         assert!(let_own_devices(&state, true).is_err() && !own_devices::chosen(&state));
-        config.provider_id = "a-machine".into();
-        config.save().unwrap();
-        let pem = |kind| format!("-----BEGIN {kind}-----\nx\n-----END {kind}-----\n");
-        iogrid_transport::identity::IdentityBundle {
-            cert_pem: pem("CERTIFICATE").into_bytes(),
-            key_pem: pem("PRIVATE KEY").into_bytes(),
-        }
-        .save(&state)
-        .unwrap();
+        paired(&state);
         for yes in [true, true, false, false] {
             let words = let_own_devices(&state, yes).unwrap();
             assert_eq!(own_devices::chosen(&state), yes);
@@ -2027,6 +2134,87 @@ mod cli_tests {
         let cli = Cli::try_parse_from(["iogridd", "--keep-awake", "1", "configure"]).unwrap();
         run_configure(&state, &cli, None, None, None, None, None).unwrap();
         assert!(own_devices::chosen(&state));
+    }
+
+    #[test]
+    fn nobody_shares_before_they_have_read_what_it_means() {
+        let said = |all: &[&str]| match Cli::try_parse_from(all).map(|cli| cli.command) {
+            Ok(Some(Cmd::Configure { share, .. })) => share.wish(),
+            _ => panic!("another command"),
+        };
+        assert_eq!(said(&["iogridd", "configure"]), Wish::default());
+        let all = [
+            "iogridd",
+            "configure",
+            "--share-my-internet",
+            "yes",
+            "--share-speed",
+            "50",
+            "--share-month",
+            "300",
+            "--share-people",
+            "2",
+        ];
+        let wish = said(&all);
+        let (share, mbits, month_gb, guests) = (Some(true), Some(50), Some(300), Some(2));
+        assert_eq!(
+            wish,
+            Wish {
+                share,
+                mbits,
+                month_gb,
+                guests
+            }
+        );
+
+        struct AtHome;
+        impl Senses for AtHome {
+            fn address(&self) -> Option<std::net::IpAddr> {
+                None
+            }
+            fn look(&self) -> sharing::Here {
+                sharing::Here {
+                    network: sharing::Network::Router("a4:2b:b0:01:02:03".into()),
+                    battery: false,
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let asks_nobody = |_: &str| -> std::io::Result<String> { panic!("it asks") };
+        let why = share_my_internet(&state, wish, &AtHome, asks_nobody).unwrap_err();
+        assert!(
+            why.to_string().contains("connect this computer first"),
+            "{why}"
+        );
+        paired(&state);
+
+        for no in ["", "no\n", "y es\n"] {
+            assert!(share_my_internet(&state, wish, &AtHome, |_| Ok(no.into())).is_err());
+            assert!(!sharing::chosen(&state), "{no:?} is no yes");
+            assert_eq!(sharing::Limits::read(&state), sharing::Limits::default());
+        }
+        let yes = |question: &str| {
+            assert!(question.contains("at most 50 Mbit/s and 300 GB in a month"));
+            Ok("Yes\r\n".into())
+        };
+        share_my_internet(&state, wish, &AtHome, yes).unwrap();
+        assert!(sharing::chosen(&state));
+        let limits = Wish {
+            mbits: Some(10),
+            ..Wish::default()
+        };
+        let words = share_my_internet(&state, limits, &AtHome, asks_nobody).unwrap();
+        assert!(words.contains("10 Mbit/s and 300 GB") && words.contains("at once"));
+        assert!(sharing::chosen(&state), "a limit is no word about the yes");
+        let no = Wish {
+            share: Some(false),
+            ..Wish::default()
+        };
+        share_my_internet(&state, no, &AtHome, asks_nobody).unwrap();
+        assert!(!sharing::chosen(&state));
+        let words = share_my_internet(&state, limits, &AtHome, asks_nobody).unwrap();
+        assert!(words.contains("before you say yes"), "{words}");
     }
 
     #[test]

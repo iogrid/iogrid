@@ -27,7 +27,7 @@ const steps = (looked: boolean) =>
   looked ? ["Connected", "ioGrid has looked at it", "It gets ready", "It earns"] : ["Connected", "It gets ready", "ioGrid looks at it, a day at most", "It earns"];
 
 /** One Mac: what it does now, what it earned, what it may do, and all that its owner can do with it from any device. */
-export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses: Pauses; switches: boolean; others: boolean }) {
+export function OneMac({ mac, pauses, switches, version, others }: { mac: HomeMac; pauses: Pauses; switches: boolean; version: string; others: boolean }) {
   const { earnings, again } = useWallet();
   const says = macSays(mac);
   const on = earns(mac);
@@ -51,7 +51,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
         {mac.doing ? <Doing name={mac.name} {...mac.doing} /> : null}
         {fresh && !(mac.state === "prepares" && mac.adds) ? <Steps steps={steps(looked)} now={mac.state === "prepares" && !looked ? 1 : 2} /> : null}
         {mac.state === "checked" && ask ? (
-          <AskUs mac={mac} switches={switches} again={again} />
+          <AskUs mac={mac} version={version} again={again} />
         ) : mac.state === "silent" || mac.state === "off" ? (
           <div className="row acts1">
             {mac.state === "silent" ? <LookAgain again={again} /> : <ButtonLink href="#on" plain>How to switch it on</ButtonLink>}
@@ -64,13 +64,13 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
       {mac.state === "silent" ? <WhatToDo mac={mac} /> : null}
       <NewVersion mac={mac} switches={switches} again={again} />
       {/* Whoever asks us to look at it accepts them with that. */}
-      {ask ? null : <NewTerms macs={[mac]} switches={switches} />}
+      {ask ? null : <NewTerms macs={[mac]} version={version} />}
       {ask && mac.state !== "checked" ? (
         <Section>
           <div className="card">
             <h2 className="h3">Let us look at it.</h2>
             <p className="soft">Phones and private apps come only to a Mac that ioGrid has looked at. Ask now, and it is done when the Mac is ready. The answer comes here within a day.</p>
-            <AskUs mac={mac} switches={switches} again={again} />
+            <AskUs mac={mac} version={version} again={again} />
           </div>
         </Section>
       ) : null}
@@ -92,7 +92,7 @@ export function OneMac({ mac, pauses, switches, others }: { mac: HomeMac; pauses
           {never(mac) ? null : <WhenNot mac={mac} />}
         </div>
       </Section>
-      <ThisMac mac={mac} switches={switches} again={again} others={others} />
+      <ThisMac mac={mac} version={version} again={again} others={others} />
       <Foot />
     </main>
   );
@@ -216,7 +216,7 @@ function WhenNot({ mac }: { mac: HomeMac }) {
 }
 
 /** What it is, its versions, what it reports, and the way to take it out. */
-function ThisMac({ mac, switches, again, others }: { mac: HomeMac; switches: boolean; again: () => void; others: boolean }) {
+function ThisMac({ mac, version, again, others }: { mac: HomeMac; version: string; again: () => void; others: boolean }) {
   const say = useSay();
   const router = useRouter();
   const [out, setOut] = React.useState(false);
@@ -283,7 +283,7 @@ function ThisMac({ mac, switches, again, others }: { mac: HomeMac; switches: boo
         }}
         onClose={() => setOut(false)}
       />
-      <Agreed mac={mac} switches={switches} />
+      <Agreed mac={mac} version={version} />
     </Section>
   );
 }

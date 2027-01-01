@@ -3,8 +3,10 @@ import type { Route } from "next";
 import * as React from "react";
 
 import { ButtonLink, Out, Row, Rows } from "@/design";
-import { MAX_DAY, SOON, SOON_KEYS, TEST_MONEY, type SoonKey, VPN } from "@/content/products";
-import { androidVpnDownloadUrl, macVpnDownloadUrl } from "@/lib/hosts";
+import { MAX_DAY, SOON, TEST_MONEY, VPN } from "@/content/products";
+import { androidVpnDownloadUrl, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { notOpenYet, whatComes } from "@/lib/soon";
+import { all } from "@/lib/vpn";
 import { PriceBox } from "./price-box";
 
 const HOW = "https://github.com/iogrid/iogrid/blob/main/docs/how-to";
@@ -50,8 +52,8 @@ export const WhatAPhoneCosts = ({ page }: { page?: boolean }) => (
 /** What is not open yet, and "Tell me when". */
 export const SoonRows = () => (
   <Rows>
-    {SOON_KEYS.map((key: SoonKey) => (
-      <Row key={key} title={SOON[key].name} more={SOON[key].what}>
+    {notOpenYet().map((key) => (
+      <Row key={key} title={SOON[key].name} more={whatComes(key)}>
         <ButtonLink href={`/soon/${key}`} look="line" small about={SOON[key].opens}>
           Tell me when
         </ButtonLink>
@@ -60,17 +62,13 @@ export const SoonRows = () => (
   </Rows>
 );
 
-const all = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
-/** Besides the iPhone, and without an invitation. */
-const withVpn = () => [macVpnDownloadUrl() && "Mac", androidVpnDownloadUrl() && "Android phone", "Linux"].filter(Boolean);
-
 export const WhatWorksToday = ({ page }: { page?: boolean }) => (
   <section className="sec">
     <div className="two">
       <div>
         <Title page={page}>What works today</Title>
         <Rows>
-          <Row mark="in" title={`The VPN on your ${all(["iPhone", ...withVpn()])}`} more={`Online from another country. ${VPN.freeGB} GB a month are free on each device.`}>
+          <Row mark="in" title={`The VPN on your ${all(["iPhone", macVpnDownloadUrl() && "Mac", windowsVpnDownloadUrl() && "Windows PC", androidVpnDownloadUrl() && "Android phone", "Linux"])}`} more={`Online from another country. ${VPN.freeGB} GB a month are free on each device.`}>
             {page ? (
               <Link className="txt" href={VPN.page as Route}>
                 See it
@@ -87,7 +85,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
           <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more, or 8 GB for Android phones alone." />
         </Rows>
         <p className="soft small" style={{ marginTop: 16 }}>
-          The VPN on {all(withVpn().map((name) => (name === "Mac" ? "a Mac" : name === "Linux" ? name : `an ${name}`)))} is open for everybody, the rest is by invitation. {TEST_MONEY}
+          The VPN on {all([macVpnDownloadUrl() && "a Mac", windowsVpnDownloadUrl() && "Windows", androidVpnDownloadUrl() && "an Android phone", "Linux"])} is open for everybody, the rest is by invitation. {TEST_MONEY}
         </p>
       </div>
       <div>

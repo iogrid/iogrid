@@ -104,7 +104,7 @@ func (p *Postgres) GetSession(ctx context.Context, sessionID uuid.UUID) (*Sessio
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind, through_home
 		FROM vpn_sessions
 		WHERE id = $1
 	`
@@ -155,7 +155,7 @@ func (p *Postgres) ListActiveSessionsByRegion(ctx context.Context, region string
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind, through_home
 		FROM vpn_sessions
 		WHERE region = $1 AND terminated_at IS NULL
 		ORDER BY created_at DESC
@@ -186,7 +186,7 @@ func (p *Postgres) ListSessionsByCustomer(ctx context.Context, customerID uuid.U
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind, through_home
 		FROM vpn_sessions
 		WHERE customer_id = $1
 		ORDER BY created_at DESC
@@ -728,7 +728,7 @@ func (p *Postgres) ListAssignedSessions(ctx context.Context, providerID uuid.UUI
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind, through_home
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -776,7 +776,7 @@ func (p *Postgres) ListBoundSessions(ctx context.Context, providerID uuid.UUID) 
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind, through_home
 		FROM vpn_sessions
 		WHERE current_provider_id = $1
 		  AND terminated_at IS NULL
@@ -859,7 +859,7 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 		       created_at, terminated_at, last_activity_at, exit_reason,
 		       COALESCE(provider_wg_public_key, ''), COALESCE(customer_wg_public_key, ''),
 		       billed_at, COALESCE(host(inner_ip), ''), payment_authorization, expires_at,
-		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind
+		       COALESCE(mlkem768_key, ''), mlkem768, asked_kind, through_home
 		FROM vpn_sessions
 		WHERE terminated_at IS NOT NULL AND billed_at IS NULL
 		ORDER BY terminated_at ASC
@@ -954,6 +954,7 @@ func (p *Postgres) scanSession(row interface {
 		&session.SecondKeyAsk,
 		&session.HasSecondKey,
 		&session.AskedKind,
+		&session.ThroughHome,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("scan session: %w", orWord(err, ErrNotFound))

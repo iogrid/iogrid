@@ -116,18 +116,20 @@ func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 func TestConsumerRegistering_TooManyNewIsNoUsedShare(t *testing.T) {
 	st := &failingStore{Memory: store.NewMemory().(*store.Memory)}
 	r := chi.NewRouter()
-	if err := Mount(r, st, slog.New(slog.DiscardHandler), &scriptedValidator{results: []error{errTooManyNew}}, nil); err != nil {
+	v := &scriptedValidator{results: []error{errTooManyNew}}
+	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil); err != nil {
 		t.Fatal(err)
 	}
+	MountHomes(r, st, v, Homes{}, slog.New(slog.DiscardHandler))
 	id := uuid.NewString()
-	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile"} {
+	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile", pathHomeSession} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"customer_id":"`+id+`","region":"auto","client_public_key":"`+aPhoneKey+`","api_key":"`+aNumber+`"}`)))
 		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"too_many_new"`) || !strings.Contains(w.Body.String(), "please try again in a few minutes") {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
-	if !slices.Equal(st.refused, []string{"auto " + store.RefusedTooManyNew}) {
+	if !slices.Equal(st.refused, []string{"auto " + store.RefusedTooManyNew, "auto " + store.RefusedTooManyNew}) {
 		t.Errorf("counted: %v", st.refused)
 	}
 }

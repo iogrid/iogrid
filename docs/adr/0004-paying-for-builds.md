@@ -517,6 +517,11 @@ PostgreSQL also keeps the number of the transaction with each row, one count for
 which the rows came. So `vpn-svc` writes its months anew every day, and `billing-svc` the keys of those customers, each table at
 once and in the order of the fingerprints.
 
+**For nothing, for whoever shares the internet of the home** ([ADR 0033](./0033-a-home-is-a-place-of-the-vpn.md)). When a home of the buyer was there
+for 24 hours in the last seven days, the same purchase takes 0: `gateway-bff` asks `vpn-svc` for that and tells `billing-svc`, which
+gives one in 30 days to a person, whatever the workspace. When `vpn-svc` does not answer, the month has its price, and the app shows it before. The
+month is like any other one, so nobody can tell later that it cost nothing but the ledger, and it does not end when the home goes.
+
 **One month, five devices.** Somebody takes his month to his other devices himself, as a code of 20 letters that he scans or
 types ([the contract](../contracts/vpn-month-v1.md)). The secret is made from the code, and whoever shows the secret is on the month:
 
@@ -566,7 +571,8 @@ together that we do not want to have; one free share for all devices of a month,
 and whoever has read that number once has as much. So the deletion and what was paid are kept apart (`POST /v1/vpn/forget`):
 
 - At once goes what says whose it is: the number in `billing-svc`, and the customer, the keys, the address in the tunnel and the
-  reason of every connection. What a computer has carried stays, so its owner still gets what it has earned, under a
+  reason of every connection. What let somebody into a home ([ADR 0033](0033-a-home-is-a-place-of-the-vpn.md)) goes as well, and with
+  it the connection there is over. What a computer has carried stays, so its owner still gets what it has earned, under a
   number by chance, the same for the connections of one day. Its time goes after 31 days as for every other one.
 - A paid month that runs stays until 31 days after its end, whoever asks. Only its secret takes a device off it. So
   somebody who knows a number can end a connection with it and nothing that was paid, and the next time that the phone connects
@@ -585,7 +591,7 @@ and whoever has read that number once has as much. So the deletion and what was 
   get in, and whoever finds the store empty waits for minutes and not for tomorrow. Rejected: a limit that grows with what is normal for a
   network. It needs a list of networks over many days, which we promise not to keep, and a program would raise it by itself.
   `vpn-svc` counts in memory, writes nothing down and forgets a network within two hours. Who shows the code of a paid month does
-  not count for the network. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
+  not count for the network: that code has a store of its own, of 20, twice its places. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
 - Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop
   of that one reaches nobody: who it was has a number that nobody knows any more.
 

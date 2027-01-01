@@ -71,7 +71,10 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 	if _, rerr := v.client.RegisterConsumerAccount(context.WithoutCancel(ctx), connect.NewRequest(&billingv1.RegisterConsumerAccountRequest{
 		AccountNumber: apiKey,
 	})); rerr != nil {
-		v.numbers.giveBack(counts)
+		// An answer that comes too late can be of a number that there is.
+		if connect.CodeOf(rerr) != connect.CodeDeadlineExceeded {
+			v.numbers.giveBack(counts)
+		}
 		// Fail closed, but say that nobody knows: the number may be good.
 		return Key{}, fmt.Errorf("register an account number at billing-svc: %w", rerr)
 	}

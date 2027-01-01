@@ -63,7 +63,8 @@ impl From<SocketAddr> for Place {
 struct Path {
     place: Place,
     asked: VecDeque<(Question, Time, bool)>,
-    /// The other end has named this place, or answered from it.
+    /// The other end has named this place, or answered from it. Of a stranger only the answer counts: he could name the
+    /// address of somebody else.
     sure: bool,
     /// How many bytes may still go there while that is not so.
     room: usize,
@@ -106,6 +107,8 @@ pub struct Way {
 
 #[derive(Debug)]
 pub struct Paths {
+    /// The other end is a guest and not a device of the owner.
+    stranger: bool,
     paths: Vec<Path>,
     used: Option<Place>,
     their_number: Option<u32>,
@@ -119,8 +122,9 @@ pub struct Paths {
 }
 
 impl Paths {
-    pub fn new(now: Time) -> Self {
+    pub fn new(now: Time, stranger: bool) -> Self {
         Self {
+            stranger,
             paths: Vec::new(),
             used: None,
             their_number: None,
@@ -208,9 +212,15 @@ impl Paths {
         });
         let mut new = false;
         for &at in addresses {
-            new |= !std::mem::replace(&mut self.known(now, at.into()).sure, true);
+            if self.stranger {
+                new |= self.path(at.into()).is_none();
+                let p = self.known(now, at.into());
+                p.room = p.room.max(TRIES.len() * QUESTION);
+            } else {
+                new |= !std::mem::replace(&mut self.known(now, at.into()).sure, true);
+            }
         }
-        if many && self.used.is_none() && now >= self.guess_not_before {
+        if many && !self.stranger && self.used.is_none() && now >= self.guess_not_before {
             (self.guesses, self.guess_at) = (GUESSES, now);
             self.guess_not_before = now + GUESS_AGAIN;
         }
@@ -222,9 +232,13 @@ impl Paths {
     }
 
     /// Many sockets of ours can help when our router gives a new port for each other end: there is no way yet, one is
-    /// wanted, and the other end's router is not of that kind.
+    /// wanted, and the other end's router is not of that kind. Not for a stranger: many packets would go where he says.
     pub fn wants_many(&self, now: Time) -> bool {
-        self.used.is_none() && self.in_use(now) && !self.their_hard && !self.outside().is_empty()
+        !self.stranger
+            && self.used.is_none()
+            && self.in_use(now)
+            && !self.their_hard
+            && !self.outside().is_empty()
     }
 
     /// Where the other end may be in the internet, IPv4 only.
@@ -517,14 +531,14 @@ impl Paths {
 }
 
 /// Not inside of a home or a carrier.
-fn is_outside(at: &SocketAddr) -> bool {
+pub fn is_outside(at: &SocketAddr) -> bool {
     match at {
         SocketAddr::V4(a) => {
             let ip = a.ip();
             let shared = ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
             !(ip.is_private() || ip.is_link_local() || shared)
         }
-        SocketAddr::V6(_) => true,
+        SocketAddr::V6(a) => a.ip().segments()[0] & 0xe000 == 0x2000,
     }
 }
 
@@ -573,7 +587,7 @@ mod tests {
 
     #[test]
     fn the_quickest_open_way_is_taken() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         assert_eq!(p.way(now), SERVER);
         let (inner, outer, six) = (
             at("192.168.1.5:4000"),
@@ -609,7 +623,7 @@ mod tests {
 
     #[test]
     fn a_way_that_dies_is_left_in_time_and_never_without_the_other_one() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         let outer = at("203.0.113.9:4000");
         p.they_are_at(now, 1, (false, false), &[outer]);
         for _ in 0..50 {
@@ -642,7 +656,7 @@ mod tests {
 
     #[test]
     fn after_a_rest_the_first_packets_go_both_ways() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         let outer = at("203.0.113.9:4000");
         p.they_are_at(now, 1, (false, false), &[outer]);
         let asked = run(&mut p, &mut now, 100_000, |_| Some(30 * MS)).len();
@@ -666,7 +680,7 @@ mod tests {
     /// A device behind a router that nobody can ask first: its question shows where it is.
     #[test]
     fn a_question_from_an_unknown_place_is_asked_back() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         run(&mut p, &mut now, 8000, |_| None);
         let there = at("198.51.100.77:1234").into();
         p.was_asked(now, there, LONG);
@@ -678,7 +692,7 @@ mod tests {
     /// answered a long one follows.
     #[test]
     fn a_short_question_is_enough_to_find_each_other() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         let there = at("198.51.100.77:1234").into();
         p.was_asked(now, there, QUESTION);
         // What the other end says about its addresses in the meantime does not make it forgotten.
@@ -696,7 +710,7 @@ mod tests {
     #[test]
     fn a_false_address_wins_nothing_and_takes_no_way_from_anybody() {
         for (length, every) in [(QUESTION, 1), (QUESTION, 10), (QUESTION, 100), (LONG, 5)] {
-            let (mut now, mut p) = (1, Paths::new(1));
+            let (mut now, mut p) = (1, Paths::new(1, false));
             let (ours, theirs) = (at("203.0.113.9:4000"), at("198.51.100.66:53"));
             let open = |p: Place| (p.at == ours).then_some(every * MS / 2);
             p.they_are_at(now, 1, (false, false), &[ours]);
@@ -728,7 +742,7 @@ mod tests {
 
     #[test]
     fn who_has_moved_gets_the_next_packet_in_the_new_network() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         let (old, new) = (at("198.51.100.7:1000"), at("192.0.2.8:2000"));
         p.they_are_at(now, 1, (false, false), &[old]);
         run(&mut p, &mut now, 1000, |_| Some(30 * MS));
@@ -750,7 +764,7 @@ mod tests {
 
     #[test]
     fn an_answer_that_nobody_asked_for_means_nothing() {
-        let (now, mut p) = (1, Paths::new(1));
+        let (now, mut p) = (1, Paths::new(1, false));
         let there: Place = at("198.51.100.77:1234").into();
         p.they_are_at(now, 1, (false, false), &[there.at]);
         let todo = p.tick(now);
@@ -768,7 +782,7 @@ mod tests {
 
     #[test]
     fn a_way_for_small_packets_only_is_none() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         p.they_are_at(now, 1, (false, false), &[at("203.0.113.9:4000")]);
         let asked = run(&mut p, &mut now, 100, |_| None);
         assert!(asked
@@ -778,7 +792,7 @@ mod tests {
 
     #[test]
     fn a_router_with_a_new_port_for_everybody_is_guessed_at() {
-        let (mut now, mut p) = (1, Paths::new(1));
+        let (mut now, mut p) = (1, Paths::new(1, false));
         let theirs = [at("10.0.0.7:4000"), at("203.0.113.9:4000")];
         p.they_are_at(now, 1, (true, false), &theirs);
         let first = run(&mut p, &mut now, 1000, |_| None);

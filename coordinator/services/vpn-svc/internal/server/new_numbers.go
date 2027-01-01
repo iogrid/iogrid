@@ -5,9 +5,11 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
@@ -20,6 +22,9 @@ const (
 	NewFromOneNetwork = 200
 	// fromUnknown is how many networks those count for, together, whose network nobody can tell.
 	fromUnknown = 25
+	// fromOneMonth is how many the code of a month can bring at once. It is no more than its places need, for whoever
+	// shares their internet has a month that nobody has paid.
+	fromOneMonth = 2 * store.MonthPlaces
 	// fullAgain is how long an empty store needs until it is full, however much goes into it: with 200 that is two a minute.
 	fullAgain = 100 * time.Minute
 	// forgetEvery is when it looks which networks it can forget. None is kept for longer than the two together.
@@ -42,11 +47,17 @@ type newNumbers struct {
 	full map[string]time.Time // when the store of a network is full again
 }
 
+// ofAMonth stands in front of the name of a month, which is counted beside the networks.
+const ofAMonth = "month "
+
 // each is how long the store of a network needs for one more.
 func (n *newNumbers) each(network string) time.Duration {
 	most := n.most
-	if network == "" {
+	switch {
+	case network == "":
 		most *= fromUnknown
+	case strings.HasPrefix(network, ofAMonth):
+		most = fromOneMonth
 	}
 	return fullAgain / time.Duration(most)
 }
@@ -102,7 +113,7 @@ type comesFrom struct {
 func (c comesFrom) counts(ctx context.Context) string {
 	if c.month != nil {
 		if name, isPaid := c.month(ctx); isPaid {
-			return name
+			return ofAMonth + name
 		}
 	}
 	return c.network
