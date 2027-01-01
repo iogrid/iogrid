@@ -74,8 +74,10 @@ unwatch() {
   sleep 3; touch build/stop; sleep 2; sudo pkill tcpdump; sleep 0.5
   echo "      a website saw: $(awk '$2 != was {printf "%s%s from %s s", (NR > 1 ? ", " : ""), $2, $1; was = $2} END {print ""}' build/seen.txt)"
   check "never the own address" is "$(grep -c own build/seen.txt)" 0
-  check "and nothing has left past it, not even a name" is "$(grep -c -E 'example\.org|1\.1\.1\.1' build/past.txt)" 0
-  grep -E 'example\.org|1\.1\.1\.1' build/past.txt | head -5
+  # The service itself asks for our server, and for the page with which macOS looks for a network with a sign-in.
+  grep -E '> 1\.1\.1\.1\.[0-9]+: (Flags|UDP)|\? ' build/past.txt | grep -v -E '\? (captive\.apple\.com|[a-z]+\.iogrid\.org)\. ' >build/left.txt
+  check "and nothing has left past it, not even a name" is "$(wc -l <build/left.txt | tr -d ' ')" 0
+  head -5 build/left.txt
 }
 build() { # <file> <folder> <-X ...>: for both kinds of Mac, as programs.sh does it
   local kind
@@ -244,10 +246,10 @@ newest $now; power; after_it
 
 part "the next version, with the VPN off"
 iogrid-vpn off; was=$(sign); rm -f build/stop
-while [ ! -e build/stop ]; do [ "$(field state)" = off ] || perl -MTime::HiRes=time -e 'printf "%.2f\n", time'; sleep 0.05; done >>build/away.txt &
+while [ ! -e build/stop ]; do echo "$(field state) $(perl -MTime::HiRes=time -e 'printf "%.2f", time')"; done >>build/away.txt &
 newest 0.1.91; look_in 5; sleep 3; : >build/away.txt
 check "it takes over" within 30 logged "0.1.91 has taken over from 0.1.90"
-now=0.1.91; touch build/stop; echo "      nobody answered for $(awk 'NF {if (!a) a = $1; b = $1} END {printf "%.2f", b - a}' build/away.txt) s in between"
+now=0.1.91; touch build/stop; awk '$1 == "off" {if (last && $2 - last > most) most = $2 - last; last = $2; n++} END {printf "      %d answers, and %.2f s at most between two\n", n, most}' build/away.txt
 check "it is off, as before" runs "$now off"; check "this Mac has its own internet" is "$(asks)" "$home"
 check "it is the one that the system starts" is "$(/Library/PrivilegedHelperTools/io.iogrid.vpn version)" $now
 check "only the system can change it" is "$(stat -f %Su:%Sg:%Lp /Library/PrivilegedHelperTools/io.iogrid.vpn)" root:wheel:755
