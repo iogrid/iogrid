@@ -95,6 +95,15 @@ blake2 = { version = "0.10", optional = true }
 # sink module — non-Linux builds compile cleanly without libc.
 libc = { version = "0.2", optional = true }
 
+# Which card leads outside while ioGrid's VPN is on, see `beside_vpn.rs`. In the tree already, by `if-addrs`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true }

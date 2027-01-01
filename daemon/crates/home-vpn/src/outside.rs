@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_routing::beside_vpn::Stays;
 use iogrid_routing::egress::{EgressError, EgressGuard};
 use socket2::{SockRef, TcpKeepalive};
 use tokio::io::Interest;
@@ -233,6 +234,7 @@ const IDLE: Duration = Duration::from_secs(180);
 
 struct Port {
     socket: Rc<UdpSocket>,
+    beside_vpn: Stays,
     /// Whom the device has spoken to: only they may answer. The real address, and the one that the device knows.
     peers: HashMap<SocketAddr, SocketAddrV4>,
     used: Instant,
@@ -283,6 +285,7 @@ impl Ports {
         }
         p.peers.insert(real, to);
         p.used = Instant::now();
+        p.beside_vpn.outside(&p.socket);
         let _ = p.socket.try_send_to(data, real);
     }
 
@@ -301,6 +304,7 @@ impl Ports {
         ));
         Some(Port {
             socket,
+            beside_vpn: Stays::default(),
             peers: HashMap::new(),
             used: Instant::now(),
             task: task.abort_handle(),

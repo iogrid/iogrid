@@ -73,7 +73,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::time::Instant;
 
-use crate::stun;
+use crate::{beside_vpn, stun};
 
 /// How often this machine's interfaces and ways are looked at.
 const LOOK_INTERVAL: Duration = Duration::from_secs(1);
@@ -298,10 +298,10 @@ impl SystemNetwork {
     /// Asks the way customers' traffic goes now: over IPv4, through no HTTP
     /// proxy, and each time on a new connection. An old one may still go
     /// another way, or hang after the line has reconnected.
-    fn http() -> reqwest::ClientBuilder {
+    fn http(from: Ipv4Addr) -> reqwest::ClientBuilder {
         reqwest::Client::builder()
             .user_agent(concat!("iogridd/", env!("CARGO_PKG_VERSION")))
-            .local_address(IpAddr::from(Ipv4Addr::UNSPECIFIED))
+            .local_address(IpAddr::from(from))
             .no_proxy()
             .pool_max_idle_per_host(0)
             .timeout(Duration::from_secs(5))
@@ -309,7 +309,7 @@ impl SystemNetwork {
 
     fn new(coordinator_url: &str) -> Self {
         Self {
-            http: Self::http().build(),
+            http: Self::http(Ipv4Addr::UNSPECIFIED).build(),
             question: format!(
                 "{}/api/v1/providers/address",
                 coordinator_url.trim_end_matches('/')
@@ -326,7 +326,7 @@ impl Network for SystemNetwork {
     }
 
     async fn dial(&self, addr: SocketAddr) -> io::Result<TcpStream> {
-        TcpStream::connect(addr).await
+        beside_vpn::connect(addr).await
     }
 
     fn interfaces(&self) -> io::Result<Vec<(Ipv4Addr, u8)>> {
@@ -336,7 +336,7 @@ impl Network for SystemNetwork {
     fn source(&self, to: Ipv4Addr) -> io::Result<Ipv4Addr> {
         // Connecting a UDP socket sends nothing; the system only chooses the
         // way, by the same rules as for a TCP connection.
-        let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        let socket = std::net::UdpSocket::bind((beside_vpn::from(to), 0))?;
         socket.connect((to, 9))?;
         match socket.local_addr()?.ip() {
             IpAddr::V4(ip) => Ok(ip),
@@ -356,7 +356,8 @@ impl Network for SystemNetwork {
         struct Answer {
             address: Ipv4Addr,
         }
-        let http = self.http.as_ref();
+        let past_the_vpn = beside_vpn::own_address().map(|own| Self::http(own).build());
+        let http = past_the_vpn.as_ref().unwrap_or(&self.http).as_ref();
         let http = http.map_err(|e| io::Error::other(e.to_string()))?;
         let answer = http.get(&self.question).send().await;
         let answer = answer.and_then(reqwest::Response::error_for_status);
@@ -2284,7 +2285,7 @@ mod tests {
         serve(v6, "200 OK", ANSWER);
         let both = [(ip("::1"), port).into(), (ip("127.0.0.1"), port).into()];
         let mut system = SystemNetwork::new(&format!("http://coordinator.example:{port}"));
-        system.http = SystemNetwork::http()
+        system.http = SystemNetwork::http(Ipv4Addr::UNSPECIFIED)
             .resolve_to_addrs("coordinator.example", &both)
             .build();
         let seen = system.ask_outside().await.unwrap();

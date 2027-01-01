@@ -28,12 +28,13 @@ mod state;
 mod stun;
 mod tcp;
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_routing::beside_vpn;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -182,7 +183,7 @@ impl Config {
             return all.iter().find(|ip| ip.is_ipv4() == to.is_ipv4()).copied();
         }
         let any: IpAddr = match to {
-            SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+            SocketAddr::V4(to) => beside_vpn::from(*to.ip()).into(),
             SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
         };
         let socket = UdpSocket::bind((any, 0)).ok()?;
