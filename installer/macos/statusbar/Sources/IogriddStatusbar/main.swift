@@ -59,6 +59,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private lazy var panel: PanelHost = PanelHost { [unowned self] in
         Panel(vpn: vpn, today: today, ways: PanelWays(
             earn: { NSWorkspace.shared.open(URL(string: "https://iogrid.org/providers")!); self.panel.close() },
+            signIn: { NSWorkspace.shared.open(VPNTrouble.signInPage); self.panel.close() },
             press: { item in
                 self.panel.close()
                 if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }

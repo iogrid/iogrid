@@ -25,6 +25,7 @@ final class Today: ObservableObject {
 /// What the panel can do besides the switch.
 struct PanelWays {
     var earn: () -> Void = {}
+    var signIn: () -> Void = {}
     var press: (NSMenuItem) -> Void = { _ in }
     /// The little menu in the corner.
     var more: () -> Void = {}
@@ -65,7 +66,7 @@ struct Panel: View {
         VStack(spacing: 0) {
             top
             VStack(spacing: 12) {
-                if let trouble = vpn.trouble { Trouble(trouble: trouble, look: look) }
+                if let trouble = vpn.trouble { Trouble(trouble: trouble, look: look, signIn: trouble == VPNTrouble(VPNTrouble.signIn) ? ways.signIn : nil) }
                 choice
                 Amount(status: vpn.status, look: look)
                 if vpn.status != nil { month }
@@ -133,6 +134,7 @@ struct Panel: View {
         case nil: return vpn.trouble == nil ? "One moment" : "The VPN is off"
         case .off: return "Where to?"
         case .failed: return "The VPN is off"
+        case .connecting where vpn.status?.isBare == true: return "Not protected now"
         case .connecting: return name.isEmpty ? "One moment" : "Going to \(name)"
         case .on: return "You are in \(name)"
         }
@@ -143,6 +145,7 @@ struct Panel: View {
         case nil: Text(" ")
         case .off: Text("Click a light and browse from there")
         case .failed: Text("This Mac is on its own connection")
+        case .connecting where vpn.status?.isBare == true: Text("This Mac is on its own connection")
         // The way is being changed or repaired.
         case .connecting: Text(vpn.status?.since == nil ? "One moment" : "Until then nothing leaves your Mac")
         case .on:
@@ -248,6 +251,7 @@ private struct LineButton: View {
 private struct Trouble: View {
     let trouble: VPNTrouble
     let look: Look
+    var signIn: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -255,13 +259,17 @@ private struct Trouble: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(trouble.title).font(.system(size: 13, weight: .semibold))
                 Text(trouble.advice).font(.system(size: 12)).foregroundStyle(look.soft)
+                if let signIn {
+                    Button("Open its page", action: signIn).buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.sun)
+                        .padding(.top, 5)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)
         .background(look.trouble.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: signIn == nil ? .combine : .contain)
     }
 }
 
@@ -364,8 +372,8 @@ private struct MonthPage: View {
                     if vpn.month.isAsking { ProgressView().controlSize(.small) }
                     Text("Use the month here").font(.system(size: 13, weight: .semibold))
                 }
-                .foregroundStyle(look.onSun).frame(maxWidth: .infinity).frame(height: 34)
-                .background(look.sun.opacity(code.isEmpty ? 0.45 : 1), in: Capsule())
+                .foregroundStyle(code.isEmpty ? look.soft : look.onSun).frame(maxWidth: .infinity).frame(height: 34)
+                .background(code.isEmpty ? look.veil.opacity(0.08) : look.sun, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)

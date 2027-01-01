@@ -22,7 +22,7 @@ final class VPNTests: XCTestCase {
     func testEveryCodeOfTheServiceHasWords() {
         let plain = VPNTrouble("no such code")!
         for code in ["nobody_there", "no_answer", "share_used", "stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent",
-                     "no_month", "month_full", "month_worn_out", "taken_off"] {
+                     "no_month", "month_full", "month_worn_out", "taken_off", "sign_in"] {
             XCTAssertNotEqual(VPNTrouble(code), plain, code)
         }
         XCTAssertEqual(VPNTrouble("broken"), plain)
@@ -38,6 +38,12 @@ final class VPNTests: XCTestCase {
         let on = status(["state": "on", "since": "2027-01-01T12:00:00Z"])
         XCTAssertEqual(on.since?.timeIntervalSince1970, 1_798_804_800)
         XCTAssertNotNil(status(["since": "2027-01-01T12:00:00.25Z"]).since)
+    }
+
+    func testWithoutAVPNItNeverSaysThatItProtects() {
+        XCTAssertTrue(status(["state": "connecting", "reason": "sign_in"]).isBare)
+        XCTAssertFalse(status(["state": "connecting"]).isBare, "the first moment")
+        XCTAssertFalse(status(["state": "connecting", "since": "2027-01-01T12:00:00Z", "reason": "offline"]).isBare, "the firewall is closed")
     }
 
     func testWhatIsLeft() {
@@ -233,6 +239,8 @@ final class VPNTests: XCTestCase {
         let scenes: [(String, VPN, Bool)] = [
             ("off", VPN(here: athens, places: places, status: status(["place": "", "used_bytes": 0])), false),
             ("connecting", VPN(here: athens, places: places, status: status(["state": "connecting"])), false),
+            ("sign-in", VPN(here: athens, places: places, status: status(["state": "connecting", "reason": "sign_in"])), false),
+            ("repairing", VPN(here: athens, places: places, status: status(["state": "connecting", "since": now, "reason": "offline"])), false),
             ("on", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), false),
             ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon, "devices": 3])), false),
             ("taken-off", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "month_reason": "taken_off"])), false),

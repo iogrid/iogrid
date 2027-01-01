@@ -39,6 +39,8 @@ struct VPNStatus: Equatable {
     }
 
     var left: UInt64 { free > used ? free - used : 0 }
+    /// Connecting, and until then this Mac is on its own connection for longer than a moment.
+    var isBare: Bool { state == .connecting && since == nil && !reason.isEmpty }
     var share: Double { free == 0 ? 1 : Double(left) / Double(free) }
 
     /// The last day that is paid for the whole world, as the iPhone app counts it.
@@ -80,6 +82,8 @@ struct VPNTrouble: Equatable {
             (title, advice) = ("ioGrid does not answer", "Try again in a minute.")
         case "no_way_beside":
             (title, advice) = ("The VPN cannot protect this Mac", "Another VPN or a firewall is in the way. Switch it off, then try again.")
+        case Self.signIn:
+            (title, advice) = ("This network wants a sign-in first", "Sign in on its page, as in a hotel. After that the VPN goes on by itself.")
         case "interrupted":
             (title, advice) = ("The VPN has stopped by itself", "You are on your own connection now. Switch it on again.")
         case "not_allowed":
@@ -101,6 +105,9 @@ struct VPNTrouble: Equatable {
 
     /// Ours, for a service that does not answer.
     static let silent = "silent"
+    static let signIn = "sign_in"
+    /// A network that wants a sign-in answers it with its own page. Apple's, and not encrypted for that reason.
+    static let signInPage = URL(string: "http://captive.apple.com/hotspot-detect.html")!
 }
 
 /// Another device on the same month.
