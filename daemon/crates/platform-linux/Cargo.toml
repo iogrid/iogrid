@@ -25,7 +25,7 @@ serde_json = { workspace = true }
 iogrid-update = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["net"] }
+rustix = { version = "1", features = ["fs", "net", "process", "thread"] }
 
 [dev-dependencies]
 tempfile = "3"

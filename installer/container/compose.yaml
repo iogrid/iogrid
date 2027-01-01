@@ -1,0 +1,23 @@
+# ioGrid as a container: installer/README.md, "As a container". Load the image first. Then:
+#
+#   docker compose up -d && docker compose exec iogrid iogridd pair
+services:
+  iogrid:
+    image: localhost/iogrid
+    pull_policy: never # it comes as a file, from no registry
+    container_name: iogrid
+    hostname: iogrid # the name on your page
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    # These four are for the VPN. By proxy alone none of them is needed: IOGRID_VPN_SVC_URL: ""
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun]
+    sysctls: { net.ipv4.ip_forward: 1 }
+    ports: ["51820:51820/udp"]
+    environment:
+      IOGRID_SHARE_CONNECTION: "yes"
+    volumes: ["iogrid:/var/lib/iogrid"]
+volumes:
+  iogrid:
+    name: iogrid

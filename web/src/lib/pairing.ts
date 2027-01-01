@@ -70,6 +70,23 @@ export function installCommand(
   return `curl -fsSL ${site}/install/${system} | ${env.join("")}sh`;
 }
 
+/** ioGrid in Docker or Podman, each step one line: what installer/README.md says. The images are in `folder`. */
+export function containerCommands(folder: string, { api }: Pick<Installation, "api">) {
+  const server = api === DEFAULT_API ? "" : `-e IOGRID_COORDINATOR_URL=${api} `;
+  return {
+    load:
+      "file=iogrid-container-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz && " +
+      `curl -fL --remote-name-all "${folder}$file" "${folder}$file.sha256" && ` +
+      'sha256sum -c "$file.sha256" && docker load -i "$file"',
+    start:
+      'docker run -d --name iogrid --hostname "$(hostname)" --restart unless-stopped ' +
+      "--read-only --cap-drop ALL --cap-add NET_ADMIN --device /dev/net/tun " +
+      "--sysctl net.ipv4.ip_forward=1 -p 51820:51820/udp -v iogrid:/var/lib/iogrid " +
+      `-e IOGRID_SHARE_CONNECTION=yes ${server}localhost/iogrid`,
+    connect: "docker exec -it iogrid iogridd pair",
+  };
+}
+
 /** The system of a browser, or null for a phone and anything unknown. */
 export function detectSystem(userAgent: string): SystemId | null {
   const ua = userAgent.toLowerCase();

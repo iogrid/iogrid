@@ -901,6 +901,10 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 `IOGRID_ANDROID_VPN_DOWNLOAD_URL` for the Android app without a store. That app finds its newer versions itself: it reads
 `iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app.
 
+For Docker and Podman the same address serves `iogrid-container-amd64.tar.gz` and `-arm64`: an image around the program of the
+release, for the shared internet alone ([ADR 0034](adr/0034-iogrid-as-a-container.md)). `IOGRID_CONTAINER_FOLDER_URL` of `web`
+offers it on `/install`; empty, no page does.
+
 ### 11.4 Settings of a machine
 
 Apart from the builds and phones that its owner allows (`ios_runner`, `android_builds`), the connection of a machine
