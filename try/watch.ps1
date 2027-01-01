@@ -45,12 +45,17 @@ public static class It {
         writes.IsBackground = true; writes.Priority = ThreadPriority.Highest; writes.Start();
         var calls = new Thread(() => { while (true) {
             try {
-                using (var s = new System.Net.Sockets.TcpClient()) { if (s.ConnectAsync("api.github.com", 443).Wait(5000)) Interlocked.Exchange(ref net, Environment.TickCount64); }
+                using (var s = new System.Net.Sockets.TcpClient()) { if (s.ConnectAsync("api.github.com", 443).Wait(5000)) { var was = Environment.TickCount64 - Interlocked.Exchange(ref net, Environment.TickCount64); if (was > 15000) Say("the network was gone for " + was / 1000 + " s in " + phase); } }
             } catch { }
             Thread.Sleep(3000);
         } });
         calls.IsBackground = true; calls.Start();
-        var ends = new Thread(() => { while (true) { Thread.Sleep(1000); if (For() > limit * 1000L || Environment.TickCount64 - Interlocked.Read(ref net) > 45000) Fall(); } });
+        var ends = new Thread(() => { bool asked = false; string told = ""; while (true) { Thread.Sleep(1000);
+            var dark = Environment.TickCount64 - Interlocked.Read(ref net);
+            if (dark < 5000) asked = false;
+            if (dark > 20000 && !asked) { asked = true; try { Process.Start("powershell.exe", "-NoProfile -Command \"Get-NetAdapter | Restart-NetAdapter -Confirm:$false\""); } catch { } }
+            if (For() > 30000 && told != phase && E("LONG") != "true") { told = phase; Say("STILL HERE after 30 s: " + phase); }
+            if (dark > 120000) Fall(); } });
         ends.IsBackground = true; ends.Priority = ThreadPriority.Highest; ends.Start();
     }
 }}

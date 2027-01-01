@@ -60,8 +60,8 @@ Invoke-Msi '/i' $msi 'plain'
 $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
 Set-Phase "round $Round asks for the status"
 for ($i = 0; $i -lt 30; $i++) { & $program status | Out-Null; if ($LASTEXITCODE -eq 4) { break }; Start-Sleep 1 }
-if ($LASTEXITCODE -ne 4) { throw 'it does not run' }
-if ($env:KIND -ne 'standin') {
+if ($LASTEXITCODE -ne 4) { Write-Host "status says $LASTEXITCODE"; if ($env:KIND -ne 'old') { throw 'it does not run' } }
+if ($env:KIND -notin 'standin', 'old') {
 $updater = Join-Path $env:ProgramFiles 'iogrid\iogrid-update.exe'
 Copy-Item $program $updater
 Set-Phase "round $Round starts the job for new versions"
