@@ -2,149 +2,22 @@ package app
 
 import (
 	"bufio"
-	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	"io"
-	"log"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 )
 
-const (
-	keyLasts = 2 * time.Minute // a browser that is not running yet may need a while
-	quiet    = 3 * time.Minute // a page in the background says a word each minute
-)
+// Where the kernel lists the connections.
+var tables = []string{"/proc/net/tcp", "/proc/net/tcp6"}
 
-// door serves the panel to this person's browser, at 127.0.0.1, while somebody looks. Everybody on the computer and every
-// website in the browser can knock there, so:
-//
-//   - the connection must belong to an account that is ours, by what the kernel says. That keeps the other accounts out,
-//     also one that has read the key in the list of the processes, or has got the cookie at another port of 127.0.0.1;
-//   - the way in is a key that opens once, and then a cookie that no script and no other website gets;
-//   - the host must be ours, against a name of somebody else that points here; and who asks must be our own page.
-type door struct {
-	panel  http.Handler
-	uid    int
-	tables []string // where the kernel lists the connections
-	quiet  time.Duration
-	closed func() // nobody looks any more
-
-	mu     sync.Mutex
-	server *http.Server // nil while it is closed
-	host   string
-	cookie string
-	keys   map[string]time.Time
-	seen   time.Time
-}
-
-func newDoor(panel http.Handler) *door {
-	return &door{panel: panel, uid: os.Getuid(), tables: []string{"/proc/net/tcp", "/proc/net/tcp6"}, quiet: quiet, closed: func() {}}
-}
-
-// address is a way in for one browser, once.
-func (d *door) address() (string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.server == nil {
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return "", err
-		}
-		d.host, d.cookie, d.keys = l.Addr().String(), rand.Text(), map[string]time.Time{}
-		d.server = &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
-		go func(s *http.Server) { _ = s.Serve(ours{l, d}) }(d.server)
-		go d.end(d.server)
-	}
-	d.seen = time.Now()
-	key := rand.Text()
-	d.keys[key] = d.seen.Add(keyLasts)
-	return "http://" + d.host + "/open/" + key, nil
-}
-
-// end closes it when nobody has asked for anything for a while.
-func (d *door) end(s *http.Server) {
-	for {
-		time.Sleep(d.quiet / 10)
-		d.mu.Lock()
-		isOver := time.Since(d.seen) > d.quiet
-		if isOver {
-			d.server = nil
-			_ = s.Close()
-		}
-		d.mu.Unlock()
-		if isOver {
-			d.closed()
-			return
-		}
-	}
-}
-
-func (d *door) isOpen() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.server != nil
-}
-
-func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
-	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	d.mu.Lock()
-	host, cookie, name := d.host, d.cookie, "iogrid-vpn-"+d.host[strings.LastIndex(d.host, ":")+1:]
-	origin, site := r.Header.Get("Origin"), r.Header.Get("Sec-Fetch-Site")
-	isOurs := r.Host == host && (origin == "http://"+host || origin == "" && r.Method == http.MethodGet) &&
-		(site == "" || site == "same-origin" || site == "none")
-	isKnown := slices.ContainsFunc(r.CookiesNamed(name), func(c *http.Cookie) bool {
-		return subtle.ConstantTimeCompare([]byte(c.Value), []byte(cookie)) == 1
-	})
-	key, isOpening := strings.CutPrefix(r.URL.Path, "/open/")
-	isOpening = isOpening && isOurs && r.Method == http.MethodGet
-	if isOpening && !isKnown {
-		isKnown = time.Now().Before(d.keys[key])
-		delete(d.keys, key)
-	}
-	if isOurs && isKnown {
-		d.seen = time.Now()
-	}
-	d.mu.Unlock()
-	switch {
-	case !isOurs || !isKnown:
-		http.Error(w, "This page belongs to the program ioGrid VPN.\nOpen it with its sign beside the clock, or from the list of your programs.", http.StatusForbidden)
-	case isOpening:
-		http.SetCookie(w, &http.Cookie{Name: name, Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-	default:
-		d.panel.ServeHTTP(w, r)
-	}
-}
-
-// ours takes connections of our own account only. Nobody else gets one byte.
-type ours struct {
-	net.Listener
-	d *door
-}
-
-func (o ours) Accept() (net.Conn, error) {
-	for {
-		c, err := o.Listener.Accept()
-		if err != nil {
-			return nil, err
-		}
-		if who, err := ownerOf(c, o.d.tables); err == nil && who == o.d.uid {
-			return c, nil
-		}
-		_ = c.Close()
-	}
+func isMine(c net.Conn) bool {
+	who, err := ownerOf(c, tables)
+	return err == nil && who == os.Getuid()
 }
 
 // ownerOf is the account of the other end of a connection inside this computer.
