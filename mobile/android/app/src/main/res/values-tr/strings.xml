@@ -9,6 +9,7 @@
     <string name="one_moment">Bir saniye</string>
     <string name="stay_protected">Yol boyunca korunuyorsun</string>
     <string name="protected_">Korunuyorsun</string>
+    <string name="not_protected">Şu anda korunmuyorsun</string>
     <string name="through">%1$s üzerinden</string>
     <string name="connect">Bağlan</string>
     <string name="cancel">Vazgeç</string>
@@ -79,7 +80,7 @@
     <string name="in_disguise">Kılık değiştirdi: ağın bunu VPN olarak görmez</string>
     <string name="second_key">%1$s konumuna kadar geleceğin kuantum bilgisayarlarına karşı da güvenli</string>
     <string name="there_and_back">İnternete gidiş dönüş</string>
-    <string name="asked_just_now">Az önce VPN üzerinden 1.1.1.1’e soruldu.</string>
+    <string name="asked_at">VPN üzerinden 1.1.1.1’e soruldu. Saat: %1$s</string>
     <string name="since">Başlangıç: %1$s</string>
     <string name="received">Alınan</string>
     <string name="sent">Gönderilen</string>

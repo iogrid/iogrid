@@ -12,6 +12,7 @@ import androidx.annotation.StringRes
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Standing
 import java.util.Date
 import kotlin.math.roundToInt
 
@@ -31,6 +32,24 @@ private val CITIES = mapOf(
     "br-sao-paulo" to R.string.city_sao_paulo, "tw-taipei" to R.string.city_taipei, "il-tel-aviv" to R.string.city_tel_aviv,
     "jp-tokyo" to R.string.city_tokyo, "us-virginia" to R.string.city_virginia, "es-zaragoza" to R.string.city_zaragoza, "ch-zurich" to R.string.city_zurich,
 )
+
+/** What stands under the title of the page. */
+val Standing.line: Int
+    @StringRes get() = when (this) {
+        Standing.OFF -> R.string.tap_a_light
+        Standing.BEGINNING -> R.string.one_moment
+        Standing.CLOSED -> R.string.nothing_leaves
+        Standing.OPEN -> R.string.not_protected
+        Standing.MOVING -> R.string.stay_protected
+        Standing.CHECKING -> R.string.checking
+        Standing.PROTECTED -> R.string.protected_
+        Standing.SILENT -> R.string.silent
+        Standing.FAILED -> R.string.check_failed
+    }
+
+/** The same where nothing stands above it: in the notification and in the tile. */
+val Standing.brief: Int
+    @StringRes get() = if (this == Standing.CLOSED) R.string.looking_for_another_way else line
 
 val Problem.title: Int
     @StringRes get() = when (this) {

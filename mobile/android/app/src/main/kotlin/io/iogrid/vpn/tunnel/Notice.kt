@@ -12,8 +12,10 @@ import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
-import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
+import io.iogrid.vpn.core.Standing
+import io.iogrid.vpn.ui.brief
+import io.iogrid.vpn.ui.line
 import io.iogrid.vpn.ui.title
 
 /** The quiet line that says that the VPN is on. Android wants it for everything that goes on behind a closed window. */
@@ -26,15 +28,13 @@ object Notice {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.notice_channel), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
-        val title = when (report.phase) {
-            Phase.ON -> if (Proof.of(report, Vpn.seen.value) == Proof.FAILED) R.string.check_failed else R.string.protected_
-            Phase.MOVING -> R.string.stay_protected
-            else -> R.string.one_moment
-        }
+        val standing = Standing.of(report, Vpn.seen.value)
+        val detail = if (standing == Standing.CLOSED) context.getString(standing.line) else report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val end = PendingIntent.getBroadcast(context, 1, Intent(context, EndReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(title))
-            .setContentText(report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) })
+        // It is made for a service that is starting too, when there is nothing else to say yet.
+        val title = if (standing == Standing.OFF) R.string.one_moment else standing.brief
+        return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_switch).setContentTitle(context.getString(title)).setContentText(detail)
             .setContentIntent(open).setOngoing(true).setSilent(true).setShowWhen(false).setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, context.getString(R.string.disconnect), end).build()

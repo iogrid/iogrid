@@ -102,7 +102,7 @@ class HoldTest {
         pass(600)
         assertEquals(0, world.inTheOpen())
         assertEquals(1, world.times("open"))
-        assertEquals(Report(Phase.CONNECTING, "ch-zurich", holds = true, problem = Problem.SERVICE_DOWN), driver.report.value)
+        assertEquals(Report(Phase.CONNECTING, "ch-zurich", "ch-zurich", holds = true, problem = Problem.SERVICE_DOWN), driver.report.value)
         world.refusal = null
         pass(25)
         assertEquals(Phase.ON, driver.report.value.phase)
@@ -134,7 +134,7 @@ class HoldTest {
         world.refusal = Problem.SHARE_USED
         driver.go(order("ch-zurich"), stubborn = true)
         pass(600)
-        assertEquals(Report(Phase.CONNECTING, "ch-zurich", holds = true, problem = Problem.SHARE_USED), driver.report.value)
+        assertEquals(Report(Phase.CONNECTING, "ch-zurich", "ch-zurich", holds = true, problem = Problem.SHARE_USED), driver.report.value)
         assertEquals(0, world.inTheOpen())
         driver.stop()
         pass(1)

@@ -9,6 +9,7 @@
     <string name="one_moment">لحظة من فضلك</string>
     <string name="stay_protected">تبقى محميًا في الطريق</string>
     <string name="protected_">محمي</string>
+    <string name="not_protected">غير محمي في هذه اللحظة</string>
     <string name="through">عبر %1$s</string>
     <string name="connect">اتصال</string>
     <string name="cancel">إلغاء</string>
@@ -79,7 +80,7 @@
     <string name="in_disguise">متخفٍّ: لا يبدو لشبكتك كأنه VPN</string>
     <string name="second_key">محمي أيضًا من حواسيب الكم في المستقبل، حتى %1$s</string>
     <string name="there_and_back">إلى الإنترنت والعودة</string>
-    <string name="asked_just_now">سألنا 1.1.1.1 الآن عبر الـ VPN.</string>
+    <string name="asked_at">سألنا 1.1.1.1 عبر الـ VPN في الساعة %1$s.</string>
     <string name="since">منذ %1$s</string>
     <string name="received">الوارد</string>
     <string name="sent">الصادر</string>

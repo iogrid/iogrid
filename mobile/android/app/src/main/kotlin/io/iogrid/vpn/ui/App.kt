@@ -78,11 +78,11 @@ import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
 import io.iogrid.vpn.core.Problem
-import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Shield
 import io.iogrid.vpn.core.Speed
+import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.core.Trouble
 import io.iogrid.vpn.core.suggested
 import io.iogrid.vpn.tunnel.Choices
@@ -106,6 +106,7 @@ fun App(go: (Place) -> Unit) = Theme {
     val places by choices.places.collectAsStateWithLifecycle()
     val report by Vpn.report.collectAsStateWithLifecycle()
     val seen by Vpn.seen.collectAsStateWithLifecycle()
+    val standing = Standing.of(report, seen)
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     var plan by remember { mutableStateOf<Plan?>(null) }
     var isLate by remember { mutableStateOf(false) }
@@ -117,6 +118,7 @@ fun App(go: (Place) -> Unit) = Theme {
     }
     LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            Vpn.lookIfOld()
             // Again as soon as the phone has another network.
             Ways.of(context).best.collectLatest {
                 isLate = try {
@@ -168,14 +170,14 @@ fun App(go: (Place) -> Unit) = Theme {
                 }
                 val above: @Composable ColumnScope.() -> Unit = {
                     Above(plan, chosen.shield != Shield.OFF, { page = Page.SHARE }, { page = Page.PROTECTION })
-                    Headline(report, seen)
+                    Headline(report, standing)
                 }
                 val below: @Composable ColumnScope.() -> Unit = {
                     Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
                     Plate(Modifier.heightIn(max = most), report) {
                         report.problem?.let { Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), go) }
                         PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
-                        if (report.phase == Phase.ON) Live(seen, isThere = Proof.of(report, seen) == Proof.GOOD, history) { page = Page.PROOF }
+                        if (report.phase == Phase.ON) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
                         when (report.phase) {
                             Phase.OFF -> MainButton(stringResource(R.string.connect)) { go(place) }
                             Phase.CONNECTING -> MainButton(stringResource(R.string.cancel), isQuiet = true) { Vpn.leave() }
@@ -248,16 +250,16 @@ private fun Above(plan: Plan?, isShielded: Boolean, openShare: () -> Unit, openP
 }
 
 @Composable
-private fun Headline(report: Report, seen: Seen?) {
+private fun Headline(report: Report, standing: Standing) {
     val context = LocalContext.current
-    val name = report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }.orEmpty()
-    val isLost = report.phase == Phase.MOVING && !report.isAsked
-    val hasFailed = Proof.of(report, seen) == Proof.FAILED
-    val title = when (report.phase) {
-        Phase.OFF -> stringResource(R.string.where_to)
-        Phase.CONNECTING -> stringResource(R.string.going_to, name)
-        Phase.ON -> stringResource(if (hasFailed) R.string.not_in else R.string.you_are_in, name)
-        Phase.MOVING -> if (isLost) stringResource(R.string.looking_for_another_way) else stringResource(R.string.moving_to, name)
+    val goal = report.goalPlace.title(context)
+    val title = when {
+        standing == Standing.OFF -> stringResource(R.string.where_to)
+        report.phase == Phase.CONNECTING -> stringResource(R.string.going_to, goal)
+        standing == Standing.PROTECTED -> stringResource(R.string.you_are_in, Place(report.place).title(context))
+        standing == Standing.CHECKING -> goal
+        report.phase == Phase.ON -> stringResource(R.string.not_in, goal)
+        else -> if (report.isAsked) stringResource(R.string.moving_to, goal) else stringResource(R.string.looking_for_another_way)
     }
     val dark = TextStyle(shadow = Shadow(Look.night.copy(alpha = 0.8f), blurRadius = 24f))
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -268,15 +270,9 @@ private fun Headline(report: Report, seen: Seen?) {
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (hasFailed) Sign(R.drawable.ic_warning, Look.trouble, 16.dp) else if (report.phase == Phase.ON) Sign(R.drawable.ic_lock, size = 16.dp)
-            val text = when (report.phase) {
-                Phase.OFF -> stringResource(R.string.tap_a_light)
-                Phase.CONNECTING -> stringResource(R.string.one_moment)
-                Phase.MOVING -> stringResource(if (isLost) R.string.nothing_leaves else R.string.stay_protected)
-                Phase.ON -> stringResource(if (hasFailed) R.string.check_failed else R.string.protected_)
-            }
-            Text(text, color = if (hasFailed) Look.trouble else Look.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, style = dark)
-            if (report.phase == Phase.ON && !hasFailed) Clock(report.since)
+            if (standing.isBad) Sign(R.drawable.ic_warning, Look.trouble, 16.dp) else if (standing == Standing.PROTECTED) Sign(R.drawable.ic_lock, size = 16.dp)
+            Text(stringResource(standing.line), color = if (standing.isBad) Look.trouble else Look.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, style = dark)
+            if (standing == Standing.PROTECTED) Clock(report.since)
         }
     }
 }

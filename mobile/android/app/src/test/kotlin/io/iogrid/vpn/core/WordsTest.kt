@@ -91,6 +91,7 @@ class WordsTest {
 
     @Test fun `it reads the way that our server names`() {
         assertEquals(Session("k", "203.0.113.7:51820", "10.66.1.2/32", "ch-zurich", ""), Coordinator.session(Answer(201, yes)))
+        assertEquals("198.51.100.4", Coordinator.session(Answer(201, yes.replace("{", """{"your_address":"198.51.100.4","""))).origin)
         assertEquals(Problem.NOBODY_THERE, problem(yes.replace("203.0.113.7:51820", ""), 201))
     }
 

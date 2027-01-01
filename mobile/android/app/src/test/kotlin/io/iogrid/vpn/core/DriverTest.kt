@@ -26,6 +26,8 @@ class DriverTest {
         val named = mutableSetOf("ch-zurich", "fr-paris", "it-milan", "de-frankfurt")
         /** They answer only what does not look like a VPN. */
         var needsDisguise = false
+        /** What our server calls the place, when that is not what it was asked for. */
+        var says: String? = null
         var refusal: Problem? = null
         var lets = true
         override var isOnline = true
@@ -45,7 +47,8 @@ class DriverTest {
             if (order.place !in named) throw Trouble(Problem.NOBODY_THERE)
             val number = listOf("ch-zurich", "fr-paris", "it-milan", "de-frankfurt").indexOf(order.place)
             // Another place, another computer; the same phone keeps its address, as at our server.
-            return Session(key, "203.0.113.$number:51820", if (order.keys.publicKey == "in") "10.66.0.9/32" else "10.66.0.2/32", order.place, if (order.place == "ch-zurich") "sealed" else "")
+            val place = says ?: order.place
+            return Session(key, "203.0.113.$number:51820", if (order.keys.publicKey == "in") "10.66.0.9/32" else "10.66.0.2/32", place, if (order.place == "ch-zurich") "sealed" else "", "198.51.100.4")
         }
         override fun ended() { diary += "ended" }
         override fun clock() = test.testScheduler.currentTime
@@ -107,6 +110,27 @@ class DriverTest {
         assertEquals("ch-zurich", now.place)
         assertTrue(now.hasSecondKey)
         assertNull(now.entry)
+    }
+
+    @Test fun `it keeps in mind what was asked for, whatever our server says`() = trial { world, driver ->
+        world.says = "fr-paris"
+        driver.go(order("ch-zurich"))
+        pass(3)
+        val now = driver.report.value
+        assertEquals(listOf("fr-paris", "ch-zurich", "198.51.100.4"), listOf(now.place, now.goal, now.origin))
+        assertEquals(Proof.FAILED, Proof.of(now, Seen("203.0.113.9", "FR", 5)))
+        assertEquals(Proof.GOOD, Proof.of(now, Seen("203.0.113.9", "CH", 5)))
+    }
+
+    @Test fun `a move that fails leads back, and then the old place is what was asked for`() = trial { world, driver ->
+        driver.go(order("ch-zurich"))
+        pass(3)
+        world.awake -= "it-milan"
+        driver.go(order("it-milan"))
+        pass(1)
+        assertEquals(listOf(Phase.MOVING, "it-milan"), driver.report.value.run { listOf(phase, goal) })
+        pass(60)
+        assertEquals(listOf(Phase.ON, "ch-zurich", "ch-zurich"), driver.report.value.run { listOf(phase, goal, place) })
     }
 
     @Test fun `nobody speaks when Android does not let a socket out`() = trial { world, driver ->

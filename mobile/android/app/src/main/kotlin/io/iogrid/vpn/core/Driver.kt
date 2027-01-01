@@ -46,7 +46,12 @@ enum class Phase { OFF, CONNECTING, ON, MOVING }
 /** How the tunnel is. */
 data class Report(
     val phase: Phase = Phase.OFF,
+    /** Where it goes out, as our server says. */
     val place: String = "",
+    /** Where somebody wants it to go out. */
+    val goal: String = "",
+    /** The address of the phone beside the tunnel, as our server sees it. */
+    val origin: String = "",
     /** The first computer, where there are two. */
     val entry: String? = null,
     /** Of the clock of the phone that counts sleep. */
@@ -65,7 +70,9 @@ data class Report(
     /** Grows with each arrival, so that what a website sees is asked anew. */
     val arrivals: Int = 0,
     val problem: Problem? = null,
-)
+) {
+    val goalPlace: Place get() = Place(goal.ifEmpty { place })
+}
 
 /**
  * Holds WireGuard, and sees to it that there is always somebody at the other end. It does what the tunnel of the iPhone does
@@ -124,6 +131,12 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         }
     }
 
+    /** What has come through the tunnel until this moment. Ask on the thread of the driver. */
+    fun received(): Long {
+        count()
+        return told.value.received
+    }
+
     /** The phone has another network. */
     fun moved() {
         scope.launch { if (number > 0) wire.moved(number) }
@@ -139,7 +152,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     }
 
     private suspend fun begin(to: Order, stubborn: Boolean) {
-        told.value = Report(phase = Phase.CONNECTING, place = to.place, isAsked = true, holds = number > 0, arrivals = told.value.arrivals)
+        told.value = Report(phase = Phase.CONNECTING, place = to.place, goal = to.place, isAsked = !stubborn, holds = number > 0, arrivals = told.value.arrivals)
         if (stubborn) {
             order = to
             // The watch takes the next first computer with each try, and this is its first one.
@@ -179,7 +192,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private suspend fun move(to: Order, isAsked: Boolean) {
         // There is no place to go back to yet.
         if (!hasArrived) order = to
-        told.update { it.copy(phase = onTheWay, place = if (hasArrived) it.place else to.place, isAsked = isAsked, problem = if (isAsked) null else it.problem) }
+        told.update { it.copy(phase = onTheWay, place = if (hasArrived) it.place else to.place, goal = to.place, isAsked = isAsked, problem = if (isAsked) null else it.problem) }
         try {
             if (to.entry != null && isStraight) {
                 // Whoever asks for two computers does not want one any more, also when no way through two is found. So this is
@@ -207,7 +220,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             // It is still where it was, or looks for a way back there.
             told.update { it.copy(problem = error.problem) }
         } finally {
-            told.update { it.copy(phase = if (isLost || isTorn) onTheWay else Phase.ON, isAsked = false) }
+            told.update { it.copy(phase = if (isLost || isTorn) onTheWay else Phase.ON, goal = order?.place ?: it.goal, isAsked = false) }
         }
     }
 
@@ -346,7 +359,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         told.update {
             it.copy(
                 phase = Phase.ON, place = way.last.session.place.ifEmpty { way.order.place }, entry = way.first?.let { f -> f.session.place.ifEmpty { f.order.place } },
-                since = if (hasArrived) it.since else ground.clock(),
+                goal = way.order.place, origin = way.last.session.origin, since = if (hasArrived) it.since else ground.clock(),
                 isAsked = false, hasSecondKey = way.last.secondKey != null, isDisguised = isDisguised, arrivals = it.arrivals + 1, problem = null,
             )
         }

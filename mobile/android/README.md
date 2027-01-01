@@ -15,8 +15,11 @@ buying, no advertisement, no library that reports to anybody.
   brings WireGuard up, and finds another computer when one goes away. It knows Android only through `Wire` and `Ground`.
 - **Nothing goes past the tunnel.** It takes all of IPv4 and IPv6, and names are asked through it. The sockets of the engine and our
   own calls to our server go over the phone's network (`protect`, `Web.kt`).
-- **"Protected" has to be proven.** A website is asked over the tunnel where it sees the phone (`Web.look`, `core/Proof.kt`). Another
-  country than the chosen one is a failed check, and the page, the notification and the tile say so.
+- **"Protected" has to be proven.** A website is asked over the tunnel whom it sees (`Web.look`, `core/Proof.kt`): the country that
+  the person asked for, whatever our server says, another address than that of the phone itself, and the tunnel has to have grown by
+  the answer. Until then it says "Checking your connection". It is asked anew after each change of the place or the network, when
+  somebody looks, and every quarter of an hour. `Standing` is the one word for it, and the page, the notification and the tile say
+  that one.
 - **Killed, it comes back.** A second small process (`tunnel/Keeper.kt`) knows of it at once and starts it again. It also has the tunnel
   open, so Android keeps it and everything ends in it until the new process has its own. That one opens a tunnel without an exit first
   and then looks for a computer, for as long as it takes. Not closed without "Always-on VPN" and "Block connections without VPN" of

@@ -27,6 +27,7 @@ import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Session
+import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.core.Trouble
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -56,6 +58,12 @@ object Vpn {
     /** What a website sees, asked through the tunnel itself. null: not known yet. */
     val seen: StateFlow<Seen?> = toldSeen
 
+    internal val standing: Standing get() = Standing.of(told.value, toldSeen.value)
+
+    /** What the notification and the tile say, each time when it changes. */
+    internal val sayings: Flow<Pair<Standing, String>> =
+        combine(told, toldSeen) { report, seen -> Standing.of(report, seen) to report.place }.distinctUntilChanged()
+
     internal var running: TunnelService? = null
 
     /** Android asks the person once. null: it has a yes already. */
@@ -72,7 +80,13 @@ object Vpn {
 
     /** Asks once more whom a website sees. */
     fun lookAgain() {
-        running?.prove(report.value)
+        running?.prove()
+    }
+
+    /** Somebody looks at it. What a website has said half a minute ago still holds. */
+    fun lookIfOld() {
+        val at = seen.value?.at ?: return
+        if (SystemClock.elapsedRealtime() - at > 30_000) running?.prove(isKept = true)
     }
 
     /** Somebody has just allowed it. */
@@ -141,7 +155,12 @@ class TunnelService : VpnService(), Ground {
         driver = Driver(this, Engine, scope)
         Vpn.running = this
         bindService(Intent(this, Keeper::class.java).putExtras(Bundle().apply { putBinder(Keeper.LIFE, life) }), keeping, BIND_AUTO_CREATE)
-        scope.launch { ways.best.filterNotNull().distinctUntilChanged().drop(1).collect { driver.moved() } }
+        scope.launch {
+            ways.best.filterNotNull().distinctUntilChanged().drop(1).collect {
+                driver.moved()
+                prove()
+            }
+        }
         scope.launch {
             // While a new tunnel takes the place of the one before there may be none for a moment.
             ways.tunnel.collectLatest { there ->
@@ -162,14 +181,11 @@ class TunnelService : VpnService(), Ground {
                 } else {
                     now
                 }
-                if (isNew) prove(now)
+                if (isNew) prove()
                 last = now
             }
         }
-        scope.launch {
-            combine(Vpn.report, Vpn.seen) { report, seen -> Triple(report.phase, report.place, Proof.of(report, seen)) }
-                .distinctUntilChanged().drop(1).collect { Notice.show(this@TunnelService, Vpn.report.value) }
-        }
+        scope.launch { Vpn.sayings.drop(1).collect { Notice.show(this@TunnelService, Vpn.report.value) } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -231,22 +247,30 @@ class TunnelService : VpnService(), Ground {
         Vpn.toldSeen.value = null
     }
 
-    internal fun prove(now: Report) {
-        unprove()
-        if (now.phase != Phase.ON) return
+    /** Asks a website whom it sees, until one has said it, and then once in a while. [isKept]: the last answer stands until the next one. */
+    internal fun prove(isKept: Boolean = false) {
+        if (isKept) proof?.cancel() else unprove()
+        if (driver.report.value.phase != Phase.ON) return
         proof = scope.launch {
             var tries = 0
             while (isActive) {
                 delay(if (tries == 0) 200 else (tries * 2_000L).coerceAtMost(15_000))
+                val before = driver.received()
                 val seen = ways.inside()?.let { Web.look(it) }
                 tries++
                 if (seen != null) {
-                    Vpn.toldSeen.value = seen
+                    val now = seen.copy(isCarried = driver.received() - before >= ANSWER, at = SystemClock.elapsedRealtime())
+                    Vpn.toldSeen.value = now
                     if (Vpn.told.value.problem == Problem.SILENT) Vpn.told.value = Vpn.told.value.copy(problem = null)
                     // Another country is asked about a few times more, and then it stands.
-                    if (tries >= 4 || Proof.of(now, seen) == Proof.GOOD) return@launch
-                } else if (tries == 3 && Vpn.told.value.phase == Phase.ON) {
-                    Vpn.told.value = Vpn.told.value.copy(problem = Problem.SILENT)
+                    if (tries >= 4 || Proof.of(Vpn.told.value, now) == Proof.GOOD) {
+                        delay(HOLDS)
+                        tries = 0
+                    }
+                } else {
+                    // It may have been so until now, and nobody says it any more.
+                    Vpn.toldSeen.value = null
+                    if (tries >= 3 && Vpn.told.value.phase == Phase.ON) Vpn.told.value = Vpn.told.value.copy(problem = Problem.SILENT)
                 }
             }
         }
@@ -320,5 +344,11 @@ class TunnelService : VpnService(), Ground {
     companion object {
         const val GO = "io.iogrid.vpn.GO"
         const val AGAIN = "io.iogrid.vpn.AGAIN"
+
+        /** Bytes. An answer with everything around it is more, and a tunnel in which nobody speaks grows by less. */
+        private const val ANSWER = 500L
+
+        /** Nobody need look at the page for this: the notification says "Protected" too. */
+        private const val HOLDS = 15 * 60_000L
     }
 }

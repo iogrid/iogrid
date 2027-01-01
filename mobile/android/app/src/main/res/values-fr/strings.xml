@@ -9,6 +9,7 @@
     <string name="one_moment">Un instant</string>
     <string name="stay_protected">Vous restez protégé en chemin</string>
     <string name="protected_">Protégé</string>
+    <string name="not_protected">Pas protégé en ce moment</string>
     <string name="through">via %1$s</string>
     <string name="connect">Se connecter</string>
     <string name="cancel">Annuler</string>
@@ -79,7 +80,7 @@
     <string name="in_disguise">Camouflé : pour votre réseau, cela ne ressemble pas à un VPN</string>
     <string name="second_key">À l’abri aussi des futurs ordinateurs quantiques, jusqu’à %1$s</string>
     <string name="there_and_back">Vers Internet et retour</string>
-    <string name="asked_just_now">Demandé à l’instant à 1.1.1.1, à travers le VPN.</string>
+    <string name="asked_at">Demandé à 1.1.1.1 à %1$s, à travers le VPN.</string>
     <string name="since">Depuis %1$s</string>
     <string name="received">Reçu</string>
     <string name="sent">Envoyé</string>

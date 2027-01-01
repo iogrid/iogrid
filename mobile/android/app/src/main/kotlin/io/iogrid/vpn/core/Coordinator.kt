@@ -25,7 +25,7 @@ object Coordinator {
                 val session = Session(
                     peerKey = json.optString("peer_public_key"), peerEndpoint = json.optString("peer_endpoint"),
                     address = json.optString("customer_inner_cidr"), place = json.optString("region"),
-                    secondKey = json.optString("mlkem768_answer"),
+                    secondKey = json.optString("mlkem768_answer"), origin = json.optString("your_address"),
                 )
                 if (session.peerKey.isEmpty() || session.peerEndpoint.isEmpty() || session.address.isEmpty()) throw Trouble(Problem.NOBODY_THERE)
                 return session
@@ -93,6 +93,10 @@ data class Seen(
     val country: String,
     /** Milliseconds to the internet and back. */
     val delay: Int?,
+    /** The tunnel has grown by the answer. */
+    val isCarried: Boolean = true,
+    /** When it was asked, of the clock of the phone that counts sleep. */
+    val at: Long = 0,
 ) {
     companion object {
         fun of(text: String, delay: Int?): Seen? {

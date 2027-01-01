@@ -41,6 +41,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -82,11 +83,11 @@ import io.iogrid.vpn.core.Numbers
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
-import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Shield
 import io.iogrid.vpn.core.Speed
+import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Chosen
 import io.iogrid.vpn.tunnel.Identity
@@ -286,9 +287,10 @@ private fun Value(name: String, value: String, modifier: Modifier = Modifier) {
 @Composable
 fun ProofPage(report: Report, seen: Seen?, close: () -> Unit) = Page(stringResource(R.string.your_connection), close) {
     val context = LocalContext.current
-    val place = Place(report.place)
+    val place = report.goalPlace
     val isOn = report.phase == Phase.ON
-    val proof = Proof.of(report, seen)
+    val standing = Standing.of(report, seen)
+    LaunchedEffect(Unit) { Vpn.lookIfOld() }
     Scrolled {
         Column(Modifier.fillMaxWidth().heightIn(min = 190.dp).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
             if (seen == null) {
@@ -300,12 +302,12 @@ fun ProofPage(report: Report, seen: Seen?, close: () -> Unit) = Page(stringResou
             }
         }
         Group {
-            if (proof == Proof.FAILED) {
+            if (standing == Standing.FAILED) {
                 Line(R.drawable.ic_warning, stringResource(R.string.check_failed_advice), tint = Look.trouble)
             } else {
-                Check(proof == Proof.GOOD, stringResource(R.string.all_through))
+                Check(standing == Standing.PROTECTED, stringResource(R.string.all_through))
             }
-            Check(proof == Proof.GOOD, stringResource(R.string.websites_see, place.countryName))
+            Check(standing == Standing.PROTECTED, stringResource(R.string.websites_see, place.countryName))
             if (isOn) {
                 report.entry?.let { Check(true, stringResource(R.string.in_at, Place(it).title(context), place.title(context))) }
                 if (report.isDisguised) Check(true, stringResource(R.string.in_disguise))
@@ -313,9 +315,9 @@ fun ProofPage(report: Report, seen: Seen?, close: () -> Unit) = Page(stringResou
             }
             seen?.delay?.let { Value(stringResource(R.string.there_and_back), delayText(it)) }
         }
-        Note(stringResource(R.string.asked_just_now))
+        if (seen != null) Note(stringResource(R.string.asked_at, timeText(wall(seen.at))))
         if (isOn) {
-            Head(stringResource(R.string.since, timeText(System.currentTimeMillis() - (SystemClock.elapsedRealtime() - report.since))))
+            Head(stringResource(R.string.since, timeText(wall(report.since))))
             Group {
                 Value(stringResource(R.string.received), sizeText(report.received))
                 Value(stringResource(R.string.sent), sizeText(report.sent))
@@ -324,6 +326,9 @@ fun ProofPage(report: Report, seen: Seen?, close: () -> Unit) = Page(stringResou
         Group { Line(R.drawable.ic_refresh, stringResource(R.string.look_again), Modifier.clickable(enabled = isOn, role = Role.Button, onClick = Vpn::lookAgain)) }
     }
 }
+
+/** The clock on the wall, of the one that counts since the phone has started. */
+private fun wall(at: Long) = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - at)
 
 @Composable
 private fun Check(isGood: Boolean, text: String) {

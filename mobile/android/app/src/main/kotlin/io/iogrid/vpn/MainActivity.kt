@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 
     private fun go(to: Place) {
         val now = Vpn.report.value
-        if (now.phase != Phase.OFF && now.place == to.id) return
+        if (now.phase != Phase.OFF && now.goalPlace == to) return
         Choices.of(this).went(to)
         val question = Vpn.permission(this)
         if (question == null) Vpn.go(this) else asking.launch(question)

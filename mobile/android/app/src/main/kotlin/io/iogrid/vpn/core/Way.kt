@@ -37,6 +37,8 @@ data class Session(
     val place: String,
     /** The answer to the question for a second key. Empty when the other end has none. */
     val secondKey: String,
+    /** The address that our server sees beside the tunnel. Empty: it has not said it. */
+    val origin: String = "",
 )
 
 /** One computer on the way. */
