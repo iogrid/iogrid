@@ -57,18 +57,22 @@ const states = {
   'taken-off': { status: { ...at, month_reason: 'taken_off' } },
 }
 
-/** A page whose service is played here; the files and the headers are the real ones. */
+/** A page whose service is played here; the files, the headers and the proof of each answer are the real ones. */
 async function play(page, state) {
+  const say = async (route, json, more) => {
+    const real = await route.fetch(more)
+    await route.fulfill({ json, headers: { 'iogrid-proof': real.headers()['iogrid-proof'] } })
+  }
   await page.route('**/ask', (route) => {
     const order = route.request().postDataJSON()
     if (state.status === 'abort') return route.abort()
     const answer = order.do === 'places' ? state.places ?? { places: places.map((id) => ({ id, computers: 1 })) }
       : order.do === 'month' ? state.month : state.status
-    return route.fulfill({ json: answer })
+    return say(route, answer, { postData: { do: 'status' } })
   })
   const isOff = ['first-start', 'older-service'].includes(state.name)
-  await page.route('**/beside', (route) => route.fulfill({ json: state.beside ?? {} }))
-  await page.route('**/here', (route) => route.fulfill({ json: isOff ? {} : { north: 48.1, east: 11.6 } }))
+  await page.route('**/beside', (route) => say(route, state.beside ?? {}))
+  await page.route('**/here', (route) => say(route, isOff ? {} : { north: 48.1, east: 11.6 }))
 }
 
 // The way in, and the cookie for everything after it.
@@ -173,6 +177,7 @@ for (const colorScheme of ['light', 'dark']) {
     if (gap > wide.value) Object.assign(wide, { value: gap, where: `${colorScheme}-${name}` })
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice']).analyze()
     for (const v of violations) check(`${colorScheme}-${name}: ${v.id}`, false, v.nodes.map((n) => `${n.target} ${n.any[0]?.message ?? ''}`))
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await page.close()
   }))
   await context.close()

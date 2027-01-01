@@ -3,10 +3,15 @@
 package app
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +143,60 @@ func TestDoorTakesOnlyItsOwnPage(t *testing.T) {
 			if strings.HasPrefix(name, "Access-Control-") {
 				t.Error(c.name, name)
 			}
+		}
+	}
+}
+
+// Each answer proves that it is ours, for its own question. What the page does with that is in stranger.mjs.
+func TestDoorProvesItself(t *testing.T) {
+	d, address := openDoor(t)
+	first := d.server
+	t.Cleanup(func() { _ = first.Close() })
+	secrets := map[string]bool{}
+	for range 2 {
+		mine := browser()
+		_, page := get(t, mine, address)
+		found := regexp.MustCompile(`<data id="secret" value="([A-Z2-7]{26})" hidden>`).FindStringSubmatch(page)
+		if found == nil || secrets[found[1]] {
+			t.Fatal("the page has no secret of its own: ", page[max(0, len(page)-200):])
+		}
+		secrets[found[1]] = true
+		if strings.Contains(address, found[1]) {
+			t.Error("the secret is in the address")
+		}
+		ask := func(c *http.Client, question string) http.Header {
+			r, err := http.NewRequest("GET", "http://"+d.host+"/here", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Header.Set("Iogrid-Question", question)
+			answer, err := c.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = answer.Body.Close()
+			if strings.Contains(fmt.Sprint(answer.Header), found[1]) {
+				t.Error("the secret is in an answer")
+			}
+			return answer.Header
+		}
+		for _, question := range []string{"1", "2"} {
+			h := hmac.New(sha256.New, []byte(found[1]))
+			_, _ = io.WriteString(h, question)
+			if got, want := ask(mine, question).Get("Iogrid-Proof"), hex.EncodeToString(h.Sum(nil)); got != want {
+				t.Errorf("%s: %q, not %q", question, got, want)
+			}
+		}
+		if got := ask(browser(), "1").Get("Iogrid-Proof"); got != "" {
+			t.Error("who has not come in by the key gets a proof: ", got)
+		}
+		// The next time it opens.
+		d.mu.Lock()
+		_, d.server = d.server.Close(), nil
+		d.mu.Unlock()
+		var err error
+		if address, err = d.address(); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
