@@ -26,6 +26,11 @@ type system interface {
 	holds(routes) bool
 	// release puts back whatever take has changed, also in an earlier run of this program that could not do it.
 	release() error
+	// shut ends what take has done, but for the firewall: until the next version of this program has a tunnel, nothing
+	// leaves this computer, and what is on its way waits. It returns the rules for that one, whose stay goes on with them.
+	shut() (rules string, err error)
+	// stay is the release of a run that follows on a shut. Where it cannot go on with the rules, it is a release.
+	stay(rules string) error
 	// changes says something whenever the network of the computer may be another one.
 	changes(context.Context) <-chan struct{}
 	// mayAsk: whoever is at the other end of this connection sits at this computer, or is its administrator.

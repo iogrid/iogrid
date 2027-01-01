@@ -72,7 +72,9 @@ type memory struct {
 	Month       string   `json:"month,omitempty"`
 	Before      []string `json:"months_before,omitempty"`
 	MonthReason Problem  `json:"month_reason,omitempty"`
-	file        string
+	// Look is when it asks for a new version again.
+	Look time.Time `json:"look,omitzero"`
+	file string
 	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
 	aside string
 }
@@ -149,7 +151,9 @@ func (m *memory) save() error {
 }
 
 // write puts a file there in one step, for the system alone.
-func write(file string, b []byte) error {
+func write(file string, b []byte) error { return writeAs(file, b, 0o600) }
+
+func writeAs(file string, b []byte, mode os.FileMode) error {
 	folder := filepath.Dir(file)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return err
@@ -159,7 +163,7 @@ func write(file string, b []byte) error {
 		return err
 	}
 	_, err = f.Write(b)
-	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
+	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
 		err = os.Rename(f.Name(), file)
 	}
 	if err != nil {

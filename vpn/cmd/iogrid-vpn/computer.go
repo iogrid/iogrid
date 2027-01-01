@@ -45,6 +45,11 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	case "uninstall":
 		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
 	case "on", "off", "month", "month-off", "version", "install":
+	case "guard": // the service starts it when it hands over to its next version
+		if err := flags.Parse(args[1:]); err != nil {
+			return true, err
+		}
+		return true, computer.Guard(os.Stdin, flags.Arg(0))
 	case "serve":
 		// For a trial. The service that is installed uses none of them.
 		server := flags.String("server", "https://api.iogrid.org", "the address of the service")

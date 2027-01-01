@@ -481,6 +481,36 @@ func (m *mac) release() error {
 	return nil
 }
 
+// shut: a program that hears nothing tries again. One that hears that there is no way tells the person.
+func (m *mac) shut() (string, error) {
+	rules := strings.ReplaceAll(m.rules, "block return", "block drop")
+	if err := m.put(rules); err != nil {
+		return "", err
+	}
+	unlead(m.led)
+	m.led = ""
+	if m.names != nil {
+		m.names.end()
+		m.names = nil
+	}
+	return rules, nil
+}
+
+func (m *mac) stay(rules string) error {
+	token, err := os.ReadFile(m.left)
+	if err == nil {
+		_, err = strconv.ParseUint(string(token), 10, 64)
+	}
+	if err == nil {
+		m.token = string(token)
+		err = m.put(rules)
+	}
+	if err != nil {
+		return errors.Join(err, m.release())
+	}
+	return nil
+}
+
 func (m *mac) changes(ctx context.Context) <-chan struct{} {
 	said := make(chan struct{}, 1)
 	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
