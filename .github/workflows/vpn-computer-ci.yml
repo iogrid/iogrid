@@ -1,38 +1,19 @@
 name: vpn-computer-ci
 
 # The VPN for a whole computer: its service for every system (vpn/), and for the Mac the menu and
-# the package with it (installer/macos). The trial against the live VPN is by hand only: it uses the
-# line of somebody's home, and it tests what is deployed as much as what was pushed.
+# the package with it (installer/macos). Only by hand, for somebody who has no machines: ours do the same before a push, and
+# a release does not need it, because installer-ci.yml builds the VPN itself. The trial on a real Mac against the live VPN,
+# vpn/test/on-a-mac.sh, runs on a Mac of ioGrid.
 
 on:
-  push:
-    branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
-    paths:
-      - "vpn/**"
-      - "installer/macos/**"
-      - "installer/test/mac-menu.sh"
-      - "installer/test/vpn-package.sh"
-      - ".github/workflows/vpn-computer-ci.yml"
-  pull_request:
-    paths:
-      - "vpn/**"
-      - "installer/macos/**"
-      - "installer/test/mac-menu.sh"
-      - "installer/test/vpn-package.sh"
-      - ".github/workflows/vpn-computer-ci.yml"
-  workflow_dispatch:
-    inputs:
-      trial:
-        description: Also try it on a Mac against the live VPN
-        type: boolean
-        default: false
+  workflow_dispatch: {}
 
 permissions:
   contents: read
 
 concurrency:
-  group: vpn-computer-ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: vpn-computer-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   service:
@@ -82,13 +63,3 @@ jobs:
           retention-days: 14
       - name: The package
         run: installer/test/vpn-package.sh
-
-  trial:
-    name: a Mac on the live VPN
-    if: inputs.trial
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: On, another place, no network, a hotel, a crash, off
-        run: vpn/test/on-a-mac.sh
