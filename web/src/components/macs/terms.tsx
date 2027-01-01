@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 
 import { Button, Section, useSay } from "@/design";
-import { ownerTermsVersion } from "@/content/owner-terms";
+import { ownerTermsVersion, TERMS_FOR_PROGRAMS } from "@/content/owner-terms";
 import { browserApi } from "@/lib/api";
 import type { HomeMac } from "@/lib/home/answer";
 import { never } from "@/lib/home/macs";
@@ -36,7 +36,7 @@ export function NewTerms({ macs, switches }: { macs: HomeMac[]; switches: boolea
   const yes = useAnswer(true, version, () => setAnswered(true));
   const no = useAnswer(false, version, () => setAnswered(true));
   // The dates compare as texts. The older text has nothing new in it.
-  if (!switches || !terms || terms.answered >= version || answered || !macs.some((m) => m.mac && !never(m))) return null;
+  if (!switches || !terms || terms.answered >= TERMS_FOR_PROGRAMS || answered || !macs.some((m) => m.mac && !never(m))) return null;
   return (
     <Section>
       <div className="card" data-testid="new-terms">
@@ -74,7 +74,7 @@ export function Agreed({ mac, switches }: { mac: HomeMac; switches: boolean }) {
   const version = ownerTermsVersion(switches);
   const yes = useAnswer(true, version, () => {});
   // Before the first answer the card asks, but not for a computer that is no Mac.
-  const later = switches && !!terms && terms.accepted < version && (terms.answered >= version || !mac.mac);
+  const later = switches && !!terms && terms.accepted < TERMS_FOR_PROGRAMS && (terms.answered >= TERMS_FOR_PROGRAMS || !mac.mac);
   return (
     <div className="small soft mt-4">
       <p>

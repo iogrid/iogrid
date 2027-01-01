@@ -1,4 +1,4 @@
-import { MAC_NEEDS } from "@/content/products";
+import { LINE_IS_YOURS, MAC_NEEDS } from "@/content/products";
 
 /**
  * What an owner says yes to when he lets work of others run on his Mac. The question in the
@@ -24,6 +24,20 @@ export const OWNER_YES_PHONES = [
   UPDATES,
   "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the phones away from your home network, gets administrator rights.",
 ] as const;
+
+/**
+ * What an owner says yes to when people at our VPN go out through his home. The program asks in the same words
+ * (`means` in daemon/crates/core/src/sharing.rs): src/test/share-yes.test.ts holds them against each other.
+ */
+export const shareYes = (mbits: number, gb: number) => [
+  "People whom you do not know go into the internet through this computer. Websites see the address of your home, as if somebody in your home were there.",
+  "They reach neither this computer nor the other devices in your home, and they can send no mail. Only what a browser and ordinary apps need goes out. The program on this computer holds that, whatever anybody sends.",
+  `Together they get at most ${mbits} Mbit/s and ${gb} GB in a month, and they go slower while somebody in your home needs the line.`,
+  "The address is yours, so a question about it can come to you. Write to support@iogrid.org then: for 31 days we can say which numbers of our VPN were here at that time, and we stop whoever did wrong. Nobody writes down what they visit.",
+  LINE_IS_YOURS,
+  "It runs only in the network in which you say yes, and on a laptop only on the charger. You can stop at any time, here or on the website, and it ends at once.",
+  "You earn nothing with it. Once your home was there for a day within a week, a month of the VPN costs you nothing, once in 30 days.",
+];
 
 /** The switch has the name that it has on the Mac itself (`iogridd services`). */
 export const STAY_AWAKE = "Stay awake on the charger";
