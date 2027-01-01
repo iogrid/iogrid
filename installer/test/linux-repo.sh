@@ -46,6 +46,12 @@ if command -v apt-get >/dev/null; then
     first() { apt-get -qy install iogrid; }
     next() { apt-get -qy install --only-upgrade iogrid; }
 else
+    # Rocky Linux asks a service of its own for its mirrors. On a day when that names none, its main server has the same
+    # files: it is our repository that is tried here, and not that service.
+    if ls /etc/yum.repos.d/rocky*.repo >/dev/null 2>&1 && ! dnf -q makecache >/dev/null 2>&1; then
+        echo "no mirrors of Rocky Linux, its main server instead"
+        sed -i "s/^mirrorlist=/#mirrorlist=/; s/^#baseurl=/baseurl=/" /etc/yum.repos.d/rocky*.repo
+    fi
     command -v curl >/dev/null || dnf -qy install curl
     curl -fsSLo /etc/yum.repos.d/iogrid.repo "$url/latest/iogrid.repo"
     lists() { dnf -y --refresh makecache; }
