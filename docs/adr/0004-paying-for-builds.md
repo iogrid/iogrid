@@ -586,12 +586,18 @@ and whoever has read that number once has as much. So the deletion and what was 
 - Two steps, first `billing-svc`, then `vpn-svc`, each in one transaction and each good to repeat: a saga that only goes forward. Until both
   are done the answer is an error and the page says that it has to be tried again.
 - It gives a new free share, as a new number does. So that no program makes them without end, each network has a store of 200 new
-  numbers that fills again with two a minute (a token bucket, `VPN_NEW_FROM_ONE_NETWORK`), and all whose network nobody can tell
-  have one of 5,000. Thousands of phones share one address of a phone company and come over some hours: about 3,000 a day
-  get in, and whoever finds the store empty waits for minutes and not for tomorrow. Rejected: a limit that grows with what is normal for a
-  network. It needs a list of networks over many days, which we promise not to keep, and a program would raise it by itself.
-  `vpn-svc` counts in memory, writes nothing down and forgets a network within two hours. Who shows the code of a paid month does
-  not count for the network: that code has a store of its own, of 20, twice its places. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
+  numbers that fills again with ten an hour (a token bucket, `VPN_NEW_FROM_ONE_NETWORK` and `VPN_NEW_IN_AN_HOUR`), and all whose
+  network nobody can tell have one of 5,000 that fills with 250 an hour. The store is large, for many phones share one address of
+  a phone company. It fills slowly, for each number has a free share: one address gets at most 440 shares on its first day and
+  240 on each day after, about half a terabyte. With two a minute it was 6 TB a day, more than all our exits carry in a month.
+  The price: on a day when a whole phone company finds us, whoever comes after the store is empty waits for some minutes, or
+  longer while others wait as well. Rejected: a limit that grows with what is normal for a network. A program would raise it by itself.
+- `vpn-svc` counts in memory, writes nothing down and forgets a network a day after its last new number. Until then the console
+  names it, once it has brought as many as a store holds: also one that stays below ten an hour for days and is never turned
+  away. An administrator reads the address there, and the log of what administrators did says who has looked. Nothing stops by
+  itself: only a person can tell a phone company from a program.
+- Who shows the code of a paid month does not count for the network: that code has a store of its own, of 20, twice its places,
+  that fills in the same 20 hours. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
 - Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop
   of that one reaches nobody: who it was has a number that nobody knows any more.
 

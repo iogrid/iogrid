@@ -17,10 +17,12 @@ data:
   NATS_URL: "nats://nats.iogrid.svc.cluster.local:4222"
   # The same value as in billing-svc-config: while no month is sold, the free share is counted and stops nobody.
   IOGRID_VPN_MONTH_SOLD: "true"
-  # How many phones and computers can connect for the first time from one network at once. An empty store is full again
-  # after 100 minutes, so 200 is also two a minute, and a higher number raises both. Look at "too many new numbers" in the
-  # console (Network, How the service does) on a day when many come. A change needs a restart, which empties the counts.
+  # How many phones and computers can connect for the first time from one network at once, and how many more in each hour
+  # after that. Each of them has a free share, so 200 and 10 are 440 shares for one address on its first day, and 240 on
+  # each other one. On a day when many come, look at "too many new numbers" (Network, How the service does) and at "Many new
+  # numbers from one network" (Network) in the console. A change needs a restart, and each restart empties the counts.
   VPN_NEW_FROM_ONE_NETWORK: "200"
+  VPN_NEW_IN_AN_HOUR: "10"
   # The direct way between a person's own devices and their own computer (docs/contracts/vpn-way-v1.md).
   VPN_DIRECT: "off"
   # Homes whose owners share their internet are places of the VPN for others (ADR 0033). Only together with VPN_DIRECT.

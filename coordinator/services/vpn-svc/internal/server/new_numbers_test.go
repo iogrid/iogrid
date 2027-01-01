@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -44,10 +46,10 @@ func (b *numberBook) RegisterConsumerAccount(ctx context.Context, r *connect.Req
 	return connect.NewResponse(&billingv1.RegisterConsumerAccountResponse{}), nil
 }
 
-// limited are the numbers of a service that lets in most new ones at once from one network.
-func limited(most int) (*ConsumerRegisteringValidator, *numberBook) {
+// limited are the numbers of a service that lets in so many new ones at once from one network.
+func limited(atOnce int) (*ConsumerRegisteringValidator, *numberBook) {
 	b := &numberBook{in: map[string]bool{}}
-	return &ConsumerRegisteringValidator{inner: b, client: b, numbers: newNumbers{most: most}}, b
+	return &ConsumerRegisteringValidator{inner: b, client: b, numbers: newNumbers{atOnce: atOnce, inAnHour: NewInAnHour}}, b
 }
 
 const edge = "10.42.0.7:4711"
@@ -75,12 +77,12 @@ func TestNewNumbers_NoNetworkMakesThemWithoutEnd(t *testing.T) {
 		for _, c := range []struct {
 			name        string
 			comes       func(n int) *http.Request
-			most, again int // at once, and after two minutes
+			most, again int // at once, and after an hour
 			stillComes  *http.Request
 		}{
-			{"one address, whatever it writes in front", func(n int) *http.Request { return cameFrom(edge, fmt.Sprintf("198.51.100.%d, 203.0.113.7", n%250)) }, 200, 4, cameFrom(edge, "203.0.113.8")},
-			{"one network of IPv6", func(n int) *http.Request { return cameFrom(edge, fmt.Sprintf("2001:db8:1:2::%x", n+1)) }, 200, 4, cameFrom(edge, "2001:db8:1:3::1")},
-			{"nobody can tell", func(n int) *http.Request { return cameFrom(fmt.Sprintf("10.42.0.%d:4711", n%250), "") }, 5000, 100, cameFrom(edge, "203.0.113.9")},
+			{"one address, whatever it writes in front", func(n int) *http.Request { return cameFrom(edge, fmt.Sprintf("198.51.100.%d, 203.0.113.7", n%250)) }, 200, 10, cameFrom(edge, "203.0.113.8")},
+			{"one network of IPv6", func(n int) *http.Request { return cameFrom(edge, fmt.Sprintf("2001:db8:1:2::%x", n+1)) }, 200, 10, cameFrom(edge, "2001:db8:1:3::1")},
+			{"nobody can tell", func(n int) *http.Request { return cameFrom(fmt.Sprintf("10.42.0.%d:4711", n%250), "") }, 5000, 250, cameFrom(edge, "203.0.113.9")},
 		} {
 			come := func(when string, want int) {
 				t.Helper()
@@ -101,15 +103,15 @@ func TestNewNumbers_NoNetworkMakesThemWithoutEnd(t *testing.T) {
 			if _, err := v.Validate(from(c.comes(0)), known); err != nil {
 				t.Errorf("%s: a number that is known is kept out: %v", c.name, err)
 			}
-			time.Sleep(2 * time.Minute)
-			come("after two minutes", c.again)
-			time.Sleep(fullAgain)
+			time.Sleep(time.Hour)
+			come("after an hour", c.again)
+			time.Sleep(20 * time.Hour)
 			come("when it is full again", c.most)
 		}
 	})
 }
 
-func TestNewNumbers_NoNetworkIsKeptForTwoHours(t *testing.T) {
+func TestNewNumbers_ANetworkIsForgottenAfterADay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		v, _ := limited(3)
 		for n := range 3 {
@@ -124,16 +126,81 @@ func TestNewNumbers_NoNetworkIsKeptForTwoHours(t *testing.T) {
 		kept := func() int {
 			v.numbers.mu.Lock()
 			defer v.numbers.mu.Unlock()
-			return len(v.numbers.full)
+			return len(v.numbers.by)
 		}
+		time.Sleep(23*time.Hour + 45*time.Minute)
+		synctest.Wait()
 		if kept() != 2 {
-			t.Fatalf("%d networks are counted, not 2", kept())
+			t.Errorf("%d networks are kept for a day, not 2", kept())
 		}
-		time.Sleep(2*time.Hour - 5*time.Minute)
+		time.Sleep(30 * time.Minute)
 		synctest.Wait()
 		if kept() != 0 {
-			t.Errorf("%d networks are kept after two hours", kept())
+			t.Errorf("%d networks are kept for longer than a day", kept())
 		}
+	})
+}
+
+// An administrator sees who has used up a store, also by a program that stays below the limit for days, and nobody else.
+func TestNewNumbers_WhoeverUsesUpAStoreIsNamed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v, book := limited(NewFromOneNetwork)
+		last := 0
+		comes := func(address string) error {
+			last++
+			_, err := v.Validate(from(cameFrom(edge, address)), fmt.Sprintf("%016d", last))
+			return err
+		}
+		named := func(when string, want ...UsedUp) {
+			t.Helper()
+			if got := v.UsedUp(); !slices.Equal(got, want) {
+				t.Errorf("%s: %+v, want %+v", when, got, want)
+			}
+		}
+		const fast, home, slow = "203.0.113.7", "203.0.113.8", "2001:db8:1:2::3"
+		for range 5 {
+			if err := comes(home); err != nil {
+				t.Fatal(err)
+			}
+		}
+		began := time.Now().UTC()
+		for range NewFromOneNetwork - 1 {
+			if err := comes(fast); err != nil {
+				t.Fatal(err)
+			}
+		}
+		named("one before the last")
+		book.closed = true
+		if err := comes(fast); err == nil || errors.Is(err, errTooManyNew) {
+			t.Fatalf("while nobody writes it in: %v", err)
+		}
+		book.closed = false
+		named("the last one was not made")
+		if err := comes(fast); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if err := comes(fast); !errors.Is(err, errTooManyNew) {
+				t.Errorf("one more than a store: %v", err)
+			}
+		}
+		named("all at once", UsedUp{Of: "network", Network: fast, Came: 200, TurnedAway: 3, Since: began, Last: began})
+
+		time.Sleep(25 * time.Hour)
+		synctest.Wait()
+		named("a day after the last one")
+
+		began = time.Now().UTC()
+		for n := range NewFromOneNetwork {
+			if n > 0 {
+				time.Sleep(3 * time.Hour)
+			}
+			named(fmt.Sprintf("slowly, after %d", n))
+			if err := comes(slow); err != nil {
+				t.Fatalf("number %d: %v", n+1, err)
+			}
+		}
+		named("slowly", UsedUp{Of: "network", Network: "2001:db8:1:2::/64", Came: 200, Since: began, Last: time.Now().UTC()})
 	})
 }
 
@@ -144,7 +211,7 @@ func TestNewNumbers_APaidMonthIsNotCountedForItsNetwork(t *testing.T) {
 	v, _ := limited(most)
 	paid := paidMonths{}
 	r := chi.NewRouter()
-	if err := MountGuarded(r, store.NewMemory(), slog.New(slog.DiscardHandler), v, nil, Access{ServiceToken: svcToken, Customers: v, Months: paid}); err != nil {
+	if err := MountGuarded(r, store.NewMemory(), slog.New(slog.DiscardHandler), v, nil, Access{ServiceToken: svcToken, Customers: v, Months: paid, UsedUp: v.UsedUp}); err != nil {
 		t.Fatal(err)
 	}
 	last := 0
@@ -190,6 +257,24 @@ func TestNewNumbers_APaidMonthIsNotCountedForItsNetwork(t *testing.T) {
 	}
 	want("numbers without end", other, aSecret, http.StatusServiceUnavailable, CodeTooManyNew)
 
+	req := httptest.NewRequest("GET", "/v1/vpn/operator/used-up", nil)
+	req.Header.Set("Authorization", "Bearer "+svcToken)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	var seen struct {
+		Networks []UsedUp `json:"networks"`
+		More     bool     `json:"more"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &seen); err != nil || w.Code != http.StatusOK || seen.More || len(seen.Networks) != 3 {
+		t.Fatalf("the administrator sees %d %s %v", w.Code, w.Body, err)
+	}
+	if n := seen.Networks; n[0].Of != "month" || n[0].Came != 20 || n[0].TurnedAway != 1 || n[1].Network != full || n[1].Came != most || n[2].Network != other {
+		t.Errorf("the administrator sees %s", w.Body)
+	}
+	if strings.Contains(w.Body.String(), opened(aSecret)) {
+		t.Errorf("the month of somebody is named: %s", w.Body)
+	}
+
 	paid["away"] = paidWith(unpaid)
 	want("nobody knows whether it is paid", full, unpaid, http.StatusServiceUnavailable, CodeTooManyNew)
 }
@@ -233,7 +318,7 @@ func TestNewNumbers_ALateAnswerCounts(t *testing.T) {
 	_, h := billingv1connect.NewApiKeyServiceHandler(slowBook{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	v := NewConsumerRegisteringValidator(&numberBook{}, srv.URL, &http.Client{Timeout: 100 * time.Millisecond}, 2)
+	v := NewConsumerRegisteringValidator(&numberBook{}, srv.URL, &http.Client{Timeout: 100 * time.Millisecond}, 2, NewInAnHour)
 	r := cameFrom(edge, "203.0.113.7")
 	for range 2 {
 		if _, err := v.Validate(from(r), aNumber); err == nil || errors.Is(err, errTooManyNew) {

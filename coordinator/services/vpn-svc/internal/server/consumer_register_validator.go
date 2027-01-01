@@ -39,15 +39,16 @@ type ConsumerRegisteringValidator struct {
 
 // NewConsumerRegisteringValidator wraps inner; baseURL dials billing-svc
 // (same endpoint the BillingValidator speaks to). httpClient nil → 3s
-// timeout default. fromOneNetwork is how many new numbers one network can bring at once.
-func NewConsumerRegisteringValidator(inner APIKeyValidator, baseURL string, httpClient connect.HTTPClient, fromOneNetwork int) *ConsumerRegisteringValidator {
+// timeout default. fromOneNetwork is how many new numbers one network can bring at once, and
+// inAnHour how many more in each hour after that.
+func NewConsumerRegisteringValidator(inner APIKeyValidator, baseURL string, httpClient connect.HTTPClient, fromOneNetwork, inAnHour int) *ConsumerRegisteringValidator {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 3 * time.Second}
 	}
 	return &ConsumerRegisteringValidator{
 		inner:   inner,
 		client:  billingv1connect.NewApiKeyServiceClient(httpClient, baseURL),
-		numbers: newNumbers{most: fromOneNetwork},
+		numbers: newNumbers{atOnce: fromOneNetwork, inAnHour: inAnHour},
 	}
 }
 

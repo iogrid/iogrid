@@ -10,8 +10,8 @@ import { useNow } from "@/lib/look";
 import { ago, count } from "@/lib/words";
 
 import {
-  type Account, both, type Computer, type Connection, does, kindName, type Network as Net, pageOfComputer, pageOfCustomer, placeName, type Refusal, useAccounts,
-  useComputers, useConnections, useOrders, useVpnDays, useWorkDays, type VpnCustomer, whose, type WorkOrder,
+  type Account, both, type Computer, type Connection, does, kindName, type Network as Net, pageOfComputer, pageOfCustomer, placeName, type Refusal, type UsedUp, useAccounts,
+  useComputers, useConnections, useOrders, useUsedUp, useVpnDays, useWorkDays, type VpnCustomer, whose, type WorkOrder,
 } from "./data";
 import { Days } from "./days";
 import { Table } from "./table";
@@ -64,6 +64,7 @@ export function Network() {
           {orders.error ? <Trouble>The orders could not be loaded: {orders.error}</Trouble> : null}
           {orders.data ? <Orders all={orders.data.orders} names={names} accounts={accounts.data?.accounts} now={now} none="Nothing runs and nothing waits." /> : <Wait of={orders} />}
         </Section>
+        <ManyNew now={now} />
         <Section title="Customers" more={accounts.data ? <span className="soft">{count(accounts.data.accounts.length, "account")}{accounts.data.more ? " or more" : ""}</span> : null}>
           {accounts.error ? <Trouble>The accounts could not be loaded: {accounts.error}</Trouble> : null}
           {network.data && (accounts.data || accounts.error) ? <Customers network={network.data} accounts={accounts.data?.accounts ?? []} now={now} /> : <Wait of={network} />}
@@ -157,6 +158,48 @@ function Refused({ all }: { all: Refusal[] }) {
         ))}
       </Table>
     </Details>
+  );
+}
+
+/** The networks that a program may make numbers in. Many people can share one address as well, so nobody is stopped for it. */
+function ManyNew({ now }: { now: number }) {
+  const seen = useUsedUp();
+  return (
+    <Section title="Many new numbers from one network" more={<Again onClick={() => void seen.again()} />}>
+      {seen.error ? <Trouble>The networks could not be loaded: {seen.error}</Trouble> : null}
+      {seen.data ? <Networks all={seen.data.networks} more={seen.data.more} now={now} /> : <Wait of={seen} />}
+    </Section>
+  );
+}
+
+const networkName = (n: UsedUp) => (n.of === "month" ? "The code of a month" : n.of === "unknown" ? "All whose network nobody can tell" : n.network);
+
+function Networks({ all, more: others, now }: { all: UsedUp[]; more: boolean; now: number }) {
+  const { rows, more } = useSome(all);
+  return (
+    <>
+      <p className="soft">
+        Each new number has a free share, and one network can bring only so many at once. Whoever brought as many, also over days, is here until a day after the last one. It is
+        counted anew when the service starts again.
+      </p>
+      {all.length ? (
+        <Table label="Many new numbers from one network" heads={["Network", "First one", "Last one", "New numbers", "Turned away"]} ends={2}>
+          {rows.map((n) => (
+            <tr key={`${n.of} ${n.network} ${n.since}`} data-testid="many-new">
+              <th scope="row">{networkName(n)}</th>
+              <td>{ago(n.since, now)}</td>
+              <td>{ago(n.last, now)}</td>
+              <td className="n">{n.came.toLocaleString("en-US")}</td>
+              <td className="n">{n.turned_away.toLocaleString("en-US")}</td>
+            </tr>
+          ))}
+        </Table>
+      ) : (
+        <p className="soft none">No network has brought so many.</p>
+      )}
+      {more}
+      {others ? <p className="soft">There are more. These have the most.</p> : null}
+    </>
   );
 }
 
