@@ -31,7 +31,7 @@ for a person without a terminal, and a way to ask it which switches it has.
    with something that the person has installed himself, and never over the network again. A list file that is already there stays.
 5. **gVisor and containerd become a package of ours, `iogrid-programs`.** The installer fetched them from their makers. Now our release
    does that once, holds them against the fixed checksums of `install.sh`, and our repository carries them. Its version is that of gVisor and
-   containerd: a new version of ours does not bring 120 MB again.
+   containerd: a new version of ours does not bring 100 MB again.
 6. **The big one runs as a service of the system in an account of its own,** `iogrid`, also when it is only one person's. A customer's work then has
    nothing to do with the files of the person, and it goes on when he signs out. The package `iogrid` brings the unit, and the one of the place for programs; both are off
    until this installation starts it, so whoever has used the package without it notices nothing.
@@ -67,7 +67,7 @@ card has no switch of its own: the settings have none, and a card without progra
 ### One way through it, on Linux
 
 1. The person turns on "Programs of customers", reads what that means and presses "Yes, add it".
-2. The system asks for the administrator. No: nothing has changed, and the page says so.
+2. The system asks for the administrator. No: nothing has changed.
 3. A bar: our list, the packages by their size, the installation. The VPN is not touched.
 4. The service starts. The installation writes down who has asked, and switches the part on for him.
 5. If the computer is in no account, the browser opens once. Until that is done the switch stands between off and on, and a button
@@ -91,8 +91,7 @@ Without a desktop: `sudo iogrid-vpn earn programs on` does the same, says the sa
 | Taking away takes what belongs to somebody | The note of point 11 is written before the installation, and holds only what was not there |
 | The power goes in the middle | The package manager ends the work the next time, or says what it needs. The note is there already, so that both can be taken away |
 
-When an administrator types his password for somebody else, that person has set it up, and it is his account. The question of the
-system says that.
+When an administrator types his password for somebody else, that person has set it up, and it is his account.
 
 ## What is not done
 

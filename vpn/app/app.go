@@ -20,6 +20,8 @@ var kinds = map[string]string{
 	"index.html": "text/html; charset=utf-8",
 	"panel.css":  "text/css; charset=utf-8",
 	"panel.js":   "text/javascript; charset=utf-8",
+	"earning.js": "text/javascript; charset=utf-8",
+	"dom.js":     "text/javascript; charset=utf-8",
 	"globe.js":   "text/javascript; charset=utf-8",
 	"places.js":  "text/javascript; charset=utf-8",
 	"land.bin":   "application/octet-stream",

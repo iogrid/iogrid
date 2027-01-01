@@ -83,7 +83,7 @@ The answers need a second rule. They come to the tunnel's address at the network
 
 ## On Linux
 
-The package `iogrid-vpn` is in the repositories of ioGrid for apt and dnf ([how to add them](../installer/README.md)). It stands beside `iogrid`, and neither needs the other.
+The package `iogrid-vpn` is in the repositories of ioGrid for apt and dnf ([how to add them](../installer/README.md)). It needs nothing of `iogrid`, and can add it: see "Earn with this computer" below.
 
 ```
 sudo apt install iogrid-vpn      # or: sudo dnf install iogrid-vpn
@@ -165,6 +165,20 @@ The same the other way round: once the program has ended, its port is free for e
 
 Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
 
+### "Earn with this computer"
+
+The same application can do more, and gets it only when its person wants it ([ADR 0036](../docs/adr/0036-the-application-grows.md), [the contract](../docs/contracts/earn-computer-v1.md)). The page has a switch for each part that this computer can have: today customers' programs, on Linux. It says first what the part does, takes and gives. Then the system asks for the administrator, apt or dnf fetches the packages from our repository with a bar on the page, and the browser opens once to connect the computer to an account.
+
+| | |
+|---|---|
+| What installs | `iogrid-vpn earn` ([`earn/`](./earn), [`cmd/iogrid-vpn`](./cmd/iogrid-vpn)), started through `pkexec`. Neither the panel nor the service of the VPN can do it |
+| Without a desktop | `sudo iogrid-vpn earn programs on`, and `iogrid-vpn earn` says what is there. It shows the address that connects the computer, or takes a code |
+| Who may switch it then | who has set it up, without a password, and root. Everybody else sees whether it runs, and not whose account it is |
+| What the switch shows | what `iogridd` says at this moment. It stands on only when the part runs, and an answer older than five seconds counts for nothing |
+| The VPN | runs on all the time, and what earns goes straight out beside it |
+| Taking away | offered when everything is off. Only what was added here goes, and who had `iogrid` before keeps it |
+| Where it is not possible | no apt and no dnf, no systemd, or ioGrid was set up in another way: the page says which, in one sentence. On a Mac and on Windows the link leads to iogrid.org until the parts can be added there |
+
 ### How a window shows it, without a port
 
 `app.Panel(app.This())` is an `http.Handler`. A window hands the requests of its page over to it inside the program, and nothing listens anywhere:
@@ -183,6 +197,7 @@ Another program of the same person can do all of this too, as it can with the co
 | `GET /` and the files beside it | the page |
 | `POST /ask` with one line of the contract | the answer of the service as it is, or `{"error":"silent"}` where none answers |
 | `GET /here` | `{"north":47.4,"east":8.5}`, roughly where this computer is, by its time zone; or `{}` |
+| `GET /earn`, and `POST /earn` with an order | the parts, [as the contract says](../docs/contracts/earn-computer-v1.md); `{}` where none can be added |
 
 `app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door_linux.go` does.
 

@@ -159,7 +159,7 @@ func TestEarnWithoutParts(t *testing.T) {
 
 func TestEarnAddsAPart(t *testing.T) {
 	a := newAttic(t)
-	if is := a.ask(t, ""); !is.Can || is.There || is.Removable || !slices.Equal(is.Offers, []string{"programs"}) || is.Work != nil {
+	if is := a.ask(t, ""); !is.Can || is.There || is.Removable || !slices.Equal(is.Offers, []string{"programs"}) || len(is.Ready) > 0 || is.Work != nil {
 		t.Errorf("%+v", is)
 	}
 	if is := a.ask(t, on); is.Work == nil || is.Work.Step != asking || is.Work.Part != "programs" {
@@ -192,7 +192,7 @@ func TestEarnAddsAPart(t *testing.T) {
 func TestEarnSwitches(t *testing.T) {
 	a := newAttic(t)
 	a.set(isOld)
-	if is := a.ask(t, on); is.Work != nil || is.Trouble != "" || is.Modules.Account != "a@example.org" {
+	if is := a.ask(t, on); is.Work != nil || is.Trouble != "" || is.Modules.Account != "a@example.org" || !slices.Equal(is.Ready, is.Offers) {
 		t.Errorf("%+v", is)
 	}
 	a.ask(t, `{"part":"programs","on":false}`)

@@ -53,6 +53,7 @@ type answer struct {
 	Awaited   bool          `json:"awaited"`
 	Modules   *earn.Modules `json:"modules,omitempty"`
 	Offers    []string      `json:"offers"`
+	Ready     []string      `json:"ready"` // those of them for which a switch is enough
 	Work      *work         `json:"work,omitempty"`
 	Trouble   earn.Problem  `json:"trouble"`
 	Removable bool          `json:"removable"`
@@ -60,7 +61,7 @@ type answer struct {
 
 func (e *Earning) now(ctx context.Context) answer {
 	m, err := e.Daemon.Modules(ctx)
-	is := answer{There: err == nil, Can: true, Offers: []string{}, Removable: e.IsRemovable()}
+	is := answer{There: err == nil, Can: true, Offers: []string{}, Ready: []string{}, Removable: e.IsRemovable()}
 	if is.There {
 		is.Modules = &m
 	} else {
@@ -70,6 +71,11 @@ func (e *Earning) now(ctx context.Context) answer {
 	}
 	if is.Can {
 		is.Offers = e.Parts()
+		for _, part := range is.Offers {
+			if is.There && e.IsReady(part) {
+				is.Ready = append(is.Ready, part)
+			}
+		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()

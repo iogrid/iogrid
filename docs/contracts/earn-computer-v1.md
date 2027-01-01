@@ -37,6 +37,8 @@ The socket is the one of [`control.rs`](../../daemon/crates/core/src/control.rs)
 | `{"cmd":"switch","module":"programs","on":false}` | root, and who set it up | as `modules`, after the change |
 | `{"cmd":"connect"}` | the same | before it one line `say` with the address for the browser. It counts once, for 30 minutes, in a browser of this computer |
 
+The address is `https://iogrid.org/connect#v=1&s=…&system=linux&name=…&memory=…&cpus=…&programs=on|off`, and `&machine=…` when the computer has been in an account before. The page there brings the permission of the account back to `POST http://127.0.0.1:7777/connect`, as on a Mac ([ADR 0011](../adr/0011-a-mac-joins-without-the-terminal.md)).
+
 Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
 
 ```json
@@ -71,13 +73,14 @@ The panel runs the same file as root, through the system's question, with one mo
 
 ```json
 {"step":"list"}
+{"step":"wait"}
 {"step":"fetch","percent":40}
 {"step":"install","percent":75}
 {"step":"start"}
-{"step":"done"}
+{"step":"done","percent":100}
 ```
 
-`percent` is of the whole way and never goes back. The last line is `{"step":"done"}` or `{"error":"<code>"}`:
+`wait`: another program installs something just now, and this goes on after it, for 5 minutes at most. `remove` is the step of taking away. `percent` is of the whole way and never goes back. The last line is `{"step":"done","percent":100}` or `{"error":"<code>"}`:
 
 | Code | In words |
 |---|---|
@@ -87,6 +90,8 @@ The panel runs the same file as root, through the system's question, with one mo
 | `not_here` | This system cannot have this part. |
 | `other_iogrid` | ioGrid was set up on this computer in another way already. It stays as it is: switch it on your page on iogrid.org. |
 | `not_allowed` | Only an administrator can do that. |
+| `not_signed` | What came from the network does not carry our signature. Nothing was installed. |
+| `no_dialog` | This desktop cannot ask for the administrator. In a terminal: sudo iogrid-vpn earn programs on. Only the panel says it. |
 | `broken` | That did not work, and nothing was switched on. |
 
 Rules for who builds it:
@@ -96,13 +101,16 @@ Rules for who builds it:
 3. It writes the number of the person who asked into `/etc/iogrid/installed-by`, for root alone to change. That person may switch on and off from then on.
 4. It does not touch the service of the VPN, its settings or its tunnel.
 5. Breaking it off does no harm: the next run goes on where that one stopped.
+6. What did not come up is not left running: the services that it has started are off again.
+
+On a computer without a browser the last step needs another one: `iogrid-vpn earn programs on` shows `https://iogrid.org/connect?code`, whose page gives a code that counts once, and waits for the code.
 
 ### The packages
 
 | Package | Brings | About |
 |---|---|---|
 | `iogrid` | `iogridd`, and two units for the system, which are off: `iogridd.service` and `iogrid-programs.service` | 20 MB |
-| `iogrid-programs` | gVisor and containerd in `/usr/local/lib/iogrid-programs`. Their version is its version | 120 MB, 300 MB on the disk |
+| `iogrid-programs` | gVisor and containerd in `/usr/local/lib/iogrid-programs`. Their version is its version | 100 MB, 300 MB on the disk |
 
 Both come from `releases.iogrid.org`, signed with the key `iogrid.asc`. The package `iogrid-vpn` brings that key and the entries for apt and dnf in `/usr/share/iogrid-vpn/`. They are laid into `/etc` with the first part, unless such an entry is there.
 
@@ -112,11 +120,13 @@ Beside `/ask` of the VPN, behind the same door:
 
 | | |
 |---|---|
-| `GET /earn` | `{"can":true,"why":"","there":true,"modules":{…},"offers":["programs"],"work":{"part":"programs","step":"fetch","percent":40},"trouble":"","removable":true}` |
+| `GET /earn` | `{"can":true,"why":"","there":true,"awaited":false,"modules":{…},"offers":["programs"],"ready":["programs"],"work":{"part":"programs","step":"fetch","percent":40},"trouble":"","removable":true}` |
 | `POST /earn` with `{"part":"programs","on":true}` | starts it, and answers as `GET`. What is there is switched on at the socket; what is missing is added first |
 | `POST /earn` with `{"connect":true}` | opens the browser of the person with the address |
 | `POST /earn` with `{"remove":true}` | takes away what was added |
 
-`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `offers`: the parts that this computer can have. `work` is there while something is being added or taken away; one at a time. `trouble`: the code with which the last one ended.
+`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `awaited`: it does not, and it is on, so it is just starting. `offers`: the parts that this computer can have. `ready`: those of them for which a switch is enough; with the others the page first says what will be fetched. `work` is there while something is being added or taken away; one at a time. Its first step is `ask`: the system's question for the administrator stands on the screen. Whoever closes that question has changed nothing, and that is no trouble. `trouble`: the code with which the last one ended.
+
+Where no part can be added yet, as on a Mac and on Windows today, the answer is `{}`, and the page leads to iogrid.org.
 
 A new field, a new state or a new code may come in this version. What is here keeps its name and its meaning.
