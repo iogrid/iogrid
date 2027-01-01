@@ -69,7 +69,7 @@ func TestConsumerRegistering_HealsOnFirstUse(t *testing.T) {
 	srv := registerStub(t, false)
 	defer srv.Close()
 	inner := &scriptedValidator{results: []error{errInvalidKey, nil}}
-	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork)
+	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork, NewInAnHour)
 
 	key, err := v.Validate(context.Background(), "1234567890123456")
 	if err != nil {
@@ -85,7 +85,7 @@ func TestConsumerRegistering_PassesThroughWorkspaceKeys(t *testing.T) {
 	srv := registerStub(t, false)
 	defer srv.Close()
 	inner := &scriptedValidator{results: []error{errInvalidKey}}
-	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork)
+	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork, NewInAnHour)
 
 	_, err := v.Validate(context.Background(), "iog_abc123def456")
 	if err == nil {
@@ -101,7 +101,7 @@ func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 	srv := registerStub(t, true)
 	defer srv.Close()
 	inner := &scriptedValidator{results: []error{errInvalidKey}}
-	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork)
+	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork, NewInAnHour)
 
 	_, err := v.Validate(context.Background(), "1234567890123456")
 	if err == nil || errors.Is(err, errInvalidKey) {
@@ -117,7 +117,7 @@ func TestConsumerRegistering_TooManyNewIsNoUsedShare(t *testing.T) {
 	st := &failingStore{Memory: store.NewMemory().(*store.Memory)}
 	r := chi.NewRouter()
 	v := &scriptedValidator{results: []error{errTooManyNew}}
-	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil); err != nil {
+	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	MountHomes(r, st, v, Homes{}, slog.New(slog.DiscardHandler))

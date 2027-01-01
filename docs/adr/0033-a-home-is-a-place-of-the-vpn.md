@@ -25,7 +25,7 @@ The second one has everything that a home needs. What is missing is that it know
 ## Decision
 
 1. **The direct way gets a second kind of visitor, the guest.** The same line to our server, the same introduction, the same tunnel that
-   ends inside the program. The app at the other end uses the library that is there (`vpn/way`) unchanged. *Pattern: rendezvous with a
+   ends inside the program. The app at the other end uses the library that is there (`vpn/way`). *Pattern: rendezvous with a
    relay as graceful degradation, as in ADR 0024; one engine and two policies, no second engine.*
 2. **A yes of its own.** "Share my internet" is neither `share_connection`, which was given for other things and is on at our own
    machines, nor the yes to one's own devices. It is a file at the computer. Only the owner at the computer writes yes: in the page
@@ -63,15 +63,28 @@ The second one has everything that a home needs. What is missing is that it know
    the end. A full home has no place for a visit: there a guest who has stayed for five minutes is as good.
    *Each hour counts once for a computer and once for a line.* Homes behind the same address share the time, and so do the computers of one
    account. Ten accounts on one machine have the time of one home between them. So do ten honest homes behind one address, as
-   in a student hostel; for them the month takes longer, and that is the price. The address is the one that our server sees, kept in
-   memory as long as the line stands, and written nowhere. *Pattern: an active health check, and a quota for each shared resource.*
+   in a student hostel; for them the month takes longer, and that is the price. The address is the one that our own edge has
+   seen, never one that a caller names; it is kept in memory as long as the line stands, and written nowhere. Where the entry in front
+   does not pass it on, all lines look the same: then no hour counts for anybody, and the log says so, because a guess would give ten
+   accounts on one machine ten months or take an honest home's time away. *Pattern: an active health check, and a quota for each shared resource.*
 10. **The guest's credential is a connection like any other.** Whoever may connect today may here: the same key, the same free share, the same
     stop by an administrator. It is a row of `vpn_sessions` and lasts a day. One customer has three at the same time, and a fourth ends
     the oldest: else one person could hold every place of every home. It stays at the home that it was made for: no failover brings it to
     another one, so its row always says where the guest was.
 11. **Behind a switch of our server, `VPN_HOMES`, that is off.** Until it is on, no home is brought to anybody, whatever its owner has said.
+    Beside it stands whose computers may be one, `VPN_HOMES_OF`: some accounts, or `all`. Empty is nobody, so the first homes are our own.
     The website reads the same one. Before, `/connect` says "Not open yet" and `/terms` has the text of 28 December. Nobody is asked about the
     new one: what it says of guests is read before the yes to them.
+12. **A guest hides from the home.** The owner can see which addresses are visited. Together with the guest's own address that would say who
+    visits them, and nobody can know in whose home he comes out. So the app sends a guest through our server by default: the owner sees what is
+    visited and not by whom, we see who it is and not what is visited, and neither can find out the other half alone. It is an exception to
+    the rule that everything goes directly, made for the one case in which the other end is a stranger. It costs little: see below. *Pattern: a relay as
+    a separation of knowledge, as in Oblivious HTTP (RFC 9458).* When our server is not there, there is no way; it never falls back to the
+    direct one.
+13. **The device lets in only what answers it.** The home's own program sends a guest nothing else, but the program runs on a stranger's
+    computer and he can change it. So `vpn/way` looks at each packet behind WireGuard, on a phone as on a computer, and also where the
+    home is one's own: nobody in the home's network can begin anything with the device. For TCP it keeps no list, because a connection
+    may be silent for hours: what begins one stays out. *Pattern: a stateful firewall for datagrams, a stateless one for TCP.*
 
 For CAP: as in ADR 0024, a tunnel that stands goes on without our server for 15 minutes, and a new one needs us. A no of the owner at the
 computer needs nobody.
@@ -105,14 +118,27 @@ computer needs nobody.
 
 | Who | sees | does not see |
 |---|---|---|
-| The **owner** | how many guests there are, how much went through, whether straight or through us. Whoever knows how to look at their own line can see which addresses are visited and, on the direct way, the guest's address | the guest's number, name or device; what is encrypted (https); which names are asked for, when the app asks them encrypted |
+| The **owner** | how many guests there are, how much went through, whether straight or through us. Whoever knows how to look at their own line can see which addresses are visited, and the address of a guest who does not hide. All who use our app do | the guest's number, name or device, and the address of whoever hides; what is encrypted (https); which names are asked for, when the app asks them encrypted, as the iPhone app always does. The name that a website is greeted with stays open unless the browser hides it |
 | The **guest** | the home's address, as every website they visit | the owner's name, the computer, the addresses inside the home, and which names exist there: each has the answer of a name that nobody has, and no sooner. What a guest can recognise is the key of the home's tunnel, which stays the same: whoever comes twice may see that it is the same home |
 | **ioGrid** | which VPN number used which computer, from when to when, and how many bytes | what is visited: that never comes to us, and what passes through us is sealed between the two ends |
 | **A website** | the home's address | the guest's |
 
-**"Hide my address from the owner"** will be the guest's choice: then the two never learn each other's address, everything goes through our server, and
-there is no way when that is not there. The contract says how an app does it. None does yet, so until then the page of the VPN says that the
-owner can see it.
+**What hiding costs,** measured in the made-up world (`TestWhatHidingCosts` in `e2e/vpn-direct`), with 40 ms between guest and home and 30 ms from each of
+them to our server and back, one connection, Mbit/s:
+
+| The home's line | What the owner allows | Straight | Hidden | Cost | There and back |
+|---|---|---|---|---|---|
+| 10 | 20 | 8.7 | 9.0 | none | 43 to 64 ms |
+| 20 | 20 | 17.6 | 17.8 | none | 43 to 63 ms |
+| 50 | 20 | 19.4 | 18.5 | 4 % | 43 to 63 ms |
+| 100 | 20 | 18.8 | 18.5 | 1 % | 42 to 63 ms |
+| 50 | 1000 | 42.0 | 23.3 | 44 % | 42 to 63 ms |
+| 100 | 1000 | 88.5 | 23.3 | 74 % | 42 to 63 ms |
+
+An owner allows 20 Mbit/s unless they say otherwise, and our server passes on 25 for one tunnel. So at nearly every home it costs 20 ms and no speed, and
+only where an owner allows much more it costs a part of that. The other side of it: all of that goes over the line of our server. At 400 Mbit/s for
+all, 20 guests at full speed fill it. `vpn_way_relayed_bytes_total{for="hidden"}` says how much it is, and that line has to grow
+before the number of guests does.
 
 ## After a complaint
 
@@ -132,7 +158,7 @@ A letter about a line comes to its owner. Who was it?
 | Who | can | cannot |
 |---|---|---|
 | A guest who means ill | visit what a browser can, with the home's address, until their number is stopped; use up what the owner has allowed | reach the home, scan, send mail, flood somebody, or take more than the owner allows |
-| An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us |
+| An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us; open a connection to the guest's device, or send it a datagram that it has not asked for (13) |
 | An owner who wants the free month for nothing | let our visits out and not the guests, if they can tell them apart: a visit looks like any guest, but it always comes through us and is short. They win no more than an honest home at that line | count an hour twice, with more accounts or more computers; have a closed home counted |
 | Somebody who steals the owner's sign-in on the website | switch sharing off | switch it on: that needs somebody at the computer |
 | A false answer of our server | bring a guest whom we should not have brought | get past the guard: it asks nobody |
@@ -153,14 +179,16 @@ The owner's own devices do better in some of these cells: for them an end opens 
 it does not, because from a home that looks like a scan, and a guest could name somebody else's address as the own one.
 
 What does not go straight goes through our server: every byte comes in and goes out there once, at most 25 Mbit/s for one tunnel and
-400 Mbit/s for all. Sixteen busy tunnels fill that. A home that can only be reached through us is offered last.
+400 Mbit/s for all. Sixteen busy tunnels fill that. A home that can only be reached through us is offered last. The table is about a guest who does not
+hide. Whoever does goes through us at every router, and that works wherever a website opens.
 
 ## What is not done
 
 - **No payment.** Nobody earns with it, and no page says so.
 - **Phones do not share.** Only computers do.
-- **No app yet:** the phone, the Mac's menu and the website's list of places come in their own work. The list of places has its own decision on what
-  counts as a home (#1212).
+- **Only the iPhone app goes to a home,** from version 2.6. The apps for computers and for Android and the website's list of places come in their own
+  work. The list of places has its own decision on what counts as a home (#1212).
+- **No switch to go directly.** The iPhone app always hides.
 - **No picture of a real day.** It runs in the tests of a made-up world. A home of ours comes first, with a phone of ours, for a day.
 - **No second line, no IPv6, no port of a guest that is open to the outside.** Nobody from the internet can begin to speak to a guest.
 

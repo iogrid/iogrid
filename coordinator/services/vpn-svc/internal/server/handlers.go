@@ -1323,10 +1323,12 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 type ListRegions struct {
 	st     store.Store
 	logger *slog.Logger
+	homes  *Homes
 }
 
-func NewListRegions(st store.Store, logger *slog.Logger) *ListRegions {
-	return &ListRegions{st: st, logger: logger}
+// NewListRegions: homes is nil while homes are no places of the VPN. Then the answer does not speak of them.
+func NewListRegions(st store.Store, homes *Homes, logger *slog.Logger) *ListRegions {
+	return &ListRegions{st: st, homes: homes, logger: logger}
 }
 
 func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1344,11 +1346,12 @@ func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
 			"kinds":             s.Uplinks,
 		})
 	}
+	answer := map[string]interface{}{"regions": out, "count": len(out)}
+	if h.homes != nil {
+		answer["homes"] = h.homes.Countries()
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"regions": out,
-		"count":   len(out),
-	})
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 // Track 3 (#588): mobile PacketTunnelProvider session bring-up.

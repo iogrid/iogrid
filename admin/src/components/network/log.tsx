@@ -40,6 +40,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/misuse\/.*\/forget$/, "Forgot who told us of a misuse"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
+  [/^GET \/network\/used-up/, "Looked at the networks that bring many new numbers"],
   [/^GET \/network/, "Looked at the network"],
   [/^POST \/providers\/list/, "Looked at the list of computers"],
   [/^GET \/programs/, "Looked at the versions of the computers"],

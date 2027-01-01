@@ -43,6 +43,8 @@ type Access struct {
 	Eraser  Eraser
 	// Homes are the homes of others that somebody can go out through. nil: there is no such route.
 	Homes *Homes
+	// UsedUp are the networks that many new numbers came from. nil: there is no such route.
+	UsedUp func() []UsedUp
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -77,7 +79,7 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow, access.Homes); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
@@ -91,6 +93,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if access.Numbers != nil && access.Eraser != nil {
 			MountForget(r, st, access.Numbers, access.Eraser, access.Stops, access.Homes)
+		}
+		if access.UsedUp != nil {
+			MountUsedUp(r, access.UsedUp)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)

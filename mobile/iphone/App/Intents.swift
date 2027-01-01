@@ -12,7 +12,7 @@ struct ConnectIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try await VPN.shared.turn(on: true, to: place?.place)
-        return .result(dialog: "You are in \(VPN.shared.place?.name ?? "").")
+        return .result(dialog: "You are in \(VPN.shared.place?.spoken ?? "").")
     }
 }
 
@@ -35,7 +35,7 @@ struct WhereIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         await VPN.shared.look()
         guard VPN.shared.isOn, let place = VPN.shared.place else { return .result(value: "", dialog: "The VPN is off.") }
-        return .result(value: place.name, dialog: "You are in \(place.name).")
+        return .result(value: place.spoken, dialog: "You are in \(place.spoken).")
     }
 }
 

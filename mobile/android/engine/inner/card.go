@@ -38,19 +38,23 @@ func (c *Card) Take(settings string) string {
 
 const sender, receiver = 12, 16
 
-func (c *Card) Read(b []byte, offset int) (int, error) {
-	n, err := c.Device.Read(b, offset)
-	if names := c.names.Load(); names != nil && n > 0 {
-		swap(b[offset:offset+n], sender, names[0], names[1])
+func (c *Card) Read(packets [][]byte, sizes []int, offset int) (int, error) {
+	n, err := c.Device.Read(packets, sizes, offset)
+	if names := c.names.Load(); names != nil {
+		for i, size := range sizes[:n] {
+			swap(packets[i][offset:offset+size], sender, names[0], names[1])
+		}
 	}
 	return n, err
 }
 
-func (c *Card) Write(b []byte, offset int) (int, error) {
+func (c *Card) Write(packets [][]byte, offset int) (int, error) {
 	if names := c.names.Load(); names != nil {
-		swap(b[offset:], receiver, names[1], names[0])
+		for _, p := range packets {
+			swap(p[offset:], receiver, names[1], names[0])
+		}
 	}
-	return c.Device.Write(b, offset)
+	return c.Device.Write(packets, offset)
 }
 
 // swap puts one address in the place of another, and mends the sums that it is in.
