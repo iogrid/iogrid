@@ -132,6 +132,22 @@ ioGrid's program of a person begins its connections with the address of the tunn
 
 [`app/`](./app) is what a person sees: one page with the switch, the places, the free amount and the month, in the words and the look of the panel on the Mac (`installer/macos/statusbar`). It is the same page on Linux and on Windows. It speaks [the contract](../docs/contracts/vpn-computer-v1.md) with the service and nothing else, and shows what the service says, never what was clicked. The program runs as the person, without rights of its own.
 
+### On a Linux desktop
+
+The package brings `iogrid-vpn-app` ([`app/`](./app), [`cmd/iogrid-vpn-app`](./cmd/iogrid-vpn-app)). It needs no library, and nothing of it runs on a computer without a screen.
+
+| | |
+|---|---|
+| The sign beside the clock | over D-Bus (`org.kde.StatusNotifierItem`, and `com.canonical.dbusmenu` for its menu): KDE, Xfce, Cinnamon, MATE, LXQt, the bars of Sway, and GNOME with the extension AppIndicator, which Ubuntu has. Its menu switches the VPN on and off and has the last five places, so all of it goes without a window |
+| Plain GNOME, as on Fedora and Debian | shows no such sign. There "ioGrid VPN" in the list of programs opens the panel, and everything is in it. When a bar comes later, the sign does too |
+| When it starts | at the sign-in, by `/etc/xdg/autostart/iogrid-vpn.desktop`, with the sign alone (`--sign`). The settings of the desktop can switch that off for one person. It runs once for each person: a second start opens the panel of the first |
+| The panel | a window of its own in Chrome, Chromium, Edge, Brave and Vivaldi, when one of them is the person's browser. In Firefox and others it is a tab |
+| "Quit" | switches the VPN off first. Without the sign hardly anybody would find the switch |
+| What it keeps | the last places, in `~/.local/state/iogrid-vpn/places` |
+| After an update | the program that runs takes the new one within a minute, once the panel is closed |
+
+**Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request. Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
+
 ### How a window shows it, without a port
 
 `app.Panel(app.This())` is an `http.Handler`. A window hands the requests of its page over to it inside the program, and nothing listens anywhere:
@@ -163,6 +179,12 @@ ioGrid's program of a person begins its connections with the address of the tunn
 bash test/on-qemu.sh ubuntu                                                 # with systemd-resolved
 bash test/on-qemu.sh debian                                                 # without
 bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
+```
+
+[`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. In a folder with `npm install playwright @axe-core/playwright` and a copy of it:
+
+```
+PANEL_WALK=<that folder> go test -run TestInABrowser ./app
 ```
 
 ## Windows
