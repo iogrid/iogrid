@@ -50,6 +50,14 @@ export function thisDevice({ userAgent, platform, maxTouchPoints }: Pick<Navigat
   return null;
 }
 
+/** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
+export const deviceOf = (userAgent: string) => thisDevice({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 });
+
+/** The place on /vpn with the three steps for a Mac. */
+export const MAC_STEPS = "mac";
+/** The place there that says who sees what. The package for the Mac leads to it: it keeps this name. */
+export const WHO_SEES_WHAT = "who-sees-what";
+
 /**
  * The countries of the list in program-gateway (coordinator/shared/ownhome), by the time that a device shows. It is
  * a word of the device and no proof, so the server goes by the country of the computer; this keeps the page from

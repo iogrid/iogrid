@@ -3,8 +3,9 @@ import { redirect } from "next/navigation";
 import { CLOSED } from "@/content/products";
 import { ButtonLink, CodeLine, Head, Section } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
-import { apiUrl, macDownloadUrl, siteUrl } from "@/lib/hosts";
+import { apiUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
+import { MAC_STEPS } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
 
 /**
@@ -105,6 +106,14 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
               </ul>
             </>
           ) : null}
+          {s.id === "mac" && macVpnDownloadUrl() ? (
+            <p className="soft mt-5">
+              You only want the VPN, and share nothing?{" "}
+              <ButtonLink look="word" href={`/vpn#${MAC_STEPS}`}>
+                There is a small package for that
+              </ButtonLink>
+            </p>
+          ) : null}
         </Section>
       ))}
 
@@ -125,8 +134,8 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
         ))}
         <p className="soft mt-7">
           Came for the VPN?{" "}
-          <ButtonLink look="word" href="/vpn">
-            It is an app for the iPhone
+          <ButtonLink look="word" href="/vpn#devices">
+            See it for your device
           </ButtonLink>
         </p>
       </Section>
