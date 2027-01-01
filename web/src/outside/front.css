@@ -232,6 +232,7 @@
     align-items: center;
     gap: 14px;
     min-height: 60px;
+    padding: 8px 0;
     border-top: 1px solid var(--line);
     line-height: 1.3;
   }

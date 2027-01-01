@@ -205,6 +205,7 @@ func hostInfoToProto(h store.HostInfo) *providersv1.HostInfo {
 	}
 }
 
+// networkFromProto leaves out asn and isp: a computer does not say itself in whose network it is (setAddress).
 func networkFromProto(n *providersv1.NetworkInfo) store.NetworkInfo {
 	if n == nil {
 		return store.NetworkInfo{}
@@ -212,8 +213,6 @@ func networkFromProto(n *providersv1.NetworkInfo) store.NetworkInfo {
 	region := n.GetInferredRegion()
 	out := store.NetworkInfo{
 		PublicIP:       n.GetPublicIp(),
-		ASN:            n.GetAsn(),
-		ISP:            n.GetIsp(),
 		ThroughputMbps: n.GetThroughputMbps(),
 		LatencyMs:      n.GetLatencyMs(),
 	}

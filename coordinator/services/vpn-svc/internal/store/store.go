@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // AssignedSessionMaxAge is the bring-up window for ListAssignedSessions:
@@ -150,14 +151,20 @@ type Store interface {
 	GetProvidersInRegion(ctx context.Context, region string) ([]*ProviderInfo, error)
 
 	// SelectProviderForSession picks a provider for a new session (round-robin or health-based).
-	SelectProviderForSession(ctx context.Context, region string) (uuid.UUID, error)
+	//
+	// The kind, here and in the other two selectors, is one of uplink.IsKind, or "" for any provider. With a kind, one
+	// whose own is not known is never picked.
+	SelectProviderForSession(ctx context.Context, region, kind string) (uuid.UUID, error)
 
 	// SelectAlternateProvider picks a provider in the same region but excluding the listed IDs.
 	// Used by failover to avoid re-selecting the provider that just failed.
-	SelectAlternateProvider(ctx context.Context, region string, exclude []uuid.UUID) (uuid.UUID, error)
+	SelectAlternateProvider(ctx context.Context, region, kind string, exclude []uuid.UUID) (uuid.UUID, error)
 
 	// UpdateProviderHealth updates provider status (healthy/degraded/offline).
 	UpdateProviderHealth(ctx context.Context, providerID uuid.UUID, status string, lastSeen time.Time) error
+
+	// SetUplink notes what the internet connection of a provider counts as. Until then it is uplink.Unknown.
+	SetUplink(ctx context.Context, providerID uuid.UUID, u uplink.Uplink) error
 
 	// TriggerFailover switches a session to an alternate provider. It
 	// also clears ProviderWgPublicKey: that key is the OLD provider's, and
@@ -229,7 +236,8 @@ type Store interface {
 
 	// ListRegions aggregates provider counts per region for the customer
 	// region picker. Returns one entry per known region with healthy +
-	// total counts. Empty regions are filtered out.
+	// total counts, the most healthy first. Regions without a healthy one
+	// are filtered out.
 	ListRegions(ctx context.Context) ([]*RegionSummary, error)
 
 	// SelectTopProvidersInRegion returns up to `limit` providers in the
@@ -249,7 +257,7 @@ type Store interface {
 	// behind no proxy), the scorer degenerates to "least-loaded across
 	// all regions", which is still correct — just less locality-aware.
 	// Returns the chosen provider's UUID + the region it lives in.
-	SelectProviderAcrossRegions(ctx context.Context, clientIPHint string) (uuid.UUID, string, error)
+	SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string) (uuid.UUID, string, error)
 
 	// --- Earnings batch (#547) ---
 
@@ -396,6 +404,30 @@ type RegionSummary struct {
 	Region           string
 	HealthyProviders int32
 	TotalProviders   int32
+	Uplinks          []UplinkCount // of the healthy ones
+}
+
+// UplinkCount is how many providers of a region have the same sort of internet connection.
+type UplinkCount struct {
+	uplink.Uplink
+	Computers int32 `json:"computers"`
+}
+
+// add counts providers with the same uplink.
+func (s *RegionSummary) add(u uplink.Uplink, healthy, total int32) {
+	s.HealthyProviders += healthy
+	s.TotalProviders += total
+	if healthy == 0 {
+		return
+	}
+	u = u.OrUnknown()
+	for i := range s.Uplinks {
+		if s.Uplinks[i].Uplink == u {
+			s.Uplinks[i].Computers += healthy
+			return
+		}
+	}
+	s.Uplinks = append(s.Uplinks, UplinkCount{u, healthy})
 }
 
 // Session represents a VPN session in the ledger.
@@ -403,6 +435,7 @@ type Session struct {
 	ID              uuid.UUID
 	CustomerID      uuid.UUID
 	Region          string
+	AskedKind       string // the kind of provider that the customer wants, "" for any
 	PrimaryProvider uuid.UUID
 	CurrentProvider uuid.UUID
 	State           pb.VpnSessionState
@@ -490,6 +523,8 @@ type ProviderInfo struct {
 	// a session. Empty string is valid (legacy daemons that pre-date the
 	// schema bump).
 	WgPublicKey string
+	// Uplink is for SetUplink alone: the other calls neither read nor write it.
+	Uplink uplink.Uplink
 }
 
 // ProviderProbe is one entry of the mobile-app top-providers response —

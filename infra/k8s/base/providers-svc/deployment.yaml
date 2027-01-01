@@ -63,6 +63,12 @@ spec:
       # swap in MaxMind, replace the curl URL + add the license-key
       # Secret reference here; the .mmdb format is identical and the
       # geoip package consumes both transparently.
+      #
+      # #1212: the second file is db-ip.com's Lite IP-to-ASN (the same
+      # licence, no key, about 12 MiB): to which network an address
+      # belongs. What a network is for stands in the program itself,
+      # internal/network. Without the file a new computer counts as
+      # "not known", and the others keep what was measured.
       initContainers:
         - name: geoip-download
           image: curlimages/curl:8.10.1
@@ -73,7 +79,6 @@ spec:
             - |
               set -eu
               MMDB_DIR=/var/lib/iogrid/geoip
-              MMDB_OUT="$MMDB_DIR/dbip-city-lite.mmdb"
               # db-ip.com publishes monthly snapshots at a stable URL
               # pattern: https://download.db-ip.com/free/dbip-city-lite-YYYY-MM.mmdb.gz
               # We fetch the current month; on the first day of a new
@@ -81,25 +86,27 @@ spec:
               # previous month. Operators wanting determinism should
               # override DBIP_URL via the providers-svc-config CM.
               MONTH="${DBIP_MONTH:-$(date -u +%Y-%m)}"
-              PREV_MONTH="$(date -u -d "$MONTH-01 -1 month" +%Y-%m 2>/dev/null || echo "$MONTH")"
-              URL_PRIMARY="${DBIP_URL:-https://download.db-ip.com/free/dbip-city-lite-${MONTH}.mmdb.gz}"
-              URL_FALLBACK="https://download.db-ip.com/free/dbip-city-lite-${PREV_MONTH}.mmdb.gz"
+              # The day before the 1st. The date of busybox knows no "-1 month".
+              PREV_MONTH="$(date -u -d "@$(( $(date -u -d "$MONTH-01 00:00" +%s) - 86400 ))" +%Y-%m 2>/dev/null || echo "$MONTH")"
               mkdir -p "$MMDB_DIR"
               tmp="$(mktemp)"
-              for url in "$URL_PRIMARY" "$URL_FALLBACK"; do
-                echo "geoip-download: trying $url"
-                if curl --fail --location --silent --show-error --max-time 60 -o "$tmp" "$url"; then
-                  gunzip -c "$tmp" > "$MMDB_OUT"
-                  rm -f "$tmp"
-                  echo "geoip-download: wrote $MMDB_OUT ($(stat -c %s "$MMDB_OUT" 2>/dev/null || wc -c < "$MMDB_OUT") bytes)"
-                  exit 0
-                fi
-              done
               # Never fail the pod on a download miss — providers-svc
               # degrades to NoopLookuper. Log loudly so operators see
               # the gap in the kubelet container logs.
-              echo "geoip-download: WARN — both URLs failed; providers-svc will run without geoip lookups"
-              exit 0
+              fetch() {
+                out="$MMDB_DIR/$1.mmdb"
+                for url in "$2" "https://download.db-ip.com/free/$1-$PREV_MONTH.mmdb.gz"; do
+                  echo "geoip-download: trying $url"
+                  if curl --fail --location --silent --show-error --max-time 60 -o "$tmp" "$url" &&
+                    gunzip -c "$tmp" > "$tmp.mmdb" && mv "$tmp.mmdb" "$out"; then
+                    echo "geoip-download: wrote $out ($(wc -c < "$out") bytes)"
+                    return 0
+                  fi
+                done
+                echo "geoip-download: WARN — no $1; providers-svc will run without it"
+              }
+              fetch dbip-city-lite "${DBIP_URL:-https://download.db-ip.com/free/dbip-city-lite-${MONTH}.mmdb.gz}"
+              fetch dbip-asn-lite "https://download.db-ip.com/free/dbip-asn-lite-$MONTH.mmdb.gz"
           env:
             # Operators can override either of these via the
             # providers-svc-config ConfigMap (e.g. to pin a known-good
@@ -181,6 +188,8 @@ spec:
             # simply stay blank.
             - name: GEOIP_DB_PATH
               value: /var/lib/iogrid/geoip/dbip-city-lite.mmdb
+            - name: GEOIP_ASN_PATH
+              value: /var/lib/iogrid/geoip/dbip-asn-lite.mmdb
           envFrom:
             - configMapRef:
                 name: providers-svc-config
