@@ -25,6 +25,19 @@ done
 # Neither release may become the "latest" one of GitHub: installer/install-cli.sh
 # takes the command-line tool from there.
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+    # The signing service signs ONE list for a version and refuses any other one for ever, so another
+    # list here would take the signature from that version, and no computer would take it by itself.
+    # A job that runs again with the same programs has the same list.
+    if [ -f "$folder/iogridd.json" ]; then
+        was=$(mktemp -d)
+        names=$(gh release view "$tag" --repo "$repo" --json assets --jq ".assets[].name")
+        if grep -qx iogridd.json <<<"$names"; then
+            gh release download "$tag" --repo "$repo" --dir "$was" --pattern iogridd.json
+            cmp "$folder/iogridd.json" "$was/iogridd.json" ||
+                { echo "$tag has another list of programs already, which may be signed: publish a new version" >&2; exit 1; }
+        fi
+        rm -r "$was"
+    fi
     gh release upload "$tag" "$folder"/* --repo "$repo" --clobber
 else
     gh release create "$tag" "$folder"/* --repo "$repo" --verify-tag --latest=false \

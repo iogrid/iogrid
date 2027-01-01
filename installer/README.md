@@ -297,12 +297,15 @@ already it opens nothing and asks nothing.
 
    ```bash
    gh attestation verify Mac.tar.gz --repo iogrid/iogrid --source-ref refs/tags/provider-v0.1.13 \
+     --source-digest <the commit of the tag, 40 digits> \
      --signer-workflow iogrid/iogrid/.github/workflows/installer-ci.yml
    gh attestation verify iogrid-unsigned.pkg --repo iogrid/iogrid --source-ref refs/heads/main \
+     --source-digest <the commit of main, 40 digits> \
      --signer-workflow iogrid/iogrid/.github/workflows/mac-release.yml
    ```
 
-   That proves which workflow ran, of which commit. It does not prove that the Mac which built it was clean, and whoever
+   That proves which workflow ran, of which commit: `--source-digest` names the one whose source was read, and any other one is
+   refused. Without it the answer is right for every commit. It does not prove that the Mac which built it was clean, and whoever
    can push a tag can have both. So the pause before a signature, the count, and the switch that ends it belong to the
    signing service.
 
@@ -313,12 +316,13 @@ already it opens nothing and asks nothing.
 
 7. For computers with Linux and Windows to take the version by themselves, the signing service puts `iogridd.json.sig` into the
    release of the tag, beside `iogridd.json`: the Ed25519 signature over exactly the bytes of that file, in base64
-   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). The tag does not build without the variable
-   `UPDATE_KEY`, the public half of that key: without it this version would be the last one that comes by itself. Without the signature they stay as they are, and the command
-   works. It asks GitHub first who made the file, as for `Mac.tar.gz`:
+   ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). Without the signature they stay as
+   they are, and the command works. A version has one list for ever: once it is signed, no job of that tag may make another
+   one. `publish.sh` refuses that, and what has to change gets a new version. It asks GitHub first who made the file, as for `Mac.tar.gz`:
 
    ```bash
    gh attestation verify iogridd.json --repo iogrid/iogrid --source-ref refs/tags/provider-v0.1.20 \
+     --source-digest <the commit of the tag, 40 digits> \
      --signer-workflow iogrid/iogrid/.github/workflows/installer-ci.yml
    ```
 
