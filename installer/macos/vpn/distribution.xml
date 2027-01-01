@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>ioGrid VPN</title>
+    <organization>io.iogrid</organization>
+    <domains enable_localSystem="true"/>
+    <!-- Without hostArchitectures macOS asks a Mac with an Apple chip for Rosetta. -->
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="arm64,x86_64"/>
+    <welcome    file="Welcome.html"    mime-type="text/html"/>
+    <license    file="License.html"    mime-type="text/html"/>
+    <conclusion file="Conclusion.html" mime-type="text/html"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="13.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <pkg-ref id="io.iogrid.vpn" auth="root" version="__VERSION__">iogrid-vpn-component.pkg</pkg-ref>
+    <choices-outline>
+        <line choice="default">
+            <line choice="io.iogrid.vpn"/>
+        </line>
+    </choices-outline>
+    <choice id="default" title="ioGrid VPN"/>
+    <choice id="io.iogrid.vpn" visible="false" title="ioGrid VPN">
+        <pkg-ref id="io.iogrid.vpn"/>
+    </choice>
+</installer-gui-script>

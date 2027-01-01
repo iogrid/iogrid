@@ -10,12 +10,20 @@
 # the keys: first into the two programs, then onto the package around them. So `package`
 # takes the programs out of dist/Mac.tar.gz, which is by then the signed one of a release.
 # Neither step needs a key, and neither signs. See docs/adr/0011.
+#
+#   make package VPN=vpn/build/iogrid-vpn-component.pkg         brings the VPN (vpn/) along. Not
+#                                                               the default: the signing service
+#                                                               does not know that package yet
 
 VERSION ?= $(shell sed -n 's/^version = "\(.*\)"/\1/p' ../../daemon/Cargo.toml | head -n 1)
 ARM64   ?= ../../daemon/target/aarch64-apple-darwin/release/iogridd
 AMD64   ?= ../../daemon/target/x86_64-apple-darwin/release/iogridd
 # Of the source, for the order. A Mac of ioGrid gets the source without Git, and is told.
 COMMIT  ?= $(shell git rev-parse HEAD)
+
+VPN     ?=
+WITH_VPN = -e 's|^.*>iogrid-component.pkg</pkg-ref>|&<pkg-ref id="io.iogrid.vpn" auth="root" version="$(VERSION)">$(notdir $(VPN))</pkg-ref>|' \
+	-e 's|<pkg-ref id="org.iogrid.daemon"/>|&<pkg-ref id="io.iogrid.vpn"/>|'
 
 PROGRAMS := dist/Mac.tar.gz
 PKG      := dist/iogrid.pkg
@@ -84,7 +92,8 @@ package:
 	pkgbuild --root $(ROOT) --component-plist build/components.plist --scripts $(SCRIPTS) \
 		--identifier org.iogrid.daemon --version $(VERSION) --install-location / \
 		--ownership recommended build/iogrid-component.pkg
-	sed -e 's/__VERSION__/$(VERSION)/g' distribution.xml > build/distribution.xml
+	$(if $(VPN),cp "$(VPN)" build/)
+	sed -e 's/__VERSION__/$(VERSION)/g' $(if $(VPN),$(WITH_VPN)) distribution.xml > build/distribution.xml
 	productbuild --distribution build/distribution.xml --resources Resources \
 		--package-path build $(PKG)
 	# No pipe: make would not notice that the first part of it has failed.

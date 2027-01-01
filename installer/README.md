@@ -292,6 +292,12 @@ already it opens nothing and asks nothing.
      -f 'client_payload[sha256]=<archive_sha256>'
    ```
 
+   **The small package with the VPN alone** (`macos/vpn/`) goes the same way: its program waits in the release as `VPN.tar.gz`, with
+   `VPN.tar.gz.order` beside it. Its runs are its own: choose `iogrid-vpn` as `package`,
+   or send `-f 'client_payload[package]=iogrid-vpn'` along. The signing service gives back `VPN-signed.tar.gz` and `vpn.json` first, then
+   `iogrid-vpn-signed.pkg`, `iogrid-vpn-signed.json` and its `.p7s`. Everybody gets `iogrid-vpn.pkg`. Its app is the one in
+   `Mac-signed.tar.gz`, so the step `package` needs the signed programs of both.
+
    Before it signs, it can ask GitHub who made a file. `Mac.tar.gz` comes from `installer-ci.yml` at the tag, and
    `iogrid-unsigned.pkg` from `mac-release.yml` on `main`:
 

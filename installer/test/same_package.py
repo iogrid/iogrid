@@ -25,13 +25,13 @@ def anew(text):
     return xml.tostring(root, encoding="unicode")
 
 
-def lay_out(folder, distribution=DISTRIBUTION, info=INFO, **others):
+def lay_out(folder, package="iogrid", distribution=DISTRIBUTION, info=INFO, **others):
     files = {
         "Distribution": distribution,
         "Resources/Welcome.html": "<p>Welcome</p>",
-        "iogrid-component.pkg/PackageInfo": info,
-        "iogrid-component.pkg/Payload": "packed",
-        "iogrid-component.pkg/Scripts": "packed too",
+        f"{package}-component.pkg/PackageInfo": info,
+        f"{package}-component.pkg/Payload": "packed",
+        f"{package}-component.pkg/Scripts": "packed too",
     }
     files.update({name.replace("__", "/"): text for name, text in others.items()})
     for name, text in files.items():
@@ -64,7 +64,14 @@ def main():
             done = subprocess.run([sys.executable, MACOS / "same_package.py", sent, back], capture_output=True, text=True)
             said = done.stdout + done.stderr
             assert (done.returncode == 0) == good and "Traceback" not in said, f"{what}: {said}"
-    print("passed: it takes what the service writes anew, and nothing else that differs")
+    for package, change, good in (("iogrid-vpn", {}, True), ("iogrid-vpn", {"iogrid-vpn-component.pkg__Payload": "others"}, False), ("iogrid", {}, False)):
+        with tempfile.TemporaryDirectory() as folder:
+            sent, back = Path(folder, "sent"), Path(folder, "back")
+            lay_out(sent, package)
+            lay_out(back, package, **new, **change)
+            done = subprocess.run([sys.executable, MACOS / "same_package.py", sent, back, "iogrid-vpn"], capture_output=True, text=True)
+            assert (done.returncode == 0) == good and "Traceback" not in done.stderr, f"{package}, {change}: {done}"
+    print("passed: it takes what the service writes anew, and nothing else that differs, in both packages")
 
     root = xml.fromstring(DISTRIBUTION, xml.XMLParser(target=xml.TreeBuilder(insert_comments=True)))
     for one in root.iter():
