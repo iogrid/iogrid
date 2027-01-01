@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -50,7 +51,7 @@ func (o *ours) month(w http.ResponseWriter, r *http.Request) {
 	}
 	m := o.months[in.Secret]
 	if m == nil {
-		say(404, map[string]any{"error": "this month is not paid"})
+		say(404, map[string]any{"code": "not_found", "message": "this month is not paid"})
 		return
 	}
 	name := func(number string) string { return fingerprint("device", number)[:16] }
@@ -62,7 +63,7 @@ func (o *ours) month(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(out) == 0 {
-			say(404, map[string]any{"error": "this device is not on this month"})
+			say(404, map[string]any{"code": "not_found", "message": "this device is not on this month"})
 			return
 		}
 		m.on = slices.DeleteFunc(m.on, func(n string) bool { return slices.Contains(out, n) })
@@ -118,6 +119,39 @@ func TestTheCodeOfAMonth(t *testing.T) {
 	// The value that the contract gives to check a program.
 	if got := fingerprint("code", codeOne); got != "86e286c9f691e82c03ff0058b133cf503db7865f552633f83fbf2caa1bcdae0e" {
 		t.Error(got)
+	}
+}
+
+// What the real server answers stands in a file: web/tests/journey/iphone-app-buys.journey.ts writes it, and looks that it is
+// still so. The server of these tests can be wrong about it.
+func TestTheRefusalsOfTheRealServer(t *testing.T) {
+	said, err := os.ReadFile("../../mobile/iphone/tests/answers/refusals.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all map[string]struct {
+		Status int
+		Answer json.RawMessage
+	}
+	if err := json.Unmarshal(said, &all); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]Problem{"no_month": NoMonth, "month_full": MonthFull, "taken_off": TakenOff, "month_worn_out": MonthWornOut} {
+		web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(all[name].Status)
+			_, _ = w.Write(all[name].Answer)
+		}))
+		defer web.Close()
+		s := &server{base: web.URL, web: web.Client()}
+		if _, err := s.month(t.Context(), who{}, codeOne, true); !errors.Is(err, want) {
+			t.Errorf("%s: %v, not %v", name, err, want)
+		}
+		if name != "no_month" {
+			continue
+		}
+		if err := s.takeOff(t.Context(), who{}, codeOne, ""); err != nil {
+			t.Errorf("to take off what is not on it: %v", err)
+		}
 	}
 }
 

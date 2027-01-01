@@ -34,7 +34,7 @@ Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_
 | `409` `month_full` | Five use it. `devices` says which: let the person choose one to take off, then ask again |
 | `409` `month_worn_out` | Ten different ones have been on this month. The next month takes new ones |
 
-Each `409` also has a `message` to show. The same call again changes nothing.
+Each refusal is JSON with a `code`, and a `message` to show. That of the `404` is `not_found`; a `404` without it is not ours and says nothing about the month. The same call again changes nothing.
 
 **`POST /v1/vpn/months/take-off`** `{"api_key", "secret": s1, "device"}`: takes that one off, and without `device` the one that asks. `204`, also when it was off already; `404`: it was never on this month. Its connections end at once.
 

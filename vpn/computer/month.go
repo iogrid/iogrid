@@ -56,23 +56,29 @@ func (s *server) month(ctx context.Context, me who, code string, back bool) (m m
 	if err != nil {
 		return m, err
 	}
-	var no struct{ Code, Error string }
-	errNo := json.Unmarshal(answer, &no)
-	if err := json.Unmarshal(answer, &m); err != nil || errNo != nil {
+	if json.Unmarshal(answer, &m) != nil {
 		return month{}, ServiceDown // not from our server: a 404 of something before it says nothing about the code
 	}
-	switch {
+	switch no := saysNo(answer); {
 	case status == http.StatusOK:
 		return m, nil
-	case status == http.StatusConflict && no.Code != "":
-		switch p := Problem(no.Code); p {
-		case TakenOff, MonthFull, MonthWornOut:
-			return m, p
-		}
-	case status == http.StatusNotFound && no.Error != "", status == http.StatusConflict:
+	case status == http.StatusConflict && (no == TakenOff || no == MonthFull || no == MonthWornOut):
+		return m, no
+	case isNotThere(status, answer), status == http.StatusConflict && no != "": // or somebody has used it alone
 		return m, NoMonth
 	}
 	return m, ServiceDown
+}
+
+// saysNo is the code with which our server says no, or "". Its answer is always {"code", "message"}.
+func saysNo(answer []byte) Problem {
+	var no struct{ Code Problem }
+	_ = json.Unmarshal(answer, &no)
+	return no.Code
+}
+
+func isNotThere(status int, answer []byte) bool {
+	return status == http.StatusNotFound && saysNo(answer) == "not_found"
 }
 
 // takeOff takes a device off the month; without a device this computer.
@@ -85,8 +91,7 @@ func (s *server) takeOff(ctx context.Context, me who, code, device string) error
 	if err != nil {
 		return err
 	}
-	var no struct{ Error string }
-	if status == http.StatusNoContent || status == http.StatusNotFound && json.Unmarshal(answer, &no) == nil && no.Error != "" {
+	if status == http.StatusNoContent || isNotThere(status, answer) {
 		return nil // or it was not on it
 	}
 	return ServiceDown
