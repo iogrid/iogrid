@@ -13,9 +13,11 @@ const nextConfig: NextConfig = {
   typedRoutes: true,
   output: "standalone",
   outputFileTracingRoot: __dirname,
-  // The addresses from before the page Today: they stand in mails, bookmarks and the runbook.
+  // The addresses from before the page Today: they stand in mails, bookmarks and the runbook. /home is the first page of
+  // the website, and whoever changes only the name in front of it means the first page here.
   redirects: async () =>
     [
+      ["/home", "/"],
       ["/alarms", "/"],
       ["/asked", "/people/asked"],
       ["/providers", "/people/macs"],
