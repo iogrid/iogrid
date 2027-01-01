@@ -138,6 +138,10 @@ type far struct {
 	delay time.Duration
 	mu    sync.Mutex
 	open  []*atomic.Bool
+	// rate is how many bytes a second go each way in all; 0: any. gone: nobody answers there.
+	rate int
+	gone bool
+	free [2]time.Time
 }
 
 func newFar(t testing.TB, to string, delay time.Duration) *far {
@@ -157,7 +161,12 @@ func newFar(t testing.TB, to string, delay time.Duration) *far {
 			dead := &atomic.Bool{}
 			f.mu.Lock()
 			f.open = append(f.open, dead)
+			gone := f.gone
 			f.mu.Unlock()
+			if gone {
+				_ = a.Close()
+				continue
+			}
 			go func() {
 				// One time there and back for TCP and one for TLS 1.3, which the test itself does not have.
 				time.Sleep(4 * delay)
@@ -166,8 +175,8 @@ func newFar(t testing.TB, to string, delay time.Duration) *far {
 					_ = a.Close()
 					return
 				}
-				go f.pump(a, b, dead)
-				f.pump(b, a, dead)
+				go f.pump(a, b, dead, 0)
+				f.pump(b, a, dead, 1)
 			}()
 		}
 	}()
@@ -183,7 +192,39 @@ func (f *far) hang() {
 	f.open = nil
 }
 
-func (f *far) pump(to, from net.Conn, dead *atomic.Bool) {
+// away: our server is not there from now on, or it is back.
+func (f *far) away(is bool) {
+	f.mu.Lock()
+	f.gone = is
+	f.mu.Unlock()
+	if is {
+		f.hang()
+	}
+}
+
+// slow gives the line to our server a speed, in Mbit/s.
+func (f *far) slow(mbit int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rate = mbit * 1e6 / 8
+}
+
+// leaves is when the last one of n bytes has left.
+func (f *far) leaves(way, n int) time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	if f.rate == 0 {
+		return now
+	}
+	if f.free[way].Before(now) {
+		f.free[way] = now
+	}
+	f.free[way] = f.free[way].Add(time.Duration(n) * time.Second / time.Duration(f.rate))
+	return f.free[way]
+}
+
+func (f *far) pump(to, from net.Conn, dead *atomic.Bool, way int) {
 	type part struct {
 		at time.Time
 		b  []byte
@@ -206,7 +247,7 @@ func (f *far) pump(to, from net.Conn, dead *atomic.Bool) {
 		b := make([]byte, 32<<10)
 		n, err := from.Read(b)
 		if n > 0 {
-			parts <- part{time.Now().Add(f.delay), b[:n]}
+			parts <- part{f.leaves(way, n).Add(f.delay), b[:n]}
 		}
 		if err != nil {
 			return
@@ -227,6 +268,7 @@ type scene struct {
 	told     told
 	clocks   chan map[string]step
 	toDevice *far
+	toHome   *far
 	cfg      way.Config
 	owned    atomic.Pointer[ownhome.Computer]
 }
@@ -291,8 +333,9 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
+	s.toHome = newFar(t, srv.Listener.Addr().String(), toServer)
 	settings := map[string]any{"credential": "pc-1", "state": filepath.Join(t.TempDir(), "vpn.json"), "internet": internet(t),
-		"server": newFar(t, srv.Listener.Addr().String(), toServer).at}
+		"server": s.toHome.at}
 	if home != nil {
 		through, end := home.entrance()
 		t.Cleanup(end)
@@ -522,7 +565,12 @@ func (s *scene) put(d *device, n int64, each func(done int64)) time.Duration {
 // echoes measures n times there and back with one connection; the median.
 func (s *scene) echoes(d *device, n int) time.Duration {
 	s.t.Helper()
-	c := s.ask(d, "echo")
+	return s.echoesAt(d, "203.0.113.80:80", n)
+}
+
+func (s *scene) echoesAt(d *device, where string, n int) time.Duration {
+	s.t.Helper()
+	c := s.askAt(d, where, "echo")
 	defer func() { _ = c.Close() }()
 	b := make([]byte, 100)
 	var all []time.Duration

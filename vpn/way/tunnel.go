@@ -57,12 +57,18 @@ type Config struct {
 	// Server is ours, with https:// before it, and Credential what it gave to this device when it joined.
 	Server     string
 	Credential string
+	// At are addresses of our server. They are tried before its name: a phone whose names go through this tunnel cannot
+	// ask for one while nobody is at its other end.
+	At []netip.Addr
 	// Key is this device's WireGuard key. It never leaves it.
 	Key [32]byte
 	// HomeID is the computer to go through; empty: the only one there is.
 	HomeID string
 	// Knows says whether this home has always had this key. The first time it is remembered.
 	Knows func(home string, key []byte) bool
+	// Hide keeps every address of this device from the home: it opens no socket, asks no STUN server, and all packets go
+	// through our server. While that is not there, there is no way at all.
+	Hide bool
 	// Watch: look for another network by oneself. Without it somebody calls Moved.
 	Watch bool
 	Log   *slog.Logger
@@ -195,8 +201,11 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	if cfg.More == nil {
 		cfg.More = func() (net.PacketConn, error) { return net.ListenPacket("udp4", ":0") }
 	}
+	if cfg.Hide {
+		cfg.Sockets, cfg.More = noSockets{cfg.Sockets.BatchSize()}, func() (net.PacketConn, error) { return nil, net.ErrClosed }
+	}
 	if cfg.HTTP == nil {
-		cfg.HTTP = ourClient()
+		cfg.HTTP = ourClient(cfg.At)
 	}
 	if cfg.Addresses == nil {
 		cfg.Addresses = ownAddresses
@@ -211,7 +220,7 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	w.route.Store(&routes{changed: make(chan struct{})})
 	w.inside, w.since = cfg.Addresses(), uint32(time.Now().Unix())
 	w.bind = &bind{t: w}
-	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
+	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
 	quiet := func(string, ...any) {}
 	w.dev = device.NewDevice(t, w.bind, &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
 	if err := w.dev.IpcSet("private_key=" + hex.EncodeToString(cfg.Key[:]) + "\n"); err != nil {
@@ -272,8 +281,8 @@ func (t *Tunnel) wireGuard(what string) (n int64) {
 	return n
 }
 
-// greetedAt is when the last greeting was finished.
-func (t *Tunnel) greetedAt() time.Time {
+// Greeted is when the last greeting was finished; before the first one it is 1970.
+func (t *Tunnel) Greeted() time.Time {
 	return time.Unix(t.wireGuard("last_handshake_time_sec"), t.wireGuard("last_handshake_time_nsec"))
 }
 
@@ -384,7 +393,9 @@ func (t *Tunnel) hear(w said) {
 			t.homes[h.ID] = h.Line
 		}
 		if w.T == "welcome" {
-			t.lookUp(w.STUN)
+			if !t.cfg.Hide {
+				t.lookUp(w.STUN)
+			}
 			// The wish to be introduced has gone out already, with the first words.
 			t.metLine = t.homes[t.homeID()]
 		}
@@ -478,7 +489,7 @@ func (t *Tunnel) meet(w said) {
 // greet begins WireGuard's greeting under the new introduction. It takes none within 5 s after the last one, so it may
 // need some tries; the old session goes on for so long.
 func (t *Tunnel) greet(in *intro, peer *device.Peer) {
-	was := t.greetedAt()
+	was := t.Greeted()
 	for range 100 {
 		if !in.greeted.Load() {
 			if err := peer.SendHandshakeInitiation(false); err != nil {
@@ -491,7 +502,7 @@ func (t *Tunnel) greet(in *intro, peer *device.Peer) {
 		case <-t.replied:
 			// It is read by another part of WireGuard in this moment.
 			for range 50 {
-				if t.greetedAt().After(was) {
+				if t.Greeted().After(was) {
 					t.readyOnce.Do(func() { close(t.ready) })
 					t.tell(func(s *Status) { s.Connected, s.Problem = true, "" })
 					return
@@ -598,6 +609,9 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 			t.lookWhere()
 		}
 	case kindHere:
+		if t.cfg.Hide {
+			return // nobody goes there
+		}
 		in.paths.theyAreAt(now, w.number, w.hard, w.many, w.addresses)
 		if w.hard {
 			return
@@ -749,6 +763,9 @@ func (t *Tunnel) lookWhere() {
 }
 
 func (t *Tunnel) sayWhere(in *intro) {
+	if t.cfg.Hide {
+		return
+	}
 	hard, all := t.addresses()
 	t.wasHere = fmt.Sprint(hard, all)
 	t.number++

@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,12 @@ const (
 	mostRead    = 80 << 10
 	// silent: our server asks every 15 s whether we are there.
 	silent = 40 * time.Second
+	// doubts: when packets have gone and nothing has come for so long, we ask, and the answer has to come within answers.
+	// A line can hang without a word, and for somebody who hides there is no other way.
+	doubts  = 3 * time.Second
+	answers = 5 * time.Second
+	// eachAddress is how long one address of our server is tried.
+	eachAddress = 4 * time.Second
 )
 
 // said is what our server and we say to each other beside the packets.
@@ -41,6 +48,7 @@ type said struct {
 	Key  []byte `json:"key,omitempty"`
 	PSK  []byte `json:"psk,omitempty"`
 	Home string `json:"home,omitempty"`
+	Hide bool   `json:"hide,omitempty"`
 	Why  string `json:"why,omitempty"`
 }
 
@@ -56,11 +64,16 @@ type line struct {
 	url        string
 	credential string
 	// home is which computer to be introduced to at once.
-	home    string
+	home string
+	// hide tells our server that this device will never find a direct way.
+	hide    bool
 	client  *http.Client
 	on      events
 	restart chan struct{}
 	isUp    atomic.Bool
+	// heard is when something has come last, and sent when the last packets have gone.
+	heard, sent atomic.Int64
+	sends       chan struct{}
 
 	mu      sync.Mutex
 	words   [][]byte
@@ -71,16 +84,32 @@ type line struct {
 	room chan struct{}
 }
 
-// ourClient is the usual one, but with little that waits.
-func ourClient() *http.Client {
+// ourClient is the usual one, but with little that waits. It tries these addresses before it asks for the name; whoever
+// answers there has to show the certificate of the name all the same.
+func ourClient(at []netip.Addr) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: littleWaits}).DialContext
+	dialer := net.Dialer{Timeout: 10 * time.Second, Control: littleWaits}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		_, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range at {
+			limited, stop := context.WithTimeout(ctx, eachAddress)
+			c, err := dialer.DialContext(limited, network, net.JoinHostPort(a.String(), port))
+			stop()
+			if err == nil {
+				return c, nil
+			}
+		}
+		return dialer.DialContext(ctx, network, address)
+	}
 	return &http.Client{Transport: transport}
 }
 
-func newLine(server, credential, home string, client *http.Client, on events) *line {
-	return &line{url: strings.TrimSuffix(server, "/") + "/v1/vpn/way", credential: credential, home: home, client: client, on: on,
-		restart: make(chan struct{}, 1), ready: make(chan struct{}, 1), room: make(chan struct{})}
+func newLine(server, credential, home string, hide bool, client *http.Client, on events) *line {
+	return &line{url: strings.TrimSuffix(server, "/") + "/v1/vpn/way", credential: credential, home: home, hide: hide, client: client, on: on,
+		restart: make(chan struct{}, 1), sends: make(chan struct{}, 1), ready: make(chan struct{}, 1), room: make(chan struct{})}
 }
 
 // errRemoved: our server does not know this device any more. Trying again makes no sense.
@@ -136,16 +165,14 @@ func (l *line) once(ctx context.Context) error {
 		case <-ctx.Done():
 		}
 	}()
-	var heard atomic.Int64
-	hear := func() { heard.Store(time.Now().UnixNano()) }
-	hear()
+	l.hear()
 	limited, stop := context.WithTimeout(ctx, 15*time.Second)
 	socket, answer, err := websocket.Dial(limited, l.url, &websocket.DialOptions{
 		HTTPClient:   l.client,
 		HTTPHeader:   http.Header{"Authorization": {"Bearer " + l.credential}},
 		Subprotocols: []string{protocol},
 		OnPingReceived: func(context.Context, []byte) bool {
-			hear()
+			l.hear()
 			return true
 		},
 	})
@@ -162,7 +189,7 @@ func (l *line) once(ctx context.Context) error {
 	}
 	socket.SetReadLimit(mostRead)
 	// The wish comes with the first words, so that it does not cost another way there and back.
-	for _, w := range []said{{T: "device", V: 1}, {T: "connect", Home: l.home}} {
+	for _, w := range []said{{T: "device", V: 1, Hide: l.hide}, {T: "connect", Home: l.home}} {
 		b, _ := json.Marshal(w)
 		if err := socket.Write(ctx, websocket.MessageText, b); err != nil {
 			return err
@@ -171,24 +198,13 @@ func (l *line) once(ctx context.Context) error {
 	l.isUp.Store(true)
 	l.on.up()
 	go func() { cancel(l.write(ctx, socket)) }()
-	go func() {
-		for ctx.Err() == nil {
-			quiet := time.Since(time.Unix(0, heard.Load()))
-			if quiet > silent {
-				cancel(errors.New("our server is silent"))
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(silent - quiet + time.Second):
-			}
-		}
-	}()
+	go func() { cancel(l.watch(ctx, socket)) }()
 	for {
 		kind, message, err := socket.Read(ctx)
 		if err != nil {
 			return errors.Join(context.Cause(ctx), err)
 		}
-		hear()
+		l.hear()
 		if kind == websocket.MessageText {
 			var w said
 			if json.Unmarshal(message, &w) == nil {
@@ -207,6 +223,43 @@ func (l *line) once(ctx context.Context) error {
 			}
 			l.on.packets(conn, rest[2:2+size])
 			rest = rest[2+size:]
+		}
+	}
+}
+
+func (l *line) hear() { l.heard.Store(time.Now().UnixNano()) }
+
+// watch ends when nobody is at the other end any more. While nothing is sent it only waits for our server to ask, so
+// that a phone can sleep.
+func (l *line) watch(ctx context.Context, socket *websocket.Conn) error {
+	silence := errors.New("our server is silent")
+	for {
+		quiet := time.Since(time.Unix(0, l.heard.Load()))
+		left, sends := silent-quiet, l.sends
+		unanswered := l.sent.Load() > l.heard.Load()
+		if unanswered {
+			left, sends = doubts-quiet, nil
+		}
+		if left > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(left):
+			case <-sends:
+			}
+			continue
+		}
+		if !unanswered {
+			return silence
+		}
+		asked := time.Now().UnixNano()
+		limited, stop := context.WithTimeout(ctx, answers)
+		err := socket.Ping(limited)
+		stop()
+		if err == nil {
+			l.hear()
+		} else if l.heard.Load() < asked {
+			return silence
 		}
 	}
 }
@@ -276,6 +329,11 @@ func (l *line) say(w said) {
 // put hands over packets for the other end of an introduction. While too much waits it answers with a channel that is
 // closed when there is room again.
 func (l *line) put(conn uint32, packets [][]byte) (full <-chan struct{}) {
+	l.sent.Store(time.Now().UnixNano())
+	select {
+	case l.sends <- struct{}{}:
+	default:
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.waiting > mostWaiting {

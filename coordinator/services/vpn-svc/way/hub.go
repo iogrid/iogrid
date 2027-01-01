@@ -102,6 +102,8 @@ type line struct {
 	barred bool
 	// through is the computer that a guest goes out through. It is somebody else's, so a guest has no account here.
 	through string
+	// hides: this device keeps its address from the home.
+	hides bool
 
 	// Of a home, with the lock of the hub: how many guests it says it takes, how often its owner has said no elsewhere,
 	// how many it gets, whom it may have let in, for whom a place is kept, and whether the last ones could reach it only
@@ -162,7 +164,7 @@ func New(cfg Config) *Hub {
 		// The ends take a higher number for a newer one, also after a restart of this service.
 		last: uint32(time.Now().Unix()),
 		relayed: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_relayed_bytes_total",
-			Help: "Encrypted bytes passed on because no direct way was open."}, []string{"from"}),
+			Help: "Encrypted bytes passed on, by the end that sent them and by whom they are for: an own device, a guest, or a guest who hides his address."}, []string{"from", "for"}),
 		ways: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_changes_total",
 			Help: "How often a home has said that its way to a device is now a direct one, or not."}, []string{"direct"}),
 	}
@@ -512,11 +514,22 @@ func (h *Hub) relay(l *line, message []byte) {
 	case m == nil:
 	case m.home == l:
 		m.device.packets(message)
-		h.relayed.WithLabelValues("home").Add(float64(len(message)))
+		h.relayed.WithLabelValues("home", m.device.kind()).Add(float64(len(message)))
 	case m.device == l:
 		m.home.packets(message)
-		h.relayed.WithLabelValues("device").Add(float64(len(message)))
+		h.relayed.WithLabelValues("device", m.device.kind()).Add(float64(len(message)))
 	}
+}
+
+// kind is what a device counts as in the numbers of what goes through us.
+func (l *line) kind() string {
+	switch {
+	case l.through == "":
+		return "own"
+	case l.hides:
+		return "hidden"
+	}
+	return "guest"
 }
 
 // introduce makes the two ends known to each other: each one gets the other's key and a secret that both have only for

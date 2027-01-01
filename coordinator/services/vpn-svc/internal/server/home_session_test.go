@@ -23,13 +23,14 @@ const aDeviceKey = "cGhvbmUuLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4="
 
 // madeUpHomes are homes of which one is free, or none, or the hub has a fault.
 type madeUpHomes struct {
-	place   way.Place
-	err     error
-	country string
-	added   []*store.Session
-	homeKey string
-	key     []byte
-	secret  []byte
+	place     way.Place
+	err       error
+	country   string
+	added     []*store.Session
+	countries []string
+	homeKey   string
+	key       []byte
+	secret    []byte
 }
 
 func (m *madeUpHomes) homes() *Homes {
@@ -45,6 +46,7 @@ func (m *madeUpHomes) homes() *Homes {
 			m.added, m.homeKey, m.key, m.secret = append(m.added, s), homeKey, key, secret
 			return 0, nil
 		},
+		Countries: func() []string { return m.countries },
 	}
 }
 
@@ -89,6 +91,9 @@ func TestHomeSession_TheAnswerLetsTheDeviceInAndNamesNobody(t *testing.T) {
 	}
 	if left := time.Until(*s.ExpiresAt); left < 23*time.Hour || left > 24*time.Hour {
 		t.Errorf("it lasts %v", left)
+	}
+	if said["your_address"] != "127.0.0.1" {
+		t.Errorf("the address of the device: %s", body)
 	}
 	if said["session_id"] != s.ID.String() || !strings.HasPrefix(said["credential"], "iogvg_"+s.ID.String()+"_") || said["region"] != "de" || said["expires_at"] == "" {
 		t.Errorf("the answer is %s", body)
@@ -150,5 +155,29 @@ func TestHomeSession_WithoutAHome(t *testing.T) {
 	off, _, _ := bootHomes(t, nil)
 	if resp, body := postJSON(t, off, ask); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("the homes of others are off: %d %s", resp.StatusCode, body)
+	}
+}
+
+// An app asks what there is, so that one version does while homes are off and when they are on.
+func TestTheListNamesTheCountriesWithAHome(t *testing.T) {
+	list := func(m *madeUpHomes) string {
+		t.Helper()
+		url, _, _ := bootHomes(t, m)
+		resp, err := http.Get(strings.Replace(url, pathHomeSession, "/v1/vpn/regions", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	if body := list(nil); strings.Contains(body, "homes") || !strings.Contains(body, `"regions":[]`) {
+		t.Errorf("homes are off: %s", body)
+	}
+	if body := list(&madeUpHomes{countries: []string{}}); !strings.Contains(body, `"homes":[]`) {
+		t.Errorf("there is none: %s", body)
+	}
+	if body := list(&madeUpHomes{countries: []string{"de", "tr"}}); !strings.Contains(body, `"homes":["de","tr"]`) {
+		t.Errorf("there are some: %s", body)
 	}
 }

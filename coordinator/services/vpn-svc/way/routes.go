@@ -54,6 +54,8 @@ type words struct {
 	Home   string `json:"home,omitempty"`
 	Why    string `json:"why,omitempty"`
 	Direct *bool  `json:"direct,omitempty"`
+	// Hide: this device tells the home no address of its own, so it has no other way than ours.
+	Hide bool `json:"hide,omitempty"`
 
 	// Guests: whom a home may have let in; Shares: we bring guests to a home like this one; Guest: this one is a guest;
 	// Takes: how many a home lets in now; OnlyGuests: it is not there for its owner's own devices; Waits: why it lets
@@ -208,6 +210,7 @@ func (l *line) hello(ctx context.Context) error {
 		return errors.New("way: no words that we know")
 	}
 	want := "device"
+	l.hides = said.Hide
 	if l.home {
 		want = "home"
 		if l.key, err = key(said.Key); err != nil {

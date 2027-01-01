@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
@@ -328,6 +329,9 @@ func TestWhereNobodyIsBrought(t *testing.T) {
 			if at, err := w.hub.Pick(t.Context(), uuid.NewString(), c.asked); !errors.Is(err, ErrNoHome) {
 				t.Errorf("%+v, %v", at, err)
 			}
+			if in := w.hub.Countries(); c.asked == "" && len(in) != 0 {
+				t.Errorf("the apps would show a home in %v", in)
+			}
 		})
 	}
 }
@@ -377,8 +381,8 @@ func TestAHomeGetsNoMoreGuestsThanItTakes(t *testing.T) {
 	if at["pc-1"] != 1 || at["pc-2"] != 2 {
 		t.Errorf("%v", at)
 	}
-	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
-		t.Errorf("both are full: %v", err)
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) || len(w.hub.Countries()) != 0 {
+		t.Errorf("both are full: %v, %v", err, w.hub.Countries())
 	}
 	// Who does not come in a minute loses the place.
 	w.hub.mu.Lock()
@@ -386,6 +390,9 @@ func TestAHomeGetsNoMoreGuestsThanItTakes(t *testing.T) {
 		w.hub.homes["pc-1"].expected[id] = time.Now().Add(-2 * arrives)
 	}
 	w.hub.mu.Unlock()
+	if in := w.hub.Countries(); !slices.Equal(in, []string{"de"}) {
+		t.Errorf("a place is free again in %v", in)
+	}
 	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); err != nil {
 		t.Error(err)
 	}
@@ -401,6 +408,56 @@ func TestAHomeThatIsReachedOnlyThroughUsComesLast(t *testing.T) {
 	for range 20 {
 		if _, _, at := w.guest(guests, 1); at.Computer != "pc-2" {
 			t.Fatal("somebody is brought to the one that is reached only through us")
+		}
+	}
+}
+
+// A guest who hides his address never comes straight to the home. That says nothing about it, and what goes through us is
+// counted apart from the rest.
+func TestAGuestWhoHidesSaysNothingAboutTheHome(t *testing.T) {
+	w, guests := guestWorld(t, nil)
+	home := w.shares("pc-1", "ann", 9, 5)
+	home.next("welcome")
+	_, own := w.device("ann", "phone", 2)
+	met := func(credential, hello string) *end {
+		t.Helper()
+		e := w.end(credential, hello)
+		e.next("welcome")
+		e.say(`{"t":"connect"}`)
+		conn := home.next("meet").Conn
+		w.hub.mu.Lock()
+		w.hub.meetings[conn].since = time.Now().Add(-2 * tries)
+		w.hub.mu.Unlock()
+		e.packets(conn, "out")
+		if got := home.binary(5 * time.Second); got != "out" {
+			t.Fatalf("%q", got)
+		}
+		home.packets(conn, "and back")
+		if got := e.binary(5 * time.Second); got != "and back" {
+			t.Fatalf("%q", got)
+		}
+		return e
+	}
+	byUs := func() bool {
+		time.Sleep(300 * time.Millisecond) // it is looked at ten times a second
+		w.hub.mu.Lock()
+		defer w.hub.mu.Unlock()
+		return w.hub.homes["pc-1"].byUs
+	}
+	_, hidden, _ := w.guest(guests, 1)
+	met(hidden, `{"t":"device","v":1,"hide":true}`)
+	if byUs() {
+		t.Error("the home counts as one that is reached only through us")
+	}
+	_, open, _ := w.guest(guests, 3)
+	met(open, asDevice)
+	if !byUs() {
+		t.Error("one who tries the direct way for so long counts")
+	}
+	_ = met(own, asDevice)
+	for _, who := range []string{"hidden", "guest", "own"} {
+		if out, back := testutil.ToFloat64(w.hub.relayed.WithLabelValues("device", who)), testutil.ToFloat64(w.hub.relayed.WithLabelValues("home", who)); out != 7 || back != 12 {
+			t.Errorf("%s: %v there, %v back", who, out, back)
 		}
 	}
 }

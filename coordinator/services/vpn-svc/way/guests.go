@@ -158,6 +158,21 @@ func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) 
 	return Place{}, ErrNoHome
 }
 
+// Countries are those in which a home has room for a guest now, in two small letters. Anybody can read them, so they
+// do not say how many homes there are.
+func (h *Hub) Countries() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	all := []string{}
+	for _, l := range h.homes {
+		if !l.barred && l.country != "" && !slices.Contains(all, l.country) && h.guestsAt(l) < l.takes {
+			all = append(all, l.country)
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
 // keep keeps a place at a home, if it still has one.
 func (h *Hub) keep(computer, session string) bool {
 	h.mu.Lock()
@@ -351,7 +366,8 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 	before, takes := slices.Clone(home.guests), home.takes
 	tried, direct := false, false
 	for _, m := range h.meetings {
-		if m.home == home {
+		// Whoever hides comes through us in any case, which says nothing about the home.
+		if m.home == home && !m.device.hides {
 			tried, direct = tried || time.Since(m.since) > tries, direct || m.direct
 		}
 	}

@@ -69,7 +69,7 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 		}
 		hub := way.New(cfg)
 		if shared == "on" {
-			homes = &server.Homes{Pick: hub.Pick, Add: func(ctx context.Context, s *store.Session, homeKey string, publicKey, secretHash []byte) (int, error) {
+			homes = &server.Homes{Pick: hub.Pick, Countries: hub.Countries, Add: func(ctx context.Context, s *store.Session, homeKey string, publicKey, secretHash []byte) (int, error) {
 				return store.AddGuest(ctx, pool, s, homeKey, publicKey, secretHash)
 			}}
 		}
