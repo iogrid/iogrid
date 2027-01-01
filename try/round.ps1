@@ -18,13 +18,6 @@ function Invoke-Msi([string]$what, [string]$msi, [string]$why) {
     Copy-Item logs\now.log "logs\$Round-$script:n.log" -ErrorAction SilentlyContinue
     Write-Host "$([DateTime]::UtcNow.ToString('HH:mm:ss')) ${name}: $(if ($ended) { "ended with $($run.ExitCode)" } else { 'DID NOT END' }) after $([int]$clock.Elapsed.TotalSeconds) s"
     if (-not $ended) {
-        $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-        Write-Host "cdb: $(Test-Path $cdb)"
-        Start-Sleep 30    # the other thread says what there is
-        if (Test-Path $cdb) {
-            $env:_NT_SYMBOL_PATH = 'srv*C:\symbols*https://msdl.microsoft.com/download/symbols'
-            foreach ($p in Get-Process iogrid*) { & $cdb -p $p.Id -pv -lines -c '~*kn 40; !locks; q' 2>&1 | Out-String -Width 300 | Write-Host }
-        }
         throw "$name did not end"
     }
     if ($run.ExitCode -ne 0) { Get-Content logs\now.log -Tail 60; throw "${name}: $($run.ExitCode)" }

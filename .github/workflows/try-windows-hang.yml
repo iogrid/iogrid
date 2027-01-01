@@ -17,18 +17,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { leg: 1, norestart: false }
-          - { leg: 2, norestart: false }
-          - { leg: 3, norestart: false }
-          - { leg: 4, norestart: false }
-          - { leg: 5, norestart: true }
-          - { leg: 6, norestart: true }
+          - { leg: "0", norestart: false }
+          - { leg: "1", norestart: false }
+          - { leg: "2", norestart: false }
+          - { leg: "3", norestart: false }
+          - { leg: "4", norestart: false }
+          - { leg: "5", norestart: false }
+          - { leg: "6n", norestart: true }
+          - { leg: "7n", norestart: true }
     defaults: { run: { shell: pwsh } }
     env:
       LEG: msi-${{ matrix.leg }}
       NORESTART: ${{ matrix.norestart }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Prepare
+        run: try/boot.ps1 -Prepare
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: iogridd-windows-amd64.exe
@@ -44,6 +48,14 @@ jobs:
         run: |
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.20 -OutDir dist
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.21 -OutDir next
+      - name: The control falls at once
+        if: matrix.leg == '0'
+        run: |
+          . try/watch.ps1
+          Set-Phase 'falls on purpose'
+          Start-Sleep 3
+          [Watch.It]::Fall()
+          Start-Sleep 60
       - name: Round 1
         run: try/round.ps1 1
       - name: Round 2
@@ -68,50 +80,7 @@ jobs:
         if: always()
         with:
           name: logs-msi-${{ matrix.leg }}
-          path: logs
+          path: |
+            logs
+            C:/watch/seen.txt
           retention-days: 3
-
-  test-program:
-    runs-on: windows-latest
-    timeout-minutes: 40
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "1"
-      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: ./.github/actions/install-protoc
-      - name: Build it
-        working-directory: daemon
-        shell: bash
-        run: |
-          cargo test --locked -p iogrid-core --lib --no-run
-          mkdir ../program
-          cp target/debug/deps/iogrid_core-*.exe ../program/answer.exe
-          cp target/debug/deps/iogrid_core-*.pdb ../program/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: test-program
-          path: program
-          retention-days: 3
-
-  answer:
-    name: answer ${{ matrix.leg }}
-    needs: test-program
-    runs-on: windows-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        leg: [1, 2, 3]
-    env:
-      LEG: answer-${{ matrix.leg }}
-      THREADS: 1
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: test-program
-          path: program
-      - name: Again and again
-        shell: pwsh
-        run: try/answer.ps1 -Exe program/answer.exe -Times 1000
