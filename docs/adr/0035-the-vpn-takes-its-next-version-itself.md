@@ -59,7 +59,7 @@ versions were made there and their lists signed with a key made for the trial. W
 | One that runs and says nothing | the old one is back after a minute, and on four seconds later. Until then nothing leaves the Mac |
 | The power goes while the package comes, or while the new one shows that it works | the old one runs, the VPN is off as after every restart, and nothing of the new one is left |
 | The next version, with the VPN off | it goes on, off as before, with the new app and the script that takes it away |
-| The next version, with the VPN on | a website does not answer for 0.2 s, and never sees the own address. The same place as before |
+| The next version, with the VPN on | a website does not answer for 0.3 s, and never sees the own address. The same place as before |
 | Beside the whole ioGrid | the VPN waits until that one has run for 15 minutes, goes to its version, and never asks for the newest |
 | The VPN taken away afterwards | no file is left |
 
