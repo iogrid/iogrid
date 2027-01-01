@@ -2,13 +2,14 @@
 //! no attack and no scan may. The guard says where they may go ([`ForGuests`]), the rest of this says how often and how
 //! much. What counts for one of them counts once more for all together.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::FutureExt;
 use iogrid_anti_abuse::{Filter, FilterRequest, Verdict};
 use iogrid_routing::egress::{EgressError, EgressGuard};
 use tokio::sync::Semaphore;
@@ -24,7 +25,7 @@ pub struct ForGuests {
 }
 
 impl ForGuests {
-    async fn is_listed(&self, host: String, port: Option<u16>) -> bool {
+    async fn lists_have(&self, host: String, port: Option<u16>) -> bool {
         let asked = FilterRequest {
             destination_url: host,
             customer_id: String::new(),
@@ -39,7 +40,7 @@ impl ForGuests {
 impl Outside for ForGuests {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {
-            if self.is_listed(to.ip().to_string(), Some(to.port())).await {
+            if self.lists_have(to.ip().to_string(), Some(to.port())).await {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             let why = |why| match why {
@@ -55,12 +56,25 @@ impl Outside for ForGuests {
         Some(to.into())
     }
 
+    /// A datagram waits for nobody: lists that do not answer at once keep it here.
+    fn is_listed(&self, to: SocketAddrV4) -> bool {
+        self.lists_have(to.ip().to_string(), Some(to.port()))
+            .now_or_never()
+            .unwrap_or(true)
+    }
+
     fn addresses<'a>(&'a self, name: &'a str) -> Found<'a> {
         Box::pin(async move {
-            if self.is_listed(name.into(), None).await {
+            if self.lists_have(name.into(), None).await {
                 return Err(EgressError::Blocked("listed"));
             }
-            self.guard.addresses_for_guest(name).await
+            // What leads into this home is answered as what does not exist: a guest who tries names is not to learn
+            // what stands here.
+            let found = self.guard.addresses_for_guest(name).await;
+            found.map_err(|why| match why {
+                EgressError::Blocked(_) => EgressError::Resolve(io::ErrorKind::NotFound.into()),
+                why => why,
+            })
         })
     }
 
@@ -197,6 +211,7 @@ pub struct Everybody {
     counts: RefCell<Counts>,
     /// Bytes that go to them or that they send.
     speed: RefCell<Bucket>,
+    lost: Cell<u64>,
     pub names: Rc<Semaphore>,
 }
 
@@ -210,6 +225,7 @@ impl Everybody {
         Rc::new(Self {
             counts: RefCell::new(Counts::new(&most)),
             speed: RefCell::new(Bucket::new(0.0, LEAST_RATE as f64)),
+            lost: Cell::new(0),
             names: Rc::new(Semaphore::new(NAMES_AT_ONCE)),
         })
     }
@@ -219,6 +235,7 @@ impl Everybody {
         let rate = bytes.max(LEAST_RATE) as f64;
         let mut speed = self.speed.borrow_mut();
         (speed.a_second, speed.most) = (rate, (rate / 20.0).max(16_384.0));
+        speed.left = speed.left.max(-rate);
     }
 
     /// Until when they have to wait, if they have to.
@@ -229,6 +246,20 @@ impl Everybody {
 
     pub fn went(&self, bytes: usize) {
         self.speed.borrow_mut().take(bytes as f64);
+    }
+
+    /// So much came for one of them and was thrown away. The line of this home has carried it all the same, so it
+    /// counts like the rest, but it holds the others up for a second at most.
+    pub fn lost(&self, bytes: usize) {
+        self.lost.set(self.lost.get() + bytes as u64);
+        let mut speed = self.speed.borrow_mut();
+        let least = speed.left.min(-speed.a_second);
+        speed.left = (speed.left - bytes as f64).max(least);
+    }
+
+    /// What was lost since the last time.
+    pub fn take_lost(&self) -> u64 {
+        self.lost.take()
     }
 }
 
@@ -363,6 +394,17 @@ mod tests {
                 "{to:?}"
             );
         }
+        for (to, listed) in [
+            ((good, 443), false),
+            ((bad, 443), true),
+            ((good, 8443), true),
+        ] {
+            assert_eq!(
+                home.is_listed(SocketAddrV4::new(to.0, to.1)),
+                listed,
+                "{to:?}"
+            );
+        }
         *network.lookups.lock().unwrap() = 0;
         for name in [
             "phish.example",
@@ -446,6 +488,18 @@ mod tests {
             }
         }
         assert!((9_990_000..10_070_000).contains(&bytes), "{bytes}");
+        // What was lost counts too, but holds everybody up for a second at most.
+        all.lost(100_000);
+        let at = all.waits(now).unwrap();
+        assert!(
+            (SECOND / 10..SECOND / 8).contains(&(at - now)),
+            "{}",
+            at - now
+        );
+        all.lost(50_000_000);
+        let at = all.waits(now).unwrap();
+        assert!((SECOND..SECOND + 10).contains(&(at - now)), "{}", at - now);
+        assert_eq!((all.take_lost(), all.take_lost()), (50_100_000, 0));
         // Nothing is not a speed: it goes on, slowly.
         all.rate(0);
         assert!(all.waits(now + 2 * SECOND).is_none());

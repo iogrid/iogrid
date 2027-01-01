@@ -218,10 +218,10 @@ impl Stack {
         }
     }
 
-    /// A datagram for the device.
-    pub fn datagram(&mut self, from: SocketAddrV4, port: u16, data: &[u8]) {
+    /// A datagram for the device. False: it is lost, because too much waits already.
+    pub fn datagram(&mut self, from: SocketAddrV4, port: u16, data: &[u8]) -> bool {
         if self.is_full() {
-            return;
+            return false;
         }
         self.datagrams = self.datagrams.wrapping_add(1);
         let to = SocketAddrV4::new(DEVICE, port);
@@ -232,6 +232,7 @@ impl Stack {
             self.ready_bytes += own.len();
             self.ready.push_back(own);
         });
+        true
     }
 
     /// The other end has answered.

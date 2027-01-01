@@ -66,11 +66,14 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 		cfg.Metrics = prometheus.DefaultRegisterer
 		if shared == "on" {
 			cfg.Guests, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, computers.HeldNow, computers.Uplink
+			cfg.Visit = way.VisitWebsite
 		}
 		hub := way.New(cfg)
 		if shared == "on" {
 			homes = &server.Homes{Pick: hub.Pick, Countries: hub.Countries, Add: func(ctx context.Context, s *store.Session, homeKey string, publicKey, secretHash []byte) (int, error) {
-				return store.AddGuest(ctx, pool, s, homeKey, publicKey, secretHash)
+				ended, err := store.AddGuest(ctx, pool, s, homeKey, publicKey, secretHash)
+				hub.GuestsOver(ended)
+				return len(ended), err
 			}}
 		}
 		return hub.Mount, homes, nil

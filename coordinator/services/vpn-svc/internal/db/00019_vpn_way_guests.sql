@@ -9,6 +9,10 @@ CREATE TABLE vpn_way_guests (
     secret_hash BYTEA NOT NULL
 );
 
+-- That the connection went through a home. It stays when the row above is gone: such a connection is never brought to
+-- another computer, and whoever asks for it is not told which computer it is.
+ALTER TABLE vpn_sessions ADD COLUMN through_home BOOLEAN NOT NULL DEFAULT false;
+
 -- The owner has switched sharing off on the website, and the computer has not said yet that it has written it down. Until
 -- then nobody is brought to it.
 CREATE TABLE vpn_way_offs (
@@ -31,5 +35,6 @@ CREATE TABLE vpn_way_shared (
 -- +goose StatementBegin
 DROP TABLE vpn_way_shared;
 DROP TABLE vpn_way_offs;
+ALTER TABLE vpn_sessions DROP COLUMN through_home;
 DROP TABLE vpn_way_guests;
 -- +goose StatementEnd

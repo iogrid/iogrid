@@ -389,6 +389,11 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 	if session.TerminatedAt == nil && (session.ExpiresAt == nil || time.Now().Before(*session.ExpiresAt)) {
 		candidates, _ = h.st.GetProviderCandidates(r.Context(), session.CurrentProvider)
 	}
+	first, computer, key := session.PrimaryProvider.String(), session.CurrentProvider.String(), session.ProviderWgPublicKey
+	if session.ThroughHome {
+		// A guest is not told whose home it is.
+		first, computer, key, candidates = "", "", "", nil
+	}
 	// quota_state (#573): compute against the customer's month-to-date
 	// bytes total. GET has no API key, so we can't ask billing-svc for
 	// the tier — we default to free-tier semantics, which is the
@@ -401,15 +406,15 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"session_id":             session.ID.String(),
 		"customer_id":            session.CustomerID.String(),
 		"region":                 session.Region,
-		"primary_provider_id":    session.PrimaryProvider.String(),
-		"current_provider_id":    session.CurrentProvider.String(),
+		"primary_provider_id":    first,
+		"current_provider_id":    computer,
 		"state":                  session.State.String(),
 		"bytes_in":               session.BytesIn,
 		"bytes_out":              session.BytesOut,
 		"created_at":             session.CreatedAt,
 		"last_activity_at":       session.LastActivityAt,
-		"provider_id":            session.CurrentProvider.String(),
-		"provider_wg_public_key": session.ProviderWgPublicKey,
+		"provider_id":            computer,
+		"provider_wg_public_key": key,
 		"customer_wg_public_key": session.CustomerWgPublicKey,
 		// #738: surface the per-session tunnel-inner IP here too so the
 		// mobile app can re-fetch it post-connect (issue option b — the
@@ -1291,10 +1296,14 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 		if s.TerminatedAt != nil {
 			continue
 		}
+		computer := s.CurrentProvider.String()
+		if s.ThroughHome {
+			computer = ""
+		}
 		out = append(out, map[string]interface{}{
 			"session_id":          s.ID.String(),
 			"region":              s.Region,
-			"current_provider_id": s.CurrentProvider.String(),
+			"current_provider_id": computer,
 			"state":               s.State.String(),
 			"bytes_in":            s.BytesIn,
 			"bytes_out":           s.BytesOut,

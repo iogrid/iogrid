@@ -63,7 +63,7 @@ type Guests interface {
 	IsOff(ctx context.Context, computer string) (bool, error)
 
 	// Shared adds to the time that a computer of this account was there for others today. SharedSince is that of the
-	// last days, of the computer that was there longest.
+	// last days, of all its computers.
 	Shared(ctx context.Context, account, computer string, d time.Duration) error
 	SharedSince(ctx context.Context, account string, days int) (time.Duration, error)
 }
@@ -122,12 +122,13 @@ type Place struct {
 // ErrNoHome: no home has a place now.
 var ErrNoHome = errors.New("way: no home has a place for a guest now")
 
-// Pick chooses a home for somebody, in one country or anywhere (""). It is one that has room; those that have been
-// reached only through us come last, then the ones with more guests. The place is kept for this session for a minute.
+// Pick chooses a home for somebody, in one country or anywhere (""). It is one that has room; those come last through
+// which nobody has got out yet, then those that have been reached only through us, then the ones with more guests. The
+// place is kept for this session for a minute.
 func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) {
 	type choice struct {
 		Place
-		us, guests, luck int
+		shut, us, guests, luck int
 	}
 	var all []choice
 	h.mu.Lock()
@@ -136,7 +137,10 @@ func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) 
 			continue
 		}
 		if n := h.guestsAt(l); n < l.takes {
-			c := choice{Place{id, l.country, base64.StdEncoding.EncodeToString(l.key)}, 0, n, mathrand.Int()}
+			c := choice{Place{id, l.country, base64.StdEncoding.EncodeToString(l.key)}, 0, 0, n, mathrand.Int()}
+			if !l.isOpen {
+				c.shut = 1
+			}
 			if l.byUs {
 				c.us = 1
 			}
@@ -145,7 +149,7 @@ func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) 
 	}
 	h.mu.Unlock()
 	slices.SortFunc(all, func(a, b choice) int {
-		return cmp.Or(cmp.Compare(a.us, b.us), cmp.Compare(a.guests, b.guests), cmp.Compare(a.luck, b.luck))
+		return cmp.Or(cmp.Compare(a.shut, b.shut), cmp.Compare(a.us, b.us), cmp.Compare(a.guests, b.guests), cmp.Compare(a.luck, b.luck))
 	})
 	for _, c := range all[:min(len(all), 5)] {
 		if h.cfg.Held != nil && h.cfg.Held(ctx, c.Computer) {
@@ -266,7 +270,11 @@ func (h *Hub) settle(ctx context.Context, l *line) {
 	if n == 0 {
 		h.allOver(l)
 	} else {
+		if had == 0 {
+			l.since = time.Now()
+		}
 		h.tellGuests(l)
+		h.visitIfDue(ctx, l)
 	}
 	h.mu.Unlock()
 	if n == 0 {
@@ -363,7 +371,7 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 	}
 	h.settle(ctx, home)
 	h.mu.Lock()
-	before, takes := slices.Clone(home.guests), home.takes
+	before := slices.Clone(home.guests)
 	tried, direct := false, false
 	for _, m := range h.meetings {
 		// Whoever hides comes through us in any case, which says nothing about the home.
@@ -372,9 +380,11 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 		}
 	}
 	home.byUs = !direct && (home.byUs || tried)
+	shared := h.sharedNow(home)
+	h.visitIfDue(ctx, home)
 	h.mu.Unlock()
-	if takes > 0 && !home.barred {
-		if err := h.cfg.Guests.Shared(ctx, home.account, home.id, h.cfg.Recheck); err != nil {
+	if shared > 0 {
+		if err := h.cfg.Guests.Shared(ctx, home.account, home.id, shared); err != nil {
 			h.cfg.Log.Warn("that a home is there for others is not written down", slog.String("error", err.Error()))
 		}
 	}
@@ -394,14 +404,31 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 	}
 }
 
+// GuestsOver ends guests whose connections are over already. Their places are free for others at once.
+func (h *Hub) GuestsOver(sessions []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range sessions {
+		var at *line
+		for _, home := range h.homes {
+			if _, comes := home.expected[id]; comes || slices.Contains(home.guests, id) {
+				at = home
+			}
+		}
+		h.guestOver(at, id)
+	}
+}
+
 // guestOver ends everything of a guest at once, also what goes straight to the home.
 func (h *Hub) guestOver(home *line, id string) {
 	if home != nil {
+		delete(home.expected, id)
 		home.guests = slices.DeleteFunc(home.guests, func(g string) bool { return g == id })
 		home.say(words{T: "removed", Device: id})
 	}
 	if l := h.devices[id]; l != nil && l.through != "" {
 		h.forget(l)
+		delete(h.devices, id) // it has no place any more, and is not introduced again while its line ends
 		l.say(words{T: "gone", Why: "removed"})
 		time.AfterFunc(2*time.Second, func() { l.close(ErrNoDevice) })
 	}

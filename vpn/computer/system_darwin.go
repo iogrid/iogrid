@@ -423,15 +423,28 @@ func (m *mac) changes(ctx context.Context) <-chan struct{} {
 	return said
 }
 
-// mayAsk: the system says who is at the other end, and whom the screen belongs to.
-func (m *mac) mayAsk(c *net.UnixConn) bool {
-	raw, err := c.SyscallConn()
+// peer: the system says who is at the other end.
+func peer(c net.Conn) (who *unix.Xucred, err error) {
+	raw, err := c.(*net.UnixConn).SyscallConn()
 	if err != nil {
-		return false
+		return nil, err
 	}
-	var who *unix.Xucred
 	out := raw.Control(func(fd uintptr) { who, err = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED) })
-	if out != nil || err != nil {
+	return who, errors.Join(out, err)
+}
+
+func (m *mac) account(c net.Conn) string {
+	who, err := peer(c)
+	if err != nil {
+		return ""
+	}
+	return strconv.Itoa(int(who.Uid))
+}
+
+// mayAsk: the system says who is at the other end, and whom the screen belongs to.
+func (m *mac) mayAsk(c net.Conn) bool {
+	who, err := peer(c)
+	if err != nil {
 		return false
 	}
 	var screen unix.Stat_t

@@ -309,7 +309,7 @@ func (s *scene) clock() map[string]step {
 
 // setUp starts our server and the home's program. home nil: the real network of this computer. toServer is how long the
 // way of each end to our server is.
-func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene {
+func setUp(t testing.TB, w *world, home *network, toServer time.Duration, changes ...func(*server.Config)) *scene {
 	t.Helper()
 	program := os.Getenv("HOME_PROGRAM")
 	if program == "" {
@@ -324,10 +324,14 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 	log := slog.New(slog.DiscardHandler)
 	s := &scene{t: t, w: w, guests: &server.MemoryGuests{}, clocks: make(chan map[string]step, 1)}
 	s.computer(ownhome.Computer{Owner: "ann", Country: "DE"})
-	s.hub = server.New(server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
+	cfg := server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
 		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond, Guests: s.guests,
 		Home:     func(_ context.Context, credential string) (string, error) { return credential, nil },
-		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }})
+		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }}
+	for _, change := range changes {
+		change(&cfg)
+	}
+	s.hub = server.New(cfg)
 	r := chi.NewRouter()
 	s.hub.Mount(r)
 	srv := httptest.NewServer(r)

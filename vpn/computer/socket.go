@@ -9,16 +9,17 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
+	"sync"
+	"syscall"
 	"time"
 )
 
-// Socket is where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there.
-const Socket = "/var/run/iogrid-vpn.sock"
-
 const (
-	mostLine   = 256              // bytes that somebody may say at once
-	mostAtOnce = 16               // connections
-	quiet      = 30 * time.Second // after that it ends
+	mostLine    = 256              // bytes that somebody may say at once
+	mostAtOnce  = 16               // connections of one account
+	mostUnknown = 8                // those of them for which the system still looks whether the account may ask
+	quiet       = 30 * time.Second // after that it ends
 )
 
 // order is all that can be said to the service. What is not in it is not understood.
@@ -42,7 +43,7 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 		return errors.Join(err, l.Close())
 	}
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
-	room := make(chan struct{}, mostAtOnce)
+	here := guests{unknown: map[string]int{}, known: map[string][]net.Conn{}}
 	for {
 		c, err := l.Accept()
 		if ctx.Err() != nil {
@@ -53,20 +54,74 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		who := c.(*net.UnixConn)
-		if !e.sys.mayAsk(who) {
-			refuse(c)
+		// Nobody may keep this loop busy for the others, so whatever takes time comes after it.
+		who := e.sys.account(c)
+		if !here.comes(who) {
+			_ = c.Close()
 			continue
 		}
-		select {
-		case room <- struct{}{}:
-			go func() {
-				defer func() { <-room }()
-				e.talk(ctx, who)
-			}()
-		default:
-			_ = c.Close()
-		}
+		go func() {
+			may := e.sys.mayAsk(c)
+			here.isKnown(who)
+			if !may {
+				refuse(c)
+				return
+			}
+			here.heard(who, c)
+			defer here.left(who, c)
+			e.talk(ctx, c, func() { here.heard(who, c) })
+		}()
+	}
+}
+
+// guests are the connections that stand, by account. Each account has places of its own, so nobody can take those of
+// root or of the person at the screen.
+type guests struct {
+	mu      sync.Mutex
+	unknown map[string]int
+	// known may ask. First the one that has said nothing for the longest time: it has to go when there are too many, or
+	// it would keep its own account from "off".
+	known map[string][]net.Conn
+}
+
+// comes: there is a place for one more that nobody knows yet.
+func (g *guests) comes(account string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if account == "" || g.unknown[account] == mostUnknown {
+		return false
+	}
+	g.unknown[account]++
+	return true
+}
+
+func (g *guests) isKnown(account string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.unknown[account]--; g.unknown[account] == 0 {
+		delete(g.unknown, account)
+	}
+}
+
+func (g *guests) heard(account string, c net.Conn) {
+	g.left(account, c)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	all := append(g.known[account], c)
+	if len(all) > mostAtOnce {
+		_ = all[0].SetDeadline(time.Now()) // it closes itself: somebody may just be looking who is at its other end
+		all = all[1:]
+	}
+	g.known[account] = all
+}
+
+func (g *guests) left(account string, c net.Conn) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if all := slices.DeleteFunc(g.known[account], func(other net.Conn) bool { return other == c }); len(all) > 0 {
+		g.known[account] = all
+	} else {
+		delete(g.known, account)
 	}
 }
 
@@ -80,7 +135,7 @@ func refuse(c net.Conn) {
 	_ = c.Close()
 }
 
-func (e *Engine) talk(ctx context.Context, c *net.UnixConn) {
+func (e *Engine) talk(ctx context.Context, c net.Conn, heard func()) {
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	lines := bufio.NewReaderSize(c, mostLine)
@@ -94,6 +149,7 @@ func (e *Engine) talk(ctx context.Context, c *net.UnixConn) {
 			refuse(c)
 			return
 		}
+		heard()
 		if json.NewEncoder(c).Encode(e.answer(ctx, line)) != nil || err != nil {
 			return
 		}
@@ -143,13 +199,35 @@ func (c Client) Places(ctx context.Context) (Places, error) {
 	return ask[Places](ctx, c, order{Do: "places"})
 }
 
-// ErrNoService: nothing listens at the socket.
-var ErrNoService = errors.New("the VPN is not installed on this computer, or it is just starting")
+var (
+	// ErrNoService: nothing listens at the socket.
+	ErrNoService = errors.New("the VPN is not installed on this computer, or it is just starting")
+	// ErrNoAnswer: something does, and does not say a word.
+	ErrNoAnswer = errors.New("the VPN is installed on this computer but does not answer; try again in a moment")
+)
+
+// dial waits while so many knock that the system has no place for one more.
+func dial(ctx context.Context, socket string) (net.Conn, error) {
+	for {
+		c, err := new(net.Dialer).DialContext(ctx, "unix", socket)
+		if !errors.Is(err, syscall.EAGAIN) {
+			return c, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
 
 func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	s, err := new(net.Dialer).DialContext(ctx, "unix", c.Socket)
+	s, err := dial(ctx, c.Socket)
+	if errors.Is(err, syscall.EAGAIN) {
+		return answer, ErrNoAnswer
+	}
 	if err != nil {
 		return answer, ErrNoService
 	}
@@ -158,7 +236,7 @@ func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
 	_ = json.NewEncoder(s).Encode(o) // whoever may not ask hears so, also when the other side has closed already
 	line, err := bufio.NewReader(io.LimitReader(s, mostAnswer)).ReadBytes('\n')
 	if err != nil {
-		return answer, ErrNoService
+		return answer, ErrNoAnswer
 	}
 	var no refusal
 	if json.Unmarshal(line, &no) == nil && no.Error != "" {

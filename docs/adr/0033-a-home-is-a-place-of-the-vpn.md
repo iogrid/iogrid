@@ -41,20 +41,37 @@ The second one has everything that a home needs. What is missing is that it know
    needed in the home, guests go slower. While they are active the program asks a server twice a second how long a small packet takes.
    When that takes 30 ms longer than in quiet times, or nothing comes back, they get a third less, again and again, down to
    16 KB/s. Otherwise it grows by a tenth a step. *Pattern: less than best effort, as LEDBAT (RFC 6817).* So it sees everybody
-   in the home, not only this computer.
+   in the home, not only this computer. What comes for a guest and is thrown away has used the line too, so it counts in the speed and
+   in the month. Who still sends more than twice what gets through after five seconds does not listen, and the guest's port is closed.
+   What he sends then still comes to the home's router until he stops: nobody at home can prevent that, and the owner reads it before
+   the yes.
 7. **Only on the home's own network and on the charger.** The network is remembered by its router (the hardware address) at the moment of the
    yes. In any other network, on a phone's hotspot and on a battery it waits, and goes on by itself when it is back. A network whose
    router cannot be recognised is none. Another network is noticed at once when the computer's own address is another one or it has
-   slept, and else within 15 seconds. The owner's page says why it waits.
+   slept, and else within 15 seconds. A look that hangs keeps nobody: after 3 seconds the home is closed, and a no counts at once
+   meanwhile. The owner's page says why it waits.
 8. **Where the VPN is not offered, no home is a place.** The one list of ADR 0020, point 8 (`shared/ownhome`). Here the country has to be
    known: a computer whose country we do not know does not share. And people ask for a home: a computer whose internet connection
    counts as one of a data center (`shared/uplink`) gets no guests. One that nobody can tell gets them.
 9. **Whoever shares has the month of the VPN for nothing.** When a home of an account was there for 24 hours in the last seven days, the
    account's month costs 0, one in 30 days. It is the month of [ADR 0004, section 10](./0004-paying-for-builds.md#10-a-month-of-the-vpn), bought the same way with the same code, and it
    stays when the home goes. No second pass, and no payout.
+   *Time counts only while the home was really open.* Our server visits it as a guest of its own and opens the page of a large website there,
+   whose certificate nobody at the home can make up: when it opens, and then again after three to six hours, at no time that
+   somebody could know. So an honest home to which nobody came has its time, also that before the first visit, up to an hour. After a
+   visit that did not get out nothing counts until one does; we come again after a minute, then after two, and every ten in
+   the end. A full home has no place for a visit: there a guest who has stayed for five minutes is as good.
+   *Each hour counts once for a computer and once for a line.* Homes behind the same address share the time, and so do the computers of one
+   account. Ten accounts on one machine have the time of one home between them. So do ten honest homes behind one address, as
+   in a student hostel; for them the month takes longer, and that is the price. The address is the one that our server sees, kept in
+   memory as long as the line stands, and written nowhere. *Pattern: an active health check, and a quota for each shared resource.*
 10. **The guest's credential is a connection like any other.** Whoever may connect today may here: the same key, the same free share, the same
-    stop by an administrator. It is a row of `vpn_sessions` and lasts a day.
+    stop by an administrator. It is a row of `vpn_sessions` and lasts a day. One customer has three at the same time, and a fourth ends
+    the oldest: else one person could hold every place of every home. It stays at the home that it was made for: no failover brings it to
+    another one, so its row always says where the guest was.
 11. **Behind a switch of our server, `VPN_HOMES`, that is off.** Until it is on, no home is brought to anybody, whatever its owner has said.
+    The website reads the same one. Before, `/connect` says "Not open yet" and `/terms` has the text of 28 December. Nobody is asked about the
+    new one: what it says of guests is read before the yes to them.
 
 For CAP: as in ADR 0024, a tunnel that stands goes on without our server for 15 minutes, and a new one needs us. A no of the owner at the
 computer needs nobody.
@@ -69,9 +86,9 @@ computer needs nobody.
 | Our own server | new for guests: whatever the way they came |
 | The other places of our VPN | new for guests: the one port that those machines have open, 51820, is closed to every address. So no home has to be told where they all are |
 | Mail: 25, 465, 587, 2525 | 25 as today, the others new for guests. Ports for reading mail (110, 143, 993, 995) are not open either: whoever reads mail in the browser can |
-| Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for names, time, QUIC and calls over Wi-Fi |
+| Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for time, QUIC, encrypted names and calls over Wi-Fi. Plain names (53) are asked of the home's program and of nobody else |
 | Remote control (SSH, Telnet, RDP, VNC), file shares, databases | not in that list |
-| Names and addresses on the lists of `antiabuse-svc` | the filter that is there, asked for each name and each connection. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
+| Names and addresses on the lists of `antiabuse-svc` | the filter that is there, asked for each name, each connection and the first datagram to somebody. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
 | A false sender, other protocols, `ping`, packets in pieces | there is no way for them: each connection goes on through a socket of the program |
 
 **How much**, so that a scan and an attack stay small:
@@ -89,7 +106,7 @@ computer needs nobody.
 | Who | sees | does not see |
 |---|---|---|
 | The **owner** | how many guests there are, how much went through, whether straight or through us. Whoever knows how to look at their own line can see which addresses are visited and, on the direct way, the guest's address | the guest's number, name or device; what is encrypted (https); which names are asked for, when the app asks them encrypted |
-| The **guest** | the home's address, as every website they visit | the owner's name, the computer, the addresses inside the home. What a guest can recognise is the key of the home's tunnel, which stays the same: whoever comes twice may see that it is the same home |
+| The **guest** | the home's address, as every website they visit | the owner's name, the computer, the addresses inside the home, and which names exist there: each has the answer of a name that nobody has, and no sooner. What a guest can recognise is the key of the home's tunnel, which stays the same: whoever comes twice may see that it is the same home |
 | **ioGrid** | which VPN number used which computer, from when to when, and how many bytes | what is visited: that never comes to us, and what passes through us is sealed between the two ends |
 | **A website** | the home's address | the guest's |
 
@@ -114,6 +131,7 @@ A letter about a line comes to its owner. Who was it?
 |---|---|---|
 | A guest who means ill | visit what a browser can, with the home's address, until their number is stopped; use up what the owner has allowed | reach the home, scan, send mail, flood somebody, or take more than the owner allows |
 | An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us |
+| An owner who wants the free month for nothing | let our visits out and not the guests, if they can tell them apart: a visit looks like any guest, but it always comes through us and is short. They win no more than an honest home at that line | count an hour twice, with more accounts or more computers; have a closed home counted |
 | Somebody who steals the owner's sign-in on the website | switch sharing off | switch it on: that needs somebody at the computer |
 | A false answer of our server | bring a guest whom we should not have brought | get past the guard: it asks nobody |
 | Somebody at the line to our server | nothing: the tunnel is between two keys that never leave the ends | |

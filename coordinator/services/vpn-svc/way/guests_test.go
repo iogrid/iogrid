@@ -82,6 +82,38 @@ func (w *world) sharedBy(account string) any {
 
 const asDevice = `{"t":"device","v":1}`
 
+// A connection that has ended for a newer one of the same customer frees its place at once, also when nobody has come yet.
+func TestThePlaceOfAGuestThatIsOverIsFree(t *testing.T) {
+	w, guests := guestWorld(t, func(c *Config) { c.Recheck = time.Hour })
+	home := w.shares("pc-1", "ann", 9, 2)
+	home.next("welcome")
+	here, credential, _ := w.guest(guests, 1)
+	guest := w.end(credential, asDevice)
+	guest.next("welcome")
+	guest.say(`{"t":"connect"}`)
+	home.next("meet")
+	coming, _, _ := w.guest(guests, 2)
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Fatalf("two are there, and a third one is let in: %v", err)
+	}
+	w.hub.GuestsOver([]string{here, coming})
+	for range 2 {
+		if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if said := home.next("removed"); said.Device != here {
+		t.Errorf("the home hears that %q is out", said.Device)
+	}
+	guest.say(`{"t":"connect"}`)
+	if said := guest.next("gone"); said.Why != "removed" {
+		t.Errorf("%+v", said)
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Errorf("whoever is out has come back: %v", err)
+	}
+}
+
 func TestAGuestReachesTheOneHomeItWasGivenAndLearnsNoMore(t *testing.T) {
 	w, guests := guestWorld(t, nil)
 	home := w.shares("pc-1", "ann", 9, 5)
@@ -464,7 +496,7 @@ func TestAGuestWhoHidesSaysNothingAboutTheHome(t *testing.T) {
 
 // Whoever shares for a day has the month for nothing.
 func TestTheTimeOfSharingIsCounted(t *testing.T) {
-	w, guests := guestWorld(t, nil)
+	w, guests := guestWorld(t, func(c *Config) { c.Visit = getsOut })
 	w.shares("pc-1", "ann", 9, 5).next("welcome")
 	w.home("pc-2", "bob", 8).next("welcome")
 	shared := func(account string) map[string]any {

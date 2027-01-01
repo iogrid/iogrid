@@ -251,6 +251,26 @@ fn a_month_has_an_end() {
     assert!(next.lets());
 }
 
+/// What was used is not known, so nothing is left until the next month.
+#[test]
+fn a_month_that_cannot_be_read_is_used_up() {
+    let w = world();
+    w.says_yes();
+    std::fs::write(w.dir.path().join(MONTH), "{").unwrap();
+    let next = World {
+        sharing: starts(w.dir.path(), &w.place, &w.paused),
+        ..w
+    };
+    assert!(!next.lets());
+    assert!(
+        next.sharing.words().contains("used up"),
+        "{}",
+        next.sharing.words()
+    );
+    next.sharing.known.lock().month.month = "2026-12".into();
+    assert!(next.lets());
+}
+
 #[test]
 fn what_the_owner_allows() {
     let dir = tempfile::tempdir().unwrap();
@@ -306,4 +326,77 @@ async fn nobody_goes_out_in_a_network_that_was_not_looked_at() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!w.is_open());
     keeps.abort();
+}
+
+/// The first look is quick, every later one hangs until the test is over: a program of the system does not answer.
+struct Hangs {
+    looks: std::sync::atomic::AtomicUsize,
+    over: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Hangs {
+    fn looks(&self) -> usize {
+        self.looks.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Senses for Hangs {
+    fn address(&self) -> Option<IpAddr> {
+        Some(Ipv4Addr::new(192, 168, 1, 9).into())
+    }
+
+    fn look(&self) -> Here {
+        if self.looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            let _ = self.over.lock().recv();
+        }
+        here(router(HOME), false)
+    }
+}
+
+/// How long guests stay when a look hangs, with and without the owner's no in the command line.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_that_hangs_keeps_nobody() {
+    for says_no in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_over, over) = std::sync::mpsc::channel();
+        let senses = Arc::new(Hangs {
+            looks: Default::default(),
+            over: Mutex::new(over),
+        });
+        let guard = Arc::new(EgressGuard::new("https://api.example.com", None));
+        let sharing = Arc::new(Sharing::new(
+            dir.path(),
+            guard.clone(),
+            senses.clone(),
+            || false,
+        ));
+        write_private(&dir.path().join(YES), HOME.as_bytes()).unwrap();
+        let keeps = tokio::spawn(sharing.clone().keep(|_| {}));
+        let until = async |is: &dyn Fn() -> bool| {
+            let began = Instant::now();
+            while !is() {
+                assert!(began.elapsed() < Duration::from_secs(20));
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            began.elapsed()
+        };
+        until(&|| guard.lets_guests()).await;
+        until(&|| senses.looks() == 2).await;
+        if says_no {
+            no(dir.path()).unwrap();
+        }
+        let took = until(&|| !guard.lets_guests()).await;
+        let most = if says_no { 1500 } else { 3500 };
+        assert!(
+            took < Duration::from_millis(most),
+            "{took:?}, no: {says_no}"
+        );
+        if !says_no {
+            assert!(sharing.words().contains("looks"), "{}", sharing.words());
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!guard.lets_guests());
+        assert_eq!(senses.looks(), 2, "one at a time");
+        keeps.abort();
+    }
 }

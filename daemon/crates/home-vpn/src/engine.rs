@@ -1386,6 +1386,11 @@ impl Engine {
 
     /// Takes packets out of the connections, as long as the way takes them.
     fn pump(&mut self, now: Time) -> bool {
+        let lost = self.everybody.take_lost();
+        if lost > 0 {
+            self.guest_bytes += lost;
+            self.gives_way.guests_are_here(now);
+        }
         let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
         let mut more = false;
         let mut in_turn: Vec<_> = self.devices.values_mut().collect();

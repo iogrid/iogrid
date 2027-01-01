@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,11 +24,11 @@ func TestPostgresGuests(t *testing.T) {
 		now := time.Now()
 		ends := now.Add(time.Hour)
 		was = &Session{ID: uuid.New(), CustomerID: who, Region: "de", PrimaryProvider: home, CurrentProvider: home, CreatedAt: now, LastActivityAt: now, ExpiresAt: &ends}
-		replaced, err := AddGuest(ctx, p.pool, was, "the home's", bytes.Repeat([]byte{key}, 32), []byte{key})
+		ended, err := AddGuest(ctx, p.pool, was, "the home's", bytes.Repeat([]byte{key}, 32), []byte{key})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return was.ID.String(), replaced
+		return was.ID.String(), len(ended)
 	}
 	here := func(want ...string) {
 		t.Helper()
@@ -106,6 +107,40 @@ func TestPostgresGuests(t *testing.T) {
 	}
 }
 
+// Homes have few places. One customer who comes again and again, each time as another device, holds three.
+func TestPostgresOneCustomerDoesNotTakeEveryPlace(t *testing.T) {
+	p := newBusyPostgres(t)
+	ctx, guests := t.Context(), way.Postgres{Pool: p.pool}
+	home, customer, another := uuid.New(), uuid.New(), uuid.New()
+	comes := func(who uuid.UUID, key byte) (id string, ended []string) {
+		t.Helper()
+		now := time.Now()
+		ends := now.Add(time.Hour)
+		s := &Session{ID: uuid.New(), CustomerID: who, Region: "de", PrimaryProvider: home, CurrentProvider: home, CreatedAt: now, LastActivityAt: now, ExpiresAt: &ends}
+		ended, err := AddGuest(ctx, p.pool, s, "the home's", bytes.Repeat([]byte{key}, 32), []byte{key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID.String(), ended
+	}
+	stays, _ := comes(another, 200)
+	var all []string
+	for i := range 20 {
+		id, ended := comes(customer, byte(i))
+		if i < 3 && len(ended) > 0 || i >= 3 && !slices.Equal(ended, all[i-3:i-2]) {
+			t.Fatalf("number %d has ended %v of %v", i, ended, all)
+		}
+		all = append(all, id)
+	}
+	got, err := guests.GuestsOf(ctx, home.String())
+	want := append([]string{stays}, all[17:]...)
+	slices.Sort(got)
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v are there, not %v, %v", got, want, err)
+	}
+}
+
 func TestPostgresTheOwnersNoAndTheTimeOfSharing(t *testing.T) {
 	p := newBusyPostgres(t)
 	ctx, guests, home, account := t.Context(), way.Postgres{Pool: p.pool}, uuid.NewString(), uuid.NewString()
@@ -139,11 +174,11 @@ func TestPostgresTheOwnersNoAndTheTimeOfSharing(t *testing.T) {
 			t.Errorf("%v, %v: it has to be %v", d, err, want)
 		}
 	}
-	since(20 * time.Hour) // two computers side by side are not longer there than one
+	since(22 * time.Hour)
 	if err := guests.Shared(ctx, account, home, 20*time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	since(24 * time.Hour) // a day has no more
+	since(26 * time.Hour) // a computer has no more than 24 hours in a day
 	if _, err := p.pool.Exec(ctx, `UPDATE vpn_way_shared SET day = day - 7 WHERE computer_id = $1`, home); err != nil {
 		t.Fatal(err)
 	}

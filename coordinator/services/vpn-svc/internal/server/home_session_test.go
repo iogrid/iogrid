@@ -138,6 +138,69 @@ func TestHomeSession_WhoIsNotLetIn(t *testing.T) {
 	}
 }
 
+// A guest stays at the home that was chosen for him, can only look at the connection and end it, and is never told which
+// computer it is.
+func TestHomeSession_ItStaysAtItsHome(t *testing.T) {
+	url, customer, st := bootHomes(t, &madeUpHomes{})
+	const homeKey = "the key of the home"
+	home, other := uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{home, other} {
+		st.(*store.Memory).SeedProvider(id, "de", "healthy")
+	}
+	id := uuid.New()
+	if err := st.CreateSession(t.Context(), &store.Session{ID: id, CustomerID: customer, Region: "de", PrimaryProvider: home, CurrentProvider: home,
+		ThroughHome: true, ProviderWgPublicKey: homeKey, CreatedAt: time.Now(), LastActivityAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	vpn := strings.TrimSuffix(url, "/sessions/home")
+	at := "/sessions/" + id.String()
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodPost, at + "/failover", http.StatusConflict},
+		{http.MethodPut, at + "/confirm", http.StatusConflict},
+		{http.MethodPost, at + "/bind-customer-wg-key", http.StatusConflict},
+		{http.MethodPost, at + "/refresh", http.StatusConflict},
+		{http.MethodPost, at + "/heartbeat", http.StatusConflict},
+		{http.MethodGet, at, http.StatusOK},
+		{http.MethodGet, "/customers/" + customer.String() + "/sessions", http.StatusOK},
+		{http.MethodPost, at + "/terminate", http.StatusOK},
+		{http.MethodGet, at, http.StatusOK},
+	} {
+		code, body := customerAsks(t, c.method, vpn+c.path, `{}`)
+		if code != c.want {
+			t.Errorf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+		if strings.Contains(body, home.String()) || strings.Contains(body, homeKey) {
+			t.Errorf("%s %s names the computer: %s", c.method, c.path, body)
+		}
+	}
+	if s, err := st.GetSession(t.Context(), id); err != nil || s.CurrentProvider != home || s.FailoverCount != 0 {
+		t.Errorf("%+v %v", s, err)
+	}
+}
+
+// customerAsks returns the answer to the customer with the key keyOne.
+func customerAsks(t *testing.T, method, url, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-API-Key", keyOne)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	said, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(said)
+}
+
 func TestHomeSession_WithoutAHome(t *testing.T) {
 	ask := map[string]string{"api_key": keyOne, "client_public_key": aDeviceKey}
 	none := &madeUpHomes{err: way.ErrNoHome}

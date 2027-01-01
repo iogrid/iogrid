@@ -34,7 +34,9 @@ const MONTH: &str = "share-my-internet-month.json";
 
 const EVERY: Duration = Duration::from_secs(1);
 /// So often the charger and the router are looked at. A new address of this computer is a reason to do it at once.
-const LOOKS: Duration = Duration::from_secs(15);
+const LOOKS: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
+/// A look takes longer: nobody knows where this computer is. With [`EVERY`] guests are out after three seconds.
+const PATIENCE: Duration = Duration::from_secs(2);
 /// The clock on the wall has gone on so much more: this computer has slept, and may be anywhere now.
 const SLEPT: Duration = Duration::from_secs(5);
 const WRITES: Duration = Duration::from_secs(60);
@@ -160,22 +162,24 @@ pub fn means(limits: Limits) -> [String; 7] {
     } = limits;
     [
         "People whom you do not know go into the internet through this computer. Websites see the address of your home, \
-         as if somebody in your home were there."
+         as if somebody in your home were there. So does a website that knows you by your line alone and asks for no \
+         password, as some internet companies do for their customers."
             .into(),
         "They reach neither this computer nor the other devices in your home, and they can send no mail. Only what a \
          browser and ordinary apps need goes out. The program on this computer holds that, whatever anybody sends."
             .into(),
         format!(
             "Together they get at most {mbits} Mbit/s and {month_gb} GB in a month, and they go slower while somebody in \
-             your home needs the line."
+             your home needs the line. If somebody on the internet sends them more than that, your line is fuller for \
+             some seconds."
         ),
         "The address is yours, so a question about it can come to you. Write to support@iogrid.org then: for 31 days we \
          can say which numbers of our VPN were here at that time, and we stop whoever did wrong. Nobody writes down what \
          they visit."
             .into(),
         "Whether you may share your line depends on your country and your contract. You decide.".into(),
-        "It runs only in the network in which you say yes, and on a laptop only on the charger. You can stop at any \
-         time, here or on the website, and it ends at once."
+        "It runs only in the network in which you say yes, and on a laptop only on the charger. In another network it \
+         ends within 15 seconds. You can stop at any time, here or on the website, and it ends at once."
             .into(),
         "You earn nothing with it. Once your home was there for a day within a week, a month of the VPN costs you \
          nothing, once in 30 days."
@@ -274,6 +278,32 @@ struct Month {
     bytes: u64,
 }
 
+impl Month {
+    fn now() -> String {
+        Utc::now().format("%Y-%m").to_string()
+    }
+
+    /// What is written down. A file that cannot be read may have said anything, so the month is used up.
+    fn read(state_dir: &Path) -> Self {
+        let text = match std::fs::read(state_dir.join(MONTH)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            text => text.unwrap_or_default(),
+        };
+        serde_json::from_slice(&text).unwrap_or_else(|_| Self {
+            month: Self::now(),
+            bytes: u64::from(Limits::read(state_dir).month_gb) * GB,
+        })
+    }
+}
+
+/// A look around ([`Senses::look`]), which goes on beside everything else.
+struct Look {
+    since: Instant,
+    /// Nothing has changed since it began, and it is not too slow.
+    counts: bool,
+    done: tokio::task::JoinHandle<Here>,
+}
+
 struct Known {
     state: State,
     here: Option<Here>,
@@ -308,7 +338,6 @@ impl Sharing {
         senses: Arc<dyn Senses>,
         paused: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
-        let month = std::fs::read(state_dir.join(MONTH)).ok();
         Self {
             state_dir: state_dir.into(),
             guard,
@@ -320,9 +349,7 @@ impl Sharing {
                 here: None,
                 moved: 0,
                 counted: 0,
-                month: month
-                    .and_then(|text| serde_json::from_slice(&text).ok())
-                    .unwrap_or_default(),
+                month: Month::read(state_dir),
                 written: Instant::now(),
                 people: 0,
                 brings: Brings::Unknown,
@@ -345,35 +372,53 @@ impl Sharing {
         known.brings = status.brings;
     }
 
-    /// Looks at everything once a second, and gives `tells` what the owner reads. Never returns.
+    /// Looks at everything once a second, and gives `tells` what the owner reads. Never returns. The look around goes
+    /// on beside it: when that hangs a no counts all the same, and nobody goes out of a place that is not known.
     pub async fn keep(self: Arc<Self>, tells: impl Fn(String)) {
         let (mut address, mut looked) = (None::<IpAddr>, None::<Instant>);
+        let mut look = None::<Look>;
         let mut wall = SystemTime::now();
         loop {
             let slept = wall.elapsed().map_or(true, |since| since > EVERY + SLEPT);
             wall = SystemTime::now();
             if chosen(&self.state_dir) {
                 let now = self.senses.address();
-                if now != address || slept {
+                let late = look.as_ref().is_some_and(|l| l.since.elapsed() >= PATIENCE);
+                if now != address || slept || late {
                     // Perhaps another network. Nobody goes out until that is known.
                     self.known.lock().here = None;
                     (address, looked) = (now, None);
+                    if let Some(look) = &mut look {
+                        look.counts = false;
+                    }
                 }
-                if looked.is_none_or(|at| at.elapsed() >= LOOKS) {
-                    self.look();
+                // Never a second one while the first hangs.
+                if look.is_none() && looked.is_none_or(|at| at.elapsed() >= LOOKS) {
                     let senses = self.senses.clone();
-                    let here = tokio::task::spawn_blocking(move || senses.look())
-                        .await
-                        .ok();
-                    self.known.lock().here = here;
-                    looked = Some(Instant::now());
+                    look = Some(Look {
+                        since: Instant::now(),
+                        counts: true,
+                        done: tokio::task::spawn_blocking(move || senses.look()),
+                    });
                 }
             } else {
+                self.known.lock().here = None;
                 looked = None;
             }
             self.look();
             tells(self.words());
-            tokio::time::sleep(EVERY).await;
+            let Some(runs) = &mut look else {
+                tokio::time::sleep(EVERY).await;
+                continue;
+            };
+            let Ok(here) = tokio::time::timeout(EVERY, &mut runs.done).await else {
+                continue;
+            };
+            if runs.counts {
+                self.known.lock().here = here.ok();
+                looked = Some(Instant::now());
+            }
+            look = None;
         }
     }
 
@@ -425,14 +470,14 @@ impl Sharing {
     }
 
     fn count(&self, known: &mut Known) {
-        let month = Utc::now().format("%Y-%m").to_string();
+        let month = Month::now();
         let new = known.moved.saturating_sub(known.counted);
         known.counted = known.moved;
         if known.month.month != month {
             known.month = Month { month, bytes: 0 };
         }
         // Whatever a guest gets or sends comes into this home and goes out of it again.
-        known.month.bytes += 2 * new;
+        known.month.bytes = known.month.bytes.saturating_add(new.saturating_mul(2));
         if new > 0 && known.written.elapsed() >= WRITES {
             self.write(known);
         }
