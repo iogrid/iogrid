@@ -372,10 +372,12 @@ async fn a_request_goes_in_and_its_answer_comes_out() {
     };
     tokio::join!(its, ours);
 
-    // Nobody listens there.
-    drop(program);
-    let why = test.place.connect(run, port).await.err();
-    assert!(matches!(why, Some(Trouble::Start(_))));
+    // Nobody listens there. The port stays taken: one that is let go can be somebody else's a moment later.
+    let silent = tokio::net::TcpSocket::new_v4().unwrap();
+    silent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let nobody = silent.local_addr().unwrap().port();
+    let why = test.place.connect(run, nobody).await.err();
+    assert!(matches!(why, Some(Trouble::Start(_))), "{why:?}");
     test.place.clean(run).await.unwrap();
     let why = test.place.connect(run, port).await.err();
     assert!(matches!(why, Some(Trouble::Gone)));
