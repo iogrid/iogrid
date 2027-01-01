@@ -157,7 +157,7 @@ func (h *handlers) testFlightError(w http.ResponseWriter, r *http.Request, err e
 	var wrong *testflight.WrongKey
 	switch {
 	case errors.As(err, &wrong):
-		refuse(w, http.StatusBadRequest, "validation_failed", wrong.Error(), wrong.Field)
+		refuse(w, http.StatusBadRequest, "validation_failed", wrong.Field+" "+wrong.Message, wrong.Field)
 	case errors.As(err, &no):
 		status := http.StatusUnprocessableEntity
 		switch no.Code {
