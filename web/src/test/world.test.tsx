@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import VpnPage from "@/app/vpn/page";
 import { countryOf, place, placesOf, USUAL } from "@/outside/world/places";
 import { landOf, onEarth, Scene } from "@/outside/world/scene";
-import { HowMany, LivePlaces, PlaceList } from "@/outside/world/world";
+import { HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
+
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 
 const SWIFT = readFileSync(path.join(process.cwd(), "../mobile/iphone/Shared/Place.swift"), "utf8");
 const inTheApp = [...SWIFT.matchAll(/^\s+"([a-z]{2}-[a-z-]+)": \("([^"]+)", "([A-Z]{2})", (-?[\d.]+), (-?[\d.]+)\)/gm)];
@@ -69,15 +71,55 @@ describe("how many there are now", () => {
   });
 });
 
+describe("homes and data centers", () => {
+  const WHO = "Some websites work only from a home; for the others a data center does as well.";
+  const cloud = { kind: "datacenter", address: "fixed", computers: 1 };
+  const home = { kind: "home", address: "changing", computers: 1 };
+  const unknown = { kind: "unknown", address: "unknown", computers: 1 };
+  const show = async (regions: Record<string, object[] | undefined>) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ regions: Object.entries(regions).map(([region, kinds]) => ({ region, healthy_providers: kinds?.length ?? 1, kinds })) })));
+    render(
+      <LivePlaces api="">
+        <WhoNeedsWhich>All of them are data centers.</WhoNeedsWhich>
+        <HowMany />
+        <PlaceList />
+      </LivePlaces>,
+    );
+    await screen.findByText(/^\d+ places$/);
+    return screen.getAllByRole("listitem").map((li) => li.textContent);
+  };
+
+  it("stand in the list with a word, and with who needs which, when there are both", async () => {
+    expect(await show({ "fr-paris": [cloud], "pt-porto": [home], "us-ohio": [cloud, home], "us-oregon": [unknown] })).toEqual([
+      expect.stringMatching(/France\s*Paris \(data center\)$/),
+      expect.stringMatching(/Porto \(home\)$/),
+      expect.stringMatching(/Ohio \(home and data center\), Oregon \(not known\)$/),
+    ]);
+    expect(screen.getByText(WHO)).toBeVisible();
+    expect(screen.queryByText("All of them are data centers.")).toBeNull();
+  });
+
+  it.each<[string, Record<string, object[] | undefined>]>([
+    ["of one kind", { "fr-paris": [cloud], "us-ohio": [cloud] }],
+    ["of one kind, and some that nobody knows", { "fr-paris": [cloud], "us-ohio": [unknown] }],
+    ["of a server that does not say it", { "fr-paris": undefined, "us-ohio": undefined }],
+    ["with a home that is not on", { "fr-paris": [cloud], "us-ohio": [cloud, { ...home, computers: 0 }] }],
+  ])("are not named in a list %s", async (_, regions) => {
+    expect(await show(regions)).toEqual([expect.stringMatching(/France\s*Paris$/), expect.stringMatching(/United States\s*Ohio$/)]);
+    expect(screen.getByText("All of them are data centers.")).toBeVisible();
+    expect(screen.queryByText(WHO)).toBeNull();
+  });
+});
+
 describe("the page of the VPN", () => {
-  it("says for which device it is, what is free, and whose computers they are", () => {
+  it("says for which device it is, what is free, and whose computers they are", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
     vi.stubEnv("IOGRID_PRIVATE_BETA", "true");
-    render(<VpnPage />);
+    render(await VpnPage());
     const page = screen.getByRole("main");
     expect(page).toHaveTextContent("For the iPhone, by invitation today.");
     expect(page).toHaveTextContent("2 GB a month are free");
-    expect(page).toHaveTextContent("Today they are ioGrid’s own.");
+    expect(page).toHaveTextContent("Today they are ioGrid’s own");
     // What is written down stands on the page about privacy; this one promises nothing of it.
     expect(page).not.toHaveTextContent(/no logs|anonymous|nobody can|never stored/i);
   });

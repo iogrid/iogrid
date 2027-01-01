@@ -23,6 +23,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // APIKeyValidator authenticates a raw customer API key against the upstream
@@ -145,6 +146,7 @@ func (h *RequestSession) WithEscrow(e *EscrowDeps) *RequestSession {
 type requestSessionReq struct {
 	CustomerID           string           `json:"customer_id"`
 	Region               string           `json:"region"`
+	Kind                 string           `json:"kind"` // "home" or "datacenter"; empty: any
 	APIKey               string           `json:"api_key"`
 	APIKeyHash           string           `json:"api_key_hash"` // deprecated, ignored
 	PaymentAuthorization *paymentAuthBody `json:"payment_authorization,omitempty"`
@@ -168,6 +170,10 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.CustomerID == "" || req.Region == "" {
 		respondError(w, http.StatusBadRequest, "customer_id and region required")
+		return
+	}
+	if req.Kind != "" && !uplink.IsKind(req.Kind) {
+		respondError(w, http.StatusBadRequest, badKind)
 		return
 	}
 	customerUUID, err := uuid.Parse(req.CustomerID)
@@ -241,7 +247,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		// Geo-affinity hint.
 		ipHint := server.ClientIP(r.Header, r.RemoteAddr)
 		var err error
-		providerID, chosenRegion, err = h.st.SelectProviderAcrossRegions(r.Context(), ipHint)
+		providerID, chosenRegion, err = h.st.SelectProviderAcrossRegions(r.Context(), req.Kind, ipHint)
 		if err != nil && !errors.Is(err, store.ErrNoProvider) {
 			respondFault(w, r, err)
 			return
@@ -249,12 +255,12 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			h.logger.Warn("no healthy provider across regions",
 				slog.String("error", err.Error()))
-			respondNoProvider(w, "no healthy provider available")
+			respondNoProvider(w, noneThere(req.Kind, "no healthy provider available"))
 			return
 		}
 	} else {
 		var err error
-		providerID, err = h.st.SelectProviderForSession(r.Context(), req.Region)
+		providerID, err = h.st.SelectProviderForSession(r.Context(), req.Region, req.Kind)
 		if err != nil && !errors.Is(err, store.ErrNoProvider) {
 			respondFault(w, r, err)
 			return
@@ -263,7 +269,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("no healthy provider in region",
 				slog.String("region", req.Region),
 				slog.String("error", err.Error()))
-			respondNoProvider(w, "no healthy provider in region "+req.Region)
+			respondNoProvider(w, noneThere(req.Kind, "no healthy provider in region "+req.Region))
 			return
 		}
 	}
@@ -274,6 +280,7 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		ID:              sessionID,
 		CustomerID:      customerUUID,
 		Region:          chosenRegion,
+		AskedKind:       req.Kind,
 		PrimaryProvider: providerID,
 		CurrentProvider: providerID,
 		State:           pb.VpnSessionState_VPN_SESSION_STATE_CREATING,
@@ -698,7 +705,7 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 			exclude = append(exclude, id)
 		}
 	}
-	altProviderID, err := h.st.SelectAlternateProvider(r.Context(), region, exclude)
+	altProviderID, err := h.st.SelectAlternateProvider(r.Context(), region, session.AskedKind, exclude)
 	if err != nil {
 		if !errors.Is(err, store.ErrNoProvider) {
 			respondFault(w, r, err)
@@ -708,7 +715,7 @@ func (h *TriggerFailover) Handle(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("no alternate provider available",
 			slog.String("region", region),
 			slog.String("error", err.Error()))
-		respondNoProvider(w, "no alternate provider available")
+		respondNoProvider(w, noneThere(session.AskedKind, "no alternate provider available"))
 		return
 	}
 
@@ -1325,6 +1332,7 @@ func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
 			"region":            s.Region,
 			"healthy_providers": s.HealthyProviders,
 			"total_providers":   s.TotalProviders,
+			"kinds":             s.Uplinks,
 		})
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1411,6 +1419,7 @@ func (h *RequestMobileSession) WithValidator(v APIKeyValidator) *RequestMobileSe
 type requestMobileSessionReq struct {
 	CustomerID           string          `json:"customer_id"`
 	Region               string          `json:"region"`
+	Kind                 string          `json:"kind"` // "home" or "datacenter"; empty: any
 	ClientPublicKey      string          `json:"client_public_key"`
 	APIKey               string          `json:"api_key"`
 	PaymentAuthorization json.RawMessage `json:"payment_authorization,omitempty"`
@@ -1464,6 +1473,11 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	if req.SecondKeyAsk != "" && !isBase64Of(req.SecondKeyAsk, secondKeyAskBytes) {
 		MobileSessionRequests.WithLabelValues("bad_request").Inc()
 		respondError(w, http.StatusBadRequest, "mlkem768_key is the base64 of 1184 bytes")
+		return
+	}
+	if req.Kind != "" && !uplink.IsKind(req.Kind) {
+		MobileSessionRequests.WithLabelValues("bad_request").Inc()
+		respondError(w, http.StatusBadRequest, badKind)
 		return
 	}
 	// "auto" is the default region for the mobile flow — explicit empty
@@ -1539,22 +1553,28 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 
 	// Pick a peer in the requested region (or geo-nearest if "auto").
 	ipHint := server.ClientIP(r.Header, r.RemoteAddr)
-	providerID, chosenRegion, pickErr := h.picker.Pick(r.Context(), req.Region, ipHint)
+	providerID, chosenRegion, pickErr := h.picker.Pick(r.Context(), req.Region, req.Kind, ipHint)
 	if pickErr != nil {
 		if errors.Is(pickErr, peer.ErrNoPeer) {
-			h.refused(r, req.Region, store.RefusedNoComputer)
+			why := store.RefusedNoComputer
+			if req.Kind != "" {
+				why = store.RefusedNoKind
+			}
+			h.refused(r, req.Region, why)
 			h.logger.Warn("mobile session: no peer available",
-				slog.String("region", req.Region))
+				slog.String("region", req.Region), slog.String("kind", req.Kind))
+			message := noneThere(req.Kind, "no healthy peer in region — retry shortly")
 			retryAfter := int(h.defaults.RetryAfter.Seconds())
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"code":            "no_provider",
-				"message":         "no healthy peer in region — retry shortly",
+				"message":         message,
 				"error":           "no_peer_available", // this and detail are for the app before version 2
-				"detail":          "no healthy peer in region — retry shortly",
+				"detail":          message,
 				"region":          req.Region,
+				"kind":            req.Kind,
 				"retry_after_sec": retryAfter,
 			})
 			return
@@ -1593,6 +1613,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		ID:              sessionID,
 		CustomerID:      customerUUID,
 		Region:          chosenRegion,
+		AskedKind:       req.Kind,
 		PrimaryProvider: providerID,
 		CurrentProvider: providerID,
 		State:           pb.VpnSessionState_VPN_SESSION_STATE_CREATING,

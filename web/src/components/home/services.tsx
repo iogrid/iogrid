@@ -33,7 +33,7 @@ interface ServicesProps {
 const CAN: Partial<Record<ServiceKey, readonly string[]>> = {
   phones: ["Bring my own app as a file", "Find it again as I left it", "Paused, its minutes cost nothing"],
   builds: ["For the iPhone and for Android", "Try it in a phone right after", "Pay only for its minutes"],
-  vpn: ["In at one country, out at another", "Leaves out ads and dangerous sites"],
+  vpn: ["Extra privacy, with a second stop", "Leaves out ads and dangerous sites"],
 };
 
 /** The five services as cards: what I get, what I can do with it now, and what my own computers do for it. */

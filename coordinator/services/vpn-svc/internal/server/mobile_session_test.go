@@ -559,7 +559,7 @@ func codeOf(body []byte) string {
 // awayStore is a database that gives no answer.
 type awayStore struct{ store.Store }
 
-func (awayStore) SelectProviderForSession(context.Context, string) (uuid.UUID, error) {
+func (awayStore) SelectProviderForSession(context.Context, string, string) (uuid.UUID, error) {
 	return uuid.Nil, fault.Away("the database is away")
 }
 
@@ -659,7 +659,7 @@ type hintStore struct {
 	hints map[string]int
 }
 
-func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, clientIP string) (uuid.UUID, string, error) {
+func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, _, clientIP string) (uuid.UUID, string, error) {
 	s.hints[clientIP]++
 	return uuid.Nil, "", store.ErrNoProvider
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // Memory is an in-memory implementation of Store (for development/testing).
@@ -283,14 +284,17 @@ func (m *Memory) liveSession(sessionID uuid.UUID) (*Session, error) {
 	return session, nil
 }
 
+// isOfKind mirrors the condition on uplink_kind in the same queries.
+func isOfKind(p *ProviderInfo, kind string) bool { return kind == "" || p.Uplink.Kind == kind }
+
 // SelectProviderForSession implements Store.
 // Round-robin selection among healthy providers in region.
-func (m *Memory) SelectProviderForSession(ctx context.Context, region string) (uuid.UUID, error) {
+func (m *Memory) SelectProviderForSession(ctx context.Context, region, kind string) (uuid.UUID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var healthy []*ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region == region && selectable(provider, time.Now()) {
+		if provider.Region == region && selectable(provider, time.Now()) && isOfKind(provider, kind) {
 			healthy = append(healthy, provider)
 		}
 	}
@@ -430,12 +434,12 @@ func (m *Memory) SelectTopProvidersInRegion(ctx context.Context, region string, 
 // Memory store ignores clientIPHint (geo lookup is a postgres-side
 // concern); least-loaded across regions is sufficient for tests +
 // dev mode.
-func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, clientIPHint string) (uuid.UUID, string, error) {
+func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string) (uuid.UUID, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var selected *ProviderInfo
 	for _, p := range m.providers {
-		if !selectable(p, time.Now()) {
+		if !selectable(p, time.Now()) || !isOfKind(p, kind) {
 			continue
 		}
 		if selected == nil || p.SessionCount < selected.SessionCount {
@@ -467,7 +471,7 @@ func medianUint32(xs []uint32) uint32 {
 }
 
 // SelectAlternateProvider implements Store.
-func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exclude []uuid.UUID) (uuid.UUID, error) {
+func (m *Memory) SelectAlternateProvider(ctx context.Context, region, kind string, exclude []uuid.UUID) (uuid.UUID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	excludeSet := make(map[uuid.UUID]bool, len(exclude))
@@ -476,7 +480,7 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 	}
 	var selected *ProviderInfo
 	for _, provider := range m.providers {
-		if provider.Region != region || !selectable(provider, time.Now()) {
+		if provider.Region != region || !selectable(provider, time.Now()) || !isOfKind(provider, kind) {
 			continue
 		}
 		if excludeSet[provider.ID] {
@@ -491,6 +495,16 @@ func (m *Memory) SelectAlternateProvider(ctx context.Context, region string, exc
 	}
 	selected.SessionCount++
 	return selected.ID, nil
+}
+
+// SetUplink implements Store.
+func (m *Memory) SetUplink(_ context.Context, providerID uuid.UUID, u uplink.Uplink) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.providers[providerID]; ok {
+		p.Uplink = u
+	}
+	return nil
 }
 
 // UpdateProviderHealth implements Store.
@@ -746,14 +760,17 @@ func (m *Memory) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 			s = &RegionSummary{Region: p.Region}
 			byRegion[p.Region] = s
 		}
-		s.TotalProviders++
 		if selectable(p, time.Now()) {
-			s.HealthyProviders++
+			s.add(p.Uplink, 1, 1)
+		} else {
+			s.add(p.Uplink, 0, 1)
 		}
 	}
 	out := make([]*RegionSummary, 0, len(byRegion))
 	for _, s := range byRegion {
-		out = append(out, s)
+		if s.HealthyProviders > 0 {
+			out = append(out, s)
+		}
 	}
 	return out, nil
 }
