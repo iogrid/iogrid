@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -51,7 +53,7 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 		return errors.Join(err, l.Close())
 	}
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
-	room := make(chan struct{}, mostAtOnce)
+	var here callers
 	for {
 		c, err := l.Accept()
 		if ctx.Err() != nil {
@@ -67,16 +69,63 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 			refuse(c)
 			continue
 		}
-		select {
-		case room <- struct{}{}:
+		if one := here.come(who); one != nil {
 			go func() {
-				defer func() { <-room }()
-				e.talk(ctx, who)
+				defer here.goes(one)
+				e.talk(ctx, one)
 			}()
-		default:
-			_ = c.Close()
 		}
 	}
+}
+
+// callers are those who are connected. When there is no room, whoever has said nothing for the longest time gives way: a
+// program that only holds its connections must keep nobody from switching the VPN off.
+type callers struct {
+	mu  sync.Mutex
+	all []*caller // whoever spoke last stands last
+}
+
+type caller struct {
+	*net.UnixConn
+	here      *callers
+	isWaiting bool // for its answer
+}
+
+// come answers with nil where there is no room.
+func (h *callers) come(c *net.UnixConn) *caller {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.all) == mostAtOnce {
+		silent := slices.IndexFunc(h.all, func(one *caller) bool { return !one.isWaiting })
+		if silent < 0 {
+			_ = c.Close()
+			return nil
+		}
+		_ = h.all[silent].Close()
+		h.all = slices.Delete(h.all, silent, silent+1)
+	}
+	one := &caller{UnixConn: c, here: h}
+	h.all = append(h.all, one)
+	return one
+}
+
+func (h *callers) goes(one *caller) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.all = slices.DeleteFunc(h.all, func(c *caller) bool { return c == one })
+}
+
+// waits says whether it does so for an answer, and hears whether it still has its place.
+func (c *caller) waits(isWaiting bool) bool {
+	c.here.mu.Lock()
+	defer c.here.mu.Unlock()
+	i := slices.Index(c.here.all, c)
+	if i < 0 {
+		return false
+	}
+	c.isWaiting = isWaiting
+	c.here.all = append(slices.Delete(c.here.all, i, i+1), c)
+	return true
 }
 
 // Refusal is the answer to what cannot be done.
@@ -102,7 +151,7 @@ func refuse(c net.Conn) {
 	_ = c.Close()
 }
 
-func (e *Engine) talk(ctx context.Context, c *net.UnixConn) {
+func (e *Engine) talk(ctx context.Context, c *caller) {
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	lines := bufio.NewReaderSize(c, mostLine)
@@ -112,11 +161,14 @@ func (e *Engine) talk(ctx context.Context, c *net.UnixConn) {
 		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 			return
 		}
-		if !e.sys.mayAsk(c) { // somebody else may sit at the screen by now
+		if !c.waits(true) {
+			return
+		}
+		if !e.sys.mayAsk(c.UnixConn) { // somebody else may sit at the screen by now
 			refuse(c)
 			return
 		}
-		if json.NewEncoder(c).Encode(e.answer(ctx, line)) != nil || err != nil {
+		if json.NewEncoder(c).Encode(e.answer(ctx, line)) != nil || err != nil || !c.waits(false) {
 			return
 		}
 	}

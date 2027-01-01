@@ -581,6 +581,29 @@ func TestTheSocket(t *testing.T) {
 			t.Error("the contract does not have", row)
 		}
 	}
+	// A program holds more connections than there is room for, and says nothing. The VPN can be switched all the same, and
+	// whoever spoke last is still there.
+	var all []net.Conn
+	for range 2 * mostAtOnce {
+		c, err := net.Dial("unix", w.client.Socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		all = append(all, c)
+	}
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Error("silent connections keep it from going off: ", err)
+	}
+	if _, err := io.ReadAll(all[0]); err != nil {
+		t.Error("the first one has not given way: ", err)
+	}
+	last := all[len(all)-1]
+	_, _ = io.WriteString(last, `{"do":"status"}`+"\n")
+	if got, err := bufio.NewReader(last).ReadString('\n'); err != nil {
+		t.Errorf("the last one is not there any more: %q %v", got, err)
+	}
 	// Somebody else sits down at the screen: the program of the one before may not go on.
 	before, err := net.Dial("unix", w.client.Socket)
 	if err != nil {
