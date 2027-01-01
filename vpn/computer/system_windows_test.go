@@ -485,6 +485,9 @@ func TestOnWindowsWhatIsTaken(t *testing.T) {
 	if err != nil || c.name == "" || c.index == 0 || !c.router.IsValid() {
 		t.Error("the card is not found")
 	}
+	if len(w.nameServers(c)) == 0 {
+		t.Error("the network has given no name server")
+	}
 	id, _, _, err := windows.LookupSID("", `NT SERVICE\Dnscache`)
 	if err != nil || id.String() != resolver {
 		t.Error("the service that asks for names is another: ", id, err)

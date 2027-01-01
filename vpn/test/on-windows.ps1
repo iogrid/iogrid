@@ -418,6 +418,56 @@ Check 'killed in that state: the own address too' ((Seen).ip -eq $own)
 Check "it is off, as a new computer: $(State)" ((State) -eq 'off')
 AsBefore
 
+Part 'a hotel'
+# It has a name server and a page of its own, and lets nobody out. Windows calls it public, as every new network.
+Call 'Public'
+$hotel = Start-Job -ArgumentList $mine {
+    param($mine)
+    $page = [Text.Encoding]::ASCII.GetBytes('<title>Sign in</title>Welcome to the hotel')
+    $web = New-Object Net.HttpListener; $web.Prefixes.Add('http://+:80/'); $web.Start(); $visit = $web.BeginGetContext($null, $null)
+    $names = New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]$mine), 53)
+    while ($true) {
+        if ($visit.IsCompleted) {
+            $c = $web.EndGetContext($visit); $c.Response.OutputStream.Write($page, 0, $page.Length); $c.Response.Close()
+            $visit = $web.BeginGetContext($null, $null)
+        }
+        while ($names.Available) {
+            $from = New-Object Net.IPEndPoint ([Net.IPAddress]::Any), 0
+            $q = $names.Receive([ref]$from)
+            for ($end = 12; $q[$end]; $end += $q[$end] + 1) { }
+            $a = [byte[]]$q[0..($end + 4)]; $isIPv4 = $a[$end + 2] -eq 1
+            $a[2] = 0x81; $a[3] = 0x80; $a[7] = [int]$isIPv4; 8..11 | ForEach-Object { $a[$_] = 0 }
+            if ($isIPv4) { $a += [byte[]](0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4) + ([Net.IPAddress]$mine).GetAddressBytes() }
+            [void]$names.Send($a, $a.Length, $from)
+        }
+        Start-Sleep -Milliseconds 20
+    }
+}
+$abroad = '1.0.0.0-9.255.255.255', '11.0.0.0-126.255.255.255', '128.0.0.0-169.253.255.255', '173.0.0.0-191.255.255.255', '193.0.0.0-223.255.255.255'
+function Hotel {
+    Set-DnsClientServerAddress -InterfaceIndex $card -ServerAddresses $mine
+    New-NetFirewallRule -DisplayName 'a hotel' -Direction Outbound -Action Block -InterfaceAlias $route.InterfaceAlias -RemoteAddress $abroad | Out-Null
+    Clear-DnsClientCache
+}
+function SignedIn { Remove-NetFirewallRule -DisplayName 'a hotel'; Set-DnsClientServerAddress -InterfaceIndex $card -ResetServerAddresses; Clear-DnsClientCache }
+function Page { "$(& curl.exe -s -m 5 http://example.com/)" -match 'Welcome to the hotel' }
+Start-Sleep 3; Hotel
+Check 'without the VPN its page opens, and nothing else' ((Page) -and -not (Seen).ip)
+SignedIn; Show (& $vpn on $First 2>&1); Hotel
+# The network card stays the same, so only somebody who wants something finds the tunnel silent.
+for ($began = Get-Date; ((Get-Date) - $began).TotalSeconds -lt 90 -and (State) -ne 'connecting sign_in';) { & curl.exe -s -m 2 -o NUL https://1.1.1.1/ }
+Check "it is on, and the hotel begins: after $(Since $began) it says so: $(State)" ((State) -eq 'connecting sign_in')
+Check 'the page of the hotel opens' (Page)
+Check 'nothing of ours is in the way' ((Filters) -eq 0 -and -not (AtCard))
+SignedIn; $began = Get-Date; Check 'signed in: it goes on by itself' (Until 'on' 45); Say "after $(Since $began)"
+Check 'not at the own address' (@('', $own) -notcontains (Seen).ip)
+Show (& $vpn off 2>&1); Hotel
+$began = Get-Date; Show (& $vpn on $First 2>&1); Check "switched on in the hotel: after $(Since $began) it says so: $(State)" ((State) -eq 'connecting sign_in')
+Check 'the page of the hotel opens' (Page)
+SignedIn; Check 'signed in: it goes on by itself' (Until 'on' 45)
+Show (& $vpn off 2>&1); Stop-Job $hotel; Show (Receive-Job $hotel 2>&1); Remove-Job $hotel -Force
+Call 'Private'; Start-Sleep 2; AsBefore
+
 Part 'beside another VPN'
 function Other_ { New-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -NextHop 0.0.0.0 -PolicyStore ActiveStore | Out-Null }
 function NoOther { Remove-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -Confirm:$false }
@@ -471,6 +521,12 @@ for ($began = Get-Date; -not (Test-Path "$PSScriptRoot\knock.stop") -and ((Get-D
     }
     New-Item "$dir\knock.stop" -Force | Out-Null
     Show (Receive-Job $knocks -Wait -AutoRemoveJob)
+    $r = RunAs 'person' $vpn "on $First"; Check 'on, for who sits there' ($r.code -eq 0)
+    if (SignIn 'visitor' $word) {
+        Check "another person sits down: it goes off and says so: $(Start-Sleep 7; State)" ((State) -eq 'failed other_person')
+        Check 'the own address' ((Seen).ip -eq $own)
+        $r = RunAs 'visitor' $vpn 'status'; Show $r.lines
+    } else { Say 'NOT RUN another person at the screen' }
     & logoff.exe console 2>&1 | Out-Null
 } else { Say "NOT RUN nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')" }
 

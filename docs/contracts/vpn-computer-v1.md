@@ -67,7 +67,7 @@ Every field is always there.
 
 **When nothing answers** and the computer is on its own connection already (a hotel whose page goes silent, our server away, a place where nobody is), the wish stays. The service tries again after 5 seconds, then after twice as long each time, at most every two minutes; in another network, after a sleep and when somebody asks for "on" at once. Only the person ends that, with `off`, or another person who sits down. The very first try of a person is the exception: when it does not work it is `failed`, and they decide. While the firewall is closed it stays closed.
 
-**When another person sits down** at a Mac (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on. On Linux and Windows the service does not look for that yet: there it stays on, and whoever sits down can switch it off.
+**When another person sits down** at a Mac or a Windows computer (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, on a Mac have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on. On Linux the service does not look for that yet: there it stays on, and whoever sits down can switch it off.
 
 **The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 

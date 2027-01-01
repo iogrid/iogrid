@@ -89,7 +89,7 @@
                 <Control Id="Forget" Type="CheckBox" X="15" Y="112" Width="340" Height="17" Property="FORGET" CheckBoxValue="1"
                          Text="&amp;Also forget the number of this computer"/>
                 <Control Id="Month" Type="Text" X="27" Y="130" Width="328" Height="30" NoPrefix="yes"
-                         Text="A paid month belongs to that number. Without the number, the month is lost."/>
+                         Text="The month that is paid now belongs to that number. For a later one you enter its code again, and the device that paid shows it."/>
                 <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
             </Dialog>
 

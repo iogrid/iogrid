@@ -353,6 +353,17 @@ func (w *win) boot() string {
 	return strconv.FormatInt(began.Nanoseconds(), 16)
 }
 
+// nameServers are those that the network has given for this card. Windows keeps them while ours come first. Only those with
+// an IPv4 address: where a network gives none for IPv6, Windows names three that nobody has, and each of them costs time.
+func (w *win) nameServers(c card) []netip.Addr {
+	luid, err := winipcfg.LUIDFromIndex(uint32(c.index))
+	if err != nil {
+		return nil
+	}
+	servers, _ := luid.DNS()
+	return slices.DeleteFunc(servers, func(a netip.Addr) bool { return !a.Is4() })
+}
+
 //go:embed zone.tab
 var zones []byte
 

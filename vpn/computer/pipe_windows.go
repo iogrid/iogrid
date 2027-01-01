@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"slices"
 	"time"
 	"unsafe"
 
@@ -109,7 +110,7 @@ func (w *win) mayAsk(c net.Conn) bool {
 		return true
 	}
 	person, err := who.GetTokenUser()
-	return err == nil && isAtTheScreen(person.User.Sid)
+	return err == nil && slices.Contains(atTheScreen(), person.User.Sid.String())
 }
 
 var impersonate = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
@@ -132,12 +133,20 @@ func whoAsks(c net.Conn) (who windows.Token, err error) {
 	return who, err
 }
 
-// isAtTheScreen: somebody with this account has a session that is shown on a screen now, here or over remote desktop.
-func isAtTheScreen(who *windows.SID) bool {
+// sits: where several people are at screens of their own, over remote desktop, nobody is the one.
+func (w *win) sits() string {
+	if people := atTheScreen(); len(people) == 1 {
+		return people[0]
+	}
+	return ""
+}
+
+// atTheScreen are the accounts with a session that is shown on a screen now, here or over remote desktop.
+func atTheScreen() (people []string) {
 	var first *windows.WTS_SESSION_INFO
 	var n uint32
 	if windows.WTSEnumerateSessions(0, 0, 1, &first, &n) != nil {
-		return false
+		return nil
 	}
 	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(first)))
 	for _, s := range unsafe.Slice(first, n) {
@@ -145,12 +154,10 @@ func isAtTheScreen(who *windows.SID) bool {
 		if s.State != windows.WTSActive || windows.WTSQueryUserToken(s.SessionID, &t) != nil {
 			continue
 		}
-		person, err := t.GetTokenUser()
-		is := err == nil && person.User.Sid.Equals(who)
-		_ = t.Close()
-		if is {
-			return true
+		if person, err := t.GetTokenUser(); err == nil && !slices.Contains(people, person.User.Sid.String()) {
+			people = append(people, person.User.Sid.String())
 		}
+		_ = t.Close()
 	}
-	return false
+	return people
 }
