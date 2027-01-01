@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
+import { EXITS_ARE } from "@/content/products";
 
 export const metadata: Metadata = {
   title: { absolute: "ioGrid VPN for iPhone and Android: what it knows about you" },
@@ -58,8 +59,8 @@ export default function MobilePrivacyPage() {
       <h2>What others see</h2>
       <ul>
         <li>
-          <strong>The computer that you go out through</strong> belongs to somebody in the ioGrid network, and some
-          are our own. It sees the address of your internet connection and which servers you reach, as your internet provider does without a VPN.
+          <strong>The computer that you go out through</strong> is {EXITS_ARE} It sees the address of your internet
+          connection and which servers you reach, as your internet provider does without a VPN.
           What you read and write on websites with a lock stays closed to it.
         </li>
         <li>

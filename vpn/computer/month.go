@@ -49,6 +49,15 @@ type month struct {
 	Devices  []Device `json:"devices"`
 }
 
+// reason is why it does not count here. To a month that is over our server does not say no: nobody is on it, and no day
+// is paid. A day can also be paid by another code.
+func (m month) reason() Problem {
+	if len(m.Devices) == 0 && m.until() == "" {
+		return MonthOver
+	}
+	return ""
+}
+
 // month gives this computer a place on a paid month, and on those that follow. The same question again changes nothing.
 // back: a person has entered the code, so the computer comes back if it was taken off.
 func (s *server) month(ctx context.Context, me who, code string, back bool) (m month, err error) {
@@ -56,23 +65,29 @@ func (s *server) month(ctx context.Context, me who, code string, back bool) (m m
 	if err != nil {
 		return m, err
 	}
-	var no struct{ Code, Error string }
-	errNo := json.Unmarshal(answer, &no)
-	if err := json.Unmarshal(answer, &m); err != nil || errNo != nil {
+	if json.Unmarshal(answer, &m) != nil {
 		return month{}, ServiceDown // not from our server: a 404 of something before it says nothing about the code
 	}
-	switch {
+	switch no := saysNo(answer); {
 	case status == http.StatusOK:
 		return m, nil
-	case status == http.StatusConflict && no.Code != "":
-		switch p := Problem(no.Code); p {
-		case TakenOff, MonthFull, MonthWornOut:
-			return m, p
-		}
-	case status == http.StatusNotFound && no.Error != "", status == http.StatusConflict:
+	case status == http.StatusConflict && (no == TakenOff || no == MonthFull || no == MonthWornOut):
+		return m, no
+	case isNotThere(status, answer), status == http.StatusConflict && no != "": // or somebody has used it alone
 		return m, NoMonth
 	}
 	return m, ServiceDown
+}
+
+// saysNo is the code with which our server says no, or "". Its answer is always {"code", "message"}.
+func saysNo(answer []byte) Problem {
+	var no struct{ Code Problem }
+	_ = json.Unmarshal(answer, &no)
+	return no.Code
+}
+
+func isNotThere(status int, answer []byte) bool {
+	return status == http.StatusNotFound && saysNo(answer) == "not_found"
 }
 
 // takeOff takes a device off the month; without a device this computer.
@@ -85,8 +100,7 @@ func (s *server) takeOff(ctx context.Context, me who, code, device string) error
 	if err != nil {
 		return err
 	}
-	var no struct{ Error string }
-	if status == http.StatusNoContent || status == http.StatusNotFound && json.Unmarshal(answer, &no) == nil && no.Error != "" {
+	if status == http.StatusNoContent || isNotThere(status, answer) {
 		return nil // or it was not on it
 	}
 	return ServiceDown
@@ -103,7 +117,8 @@ func (s *server) askMonth(ctx context.Context, path string, in map[string]any) (
 
 // useMonth takes the code that a person has entered, or without one asks again with the one that is here. The one before
 // stays until our server has said that nothing more is paid with it, and nothing is thrown away as long as the answer is
-// not clear.
+// not clear. A code whose month is over is kept too, because the next month can be paid with it, but it takes the place
+// of none that is paid.
 func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 	e.asking.Lock()
 	defer e.asking.Unlock()
@@ -125,6 +140,10 @@ func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	isOver := len(m.Devices) == 0
+	if isOver && m.until() != "" {
+		return Status{}, MonthOver
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	was, before := e.memory.Month, e.memory.Before
@@ -135,7 +154,10 @@ func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 		return Status{}, err
 	}
 	e.show(m.plan)
-	e.stands(len(m.Devices), "")
+	e.stands(len(m.Devices), m.reason())
+	if isOver {
+		return Status{}, MonthOver
+	}
 	return e.status, nil
 }
 
@@ -240,7 +262,7 @@ func (e *Engine) join(ctx context.Context) {
 		switch {
 		case i > 0:
 		case err == nil:
-			e.stands(len(m.Devices), "")
+			e.stands(len(m.Devices), m.reason())
 		case why != NoMonth:
 			e.stands(0, why)
 		}

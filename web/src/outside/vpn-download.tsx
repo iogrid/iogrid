@@ -4,7 +4,8 @@ import * as React from "react";
 
 import { VPN } from "@/content/products";
 import { ButtonLink, type ButtonLinkProps } from "@/design";
-import { ANDROID_STEPS, MAC_STEPS, thisGuest, type Guest } from "@/lib/vpn";
+import { useHere } from "@/lib/use-here";
+import { ANDROID_STEPS, LINUX_STEPS, MAC_STEPS, type Here } from "@/lib/vpn";
 
 /** What comes after the click. The browser loads the file beside it, because the page stays. */
 function show(place: string) {
@@ -29,16 +30,27 @@ export const AndroidDownload = (props: Props) => (
   </ButtonLink>
 );
 
-/** The first button of /vpn, for the device in front of somebody. `guess`: what his request said. `mac`, `android`: the package, or "". */
-export function FirstButton({ guess, mac, android, invite }: { guess: Guest | null; mac: string; android: string; invite: string }) {
-  const [device, setDevice] = React.useState(guess);
-  React.useEffect(() => setDevice(thisGuest()), []);
-  const open = [mac && "the Mac", android && "Android"].filter(Boolean).join(" and ");
+interface FirstButtonProps {
+  /** What his request said. */
+  guess: Here | null;
+  /** The package for each, or "". */
+  mac: string;
+  android: string;
+  /** Where one asks for the app of the iPhone, and how the button there is called. */
+  invite: string;
+  asks: string;
+}
+
+/** The first button of /vpn, for the device in front of somebody. */
+export function FirstButton({ guess, mac, android, invite, asks }: FirstButtonProps) {
+  const device = useHere(guess);
+  const files = [mac && "the Mac", android && "Android"].filter(Boolean).join(", ");
   const [button, note] =
-    device === "iPhone" ? [<ButtonLink key="iphone" className="go" href={invite}>Ask for an invitation</ButtonLink>, "For the iPhone, by invitation today."]
+    device === "iPhone" ? [<ButtonLink key="iphone" className="go" href={invite}>{asks}</ButtonLink>, "For the iPhone, by invitation today."]
     : device === "Mac" && mac ? [<MacDownload key="mac" className="go" href={mac} />, VPN.macNeeds]
     : device === "Android" && android ? [<AndroidDownload key="android" className="go" href={android} />, VPN.androidNeeds]
-    : [<ButtonLink key="any" className="go" href="#devices">See your device</ButtonLink>, open ? `For ${open}, and for the iPhone by invitation.` : "For the iPhone, by invitation today."];
+    : device === "Linux" ? [<ButtonLink key="linux" className="go" href={`#${LINUX_STEPS}`}>Get it for Linux</ButtonLink>, VPN.linuxNeeds]
+    : [<ButtonLink key="any" className="go" href="#devices">See your device</ButtonLink>, `For ${files ? `${files} and Linux` : "Linux"}, and for the iPhone by invitation.`];
   return (
     <>
       <div className="row">

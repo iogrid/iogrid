@@ -71,7 +71,8 @@ function Form({ workspace }: { workspace: string }) {
     settings: settings.some((s) => s.name && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s.name)) ? "A name has letters, digits and _, and begins with no digit." : undefined,
   };
   const says = (of: keyof typeof wrong) => (asked ? wrong[of] : undefined);
-  const minute = (more: Partial<ProgramOrder>) => `${grid(minuteOf({ ...order, copies: 1, ...more }))} GRID a minute`;
+  // While programs are not open they have no price, here as on /soon/box.
+  const minute = (more: Partial<ProgramOrder>) => (off ? "" : ` ${grid(minuteOf({ ...order, copies: 1, ...more }))} GRID a minute.`);
   const price = minuteOf(order);
   const answers = stays && !!port.trim();
 
@@ -247,7 +248,7 @@ function Form({ workspace }: { workspace: string }) {
                   name={group}
                   value="one"
                   title="One computer"
-                  more={`When it goes off, your program starts anew on another one. ${minute({})}.`}
+                  more={`When it goes off, your program starts anew on another one.${minute({})}`}
                   checked={copies === 1}
                   onChange={() => setCopies(1)}
                 />
@@ -255,7 +256,7 @@ function Form({ workspace }: { workspace: string }) {
                   name={group}
                   value="more"
                   title="It goes on when one goes off"
-                  more={stays ? `${copies > 1 ? copies : 2} copies run at the same time, each in another home. ${minute({ copies: copies > 1 ? copies : 2 })}.` : "Only for a program that stays."}
+                  more={stays ? `${copies > 1 ? copies : 2} copies run at the same time, each in another home.${minute({ copies: copies > 1 ? copies : 2 })}` : "Only for a program that stays."}
                   checked={copies > 1}
                   disabled={!stays}
                   onChange={() => setCopies(2)}
@@ -309,7 +310,7 @@ function Form({ workspace }: { workspace: string }) {
                   readOnly
                 />
               </Choices>
-              <Decide has={has === null ? null : <>You have <b>{atMost(has)} GRID</b></>} then={`${grid(price)} GRID a minute`}>
+              <Decide has={has === null ? null : <>You have <b>{atMost(has)} GRID</b></>} then={off ? null : `${grid(price)} GRID a minute`}>
                 <Button type="submit" wide busy={busy} disabled={off} aria-describedby={`${group}-price`}>
                   {off ? "Not open yet" : "Start it"}
                 </Button>
@@ -320,9 +321,14 @@ function Form({ workspace }: { workspace: string }) {
                 ) : null}
               </Decide>
               <p id={`${group}-price`} className="small soft">
-                {off ? "So much it will cost: " : null}
-                <b style={{ color: "var(--fg)" }}>{grid(price)} GRID a minute</b>
-                {stays ? `, ${grid(price * MINUTES_OF_DAY)} a day` : `, at most ${grid(price * hours * 60)} in all`}.{" "}
+                {off ? (
+                  "What it costs will stand here before you start it. "
+                ) : (
+                  <>
+                    <b style={{ color: "var(--fg)" }}>{grid(price)} GRID a minute</b>
+                    {stays ? `, ${grid(price * MINUTES_OF_DAY)} a day` : `, at most ${grid(price * hours * 60)} in all`}.{" "}
+                  </>
+                )}
                 {answers ? "You pay from its first answer on, and only while it answers." : "You pay from the moment it is ready."} To fetch the image costs nothing, and on
                 your own computer all of it is free.
               </p>

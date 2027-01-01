@@ -46,6 +46,23 @@ it("shows each person once, with all that was asked for", async () => {
   expect(group("Are invited").queryByRole("button", { name: /^Invite/ })).toBeNull();
 });
 
+it("has who is invited and asks for the app apart, until the wish is deleted", async () => {
+  wishes.push({ mail: "d@example.org", what: "invitation", wants: "vpn", asked_at: at, invited: true, account: true });
+  wishes.push({ mail: "e@example.org", what: "invitation", wants: "vpn", asked_at: at, invited: false });
+  render(<AskedPanel />);
+  await screen.findByRole("link", { name: "d@example.org" });
+  const app = group("Ask for the app on the iPhone");
+  expect(app.getAllByRole("listitem")).toHaveLength(1);
+  expect(app.getByText(/^Wants the VPN\./)).toBeInTheDocument();
+  expect(app.getByText(/Invite them to the app at Apple, then delete the wish here/)).toBeInTheDocument();
+  expect(group("Are invited").queryByRole("link", { name: "d@example.org" })).toBeNull();
+  // Who is not invited asks to come in first.
+  expect(group("They ask to come in").getByRole("link", { name: "e@example.org" })).toBeInTheDocument();
+  fireEvent.click(app.getByRole("button", { name: "Delete d@example.org" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete it" }));
+  await waitFor(() => expect(post.mock.calls).toEqual([["/api/v1/admin/wishes/forget", { mail: "d@example.org" }]]));
+});
+
 it("says of a guest who was taken off the list that this is no newcomer, and which wishes it shows", async () => {
   const before = /may not sign in now: was taken off the list/;
   wishes = [

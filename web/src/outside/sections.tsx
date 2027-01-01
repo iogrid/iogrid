@@ -62,7 +62,7 @@ export const SoonRows = () => (
 
 const all = (names: string[]) => new Intl.ListFormat("en-GB").format(names);
 /** Besides the iPhone, and without an invitation. */
-const withVpn = () => [macVpnDownloadUrl() && "Mac", androidVpnDownloadUrl() && "Android phone"].filter(Boolean);
+const withVpn = () => [macVpnDownloadUrl() && "Mac", androidVpnDownloadUrl() && "Android phone", "Linux"].filter(Boolean);
 
 export const WhatWorksToday = ({ page }: { page?: boolean }) => (
   <section className="sec">
@@ -70,7 +70,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
       <div>
         <Title page={page}>What works today</Title>
         <Rows>
-          <Row mark="in" title={`The VPN on your ${all(["iPhone", ...withVpn()])}`} more={`Online from another country with one tap. ${VPN.freeGB} GB a month are free.`}>
+          <Row mark="in" title={`The VPN on your ${all(["iPhone", ...withVpn()])}`} more={`Online from another country. ${VPN.freeGB} GB a month are free on each device.`}>
             {page ? (
               <Link className="txt" href={VPN.page as Route}>
                 See it
@@ -87,7 +87,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
           <Row mark="in" title="Earning with a Mac" more="With an Apple chip and 16 GB of memory or more, or 8 GB for Android phones alone." />
         </Rows>
         <p className="soft small" style={{ marginTop: 16 }}>
-          {withVpn().length ? `The VPN on ${all(withVpn().map((name) => `${name === "Mac" ? "a" : "an"} ${name}`))} is open for everybody, the rest is by invitation.` : "All of it by invitation."} {TEST_MONEY}
+          The VPN on {all(withVpn().map((name) => (name === "Mac" ? "a Mac" : name === "Linux" ? name : `an ${name}`)))} is open for everybody, the rest is by invitation. {TEST_MONEY}
         </p>
       </div>
       <div>

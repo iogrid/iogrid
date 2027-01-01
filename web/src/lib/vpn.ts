@@ -41,27 +41,35 @@ export interface VpnDevice {
 }
 
 export type Kind = "iPhone" | "iPad" | "Mac";
+/** What can be in front of somebody: a device of Apple, one with Android, or a computer with Linux. */
+export type Here = Kind | "Android" | "Linux";
+type Says = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">;
 
 /** Which device of Apple this browser runs on, or null. An iPad says that it is a Mac, but no Mac has a touch screen. */
-export function thisDevice({ userAgent, platform, maxTouchPoints }: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"> = navigator): Kind | null {
+export function thisDevice({ userAgent, platform, maxTouchPoints }: Says = navigator): Kind | null {
   if (/iPhone|iPod/.test(userAgent)) return "iPhone";
   if (/iPad/.test(userAgent)) return "iPad";
   if (/^Mac/.test(platform)) return maxTouchPoints > 1 ? "iPad" : "Mac";
   return null;
 }
 
-/** A device that /vpn may have a button of its own for. */
-export type Guest = Kind | "Android";
-const isAndroid = (userAgent: string) => (userAgent.includes("Android") ? "Android" : null);
-export const thisGuest = (): Guest | null => thisDevice() ?? isAndroid(navigator.userAgent);
+/** An Android tablet that asks for the pages of a computer says that it is Linux too: it has a touch screen and an ARM chip. */
+const isLinux = ({ userAgent, platform, maxTouchPoints }: Says) =>
+  /X11;.*\bLinux\b/.test(userAgent) && !(maxTouchPoints > 1 && /arm|aarch/i.test(platform));
+
+/** What this browser runs on, where the VPN has something for it, or null. */
+export const whatIsHere = (says: Says = navigator): Here | null =>
+  thisDevice(says) ?? (says.userAgent.includes("Android") ? "Android" : isLinux(says) ? "Linux" : null);
 
 /** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
-export const guestOf = (userAgent: string): Guest | null =>
-  thisDevice({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 }) ?? isAndroid(userAgent);
+export const deviceOf = (userAgent: string) => whatIsHere({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 });
 
 /** The places on /vpn that say how it comes onto a Mac and onto an Android phone. */
 export const MAC_STEPS = "mac";
 export const ANDROID_STEPS = "android";
+/** The place there with the command for Linux. Who comes with another device gets it only when the address asks. */
+export const LINUX_STEPS = "linux";
+export const LINUX_PAGE = `/vpn?on=linux#${LINUX_STEPS}`;
 /** The place there that says who sees what. The package for the Mac leads to it: it keeps this name. */
 export const WHO_SEES_WHAT = "who-sees-what";
 
