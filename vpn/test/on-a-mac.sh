@@ -30,6 +30,13 @@ comes() { # <seconds> <state and reason>: waits for them
   local n; for ((n = 0; n < $1 * 2; n++)); do [ "$(field state) $(field reason)" = "$2" ] && echo "after $((n / 2)) s" && return; sleep 0.5; done; return 1
 }
 own_connection() { [ "$(field state) $(field since)" = "connecting " ] && [ -n "$(field reason)" ]; } # it is wanted, and for now it is not there
+# What another VPN may take a copy of, to put it back when it ends: the name servers that the person or the network has set.
+settings() {
+  local all s; s=$(scutil <<<"show State:/Network/Global/IPv4" | awk '/PrimaryService/{print $3}')
+  for all in "State:/Network/Service/$s/DNS" "Setup:/Network/Service/$s/DNS"; do scutil <<<"show $all"; done
+  networksetup -listallnetworkservices | tail -n +2 | while read -r s; do networksetup -getdnsservers "${s#\*}"; done
+  sudo shasum /Library/Preferences/SystemConfiguration/preferences.plist /etc/hosts
+}
 our_rules() { sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null; } # in the firewall
 serves() { sudo pkill "-$1" -f 'io.iogrid.vpn serve'; }
 me=$(id -un)
@@ -68,7 +75,7 @@ servers=$(scutil --dns | awk '/nameserver\[/{print $3}' | sort -u | awk '{printf
 names="dst port 53 or dst port 853 or (dst port 443 and (${servers:-dst host 1.1.1.1}))"
 watch names.txt "$names"; dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; unwatch
 check "without the VPN a name is seen at the card, so the look below can see one" grep -q ' IP' build/names.txt
-network >build/before.txt
+network >build/before.txt; settings >build/settings.txt
 
 part "what needs a tunnel of the test's own"
 CGO_ENABLED=0 go test -c -o build/on-a-mac ./computer && sudo env ON_A_MAC_TO_THROW_AWAY=yes build/on-a-mac -test.v -test.run OnAMac
@@ -95,6 +102,11 @@ check "a website sees another address" isnt "$there" "$home"
 read -r root _ < <(asks root); check "root goes out there too" same "$root" "$there"
 read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
 network | diff build/before.txt - | head -60; sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules -v 2>/dev/null
+
+part "the settings of the person"
+settings >build/settings-on.txt
+check "the name servers in them are those of before, for whoever takes a copy now" cmp build/settings.txt build/settings-on.txt
+diff build/settings.txt build/settings-on.txt
 
 part "nothing goes past the tunnel"
 watch past.txt "src host $(ipconfig getifaddr "$card") and not dst host $router and (tcp[tcpflags] & tcp-syn != 0 or udp dst port 443)"
@@ -154,15 +166,29 @@ check "UDP works for it" grep -q '^[0-9]' build/dig.txt
 check "and keeps its port" grep -q '\.45678 > ' build/port.txt
 
 part "somebody else at the socket"
-for who in _iogrid nobody; do sudo -u $who iogrid-vpn off; check "$who may not switch it off" is $? 1; done
+for who in _iogrid nobody; do
+  sudo -u $who iogrid-vpn off 2>&1 | tee build/who.txt; check "$who may not switch it off, and hears why" grep -q 'Only the person' build/who.txt
+done
 check "it is still on" is "$(field state)" on
 printf '{"do":"on","place":"../x"}\n{"do":"x"}\n' | nc -U -w 2 /var/run/iogrid-vpn.sock
+
+part "an account that knocks without an end"
+for _ in {1..12}; do
+  sudo -u nobody perl -MSocket -e 'while (1) { socket(S, AF_UNIX, SOCK_STREAM, 0); connect(S, sockaddr_un("/var/run/iogrid-vpn.sock")); close(S) }' &
+done; sleep 2
+unheard() { local n no=0; for ((n = 0; n < 20; n++)); do "$@" status >/dev/null 2>&1 || no=$((no + 1)); done; echo "$no of 20 not heard"; }
+check "the person is heard each time" is "$(unheard iogrid-vpn | tee build/person.txt)" "0 of 20 not heard"; cat build/person.txt
+check "and root too" is "$(unheard sudo iogrid-vpn | tee build/root.txt)" "0 of 20 not heard"; cat build/root.txt
+iogrid-vpn off; check "it goes off" is $? 0
+sudo pkill -u nobody perl; sleep 1; iogrid-vpn on "$first"; check "and on again" comes 40 "on "
 
 part "another person at the screen"
 screen=$(stat -f %Su /dev/console)
 sudo chown nobody /dev/console; sleep 7; sudo iogrid-vpn status --json | tee build/person.txt
 check "it goes off for them" grep -q '"state":"failed".*"reason":"other_person"' build/person.txt
-sudo chown "$me" /dev/console; iogrid-vpn on "$first"; check "the first one is back, and switches it on" is "$? $(field state)" "0 on"
+check "they can ask now" sudo -u nobody iogrid-vpn status
+iogrid-vpn status; check "and the one before cannot any more" is $? 1
+sudo chown "$me" /dev/console; sleep 2; iogrid-vpn on "$first"; check "the first one is back, and switches it on" is "$? $(field state)" "0 on"
 sudo chown root /dev/console; sleep 7; check "signed out: it stays on" grep -q '"state":"on"' <(sudo iogrid-vpn status --json)
 sudo chown "$screen" /dev/console
 

@@ -3,12 +3,14 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // The bind + provider-selection contract, run against BOTH stores: here for
@@ -22,6 +24,10 @@ func TestMemory_BindContract(t *testing.T) {
 
 func TestMemory_ProviderSelectionContract(t *testing.T) {
 	runProviderSelectionContract(t, func(*testing.T) Store { return NewMemory() })
+}
+
+func TestMemory_KindContract(t *testing.T) {
+	runKindContract(t, func(*testing.T) Store { return NewMemory() })
 }
 
 func TestMemory_SecondKeyContract(t *testing.T) {
@@ -305,13 +311,13 @@ func runProviderSelectionContract(t *testing.T, newStore func(*testing.T) Store)
 	// Every way a customer can be sent to a provider.
 	selectors := map[string]func(Store) (uuid.UUID, error){
 		"SelectProviderForSession": func(st Store) (uuid.UUID, error) {
-			return st.SelectProviderForSession(ctx, region)
+			return st.SelectProviderForSession(ctx, region, "")
 		},
 		"SelectAlternateProvider": func(st Store) (uuid.UUID, error) {
-			return st.SelectAlternateProvider(ctx, region, []uuid.UUID{uuid.New()})
+			return st.SelectAlternateProvider(ctx, region, "", []uuid.UUID{uuid.New()})
 		},
 		"SelectProviderAcrossRegions": func(st Store) (uuid.UUID, error) {
-			id, _, err := st.SelectProviderAcrossRegions(ctx, "")
+			id, _, err := st.SelectProviderAcrossRegions(ctx, "", "")
 			return id, err
 		},
 	}
@@ -383,6 +389,95 @@ func runProviderSelectionContract(t *testing.T, newStore func(*testing.T) Store)
 			}
 		}
 	})
+}
+
+// Who asks for a kind of computer gets that one or nobody, also when it has more to do than the others. The list says how
+// many of each kind are on.
+func runKindContract(t *testing.T, newStore func(*testing.T) Store) {
+	ctx, st := t.Context(), newStore(t)
+	computer := func(region, status string, load int32, u uplink.Uplink) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if err := st.RegisterProvider(ctx, &ProviderInfo{ID: id, Region: region, Status: status, LastSeenAt: time.Now().UTC(), SessionCount: load}); err != nil {
+			t.Fatal(err)
+		}
+		if u != (uplink.Uplink{}) {
+			if err := st.SetUplink(ctx, id, u); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	home := uplink.Uplink{Kind: uplink.Home, Address: uplink.Changing}
+	cloud := uplink.Uplink{Kind: uplink.DataCenter, Address: uplink.Fixed}
+	pick := func(kind string) map[string]func() (uuid.UUID, error) {
+		return map[string]func() (uuid.UUID, error){
+			"for a session": func() (uuid.UUID, error) { return st.SelectProviderForSession(ctx, "it-milan", kind) },
+			"another one": func() (uuid.UUID, error) {
+				return st.SelectAlternateProvider(ctx, "it-milan", kind, []uuid.UUID{uuid.New()})
+			},
+			"in any country": func() (uuid.UUID, error) { id, _, err := st.SelectProviderAcrossRegions(ctx, kind, ""); return id, err },
+		}
+	}
+
+	computer("it-milan", "healthy", 0, uplink.Uplink{}) // nobody knows yet what it is
+	computer("it-milan", "offline", 0, home)
+	for name, one := range pick(uplink.Home) {
+		if id, err := one(); !errors.Is(err, ErrNoProvider) {
+			t.Errorf("%s, and no home is on: %s, %v", name, id, err)
+		}
+	}
+	inHome, inCloud := computer("it-milan", "healthy", 90, home), computer("it-milan", "healthy", 50, cloud)
+	computer("it-milan", "healthy", 50, cloud)
+	for kind, want := range map[string]uuid.UUID{uplink.Home: inHome, uplink.DataCenter: inCloud} {
+		for name, one := range pick(kind) {
+			id, err := one()
+			if err != nil || (kind == uplink.Home && id != want) || (kind == uplink.DataCenter && id == inHome) {
+				t.Errorf("%s, %s: %s, %v", name, kind, id, err)
+			}
+		}
+	}
+	for name, one := range pick("") {
+		if _, err := one(); err != nil {
+			t.Errorf("%s, any: %v", name, err)
+		}
+	}
+
+	// It has moved into the cloud, and registers again, which says nothing about that.
+	if err := st.SetUplink(ctx, inHome, uplink.Uplink{Kind: uplink.DataCenter, Address: uplink.Unknown}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RegisterProvider(ctx, &ProviderInfo{ID: inHome, Region: "it-milan", Status: "healthy", LastSeenAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	computer("fr-paris", "offline", 0, cloud)
+	regions, err := st.ListRegions(ctx)
+	if err != nil || len(regions) != 1 || regions[0].HealthyProviders != 4 || regions[0].TotalProviders != 5 {
+		t.Fatalf("the list: %+v, %v", regions, err)
+	}
+	got := map[uplink.Uplink]int32{}
+	for _, u := range regions[0].Uplinks {
+		got[u.Uplink] += u.Computers
+	}
+	want := map[uplink.Uplink]int32{cloud: 2, {Kind: uplink.DataCenter, Address: uplink.Unknown}: 1, {Kind: uplink.Unknown, Address: uplink.Unknown}: 1}
+	if !maps.Equal(got, want) || len(regions[0].Uplinks) != len(want) {
+		t.Errorf("the kinds: %+v, want %+v", regions[0].Uplinks, want)
+	}
+
+	// A session remembers what was asked for.
+	for _, create := range []func(*Session) error{
+		func(s *Session) error { return st.CreateSession(ctx, s) },
+		func(s *Session) error { _, err := st.CreateMobileSession(ctx, s); return err },
+	} {
+		s := &Session{ID: uuid.New(), CustomerID: uuid.New(), Region: "it-milan", AskedKind: uplink.Home, State: pb.VpnSessionState_VPN_SESSION_STATE_CREATING,
+			PrimaryProvider: inHome, CurrentProvider: inHome, CreatedAt: time.Now().UTC(), LastActivityAt: time.Now().UTC(), CustomerWgPublicKey: custKey1}
+		if err := create(s); err != nil {
+			t.Fatal(err)
+		}
+		if is, err := st.GetSession(ctx, s.ID); err != nil || is.AskedKind != uplink.Home {
+			t.Errorf("the session: %+v, %v", is, err)
+		}
+	}
 }
 
 // What the phone asks with and what its provider answers go through us once, and nothing of it stays (ADR 0025).

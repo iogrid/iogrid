@@ -756,6 +756,44 @@ func TestTheNetworkIsNotPutBack(t *testing.T) {
 	w.soon(t, "the open internet")
 }
 
+// guarded is a system that gives the file of the socket to whoever sits at the screen.
+type guarded struct {
+	*pretend
+	opened atomic.Int32
+}
+
+func (g *guarded) opens(string) error {
+	g.opened.Add(1)
+	return nil
+}
+
+// An account that may not ask cannot even knock. So it does not keep the service busy, and it still hears why.
+func TestTheSocketBelongsToWhoeverSits(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.end()
+	door := &guarded{pretend: w.pretend}
+	w.engine.sys = door
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = w.engine.Serve(ctx, w.client.Socket) }()
+	for end := time.Now().Add(5 * time.Second); door.opened.Load() < 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it does not look whether somebody else has sat down")
+		}
+	}
+	is, err := os.Stat(w.client.Socket)
+	if err != nil || is.Mode().Perm() != 0o600 {
+		t.Error("others may knock: ", is, err)
+	}
+	if err := os.Chmod(w.client.Socket, 0); err != nil { // as if it were somebody else's
+		t.Fatal(err)
+	}
+	if _, err := w.client.Status(ctx); !errors.Is(err, NotAllowed) {
+		t.Error("whoever is kept out hears: ", err)
+	}
+}
+
 func TestTheSocket(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

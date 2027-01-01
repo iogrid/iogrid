@@ -64,13 +64,13 @@ func TestTraffic_HowTheConnectionsDid(t *testing.T) {
 	if _, err := p.pool.Exec(ctx, `UPDATE vpn_sessions SET terminated_at = $2 WHERE id = $1`, gone, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	for _, why := range []string{RefusedNoComputer, RefusedNoComputer, RefusedFault, RefusedShareUsed} {
+	for _, why := range []string{RefusedNoComputer, RefusedNoComputer, RefusedNoKind, RefusedFault, RefusedShareUsed} {
 		if err := p.CountRefusal(ctx, "nowhere", why); err != nil {
 			t.Fatal(err)
 		}
 	}
 	did, err := tr.Did(ctx, now.Add(-24*time.Hour))
-	want := goal.Did{Kind: Connections, Asked: 9, Answered: 2, None: 2, Broken: 3, Late: 1, Left: 1, WholeHalf: 5000, WholeNine: 300_000, Misses: []string{"answered", "whole"}}
+	want := goal.Did{Kind: Connections, Asked: 10, Answered: 2, None: 3, Broken: 3, Late: 1, Left: 1, WholeHalf: 5000, WholeNine: 300_000, Misses: []string{"answered", "whole"}}
 	if err != nil || len(did) != 1 || !reflect.DeepEqual(did[0], want) {
 		t.Errorf("against the goal: %+v, %v\nwant               %+v", did, err, want)
 	}

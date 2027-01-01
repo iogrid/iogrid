@@ -48,8 +48,25 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 	if err != nil {
 		return err
 	}
-	// Everybody may knock. Who it is decides, and that the system says.
-	if err := os.Chmod(socket, 0o666); err != nil {
+	// Who may order is asked of the system below, for each line. The rights of the file only keep the crowd away.
+	if d, ok := e.sys.(doorkeeper); ok {
+		err = errors.Join(os.Chmod(socket, 0o600), d.opens(socket))
+		go func() {
+			look := time.NewTicker(time.Second)
+			defer look.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-look.C:
+					_ = d.opens(socket) // somebody else may have sat down
+				}
+			}
+		}()
+	} else {
+		err = os.Chmod(socket, 0o666)
+	}
+	if err != nil {
 		return errors.Join(err, l.Close())
 	}
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
@@ -244,6 +261,9 @@ func ask[T any](ctx context.Context, c Client, o order) (answer T, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	s, err := new(net.Dialer).DialContext(ctx, "unix", c.Socket)
+	if errors.Is(err, os.ErrPermission) {
+		return answer, Refusal{Why: NotAllowed}
+	}
 	if err != nil {
 		return answer, ErrNoService
 	}

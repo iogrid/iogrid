@@ -325,7 +325,12 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state tag iogrid\n", r.tunnel, out, id)
 		fmt.Fprintf(&rules, "pass out quick on %s reply-to (lo0 127.0.0.1) inet all tagged iogrid keep state (if-bound)\n", r.card.name)
 		fmt.Fprintf(&rules, "pass out quick on { %s } proto { tcp udp } all user %d no state\n", closed, id)
+		fmt.Fprintf(&rules, "pass in quick on { %s } proto udp from any port 53 to any user %d no state\n", closed, id)
 	}
+	// Whoever shares the network with this computer could send something to the address in the tunnel, as if it came from a
+	// website there. macOS throws it away (xnu, ip_input_check_interface), but not while this computer is a router for
+	// others: when it shares its internet, or for virtual machines on it.
+	fmt.Fprintf(&rules, "block drop in quick on ! lo0 inet from any to %s\n", r.own)
 	// A network can send routes along that are narrower than ours, and a program can ask for a card. So at no card does
 	// anything go out to the internet, and no question for a name to anybody, except from this service.
 	_, v6 := parts(1)
@@ -335,6 +340,9 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 	fmt.Fprintf(&rules, "block return out quick on { %s } inet proto icmp from any to ! <local>\n", closed)
 	fmt.Fprintf(&rules, "block return out quick on { %s } inet6 proto ipv6-icmp from any to { %s }\n", closed, strings.Join(v6, " "))
 	fmt.Fprintf(&rules, "block return out quick on { %s } proto { tcp udp } from any to any port 53 group != %d\n", closed, group)
+	// So nobody is waiting for an answer there. macOS would believe one that comes to the address of the card, although it
+	// has asked in the tunnel: whoever shares the network could send it to another website.
+	fmt.Fprintf(&rules, "block drop in quick on { %s } proto udp from any port 53 to any group != %d\n", closed, group)
 	// Out goes what has our address, and in comes only the answer to it: at the other end is somebody's computer, and no
 	// router stands between that one and what listens here. A connection from before hears that its way has gone.
 	// An address that nobody has on the internet is not at the other end either: whoever sits there could answer for the
@@ -560,6 +568,16 @@ func (m *mac) sits() string {
 		return ""
 	}
 	return strconv.Itoa(int(screen.Uid))
+}
+
+// opens: macOS lets only those connect who may write to the file.
+func (m *mac) opens(socket string) error {
+	to, _ := strconv.Atoi(m.sits()) // nobody there: root
+	var now unix.Stat_t
+	if err := unix.Lstat(socket, &now); err != nil || int(now.Uid) == to {
+		return err
+	}
+	return os.Lchown(socket, to, -1)
 }
 
 func (m *mac) boot() string {

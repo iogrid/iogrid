@@ -177,7 +177,10 @@ enum VPNService {
     static func ask(_ what: String, _ more: [String: String] = [:], at socket: String = "/var/run/iogrid-vpn.sock") -> Result<[String: Any], Refusal> {
         let silent = Result<[String: Any], Refusal>.failure(Refusal(code: VPNTrouble.silent))
         // On a bad network the list of the places may take 15 seconds, and a month twice as long.
-        guard case .success(let file) = IogriddIPC.open(socket, patience: 40) else { return silent }
+        guard case .success(let file) = IogriddIPC.open(socket, patience: 40) else {
+            // The socket belongs to whoever sits at the screen, and macOS itself sends everybody else away.
+            return access(socket, W_OK) != 0 && errno == EACCES ? .failure(Refusal(code: "not_allowed")) : silent
+        }
         defer { close(file) }
         guard var line = try? JSONSerialization.data(withJSONObject: more.merging(["do": what]) { $1 }) else { return silent }
         line.append(UInt8(ascii: "\n"))

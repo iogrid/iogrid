@@ -76,7 +76,7 @@ var (
 	// outcome. Splits the new mobile bring-up flow from the legacy
 	// daemon-driven /sessions counter so dashboards + alerts can
 	// observe mobile separately. Labels:
-	//   outcome ∈ {created, no_peer, share_used, bad_request, unauthorized, internal_error}
+	//   outcome ∈ {created, no_peer, no_kind, share_used, bad_request, unauthorized, internal_error}
 	// — matches the handler's response paths in
 	// internal/server/handlers.go::RequestMobileSession.Handle.
 	MobileSessionRequests = promauto.NewCounterVec(prometheus.CounterOpts{
