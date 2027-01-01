@@ -111,6 +111,7 @@ On macOS 15.7.7 (arm64), on a machine that is thrown away, against the live serv
 | Another account knocks at the socket twelve times at once, without an end | the person and root are heard each time, and it goes off. Where the socket was open to everybody, "off" did not reach the service |
 | The name servers that the person or the network has set, as another VPN copies them to put them back later | while the VPN is on they are as before: ours are an entry of their own, in memory |
 | Somebody in the same network sends packets for the address in the tunnel, and false answers to questions for names, whole or in pieces | nothing comes to a program, and the false answer does not count. macOS alone would take both: the first on a Mac that is a router for others, because it shares its internet or runs virtual machines, the second on every Mac |
+| Answers over UDP that are larger than the tunnel takes at once, up to 9000 bytes, their pieces in any order | they arrive, but for the first two: macOS gets the memory to join them only then. What nobody has asked for stays outside, whole or in pieces |
 | Another person at the screen | off within five seconds; the one who switched it on may sign out and in again |
 | `kill -9` | it goes on by itself; the second time it stays off, with the own internet at once |
 | An update over a service that hangs, and the new one does not start | it says so after about 10 s, and the network is as without a VPN |
