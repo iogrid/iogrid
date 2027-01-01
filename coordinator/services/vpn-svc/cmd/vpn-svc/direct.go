@@ -16,6 +16,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/way"
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
+	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 )
 
 // untraced are the beginnings of the paths of the direct way. A trace of them would tell from which internet address
@@ -34,7 +35,7 @@ var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/cust
 //	VPN_DIRECT_STUN      host:port with commas: the servers that tell an end its address outside. Two of them, on
 //	                     different addresses, else nobody sees what kind of router it is
 //	VPN_NOT_OFFERED_IN   countries, with commas, in place of the list in shared/ownhome
-func buildDirect(pool *pgxpool.Pool, serviceToken string, held func(context.Context, string) bool, logger *slog.Logger) (mount func(chi.Router), homes *server.Homes, err error) {
+func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *providerauth.Remote, logger *slog.Logger) (mount func(chi.Router), homes *server.Homes, err error) {
 	countries, err := ownhome.Countries(os.Getenv("VPN_NOT_OFFERED_IN"))
 	if err != nil {
 		return nil, nil, err
@@ -64,7 +65,7 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, held func(context.Cont
 		}
 		cfg.Metrics = prometheus.DefaultRegisterer
 		if shared == "on" {
-			cfg.Guests, cfg.Held = way.Postgres{Pool: pool}, held
+			cfg.Guests, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, computers.HeldNow, computers.Uplink
 		}
 		hub := way.New(cfg)
 		if shared == "on" {

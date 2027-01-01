@@ -47,7 +47,8 @@ The second one has everything that a home needs. What is missing is that it know
    router cannot be recognised is none. Another network is noticed at once when the computer's own address is another one or it has
    slept, and else within 15 seconds. The owner's page says why it waits.
 8. **Where the VPN is not offered, no home is a place.** The one list of ADR 0020, point 8 (`shared/ownhome`). Here the country has to be
-   known: a computer whose country we do not know does not share.
+   known: a computer whose country we do not know does not share. And people ask for a home: a computer whose internet connection
+   counts as one of a data center (`shared/uplink`) gets no guests. One that nobody can tell gets them.
 9. **Whoever shares has the month of the VPN for nothing.** When a home of an account was there for 24 hours in the last seven days, the
    account's month costs 0, one in 30 days. It is the month of [ADR 0004, section 10](./0004-paying-for-builds.md#10-a-month-of-the-vpn), bought the same way with the same code, and it
    stays when the home goes. No second pass, and no payout.

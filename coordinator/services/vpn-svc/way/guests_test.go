@@ -13,6 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // guestWorld is a world in which homes may be there for others. It looks again at each line ten times a second.
@@ -475,6 +477,44 @@ func TestTheOwnerSeesWhyAHomeWaitsAndCanSwitchItOff(t *testing.T) {
 	home.say(`{"t":"stopped"}`)
 	home.say(`{"t":"takes","only_guests":true,"waits":"elsewhere"}`)
 	shows("[map[guests:0 id:pc-1 takes:0 waits:elsewhere]]")
+}
+
+// People ask for a home: a line that counts as one of a data center is none, and its owner hears why nobody comes. One
+// that nobody can tell is taken.
+func TestALineOfADataCenterIsNoHome(t *testing.T) {
+	var now atomic.Value
+	now.Store(uplink.DataCenter)
+	w, guests := guestWorld(t, func(c *Config) {
+		c.Uplink = func(string) (uplink.Uplink, bool) { return uplink.Uplink{Kind: now.Load().(string)}, now.Load() != "" }
+	})
+	home := w.shares("pc-1", "ann", 9, 5)
+	home.next("welcome")
+	shows := func(want string) {
+		t.Helper()
+		var got string
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if got = fmt.Sprint(w.sharedBy("ann")); got == want {
+				return
+			}
+		}
+		t.Fatalf("the page shows %s and not %s", got, want)
+	}
+	shows("[map[guests:0 id:pc-1 takes:0 waits:datacenter]]")
+	if at, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) {
+		t.Errorf("%+v, %v", at, err)
+	}
+	for _, kind := range []string{uplink.Unknown, "", uplink.Home} {
+		now.Store(kind)
+		shows("[map[guests:0 id:pc-1 takes:5]]")
+	}
+	_, credential, _ := w.guest(guests, 1)
+	guest := w.end(credential, asDevice)
+	guest.next("welcome")
+	now.Store(uplink.DataCenter)
+	guest.ends()
+	shows("[map[guests:0 id:pc-1 takes:0 waits:datacenter]]")
+	home.say(`{"t":"takes","takes":0}`)
+	shows("[]")
 }
 
 // While the homes of others are off, a home says what it wants and nothing comes of it.

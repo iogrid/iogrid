@@ -27,6 +27,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 const (
@@ -65,6 +66,8 @@ type Config struct {
 	Guests Guests
 	// Held says whether a computer gets nothing new, because its owner has paused it or we have stopped it. nil: none.
 	Held func(ctx context.Context, id string) bool
+	// Uplink is what the internet connection of a computer counts as; false: nobody has said it. nil: that for all.
+	Uplink func(id string) (uplink.Uplink, bool)
 
 	// Recheck is how often it is asked again whether the credential of a computer still counts, whose it is, where it
 	// is, and which devices an account has; 0: a minute.
@@ -105,6 +108,7 @@ type line struct {
 	// through us.
 	wants, noes, takes int
 	waits              string // why it takes none although its owner has said yes
+	ours               string // why we bring it nobody, where its owner would not know that
 	onlyGuests         bool   // not for its owner's own devices
 	guests             []string
 	expected           map[string]time.Time

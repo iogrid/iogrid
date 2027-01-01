@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // guestToken begins the credential of a guest: somebody at the VPN who goes out through a home that is not theirs
@@ -224,14 +225,23 @@ func (h *Hub) settle(ctx context.Context, l *line) {
 	n, noes, waits := l.wants, l.noes, l.waits != ""
 	h.mu.Unlock()
 	// A home that waits hears its owner's no as well.
-	if (n > 0 || waits) && !h.mayTake(ctx, l) {
-		n = 0
+	ours := ""
+	if n > 0 || waits {
+		may := h.mayTake(ctx, l)
+		// People have asked for a home, and get none whose address says that it stands in a data center.
+		if may && h.inDataCenter(l.id) {
+			may, ours = false, uplink.DataCenter
+		}
+		if !may {
+			n = 0
+		}
 	}
 	h.mu.Lock()
 	n = min(n, l.wants)
 	if l.noes != noes {
-		n = 0 // its owner has said no in the meantime
+		n, ours = 0, "" // its owner has said no in the meantime
 	}
+	l.ours = ours
 	had := l.takes
 	if h.homes[l.id] != l || had == n {
 		h.mu.Unlock()
@@ -264,6 +274,14 @@ func (h *Hub) mayTake(ctx context.Context, l *line) bool {
 		return false
 	}
 	return h.cfg.Held == nil || !h.cfg.Held(ctx, l.id)
+}
+
+func (h *Hub) inDataCenter(id string) bool {
+	if h.cfg.Uplink == nil {
+		return false
+	}
+	u, known := h.cfg.Uplink(id)
+	return known && u.Kind == uplink.DataCenter
 }
 
 // homeStopped: a home has written down its owner's no, so a later yes at the computer counts again.
@@ -397,8 +415,8 @@ type shareShown struct {
 func (h *Hub) sharesOf(account string) []shareShown {
 	all := []shareShown{}
 	for id, l := range h.homes {
-		if l.account == account && !l.barred && (l.takes > 0 || l.waits != "") {
-			all = append(all, shareShown{ID: id, Takes: l.takes, Guests: h.guestsAt(l), Waits: l.waits})
+		if waits := cmp.Or(l.waits, l.ours); l.account == account && !l.barred && (l.takes > 0 || waits != "") {
+			all = append(all, shareShown{ID: id, Takes: l.takes, Guests: h.guestsAt(l), Waits: waits})
 		}
 	}
 	slices.SortFunc(all, func(a, b shareShown) int { return cmp.Compare(a.ID, b.ID) })
@@ -425,7 +443,7 @@ func (h *Hub) stopSharing(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	if l := h.homes[id]; l != nil {
 		l.noes++
-		l.takes, l.waits = 0, ""
+		l.takes, l.waits, l.ours = 0, "", ""
 		l.say(words{T: "stop"})
 		h.allOver(l)
 	}
