@@ -190,7 +190,7 @@ check "they can ask now" sudo -u nobody iogrid-vpn status
 iogrid-vpn status; check "and the one before cannot any more" is $? 1
 sudo chown "$me" /dev/console; sleep 2; iogrid-vpn on "$first"; check "the first one is back, and switches it on" is "$? $(field state)" "0 on"
 sudo chown root /dev/console; sleep 7; check "signed out: it stays on" grep -q '"state":"on"' <(sudo iogrid-vpn status --json)
-sudo chown "$screen" /dev/console
+sudo chown "$screen" /dev/console; sleep 2
 
 look() { # one line for each request, as fast as they come: whose address a website sees
   while [ ! -e build/stop ]; do

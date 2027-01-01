@@ -120,7 +120,7 @@ func (e *Engine) handOver(n *successor) error {
 	}()
 	h.Guard = guard.Process.Pid
 	if h.On {
-		if h.Rules, err = e.sys.shut(); err != nil {
+		if h.Rules, err = e.sys.(renewed).shut(); err != nil {
 			return err
 		}
 	}

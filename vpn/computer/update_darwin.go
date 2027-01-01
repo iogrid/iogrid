@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var _ renewed = (*mac)(nil)
+
 // newUpdates: this service takes the next versions by itself.
 func newUpdates(folder string) *updates {
 	often, err := time.ParseDuration(pace)

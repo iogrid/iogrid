@@ -2,7 +2,6 @@ package computer
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -12,10 +11,14 @@ const (
 	// command is what people and menus call. The system starts the other one: on many Macs /usr/local/bin belongs to a
 	// person (Homebrew), and what they can change must not run as the system.
 	command = "/usr/local/bin/iogrid-vpn"
-	program = "/Library/PrivilegedHelperTools/io.iogrid.vpn"
+	program = Program
 	job     = "io.iogrid.vpn"
 	plist   = "/Library/LaunchDaemons/" + job + ".plist"
 	journal = "/var/log/iogrid-vpn.log"
+	// Program is what an administrator calls to take the service away.
+	Program = "/Library/PrivilegedHelperTools/io.iogrid.vpn"
+	// Socket is where the service listens. docs/contracts/vpn-computer-v1.md says what is spoken there.
+	Socket = "/var/run/iogrid-vpn.sock"
 	// Folder keeps the number of this computer.
 	Folder = "/Library/Application Support/iogrid-vpn"
 )
@@ -34,8 +37,6 @@ const description = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 `
-
-var errNotRoot = errors.New("only an administrator can do that: sudo iogrid-vpn ...")
 
 // Install makes this program a service of the system and starts it. Over an older one it is an update. When the new one
 // does not run, the network is as it is without a VPN.
@@ -133,35 +134,4 @@ func stop() error {
 		time.Sleep(200 * time.Millisecond)
 	}
 	return errors.Join(errors.New("the service does not end"), err)
-}
-
-func removed(file string) error {
-	if err := os.Remove(file); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-// copyTo puts a program there in one step: the old one may be running.
-func copyTo(to, from string) error {
-	in, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
-	}
-	out, err := os.CreateTemp(filepath.Dir(to), ".new-*")
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Chmod(0o755), out.Close()); err == nil {
-		err = os.Rename(out.Name(), to)
-	}
-	if err != nil {
-		return errors.Join(err, os.Remove(out.Name()))
-	}
-	return nil
 }

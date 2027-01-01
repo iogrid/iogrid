@@ -45,6 +45,7 @@ type pretend struct {
 	clings   bool // what was taken cannot be put back
 	stranger bool
 	sitting  string
+	thinks   chan struct{} // until then the system does not know about those with a name of their own (knock)
 	run      string
 	moved    chan struct{}
 	before   func() *way  // the one that is replaced
@@ -175,10 +176,20 @@ func (p *pretend) stay(rules string) error {
 }
 
 func (p *pretend) changes(context.Context) <-chan struct{} { return p.moved }
-func (p *pretend) mayAsk(*net.UnixConn) bool {
+func (p *pretend) account(c net.Conn) string {
+	name, _, _ := strings.Cut(filepath.Base(fmt.Sprint(c.RemoteAddr())), " ")
+	return name
+}
+
+func (p *pretend) mayAsk(c net.Conn) bool {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return !p.stranger
+	stranger, thinks := p.stranger, p.thinks
+	p.mu.Unlock()
+	if strings.HasPrefix(p.account(c), "account") {
+		<-thinks
+		return false
+	}
+	return !stranger
 }
 func (p *pretend) sits() string {
 	p.mu.Lock()
@@ -794,6 +805,123 @@ func TestTheSocketBelongsToWhoeverSits(t *testing.T) {
 	}
 }
 
+// knock is a connection of somebody else.
+func (w *world) knock(t *testing.T, account, n int) net.Conn {
+	t.Helper()
+	c, err := net.DialUnix("unix", &net.UnixAddr{Name: filepath.Join(w.folder, fmt.Sprintf("account%d %d", account, n)), Net: "unix"},
+		&net.UnixAddr{Name: w.client.Socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	return c
+}
+
+// However many knock, and however long the system needs to say who they are: who may ask gets an answer.
+func TestManyKnock(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	thinks := make(chan struct{})
+	knows := sync.OnceFunc(func() { close(thinks) })
+	defer knows()
+	w.pretend.mu.Lock()
+	w.pretend.thinks = thinks
+	w.pretend.mu.Unlock()
+	waits := w.knock(t, 1, 0)
+	for account := range 40 {
+		for n := 1; n <= mostUnknown; n++ {
+			w.knock(t, account, n)
+		}
+	}
+	if said, err := io.ReadAll(w.knock(t, 1, mostUnknown+1)); err != nil || len(said) > 0 {
+		t.Errorf("one account has more places than its own: %q, %v", said, err)
+	}
+	// Those of the same account that stay and say nothing more keep nobody out either. One after the other: an account
+	// that comes more than mostUnknown times at once has used up its places for that moment.
+	for range mostAtOnce + 4 {
+		silent, err := net.Dial("unix", w.client.Socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = silent.Close() }()
+		_ = silent.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(silent, `{"do":"status"}`+"\n")
+		if _, err := bufio.NewReader(silent).ReadString('\n'); err != nil {
+			t.Fatal("who may ask gets no answer:", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := w.client.Off(ctx); err != nil {
+		t.Error("nobody can switch it off:", err)
+	}
+	knows()
+	if said, err := io.ReadAll(waits); err != nil || !strings.Contains(string(said), string(NotAllowed)) {
+		t.Errorf("somebody else hears %q, %v", said, err)
+	}
+}
+
+// Who waits for an answer does not lose it to one who comes later.
+func TestWhoGivesWay(t *testing.T) {
+	t.Parallel()
+	g := guests{unknown: map[string]int{}, known: map[string][]guest{}}
+	comes := func(waits bool) (net.Conn, bool) {
+		c, other := net.Pipe()
+		t.Cleanup(func() { _, _ = c.Close(), other.Close() })
+		return c, g.heard("501", c, waits)
+	}
+	var second net.Conn
+	for n := range mostAtOnce {
+		c, hasPlace := comes(true)
+		if !hasPlace {
+			t.Fatal("no place for number", n)
+		}
+		if n == 1 {
+			second = c
+		}
+	}
+	if _, hasPlace := comes(false); hasPlace {
+		t.Error("one that waits has lost its place")
+	}
+	if c, _ := net.Pipe(); !g.heard("0", c, false) {
+		t.Error("another account has no place")
+	}
+	g.heard("501", second, false)
+	if _, hasPlace := comes(false); !hasPlace {
+		t.Error("one that has its answer keeps its place for ever")
+	}
+	if _, err := second.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("it has not ended: ", err)
+	}
+}
+
+// A service that is there and says nothing is another thing than none.
+func TestNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	c := Client{filepath.Join(t.TempDir(), "s")}
+	if _, err := c.Status(t.Context()); !errors.Is(err, ErrNoService) {
+		t.Error("none is there:", err)
+	}
+	l, err := net.Listen("unix", c.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go func() {
+		for {
+			s, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = s.Close()
+		}
+	}()
+	if _, err := c.Status(t.Context()); !errors.Is(err, ErrNoAnswer) {
+		t.Error("it says nothing:", err)
+	}
+}
+
 func TestTheSocket(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -847,7 +975,7 @@ func TestTheSocket(t *testing.T) {
 			t.Error("the contract does not have", row)
 		}
 	}
-	// A program holds more connections than there is room for, and says nothing. The VPN can be switched all the same, and
+	// A program holds more connections than there is room for, and says nothing more. The VPN can be switched all the same, and
 	// whoever spoke last is still there.
 	var all []net.Conn
 	for range 2 * mostAtOnce {
@@ -857,6 +985,10 @@ func TestTheSocket(t *testing.T) {
 		}
 		defer func() { _ = c.Close() }()
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(c, `{"do":"status"}`+"\n")
+		if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
+			t.Fatal("no answer: ", err)
+		}
 		all = append(all, c)
 	}
 	if _, err := w.client.Off(t.Context()); err != nil {

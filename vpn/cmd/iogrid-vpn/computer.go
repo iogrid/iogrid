@@ -29,7 +29,7 @@ const computerUsage = `
   iogrid-vpn version
 
   sudo iogrid-vpn install      makes it a service of this computer
-  sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall [--forget]
+  sudo ` + computer.Program + ` uninstall [--forget]
                                takes it away again. Only the number of this computer stays: a month that is
                                paid now goes on when the VPN is installed again. For a later one you enter its
                                code again; the device that paid shows it. --forget takes the number away too`
@@ -38,12 +38,14 @@ const computerUsage = `
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := computer.Client{Socket: computer.Socket}
-	isJSON, forget := false, false
+	isJSON, forget, isOff := false, false, false
 	switch args[0] {
 	case "status", "places":
 		flags.BoolVar(&isJSON, "json", false, "for programs (docs/contracts/vpn-computer-v1.md)")
 	case "uninstall":
 		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
+	case "put-back": // for what starts the service, after it has ended
+		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
 	case "on", "off", "month", "month-off", "version", "install":
 	case "guard": // the service starts it when it hands over to its next version
 		if err := flags.Parse(args[1:]); err != nil {
@@ -121,6 +123,8 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		return true, say(out, version)
 	case "install":
 		return true, computer.Install()
+	case "put-back":
+		return true, computer.PutBack(isOff)
 	default:
 		return true, computer.Uninstall(forget)
 	}

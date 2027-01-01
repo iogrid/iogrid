@@ -90,7 +90,7 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
+          shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh installer/linux/vpn/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh \
             installer/macos/vpn/*.sh installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall
 
@@ -443,6 +443,19 @@ jobs:
           for arch in amd64 arm64; do
             installer/linux/build.sh "$VERSION" "$arch" "bin/iogridd-linux-$arch" dist
           done
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+          cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
+      # The programs themselves are for the systems that have no package of ours.
+      - name: Build the VPN for a whole computer
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOARCH="$arch" GOWORK=off go build -C vpn -trimpath -ldflags "-X main.version=$VERSION" \
+              -o "$PWD/dist/iogrid-vpn-linux-$arch" ./cmd/iogrid-vpn
+            installer/linux/build.sh "$VERSION" "$arch" "dist/iogrid-vpn-linux-$arch" dist vpn
+          done
       - name: Install the .deb
         run: |
           sudo apt-get install -y ./dist/iogrid-linux-amd64.deb | tee out
@@ -454,6 +467,8 @@ jobs:
         run: gpg --batch --show-keys installer/linux/iogrid.asc
       - name: An update starts again what runs
         run: installer/test/linux-restart.sh dist/iogrid-linux-amd64.deb
+      - name: The package of the VPN comes, is renewed and goes
+        run: sudo installer/test/linux-vpn.sh dist/iogrid-vpn-linux-amd64.deb
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-unsigned
@@ -469,7 +484,10 @@ jobs:
           gpg --batch --quiet --passphrase '' --quick-generate-key "a trial" rsa4096 sign 1d
           gpg --batch --armor --export >trial.asc
           printf '#!/bin/sh\necho "iogridd 0.0.1 (the version before)"\n' >before && chmod +x before
-          for arch in amd64 arm64; do installer/linux/build.sh 0.0.1 "$arch" before old; done
+          for arch in amd64 arm64; do
+            installer/linux/build.sh 0.0.1 "$arch" before old
+            installer/linux/build.sh 0.0.1 "$arch" before old vpn
+          done
           cp -r dist new
           installer/linux/repo.sh old 0.0.1 trial.asc
           installer/linux/repo.sh new "$VERSION" trial.asc

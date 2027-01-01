@@ -217,6 +217,11 @@ Good to know:
   `dnf upgrade`, and not by themselves; the updates that Ubuntu and Debian make by themselves at night take only their own packages.
 
   The key that dnf asks about is `5506 0335 4B25 5EAF F2C5 C3E6 A87C C39B F5A4 8365`.
+- **The VPN alone, for a whole Linux computer,** is a package of its own in the same repositories: `sudo apt install iogrid-vpn` or
+  `sudo dnf install iogrid-vpn`. It needs no account and no pairing, and `iogrid` is not part of it. After the installation it is off;
+  `iogrid-vpn on` switches it on. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
+  that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. Those two have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
+  More: [`vpn/README.md`](../vpn/README.md).
 - **Windows on ARM** runs the amd64 program.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
@@ -232,10 +237,10 @@ beside the service of a person: `iogridd uninstall` then says that `sudo iogridd
 | `install.sh`, `install.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
-| `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm) |
-| `list.sh` | the two lists of one version, which we sign: that of the programs, and that of the VPN alone for a Mac |
+| `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), and in `linux/vpn/` those of the VPN alone |
+| `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the VPN command-line tool `iogrid` |
 

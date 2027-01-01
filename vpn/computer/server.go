@@ -198,7 +198,7 @@ func (s *server) ask(ctx context.Context, method, path string, body []byte, numb
 		}
 		// It may have moved, and a network with a page to sign in gives its own address for every name.
 		s.mu.Lock()
-		clear(s.known)
+		s.known = map[string][]string{}
 		s.mu.Unlock()
 		return 0, nil, errors.Join(ServiceDown, err)
 	}

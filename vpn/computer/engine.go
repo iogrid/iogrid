@@ -108,7 +108,7 @@ func newEngine(s system, u *updates, server, folder, version string, out *log.Lo
 	// What an earlier run has left behind comes first, before anything else can go wrong.
 	tidy := s.release
 	if before != nil && before.On {
-		tidy = func() error { return s.stay(before.Rules) }
+		tidy = func() error { return s.(renewed).stay(before.Rules) }
 	}
 	if err := tidy(); err != nil {
 		out.Print("cleaning up after the run before: ", err)
