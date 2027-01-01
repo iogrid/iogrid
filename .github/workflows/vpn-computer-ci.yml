@@ -1,0 +1,94 @@
+name: vpn-computer-ci
+
+# The VPN for a whole computer: its service for every system (vpn/), and for the Mac the menu and
+# the package with it (installer/macos). The trial against the live VPN is by hand only: it uses the
+# line of somebody's home, and it tests what is deployed as much as what was pushed.
+
+on:
+  push:
+    branches: [main] # a branch is checked through its pull request; both would run every Mac job twice
+    paths:
+      - "vpn/**"
+      - "installer/macos/**"
+      - "installer/test/mac-menu.sh"
+      - "installer/test/vpn-package.sh"
+      - ".github/workflows/vpn-computer-ci.yml"
+  pull_request:
+    paths:
+      - "vpn/**"
+      - "installer/macos/**"
+      - "installer/test/mac-menu.sh"
+      - "installer/test/vpn-package.sh"
+      - ".github/workflows/vpn-computer-ci.yml"
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: Also try it on a Mac against the live VPN
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vpn-computer-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  service:
+    name: the service, for every system
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vpn
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - name: It builds for every system
+        run: |
+          for to in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64; do
+            echo "$to"
+            export GOOS=${to%/*} GOARCH=${to#*/} CGO_ENABLED=0
+            go vet ./computer ./cmd/...
+            go build -o /dev/null ./cmd/iogrid-vpn
+          done
+      - name: Tests
+        run: go test -race -timeout 240s ./...
+      - name: shellcheck
+        run: shellcheck test/*.sh
+
+  mac:
+    name: the menu and the package of a Mac
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The menu
+        run: installer/test/mac-menu.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pictures-of-the-menu
+          path: build/pictures
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: The package
+        run: installer/test/vpn-package.sh
+
+  trial:
+    name: a Mac on the live VPN
+    if: inputs.trial
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: On, another place, no network, a hotel, a crash, off
+        run: vpn/test/on-a-mac.sh

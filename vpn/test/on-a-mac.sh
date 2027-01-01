@@ -5,8 +5,9 @@
 # country, and hides every address in what it prints.
 #
 #   on-a-mac.sh [place] [other place]
+# shellcheck disable=SC2024 # what root says goes into files of whoever runs this
 set -uo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit
 mkdir -p build
 if [ -z "${HIDDEN:-}" ]; then
   HIDDEN=1 bash "$0" "$@" 2>&1 | perl -pe '$|=1; s/(?<![\d.])(?!10\.66\.|192\.168\.|127\.|1\.1\.1\.1|1\.0\.0\.1|0\.0\.0\.0|224\.|255\.)\d+\.\d+\.\d+\.\d+/<address>/g; s/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f:]*/<address>/g'
@@ -81,7 +82,7 @@ iogrid-vpn places | head -50
 first=${1:-} second=${2:-}
 
 part "on"
-begun=$(now); iogrid-vpn on $first; rc=$?; echo "after $(since "$begun")"
+begun=$(now); iogrid-vpn on ${first:+"$first"}; rc=$?; echo "after $(since "$begun")"
 check "on" is $rc 0
 if [ $rc != 0 ]; then sudo tail -n 30 /var/log/iogrid-vpn.log; network | diff build/before.txt - | head -40; exit 1; fi
 sleep 1; iogrid-vpn status >/dev/null; sleep 2; iogrid-vpn status --json
@@ -211,7 +212,7 @@ check "switched on in the hotel: it says so" is "$(field state) $(field reason)"
 check "the page of the hotel opens" page
 iogrid-vpn off; check "off in the hotel" is "$? $(field state)" "0 off"; iogrid-vpn on "$second"
 signs_in; check "signed in: it goes on by itself" comes 40 "on "
-kill $hotel; cat build/hotel.log | awk '{print $6, $7, $9}' | sort | uniq -c
+kill $hotel; awk '{print $6, $7, $9}' build/hotel.log | sort | uniq -c
 
 part "kill -9"
 rm -f build/stop; begun=$(now); there=$two; look "$begun" >build/kill.txt & sleep 1
