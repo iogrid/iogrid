@@ -314,6 +314,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Post("/billing/topups/{id}/cancel", api.CancelTopUp)
 				// A month of the VPN without a limit, paid from the balance (ADR 0004, section 10).
 				r.Post("/billing/vpn-months", api.BuyVPNMonth)
+				r.Post("/billing/vpn-months/paid", api.VPNMonthPaid)
 				// Tokens to the wallet of the owner or admin who asks (ADR 0004, section 9).
 				r.Get("/billing/sends", api.Sends)
 				r.Post("/billing/sends", api.SendToWallet)

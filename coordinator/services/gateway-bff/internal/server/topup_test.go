@@ -230,6 +230,28 @@ func TestWhoMayPayAMonthOfTheVPN(t *testing.T) {
 	}
 }
 
+// Whoever may pay a month may ask whether it is paid. billing-svc hears neither who asks nor for which workspace.
+func TestWhoMayAskWhetherAMonthIsPaid(t *testing.T) {
+	const path = "/api/v1/customer/billing/vpn-months/paid"
+	paid := strings.Repeat("ab", 32)
+	question := `{"workspace_id":"` + team + `","paid":"` + paid + `"}`
+	for role, want := range map[identityv1.Role]int{
+		identityv1.Role_ROLE_OWNER: 200, identityv1.Role_ROLE_ADMIN: 200, identityv1.Role_ROLE_BILLING_ONLY: 403, identityv1.Role_ROLE_READ_ONLY: 403,
+	} {
+		h, got := till(t, member{role: role}, 200)
+		if code := send(h, "POST", path, "a login", question); code != want {
+			t.Errorf("%s: %d, want %d", role, code, want)
+		}
+		if want == 200 && (len(*got) != 1 || (*got)[0].line != "POST /v1/credit/vpn-months/paid" || (*got)[0].body != `{"paid":"`+paid+`"}`) ||
+			want != 200 && len(*got) != 0 {
+			t.Errorf("%s: billing-svc heard %+v", role, *got)
+		}
+		if code := send(h, "POST", path, "", question); code != 401 {
+			t.Errorf("%s, not signed in: %d", role, code)
+		}
+	}
+}
+
 // What Ping signed arrives at billing-svc byte for byte, with the headers of the signature and no others.
 func TestTheMessagesOfPing(t *testing.T) {
 	const path = "/api/v1/webhooks/ping"
