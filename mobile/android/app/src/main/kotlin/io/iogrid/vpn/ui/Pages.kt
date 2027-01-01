@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.DrawableRes
@@ -205,7 +206,7 @@ fun SharePage(plan: Plan?, openMonth: () -> Unit, close: () -> Unit) = Page(stri
 
 /** Another device of the same person has a month without a limit: here somebody enters its code. */
 @Composable
-fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your_month), close) {
+fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your_month), close, isSecret = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by rememberSaveable { mutableStateOf("") }
@@ -272,7 +273,8 @@ fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
         choices.change(how)
         Vpn.adopt(context)
     }
-    Page(stringResource(R.string.protection), close) {
+    var isShown by rememberSaveable { mutableStateOf(false) }
+    Page(stringResource(R.string.protection), close, isSecret = isShown) {
         Scrolled {
             Head(stringResource(R.string.block))
             Group {
@@ -325,7 +327,7 @@ fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             Group {
-                NumberLine(number)
+                NumberLine(number, isShown) { isShown = true }
                 Value(stringResource(R.string.version), BuildConfig.VERSION_NAME)
             }
             Note(stringResource(R.string.number_note))
@@ -337,23 +339,37 @@ private val BLOCKS = listOf(
     Shield.OFF to R.string.block_nothing, Shield.ADS to R.string.block_ads, Shield.THREATS to R.string.block_threats, Shield.FAMILY to R.string.block_family,
 )
 
+/** The number is the key of this phone at our server. */
 @Composable
-private fun NumberLine(number: String) {
+private fun NumberLine(number: String, isShown: Boolean, show: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var isCopied by remember { mutableStateOf(false) }
     val name = stringResource(R.string.your_number)
-    Value(name, if (isCopied) stringResource(R.string.copied) else number, Modifier.clickable(role = Role.Button) {
-        scope.launch {
-            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(name, number)))
-            isCopied = true
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button) {
+            if (!isShown) return@clickable show()
+            val clip = ClipData.newPlainText(name, number)
+            // ClipDescription.EXTRA_IS_SENSITIVE: Android 13 does not write it on the screen, and no keyboard keeps it.
+            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(clip))
+                isCopied = true
+            }
+        }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 16.sp)
+            Text(if (isShown || number.isEmpty()) number else "•••• " + number.takeLast(4), color = Look.soft, fontSize = 16.sp, style = TextStyle(fontFeatureSettings = "tnum"))
         }
-    })
+        Text(stringResource(if (!isShown) R.string.show else if (isCopied) R.string.copied else R.string.copy), color = Look.sun, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable
-private fun Value(name: String, value: String, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun Value(name: String, value: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(name, Modifier.weight(1f), fontSize = 16.sp)
         Text(value, color = Look.soft, fontSize = 16.sp, style = TextStyle(fontFeatureSettings = "tnum"))
     }

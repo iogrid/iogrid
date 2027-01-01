@@ -73,6 +73,8 @@
     <string name="fact_computer">What you read and write on websites with a lock stays closed to the computer you go out through. It knows only which servers you reach, as your provider does without a VPN.</string>
     <string name="fact_number">ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.</string>
     <string name="your_number">Your number</string>
+    <string name="show">Show</string>
+    <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="version">Version</string>
     <string name="number_note">Support asks for this number. The VPN does not know your name.</string>

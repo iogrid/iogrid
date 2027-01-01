@@ -71,6 +71,8 @@
     <string name="fact_computer">Was du auf Websites mit Schloss liest und schreibst, bleibt dem Computer verschlossen, durch den du hinausgehst. Er weiß nur, welche Server du erreichst, wie dein Anbieter ohne VPN.</string>
     <string name="fact_number">ioGrid kennt eine Nummer und keinen Namen. Es zählt, wie viel hindurchgeht, nicht was. Einen Monat später weiß es nicht mehr, welchen Computer du benutzt hast.</string>
     <string name="your_number">Deine Nummer</string>
+    <string name="show">Zeigen</string>
+    <string name="copy">Kopieren</string>
     <string name="copied">Kopiert</string>
     <string name="version">Version</string>
     <string name="number_note">Der Support fragt nach dieser Nummer. Deinen Namen kennt das VPN nicht.</string>

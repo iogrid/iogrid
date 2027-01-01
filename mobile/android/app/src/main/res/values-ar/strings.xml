@@ -71,6 +71,8 @@
     <string name="fact_computer">ما تقرؤه وتكتبه في المواقع ذات القفل يبقى مغلقًا أمام الحاسوب الذي تخرج عبره. يعرف فقط الخوادم التي تصل إليها، كما يعرفها مزوّدك من دون VPN.</string>
     <string name="fact_number">يعرف ioGrid رقمًا لا اسمًا. ويحسب كم يمر، لا ماذا يمر. وبعد شهر لا يعود يعرف أي حاسوب استخدمت.</string>
     <string name="your_number">رقمك</string>
+    <string name="show">إظهار</string>
+    <string name="copy">نسخ</string>
     <string name="copied">تم النسخ</string>
     <string name="version">الإصدار</string>
     <string name="number_note">يسأل الدعم عن هذا الرقم. والـ VPN لا يعرف اسمك.</string>

@@ -71,6 +71,8 @@
     <string name="fact_computer">Kilitli sitelerde okudukların ve yazdıkların, çıktığın bilgisayara kapalı kalır. Yalnızca hangi sunuculara ulaştığını bilir; VPN olmadan sağlayıcının bildiği gibi.</string>
     <string name="fact_number">ioGrid bir numara bilir, isim bilmez. Ne kadar geçtiğini sayar, ne geçtiğini değil. Bir ay sonra hangi bilgisayarı kullandığını artık bilmez.</string>
     <string name="your_number">Numaran</string>
+    <string name="show">Göster</string>
+    <string name="copy">Kopyala</string>
     <string name="copied">Kopyalandı</string>
     <string name="version">Sürüm</string>
     <string name="number_note">Destek bu numarayı sorar. VPN adını bilmez.</string>

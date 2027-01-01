@@ -158,7 +158,7 @@ class KeystoreTest {
 }
 
 /** A Keystore of Android that can lose its keys, or fall. */
-private object Safe {
+internal object Safe {
     val keys = HashMap<String, Key>()
     var falls = false
 }
@@ -197,7 +197,7 @@ private class SafeKeys : KeyGeneratorSpi() {
 }
 
 @Suppress("DEPRECATION")
-private class SafeProvider : Provider("AndroidKeyStore", 1.0, "") {
+internal class SafeProvider : Provider("AndroidKeyStore", 1.0, "") {
     override fun getService(type: String, algorithm: String): Service? = when (type to algorithm) {
         "KeyStore" to "AndroidKeyStore" -> object : Service(this, type, algorithm, SafeStore::class.java.name, null, null) {
             override fun newInstance(parameter: Any?): Any = SafeStore()

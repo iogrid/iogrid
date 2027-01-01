@@ -71,6 +71,8 @@
     <string name="fact_computer">Lo que lees y escribes en webs con candado queda cerrado para el ordenador por el que sales. Solo sabe a qué servidores llegas, como tu proveedor sin VPN.</string>
     <string name="fact_number">ioGrid conoce un número y ningún nombre. Cuenta cuánto pasa, no qué. Un mes después ya no sabe qué ordenador usaste.</string>
     <string name="your_number">Tu número</string>
+    <string name="show">Mostrar</string>
+    <string name="copy">Copiar</string>
     <string name="copied">Copiado</string>
     <string name="version">Versión</string>
     <string name="number_note">Soporte te pedirá este número. La VPN no sabe tu nombre.</string>
