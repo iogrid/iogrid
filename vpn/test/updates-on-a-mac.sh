@@ -138,6 +138,22 @@ left() { sudo find /Library /usr/local /private/var/run /private/var/log /privat
 left >build/before.txt
 for v in 0.1.90 0.1.91 0.1.92 0.1.95; do ours $v; pack $v; done
 for v in 0.1.93:ends 0.1.94:hangs; do build "${v%:*}" ./test/versions "-X main.is=${v%:*} -X main.does=${v#*:}"; pack "${v%:*}"; done
+# Ours, and as a service it ends after a while, each time.
+cat >cmd/iogrid-vpn/ends.go <<'END'
+package main
+
+import (
+	"os"
+	"time"
+)
+
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		time.AfterFunc(15*time.Second, func() { os.Exit(1) })
+	}
+}
+END
+ours 0.1.96; rm cmd/iogrid-vpn/ends.go; pack 0.1.96
 place
 
 part "a package that people have, and what macOS itself says of it"
@@ -211,6 +227,15 @@ check "it was given the service" within 30 logged "0.1.90: 0.1.94 takes over"
 check "the old one is back" within 90 logged "0.1.94 did not work here, so 0.1.90 goes on"
 check "and on" within 60 runs "$now on"; unwatch; is_still $now
 
+part "a new version that works, and ends after a while, each time"
+newest 0.1.96; on_and_look 15; watch
+check "it was given the service" within 30 logged "0.1.90: 0.1.96 takes over"
+check "it works" within 12 runs "0.1.96 on"
+check "the old one is back" within 60 logged "0.1.96 did not work here, so 0.1.90 goes on"
+check "and on" within 60 runs "$now on"; unwatch; is_still $now
+check "it is the one that the system starts" is "$(/Library/PrivilegedHelperTools/io.iogrid.vpn version)" $now
+sleep 30; check "the next try is not today" is "$(sudo grep -c '0.1.90: 0.1.96 takes over' $journal)" 1; check "it stays" runs "$now on"
+
 part "the disk is full"
 newest 0.1.91; iogrid-vpn off; serves STOP
 # The folder of the service gets a small disk of its own.
@@ -228,6 +253,13 @@ newest $now; rm build/www/slow; iogrid-vpn off; check "it goes off on a full dis
 serves STOP; sudo hdiutil detach -quiet -force "$mine"; serves KILL
 check "the disk is its own again, and it runs" within 10 runs "$now off"
 
+# Root removes no file that is locked, and here is one in the app. And a link to one that is not ours.
+lock() {
+  sudo touch $app/Contents/locked; sudo chflags uchg $app/Contents/locked
+  check "a file in the app is locked, also for root" not sudo rm -f $app/Contents/locked
+  touch build/far; chflags uchg build/far; sudo ln -s "$PWD/build/far" $app/Contents/far
+}
+far_is_locked() { check "what a link in the app leads to is still locked" is "$(stat -f %Sf build/far)" uchg; }
 # The power goes: everything ends in the same moment, and what the firewall had is gone. A real restart would end this
 # trial, so the run of the system gets another name in what the service has written.
 power() {
@@ -256,7 +288,7 @@ check "and is not in its place yet" is "$(/Library/PrivilegedHelperTools/io.iogr
 newest $now; power; after_it
 
 part "the next version, with the VPN off"
-iogrid-vpn off; was=$(sign); rm -f build/stop
+lock; iogrid-vpn off; was=$(sign); rm -f build/stop
 while [ ! -e build/stop ]; do echo "$(field state) $(perl -MTime::HiRes=time -e 'printf "%.2f", time')"; done >>build/away.txt &
 newest 0.1.91; look_in 5; sleep 3; : >build/away.txt
 check "it takes over" within 240 logged "0.1.91 has taken over from 0.1.90"
@@ -267,7 +299,7 @@ check "only the system can change it" is "$(stat -f %Su:%Sg:%Lp /Library/Privile
 sleep 3; check "the app came with it" is "$(plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist)" $now
 check "and runs" isnt "$(sign)" "$was"; check "with what it is signed with" codesign --verify --strict $app
 check "the script that takes it away too" sudo cmp "$made/uninstall" "$mine/uninstall"
-check "nothing lies around" is "$(sudo ls -A "$mine" | tr '\n' ' ')" "state.json uninstall "
+check "nothing lies around" is "$(sudo ls -A "$mine" | tr '\n' ' ')" "state.json uninstall "; far_is_locked
 iogrid-vpn on >/dev/null; is_still $now; iogrid-vpn off; check "and off" is "$(asks)" "$home"
 
 part "the next version, with the VPN on"
@@ -290,9 +322,9 @@ now=0.1.95; is_still $now; check "the newest was never asked for" not grep -q la
 sudo rm $whole; sudo pkill -f 'versions whole'; sudo rm -rf "/Library/Application Support/iogrid"
 
 part "uninstall"
-sudo cat $journal >build/service.log
+sudo cat $journal >build/service.log; lock
 sudo "$mine/uninstall" --forget; check "uninstalled" is $? 0; kill $place
-left >build/after.txt; check "no file is left" diff build/before.txt build/after.txt
+left >build/after.txt; check "no file is left" diff build/before.txt build/after.txt; far_is_locked
 check "no process is left" not pgrep -f io.iogrid.vpn
 check "the own address" is "$(asks)" "$home"
 
