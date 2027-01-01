@@ -10,6 +10,7 @@ import { SOON, VPN } from "@/content/products";
 import { cn } from "@/lib/utils";
 import { Button, ButtonLink, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
+import { monthPlace, onMonth, readMonth, running, type Month, type Running } from "@/lib/month";
 import { runsNow } from "@/lib/home/runs";
 import { isOpen } from "@/lib/home/words";
 import type { Phone } from "@/lib/phones";
@@ -25,6 +26,8 @@ interface ServicesProps {
   /** Null: they are not known. */
   macs: HomeMac[] | null;
   phones: Phone[] | null;
+  /** What has gone in and out of the balance that this page is about. */
+  lines: readonly { kind: string; at: string }[];
   link: (href: string) => string;
   tellMe: TellMe;
 }
@@ -37,8 +40,9 @@ const CAN: Partial<Record<ServiceKey, readonly string[]>> = {
 };
 
 /** The five services as cards: what I get, what I can do with it now, and what my own computers do for it. */
-export function Services({ macs, phones, link, tellMe }: ServicesProps) {
+export function Services({ macs, phones, lines, link, tellMe }: ServicesProps) {
   const [asked, ask, busy] = useWishes(tellMe);
+  const month = running(useMonth(), lines);
   const vpn = useFresh<VpnHome>(VPN_HOME).value;
   return (
     <ul className="svcs" aria-label="The five services">
@@ -59,6 +63,7 @@ export function Services({ macs, phones, link, tellMe }: ServicesProps) {
               </Link>
               {can ? (
                 <ul className="can">
+                  {s.key === "vpn" && month ? <li className="on">{ofMonth(month)}</li> : null}
                   {open ? <li className="on">{open === 1 ? "One is open now" : `${open} are open now`}</li> : null}
                   {can.map((one) => (
                     <li key={one}>{one}</li>
@@ -66,7 +71,19 @@ export function Services({ macs, phones, link, tellMe }: ServicesProps) {
                 </ul>
               ) : null}
               {s.key === "vpn" ? <PlaceList most={6} /> : null}
-              <Next service={s} phones={phones} link={link} asked={asked.includes(s.key)} busy={busy === s.key} ask={ask} />
+              {s.key === "vpn" && month ? (
+                <div className="row">
+                  {/* That page has a policy of its own, and a browser takes one only with a page that it loads. */}
+                  <ButtonLink plain look="line" small href={link("/balance/vpn")}>
+                    My month
+                  </ButtonLink>
+                  <Link className="txt" href={(s.page === VPN.page ? s.page : link(s.page)) as Route}>
+                    {s.shares ? "Add a device" : "See the VPN"}
+                  </Link>
+                </div>
+              ) : (
+                <Next service={s} phones={phones} link={link} asked={asked.includes(s.key)} busy={busy === s.key} ask={ask} />
+              )}
             </div>
             {s.key === "vpn" ? <Shot of="app-on" says="The app on an iPhone, online in California" /> : <Picture of={s.key} />}
             <p className={cn("gv", now && "on")}>
@@ -77,6 +94,27 @@ export function Services({ macs, phones, link, tellMe }: ServicesProps) {
       })}
     </ul>
   );
+}
+
+/** The month of the VPN that this browser keeps for the person and the balance. */
+function useMonth(): Month | null {
+  const { id, person } = useWorkspace();
+  const place = id && person ? monthPlace(person, id) : "";
+  const [month, setMonth] = React.useState<Month | null>(null);
+  React.useEffect(() => {
+    const read = () => setMonth(place ? readMonth(place) : null);
+    read();
+    return onMonth(place, read);
+  }, [place]);
+  return month;
+}
+
+/** It lasts longer when it was not used on the day it was paid: only a device knows that, so "at least". */
+function ofMonth({ until, over, here }: Running): string {
+  if (over) return "My month may be over";
+  const day = until && new Date(until).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  const paid = `${here ? "My" : "A"} month is paid${day ? `, at least until ${day}` : ""}`;
+  return here ? paid : `${paid}. Its code is in the browser that paid it`;
 }
 
 /** The one next step of a service. What is coming cannot be bought: there is only one mail on the day it opens. */

@@ -10,7 +10,7 @@ import { atMost, Button, ButtonLink, CodeLine, Decide, Foot, Input, Row, Rows, S
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
 import { qrPath, SIZE } from "@/lib/install/qr";
-import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, MOST, newCode, onMonth, paidWith, pictured, readMonth, typed, type Month } from "@/lib/month";
+import { changeMonth, forgetMonth, grouped, keepMonth, monthPlace, MOST, newCode, onMonth, paidWith, pictured, readMonth, running, typed, type Month } from "@/lib/month";
 import { signedOut } from "@/lib/signed-out";
 import { useLate } from "@/lib/use-late";
 import { useSettled } from "@/lib/use-settled";
@@ -401,9 +401,26 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
   ) : null;
 
   if (!month) {
+    // Paid from this balance with a code that is not in this browser: nobody shall pay a second one because of that.
+    const elsewhere = running(null, balance?.books.lines ?? []) ? (
+      <p data-testid="elsewhere">
+        <b>A month is paid from {from} already.</b> Its code is in the browser that paid it. Open this page there, or enter the code here.
+      </p>
+    ) : null;
+    const enter = (
+      <Button look="word" busy={busy} onClick={() => setEnters(true)}>
+        I have a code already
+      </Button>
+    );
     if (!buys) {
       return (
         <Page news={news}>
+          {elsewhere ? (
+            <div style={{ marginBottom: 28 }}>
+              {elsewhere}
+              {enter}
+            </div>
+          ) : null}
           {few && !stopped ? <WorksToday works={works} /> : null}
           {no}
         </Page>
@@ -414,6 +431,7 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
         <div className="two">
           <Offer works={works} />
           <div className="card">
+            {elsewhere ? <div style={{ marginBottom: 20 }}>{elsewhere}</div> : null}
             {costs}
             <Decide {...sum}>
               <Button wide busy={busy} onClick={make}>
@@ -423,11 +441,7 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
             <p className="small" style={{ marginTop: 12 }}>
               First you get the code of your month. Nothing is paid yet.
             </p>
-            <p style={{ marginTop: 14 }}>
-              <Button look="word" busy={busy} onClick={() => setEnters(true)}>
-                I have a code already
-              </Button>
-            </p>
+            <p style={{ marginTop: 14 }}>{enter}</p>
           </div>
         </div>
       </Page>

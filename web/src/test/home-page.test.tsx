@@ -10,6 +10,7 @@ import { Home } from "@/components/home/home";
 import { Frame } from "@/components/layout/frame";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
+import { monthPlace } from "@/lib/month";
 import { clock } from "@/lib/phones";
 import { withHome } from "./home-answer";
 
@@ -538,6 +539,45 @@ describe("the five services", () => {
     answers = { ...EMPTY, [PHONES]: phones(phone()) } as typeof answers;
     await open();
     expect(within(five()[0]!).getByRole("link", { name: "My phones" })).toHaveAttribute("href", "/phones");
+  });
+
+  describe("say of a paid month of the VPN until when it lasts, and lead to it", () => {
+    const CODE = "0123456789ABCDEFGHJK";
+    const keep = (more: object, whose = PERSON) => window.localStorage.setItem(monthPlace(whose, OWN), JSON.stringify({ code: CODE, kept: true, paid: 1, ...more }));
+    const vpn = () => five()[4]!;
+    const leads = () => within(vpn()).getAllByRole("link").slice(1).map((l) => [text(l), l.getAttribute("href")]);
+    beforeEach(() => {
+      vi.setSystemTime(new Date(2027, 0, 2, 12));
+      answers = EMPTY as typeof answers;
+    });
+
+    it("whoever has paid it in this browser", async () => {
+      keep({ until: new Date(2027, 0, 31, 9).getTime() });
+      await open();
+      expect(within(vpn()).getByText("My month is paid, at least until 31 January")).toHaveClass("on");
+      expect(leads()).toEqual([["My month", "/balance/vpn"], ["See the VPN", "/vpn"]]);
+      // The code is as good as money, and this page is often open.
+      expect(document.body.innerHTML).not.toMatch(/0123456789ABCDEFGHJK|0123-4567/);
+    });
+
+    it("whoever has paid it in another browser", async () => {
+      answers = { ...EMPTY, [BALANCE]: books(40, { lines: [{ id: 2, at: new Date(2027, 0, 1, 9).toISOString(), kind: "vpn", amount: `-${grid(60)}` }] }) } as typeof answers;
+      await open();
+      expect(vpn()).toHaveTextContent("A month is paid, at least until 31 January. Its code is in the browser that paid it");
+      expect(leads()[0]).toEqual(["My month", "/balance/vpn"]);
+    });
+
+    it("whose month may be over, and nobody else", async () => {
+      keep({ until: new Date(2026, 11, 30).getTime() });
+      await open();
+      expect(vpn()).toHaveTextContent("My month may be over");
+      cleanup();
+      window.localStorage.clear();
+      keep({ until: new Date(2027, 0, 31).getTime() }, "44444444-4444-4444-8444-444444444444");
+      await open();
+      expect(vpn()).not.toHaveTextContent(/month/);
+      expect(leads()).toEqual([["See the VPN", "/vpn"]]);
+    });
   });
 
   it("lead to my own home once that way of the VPN is open, and until then to the app", async () => {

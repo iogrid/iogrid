@@ -45,6 +45,8 @@ let paid = new Set<string>();
 let price: string | undefined = String(60n * GRID);
 let frozen = false;
 let sells = true;
+/** What has gone in and out of the balance. */
+let lines: object[] = [];
 /** So many questions whether a month is paid get no answer. */
 let silences = 0;
 /** As many more after an answer that was lost. */
@@ -88,7 +90,7 @@ const bought = () => sent.mock.calls.filter(([path]) => path === MONTHS).map(([,
 beforeEach(() => {
   meanwhile = null;
   [own, has, paid, price, frozen, sells, fate, silences] = [true, 100n * GRID, new Set(), String(60n * GRID), false, true, [], 0];
-  [workspace, quiet, refuses, holds] = [OWN, 0, null, null];
+  [workspace, quiet, refuses, holds, lines] = [OWN, 0, null, null, []];
   window.localStorage.clear();
   Object.assign(navigator, { clipboard: { writeText: copied } });
   copied.mockResolvedValue(undefined);
@@ -98,7 +100,7 @@ beforeEach(() => {
     if (path.includes("/customer/phones")) return { phones: [], platforms: [] };
     if (path.includes("/earnings")) throw new ApiError(503, "unavailable", "no answer");
     if (path.includes("/billing/balance"))
-      return { available: String(has), reserved: "0", frozen, price_per_minute: String(GRID / 2n), low: false, lines: [] };
+      return { available: String(has), reserved: "0", frozen, price_per_minute: String(GRID / 2n), low: false, lines };
     return {
       ...{ sells, broken: false, test: false, label: "x", unit: String(GRID), unit_price: 8, currency: "USD" },
       ...{ unit_minutes: 2, min_units: 10, max_units: 1000, topups: [], ...(price && { vpn_month: price }) },
@@ -364,6 +366,20 @@ describe("a month of the VPN on the website", () => {
     await heading("Your month is paid.");
     expect(readMonth(PLACE)).toMatchObject({ code: CODE, kept: true, paid: 2 });
     expect(bought()).toHaveLength(0);
+  });
+
+  it.each([
+    ["enough for another one", 100n],
+    ["too few for another one", 40n],
+  ])("says to whoever has paid it in another browser where its code is, before he pays again: %s", async (_, left) => {
+    has = left * GRID;
+    lines = [{ id: 2, at: new Date(Date.now() - 86_400_000).toISOString(), kind: "vpn", amount: String(-60n * GRID) }];
+    open();
+    expect(await screen.findByTestId("elsewhere")).toHaveTextContent(
+      "A month is paid from your balance already. Its code is in the browser that paid it. Open this page there, or enter the code here.",
+    );
+    await press("I have a code already");
+    await heading("Which code do you have?");
   });
 
   it("leads to more GRID when they are not enough", async () => {
