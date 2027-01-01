@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -144,6 +145,27 @@ func TestOnAMacNobodyComesIn(t *testing.T) {
 	if !isLetIn() {
 		t.Error("the test does not see it when somebody comes in")
 	}
+}
+
+// Another program of the system asks for the card, and does not get out there. This service does.
+func TestOnAMacOnlyTheServiceGetsOut(t *testing.T) {
+	f := dig(t)
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	d := net.Dialer{Timeout: 8 * time.Second, Control: f.m.tie(f.r.card)}
+	if c, err := d.Dial("tcp4", "1.1.1.1:443"); !errors.Is(err, unix.ECONNREFUSED) {
+		t.Error("another program of the system gets out at the card: ", c, err)
+	}
+	if err := unix.Setegid(group); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Setegid(0) }()
+	c, err := d.Dial("tcp4", "1.1.1.1:443")
+	if err != nil {
+		t.Fatal("the service does not get out at the card: ", err)
+	}
+	_ = c.Close()
 }
 
 // The name servers of the network are still known while ours come first.

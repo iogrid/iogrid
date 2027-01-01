@@ -35,7 +35,7 @@ sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the 
 
 ### Nothing goes past the tunnel
 
-The routes lead everything into it, and the firewall lets nothing public out at any network card, and no question for a name. So neither a network that sends routes of its own along (DHCP option 121) nor a program that asks for a card gets past, also where the Mac has cable and Wi-Fi at once. Two accounts may: ioGrid's (below) and the system's own (user 0), because the service is one of those. Every few seconds, and when something changes, the service reads the whole table of routes. When another VPN has a way of its own for some of the internet, ours does not say "on" but why (`no_way_beside`), and it does not touch that one's routes.
+The routes lead everything into it, and the firewall lets nothing public out at any network card, and no question for a name. So neither a network that sends routes of its own along (DHCP option 121) nor a program that asks for a card gets past, also where the Mac has cable and Wi-Fi at once. Two may: the account of ioGrid's program (below), and this service, which the firewall knows by a group of its own. Every few seconds, and when something changes, the service reads the whole table of routes. When another VPN has a way of its own for some of the internet, ours does not say "on" but why (`no_way_beside`), and it does not touch that one's routes.
 
 ### How the internet comes back
 
@@ -67,7 +67,6 @@ The answers need a second rule. They come to the tunnel's address at the network
 ## What it does not do
 
 - **It is no entry in the network settings of macOS.** That needs Apple's own framework, a signed app and the consent of the person.
-- **What the system's own account sends can go past it**, when a program of that account asks for the card or the network has a route for it. The firewall cannot tell this service from the others of that account.
 - **Devices at home with public addresses** (some universities) are not reached while it is on.
 - **Connections that are open when it goes on** have to be made again. Programs hear at once that the old one is gone.
 - **Names that ioGrid's program asks for** are asked in the tunnel, because macOS asks for them in the name of all programs. Its connections are its own.

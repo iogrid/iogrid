@@ -42,12 +42,19 @@ type mac struct {
 }
 
 func thisSystem(folder string) (system, error) {
+	// What this program sends from now on has the group, and the firewall knows it by that.
+	if err := unix.Setegid(group); err != nil {
+		return nil, err
+	}
 	// An earlier run may have left something: the first release looks.
 	return &mac{left: filepath.Join(folder, "firewall"), isLeft: true}, nil
 }
 
 // The account under which the program of ioGrid works on this computer (installer/install.sh).
 const provider = "_iogrid"
+
+// The group of this service: a number that no group on a Mac has. Every other program of the system stays in the tunnel.
+const group = 451451
 
 // Rules under com.apple/ are read by the ones that macOS starts with, so those do not have to be changed.
 const anchor = "com.apple/iogrid-vpn"
@@ -320,15 +327,14 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 		fmt.Fprintf(&rules, "pass out quick on { %s } proto { tcp udp } all user %d no state\n", closed, id)
 	}
 	// A network can send routes along that are narrower than ours, and a program can ask for a card. So at no card does
-	// anything go out to the internet, and no question for a name to anybody, except what the system itself sends (user
-	// 0): this service is one of those.
+	// anything go out to the internet, and no question for a name to anybody, except from this service.
 	_, v6 := parts(1)
 	for _, to := range []string{"inet proto %s from any to ! <local>", "inet6 proto %s from any to { " + strings.Join(v6, " ") + " }"} {
-		fmt.Fprintf(&rules, "block return out quick on { %s } "+to+" user != 0\n", closed, "{ tcp udp }")
+		fmt.Fprintf(&rules, "block return out quick on { %s } "+to+" group != %d\n", closed, "{ tcp udp }", group)
 	}
 	fmt.Fprintf(&rules, "block return out quick on { %s } inet proto icmp from any to ! <local>\n", closed)
 	fmt.Fprintf(&rules, "block return out quick on { %s } inet6 proto ipv6-icmp from any to { %s }\n", closed, strings.Join(v6, " "))
-	fmt.Fprintf(&rules, "block return out quick on { %s } proto { tcp udp } from any to any port 53 user != 0\n", closed)
+	fmt.Fprintf(&rules, "block return out quick on { %s } proto { tcp udp } from any to any port 53 group != %d\n", closed, group)
 	// Out goes what has our address, and in comes only the answer to it: at the other end is somebody's computer, and no
 	// router stands between that one and what listens here. A connection from before hears that its way has gone.
 	fmt.Fprintf(&rules, "pass out quick on %s inet from %s to any keep state (if-bound)\n", r.tunnel, r.own)
