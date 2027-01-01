@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -385,5 +386,21 @@ func TestRegisterProvider_SameKeyKeepsSessions(t *testing.T) {
 	got, _ := st.GetSession(ctx, sessionID)
 	if got.TerminatedAt != nil {
 		t.Errorf("same-key re-register must NOT terminate live sessions (steady-state heartbeat)")
+	}
+}
+
+// The name of a place goes to every app, so a computer cannot choose any text it likes.
+func TestRegisterProvider_OnlyThePlacesThatAppsCanRead(t *testing.T) {
+	for region, want := range map[string]int{
+		"ch-zurich": http.StatusOK, "us": http.StatusOK, "us-east-1": http.StatusOK,
+		"": http.StatusBadRequest, "1x-hello": http.StatusBadRequest, "CH-zurich": http.StatusBadRequest, "auto": http.StatusBadRequest,
+		"ch-": http.StatusBadRequest, "ch-zurich\n": http.StatusBadRequest, "ch-" + strings.Repeat("a", 62): http.StatusBadRequest,
+	} {
+		id, w := uuid.New(), httptest.NewRecorder()
+		r := buildRequest(t, http.MethodPost, "/v1/vpn/providers/"+id.String()+"/register", id, map[string]any{"region": region, "wg_public_key": "k"})
+		NewRegisterProvider(store.NewMemory(), discardLogger()).Handle(w, r)
+		if w.Code != want {
+			t.Errorf("%q: %d, not %d: %s", region, w.Code, want, w.Body)
+		}
 	}
 }
