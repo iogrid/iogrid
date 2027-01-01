@@ -120,7 +120,8 @@ func Uninstall(forget bool) error {
 		}
 	}
 	// The service has put everything back when it ended. If it could not, this does.
-	err = errors.Join(PutBack(!forget), removed(s.file), all(s.after), removed(program), removed(journal))
+	err = errors.Join(PutBack(!forget), removed(s.file), all(s.after), removed(program), removed(journal),
+		removed(Socket), removed(filepath.Dir(Socket))) // OpenRC leaves the place of the socket there
 	if forget {
 		err = errors.Join(err, os.RemoveAll(Folder))
 	}

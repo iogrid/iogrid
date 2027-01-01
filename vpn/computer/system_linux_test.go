@@ -372,6 +372,20 @@ func ending(c net.Conn) error {
 	return err
 }
 
+// ended: a program that waits at its connection hears that it is gone. Some kernels cannot do that, as the small one of
+// Alpine for arm64.
+func ended(t *testing.T, c net.Conn) {
+	t.Helper()
+	nobody := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
+	if errors.Is(netlink.SocketDestroy(nobody, nobody), unix.EOPNOTSUPP) {
+		t.Log("this kernel cannot end a connection of somebody else")
+		return
+	}
+	if err := ending(c); !errors.Is(err, unix.ECONNABORTED) {
+		t.Error("a program waits at its connection of a tunnel that is gone: ", err)
+	}
+}
+
 func dial(network, to string, tie control) (net.Conn, error) {
 	d := net.Dialer{Timeout: 2 * time.Second, Control: tie}
 	return d.Dial(network, to)
@@ -533,9 +547,7 @@ func TestEverythingGoesIntoTheTunnelOnLinux(t *testing.T) {
 		_ = f.tun.Close() // as in Engine.down
 		g.at("")
 		ok(t, g.l.release())
-		if err := ending(over); !errors.Is(err, unix.ECONNABORTED) {
-			t.Error("a program waits at its connection of the tunnel: ", err)
-		}
+		ended(t, over)
 		if seen := g.at(f.r.own.String()); len(seen) > 0 {
 			t.Error("the network sees where the connections of the tunnel went: ", seen)
 		}
@@ -733,9 +745,7 @@ func TestTheNextTunnelTakesOverOnLinux(t *testing.T) {
 		g.at("")
 		two := g.dig("10.66.88.88", 2)
 		g.take(two)
-		if err := ending(over); !errors.Is(err, unix.ECONNABORTED) {
-			t.Error("a program waits at its connection of the tunnel before: ", err)
-		}
+		ended(t, over)
 		over = two.connects(t)
 		ok(t, g.l.take(two.r))
 		if err := ending(over); !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -889,12 +899,14 @@ func TestTheFirewallHearsEachRefusalOnLinux(t *testing.T) {
 			_, err := f.line.SendMessages([]nl.Message{ask})
 			ok(t, err)
 		}
-		ok(t, f.put(closed{account: -1}))
-		ok(t, f.stands())
-		if f.put(closed{account: -1, own: netip.MustParseAddr("10.66.77.77"), inside: []string{strings.Repeat("no such name", 20)}}) == nil {
-			t.Error("the system refused, and nobody heard it")
+		for range 20 {
+			ok(t, f.put(closed{account: -1}))
+			ok(t, f.stands())
+			if f.put(closed{account: -1, own: netip.MustParseAddr("10.66.77.77"), inside: []string{strings.Repeat("no such name", 20)}}) == nil {
+				t.Fatal("the system refused, and nobody heard it")
+			}
+			ok(t, f.stands())
 		}
-		ok(t, f.stands())
 	})
 }
 

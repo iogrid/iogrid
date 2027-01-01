@@ -109,7 +109,7 @@ The table of the Mac is true here too. What is different:
 
 The card of the tunnel goes with the process, and with it our default route: the rules then lead on to the routes of before. The firewall goes with it too, and systemd-resolved forgets a card that is gone. Only the rules stay, and our `/etc/resolv.conf`. Both are known by what they are, without a note that could get lost. systemd takes them back the moment the process is gone (`ExecStopPost`, `iogrid-vpn put-back`), and the next start does it before anything else.
 
-What was connected through the tunnel ends then, and its program hears that at once and begins anew. Otherwise it would wait for minutes, and what it still sends would show the network where it was connected.
+What was connected through the tunnel ends then, and its program hears that at once and begins anew. Otherwise it would wait for minutes, and what it still sends would show the network where it was connected. A few kernels cannot end it, as the small one of Alpine for arm64: a program there hangs until it gives up by itself.
 
 ### Why the firewall marks, and does not send
 

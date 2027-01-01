@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"slices"
-	"time"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
@@ -84,14 +82,28 @@ func (f *firewall) put(c closed) error {
 
 // settle reads the answers that the library has left. Where the system loads a module for our rules it begins anew, and some
 // (Linux 5.14) answer twice: the library would take the rest for the answers to what it asks next, and miss a refusal.
+// They are all there already, for the system writes them while it is asked. So no clock is needed, which would end too early
+// on a busy computer.
 func (f *firewall) settle() error {
-	defer func() { _ = f.line.SetReadDeadline(time.Time{}) }()
+	line, err := f.line.SyscallConn()
+	if err != nil {
+		return err
+	}
 	var refused error
 	for range 1000 {
-		_ = f.line.SetReadDeadline(time.Now().Add(20 * time.Millisecond)) // they are all there already
-		if _, err := f.line.Receive(); errors.Is(err, os.ErrDeadlineExceeded) {
+		var none error
+		if err := line.Control(func(fd uintptr) {
+			_, _, none = unix.Recvfrom(int(fd), make([]byte, 1), unix.MSG_PEEK|unix.MSG_DONTWAIT)
+		}); err != nil {
+			return err
+		}
+		if errors.Is(none, unix.EAGAIN) {
 			return refused
-		} else if err != nil {
+		}
+		if none != nil {
+			return none
+		}
+		if _, err := f.line.Receive(); err != nil {
 			refused = err
 		}
 	}

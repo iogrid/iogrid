@@ -84,7 +84,7 @@ runcmd:
       systemctl mask --now serial-getty@ttyAMA0.service
       systemctl start --no-block trial.service
     else
-      apk add bash curl
+      apk add bash curl sed
       sed -i /ttyAMA0/d /etc/inittab; kill -HUP 1
       setsid sh /usr/local/sbin/trial &
     fi
@@ -93,13 +93,14 @@ mformat -C -i "$work/seed" -v CIDATA -f 1440 ::
 mcopy -i "$work/seed" "$work/user-data" "$work/meta-data" ::
 
 : >"$work/said"
-tail -f "$work/said" 2>/dev/null | tr -d '\r' | sed -un '/^BEGIN OF THE TRIAL/,/^END OF THE TRIAL/p' &
+tail -f "$work/said" 2>/dev/null | sed -un 's/\r//g; /^BEGIN OF THE TRIAL/,/^END OF THE TRIAL/p' &
 rc=0
 timeout "${MINUTES:-60}m" qemu-system-aarch64 -machine virt -cpu cortex-a72 -accel tcg,thread=multi -smp 4 -m 2048 -bios "$firmware" \
-  -display none -monitor none -serial "file:$work/said" -no-reboot \
+  -display none -S -monitor stdio -serial "file:$work/said" -no-reboot \
   -drive "if=none,id=disk,format=qcow2,file=$work/disk" -device virtio-blk-pci,drive=disk,bootindex=0 \
   -drive "if=none,id=seed,format=raw,file=$work/seed,readonly=on" -device virtio-blk-pci,drive=seed \
-  -netdev user,id=net -device virtio-net-pci,netdev=net,romfile= </dev/null || rc=$?
+  -netdev user,id=net -device virtio-net-pci,netdev=net,romfile= \
+  <<<$'block_resize disk 20G\ncont' >"$work/monitor" || rc=$? # the disk of Ubuntu 22.04 is full after an "apt-get update"
 sleep 2
 [ $rc = 0 ] || { echo "the machine did not switch itself off: $rc"; tail -n 40 "$work/said"; exit 1; }
 grep -q '^END OF THE TRIAL 0' "$work/said" || { grep -q '^END OF THE TRIAL' "$work/said" || tail -n 60 "$work/said"; exit 1; }
