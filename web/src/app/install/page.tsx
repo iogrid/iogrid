@@ -3,9 +3,9 @@ import { redirect } from "next/navigation";
 import { CLOSED } from "@/content/products";
 import { ButtonLink, CodeLine, Head, Section } from "@/design";
 import { whoIsHere } from "@/lib/has-session";
-import { apiUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
+import { apiUrl, macDownloadUrl, macVpnDownloadUrl, siteUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { installCommand, SYSTEMS, type SystemId } from "@/lib/pairing";
-import { LINUX_PAGE, MAC_STEPS } from "@/lib/vpn";
+import { LINUX_PAGE, MAC_STEPS, WINDOWS_STEPS } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
 
 /**
@@ -59,6 +59,12 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
   if ((await searchParams).files === undefined && (await whoIsHere())) redirect("/macs/new/get");
   const installation = { site: siteUrl(), api: apiUrl() };
   const macDownload = macDownloadUrl();
+  /** Where the small package with the VPN alone is, or "". */
+  const vpnAlone: Record<SystemId, string> = {
+    mac: macVpnDownloadUrl() && `/vpn#${MAC_STEPS}`,
+    win: windowsVpnDownloadUrl() && `/vpn#${WINDOWS_STEPS}`,
+    linux: LINUX_PAGE,
+  };
   const files = (id: SystemId) => [
     ...(id === "mac" && macDownload ? [{ label: "for every Mac (.pkg)", href: macDownload }] : []),
     ...DETAILS[id].files.map((p) => ({ label: p.label, href: RELEASES + p.file })),
@@ -106,10 +112,10 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
               </ul>
             </>
           ) : null}
-          {s.id === "linux" || (s.id === "mac" && macVpnDownloadUrl()) ? (
+          {vpnAlone[s.id] ? (
             <p className="soft mt-5">
               You only want the VPN, and share nothing?{" "}
-              <ButtonLink look="word" href={s.id === "linux" ? LINUX_PAGE : `/vpn#${MAC_STEPS}`} about={`for ${s.label}`}>
+              <ButtonLink look="word" href={vpnAlone[s.id]} about={`for ${s.label}`}>
                 There is a small package for that
               </ButtonLink>
             </p>

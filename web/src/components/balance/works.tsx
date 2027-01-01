@@ -5,9 +5,9 @@ import * as React from "react";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
 import { useHere } from "@/lib/use-here";
-import { LINUX_PAGE, MAC_STEPS, type Here } from "@/lib/vpn";
+import { all, LINUX_PAGE, MAC_STEPS, WINDOWS_STEPS, type Here } from "@/lib/vpn";
 
-type Name = "Mac" | "Linux" | "iPhone";
+type Name = "Mac" | "Windows" | "Linux" | "iPhone";
 /** Something that can use a month today. `here`: it is what stands in front of somebody. */
 export interface Works {
   name: Name;
@@ -19,7 +19,7 @@ interface Words {
   here: string;
   /** How somebody gets the VPN there, said before he pays. */
   before: string;
-  /** What he does there with the code. For the Mac in the words of its menu (installer/macos/statusbar, Panel.swift). */
+  /** What he does there with the code. For the Mac and Windows in the words of their panel (Panel.swift, vpn/app/panel). */
   after: string;
   way: [word: string, href: string];
 }
@@ -30,6 +30,13 @@ const WORDS: Record<Name, Words> = {
     before: "For everybody, at once.",
     after: "Click the sign of ioGrid at the top of the screen, and choose “I have a month on another device”. Paste the code.",
     way: ["Get the app", `/vpn#${MAC_STEPS}`],
+  },
+  Windows: {
+    os: "win",
+    here: "This Windows PC",
+    before: "For everybody, at once.",
+    after: "Click the sign of ioGrid beside the clock, and choose “I have a month on another device”. Paste the code.",
+    way: ["Get the app", `/vpn#${WINDOWS_STEPS}`],
   },
   Linux: {
     os: "linux",
@@ -47,11 +54,11 @@ const WORDS: Record<Name, Words> = {
   },
 };
 
-/** Where a month works today: first what is in front of somebody, then what everybody gets at once. `mac`: a Mac can use one. */
-export function useWorks(mac: boolean, guess: Here | null): Works[] {
+/** Where a month works today: first what is in front of somebody, then what everybody gets at once. `mac`, `windows`: one can be used there. */
+export function useWorks({ mac, windows }: { mac: boolean; windows: boolean }, guess: Here | null): Works[] {
   const here = useHere(guess);
-  return (["Mac", "Linux", "iPhone"] as const)
-    .filter((name) => mac || name !== "Mac")
+  return (["Mac", "Windows", "Linux", "iPhone"] as const)
+    .filter((name) => (mac || name !== "Mac") && (windows || name !== "Windows"))
     .map((name) => ({ name, here: name === here }))
     .sort((a, b) => Number(b.here) - Number(a.here));
 }
@@ -63,7 +70,7 @@ const Each = ({ works, say }: { works: Works[]; say: "before" | "after" }) => (
       const [word, href] = words.way;
       return (
         <Row key={name} picture={<Device os={words.os} />} title={here ? words.here : name} more={words[say]}>
-          <ButtonLink look="word" href={href} about={`for ${name === "Linux" ? name : `the ${name}`}`}>
+          <ButtonLink look="word" href={href} about={`for ${name === "Mac" || name === "iPhone" ? `the ${name}` : name}`}>
             {word}
           </ButtonLink>
         </Row>
@@ -72,18 +79,20 @@ const Each = ({ works, say }: { works: Works[]; say: "before" | "after" }) => (
   </Rows>
 );
 
+const on = (works: Works[], name: Name) => works.some((w) => w.name === name);
+
 /** Stands before somebody takes a code, and before he buys GRID for it. */
 export const WorksToday = ({ works }: { works: Works[] }) => (
   <div className="mb-4" data-testid="today">
     <h2 className="h3">Where it works today</h2>
     <Each works={works} say="before" />
-    <p className="soft small mt-2">Not on {works.some(({ name }) => name === "Mac") ? "" : "the Mac, "}Windows and Android yet.</p>
+    <p className="soft small mt-2">Not on {all([!on(works, "Mac") && "the Mac", !on(works, "Windows") && "Windows", "Android"])} yet.</p>
   </div>
 );
 
 /** The same in one sentence, beside the button that pays. */
 export const worksOn = (works: Works[]) =>
-  `It works today on ${works.some(({ name }) => name === "Mac") ? "the Mac and on " : ""}Linux, and on the iPhone with the ioGrid app, which is by invitation.`;
+  `It works today ${all([on(works, "Mac") && "on the Mac", on(works, "Windows") && "on Windows", "on Linux"])}, and on the iPhone with the ioGrid app, which is by invitation.`;
 
 /** What somebody does with the code, once it is paid. */
 export const UseIt = ({ works }: { works: Works[] }) => <Each works={works} say="after" />;

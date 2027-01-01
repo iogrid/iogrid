@@ -56,11 +56,11 @@ async function count(workspace: string, { code, paid }: Month): Promise<number> 
  * Buys a month of the VPN from the balance, in steps: what one gets, the code, and only when somebody has it safe the
  * button that pays. The code is in this browser before it is paid, and the same month always has the same fingerprint: so
  * a second press, a closed window or a lost answer stays one month, and its code is there. `person`: who is signed in.
- * `mac`: a Mac can use a month. `device`: what the request said is in front of him.
+ * `mac`, `windows`: a month can be used there. `device`: what the request said is in front of him.
  */
-export function BuyMonth({ person, mac, device }: { person: string; mac: boolean; device: Here | null }) {
+export function BuyMonth({ person, mac, windows, device }: { person: string; mac: boolean; windows: boolean; device: Here | null }) {
   const { id, all, error } = useWorkspace();
-  const works = useWorks(mac, device);
+  const works = useWorks({ mac, windows }, device);
   // This page has a policy of its own (src/middleware.ts), and a browser takes one only with a page that it loads. So a link
   // away from here loads the next page too, instead of changing what is in this one.
   React.useEffect(() => {
