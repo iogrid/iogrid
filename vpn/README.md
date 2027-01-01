@@ -18,10 +18,10 @@ iogrid-vpn places
 iogrid-vpn on gb-london
 iogrid-vpn off
 # The copy of the system: in /usr/local/bin others may be able to put a file.
-sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer; with --forget nothing
+sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer, without its key; with --forget nothing
 ```
 
-**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` keeps that file, and a new install goes on with it. Without the file it is a new computer. `iogrid-vpn month` asks for the code of a month that another device has paid ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)); nothing can be paid here.
+**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` leaves the number there, and a new install goes on with the month that is paid. The key and the code go, and for a later month the code is entered again: the device that paid shows it. Without the file it is a new computer. `iogrid-vpn month` asks for the code of a month that another device has paid ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)); nothing can be paid here.
 
 | While it is on | |
 |---|---|
@@ -44,7 +44,9 @@ The routes hang on the tunnel's card, and the name servers on a `scutil` that th
 
 ### A network with a page to sign in
 
-A hotel lets nobody out before they have signed in on its page, and with the firewall closed that page does not open. So when the tunnel gets no answer, the service asks at the card for the page with which macOS looks for such a network ([`signin.go`](./computer/signin.go)). Its name is asked at the name server that the network has given, not at ours. When somebody else answers in its place, the service lets go and says so: "not protected now". It looks again every five seconds and goes on by itself. Where the tunnel answers in spite of the page, nothing changes.
+A hotel lets nobody out before they have signed in on its page, and with the firewall closed that page does not open. So when the tunnel gets no answer, the service asks at the card for the page with which macOS looks for such a network ([`signin.go`](./computer/signin.go)). Its name is asked at the name server that the network has given, not at ours. When somebody else answers in its place, the service lets go and says so: "not protected now". It tries the tunnel again every 30 seconds, whatever the page says, and at once when the page is gone. So a network that always answers in the place of that page keeps the VPN away only for as long as it stops the tunnel itself. Where the tunnel answers in spite of the page, nothing changes.
+
+When the network says nothing any more, the wish stays as well: it goes on trying, more and more rarely and at least every two minutes, until the person switches it off.
 
 ### Why the routes are not two halves
 
