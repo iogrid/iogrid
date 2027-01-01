@@ -146,6 +146,49 @@ func TestTheOwnersOwnDevicesAndAGuestDoNotDisturbEachOther(t *testing.T) {
 }
 
 // Whatever ends a guest ends it at once, at both ends, and it does not come in again.
+func TestAHomeMayBeThereForGuestsAlone(t *testing.T) {
+	w, guests := guestWorld(t, nil)
+	_, own := w.device("ann", "phone", 2)
+	home := w.end("home:pc-1:ann", `{"t":"home","v":1,"key":"`+testKey(9)+`","takes":5,"only_guests":true}`)
+	home.next("welcome")
+	device := w.end(own, asDevice)
+	if welcome := device.next("welcome"); len(*welcome.Homes) != 0 {
+		t.Errorf("the owner's phone sees %+v", *welcome.Homes)
+	}
+	for _, ask := range []string{`{"t":"connect"}`, `{"t":"connect","home":"pc-1"}`} {
+		device.say(ask)
+		if no := device.next("no"); no.Why != "home_away" {
+			t.Errorf("%+v", no)
+		}
+	}
+	session, credential, _ := w.guest(guests, 1)
+	guest := w.end(credential, asDevice)
+	guest.say(`{"t":"connect"}`)
+	if meet := home.next("meet"); meet.Device != session {
+		t.Errorf("%+v", meet)
+	}
+
+	// The owner's other yes, and its no: the guest notices neither.
+	home.say(`{"t":"takes","takes":5}`)
+	if now := device.next("homes"); len(*now.Homes) != 1 {
+		t.Errorf("%+v", *now.Homes)
+	}
+	device.say(`{"t":"connect"}`)
+	if meet := home.next("meet"); meet.Guest {
+		t.Errorf("%+v", meet)
+	}
+	to := device.next("meet").Conn
+	home.say(`{"t":"takes","takes":5,"only_guests":true}`)
+	if now := device.next("homes"); len(*now.Homes) != 0 {
+		t.Errorf("%+v", *now.Homes)
+	}
+	device.packets(to, "late")
+	guest.packets(guest.next("meet").Conn, "out")
+	if got := home.binary(5 * time.Second); got != "out" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestAGuestWhoseConnectionIsOverIsOut(t *testing.T) {
 	w, guests := guestWorld(t, nil)
 	home := w.shares("pc-1", "ann", 9, 5)

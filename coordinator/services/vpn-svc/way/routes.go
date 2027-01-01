@@ -55,10 +55,12 @@ type words struct {
 	Why    string `json:"why,omitempty"`
 	Direct *bool  `json:"direct,omitempty"`
 
-	// Guests: whom a home may have let in; Guest: this one is a guest; Takes: how many a home lets in now.
-	Guests *[]string `json:"guests,omitempty"`
-	Guest  bool      `json:"guest,omitempty"`
-	Takes  int       `json:"takes,omitempty"`
+	// Guests: whom a home may have let in; Guest: this one is a guest; Takes: how many a home lets in now; OnlyGuests: it
+	// is not there for its owner's own devices.
+	Guests     *[]string `json:"guests,omitempty"`
+	Guest      bool      `json:"guest,omitempty"`
+	Takes      int       `json:"takes,omitempty"`
+	OnlyGuests bool      `json:"only_guests,omitempty"`
 }
 
 type homeHere struct {
@@ -208,7 +210,7 @@ func (l *line) hello(ctx context.Context) error {
 		if l.key, err = key(said.Key); err != nil {
 			return err
 		}
-		l.wants = min(max(said.Takes, 0), mostTakes)
+		l.wants, l.onlyGuests = min(max(said.Takes, 0), mostTakes), said.OnlyGuests
 	}
 	if said.T != want {
 		return fmt.Errorf("way: it is a %s and says %q", want, said.T)
@@ -243,6 +245,7 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 		if said.T == "stopped" {
 			h.homeStopped(ctx, l)
 		} else {
+			h.ownDevices(l, !said.OnlyGuests)
 			h.homeTakes(ctx, l, said.Takes)
 		}
 	case said.T == "no" && l.home:

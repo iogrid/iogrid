@@ -104,6 +104,7 @@ type line struct {
 	// how many it gets, whom it may have let in, for whom a place is kept, and whether the last ones could reach it only
 	// through us.
 	wants, noes, takes int
+	onlyGuests         bool // not for its owner's own devices
 	guests             []string
 	expected           map[string]time.Time
 	byUs               bool
@@ -528,7 +529,7 @@ func (h *Hub) introduce(device *line, home string) {
 		if home != "" && home != device.calls(l) {
 			continue
 		}
-		if device.through == "" && l.account != device.account || device.through != "" && !device.sees(l) {
+		if device.through == "" && (l.account != device.account || l.onlyGuests) || device.through != "" && !device.sees(l) {
 			continue
 		}
 		if l.barred {

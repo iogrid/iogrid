@@ -42,7 +42,7 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 
 | `t` | From | Fields | Meaning |
 |---|---|---|---|
-| `home` | home | `v` = 1, `key`, `version`, `takes` | Its first words. `key` is its public WireGuard key. `takes`: how many guests it lets in now (section 7); none when it does not say so |
+| `home` | home | `v` = 1, `key`, `version`, `takes`, `only_guests` | Its first words. `key` is its public WireGuard key. `takes`: how many guests it lets in now (section 7); none when it does not say so. `only_guests`: its owner has not said yes to the own devices, and they do not see this home |
 | `device` | device, guest | `v` = 1 | Its first words |
 | `welcome` | us | `stun`; to a home `devices`, `guests` and perhaps `why`, to a device `homes` | `devices`, `guests`: the ids of all that may come in; whoever is not among them is out at once, also directly. `why` = `not_offered`: this home is brought to nobody, because of where it stands. It may come again at any time. `homes`: `[{"id","line"}]`, the computers that are here; `line` is another number for each new line of that computer |
 | `homes` | us → device | `homes` | It has changed |
@@ -52,7 +52,7 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 | `no` | home | `conn`, `why` | It does not let this one in |
 | `way` | home | `conn`, `direct` | For the owner's page |
 | `removed` | us → home | `device` | Its owner has removed it, or the connection of this guest is over: end all of it |
-| `takes` | home | `takes` | So many guests from now on. Without it, or 0: none, and those who are there are out |
+| `takes` | home | `takes`, `only_guests` | So many guests from now on, and whether only they. Without `takes`, or 0: none, and those who are there are out |
 | `stop` | us → home | | The owner has said no to guests on our website. The home ends them, writes the no down and says `stopped` |
 | `stopped` | home | | It is written down. Until then a `takes` does not count |
 | `gone` | us | `conn`, `why` = `removed` | This introduction has ended |

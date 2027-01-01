@@ -98,7 +98,7 @@ func (l *line) sees(home *line) bool {
 	if l.through != "" {
 		return l.through == home.id && home.takes > 0
 	}
-	return l.account == home.account
+	return l.account == home.account && !home.onlyGuests
 }
 
 // calls is how a device or a guest names a home. A guest never learns which computer it is.
@@ -183,6 +183,18 @@ func (h *Hub) guestsAt(home *line) int {
 	}
 	maps.DeleteFunc(home.expected, func(_ string, at time.Time) bool { return time.Since(at) > arrives })
 	return n + len(home.expected)
+}
+
+// ownDevices: a home says whether it is there for its owner's own devices. That is another yes than the one to guests.
+func (h *Hub) ownDevices(l *line, yes bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if l.onlyGuests == !yes || h.homes[l.id] != l {
+		return
+	}
+	l.onlyGuests = !yes
+	maps.DeleteFunc(h.meetings, func(_ uint32, m *meeting) bool { return m.home == l && m.device.through == "" })
+	h.tellHomes(l.account)
 }
 
 // homeTakes: a home says how many guests it lets in from now on. 0 ends all that are there.
