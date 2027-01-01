@@ -2,8 +2,8 @@
 #
 #   iwr -useb https://iogrid.org/install/vpn-win | iex
 #
-# It gets the same .msi as a person who clicks, compares its checksum and installs it without a question of its own. A VPN
-# that is on goes on. Options: IOGRID_VERSION and IOGRID_RELEASE_URL, as for install.ps1.
+# It gets the same .msi as a person who clicks, compares its checksum and installs it without a question of its own; Windows
+# asks for the permission. A VPN that is on goes on. Options: IOGRID_VERSION and IOGRID_RELEASE_URL, as for install.ps1.
 #
 # Plain ASCII and no "exit": the text runs inside the window of a person, in Windows PowerShell 5.1 too.
 
@@ -26,22 +26,12 @@ function Install-IogridVpn {
         throw 'Update ioGrid first. The one on this computer is an older version, which would have no internet while the VPN is on: iwr -useb https://iogrid.org/install/win | iex'
     }
 
+    # Never a new PowerShell with this line in its command line: Microsoft Defender stops that.
     $user = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-    if (-not $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Say 'Windows asks for your permission now, because all of the internet of this computer goes through the VPN while it is on.'
-        $lines = @(Get-ChildItem Env:IOGRID_* | ForEach-Object { "`$env:$($_.Name)='$($_.Value -replace "'", "''")'" })
-        $source = if ($PSCommandPath) { "& '$($PSCommandPath -replace "'", "''")'" } else { 'iwr -useb https://iogrid.org/install/vpn-win | iex' }
-        $lines += "`$ends = 0; try { $source } catch { Write-Host `$_ -ForegroundColor Red; `$ends = 1 }"
-        $lines += "Read-Host 'Press Enter to close this window'; exit `$ends"
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lines -join "`n"))
-        $window = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
-        if ($window.ExitCode -ne 0) { throw 'The VPN was not installed. The other window said why.' }
-        Say 'Done.'
-        return
-    }
-
-    # Only administrators write here, so nobody puts another file there after its checksum was compared.
-    $beside = Join-Path $programs "ioGrid VPN.$([Guid]::NewGuid())"
+    $isAdmin = $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    # An administrator gets a folder that only administrators write to, so nobody puts another file there after its checksum
+    # was compared. Anybody else has the package in a folder of his own, as one from his browser.
+    $beside = Join-Path $(if ($isAdmin) { $programs } else { [IO.Path]::GetTempPath() }) "ioGrid VPN.$([Guid]::NewGuid())"
     New-Item -ItemType Directory $beside | Out-Null
     try {
         $name = 'iogrid-vpn-windows-x64.msi'
@@ -66,8 +56,10 @@ function Install-IogridVpn {
             Start-Sleep -Seconds 3
         }
         Say 'Installing'
-        $log = Join-Path $env:TEMP 'iogrid-vpn-install.log'
-        $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', "`"$log`""
+        if (-not $isAdmin) { Say 'Windows asks for your permission now, because all of the internet of this computer goes through the VPN while it is on.' }
+        $log = Join-Path ([IO.Path]::GetTempPath()) 'iogrid-vpn-install.log'
+        $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "`"$msi`"", $(if ($isAdmin) { '/qn' } else { '/passive' }), '/l*v', "`"$log`""
+        if ($run.ExitCode -in 1602, 1625) { throw 'Windows did not get the permission, so nothing was changed.' }
         # 3010 and 1641: a file goes only at the next start of the computer.
         if (0, 3010, 1641 -notcontains $run.ExitCode) {
             throw "Windows Installer has stopped with $($run.ExitCode), and everything is as it was before. What it did is in $log"

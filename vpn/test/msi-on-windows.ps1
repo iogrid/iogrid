@@ -114,27 +114,11 @@ $site = Start-Job -ArgumentList "$dir\site", "$from/" -ScriptBlock {
     }
 }
 $env:IOGRID_RELEASE_URL = $from
-# As a person types it into a window that is open. In the command line of a new process a scanner for viruses may refuse the
-# same words, and Windows PowerShell then hides the refusal and runs something else.
+# As a person types it into a window that is open. In the command line of a new process Microsoft Defender calls the same words
+# a trojan (Commando.C!ml), not each time, and Windows PowerShell hides that and runs something else.
 Set-Content "$dir\line.ps1" "iwr -useb $from/vpn-win | iex" -Encoding Ascii
 function Line_ { InShell '-File', "$dir\line.ps1" }
-# What a program hears that starts it that way, as the button "Update ioGrid" does.
-function Order($when) {
-    $s = Get-MpComputerStatus -ErrorAction SilentlyContinue; $began = Get-Date
-    Say "LOOK Defender ${when}: live $($s.RealTimeProtectionEnabled), its list of $($s.AntivirusSignatureLastUpdated)"
-    foreach ($words in "iwr -useb $from/updated | iex", 'exit 0; iwr -useb https://iogrid.org/install/win | iex') {
-        $i = New-Object Diagnostics.ProcessStartInfo $shell, "-NoProfile -ExecutionPolicy Bypass -Command `"$words`""
-        $i.UseShellExecute = $false
-        $said = try { $p = [Diagnostics.Process]::Start($i); $p.WaitForExit(); "starts, and ends with $($p.ExitCode)" } catch { "does not start: $($_.Exception.GetBaseException().Message)" }
-        Say "LOOK '$words' $said"
-    }
-    Start-Sleep 3
-    Show (Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $began; Id = 1006, 1007, 1116, 1117, 1121 } -ErrorAction SilentlyContinue |
-            ForEach-Object { "$($_.Id) $(($_.Message -replace '\s+', ' ') -replace '^(.{900}).*', '$1')" })
-    Remove-Item "$dir\updated.txt" -ErrorAction SilentlyContinue
-}
 Start-Sleep 3
-Order 'as Windows came'
 Offer $old ('0' * 64)
 $r = Line_
 Check 'a wrong checksum: nothing is installed' ($r.code -ne 0 -and "$($r.lines)" -match 'checksum is wrong' -and (NothingLeft)); Show $r.lines
@@ -189,9 +173,14 @@ Copy-Item $newer "$dir\warning.msi"
 Stage 'msi-warning' 150 "$dir\warning.msi"
 Check 'nothing is installed by that' (NothingLeft)
 OldIogrid
-Stage 'msi-old' 200 $newer
+Stage 'msi-old' 250 $newer
 Check 'nothing is installed by that either' (NothingLeft)
 Remove-Item $iogrid -Recurse
+Offer $newer
+Stage 'line' 300
+Check 'the line installs, and Windows Installer asks for the permission' ((Version_) -eq '0.0.2')
+Check 'taken away' ((Msi /x $newer 'FORGET=1') -in 0, 3010)
+Check 'nothing is left of it' (NothingLeft)
 Stage 'msi-first' 400 $old
 Check 'the older one' ((Version_) -eq '0.0.1')
 Show (& $vpn on 2>&1); Check 'on' (Until 'on' 60)
@@ -202,9 +191,10 @@ Stage 'msi-away' 300 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
 Check 'the own internet is back' ((Seen).ip -eq $at.ip)
-Show (Update-MpSignature 2>&1)
-Order 'with its newest list'
 Stop-Job $site; Remove-Job $site -Force
+$kept = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1006, 1007, 1116, 1117, 1121 } -ErrorAction SilentlyContinue)
+Check 'Microsoft Defender has found nothing in all of that' (-not $kept)
+Show ($kept | ForEach-Object { "$($_.Id) $(($_.Message -replace '\s+', ' ') -replace '^(.{700}).*', '$1')" })
 
 Part 'pictures'
 Pictures

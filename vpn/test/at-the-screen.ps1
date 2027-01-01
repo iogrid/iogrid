@@ -172,7 +172,20 @@ function Front { ((All (Of ([Hand]::GetForegroundWindow())) | ForEach-Object { $
 # The letter between "Don" and "t" is not the one of the keyboard.
 function InFront($name) { Press (All (Of ([Hand]::GetForegroundWindow())) | Where-Object { $_.Current.Name -like $name.Replace("'", '?') -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1) | Out-Null }
 function Words { ((Seen_ | ForEach-Object { $_.Current.Name }) -join ' | ') }
-function Page($words, $seconds) { [bool](Within $seconds { (Words) -like "*$words*" }) }
+# A click at its title brings it before the panel, which may lie over its buttons.
+function Page($words, $seconds) {
+    if (-not (Within $seconds { (Words) -like "*$words*" })) { return $false }
+    $b = [Hand]::Frame((Page_)); [Hand]::Click($b.Left + 60, $b.Top + 14, $false); $true
+}
+function Keys($keys) { [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 700 }
+# A window of PowerShell in front, and the line pasted into it.
+function Paste($line) {
+    $h = Within 40 { $w = [Hand]::GetForegroundWindow(); if ((Front) -cmatch 'Windows PowerShell|powershell\.exe') { $w } } # "Open PowerShell" is in the installer too
+    if (-not $h) { Note "LOOK no PowerShell came, in front lies: $(Front)"; return }
+    Start-Sleep 4; [Windows.Forms.Clipboard]::SetText($line)
+    Keys '^v'; Keys '{ENTER}'
+    $h
+}
 function Button($name) { Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -eq $name -and $_.Current.IsEnabled } | Select-Object -First 1 }) }
 function Open_($more = '') { Start-Process msiexec.exe "/i `"$Package`" $more" }
 function App_ { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }) }
@@ -339,16 +352,29 @@ switch ($Stage) {
         } else { [Windows.Forms.SendKeys]::SendWait('{ESC}') }
         Check 'it is closed' ([bool](Within 10 { (Front) -notmatch 'publisher|protected' }))
     }
-    'msi-old' { # the button would bring the real ioGrid, so its command gets another address
+    'line' { # a person who is an administrator, in a window without the rights of one
+        Start-Process powershell.exe '-NoExit'
+        $h = Paste "`$env:IOGRID_RELEASE_URL='http://127.0.0.1:8765'; iwr -useb http://127.0.0.1:8765/vpn-win | iex"
+        Check 'its sign comes' ([bool](Within 150 { (App_).Count -eq 1 }))
+        Start-Sleep 5; if ($h) { PictureOf 'line' $h }
+        Check 'the VPN is off' ((State) -eq 'off')
+        Check 'it leaves no file of its own' (-not (Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'ioGrid VPN.*'))
+        Keys 'exit{ENTER}'
+    }
+    'msi-old' { # the line would bring the real ioGrid, so it gets another address
         Open_ 'UPDATECOMMAND="iwr -useb http://127.0.0.1:8765/updated | iex"'
         Check 'beside an older ioGrid: "Update ioGrid first"' (Page 'Update ioGrid first' 60)
         Say "its words: $(Words)"
+        [Windows.Forms.Clipboard]::Clear(); Keys '^c'; $line = [Windows.Forms.Clipboard]::GetText()
         PictureOf 'msi-old' (Page_)
-        Button 'Update ioGrid' | Out-Null
-        Check 'its button opens the window that updates' ([bool](Within 40 { Test-Path "$dir\updated.txt" }))
-        Check 'and the installer is closed' ([bool](Within 20 { -not (Page_) }))
-        $h = [Hand]::GetForegroundWindow(); Say "LOOK what lies in front then: $(Front)"; PictureOf 'msi-old-after' $h
-        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*8765/updated*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        Check "the line is marked, and to copy: '$line'" ($line -eq 'iwr -useb http://127.0.0.1:8765/updated | iex')
+        Button 'Open PowerShell' | Out-Null
+        $h = Paste $line; if ($h) { PictureOf 'msi-old-powershell' $h }
+        Check 'the line does it' ([bool](Within 40 { Test-Path "$dir\updated.txt" }))
+        Keys 'exit{ENTER}'
+        Check 'the page is still there' (Page 'Update ioGrid first' 10)
+        Button 'Close' | Out-Null
+        Check 'and closes without another one' ([bool](Within 20 { -not (Page_) }))
     }
     'msi-first' {
         Open_

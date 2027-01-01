@@ -1016,9 +1016,19 @@ func TestTheSocket(t *testing.T) {
 	w.end()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() { _ = w.engine.Serve(ctx, w.client.Socket) }()
-	time.Sleep(100 * time.Millisecond)
-	if _, err := w.client.Status(ctx); !errors.Is(err, NotAllowed) {
+	go func() {
+		for ctx.Err() == nil { // on Windows the name is free when the last connection of the one before has closed
+			if err := w.engine.Serve(ctx, w.client.Socket); err != nil {
+				w.engine.log.Print("not yet: ", err)
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}()
+	_, err = w.client.Status(ctx)
+	for end := time.Now().Add(5 * time.Second); errors.Is(err, ErrNoService) && time.Now().Before(end); _, err = w.client.Status(ctx) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !errors.Is(err, NotAllowed) {
 		t.Error("somebody else may ask:", err)
 	}
 	if _, err := w.client.On(ctx, "de-frankfurt"); !errors.Is(err, NotAllowed) {

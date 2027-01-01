@@ -68,7 +68,7 @@ function People {
     $word
 }
 function Pictures($room = 620KB) {
-    Get-ChildItem "$dir\pictures\*.jpg" | Sort-Object LastWriteTime | ForEach-Object {
+    Get-ChildItem "$dir\pictures\*.jpg" | Sort-Object { $_.Name -like 'wrong-*' }, LastWriteTime | ForEach-Object {
         $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
         if ($text.Length -gt $room) { Write-Output "NOT SHOWN $($_.Name): $($text.Length)"; return }
         $room -= $text.Length

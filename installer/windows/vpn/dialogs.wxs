@@ -35,7 +35,7 @@
                 <Control Id="Title" Type="Text" X="15" Y="6" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
                          Text="{\WixUI_Font_Title}ioGrid VPN"/>
                 <Control Id="Under" Type="Text" X="15" Y="22" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
-                         Text="Pick a place in the world, and websites meet you there. 2 GB are free every month."/>
+                         Text="Pick a place, and websites meet you there. 2 GB a month are free."/>
                 <Control Id="Words" Type="ScrollableText" X="15" Y="54" Width="340" Height="150" Sunken="yes" TabSkip="no">
                     <Text SourceFile="words.rtf"/>
                 </Control>
@@ -45,10 +45,11 @@
             </Dialog>
 
             <Dialog Id="OldDlg" Width="370" Height="270" Title="[ProductName]">
-                <Control Id="Update" Type="PushButton" X="212" Y="243" Width="84" Height="17" Default="yes" Text="&amp;Update ioGrid">
+                <!-- First, so that Windows marks the whole line already when the page opens. -->
+                <Control Id="Command" Type="Edit" X="15" Y="130" Width="340" Height="16" Property="UPDATECOMMAND"/>
+                <Control Id="Update" Type="PushButton" X="204" Y="243" Width="92" Height="17" Default="yes" Text="Open &amp;PowerShell">
                     <Publish Property="POWERSHELL" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" Order="1"/>
-                    <Publish Event="DoAction" Value="UpdateIogrid" Order="2"/>
-                    <Publish Event="EndDialog" Value="Exit" Order="3"/>
+                    <Publish Event="DoAction" Value="OpenPowerShell" Order="2"/>
                 </Control>
                 <Control Id="Close" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Close">
                     <Publish Event="EndDialog" Value="Exit"/>
@@ -59,10 +60,10 @@
                          Text="{\WixUI_Font_Title}Update ioGrid first"/>
                 <Control Id="Why" Type="Text" X="15" Y="60" Width="340" Height="40" NoPrefix="yes"
                          Text="ioGrid on this computer is an older version. It would have no internet while the VPN is on, and could not earn in that time."/>
-                <Control Id="How" Type="Text" X="15" Y="104" Width="340" Height="40" NoPrefix="yes"
-                         Text="&quot;Update ioGrid&quot; opens a window that does it, and Windows asks for your permission there. When it has finished, open this installer once more."/>
-                <Control Id="Or" Type="Text" X="15" Y="152" Width="340" Height="12" NoPrefix="yes" Text="By hand, in PowerShell:"/>
-                <Control Id="Command" Type="Edit" X="15" Y="166" Width="340" Height="16" Property="UPDATECOMMAND"/>
+                <Control Id="How" Type="Text" X="15" Y="100" Width="340" Height="24" NoPrefix="yes"
+                         Text="Copy this line, click &quot;Open PowerShell&quot;, paste the line there and press Enter. Windows asks for your permission."/>
+                <Control Id="Then" Type="Text" X="15" Y="156" Width="340" Height="24" NoPrefix="yes"
+                         Text="When it has finished, close this window and open the installer of the VPN once more."/>
                 <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
             </Dialog>
             <Property Id="UPDATECOMMAND" Value="iwr -useb https://iogrid.org/install/win | iex"/>
@@ -124,6 +125,8 @@
             <ProgressText Action="TakeVpn" Message="Switching the VPN off and taking it away"/>
 
             <InstallUISequence>
+                <!-- "It was interrupted" is for an installation alone. -->
+                <Show Dialog="UserExit" OnExit="cancel" Condition="NOT Installed AND NOT (IOGRIDD AND NOT IOGRIDD_BESIDE_VPN)"/>
                 <Show Dialog="OldDlg" Before="LaunchConditions" Condition="NOT Installed AND IOGRIDD AND NOT IOGRIDD_BESIDE_VPN"/>
                 <Show Dialog="StartDlg" Before="ProgressDlg" Condition="NOT Installed"/>
                 <Show Dialog="ThereDlg" Before="StartDlg" Condition="Installed AND NOT RESUME AND NOT Preselected"/>
@@ -135,10 +138,10 @@
         </UI>
         <UIRef Id="WixUI_Common"/>
 
-        <!-- Both as the person who sits there. The command asks for the rights itself. Its page comes before Windows Installer
-             knows any folder (error 2732 for an action with Directory), so its program stands in a property. -->
-        <CustomAction Id="UpdateIogrid" Property="POWERSHELL" Impersonate="yes" Return="asyncNoWait"
-                      ExeCommand="-NoProfile -NoExit -ExecutionPolicy Bypass -Command &quot;[UPDATECOMMAND]&quot;"/>
+        <!-- Both as the person who sits there. The page of PowerShell comes before Windows Installer knows any folder (error 2732 for
+             an action with Directory), so its program stands in a property. And it opens without the line: Microsoft Defender
+             stops a program that starts PowerShell with "iwr ... | iex". -->
+        <CustomAction Id="OpenPowerShell" Property="POWERSHELL" ExeCommand="-NoExit" Impersonate="yes" Return="asyncNoWait"/>
         <CustomAction Id="OpenSwitch" Directory="INSTALLDIR" Impersonate="yes" Return="asyncNoWait"
                       ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot;"/>
     </Fragment>
