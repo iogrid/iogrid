@@ -36,6 +36,14 @@ put_in() { # <version>
     sleep 4; pic "way-$1-$n"
   done
 }
+# The number of the phone, read on the page "Protection" as its owner reads it. It is never printed.
+number() {
+  hand tap Protection >/dev/null; sleep 2
+  for _ in 1 2 3 4; do inside 'input swipe 540 1900 540 500 200'; sleep 1; done
+  hand tap Show >/dev/null; sleep 1
+  words 2000 | grep -oE 'Your number \| ([0-9]{4} ){3}[0-9]{4}'
+  inside 'input keyevent KEYCODE_BACK'; sleep 1
+}
 refuses() { adb install -r "$1" 2>&1 | grep -oE "INSTALL_FAILED_[A-Z_]+|Success" | head -1; }
 
 iogrid-phone start --width 1080 --height 2400 --dpi 420 || exit 1
@@ -55,18 +63,18 @@ put_in 1.0; pic 2-installed; words 300
 is 1.0 "$(version)" "installed"
 inside "pm grant $app android.permission.POST_NOTIFICATIONS; appops set $app ACTIVATE_VPN allow; logcat -c"
 front 5; words; hand tap Start; sleep 3
-hand tap Protection; sleep 2; inside 'input swipe 540 1900 540 500 200'; sleep 2; words 900; pic 3-number; inside 'input keyevent KEYCODE_BACK'; sleep 1
+mine=$(number); [ -n "$mine" ] || { echo "BAD: no number"; bad=$((bad + 1)); }
 
 stand_in -I
 echo "== our page has a package of somebody else"
 page foreign.apk second.json; is nothing "$(offers)" "offered"; grep -c "GET /latest/iogrid-vpn.apk" stand-in.log
 is INSTALL_FAILED_UPDATE_INCOMPATIBLE "$(refuses foreign.apk)" "Android on the foreign one"
 echo "== the next version"
-page second.apk second.json; is "Version 1.1 is here" "$(offers)" "offered"; pic 4-newer
+page second.apk second.json; is "Version 1.1 is here" "$(offers)" "offered"; pic 3-newer
 put_in 1.1; is 1.1 "$(version)" "installed"
 echo "== our key was stolen, and the next one has taken its place"
 page changed.apk changed.json; is "Version 1.2 is here" "$(offers)" "offered"
-put_in 1.2; is 1.2 "$(version)" "installed"; pic 5-changed
+put_in 1.2; is 1.2 "$(version)" "installed"; pic 4-changed
 inside "dumpsys package $app" | grep -iE "signatures|signing" | head -5
 echo "== the thief has signed a newer one"
 page thief.apk thief.json; is nothing "$(offers)" "offered"; grep -c "GET /latest/iogrid-vpn.apk" stand-in.log
@@ -75,8 +83,8 @@ is 1.2 "$(version)" "still there"
 stand_in -D
 echo "== and it is the same phone as before, and connects"
 tomorrow; words
-hand tap Protection; sleep 2; inside 'input swipe 540 1900 540 500 200'; sleep 2; words 900; pic 6-number; inside 'input keyevent KEYCODE_BACK'; sleep 1
-hand tap Connect; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; words 160 | grep -q "You are in" && break; done; words 300; pic 7-on
+is yes "$([ "$(number)" = "$mine" ] && echo yes || echo no)" "the number of before"
+hand tap Connect; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; words 160 | grep -q "You are in" && break; done; words 300; pic 5-on
 is yes "$(words 160 | grep -q "You are in" && echo yes || echo no)" "connected"
 inside "logcat -d -v time" 2>/dev/null >out/log-end.txt
 grep -E "FATAL|AndroidRuntime: |PackageInstaller|PackageManager.*$app" out/log-end.txt | tail -30 | cut -c1-230 | short
