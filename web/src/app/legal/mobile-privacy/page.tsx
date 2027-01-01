@@ -81,9 +81,9 @@ export default function MobilePrivacyPage() {
 
       <h2>GRID, on the iPhone</h2>
       <p>
-        The app for Android has no sign-in and no balance. On an iPhone you can open your balance with your mail address
-        and a code. That is your ioGrid account, and what we keep for
-        it is on our page about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
+        The app for Android has no sign-in and no balance. On an iPhone you sign in with your mail address and a code when
+        you want to see your balance. That is your ioGrid account, and what we keep for it is on our page
+        about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
         month of the VPN with GRID, the app makes up a random word for it and hands that in under your number: our books say
         that a month was sold and not to which number.
       </p>

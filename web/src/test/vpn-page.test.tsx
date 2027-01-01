@@ -172,6 +172,7 @@ describe("the app for Android", () => {
     vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", APK);
     expect(hero(await open())).toHaveTextContent("For the Mac, Android and Linux, and for the iPhone by invitation.");
     expect(generateMetadata().description).toContain("on the iPhone by invitation, on the Mac and on Android as a download, on Linux");
+    expect(await open()).toHaveTextContent("use it on the iPhone, the Mac, Android and Linux with one code.");
     const today = renderToStaticMarkup(<TodayPage />);
     expect(today).toContain("The VPN on your iPhone, Mac, Android phone and Linux");
     expect(today).toContain("The VPN on a Mac, an Android phone and Linux is open for everybody");

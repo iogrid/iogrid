@@ -7,6 +7,7 @@ import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
 import { androidVpnDownloadUrl, apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
 import { whoIsHere } from "@/lib/has-session";
+import { listed } from "@/lib/machine";
 import { deviceOf, LINUX_PAGE, LINUX_STEPS, WHO_SEES_WHAT } from "@/lib/vpn";
 import { AndroidSteps } from "@/outside/android-steps";
 import { Shot } from "@/outside/cards";
@@ -40,6 +41,7 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
   const mac = macVpnDownloadUrl();
   const android = androidVpnDownloadUrl();
   const device = deviceOf((await headers()).get("user-agent") ?? "");
+  const withMonth = listed(["the iPhone", mac && MAC_USES_MONTH ? "the Mac" : "", android && "Android", "Linux"].filter(Boolean));
   const linux = device === "Linux" || (await searchParams).on === "linux";
   // Who is signed in is invited already: for the iPhone he asks for the app.
   const asks = (await whoIsHere()) ? "Ask for the app" : "Ask for an invitation";
@@ -150,7 +152,7 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
             <Row title={`${VPN.freeGB} GB a month are free`} more="On each of your devices." />
             <Row
               title="One paid month counts for five devices"
-              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app, and use it on ${mac && MAC_USES_MONTH ? "the iPhone, the Mac and Linux" : "the iPhone and Linux"} with one code. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
+              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app, and use it on ${withMonth} with one code. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
             >
               <ButtonLink plain look="line" small href="/balance/vpn">
                 Buy a month

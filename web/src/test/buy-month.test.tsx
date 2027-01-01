@@ -115,10 +115,10 @@ afterEach(() => {
   for (const f of [sent, copied, signedOut]) f.mockReset();
 });
 
-const open = (mac = false, person = PERSON, device: Here | null = null) =>
+const open = (Mac = false, person = PERSON, device: Here | null = null, Android = false) =>
   render(
     <WalletProvider>
-      <BuyMonth person={person} mac={mac} device={device} />
+      <BuyMonth person={person} uses={{ Mac, Android }} device={device} />
     </WalletProvider>,
   );
 const press = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
@@ -554,13 +554,18 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     let one = open();
     before(await screen.findByRole("button", { name: "Get my code" }));
     expect(places()).toEqual(["Linux", "iPhone"]);
-    expect(screen.getByTestId("today")).toHaveTextContent("Not on the Mac, Windows and Android yet.");
+    expect(screen.getByTestId("today")).toHaveTextContent("Not on the Mac, Android and Windows yet.");
     one.unmount();
     one = open(true);
     before(await screen.findByRole("button", { name: "Get my code" }));
     expect(places()).toEqual(["Mac", "Linux", "iPhone"]);
-    expect(screen.getByTestId("today")).toHaveTextContent("Not on Windows and Android yet.");
+    expect(screen.getByTestId("today")).toHaveTextContent("Not on Android and Windows yet.");
     expect(screen.getByTestId("today")).toHaveTextContent("With the ioGrid app, which is by invitation.");
+    one.unmount();
+    one = open(true, PERSON, null, true);
+    before(await screen.findByRole("button", { name: "Get my code" }));
+    expect(places()).toEqual(["Mac", "Android", "Linux", "iPhone"]);
+    expect(screen.getByTestId("today")).toHaveTextContent("Not on Windows yet.");
     one.unmount();
     has = 12n * GRID;
     open();
@@ -580,12 +585,20 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     for (const name of ["userAgent", "platform", "maxTouchPoints"]) Reflect.deleteProperty(window.navigator, name);
   });
 
+  it("says what an Android phone does with the code, once its app is there", async () => {
+    keep({ code: CODE, kept: true, paid: 1 });
+    paid.add(await paidWith(CODE, 1));
+    open(true, PERSON, "Android", true);
+    expect(await screen.findByText(/^Open ioGrid, tap what is left of your free 2 GB/)).toHaveTextContent("“I have a month on another device”. Type or paste the code.");
+    expect(screen.getByRole("link", { name: "Get the app for Android" })).toHaveAttribute("href", "/vpn#android");
+  });
+
   it("says it once more beside the button that pays", async () => {
     keep({ code: CODE, kept: true, paid: 0 });
     open(true);
     await settled();
     const works = screen.getByTestId("works");
-    expect(works).toHaveTextContent("It works today on the Mac and on Linux, and on the iPhone with the ioGrid app, which is by invitation.");
+    expect(works).toHaveTextContent("It works today on the Mac and Linux, and on the iPhone with the ioGrid app, which is by invitation.");
     expect(works.compareDocumentPosition(screen.getByRole("button", { name: /^Pay/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
