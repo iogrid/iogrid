@@ -2,7 +2,7 @@
 //! no attack and no scan may. The guard says where they may go ([`ForGuests`]), the rest of this says how often and how
 //! much. What counts for one of them counts once more for all together.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -211,6 +211,7 @@ pub struct Everybody {
     counts: RefCell<Counts>,
     /// Bytes that go to them or that they send.
     speed: RefCell<Bucket>,
+    lost: Cell<u64>,
     pub names: Rc<Semaphore>,
 }
 
@@ -224,6 +225,7 @@ impl Everybody {
         Rc::new(Self {
             counts: RefCell::new(Counts::new(&most)),
             speed: RefCell::new(Bucket::new(0.0, LEAST_RATE as f64)),
+            lost: Cell::new(0),
             names: Rc::new(Semaphore::new(NAMES_AT_ONCE)),
         })
     }
@@ -233,6 +235,7 @@ impl Everybody {
         let rate = bytes.max(LEAST_RATE) as f64;
         let mut speed = self.speed.borrow_mut();
         (speed.a_second, speed.most) = (rate, (rate / 20.0).max(16_384.0));
+        speed.left = speed.left.max(-rate);
     }
 
     /// Until when they have to wait, if they have to.
@@ -243,6 +246,20 @@ impl Everybody {
 
     pub fn went(&self, bytes: usize) {
         self.speed.borrow_mut().take(bytes as f64);
+    }
+
+    /// So much came for one of them and was thrown away. The line of this home has carried it all the same, so it
+    /// counts like the rest, but it holds the others up for a second at most.
+    pub fn lost(&self, bytes: usize) {
+        self.lost.set(self.lost.get() + bytes as u64);
+        let mut speed = self.speed.borrow_mut();
+        let least = speed.left.min(-speed.a_second);
+        speed.left = (speed.left - bytes as f64).max(least);
+    }
+
+    /// What was lost since the last time.
+    pub fn take_lost(&self) -> u64 {
+        self.lost.take()
     }
 }
 
@@ -471,6 +488,18 @@ mod tests {
             }
         }
         assert!((9_990_000..10_070_000).contains(&bytes), "{bytes}");
+        // What was lost counts too, but holds everybody up for a second at most.
+        all.lost(100_000);
+        let at = all.waits(now).unwrap();
+        assert!(
+            (SECOND / 10..SECOND / 8).contains(&(at - now)),
+            "{}",
+            at - now
+        );
+        all.lost(50_000_000);
+        let at = all.waits(now).unwrap();
+        assert!((SECOND..SECOND + 10).contains(&(at - now)), "{}", at - now);
+        assert_eq!((all.take_lost(), all.take_lost()), (50_100_000, 0));
         // Nothing is not a speed: it goes on, slowly.
         all.rate(0);
         assert!(all.waits(now + 2 * SECOND).is_none());

@@ -30,12 +30,12 @@ export const OWNER_YES_PHONES = [
  * (`means` in daemon/crates/core/src/sharing.rs): src/test/share-yes.test.ts holds them against each other.
  */
 export const shareYes = (mbits: number, gb: number) => [
-  "People whom you do not know go into the internet through this computer. Websites see the address of your home, as if somebody in your home were there.",
+  "People whom you do not know go into the internet through this computer. Websites see the address of your home, as if somebody in your home were there. So does a website that knows you by your line alone and asks for no password, as some internet companies do for their customers.",
   "They reach neither this computer nor the other devices in your home, and they can send no mail. Only what a browser and ordinary apps need goes out. The program on this computer holds that, whatever anybody sends.",
-  `Together they get at most ${mbits} Mbit/s and ${gb} GB in a month, and they go slower while somebody in your home needs the line.`,
+  `Together they get at most ${mbits} Mbit/s and ${gb} GB in a month, and they go slower while somebody in your home needs the line. If somebody on the internet sends them more than that, your line is fuller for some seconds.`,
   "The address is yours, so a question about it can come to you. Write to support@iogrid.org then: for 31 days we can say which numbers of our VPN were here at that time, and we stop whoever did wrong. Nobody writes down what they visit.",
   LINE_IS_YOURS,
-  "It runs only in the network in which you say yes, and on a laptop only on the charger. You can stop at any time, here or on the website, and it ends at once.",
+  "It runs only in the network in which you say yes, and on a laptop only on the charger. In another network it ends within 15 seconds. You can stop at any time, here or on the website, and it ends at once.",
   "You earn nothing with it. Once your home was there for a day within a week, a month of the VPN costs you nothing, once in 30 days.",
 ];
 

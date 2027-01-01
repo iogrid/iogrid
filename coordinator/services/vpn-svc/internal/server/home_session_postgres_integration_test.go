@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,12 @@ func TestPostgresAGuestStaysAtTheHomeThatWasGivenToHim(t *testing.T) {
 		t.Fatalf("%d %s %v", resp.StatusCode, body, err)
 	}
 	at := srv.URL + "/v1/vpn/sessions/" + said.ID
+	for _, url := range []string{at, srv.URL + "/v1/vpn/customers/" + customer.String() + "/sessions"} {
+		if code, answer := customerAsks(t, http.MethodGet, url, ""); code != http.StatusOK || !strings.Contains(answer, said.ID) ||
+			strings.Contains(answer, given.String()) || strings.Contains(answer, "the key of the home") {
+			t.Errorf("a guest reads %d %s", code, answer)
+		}
+	}
 	if code, answer := customerAsks(t, http.MethodPost, at+"/failover", `{"failure_reason":"none at all"}`); code != http.StatusConflict {
 		t.Errorf("failover: %d %s", code, answer)
 	}

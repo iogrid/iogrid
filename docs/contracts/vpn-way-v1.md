@@ -151,7 +151,7 @@ Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest
 
 **The credential** is for the line of section 2, for this one home and for one day, and the guest's app shows it there as a device shows its own. We keep it as a hash, in a row beside that of the connection in `vpn_sessions`, until the connection is over. One customer has three of them at the same time: a fourth ends the oldest at once, because a home has few places.
 
-**What a guest is told:** one home, whose `id` is the number of the guest's own connection. So it never learns which computer it is, nor that two guests are at the same one. `homes: []`: the home is away for a moment. `gone` with `removed`, or `401`: this connection is over, and the app asks for a new one. What it can recognise is the home's public key: it is the same for all guests and on every day.
+**What a guest is told:** one home, whose `id` is the number of the guest's own connection. So it never learns which computer it is, nor that two guests are at the same one. `GET /v1/vpn/sessions/{id}` and the list of a customer's connections leave the computer, its key and its addresses empty for a guest. `homes: []`: the home is away for a moment. `gone` with `removed`, or `401`: this connection is over, and the app asks for a new one. What it can recognise is the home's public key: it is the same for all guests and on every day.
 
 **What a home is told:** `meet` with `guest` = true, the number of the connection as `device`, the guest's public key for this, and no name. The guest's app makes a new key for each connection if it does not want to be recognised. A home remembers no guest's key.
 

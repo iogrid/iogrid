@@ -41,7 +41,10 @@ The second one has everything that a home needs. What is missing is that it know
    needed in the home, guests go slower. While they are active the program asks a server twice a second how long a small packet takes.
    When that takes 30 ms longer than in quiet times, or nothing comes back, they get a third less, again and again, down to
    16 KB/s. Otherwise it grows by a tenth a step. *Pattern: less than best effort, as LEDBAT (RFC 6817).* So it sees everybody
-   in the home, not only this computer.
+   in the home, not only this computer. What comes for a guest and is thrown away has used the line too, so it counts in the speed and
+   in the month. Who still sends more than twice what gets through after five seconds does not listen, and the guest's port is closed.
+   What he sends then still comes to the home's router until he stops: nobody at home can prevent that, and the owner reads it before
+   the yes.
 7. **Only on the home's own network and on the charger.** The network is remembered by its router (the hardware address) at the moment of the
    yes. In any other network, on a phone's hotspot and on a battery it waits, and goes on by itself when it is back. A network whose
    router cannot be recognised is none. Another network is noticed at once when the computer's own address is another one or it has

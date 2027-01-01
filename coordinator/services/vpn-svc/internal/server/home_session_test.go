@@ -133,33 +133,42 @@ func TestHomeSession_WhoIsNotLetIn(t *testing.T) {
 	}
 }
 
-// A guest stays at the home that was chosen for him, and can only look at the connection and end it.
+// A guest stays at the home that was chosen for him, can only look at the connection and end it, and is never told which
+// computer it is.
 func TestHomeSession_ItStaysAtItsHome(t *testing.T) {
 	url, customer, st := bootHomes(t, &madeUpHomes{})
+	const homeKey = "the key of the home"
 	home, other := uuid.New(), uuid.New()
 	for _, id := range []uuid.UUID{home, other} {
 		st.(*store.Memory).SeedProvider(id, "de", "healthy")
 	}
 	id := uuid.New()
 	if err := st.CreateSession(t.Context(), &store.Session{ID: id, CustomerID: customer, Region: "de", PrimaryProvider: home, CurrentProvider: home,
-		ThroughHome: true, CreatedAt: time.Now(), LastActivityAt: time.Now()}); err != nil {
+		ThroughHome: true, ProviderWgPublicKey: homeKey, CreatedAt: time.Now(), LastActivityAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	at := strings.TrimSuffix(url, "/home") + "/" + id.String()
+	vpn := strings.TrimSuffix(url, "/sessions/home")
+	at := "/sessions/" + id.String()
 	for _, c := range []struct {
 		method, path string
 		want         int
 	}{
-		{http.MethodPost, "/failover", http.StatusConflict},
-		{http.MethodPut, "/confirm", http.StatusConflict},
-		{http.MethodPost, "/bind-customer-wg-key", http.StatusConflict},
-		{http.MethodPost, "/refresh", http.StatusConflict},
-		{http.MethodPost, "/heartbeat", http.StatusConflict},
-		{http.MethodGet, "", http.StatusOK},
-		{http.MethodPost, "/terminate", http.StatusOK},
+		{http.MethodPost, at + "/failover", http.StatusConflict},
+		{http.MethodPut, at + "/confirm", http.StatusConflict},
+		{http.MethodPost, at + "/bind-customer-wg-key", http.StatusConflict},
+		{http.MethodPost, at + "/refresh", http.StatusConflict},
+		{http.MethodPost, at + "/heartbeat", http.StatusConflict},
+		{http.MethodGet, at, http.StatusOK},
+		{http.MethodGet, "/customers/" + customer.String() + "/sessions", http.StatusOK},
+		{http.MethodPost, at + "/terminate", http.StatusOK},
+		{http.MethodGet, at, http.StatusOK},
 	} {
-		if code, body := customerAsks(t, c.method, at+c.path, `{}`); code != c.want {
+		code, body := customerAsks(t, c.method, vpn+c.path, `{}`)
+		if code != c.want {
 			t.Errorf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+		if strings.Contains(body, home.String()) || strings.Contains(body, homeKey) {
+			t.Errorf("%s %s names the computer: %s", c.method, c.path, body)
 		}
 	}
 	if s, err := st.GetSession(t.Context(), id); err != nil || s.CurrentProvider != home || s.FailoverCount != 0 {

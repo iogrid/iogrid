@@ -289,12 +289,43 @@ const UNANSWERED: u32 = 32;
 const ANSWERED: u32 = 1024;
 /// RFC 4787 wants two minutes at least.
 const IDLE: Duration = Duration::from_secs(180);
+/// Every sender loses something while he finds out how fast the line is. One who still loses most of it after this time
+/// does not listen.
+const LISTENS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+const LITTLE: usize = 256 << 10;
+
+/// What came to a port of a guest, and what of it was thrown away.
+struct Heard {
+    since: Instant,
+    bytes: usize,
+    lost: usize,
+}
+
+impl Heard {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            bytes: 0,
+            lost: 0,
+        }
+    }
+
+    /// The sender goes on and on, whatever is thrown away.
+    fn is_flood(&mut self) -> bool {
+        if self.since.elapsed() < LISTENS {
+            return false;
+        }
+        let was = std::mem::replace(self, Self::new());
+        was.lost > LITTLE && was.lost > was.bytes / 2
+    }
+}
 
 struct Port {
     socket: Rc<UdpSocket>,
     /// Whom the device has spoken to, by their real address: only they may answer.
     peers: HashMap<SocketAddr, Peer>,
     used: Instant,
+    heard: Heard,
     task: AbortHandle,
     /// The place of a guest's socket.
     _taken: Option<Taken>,
@@ -423,6 +454,7 @@ impl Ports {
             socket,
             peers: HashMap::new(),
             used: Instant::now(),
+            heard: Heard::new(),
             task: task.abort_handle(),
             _taken: taken,
         })
@@ -472,20 +504,33 @@ async fn answers(
             });
             // An error is the answer of someone who is not there; the next one may be.
             let Ok(1) = came else { break };
-            let Some(peer) = p.peers.get_mut(&meta[0].addr) else {
-                continue;
-            };
-            peer.may = ANSWERED;
-            let first = !std::mem::replace(&mut peer.answered, true);
-            if let Some(limits) = s.limits.as_ref().filter(|_| first) {
-                limits.answered();
+            let came = &buffer[..meta[0].len];
+            let mut lost = came.len();
+            if let Some(peer) = p.peers.get_mut(&meta[0].addr) {
+                peer.may = ANSWERED;
+                let first = !std::mem::replace(&mut peer.answered, true);
+                if let Some(limits) = s.limits.as_ref().filter(|_| first) {
+                    limits.answered();
+                }
+                for data in came.chunks(meta[0].stride.max(1)) {
+                    if stack.datagram(peer.at, port, data) {
+                        lost -= data.len();
+                    }
+                }
+                p.used = Instant::now();
             }
-            for data in buffer[..meta[0].len].chunks(meta[0].stride.max(1)) {
-                stack.datagram(peer.at, port, data);
+            if let Some(limits) = &s.limits {
+                limits.all.lost(lost);
+                p.heard.bytes += came.len();
+                p.heard.lost += lost;
             }
-            p.used = Instant::now();
         }
         s.wake.notify_one();
+        if s.limits.is_some() && p.heard.is_flood() {
+            // What still comes finds nobody here. The guest's next datagram opens another port.
+            ports.remove(&port);
+            return;
+        }
     }
 }
 
@@ -759,6 +804,65 @@ mod tests {
             let waits = no_sooner(asked) - Instant::now();
             assert_eq!(waits, Duration::from_millis(later), "{took}");
         }
+    }
+
+    /// Lets everything go, to this computer too.
+    struct Everywhere;
+
+    impl Outside for Everywhere {
+        fn connect(&self, _: SocketAddrV4) -> Dial<'_> {
+            panic!("only datagrams here");
+        }
+
+        fn datagram(&self, _: &[u8], to: SocketAddrV4) -> Option<SocketAddr> {
+            Some(to.into())
+        }
+
+        fn addresses<'a>(&'a self, _: &'a str) -> Found<'a> {
+            panic!("no names here");
+        }
+    }
+
+    /// What is thrown away has used the line of the home: it counts, and a sender who does not stop loses the port.
+    #[tokio::test]
+    async fn a_flood_for_a_guest_counts_and_ends() {
+        use crate::guests::Everybody;
+        let everybody = Everybody::new(|most| most);
+        everybody.rate(1_000_000_000);
+        let shared = Shared {
+            stack: Rc::new(RefCell::new(Stack::small(1 << 20))),
+            wake: Rc::default(),
+            clock: Clock::default(),
+            outside: Arc::new(Everywhere),
+            names: Rc::new(Semaphore::new(1)),
+            limits: Some(Limits::new(&everybody)),
+        };
+        let here = tokio::task::LocalSet::new();
+        here.run_until(async {
+            let (ports, packet) = (Ports::default(), [0; 40]);
+            for (pause, at_once, ends) in [(20, 4, false), (1, 16, true)] {
+                let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                let SocketAddr::V4(at) = sender.local_addr().unwrap() else {
+                    unreachable!()
+                };
+                ports.send(&shared, 5000, at, b"more", &packet);
+                let (_, guest) = sender.recv_from(&mut [0; 9]).await.unwrap();
+                let (began, mut sent) = (Instant::now(), 0);
+                while began.elapsed() < LISTENS * 3 && ports.0.borrow().contains_key(&5000) {
+                    for _ in 0..at_once {
+                        // When the port is closed the system says so here.
+                        sent += sender.send_to(&[7; 1000], guest).await.unwrap_or(0);
+                    }
+                    tokio::time::sleep(Duration::from_millis(pause)).await;
+                }
+                assert_eq!(ports.0.borrow().is_empty(), ends, "{sent} bytes");
+                // Nobody takes anything out of the stack, so all but what fits into it is lost.
+                let lost = everybody.take_lost() as usize;
+                assert!(lost > sent / 4 && lost <= sent, "{lost} of {sent}");
+                ports.end();
+            }
+        })
+        .await;
     }
 
     #[test]
