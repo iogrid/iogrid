@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,11 +24,11 @@ func TestPostgresGuests(t *testing.T) {
 		now := time.Now()
 		ends := now.Add(time.Hour)
 		was = &Session{ID: uuid.New(), CustomerID: who, Region: "de", PrimaryProvider: home, CurrentProvider: home, CreatedAt: now, LastActivityAt: now, ExpiresAt: &ends}
-		replaced, err := AddGuest(ctx, p.pool, was, "the home's", bytes.Repeat([]byte{key}, 32), []byte{key})
+		ended, err := AddGuest(ctx, p.pool, was, "the home's", bytes.Repeat([]byte{key}, 32), []byte{key})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return was.ID.String(), replaced
+		return was.ID.String(), len(ended)
 	}
 	here := func(want ...string) {
 		t.Helper()
@@ -103,6 +104,40 @@ func TestPostgresGuests(t *testing.T) {
 	}
 	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM vpn_way_guests g JOIN vpn_sessions s ON s.id = g.session_id WHERE s.current_provider_id = $1`, home).Scan(&left); err != nil || left != 0 {
 		t.Errorf("what has let in %d guests is still there, %v", left, err)
+	}
+}
+
+// Homes have few places. One customer who comes again and again, each time as another device, holds three.
+func TestPostgresOneCustomerDoesNotTakeEveryPlace(t *testing.T) {
+	p := newBusyPostgres(t)
+	ctx, guests := t.Context(), way.Postgres{Pool: p.pool}
+	home, customer, another := uuid.New(), uuid.New(), uuid.New()
+	comes := func(who uuid.UUID, key byte) (id string, ended []string) {
+		t.Helper()
+		now := time.Now()
+		ends := now.Add(time.Hour)
+		s := &Session{ID: uuid.New(), CustomerID: who, Region: "de", PrimaryProvider: home, CurrentProvider: home, CreatedAt: now, LastActivityAt: now, ExpiresAt: &ends}
+		ended, err := AddGuest(ctx, p.pool, s, "the home's", bytes.Repeat([]byte{key}, 32), []byte{key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID.String(), ended
+	}
+	stays, _ := comes(another, 200)
+	var all []string
+	for i := range 20 {
+		id, ended := comes(customer, byte(i))
+		if i < 3 && len(ended) > 0 || i >= 3 && !slices.Equal(ended, all[i-3:i-2]) {
+			t.Fatalf("number %d has ended %v of %v", i, ended, all)
+		}
+		all = append(all, id)
+	}
+	got, err := guests.GuestsOf(ctx, home.String())
+	want := append([]string{stays}, all[17:]...)
+	slices.Sort(got)
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v are there, not %v, %v", got, want, err)
 	}
 }
 

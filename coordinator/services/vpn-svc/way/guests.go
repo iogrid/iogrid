@@ -378,14 +378,31 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 	}
 }
 
+// GuestsOver ends guests whose connections are over already. Their places are free for others at once.
+func (h *Hub) GuestsOver(sessions []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range sessions {
+		var at *line
+		for _, home := range h.homes {
+			if _, comes := home.expected[id]; comes || slices.Contains(home.guests, id) {
+				at = home
+			}
+		}
+		h.guestOver(at, id)
+	}
+}
+
 // guestOver ends everything of a guest at once, also what goes straight to the home.
 func (h *Hub) guestOver(home *line, id string) {
 	if home != nil {
+		delete(home.expected, id)
 		home.guests = slices.DeleteFunc(home.guests, func(g string) bool { return g == id })
 		home.say(words{T: "removed", Device: id})
 	}
 	if l := h.devices[id]; l != nil && l.through != "" {
 		h.forget(l)
+		delete(h.devices, id) // it has no place any more, and is not introduced again while its line ends
 		l.say(words{T: "gone", Why: "removed"})
 		time.AfterFunc(2*time.Second, func() { l.close(ErrNoDevice) })
 	}

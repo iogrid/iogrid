@@ -8,24 +8,37 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// mostGuestsOfOne is how many connections through homes one customer has at the same time. Homes have few places, and
+// nobody is to be at all of them.
+const mostGuestsOfOne = 3
+
 // AddGuest makes the connection of somebody who goes out through a home that is somebody else's (package way): the
-// session, and what lets the device in. Earlier connections of the same device through a home end; it returns how many.
+// session, and what lets the device in. It returns which of the customer's earlier ones have ended for it: those of the
+// same device, and the oldest that are too many. The newest one counts, so nobody shuts himself out with connections
+// that an app has left behind.
 //
 // The key of the home stands in the session from the start, and that of the guest does not: a computer that also gives
 // the VPN through our server must not take it for one of those.
-func AddGuest(ctx context.Context, pool *pgxpool.Pool, session *Session, homeKey string, publicKey, secretHash []byte) (replaced int, err error) {
+func AddGuest(ctx context.Context, pool *pgxpool.Pool, session *Session, homeKey string, publicKey, secretHash []byte) (ended []string, err error) {
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if err := lockMonthsOf(ctx, tx, session.CustomerID); err != nil {
 			return err
 		}
-		ended, err := tx.Exec(ctx, `
+		rows, err := tx.Query(ctx, `
 			UPDATE vpn_sessions SET terminated_at = now(), exit_reason = $3, state = 'TERMINATING', last_activity_at = now()
-			 WHERE customer_id = $1 AND terminated_at IS NULL
-			   AND id IN (SELECT session_id FROM vpn_way_guests WHERE public_key = $2)`, session.CustomerID, publicKey, ExitReasonReplaced)
+			 WHERE id IN (SELECT id FROM (
+				SELECT s.id, g.public_key = $2 AS same,
+				       row_number() OVER (PARTITION BY g.public_key = $2 ORDER BY s.created_at DESC, s.id) AS newer
+				  FROM vpn_way_guests g JOIN vpn_sessions s ON s.id = g.session_id
+				 WHERE s.customer_id = $1 AND s.terminated_at IS NULL) open
+			 WHERE same OR newer >= $4)
+			RETURNING id::text`, session.CustomerID, publicKey, ExitReasonReplaced, mostGuestsOfOne)
 		if err != nil {
 			return err
 		}
-		replaced = int(ended.RowsAffected())
+		if ended, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
+		}
 		if err := insertSession(ctx, tx, session); err != nil {
 			return err
 		}
@@ -37,9 +50,9 @@ func AddGuest(ctx context.Context, pool *pgxpool.Pool, session *Session, homeKey
 		return err
 	})
 	if err != nil {
-		return 0, fmt.Errorf("add a guest: %w", err)
+		return nil, fmt.Errorf("add a guest: %w", err)
 	}
-	return replaced, nil
+	return ended, nil
 }
 
 // forgetGuests deletes what has let in the guests whose connections are over, and the days of sharing that count no more.

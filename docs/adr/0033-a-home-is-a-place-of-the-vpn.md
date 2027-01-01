@@ -53,7 +53,8 @@ The second one has everything that a home needs. What is missing is that it know
    account's month costs 0, one in 30 days. It is the month of [ADR 0004, section 10](./0004-paying-for-builds.md#10-a-month-of-the-vpn), bought the same way with the same code, and it
    stays when the home goes. No second pass, and no payout.
 10. **The guest's credential is a connection like any other.** Whoever may connect today may here: the same key, the same free share, the same
-    stop by an administrator. It is a row of `vpn_sessions` and lasts a day.
+    stop by an administrator. It is a row of `vpn_sessions` and lasts a day. One customer has three at the same time, and a fourth ends
+    the oldest: else one person could hold every place of every home.
 11. **Behind a switch of our server, `VPN_HOMES`, that is off.** Until it is on, no home is brought to anybody, whatever its owner has said.
 
 For CAP: as in ADR 0024, a tunnel that stands goes on without our server for 15 minutes, and a new one needs us. A no of the owner at the
