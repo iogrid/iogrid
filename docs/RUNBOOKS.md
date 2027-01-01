@@ -2202,7 +2202,7 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
    ```
 
    It has to say `the program has this key`, `Signature Verified Successfully`, and this version.
-3. **Apple has accepted the package, and it works.** Start the step `try` for `iogrid-vpn`. Open the package that is its result `mac-package` on a Mac of ours that has the version before:
+3. **Apple has accepted the package, and it works.** Start the step `try` for `iogrid-vpn`. Open the package that is its result `mac-package` on a Mac of ours that has the version before, at its own screen, because the VPN can end a line over ssh:
 
    ```bash
    sudo installer -pkg iogrid-vpn.pkg -target / && iogrid-vpn version
@@ -2213,7 +2213,7 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 
    It says this version, a website sees another address than the Mac's own, and `look` is a time within the next four hours. Without `look`, or with `this program was built without our keys` in the log, it will never take a version.
 4. **`publish`.** If one of the three was not right, do not: repair it under a higher number. A list that is signed stays as it is.
-5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before. Right after `publish` let it look at once:
+5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before, and you sit at its screen. Right after `publish` let it look at once:
 
    ```bash
    sudo pkill -STOP -f 'io.iogrid.vpn serve'

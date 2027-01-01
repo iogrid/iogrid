@@ -17,6 +17,7 @@ if [ -z "${HIDDEN:-}" ]; then
   exit "${PIPESTATUS[0]}"
 fi
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+unset SSH_CONNECTION # over ssh "on" would ask
 published=${1:-0.1.22}
 mine="/Library/Application Support/iogrid-vpn" journal=/var/log/iogrid-vpn.log app=/Applications/iogridd.app
 whole=/Library/LaunchDaemons/org.iogrid.update.plist run="/Library/Application Support/iogrid/run" # of the whole ioGrid
