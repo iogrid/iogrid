@@ -20,6 +20,7 @@ two files that it knows by their checksum (x64 and arm64).
 | only on Windows: [wireguard-windows](https://git.zx2c4.com/wireguard-windows), addresses and routes | MIT |
 | only on Windows: [wintun-go](https://git.zx2c4.com/wintun-go) | MIT |
 | only on Windows: [tailscale/wf](https://github.com/tailscale/wf), the filters, with [netipx](https://github.com/go4org/netipx) | BSD-3-Clause |
+| only on Windows: the loader of [go-webview2](https://github.com/wailsapp/go-webview2), for the window of the switch | ISC, parts of it MIT |
 | only on Windows: `computer/zone.tab`, where the time zones are, from the [tz database](https://www.iana.org/time-zones) | public domain |
 
 The versions are in `go.mod`.

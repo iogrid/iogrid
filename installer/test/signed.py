@@ -672,7 +672,7 @@ def builders():
         kept = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache")]
         assert all(step.get("if") == "github.ref_type != 'tag'" for step in kept), f"{name} takes a cache for a release"
     assert any(step.get("uses", "").startswith("actions/cache") for step in jobs["build-mac"]["steps"])
-    for step in (step for name in ("phone", "build", "build-mac", "macos-package") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
+    for step in (step for name in ("phone", "build", "build-mac", "macos-package", "windows-vpn") for step in jobs[name]["steps"] if step.get("uses", "").startswith("actions/setup-")):
         assert step["uses"].startswith("actions/setup-java@") and "cache" not in step["with"] or step["with"].get("cache") == "${{ github.ref_type != 'tag' }}", step
     # A tag on a commit that is not on main stops in the first job, before anything could be published.
     first = jobs["version"]["steps"]
