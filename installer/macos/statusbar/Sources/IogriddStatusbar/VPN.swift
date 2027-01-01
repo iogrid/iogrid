@@ -322,9 +322,16 @@ final class VPN: ObservableObject {
         }
     }
 
-    /// For the end of this app: an order that waits for its answer, a few seconds at most.
-    func leaveNow() {
-        queue.sync { _ = VPNService.ask("off", at: socket) }
+    /// For the end of this app: an order that waits for its answer. false: nobody has taken it.
+    func leaveNow() -> Bool {
+        queue.sync {
+            // It may just be starting again, and then it goes on.
+            for pause in [1.0, 2.0, 0] {
+                if case .success = VPNService.ask("off", at: socket) { return true }
+                Thread.sleep(forTimeInterval: pause)
+            }
+            return false
+        }
     }
 
     private func ask(_ what: String, _ more: [String: String] = [:]) {

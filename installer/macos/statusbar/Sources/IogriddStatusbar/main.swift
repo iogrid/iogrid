@@ -150,10 +150,20 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    /// Without its sign nobody could switch it off, so it ends with it.
     @objc private func quitVPN(_ sender: Any?) {
-        vpn.leaveNow()
-        NSApp.terminate(nil)
+        if canLeaveVPN() { NSApp.terminate(nil) }
+    }
+
+    /// Without its sign nobody could switch it off, so it ends with it, and the sign stays when that fails.
+    private func canLeaveVPN() -> Bool {
+        if vpn.leaveNow() { return true }
+        let alert = NSAlert()
+        alert.messageText = "The VPN did not go off"
+        alert.informativeText = "It does not answer, and may still be on. Without this sign you could not switch it off. Try again in a minute."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Quit anyway")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     @objc private func removeVPN(_ sender: Any?) {
@@ -411,7 +421,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     }
 
     @objc private func quitDaemon(_ sender: Any?) {
-        if hasVPN { vpn.leaveNow() }
+        guard !hasVPN || canLeaveVPN() else { return }
         service.async {
             // Into the log of the LaunchAgent.
             switch IogriddIPC.ask("quit") {

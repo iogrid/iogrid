@@ -138,10 +138,15 @@ final class VPNTests: XCTestCase {
         until("it is on again") { vpn.status?.state == .on && vpn.trouble == nil }
         vpn.leave()
         until("it is off again") { vpn.status?.state == .off }
+        vpn.go()
+        until("and on") { vpn.status?.state == .on }
+        XCTAssertTrue(vpn.leaveNow())
+        until("off, as at the end of this app") { vpn.status?.state == .off }
 
         if case .failure(let why) = VPNService.ask("dance", at: socket) { XCTAssertEqual(why.code, "not_understood") } else { XCTFail() }
         service.terminate()
         until("it has gone") { vpn.status == nil }
+        XCTAssertFalse(vpn.leaveNow(), "nobody has taken the order, so the sign stays")
         vpn.isThere = false
     }
 
@@ -193,7 +198,7 @@ final class VPNTests: XCTestCase {
         let host = PanelHost { Panel(vpn: vpn, today: Today(), ways: PanelWays()) }
         host.open(at: try XCTUnwrap(sign.button))
         defer {
-            vpn.leaveNow()
+            _ = vpn.leaveNow()
             vpn.isThere = false
             host.close()
             NSStatusBar.system.removeStatusItem(sign)
