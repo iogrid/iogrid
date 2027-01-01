@@ -6,12 +6,13 @@ import { Button, ButtonLink, TopLine } from "@/design";
 import { auth, signIn } from "@/lib/auth";
 import { closedMessage, isClosed } from "@/lib/closed";
 import { after, door, isWants, MY, wanted, type Wants } from "@/lib/door";
-import { macVpnDownloadUrl, siteUrl } from "@/lib/hosts";
+import { androidVpnDownloadUrl, macVpnDownloadUrl, siteUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { START } from "@/lib/landing";
 import { organizationButton } from "@/lib/organization";
 import { asked, signsInByCode } from "@/lib/sign-in-code";
 import { signInKeys } from "@/lib/sign-in-keys";
 import { afterMail, signInMessage } from "@/lib/sign-in-message";
+import { all } from "@/lib/vpn";
 import { Globe } from "@/outside/world/world";
 import { anotherAddress, askForApp, joinList, sendCode, signInWithCode } from "./actions";
 import { AskForApp, Door } from "./door";
@@ -54,9 +55,10 @@ export async function doorPage(way: "in" | "ask", query: DoorQuery) {
   const person = (await auth())?.user;
   // Who is in already asks for no invitation, but the app for the iPhone has a list of its own.
   if (person?.email && way === "ask" && query.for === "vpn") {
+    const others = all([macVpnDownloadUrl() && "a Mac", windowsVpnDownloadUrl() && "a Windows PC", androidVpnDownloadUrl() && "an Android phone", "a computer with Linux"]);
     return (
       <Frame>
-        <AskForApp mail={person.email} others={macVpnDownloadUrl() ? "A Mac and a computer with Linux" : "A computer with Linux"} askForApp={askForApp} />
+        <AskForApp mail={person.email} others={others.replace(/^a/, "A")} askForApp={askForApp} />
       </Frame>
     );
   }

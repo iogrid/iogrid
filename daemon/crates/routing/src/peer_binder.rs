@@ -483,7 +483,7 @@ pub async fn reconcile_bound_peers(
 
 /// Tells the Coordinator how much has gone through, see [`crate::traffic`]. An empty report says that this program
 /// counts, and that nobody is connected.
-async fn tell(http: &reqwest::Client, url: &str, report: &Report) -> Result<(), BinderError> {
+pub async fn tell(http: &reqwest::Client, url: &str, report: &Report) -> Result<(), BinderError> {
     let post = http.post(url).json(report).send();
     match tokio::time::timeout(TICK_TIMEOUT, post).await {
         Ok(Ok(resp)) if resp.status().is_success() => Ok(()),

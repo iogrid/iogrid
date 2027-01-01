@@ -25,10 +25,14 @@ func TestAMonthOfTheVPN(t *testing.T) {
 	if err := l.Grant(t.Context(), uuid.New(), ws, 100*ledger.Grid, "op", "a test"); err != nil {
 		t.Fatal(err)
 	}
-	price := func(want any) {
+	price := func(want any, who ...string) {
 		t.Helper()
 		var out map[string]any
-		w := asService(d, "GET", "/v1/credit/accounts/"+ws.String()+"/topups", "")
+		path := "/v1/credit/accounts/" + ws.String() + "/topups"
+		for _, shares := range who {
+			path += "?shares=" + shares
+		}
+		w := asService(d, "GET", path, "")
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || out["vpn_month"] != want {
 			t.Errorf("the shop: %d %v, %v; want the price %v", w.Code, out["vpn_month"], err, want)
 		}
@@ -58,6 +62,15 @@ func TestAMonthOfTheVPN(t *testing.T) {
 	ask("", pay, 200, `{"charged":"60000000000"}`)
 	ask("", pay, 200, `{"charged":"60000000000"}`)
 	ask("", strings.Replace(pay, paid, finger(), 1), 402, `"available":"40000000000"`)
+	// Somebody whose home is a place of the VPN for others, and who sees 0 before the tap.
+	she := uuid.NewString()
+	price("0", she)
+	gift := strings.NewReplacer(paid, finger(), `"most":"60000000000"`, `"most":"0"`, `"her"`, `"`+she+`","shares":true`).Replace(pay)
+	ask("", strings.Replace(gift, `"shares":true`, `"shares":false`, 1), 409, `"price_changed"`)
+	ask("", gift, 200, `{"charged":"0"}`)
+	ask("", gift, 200, `{"charged":"0"}`)
+	price("60000000000", she)
+	ask("", strings.Replace(pay, `"most":"6`, `"most":"-6`, 1), 400, "")
 	d.VPNMonths = false                                                                    // whoever has paid gets his month also when none is sold any more
 	ask("/claim", strings.Replace(claim(finger()), open, paid, 1), 404, `"unknown_month"`) // what stands in the books opens nothing
 	ask("/claim", claim(hers), 200, `{}`)

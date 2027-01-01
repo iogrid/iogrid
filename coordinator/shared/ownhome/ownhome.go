@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
 )
 
@@ -134,7 +135,7 @@ func ask(ctx context.Context, client *http.Client, providersURL, id string) (is 
 	case http.StatusNotFound, http.StatusConflict: // stopped, or paired away
 		return is, nil
 	default:
-		return is, fmt.Errorf("providers-svc answered %s", resp.Status)
+		return is, fault.Away("providers-svc answered " + resp.Status)
 	}
 	var says struct {
 		Owner   string `json:"owner_user_id"`

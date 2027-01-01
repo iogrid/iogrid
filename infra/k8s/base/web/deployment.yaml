@@ -104,6 +104,11 @@ spec:
             - name: IOGRID_ADMIN_EMAILS
               valueFrom:
                 configMapKeyRef: {name: admin-config, key: IOGRID_ADMIN_EMAILS, optional: true}
+            # The switch of vpn-svc: the pages and the terms for owners speak of guests in a home only once it is on
+            # (docs/adr/0033). Both are restarted after a change.
+            - name: VPN_HOMES
+              valueFrom:
+                configMapKeyRef: {name: vpn-svc-config, key: VPN_HOMES, optional: true}
           envFrom:
             - configMapRef:
                 name: web-config

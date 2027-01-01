@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
+import { useFirstStep, type FirstStep, type Packages } from "@/components/home/first-step";
 import { KINDS } from "@/components/home/kinds";
 import { Services } from "@/components/home/services";
 import { SIGNS } from "@/components/home/signs";
@@ -31,6 +32,7 @@ import { COMING, SERVICES, type Service } from "@/lib/services";
 import { useLate } from "@/lib/use-late";
 import { useChosenWorkspace, useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 import { cn } from "@/lib/utils";
+import type { Here } from "@/lib/vpn";
 import { isStopped, sumOf, total, useWallet, type Wallet } from "@/lib/wallet";
 import type { Told } from "@/outside/actions";
 
@@ -40,9 +42,17 @@ const NEW_MAC = `${PLACES.macs}/new`;
 /** `tellMe`: the step on the server that writes a wish down, which the page passes. */
 export type TellMe = (form: FormData) => Promise<Told>;
 
+export interface HomeProps {
+  tellMe: TellMe;
+  /** Where the places of the network are asked for, for the lights on the globe. */
+  api?: string;
+  /** What the request said of the device in front of somebody, and for which devices the VPN is there. */
+  device?: Here | null;
+  packages?: Packages;
+}
+
 /** Home: what comes in, what I have, what goes out, and the five services between the two. */
-/** `api`: where the places of the network are asked for, for the lights on the globe. */
-export function Home({ tellMe, api = "" }: { tellMe: TellMe; api?: string }) {
+export function Home({ tellMe, api = "", device = null, packages = { mac: false, windows: false, android: false } }: HomeProps) {
   const { id, error } = useWorkspace();
   const chosen = useChosenWorkspace();
   if (!id && error) {
@@ -54,10 +64,10 @@ export function Home({ tellMe, api = "" }: { tellMe: TellMe; api?: string }) {
     );
   }
   // Another balance begins anew. The answer that says which one is his does not: he may be about to press something.
-  return <Mine key={chosen} workspace={id ?? ""} tellMe={tellMe} api={api} />;
+  return <Mine key={chosen} workspace={id ?? ""} tellMe={tellMe} api={api} device={device} packages={packages} />;
 }
 
-function Mine({ workspace, tellMe, api }: { workspace: string; tellMe: TellMe; api: string }) {
+function Mine({ workspace, tellMe, api, device, packages }: Required<HomeProps> & { workspace: string }) {
   const me = useMe();
   const admin = useAdmin();
   const read = useWallet();
@@ -73,8 +83,11 @@ function Mine({ workspace, tellMe, api }: { workspace: string; tellMe: TellMe; a
   const on = working.length + open.length;
   // Nothing on either side: this is the invitation, and it has its full colours.
   const first = pauses.macs?.length === 0 && phones.list?.length === 0;
-  const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses, first);
-  const right = goes({ read, phones, workspace, link, first });
+  // And nothing ever was: then one button of the whole page is bright, and it is the first step.
+  const isNew = read.own && read.balance?.books.lines.length === 0 && pauses.macs?.length === 0 && !phones.list?.length && sumOf(read).all === 0n;
+  const step = useFirstStep(device, packages);
+  const left = comes({ ...read, macs: pauses.macs }, on > 1 ? null : pauses, first, isNew);
+  const right = goes({ read, phones, workspace, link, first, isNew });
   const { side, room } = useRoom(!!pauses.macs);
   const pauseAll = () => {
     if (open.length) phones.pause(open);
@@ -91,6 +104,7 @@ function Mine({ workspace, tellMe, api }: { workspace: string; tellMe: TellMe; a
           <Have
             ref={plate}
             read={read}
+            step={isNew ? step : undefined}
             whose={all.length > 1 ? <Whose workspace={workspace} /> : undefined}
             below={
               on > 1 ? (
@@ -155,7 +169,15 @@ const Panel = ({ at, side: { tone, on, fresh, children }, box, room }: { at: "in
 
 // ---- the balance -----------------------------------------------------------
 
-const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNode; below?: React.ReactNode }>(function Have({ read, whose, below }, ref) {
+interface HaveProps {
+  read: Wallet;
+  /** Only for whoever has nothing yet. */
+  step?: FirstStep;
+  whose?: React.ReactNode;
+  below?: React.ReactNode;
+}
+
+const Have = React.forwardRef<HTMLElement, HaveProps>(function Have({ read, step, whose, below }, ref) {
   const link = useWorkspaceLink();
   const sum = sumOf(read);
   const apart = useApart(read, sum);
@@ -183,12 +205,18 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
       actions={
         stopped ? undefined : (
           <>
-            <ButtonLink look="line" small href={link("/balance/buy")}>
+            <ButtonLink look={step ? "line" : "full"} small href={link("/balance/buy")}>
               Buy
             </ButtonLink>
-            <ButtonLink look="line" small href={link("/balance/send")}>
-              Send
-            </ButtonLink>
+            {step ? (
+              <ButtonLink small href={step.href}>
+                {step.word}
+              </ButtonLink>
+            ) : sum.all !== null && sum.all <= 0n ? null : (
+              <ButtonLink look="line" small href={link("/balance/send")}>
+                Send
+              </ButtonLink>
+            )}
           </>
         )
       }
@@ -219,7 +247,7 @@ const Have = React.forwardRef<HTMLElement, { read: Wallet; whose?: React.ReactNo
           This was so at {clock(read.at)}. We cannot reach ioGrid right now, and try again.
         </p>
       ) : stopped ? null : sum.all === 0n ? (
-        <p className="eq">Nothing yet. It grows when I share, and I use it here.</p>
+        <p className="eq">{step ? `Nothing yet. ${step.says}` : `${lines.length ? "Nothing left right now" : "Nothing yet"}. It grows when I share, and I use it here.`}</p>
       ) : apart && !asks ? (
         <p className="eq">What is on its way stands apart from now on, so the number is smaller. Nothing is lost.</p>
       ) : null}
@@ -371,7 +399,7 @@ function Came({ now, read }: { now: bigint; read: Wallet }) {
 }
 
 /** `pauses`: null while two things are on, for then all of them are paused at once, in the middle. */
-function comes(read: Wallet, pauses: Pauses | null, first: boolean): PanelSide {
+function comes(read: Wallet, pauses: Pauses | null, first: boolean, isNew: boolean): PanelSide {
   const { macs, loading, own } = read;
   if (loading) return { tone: "sun", children: <Give /> };
   if (!own && macs?.length) {
@@ -414,7 +442,7 @@ function comes(read: Wallet, pauses: Pauses | null, first: boolean): PanelSide {
           <Computers macs={macs} />
           <div className="says">
             <p className="what">A Mac earns with an Apple chip, from 8 GB on.</p>
-            <ButtonLink small href={NEW_MAC}>
+            <ButtonLink look={isNew ? "line" : "full"} small href={NEW_MAC}>
               Add a computer
             </ButtonLink>
           </div>
@@ -528,7 +556,16 @@ const Uses = ({ link, phones }: { link: (href: string) => string; phones?: boole
   </ul>
 );
 
-function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: MyPhones; workspace: string; link: (href: string) => string; first: boolean }): PanelSide {
+interface Goes {
+  read: Wallet;
+  phones: MyPhones;
+  workspace: string;
+  link: (href: string) => string;
+  first: boolean;
+  isNew: boolean;
+}
+
+function goes({ read, phones, workspace, link, first, isNew }: Goes): PanelSide {
   const { list } = phones;
   const all = link(PLACES.phones);
   if (read.loading) return { tone: "night", children: <Take /> };
@@ -560,8 +597,8 @@ function goes({ read, phones, workspace, link, first }: { read: Wallet; phones: 
           <News long>Use what others share.</News>
           <Uses link={link} />
           <div className="says">
-            <p className="what">A phone is the first thing to try.</p>
-            <ButtonLink small href={all}>
+            <p className="what">{isNew ? "A phone is paid by the minute." : "A phone is the first thing to try."}</p>
+            <ButtonLink look={isNew ? "line" : "full"} small href={all}>
               {has ? "Open a phone" : "See what one costs"}
             </ButtonLink>
           </div>

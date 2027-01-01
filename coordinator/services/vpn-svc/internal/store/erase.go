@@ -17,18 +17,29 @@ func NewEraser(pool *pgxpool.Pool) *Eraser { return &Eraser{pool} }
 // Erase ends every connection of a customer, and makes it nobody's like Forget, and so is every paid month and every stop
 // of his that has ended. found says whether there was anything.
 //
+// What has let him in at the homes of others is deleted. guests are these connections: the homes still have them.
+//
 // What a connection was for the owner of the computer stays, so he still gets what it has earned. Its time stays as well
 // until Forget takes it, or the goal of the VPN would count it as one that failed.
 //
 // A paid month that runs and a stop that holds keep their customer: whoever knows a number could take the one from
 // somebody else, and get rid of the other.
-func (e *Eraser) Erase(ctx context.Context, customer uuid.UUID) (found bool, err error) {
+func (e *Eraser) Erase(ctx context.Context, customer uuid.UUID) (found bool, guests []string, err error) {
 	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		// MixMonths writes all months anew: it has to be done first, or a month would come back with its customer.
 		if _, err := tx.Exec(ctx, `LOCK TABLE vpn_months IN ROW EXCLUSIVE MODE`); err != nil {
 			return err
 		}
 		if err := lockMonthsOf(ctx, tx, customer); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			DELETE FROM vpn_way_guests g USING vpn_sessions s WHERE s.id = g.session_id AND s.customer_id = $1
+			RETURNING s.id::text`, customer)
+		if err != nil {
+			return err
+		}
+		if guests, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return err
 		}
 		for _, q := range []string{`
@@ -56,7 +67,7 @@ func (e *Eraser) Erase(ctx context.Context, customer uuid.UUID) (found bool, err
 		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("erase a customer: %w", err)
+		return false, nil, fmt.Errorf("erase a customer: %w", err)
 	}
-	return found, nil
+	return found, guests, nil
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -85,6 +86,7 @@ func ForgetEveryHour(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logge
 		if err == nil {
 			_, err = pool.Exec(ctx, `DELETE FROM vpn_refusal_hours WHERE hour < now() - $1::interval`, KnownFor)
 		}
+		err = errors.Join(err, forgetGuests(ctx, pool))
 		if err != nil && ctx.Err() == nil {
 			logger.Error("connections still say whose they were, and should not", slog.String("error", err.Error()))
 		} else if n > 0 {

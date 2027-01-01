@@ -59,11 +59,13 @@ func TestNoCustomerStandsInTheLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()
-	if err := Mount(r, st, logger, &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{
+	v := &fakeValidator{valid: map[string]struct{ ws, cust, tier string }{
 		aNumber: {customer.String(), customer.String(), "SUBSCRIPTION_TIER_FREE"}, "nobody's": {"", "", ""},
-	}}, nil); err != nil {
+	}}
+	if err := Mount(r, st, logger, v, nil); err != nil {
 		t.Fatal(err)
 	}
+	MountHomes(r, st, v, Homes{}, logger)
 	connect := func(key string) string {
 		return `{"customer_id":"` + customer.String() + `","region":"us-east-1","client_public_key":"` + aPhoneKey + `","api_key":"` + key + `"}`
 	}
@@ -77,6 +79,7 @@ func TestNoCustomerStandsInTheLog(t *testing.T) {
 	}{
 		{"a wrong key", "POST", "/v1/vpn/sessions", connect("wrong"), false, http.StatusUnauthorized, true},
 		{"a wrong key of a phone", "POST", "/v1/vpn/sessions/mobile", connect("wrong"), false, http.StatusUnauthorized, true},
+		{"a wrong key at the homes", "POST", pathHomeSession, connect("wrong"), false, http.StatusUnauthorized, true},
 		{"a key of nobody", "POST", "/v1/vpn/sessions/mobile", connect("nobody's"), false, http.StatusUnauthorized, false},
 		{"the share is used up", "POST", "/v1/vpn/sessions", connect(aNumber), false, http.StatusTooManyRequests, true},
 		{"nobody knows the share", "POST", "/v1/vpn/sessions", connect(aNumber), true, http.StatusCreated, true},

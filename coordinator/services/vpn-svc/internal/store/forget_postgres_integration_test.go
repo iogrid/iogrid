@@ -185,7 +185,7 @@ func TestForget_AStopThatHasEnded(t *testing.T) {
 		if customer == holds {
 			continue
 		}
-		if found, err := NewEraser(p.pool).Erase(ctx, customer); err != nil || found {
+		if found, _, err := NewEraser(p.pool).Erase(ctx, customer); err != nil || found {
 			t.Fatalf("a stop that holds was erased: %v, %v", found, err)
 		}
 		if _, err := stops.Lift(ctx, customer, admin); err != nil {

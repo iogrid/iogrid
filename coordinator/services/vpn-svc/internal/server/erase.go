@@ -34,9 +34,9 @@ type Numbers interface {
 	Delete(ctx context.Context, number string) (customer uuid.UUID, known bool, err error)
 }
 
-// Eraser takes a customer out of the books of this service.
+// Eraser takes a customer out of the books of this service. guests are his connections through the homes of others.
 type Eraser interface {
-	Erase(ctx context.Context, customer uuid.UUID) (found bool, err error)
+	Erase(ctx context.Context, customer uuid.UUID) (found bool, guests []string, err error)
 }
 
 const pathForget = "/v1/vpn/forget"
@@ -44,7 +44,7 @@ const pathForget = "/v1/vpn/forget"
 var sixteenDigits = regexp.MustCompile(`^[0-9]{16}$`)
 
 // MountForget registers the route by which somebody has his number deleted.
-func MountForget(r chi.Router, st store.Store, numbers Numbers, eraser Eraser, stops Stops) {
+func MountForget(r chi.Router, st store.Store, numbers Numbers, eraser Eraser, stops Stops, homes *Homes) {
 	r.Post(pathForget, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Number string `json:"number"`
@@ -61,10 +61,13 @@ func MountForget(r chi.Router, st store.Store, numbers Numbers, eraser Eraser, s
 			respondFault(w, r, err)
 			return
 		}
-		found, err := eraser.Erase(ctx, customer)
+		found, guests, err := eraser.Erase(ctx, customer)
 		if err != nil {
 			respondFault(w, r, err)
 			return
+		}
+		if homes != nil {
+			homes.Over(guests)
 		}
 		// What stays, and until when.
 		until, err := st.PaidUntil(ctx, customer)

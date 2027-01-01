@@ -30,33 +30,29 @@ Mobile devices cannot be providers (iOS / Android platform policy prohibits back
 
 ### To consumers — a VPN
 
-Go online from another country, with an app for the iPhone, by invitation. The package for the Mac is there as soon as [iogrid.org/vpn](https://iogrid.org/vpn) offers it. The VPN for Windows, Android and Linux is not open yet. 2 GB a month are free, and a month without a limit costs 60 GRID on the test network. No ads, no data sale. The computers at the other end are ioGrid's own today; [iogrid.org/vpn](https://iogrid.org/vpn) says more.
+Go online from another country, on a Mac, on a computer with Linux, and by invitation on the iPhone: [iogrid.org/vpn](https://iogrid.org/vpn) has the way for each. It needs no account and no key. The VPN for Windows and Android is not open yet. 2 GB a month are free, and a month without a limit costs 60 GRID on the test network. No ads, no data sale. The computers at the other end are ioGrid's own today; [iogrid.org/vpn](https://iogrid.org/vpn) says more.
 
-#### For developers: the command-line tool on Linux
+The iOS app is in a closed beta test; the phone apps are not in the App Store or the Play Store yet.
+
+#### For developers: the command-line tool
 
 ```bash
-curl -fsSL https://iogrid.org/install-cli.sh | sh         # 1. install
-# Make a key at https://iogrid.org/builds, then:
-iogrid login --api-key=iog_YOUR_KEY --customer-id=YOUR_ID  # 2. login
-iogrid vpn connect                                         # 3. tunnel up (Ctrl-C to exit)
-# in another shell:
-curl ifconfig.me                                           # 4. verify exit IP changed
+curl -fsSL https://iogrid.org/install-cli.sh | sh   # 1. install, on Linux or a Mac
+# Make a key for builds at https://iogrid.org/builds, then:
+export IOGRID_API_KEY=iog_YOUR_KEY                  # 2. your key
+iogrid build --help                                 # 3. have an app built
 ```
 
-It connects to the region with the most machines online. `iogrid vpn regions` lists all of them, and
-`iogrid vpn connect --region NAME` takes the one you want.
-
-This CLI works on Linux only so far: on macOS and Windows it cannot send the traffic through the tunnel yet.
-The iOS app is in a closed beta test; the phone apps are not in the App Store or the Play Store yet.
+[How to have an iPhone app built](./docs/how-to/submit-ios-build.md) has the rest.
 
 To share a machine as a provider instead, sign in, open [iogrid.org/macs/new](https://iogrid.org/macs/new) and run the
 one command it shows on that machine ([iogrid.org/install](https://iogrid.org/install) explains it).
 
-`iogrid vpn doctor` runs a connectivity self-check; paste the output to a GitHub issue
-if anything fails. The control plane is at `https://api.iogrid.org/v1/vpn/*`; the WG
+The control plane of the VPN is at `https://api.iogrid.org/v1/vpn/*`; the WG
 data plane goes directly between your machine and the computer at the other end.
 
-If a step fails, [docs/runbooks/vpn/customer-onboarding.md](./docs/runbooks/vpn/customer-onboarding.md)
+The tool has an older VPN in it too, `iogrid vpn connect`, on Linux and with a key. Our own check of the
+live VPN uses it: [docs/runbooks/vpn/customer-onboarding.md](./docs/runbooks/vpn/customer-onboarding.md)
 documents what each command does, the expected output, and the operator-side fix for
 every failure mode. Operators standing up provider daemons should see
 [docs/runbooks/vpn/operator-paired-daemon.md](./docs/runbooks/vpn/operator-paired-daemon.md).

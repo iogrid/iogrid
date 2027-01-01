@@ -105,6 +105,7 @@ PUBLISHED = {
         "/v1/vpn/regions/{name}/providers",
         "/v1/vpn/sessions",
         "/v1/vpn/sessions/mobile",
+        "/v1/vpn/sessions/home", # out through somebody else's home (ADR 0033)
         "/v1/vpn/sessions/{id}",
         *(f"/v1/vpn/sessions/{{id}}/{m}" for m in (
             "confirm", "refresh", "terminate", "failover", "heartbeat", "bind-provider", "bind-customer-wg-key")),

@@ -40,9 +40,32 @@ export interface VpnDevice {
   today: number;
 }
 
+/** What goes on with the homes of a person that people at our VPN go out through (docs/adr/0033). */
+export const VPN_SHARES = "/api/v1/vpn/shares";
+
+/** The answer of `GET /api/v1/vpn/shares` (gateway-bff, vpn_shares.go). Only `on` is there while that is not open. */
+export interface VpnShares {
+  on: boolean;
+  computers?: SharedComputer[];
+  /** How long one of them was there within these days, and whether that is enough for a month of the VPN for nothing. */
+  month?: { minutes: number; needs_minutes: number; days: number; enough: boolean };
+}
+
+export interface SharedComputer {
+  id: string;
+  /** Its country is known, and does not forbid it. */
+  offered: boolean;
+  /** "off" is also what nobody knows, of a computer that is silent. */
+  state: "on" | "waits" | "off";
+  waits?: string;
+  /** How many people it takes at once, and how many are there. */
+  takes: number;
+  guests: number;
+}
+
 export type Kind = "iPhone" | "iPad" | "Mac";
-/** What can be in front of somebody: a device of Apple, one with Android, or a computer with Linux. */
-export type Here = Kind | "Android" | "Linux";
+/** What can be in front of somebody: a device of Apple, one with Android, or a computer with Linux or Windows. */
+export type Here = Kind | "Android" | "Linux" | "Windows";
 type Says = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">;
 
 /** Which device of Apple this browser runs on, or null. An iPad says that it is a Mac, but no Mac has a touch screen. */
@@ -57,9 +80,15 @@ export function thisDevice({ userAgent, platform, maxTouchPoints }: Says = navig
 const isLinux = ({ userAgent, platform, maxTouchPoints }: Says) =>
   /X11;.*\bLinux\b/.test(userAgent) && !(maxTouchPoints > 1 && /arm|aarch/i.test(platform));
 
-/** What this browser runs on, where the VPN has something for it, or null. */
-export const whatIsHere = (says: Says = navigator): Here | null =>
-  thisDevice(says) ?? (says.userAgent.includes("Android") ? "Android" : isLinux(says) ? "Linux" : null);
+/** What this browser runs on, where the VPN can have something for it, or null. */
+export function whatIsHere(says: Says = navigator): Here | null {
+  const apple = thisDevice(says);
+  if (apple) return apple;
+  // An old phone with Windows says that it is one with Android too.
+  if (says.userAgent.includes("Windows")) return says.userAgent.includes("Windows NT") ? "Windows" : null;
+  if (says.userAgent.includes("Android")) return "Android";
+  return isLinux(says) ? "Linux" : null;
+}
 
 /** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
 export const deviceOf = (userAgent: string) => whatIsHere({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 });
@@ -67,11 +96,16 @@ export const deviceOf = (userAgent: string) => whatIsHere({ userAgent, platform:
 /** The places on /vpn that say how it comes onto a Mac and onto an Android phone. */
 export const MAC_STEPS = "mac";
 export const ANDROID_STEPS = "android";
-/** The place there with the command for Linux. Who comes with another device gets it only when the address asks. */
+/** The same for Linux and for Windows. Who comes with another device gets them only when the address asks. */
 export const LINUX_STEPS = "linux";
 export const LINUX_PAGE = `/vpn?on=linux#${LINUX_STEPS}`;
+export const WINDOWS_STEPS = "windows";
+export const WINDOWS_PAGE = `/vpn?on=windows#${WINDOWS_STEPS}`;
 /** The place there that says who sees what. The package for the Mac leads to it: it keeps this name. */
 export const WHO_SEES_WHAT = "who-sees-what";
+
+/** "the Mac, Windows and Linux": those that are there, in one sentence. */
+export const all = (names: (string | false)[]) => new Intl.ListFormat("en-GB").format(names.filter((n): n is string => !!n));
 
 /**
  * The countries of the list in program-gateway (coordinator/shared/ownhome), by the time that a device shows. It is

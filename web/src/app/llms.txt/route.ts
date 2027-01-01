@@ -5,17 +5,19 @@ import {
   OWNERS_ARE_PAID,
   PRODUCTS,
   SOON,
-  SOON_KEYS,
   TEST_NETWORK,
   VPN,
 } from "@/content/products";
+import { notOpenYet, whatComes } from "@/lib/soon";
 
-export const dynamic = "force-static";
+/** Not when the image is built: what is open is a setting of the installation. */
+export const dynamic = "force-dynamic";
 
-const soon = SOON_KEYS.map((key) => `- [${SOON[key].name} (not open yet)](https://iogrid.org/soon/${key}): not open yet. ${SOON[key].what}`).join("\n");
+const soon = () =>
+  notOpenYet().map((key) => `- [${SOON[key].name} (not open yet)](https://iogrid.org/soon/${key}): not open yet. ${whatComes(key)}`).join("\n");
 
 /** The summary of the site for AI assistants (llmstxt.org). */
-const TEXT = `# ioGrid
+const text = () => `# ioGrid
 
 > By invitation, people open an iPhone or Android in the browser, with an app of their own or without one, and have iPhone and Android apps built. All of it runs on the Macs of other people, who earn with them. ${OWNERS_ARE_PAID} ioGrid is a product of Manassa (https://manassa.om), an Omani technology company.
 
@@ -40,11 +42,11 @@ const TEXT = `# ioGrid
 
 ## Not open yet
 
-${soon}
+${soon()}
 `;
 
 export function GET() {
-  return new Response(TEXT, {
+  return new Response(text(), {
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
 }

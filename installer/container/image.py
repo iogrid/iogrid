@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Writes the image for Docker and Podman. build.sh calls it. The same input gives the same file.
 
-    image.py <name> <version> <amd64|arm64> <iogridd file> <folder with Alpine's packages> <output file>
+    image.py <name> <version> <amd64|arm64> <program file> <folder with Alpine's packages> <output file>
+
+The name says which of the two it is.
 """
 
 import gzip
@@ -14,7 +16,6 @@ import tarfile
 from pathlib import Path
 
 ACCOUNT = 10001
-HOME = "var/lib/iogrid"
 # In the number of its ELF header.
 PROCESSORS = {"amd64": 62, "arm64": 183}
 # They come with iptables and curl for scripts that nobody here runs, and for apk.
@@ -24,6 +25,25 @@ WITHOUT = {"busybox", "busybox-binsh", "ssl_client", "alpine-keys"}
 NET_ADMIN = 1 << 12
 MAY = struct.pack("<5I", 0x02000000, NET_ADMIN, 0, 0, 0)
 SECOND = 1_000_000_000
+REPOSITORY = Path(__file__).resolve().parents[2]
+# By the last part of the name, which is also the name of the account and of its folder.
+KINDS = {
+    "iogrid": {
+        "title": "ioGrid",
+        "program": "iogridd",
+        "environment": ["IOGRID_STATE_DIR=/var/lib/iogrid", "IOGRID_CONTAINER=1"],
+        "ports": {"51820/udp": {}},
+        "licences": [],
+    },
+    "iogrid-vpn": {
+        "title": "ioGrid VPN",
+        "program": "iogrid-vpn",
+        "environment": ["IOGRID_VPN_SOCKET=/var/lib/iogrid-vpn/iogrid-vpn.sock", "IOGRID_VPN_CONTAINER=1"],
+        "ports": {},
+        # Whoever gives the program to people gives them these too.
+        "licences": ["vpn/THIRD_PARTY.md", "vpn/licenses/*.txt"],
+    },
+}
 
 
 def packages(root):
@@ -98,39 +118,44 @@ def tools(root):
     return layer.done()
 
 
-def ours(program):
+def ours(kind, program):
     layer = Layer()
-    layer.add("etc/group", content=f"root:x:0:\niogrid:x:{ACCOUNT}:\n".encode())
-    who = f"root:x:0:0:root:/:/sbin/nologin\niogrid:x:{ACCOUNT}:{ACCOUNT}:ioGrid:/{HOME}:/sbin/nologin\n"
+    it = KINDS[kind]
+    layer.add("etc/group", content=f"root:x:0:\n{kind}:x:{ACCOUNT}:\n".encode())
+    who = f"root:x:0:0:root:/:/sbin/nologin\n{kind}:x:{ACCOUNT}:{ACCOUNT}:{it['title']}:/var/lib/{kind}:/sbin/nologin\n"
     layer.add("etc/passwd", content=who.encode())
-    layer.add("usr/bin/iogridd", mode=0o755, content=program, pax={"SCHILY.xattr.security.capability": MAY.decode("ascii")})
+    may = {"SCHILY.xattr.security.capability": MAY.decode("ascii")}
+    layer.add(f"usr/bin/{it['program']}", mode=0o755, content=program, pax=may)
+    for file in sorted(file for pattern in it["licences"] for file in REPOSITORY.glob(pattern)):
+        layer.add(f"usr/share/doc/{kind}/{file.relative_to(REPOSITORY / 'vpn')}", content=file.read_bytes())
     # A new volume takes its owner from here.
-    layer.add(HOME, tarfile.DIRTYPE, 0o700, account=ACCOUNT)
+    layer.add(f"var/lib/{kind}", tarfile.DIRTYPE, 0o700, account=ACCOUNT)
     return layer.done()
 
 
-def config(version, arch, layers):
+def config(kind, version, arch, layers):
+    it = KINDS[kind]
     return {
         "architecture": arch,
         "os": "linux",
         "created": "1970-01-01T00:00:00Z",
         "config": {
             "User": f"{ACCOUNT}:{ACCOUNT}",
-            "Env": ["PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"HOME=/{HOME}", f"IOGRID_STATE_DIR=/{HOME}", "IOGRID_CONTAINER=1"],
-            "Entrypoint": ["/usr/bin/iogridd"],
+            "Env": ["PATH=/usr/sbin:/usr/bin:/sbin:/bin", f"HOME=/var/lib/{kind}", *it["environment"]],
+            "Entrypoint": [f"/usr/bin/{it['program']}"],
             "Cmd": ["container"],
             "WorkingDir": "/",
-            "ExposedPorts": {"51820/udp": {}},
+            "ExposedPorts": it["ports"],
             "StopSignal": "SIGTERM",
             "Healthcheck": {
-                "Test": ["CMD", "/usr/bin/iogridd", "container", "--check"],
+                "Test": ["CMD", f"/usr/bin/{it['program']}", "container", "--check"],
                 "Interval": 30 * SECOND,
                 "Timeout": 10 * SECOND,
                 "StartPeriod": 60 * SECOND,
                 "Retries": 3,
             },
             "Labels": {
-                "org.opencontainers.image.title": "ioGrid",
+                "org.opencontainers.image.title": it["title"],
                 "org.opencontainers.image.version": version,
                 "org.opencontainers.image.url": "https://iogrid.org",
                 "org.opencontainers.image.source": "https://github.com/iogrid/iogrid",
@@ -139,7 +164,7 @@ def config(version, arch, layers):
         "rootfs": {"type": "layers", "diff_ids": [f"sha256:{sha256(layer)}" for layer in layers]},
         "history": [
             {"created": "1970-01-01T00:00:00Z", "created_by": "Alpine's packages"},
-            {"created": "1970-01-01T00:00:00Z", "created_by": f"iogridd {version} of the release"},
+            {"created": "1970-01-01T00:00:00Z", "created_by": f"{it['program']} {version} of the release"},
         ],
     }
 
@@ -150,11 +175,12 @@ def sha256(content):
 
 def main():
     name, version, arch, program, root, output = sys.argv[1:]
+    kind = name.rpartition("/")[2]
     program = Path(program).read_bytes()
     if program[:4] != b"\x7fELF" or struct.unpack_from("<H", program, 18)[0] != PROCESSORS[arch]:
         sys.exit(f"this is no program for Linux on {arch}")
-    layers = [tools(Path(root)), ours(program)]
-    settings = json.dumps(config(version, arch, layers)).encode()
+    layers = [tools(Path(root)), ours(kind, program)]
+    settings = json.dumps(config(kind, version, arch, layers)).encode()
     # The format of "docker save". Podman drops the health check of an image in the one of OCI.
     image = Layer()
     for layer in layers:

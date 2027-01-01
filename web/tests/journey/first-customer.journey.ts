@@ -162,6 +162,7 @@ const keysPage = (workspace?: string) =>
 async function createKey(page: Page, label: string) {
   await page.goto(keysPage());
   await page.getByLabel("What is the new key for?").fill(label);
+  await page.getByRole("radio", { name: /the AI/i }).check({ force: true }); // the wide one
   await page.getByRole("button", { name: "Make a key" }).click();
   const key = await page.getByRole("group", { name: `The key “${label}”` }).locator(".linkbox > span").innerText();
   expect(key).not.toBe("");

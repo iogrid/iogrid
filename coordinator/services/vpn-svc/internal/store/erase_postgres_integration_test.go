@@ -3,13 +3,17 @@
 package store
 
 import (
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/way"
 	"github.com/iogrid/iogrid/coordinator/shared/erasetest"
 )
 
@@ -52,7 +56,7 @@ func TestErase_NothingSaysWhoseItWas(t *testing.T) {
 	}
 
 	for call, want := range []bool{true, false} {
-		if found, err := e.Erase(ctx, ann); err != nil || found != want {
+		if found, _, err := e.Erase(ctx, ann); err != nil || found != want {
 			t.Fatalf("erase %d: %v, %v; want %v", call+1, found, err, want)
 		}
 	}
@@ -110,6 +114,44 @@ func TestErase_NothingSaysWhoseItWas(t *testing.T) {
 	}
 }
 
+// Somebody who goes out through a home is out there, and nothing stays of what has let him in.
+func TestErase_AGuestAtAHome(t *testing.T) {
+	p := newBusyPostgres(t)
+	ctx, e, homes := t.Context(), NewEraser(p.pool), way.Postgres{Pool: p.pool}
+	home, ann, bob := uuid.New(), uuid.New(), uuid.New()
+	comes := func(who uuid.UUID, key string) string {
+		t.Helper()
+		now := time.Now()
+		ends := now.Add(time.Hour)
+		s := &Session{ID: uuid.New(), CustomerID: who, Region: "de", PrimaryProvider: home, CurrentProvider: home, CreatedAt: now, LastActivityAt: now, ExpiresAt: &ends}
+		if _, err := AddGuest(ctx, p.pool, s, "the home's", []byte(strings.Repeat(key, 32)), []byte("secret of "+key)); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID.String()
+	}
+	hers, second, his := comes(ann, "a"), comes(ann, "b"), comes(bob, "c")
+
+	found, guests, err := e.Erase(ctx, ann)
+	slices.Sort(guests)
+	want := []string{hers, second}
+	slices.Sort(want)
+	if err != nil || !found || !slices.Equal(guests, want) {
+		t.Errorf("erased: %v, guests %v, %v; want %v", found, guests, err, want)
+	}
+	if here, err := homes.GuestsOf(ctx, home.String()); err != nil || !slices.Equal(here, []string{his}) {
+		t.Errorf("%v go out through the home, %v; want only %s", here, err, his)
+	}
+	for _, id := range want {
+		if _, err := homes.Guest(ctx, id); !errors.Is(err, way.ErrNoDevice) {
+			t.Errorf("she is still let in: %v", err)
+		}
+	}
+	erasetest.Forgotten(t, p.pool, nil, ann.String(), hex.EncodeToString([]byte(strings.Repeat("a", 32))), hex.EncodeToString([]byte("secret of b")))
+	if found, guests, err := e.Erase(ctx, ann); err != nil || found || len(guests) != 0 {
+		t.Errorf("once more: %v, %v, %v", found, guests, err)
+	}
+}
+
 // A stop that holds and a month that runs are not hers to take away, nor anybody's who knows her number.
 func TestErase_AStopGoesWhenItHasEnded(t *testing.T) {
 	_, p, _, _ := traffic(t)
@@ -117,7 +159,7 @@ func TestErase_AStopGoesWhenItHasEnded(t *testing.T) {
 	if _, err := stops.Stop(ctx, ann, admin, "spam"); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := e.Erase(ctx, ann); err != nil || found {
+	if found, _, err := e.Erase(ctx, ann); err != nil || found {
 		t.Errorf("erased: %v, %v", found, err)
 	}
 	if is, err := stops.Of(ctx, ann); err != nil || is == nil {
@@ -126,7 +168,7 @@ func TestErase_AStopGoesWhenItHasEnded(t *testing.T) {
 	if _, err := stops.Lift(ctx, ann, admin); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := e.Erase(ctx, ann); err != nil || !found {
+	if found, _, err := e.Erase(ctx, ann); err != nil || !found {
 		t.Errorf("erased: %v, %v", found, err)
 	}
 	if all, err := stops.All(ctx, ann); err != nil || len(all) != 0 {
@@ -146,7 +188,7 @@ func TestErase_TheNumberCanComeBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewEraser(p.pool).Erase(ctx, ann); err != nil {
+	if _, _, err := NewEraser(p.pool).Erase(ctx, ann); err != nil {
 		t.Fatal(err)
 	}
 	connect(ann)
