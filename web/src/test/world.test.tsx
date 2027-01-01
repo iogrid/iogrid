@@ -10,6 +10,8 @@ import { countryOf, place, placesOf, USUAL } from "@/outside/world/places";
 import { landOf, onEarth, Scene } from "@/outside/world/scene";
 import { HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
 
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+
 const SWIFT = readFileSync(path.join(process.cwd(), "../mobile/iphone/Shared/Place.swift"), "utf8");
 const inTheApp = [...SWIFT.matchAll(/^\s+"([a-z]{2}-[a-z-]+)": \("([^"]+)", "([A-Z]{2})", (-?[\d.]+), (-?[\d.]+)\)/gm)];
 const answer = (...ids: string[]) => ({ regions: ids.map((region) => ({ region, healthy_providers: 1, total_providers: 1 })) });
@@ -110,14 +112,14 @@ describe("homes and data centers", () => {
 });
 
 describe("the page of the VPN", () => {
-  it("says for which device it is, what is free, and whose computers they are", () => {
+  it("says for which device it is, what is free, and whose computers they are", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
     vi.stubEnv("IOGRID_PRIVATE_BETA", "true");
-    render(<VpnPage />);
+    render(await VpnPage());
     const page = screen.getByRole("main");
     expect(page).toHaveTextContent("For the iPhone, by invitation today.");
     expect(page).toHaveTextContent("2 GB a month are free");
-    expect(page).toHaveTextContent("Today they are ioGrid’s own.");
+    expect(page).toHaveTextContent("Today they are ioGrid’s own");
     // What is written down stands on the page about privacy; this one promises nothing of it.
     expect(page).not.toHaveTextContent(/no logs|anonymous|nobody can|never stored/i);
   });

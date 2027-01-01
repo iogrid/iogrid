@@ -38,7 +38,7 @@ it("takes nothing but true for a yes", () => {
 it.each([["", "2026-12-26"], ["true", "2026-12-28"]])("the terms name the version for owners with the setting %j", (value, date) => {
   vi.stubEnv(SETTING, value);
   const { container } = render(<TermsPage />);
-  expect(container).toHaveTextContent("Last updated 2026-12-28.");
+  expect(container).toHaveTextContent("Last updated 2027-01-01.");
   expect(container).toHaveTextContent(`Version of ${date}`);
 });
 
