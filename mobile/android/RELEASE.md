@@ -104,8 +104,9 @@ For a person who has never seen us, as it is. It takes ten minutes today and two
 >    a VPN: say OK. Wait until the app says "Protected".
 > 3. **Look whether it is true.** Search the web for "what is my IP". The country there has to be the one that the app shows. Open two or
 >    three apps that you use every day, and watch a film for a minute.
-> 4. **Live with it until tomorrow.** Leave your Wi-Fi and come back, switch flight mode on and off, restart the phone once, and let it lie
->    overnight. In the morning open the app before anything else. Does it still say "Protected"?
+> 4. **Live with it until tomorrow.** Restart the phone once. The app is off after that: tap Connect again. Leave your Wi-Fi and come back,
+>    switch flight mode on and off, and let the phone lie overnight. In the morning open the app before anything else. Does it still say
+>    "Protected"?
 > 5. **Take the new version.** The app says "Version 1.1 is here": tap Install, and say yes when your phone asks. Then write to
 >    support@iogrid.org: the name of your phone, its Android version (Settings, About phone), and what was not as written here.
 
