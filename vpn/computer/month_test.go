@@ -355,6 +355,42 @@ func TestAMonthThatIsOver(t *testing.T) {
 	}
 }
 
+// The month has ended, and our server could not ask whether the next one is paid. So nobody knows that it is over.
+func TestNobodyKnowsWhetherTheNextMonthIsPaid(t *testing.T) {
+	t.Parallel()
+	one, older := &paid{isClosed: true, next: true}, &paid{}
+	w := monthWorld(t, map[string]*paid{codeOne: one, codeTwo: older})
+	if _, err := w.client.Month(t.Context(), codeTwo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.client.Month(t.Context(), codeOne); !errors.Is(err, ServiceDown) {
+		t.Error("it is entered: ", err)
+	}
+	if code, _ := w.kept(t); code != codeTwo {
+		t.Error("the code is kept")
+	}
+	is := func(closed, next bool) {
+		w.ours.mu.Lock()
+		defer w.ours.mu.Unlock()
+		one.isClosed, one.next, older.isClosed = closed, next, closed
+	}
+	is(false, false)
+	if _, err := w.client.Month(t.Context(), codeOne); err != nil {
+		t.Fatal(err)
+	}
+	is(true, true)
+	if s := w.again(t); s.MonthReason != "" || s.Devices != 1 {
+		t.Errorf("it is in use: %+v", s)
+	}
+	if code, before := w.kept(t); code != codeOne || len(before) != 0 {
+		t.Error("only the older code is over: ", code, before)
+	}
+	is(true, false)
+	if s := w.again(t); s.MonthReason != MonthOver {
+		t.Errorf("now our server knows it: %+v", s)
+	}
+}
+
 // The person chooses from the devices of one month while another one is in use. Only what they have seen can be taken
 // off, and it is taken off there.
 func TestADeviceOfAnotherMonth(t *testing.T) {
