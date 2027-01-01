@@ -56,7 +56,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private var menu: NSMenu!
     private let vpn = VPN()
     private let today = Today()
-    private lazy var panel = PanelHost { [unowned self] in
+    private lazy var panel: PanelHost = PanelHost { [unowned self] in
         Panel(vpn: vpn, today: today, ways: PanelWays(
             earn: { NSWorkspace.shared.open(URL(string: "https://iogrid.org/providers")!); self.panel.close() },
             press: { item in
@@ -168,7 +168,10 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         // the VPN alone it also ends this app.
         let script = Process()
         script.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        script.arguments = ["-e", "do shell script \"/usr/local/iogrid-vpn/uninstall\" with administrator privileges"]
+        script.arguments = ["-e", """
+            do shell script "'/Library/Application Support/iogrid-vpn/uninstall'" \
+            with prompt "ioGrid takes the VPN off this Mac." with administrator privileges
+            """]
         let errors = Pipe()
         script.standardError = errors
         script.terminationHandler = { script in

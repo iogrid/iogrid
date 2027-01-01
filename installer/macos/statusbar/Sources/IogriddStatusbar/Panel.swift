@@ -119,7 +119,7 @@ struct Panel: View {
             }
             .padding(.horizontal, 20).padding(.bottom, 18)
         }
-        .frame(height: today.lines.isEmpty ? 300 : 250)
+        .frame(height: 300)
         .clipped()
     }
 

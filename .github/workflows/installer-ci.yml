@@ -91,7 +91,13 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh \
-            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh
+            installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh \
+            installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall
+
+      - name: The VPN of the Mac has the places of the iPhone
+        run: |
+          cmp mobile/iphone/Shared/Place.swift installer/macos/statusbar/Sources/IogriddStatusbar/Place.swift
+          cmp mobile/iphone/Common/land.bin installer/macos/statusbar/Sources/IogriddStatusbar/land.bin
 
       - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
         run: installer/test/old-shell.sh

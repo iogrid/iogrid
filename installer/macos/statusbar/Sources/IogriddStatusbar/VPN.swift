@@ -91,7 +91,7 @@ struct VPNTrouble: Equatable {
 
 enum VPNService {
     /// Is it on this Mac at all?
-    static var isThere: Bool { FileManager.default.fileExists(atPath: "/usr/local/bin/iogrid-vpn") }
+    static var isThere: Bool { FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/io.iogrid.vpn.plist") }
 
     /// Anything but an answer: a code of `VPNTrouble`.
     struct Refusal: Error, Equatable { let code: String }

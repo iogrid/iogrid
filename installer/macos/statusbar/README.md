@@ -7,7 +7,23 @@ own, so that a fault in it cannot stop the provider program (`iogridd`), and it 
 Terminal gets it with the first new version that comes by itself, once: whoever throws it away does
 not get it back.
 
-Its first item is the way to the page that connects this Mac with an account
+## The VPN
+
+On a Mac that has the VPN (`/Library/LaunchDaemons/io.iogrid.vpn.plist`, from `../vpn` or the whole ioGrid) a click opens a
+panel with the switch, the place and what is left of the free 2 GB (`Panel.swift`). It has the colours, the globe, the
+sentences and the places of the iPhone app; `Place.swift` and `land.bin` are its files, and the CI compares them. The panel
+shows what the service says, never what was clicked. Where `iogridd` is as well, what the menu below shows stands
+under the VPN in the same panel.
+
+The app talks to the service over `/var/run/iogrid-vpn.sock`, one line of JSON each way (`VPN.swift`): `status`, `places`,
+`on` with a place, `off`.
+
+`installer/test/mac-menu.sh` builds and tests it on a Mac against a stand-in for the service (`../vpn/stand-in.swift`), and
+paints every state of the panel into `build/pictures`.
+
+## What others get from this Mac
+
+Without the VPN a click opens this menu at once. Its first item is the way to the page that connects this Mac with an account
 ([ADR 0011](../../../docs/adr/0011-a-mac-joins-without-the-terminal.md)):
 
 | State | What the icon and its first item say |

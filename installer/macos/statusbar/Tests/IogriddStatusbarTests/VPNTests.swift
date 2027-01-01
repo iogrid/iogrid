@@ -167,6 +167,20 @@ final class VPNTests: XCTestCase {
             try write(picture, "\(folder)/places-\(scheme == .aqua ? "light" : "dark").png")
             window.orderOut(nil)
         }
+        // As it comes out of the sign at the top of the screen, with its arrow.
+        for scheme in [NSAppearance.Name.darkAqua, .aqua] {
+            NSApplication.shared.appearance = NSAppearance(named: scheme)
+            let sign = NSStatusBar.system.statusItem(withLength: 30)
+            let host = PanelHost { Panel(vpn: VPN(here: self.athens, places: self.places, status: self.status(["state": "on", "since": now])), today: Today(), ways: PanelWays(), stands: true) }
+            host.open(at: try XCTUnwrap(sign.button))
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
+            XCTAssertGreaterThan(window.frame.height, 400)
+            let picture = try XCTUnwrap(CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming))
+            try write(NSBitmapImageRep(cgImage: picture), "\(folder)/real-\(scheme == .aqua ? "light" : "dark").png")
+            host.close()
+            NSStatusBar.system.removeStatusItem(sign)
+        }
     }
 
     private func write(_ picture: NSBitmapImageRep, _ file: String) throws {

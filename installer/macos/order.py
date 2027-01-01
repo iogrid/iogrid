@@ -27,11 +27,12 @@ def main(commit, package, scripts, pages, distribution):
     def line(name, data):
         print(hashlib.sha256(data).hexdigest(), "", name)
 
-    line("iogrid.pkg", Path(package).read_bytes())
+    line(Path(package).name, Path(package).read_bytes())
     for folder, name in ((scripts, "scripts"), (pages, "pages")):
         for file in sorted(Path(folder).iterdir()):
             line(f"{name}/{file.name}", file.read_bytes())
-    line("Distribution.js", script_of(distribution))
+    if "<script>" in Path(distribution).read_text(encoding="utf-8"):  # that of vpn/ has none
+        line("Distribution.js", script_of(distribution))
 
 
 if __name__ == "__main__":
