@@ -14,6 +14,7 @@ if [ -z "${HIDDEN:-}" ]; then
   exit "${PIPESTATUS[0]}"
 fi
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+unset SSH_CONNECTION # over ssh "on" would ask
 bad=0
 part() { echo; echo "== $(date +%H:%M:%S) $1"; }
 check() { # <what should be> <command...>
@@ -102,6 +103,11 @@ check "a website sees another address" isnt "$there" "$home"
 read -r root _ < <(asks root); check "root goes out there too" same "$root" "$there"
 read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
 network | diff build/before.txt - | head -60; sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules -v 2>/dev/null
+
+part "the code of a month that nobody has paid"
+iogrid-vpn month >build/month.txt 2>&1 <<<AAAA-BBBB-CCCC-DDDD-EEEE; cat build/month.txt
+check "our real server is asked, and it says so" grep -q 'No paid month has this code' build/month.txt
+check "it is still on" is "$(field state)" on
 
 part "the settings of the person"
 settings >build/settings-on.txt

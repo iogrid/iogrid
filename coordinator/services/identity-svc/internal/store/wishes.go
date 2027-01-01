@@ -62,3 +62,20 @@ func (s *Store) ForgetWishes(ctx context.Context, address string) (bool, error) 
 	tag, err := s.Pool.Exec(ctx, `WITH m AS (DELETE FROM mails WHERE address = $1 AND kind = 'opened') DELETE FROM wishes WHERE address = $1`, address)
 	return tag.RowsAffected() > 0, err
 }
+
+// WaitsFor names the things that we tell an address of on the day they open: not an invitation, and
+// nothing that it was told of already.
+func (s *Store) WaitsFor(ctx context.Context, address string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT what FROM wishes WHERE address = $1 AND what <> 'invitation' AND told_at IS NULL ORDER BY what`, address)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// TakeWishBack deletes one wish of an address, and a mail about it that still waits.
+func (s *Store) TakeWishBack(ctx context.Context, address, what string) error {
+	_, err := s.Pool.Exec(ctx, `WITH m AS (DELETE FROM mails WHERE address = $1 AND kind = 'opened' AND about = $2)
+		DELETE FROM wishes WHERE address = $1 AND what = $2`, address, what)
+	return err
+}

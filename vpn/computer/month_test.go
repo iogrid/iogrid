@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -50,7 +51,7 @@ func (o *ours) month(w http.ResponseWriter, r *http.Request) {
 	}
 	m := o.months[in.Secret]
 	if m == nil {
-		say(404, map[string]any{"error": "this month is not paid"})
+		say(404, map[string]any{"code": "not_found", "message": "this month is not paid"})
 		return
 	}
 	name := func(number string) string { return fingerprint("device", number)[:16] }
@@ -62,7 +63,7 @@ func (o *ours) month(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(out) == 0 {
-			say(404, map[string]any{"error": "this device is not on this month"})
+			say(404, map[string]any{"code": "not_found", "message": "this device is not on this month"})
 			return
 		}
 		m.on = slices.DeleteFunc(m.on, func(n string) bool { return slices.Contains(out, n) })
@@ -79,6 +80,9 @@ func (o *ours) month(w http.ResponseWriter, r *http.Request) {
 	switch isOn := slices.Contains(m.on, in.Number); {
 	case slices.Contains(m.off, in.Number) && !in.Back:
 		say(409, map[string]any{"code": "taken_off", "message": "", "devices": list()})
+		return
+	case m.isClosed:
+		o.plan(w, in.Number, map[string]any{"months": 1, "complete": !m.next, "devices": []Device{}})
 		return
 	case m.wornOut:
 		say(409, map[string]any{"code": "month_worn_out", "message": "", "devices": list()})
@@ -121,6 +125,39 @@ func TestTheCodeOfAMonth(t *testing.T) {
 	}
 }
 
+// What the real server answers stands in a file: web/tests/journey/iphone-app-buys.journey.ts writes it, and looks that it is
+// still so. The server of these tests can be wrong about it.
+func TestTheRefusalsOfTheRealServer(t *testing.T) {
+	said, err := os.ReadFile("../../mobile/iphone/tests/answers/refusals.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all map[string]struct {
+		Status int
+		Answer json.RawMessage
+	}
+	if err := json.Unmarshal(said, &all); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]Problem{"no_month": NoMonth, "month_full": MonthFull, "taken_off": TakenOff, "month_worn_out": MonthWornOut} {
+		web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(all[name].Status)
+			_, _ = w.Write(all[name].Answer)
+		}))
+		defer web.Close()
+		s := &server{base: web.URL, web: web.Client()}
+		if _, err := s.month(t.Context(), who{}, codeOne, true); !errors.Is(err, want) {
+			t.Errorf("%s: %v, not %v", name, err, want)
+		}
+		if name != "no_month" {
+			continue
+		}
+		if err := s.takeOff(t.Context(), who{}, codeOne, ""); err != nil {
+			t.Errorf("to take off what is not on it: %v", err)
+		}
+	}
+}
+
 // monthWorld has nothing paid but what the test says.
 func monthWorld(t *testing.T, months map[string]*paid) *world {
 	w := newWorld(t)
@@ -131,6 +168,11 @@ func monthWorld(t *testing.T, months map[string]*paid) *world {
 		w.months[fingerprint("code", code)] = m
 	}
 	return w
+}
+
+// MonthWorld is for the test of the panel, which cannot be in this package: five others use the month of this code.
+func MonthWorld(t *testing.T) (c Client, code string) {
+	return monthWorld(t, map[string]*paid{codeOne: {on: strings.Fields(fourOthers + " 5")}}).client, codeOne
 }
 
 // kept is what the file of the service says about months.
@@ -272,6 +314,49 @@ func TestAMonthWithFiveDevices(t *testing.T) {
 	}
 	if _, err := w.client.Month(t.Context(), ""); !errors.As(err, &full) || len(full.Devices) != 5 {
 		t.Errorf("%+v", err)
+	}
+}
+
+func TestAMonthThatIsOver(t *testing.T) {
+	t.Parallel()
+	one, two := &paid{isClosed: true}, &paid{isClosed: true}
+	w := monthWorld(t, map[string]*paid{codeOne: one, codeTwo: two})
+	closes := func(m *paid, is bool) {
+		w.ours.mu.Lock()
+		defer w.ours.mu.Unlock()
+		m.isClosed, m.on = is, nil
+	}
+	if _, err := w.client.Month(t.Context(), codeOne); !errors.Is(err, MonthOver) {
+		t.Error(err)
+	}
+	if s := w.again(t); s.MonthReason != MonthOver || s.Devices != 0 || s.PaidUntil != "" {
+		t.Errorf("%+v", s)
+	}
+	// The other device pays the next one with the same code. Nobody has to enter it again.
+	closes(one, false)
+	if s := w.again(t); s.MonthReason != "" || s.Devices != 1 || s.PaidUntil == "" {
+		t.Errorf("%+v", s)
+	}
+	// An old code does not take the place of a month that is paid.
+	if _, err := w.client.Month(t.Context(), codeTwo); !errors.Is(err, MonthOver) {
+		t.Error(err)
+	}
+	if code, before := w.kept(t); code != codeOne || len(before) != 0 {
+		t.Error("the month in use is not the one any more")
+	}
+	if s := w.again(t); s.MonthReason != "" || s.Devices != 1 {
+		t.Errorf("%+v", s)
+	}
+	// It ends while it is in use.
+	closes(one, true)
+	if s := w.again(t); s.MonthReason != MonthOver || s.Devices != 0 || s.PaidUntil != "" {
+		t.Errorf("%+v", s)
+	}
+	if s, err := w.client.MonthOff(t.Context(), ""); err != nil || s.MonthReason != "" {
+		t.Errorf("%+v %v", s, err)
+	}
+	if code, _ := w.kept(t); code != "" {
+		t.Error("the code is still there")
 	}
 }
 

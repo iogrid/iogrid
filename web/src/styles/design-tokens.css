@@ -84,8 +84,11 @@
     font-family: var(--fd);
   }
 
-  /* ---------- Until every page is rebuilt: the old names on the new values. ---------- */
-  :root {
+  /* ---------- Until every page is rebuilt: the old names on the new values. ----------
+   * Also at `.dark`: a name takes its value where it is set, so at `:root` alone it kept the ink of the day for the
+   * pages that are always dark (src/outside/frame.tsx). */
+  :root,
+  .dark {
     --background: var(--paper);
     --foreground: var(--ink);
     --card-foreground: var(--ink);

@@ -10,6 +10,7 @@ import { Home } from "@/components/home/home";
 import { Frame } from "@/components/layout/frame";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
+import { monthPlace } from "@/lib/month";
 import { clock } from "@/lib/phones";
 import { withHome } from "./home-answer";
 
@@ -65,6 +66,7 @@ const EARNED = "/api/v1/provide/earnings";
 const DASHBOARD = "/api/v1/provide/dashboard";
 const PHONES = "/api/v1/customer/phones";
 const VPN = "/api/v1/vpn/home";
+const WISHES = "/api/v1/me/wishes";
 let answers: Record<string, unknown>;
 const get = vi.fn(async (path: string) => {
   const answer = answers[path.split("?")[0]!];
@@ -74,6 +76,7 @@ const get = vi.fn(async (path: string) => {
 });
 const post = vi.fn();
 const put = vi.fn();
+const del = vi.fn();
 const tellMe = vi.fn();
 
 beforeEach(() => {
@@ -85,7 +88,7 @@ beforeEach(() => {
   chosen = "";
   all = [{ id: OWN, name: "sam", own: true }];
   answers = { [BALANCE]: books(100), [EARNED]: earnings(), [DASHBOARD]: dashboard([mac()], [order()]), [PHONES]: phones(phone()) };
-  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, put } as unknown as ApiClient);
+  vi.spyOn(api, "browserApi").mockReturnValue({ get: withHome(get), post, put, del } as unknown as ApiClient);
 });
 afterEach(() => {
   cleanup();
@@ -94,6 +97,7 @@ afterEach(() => {
   get.mockClear();
   post.mockReset();
   put.mockReset();
+  del.mockReset();
   tellMe.mockReset();
 });
 
@@ -540,11 +544,50 @@ describe("the five services", () => {
     expect(within(five()[0]!).getByRole("link", { name: "My phones" })).toHaveAttribute("href", "/phones");
   });
 
+  describe("say of a paid month of the VPN until when it lasts, and lead to it", () => {
+    const CODE = "0123456789ABCDEFGHJK";
+    const keep = (more: object, whose = PERSON) => window.localStorage.setItem(monthPlace(whose, OWN), JSON.stringify({ code: CODE, kept: true, paid: 1, ...more }));
+    const vpn = () => five()[4]!;
+    const leads = () => within(vpn()).getAllByRole("link").slice(1).map((l) => [text(l), l.getAttribute("href")]);
+    beforeEach(() => {
+      vi.setSystemTime(new Date(2027, 0, 2, 12));
+      answers = EMPTY as typeof answers;
+    });
+
+    it("whoever has paid it in this browser", async () => {
+      keep({ until: new Date(2027, 0, 31, 9).getTime() });
+      await open();
+      expect(within(vpn()).getByText("My month is paid, at least until 31 January")).toHaveClass("on");
+      expect(leads()).toEqual([["My month", "/balance/vpn"], ["See the VPN", "/vpn"]]);
+      // The code is as good as money, and this page is often open.
+      expect(document.body.innerHTML).not.toMatch(/0123456789ABCDEFGHJK|0123-4567/);
+    });
+
+    it("whoever has paid it in another browser", async () => {
+      answers = { ...EMPTY, [BALANCE]: books(40, { lines: [{ id: 2, at: new Date(2027, 0, 1, 9).toISOString(), kind: "vpn", amount: `-${grid(60)}` }] }) } as typeof answers;
+      await open();
+      expect(vpn()).toHaveTextContent("A month is paid, at least until 31 January. Its code is in the browser that paid it");
+      expect(leads()[0]).toEqual(["My month", "/balance/vpn"]);
+    });
+
+    it("whose month may be over, and nobody else", async () => {
+      keep({ until: new Date(2026, 11, 30).getTime() });
+      await open();
+      expect(vpn()).toHaveTextContent("My month may be over");
+      cleanup();
+      window.localStorage.clear();
+      keep({ until: new Date(2027, 0, 31).getTime() }, "44444444-4444-4444-8444-444444444444");
+      await open();
+      expect(vpn()).not.toHaveTextContent(/month/);
+      expect(leads()).toEqual([["See the VPN", "/vpn"]]);
+    });
+  });
+
   it("lead to my own home once that way of the VPN is open, and until then to the app", async () => {
     answers = { ...EMPTY, [VPN]: { on: false } } as typeof answers;
     await open();
     expect(five()[4]).toHaveTextContent("Shares its internet is coming");
-    expect(within(five()[4]!).getByRole("link", { name: "See the app" })).toHaveAttribute("href", "/vpn");
+    expect(within(five()[4]!).getByRole("link", { name: "See the VPN" })).toHaveAttribute("href", "/vpn");
     cleanup();
     answers[VPN] = { on: true };
     await open();
@@ -572,6 +615,7 @@ describe("the five services", () => {
   it("write a wish down with one press, once", async () => {
     let answer: (told: object) => void = () => {};
     tellMe.mockImplementation(() => new Promise((ok) => (answer = ok)));
+    answers[WISHES] = { wishes: [] };
     await open();
     fireEvent.click(within(five()[2]!).getByRole("button", { name: "Tell me when computers open" }));
     fireEvent.click(within(five()[2]!).getByRole("button"));
@@ -580,14 +624,40 @@ describe("the five services", () => {
     await act(async () => answer({ mail: "sam@example.com", at: 1 }));
     expect(five()[2]).toHaveTextContent("We write to you");
     expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("One mail to sam@example.com on the day it opens. Nothing else.");
-    cleanup();
-    await open();
-    expect(five()[2]).toHaveTextContent("We write to you");
     expect(within(five()[3]!).getByRole("button", { name: /^Tell me when/ })).toBeEnabled();
-    cleanup();
-    person = "55555555-5555-4555-8555-555555555555";
+  });
+
+  it("show what I wait for on each of my devices, as ioGrid has it, and nothing before it is known", async () => {
+    let known: (wishes: object) => void = () => {};
+    answers[WISHES] = new Promise((ok) => (known = ok));
     await open();
-    expect(five()[2], "somebody else at the same browser has not asked").not.toHaveTextContent("We write to you");
+    for (const li of five().slice(2, 4)) expect(within(li).queryByRole("button")).toBeNull();
+    await act(async () => known({ wishes: ["gpu"] }));
+    expect(five()[3]).toHaveTextContent("We write to you");
+    expect(within(five()[2]!).getByRole("button")).toHaveAccessibleName("Tell me when computers open");
+  });
+
+  it("take a wish back with one press, and say so when it was not taken back", async () => {
+    answers[WISHES] = { wishes: ["box", "gpu"] };
+    await open();
+    const button = () => within(five()[2]!).getByRole("button");
+    const says = () => screen.getAllByRole("status").map((s) => s.textContent).join(" ");
+    expect(button()).toHaveAccessibleName("Do not write to me computers open");
+    del.mockRejectedValueOnce(new ApiError(503, "unavailable", "")).mockResolvedValueOnce(undefined);
+    fireEvent.click(button());
+    await passes(0);
+    expect(says()).toContain("This does not work just now. Try it again in a minute.");
+    expect(five()[2]).toHaveTextContent("We write to you");
+    button().focus();
+    fireEvent.click(button());
+    await passes(0);
+    expect(del.mock.calls).toEqual([["/api/v1/me/wishes/box"], ["/api/v1/me/wishes/box"]]);
+    expect(says()).toContain("No mail when computers open.");
+    expect(five()[2]).not.toHaveTextContent("We write to you");
+    expect(button()).toHaveAccessibleName("Tell me when computers open");
+    expect(button(), "whoever is there with the keyboard stays there").toHaveFocus();
+    expect(five()[3], "the other one stays").toHaveTextContent("We write to you");
+    expect(tellMe).not.toHaveBeenCalled();
   });
 
   it("say why a wish was not written down, and can be asked again", async () => {

@@ -26,6 +26,8 @@ export interface Person {
   asks: string[];
   /** Asks to come in, and not only to hear when something opens. */
   wantsIn: boolean;
+  /** Asks for the VPN on the iPhone: its app has testers of its own, and an invitation alone does not bring it. */
+  wantsApp: boolean;
 }
 
 const PATH = "/api/v1/admin/wishes";
@@ -49,9 +51,10 @@ const OPENS: Record<string, string> = {
 export function people(wishes: Wish[]): Person[] {
   const by = new Map<string, Person>();
   for (const w of wishes) {
-    const p = by.get(w.mail) ?? { mail: w.mail, invited: w.invited, account: w.account === true, since: w.asked_at, asks: [], wantsIn: false };
+    const p = by.get(w.mail) ?? { mail: w.mail, invited: w.invited, account: w.account === true, since: w.asked_at, asks: [], wantsIn: false, wantsApp: false };
     if (w.asked_at < p.since) p.since = w.asked_at;
     if (w.what === "invitation") p.wantsIn = true;
+    if (w.what === "invitation" && w.wants === "vpn") p.wantsApp = true;
     p.asks.push((w.what === "invitation" ? WANTS[w.wants ?? ""] : OPENS[w.what]) ?? [w.what, w.wants].filter(Boolean).join(": "));
     by.set(w.mail, p);
   }
@@ -60,6 +63,8 @@ export function people(wishes: Wish[]): Person[] {
 
 /** Who asks to come in and has no answer. */
 export const asking = (all: Person[]) => all.filter((p) => !p.invited && p.wantsIn);
+/** Who may come in and waits for the app on the iPhone. The wish stands there until somebody deletes it. */
+export const askingForApp = (all: Person[]) => all.filter((p) => p.invited && p.wantsApp);
 /** Who may come in and has never been here. The service knows it only of those who asked at the website. */
 export const notHereYet = (all: Person[]) => all.filter((p) => p.invited && !p.account);
 
