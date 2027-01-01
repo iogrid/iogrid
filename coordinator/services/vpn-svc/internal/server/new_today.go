@@ -17,8 +17,10 @@ const (
 	newFromUnknown    = 5000 // all whose network nobody can tell, together
 )
 
+const tooManyNew = "too many phones and computers have connected for the first time from your network today: please try again tomorrow, or from another network"
+
 // errTooManyNew is an answer of 503 and not of 429, which the apps read as: your free share is used up.
-var errTooManyNew = errors.New("too many phones and computers have connected for the first time from your network today: please try again tomorrow, or from another network")
+var errTooManyNew = errors.New(tooManyNew)
 
 // CodeTooManyNew is what a program knows that answer by.
 const CodeTooManyNew = "too_many_new"
