@@ -50,6 +50,8 @@ let silences = 0;
 let quiet = 0;
 /** What our service says to each question instead. */
 let refuses: ApiError | null = null;
+/** What another tab does while our service thinks about a question. */
+let meanwhile: (() => void) | null = null;
 /** Until then no payment gets its answer. */
 let holds: Promise<void> | null = null;
 /** What happens to the next call to buy instead: the service has done it, and the answer is lost; or it never arrives there. */
@@ -60,6 +62,7 @@ const copied = vi.fn();
 const post = async (path: string, body: { workspace_id: string; paid: string; most?: string }) => {
   sent(path, body);
   if (path === `${MONTHS}/paid`) {
+    meanwhile?.();
     if (refuses) throw refuses;
     if (silences-- > 0) throw new ApiError(503, "unavailable", "no answer");
     return { paid: paid.has(body.paid) };
@@ -82,6 +85,7 @@ const post = async (path: string, body: { workspace_id: string; paid: string; mo
 const bought = () => sent.mock.calls.filter(([path]) => path === MONTHS).map(([, body]) => body);
 
 beforeEach(() => {
+  meanwhile = null;
   [own, has, paid, price, frozen, sells, fate, silences] = [true, 100n * GRID, new Set(), String(60n * GRID), false, true, [], 0];
   [workspace, quiet, refuses, holds] = [OWN, 0, null, null];
   window.localStorage.clear();
@@ -600,6 +604,19 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     expect(bought()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Take the code out" })).toBeNull();
     expect(readMonth(PLACE)?.sent).toBeTruthy();
+  });
+
+  it("leaves the payment of another tab alone that is written down while the question of this one is refused", async () => {
+    keep({ code: CODE, kept: true, paid: 0 });
+    open();
+    await settled();
+    const at = Date.now();
+    meanwhile = () => keep({ code: CODE, kept: true, paid: 0, sent: at });
+    refuses = new ApiError(429, "too_many", "wait");
+    await press("Pay 60 GRID");
+    await waitFor(() => expect(screen.queryByText(/Too many tries|a moment|wait/i)).not.toBeNull());
+    expect(bought()).toHaveLength(0);
+    expect(readMonth(PLACE)?.sent).toBe(at);
   });
 
   it("does not put a code back that was taken out while it was paid, and shows it once more", async () => {

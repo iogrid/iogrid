@@ -230,7 +230,8 @@ function Mine({ place, workspace, team, mac }: { place: string; workspace: strin
       readBalance();
     } catch (e) {
       if (!silent(e)) {
-        hear(code, { sent: undefined });
+        // What stands there when nothing has left here belongs to another tab.
+        if (left) hear(code, { sent: undefined });
         if (says(e, 401)) return signedOut();
         if (e instanceof ApiError && e.code === "other_content") {
           // So it is paid: the page asks, and shows it.
