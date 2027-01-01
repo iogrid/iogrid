@@ -1,5 +1,6 @@
 # One round: what the job .msi of installer-ci.yml does after the build, with an end for each msiexec.
 param([int]$Round)
+$env:SAYS = "$($Round -le 2)".ToLower()
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\watch.ps1"
 New-Item -ItemType Directory -Force logs | Out-Null
@@ -59,12 +60,13 @@ $program = Join-Path $env:ProgramFiles 'iogrid\iogridd.exe'
 Set-Phase "round $Round asks for the status"
 for ($i = 0; $i -lt 30; $i++) { & $program status | Out-Null; if ($LASTEXITCODE -eq 4) { break }; Start-Sleep 1 }
 if ($LASTEXITCODE -ne 4) { throw 'it does not run' }
+if ($env:KIND -eq 'ours') {
 $updater = Join-Path $env:ProgramFiles 'iogrid\iogrid-update.exe'
 Copy-Item $program $updater
 Set-Phase "round $Round starts the job for new versions"
 New-Service iogrid-update -BinaryPathName "`"$updater`" update-host" -StartupType Automatic | Out-Null
 Start-Service iogrid-update
-if ($env:WAIT) { Start-Sleep ([int]$env:WAIT) }
+}
 Invoke-Msi '/i' $next 'newer'
 Invoke-Msi '/x' $next 'newer'
 Set-Phase "round $Round cleans"
