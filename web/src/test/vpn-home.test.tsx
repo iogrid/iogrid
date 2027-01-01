@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DELETE } from "@/app/api/v1/vpn/home/devices/[id]/route";
 import { POST } from "@/app/api/v1/vpn/home/devices/route";
 import { GET } from "@/app/api/v1/vpn/home/route";
+import { DELETE as endShare } from "@/app/api/v1/vpn/shares/[id]/route";
+import { GET as shares } from "@/app/api/v1/vpn/shares/route";
 import { OwnDevicesRow, OwnDevicesSwitch } from "@/components/vpn/at-computer";
 import { ThroughHome } from "@/components/vpn/through-home";
 import { Said } from "@/design";
 import { clock } from "@/lib/phones";
-import { amountOf, isWhereNotOffered, thisDevice, whyNoFile, type VpnComputer, type VpnDevice, type VpnHome } from "@/lib/vpn";
+import { amountOf, isWhereNotOffered, thisDevice, VPN_SHARES, whyNoFile, type VpnComputer, type VpnDevice, type VpnHome } from "@/lib/vpn";
 import { mainDevice, wayOf, wordsOf } from "@/lib/vpn-ways";
 
 import { settles } from "./settles";
@@ -480,5 +482,14 @@ describe("the way of the file", () => {
     answer = () => new Response(null, { status: 204 });
     expect((await DELETE(new NextRequest(`http://localhost/api/v1/vpn/home/devices/${STUDY}`, { method: "DELETE" }))).status).toBe(204);
     expect(sent.map((s) => s.url)).toEqual(["http://bff/api/v1/vpn/home", `http://bff/api/v1/vpn/home/devices/${STUDY}`]);
+  });
+
+  it("asks who uses a home, and ends that, by the same path", async () => {
+    answer = () => Response.json({ on: false });
+    expect(await (await shares(new NextRequest(`http://localhost${VPN_SHARES}`))).json()).toEqual({ on: false });
+    answer = () => new Response(null, { status: 204 });
+    const one = `${VPN_SHARES}/${STUDY}`;
+    expect((await endShare(new NextRequest(`http://localhost${one}`, { method: "DELETE" }))).status).toBe(204);
+    expect(sent.map((s) => s.url)).toEqual([`http://bff${VPN_SHARES}`, `http://bff${one}`]);
   });
 });

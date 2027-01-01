@@ -71,6 +71,16 @@ export function programHasSwitches(): boolean {
   return value === "true";
 }
 
+/**
+ * Whether people at our VPN can go out through the homes of owners (docs/adr/0033). It is the switch of vpn-svc, so that
+ * no page and no terms speak of it before.
+ */
+export function homesArePlaces(): boolean {
+  const value = process.env.VPN_HOMES ?? "";
+  if (!["", "off", "on"].includes(value)) notUsed("VPN_HOMES", "on or off");
+  return value === "on";
+}
+
 /** Only an https address counts, because people press on it. */
 function pressedOn(name: string): string {
   const value = process.env[name] ?? "";

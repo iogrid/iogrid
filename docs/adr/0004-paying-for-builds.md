@@ -517,6 +517,11 @@ PostgreSQL also keeps the number of the transaction with each row, one count for
 which the rows came. So `vpn-svc` writes its months anew every day, and `billing-svc` the keys of those customers, each table at
 once and in the order of the fingerprints.
 
+**For nothing, for whoever shares the internet of the home** ([ADR 0033](./0033-a-home-is-a-place-of-the-vpn.md)). When a home of the buyer was there
+for 24 hours in the last seven days, the same purchase takes 0: `gateway-bff` asks `vpn-svc` for that and tells `billing-svc`, which
+gives one in 30 days to a person, whatever the workspace. When `vpn-svc` does not answer, the month has its price, and the app shows it before. The
+month is like any other one, so nobody can tell later that it cost nothing but the ledger, and it does not end when the home goes.
+
 **One month, five devices.** Somebody takes his month to his other devices himself, as a code of 20 letters that he scans or
 types ([the contract](../contracts/vpn-month-v1.md)). The secret is made from the code, and whoever shows the secret is on the month:
 
