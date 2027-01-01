@@ -122,9 +122,7 @@ final class Wallet {
     func buyMonth() async {
         guard let price = shop?.vpn_month else { return }
         await busy {
-            let (month, isNew) = try Pass.shared.begin()
-            // An earlier press may have paid already.
-            if !isNew, try await Pass.shared.use(month) { return try await read() }
+            guard let (month, number) = try await Pass.shared.next() else { return try await read() }
             struct Purchase: Encodable { let workspace_id: String, paid: String, most: String }
             do {
                 _ = try await signed("POST", "/api/v1/customer/billing/vpn-months", Purchase(workspace_id: try await home(), paid: month.paid, most: String(price.nano)))
@@ -133,7 +131,7 @@ final class Wallet {
                 trouble = String(localized: "The price has just changed. Please look again.")
                 return
             }
-            guard try await Pass.shared.use(month) else { throw Refusal(status: 404) }
+            try await Pass.shared.open(number)
             try await read()
         }
     }

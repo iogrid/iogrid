@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -27,13 +26,17 @@ func NewPostgres(pool *pgxpool.Pool) Store {
 
 // CreateSession implements Store.
 func (p *Postgres) CreateSession(ctx context.Context, session *Session) error {
-	return insertSession(ctx, p.pool, session)
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := lockMonthsOf(ctx, tx, session.CustomerID); err != nil {
+			return err
+		}
+		return insertSession(ctx, tx, session)
+	})
 }
 
-// insertSession stores a new session through the pool or a transaction.
-func insertSession(ctx context.Context, db interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}, session *Session) error {
+// insertSession stores a new session. The transaction has the lock of lockMonthsOf: a session that comes after its device
+// was taken off a paid month began after that, whatever the clock here says, and counts against the free share.
+func insertSession(ctx context.Context, tx pgx.Tx, session *Session) error {
 	// #701: persist the peer-config columns AT CREATE time. The mobile
 	// flow (#698) sets CustomerWgPublicKey + InnerIP on the session at
 	// creation so the daemon's binder — which polls /assigned-sessions and
@@ -51,7 +54,7 @@ func insertSession(ctx context.Context, db interface {
 			customer_wg_public_key, client_public_key, inner_ip, expires_at,
 			payment_authorization, mlkem768_key
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8,
+			$1, $2, $3, $4, $5, $6, GREATEST($7, (SELECT max(off_at) FROM vpn_months WHERE customer_id = $2)), $8,
 			$9, $10, $11, $12, $13, NULLIF($14, '')
 		)
 	`
@@ -68,7 +71,7 @@ func insertSession(ctx context.Context, db interface {
 	if len(session.PaymentAuthorization) > 0 {
 		paymentAuth = session.PaymentAuthorization
 	}
-	_, err := db.Exec(ctx, query,
+	if _, err := tx.Exec(ctx, query,
 		session.ID,
 		session.CustomerID,
 		session.Region,
@@ -83,8 +86,10 @@ func insertSession(ctx context.Context, db interface {
 		session.ExpiresAt,
 		paymentAuth,
 		session.SecondKeyAsk,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return endOldest(ctx, tx, session.CustomerID, session.ID)
 }
 
 // GetSession implements Store.
@@ -854,41 +859,6 @@ func (p *Postgres) ListUnbilledTerminatedSessions(ctx context.Context, limit int
 	return sessions, rows.Err()
 }
 
-// AddMonth implements Store.
-func (p *Postgres) AddMonth(ctx context.Context, customerID uuid.UUID, used string) (until time.Time, err error) {
-	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		// Two months of one customer at the same time would both follow the same one.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 11))`, customerID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO vpn_months (used, customer_id, ends_on)
-			SELECT $1::text, $2::uuid, GREATEST(max(ends_on), (now() AT TIME ZONE 'UTC')::date) + $3::int
-			  FROM vpn_months WHERE customer_id = $2::uuid
-			ON CONFLICT (used) DO NOTHING`, used, customerID, MonthDays); err != nil {
-			return err
-		}
-		until, err = paidUntil(ctx, tx, customerID)
-		return err
-	})
-	return until, err
-}
-
-// PaidUntil implements Store.
-func (p *Postgres) PaidUntil(ctx context.Context, customerID uuid.UUID) (time.Time, error) {
-	return paidUntil(ctx, p.pool, customerID)
-}
-
-func paidUntil(ctx context.Context, q interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, customerID uuid.UUID) (time.Time, error) {
-	var last *time.Time
-	if err := q.QueryRow(ctx, `SELECT max(ends_on) FROM vpn_months WHERE customer_id = $1`, customerID).Scan(&last); err != nil || last == nil {
-		return time.Time{}, err
-	}
-	return last.AddDate(0, 0, 1), nil // the whole last day is paid
-}
-
 // SumCustomerBytesThisMonth implements Store.
 func (p *Postgres) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.UUID) (uint64, error) {
 	var total int64
@@ -899,7 +869,8 @@ func (p *Postgres) SumCustomerBytesThisMonth(ctx context.Context, customerID uui
 		  WHERE s.customer_id = $1
 		    AND s.created_at >= GREATEST(date_trunc('month', NOW(), 'UTC'),
 		        (SELECT (max(ends_on) + 1)::timestamp AT TIME ZONE 'UTC' FROM vpn_months
-		          WHERE customer_id = $1 AND ends_on < (NOW() AT TIME ZONE 'UTC')::date))`,
+		          WHERE customer_id = $1 AND off_at IS NULL AND ends_on < (NOW() AT TIME ZONE 'UTC')::date),
+		        (SELECT max(off_at) FROM vpn_months WHERE customer_id = $1))`,
 		customerID).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("sum bytes: %w", err)
@@ -1077,6 +1048,9 @@ func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (E
 	provider := session.CurrentProvider
 	prefix := innerIPPrefix(provider)
 	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := lockMonthsOf(ctx, tx, session.CustomerID); err != nil {
+			return fmt.Errorf("lock months: %w", err)
+		}
 		device := session.CustomerID.String() + "/" + session.CustomerWgPublicKey
 		if _, err := tx.Exec(ctx, lockDeviceQuery, device); err != nil {
 			return fmt.Errorf("lock device: %w", err)

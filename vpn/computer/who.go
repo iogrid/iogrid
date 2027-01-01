@@ -1,0 +1,138 @@
+package computer
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// who is this computer for our server: a number that it has made up itself, and its key. No name, no mail. The same as on
+// an iPhone (mobile/iphone/App/Identity.swift).
+type who struct {
+	Number string `json:"number"` // 16 digits
+	Key    []byte `json:"key"`    // of WireGuard
+}
+
+func newWho() (who, error) {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return who{}, err
+	}
+	return who{Number: number(b), Key: key.Bytes()}, nil
+}
+
+func number(b [8]byte) string {
+	return fmt.Sprintf("%016d", binary.BigEndian.Uint64(b[:])%10_000_000_000_000_000)
+}
+
+func (w who) public() []byte {
+	key, err := ecdh.X25519().NewPrivateKey(w.Key)
+	if err != nil {
+		return nil
+	}
+	return key.PublicKey().Bytes()
+}
+
+// customer follows from the number, as our server makes it (billing-svc, deriveConsumerWorkspaceID): a UUID of version 5.
+func (w who) customer() string {
+	space := [16]byte{0x6f, 0x3b, 0x27, 0xaa, 0x9b, 0x41, 0x5f, 0x10, 0x8d, 0x6e, 0x1c, 0x2a, 0x90, 0xb4, 0xe8, 0xd3}
+	sum := sha1.Sum(append(space[:], w.Number...))
+	b := sum[:16]
+	b[6] = b[6]&0x0f | 0x50
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// memory is what the service knows after its next start. The number and the key are in it, so it is for the system alone.
+type memory struct {
+	who
+	// Place is the one of last time.
+	Place string `json:"place,omitempty"`
+	// On: somebody has switched it on and not off again. Boot is the run of the system in which that was: after a restart
+	// of the computer the VPN is off, as on an iPhone.
+	On   bool   `json:"on,omitempty"`
+	Boot string `json:"boot,omitempty"`
+	// Resumed is when the service last went on by itself after it had ended without being asked.
+	Resumed time.Time `json:"resumed,omitzero"`
+	file    string
+	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
+	aside string
+}
+
+// memoryOf is the file in the folder of the service.
+func memoryOf(folder string) string { return filepath.Join(folder, "state.json") }
+
+// rest is what stays when the service is taken away: the number. The next service has it again, and is off.
+func rest(folder string) error {
+	if _, err := os.Stat(memoryOf(folder)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	m, err := remember(memoryOf(folder))
+	if err != nil {
+		return err
+	}
+	m.On = false
+	return m.save()
+}
+
+func remember(file string) (*memory, error) {
+	m := &memory{file: file}
+	b, err := os.ReadFile(file)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		// Half a file is none: then it is a new computer, and the VPN works.
+		if json.Unmarshal(b, m) == nil && len(m.Number) == 16 && m.public() != nil {
+			return m, nil
+		}
+		*m = memory{file: file, aside: file + "." + time.Now().UTC().Format("20060102T150405")}
+		if err := os.Rename(file, m.aside); err != nil {
+			return nil, err
+		}
+	}
+	if m.who, err = newWho(); err != nil {
+		return nil, err
+	}
+	return m, m.save()
+}
+
+func (m *memory) save() error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return write(m.file, b)
+}
+
+// write puts a file there in one step, for the system alone.
+func write(file string, b []byte) error {
+	folder := filepath.Dir(file)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(folder, ".new-*") // for its owner only
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
+		err = os.Rename(f.Name(), file)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(f.Name()))
+	}
+	return nil
+}

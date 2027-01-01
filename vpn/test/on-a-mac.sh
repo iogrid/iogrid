@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# The VPN for a whole computer, tried on a Mac that is thrown away afterwards, against the live service.
+# It changes the system and uses less than 100 MB of somebody's line at home, so never on a Mac that is used.
+# Needs Homebrew and sudo without a password. The addresses that it sees are homes: it says "same" or "another" and the
+# country, and hides every address in what it prints.
+#
+#   on-a-mac.sh [place] [other place]
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+mkdir -p build
+if [ -z "${HIDDEN:-}" ]; then
+  HIDDEN=1 bash "$0" "$@" 2>&1 | perl -pe '$|=1; s/(?<![\d.])(?!10\.66\.|192\.168\.|127\.|1\.1\.1\.1|1\.0\.0\.1|0\.0\.0\.0|224\.|255\.)\d+\.\d+\.\d+\.\d+/<address>/g; s/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f:]*/<address>/g'
+  exit "${PIPESTATUS[0]}"
+fi
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+bad=0
+part() { echo; echo "== $(date +%H:%M:%S) $1"; }
+check() { # <what should be> <command...>
+  if "${@:2}"; then echo "ok    $1"; else echo "WRONG $1"; bad=$((bad + 1)); fi
+}
+is() { [ "$1" = "$2" ]; }
+same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
+isnt() { [ -n "$1" ] && [ "$1" != "$2" ]; }
+now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
+since() { perl -MTime::HiRes=time -e 'printf "%.2f s", time - $ARGV[0]' "$1"; }
+asks() { sudo -n -u "$1" curl -s -m "${2:-8}" "${@:3}" https://www.cloudflare.com/cdn-cgi/trace | awk -F= '/^ip=/{a=$2} /^loc=/{l=$2} END{print a, l}'; }
+field() { iogrid-vpn status --json | sed -E "s/.*\"$1\":\"?([^\",}]*).*/\1/"; }
+me=$(id -un)
+card=$(route -n get default | awk '/interface:/{print $2}'); router=$(route -n get default | awk '/gateway:/{print $2}')
+# Everything about the network that the VPN might change.
+network() {
+  netstat -rn | awk '$1 != "" && $NF !~ /^[0-9]+$/' | grep -v -E 'UHLW|expire' | awk '{print $1, $2, $3, $4}' | sort
+  scutil --dns; sudo pfctl -s rules 2>/dev/null; sudo pfctl -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null
+  sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s Tables 2>/dev/null; sudo pfctl -s info 2>/dev/null | awk '/^Status/{print $2}'; ifconfig -l
+}
+watch() { # <file> <filter>
+  sudo tcpdump -n -i "$card" -l "$2" >"build/$1" 2>build/tcpdump.txt &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; grep -q listening build/tcpdump.txt && return; done
+  echo "tcpdump does not begin"
+}
+unwatch() { sleep 2; sudo pkill tcpdump; sleep 0.5; } # it gets its packets once a second
+
+part "where"
+sw_vers; uname -m; echo "card $card router $router; the screen belongs to $(stat -f %Su /dev/console), this is $me"
+part "the program"
+brew install go >build/brew.log 2>&1 || tail -n 20 build/brew.log
+for kind in amd64 arm64; do
+  CGO_ENABLED=0 GOARCH=$kind go build -trimpath -ldflags "-X main.version=trial" -o build/iogrid-vpn-$kind ./cmd/iogrid-vpn || exit 1
+done
+sudo dscl . -create /Groups/_iogrid PrimaryGroupID 451; sudo dscl . -create /Users/_iogrid UniqueID 451
+sudo dscl . -create /Users/_iogrid PrimaryGroupID 451; sudo dscl . -create /Users/_iogrid UserShell /usr/bin/false
+sudo dscl . -create /Users/_iogrid NFSHomeDirectory /var/empty; sudo dscacheutil -flushcache; id _iogrid
+read -r home from < <(asks "$me"); echo "this computer goes out in $from"
+check "there is internet" test -n "$home"
+ping -c 2 -t 4 "$router" >/dev/null; pings=$?; echo "the router answers a ping: exit $pings"
+# macOS asks a name server that can do it over https, on a connection that it has kept from before the VPN.
+servers=$(scutil --dns | awk '/nameserver\[/{print $3}' | sort -u | awk '{printf "%sdst host %s", (NR == 1 ? "" : " or "), $1}')
+names="dst port 53 or dst port 853 or (dst port 443 and (${servers:-dst host 1.1.1.1}))"
+watch names.txt "$names"; dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; unwatch
+check "without the VPN a name is seen at the card, so the look below can see one" grep -q ' IP' build/names.txt
+network >build/before.txt
+
+part "what needs a tunnel of the test's own"
+CGO_ENABLED=0 go test -c -o build/on-a-mac ./computer && sudo env ON_A_MAC_TO_THROW_AWAY=yes build/on-a-mac -test.v -test.run OnAMac
+check "nobody comes in through the tunnel, and the rest of system_darwin_test.go" is $? 0
+
+part "install"
+sudo "build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)" install; echo "exit $?"; sleep 1; hash -r
+iogrid-vpn status --json; ls -l /var/run/iogrid-vpn.sock /usr/local/bin/iogrid-vpn
+check "it is off" is "$(field state)" off
+check "the log is for the system alone" is "$(stat -f '%Su %Lp' /var/log/iogrid-vpn.log)" "root 600"
+network >build/installed.txt
+check "nothing of the network has changed" diff build/before.txt build/installed.txt
+iogrid-vpn places | head -50
+first=${1:-} second=${2:-}
+
+part "on"
+begun=$(now); iogrid-vpn on $first; rc=$?; echo "after $(since "$begun")"
+check "on" is $rc 0
+if [ $rc != 0 ]; then sudo tail -n 30 /var/log/iogrid-vpn.log; network | diff build/before.txt - | head -40; exit 1; fi
+sleep 1; iogrid-vpn status >/dev/null; sleep 2; iogrid-vpn status --json
+first=$(field place)
+read -r there in < <(asks "$me"); echo "a website sees $([ "$there" = "$home" ] && echo "the same address" || echo "another address"), in $in"
+check "a website sees another address" isnt "$there" "$home"
+read -r root _ < <(asks root); check "root goes out there too" same "$root" "$there"
+read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
+network | diff build/before.txt - | head -60; sudo pfctl -a com.apple/iogrid-vpn -s nat 2>/dev/null; sudo pfctl -a com.apple/iogrid-vpn -s rules -v 2>/dev/null
+
+part "nothing goes past the tunnel"
+watch past.txt "src host $(ipconfig getifaddr "$card") and not dst host $router and (tcp[tcpflags] & tcp-syn != 0 or udp dst port 443)"
+watch names.txt "$names"
+for n in 1 2 3; do dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; done
+curl -s -m 8 -o /dev/null -w 'a page by its name: %{http_code}, its name after %{time_namelookup} s\n' https://example.com/
+begun=$(now); curl -6 -s -m 8 -o /dev/null 'https://[2606:4700:4700::1111]/'; rc=$?; echo "over IPv6: exit $rc after $(since "$begun")"
+check "IPv6 is closed" test $rc != 0
+curl -s -m 60 -o /dev/null -w '20 MB through the tunnel: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=20000000'
+ping -c 2 -t 4 "$router" >/dev/null; check "the router answers as before" is $? "$pings"
+unwatch
+check "no name is asked past the tunnel" is "$(grep ' IP' build/names.txt | grep -v -c api.iogrid.org)" 0; head -5 build/names.txt
+check "no connection begins beside the tunnel" is "$(grep -c Flags build/past.txt)" 0; head -5 build/past.txt
+
+part "a network that means ill"
+sudo route -n add 1.0.0.1/32 "$router" >/dev/null; sleep 6
+watch ill.txt "host 1.0.0.1 or port 53"
+curl -s -m 4 -o /dev/null https://1.0.0.1/; check "a route of its own for one address: refused" is $? 7
+curl -s -m 4 -o /dev/null --interface "$card" https://1.1.1.1/; check "a program that asks for the card: refused" test $? != 0
+ping -c 1 -t 2 1.0.0.1 >/dev/null; dig +time=2 +tries=1 "@$router" example.com >/dev/null; nc -u -w 1 1.0.0.1 443 </dev/null; unwatch
+check "nothing has gone out at the card" is "$(grep ' IP' build/ill.txt | grep -v -c api.iogrid.org)" 0; head -5 build/ill.txt
+check "it is still on" is "$(field state)" on
+sudo route -n delete 1.0.0.1/32 >/dev/null
+sudo route -n delete -inet6 2000::/3 >/dev/null; sleep 7
+check "IPv6 was opened, and is closed again" grep -q REJECT <(route -n get -inet6 2001:db8::1)
+
+part "another program changes the firewall"
+sudo pfctl -d 2>/dev/null; sleep 7
+check "switched off: it is on again" grep -q 'Status: Enabled' <(sudo pfctl -s info 2>/dev/null)
+sudo pfctl -a com.apple/iogrid-vpn -F rules 2>/dev/null; sleep 7
+check "our rules taken away: they are there again" grep -q block <(sudo pfctl -a com.apple/iogrid-vpn -s rules 2>/dev/null)
+check "the VPN is on" is "$(field state)" on
+sudo pfctl -f /dev/null 2>/dev/null; sleep 7
+check "its own rules in the place of Apple's: it does not say on" is "$(field state) $(field reason)" "connecting no_way_beside"
+sudo pfctl -f /etc/pf.conf 2>/dev/null; sleep 7
+check "Apple's again: on" is "$(field state)" on
+
+part "the account of ioGrid's program"
+sudo -u _iogrid curl -s -m 30 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt
+check "5 MB come to it" grep -q '200, 5000000 bytes' build/5mb.txt
+watch port.txt "udp and host 8.8.8.8"
+sudo -u _iogrid dig -b 0.0.0.0#45678 +time=3 +tries=1 +short @8.8.8.8 example.com >build/dig.txt; sleep 1; unwatch
+check "UDP works for it" grep -q '^[0-9]' build/dig.txt
+check "and keeps its port" grep -q '\.45678 > ' build/port.txt
+
+part "somebody else at the socket"
+for who in _iogrid nobody; do sudo -u $who iogrid-vpn off; check "$who may not switch it off" is $? 1; done
+check "it is still on" is "$(field state)" on
+printf '{"do":"on","place":"../x"}\n{"do":"x"}\n' | nc -U -w 2 /var/run/iogrid-vpn.sock
+
+look() { # one line for each request, as fast as they come: whose address a website sees
+  while [ ! -e build/stop ]; do
+    a=$(curl -s -m 2 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}')
+    case "$a" in "$home") a=own;; "$there") a=first;; "") a=none;; *) a=other;; esac
+    echo "$(perl -MTime::HiRes=time -e 'printf "%.1f", time - $ARGV[0]' "$1") $a"
+  done
+}
+looked() { awk '$2 != was {printf "%s%s from %s s", (NR > 1 ? ", " : ""), $2, $1; was = $2} END {print ""}' "$1"; }
+
+part "another place"
+[ -n "$second" ] || second=$(iogrid-vpn places | awk '{print $1}' | grep -v "^$first$" | grep -E 'frankfurt|london|paris|milan|stockholm|virginia|california' | head -1)
+rm -f build/stop; begun=$(now); look "$begun" >build/move.txt & sleep 1
+iogrid-vpn on "$second"; rc=$?; echo "after $(since "$begun"), 1 s of it waiting"; sleep 2; touch build/stop; wait %% 2>/dev/null
+check "moved to $second" is $rc 0
+echo "what a website saw: $(looked build/move.txt)"
+check "never the own address" is "$(grep -c own build/move.txt)" 0
+read -r two in < <(asks "$me"); echo "now in $in"; check "another address again" isnt "$two" "$home"
+read -r beside _ < <(asks _iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
+iogrid-vpn on xx-nowhere; check "a place that is not there: it says so, and stays" is "$? $(field state) $(field place)" "1 on $second"
+
+part "the network goes away and comes back"
+sudo route -n delete default >/dev/null; sleep 7; iogrid-vpn status
+check "it says so" is "$(field state) $(field reason)" "connecting offline"
+sudo route -n add default "$router" >/dev/null; sleep 7; iogrid-vpn status
+check "it is on again" is "$(field state)" on
+read -r again _ < <(asks "$me"); check "at the same address" same "$again" "$two"
+
+part "kill -9"
+rm -f build/stop; begun=$(now); there=$two; look "$begun" >build/kill.txt & sleep 1
+sudo pkill -9 -f 'io.iogrid.vpn serve'; for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do sleep 1; [ "$(field state)" = on ] && break; done
+sleep 2; touch build/stop; wait %% 2>/dev/null
+echo "what a website saw, killed at 1 s: $(looked build/kill.txt)"
+check "it goes on by itself" is "$(field state)" on
+sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 0.3; read -r back _ < <(asks "$me"); check "killed again: the own internet is there at once" same "$back" "$home"
+sleep 3; iogrid-vpn status
+check "and it stays off" is "$(field state) $(field reason)" "failed interrupted"
+network >build/killed.txt; check "everything is as before" diff build/before.txt build/killed.txt
+
+part "off, and a program that had a connection open all the time"
+swiftc -O -o build/open test/open.swift && { OWN=$home build/open 16 >build/open.txt & sleep 4; }
+iogrid-vpn on "$first" && read -r there _ < <(asks "$me") && check "on once more" isnt "$there" "$home"
+sleep 4; check "the program goes out there too" is "$(tail -1 build/open.txt | awk '{print $2}')" another
+begun=$(now); iogrid-vpn off; echo "after $(since "$begun")"; sleep 5
+echo "what its website saw: $(looked build/open.txt)"; grep "a new connection" build/open.txt
+check "and is back at the own address" is "$(tail -1 build/open.txt | awk '{print $2}')" own
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
+network >build/off.txt; check "everything is as before" diff build/before.txt build/off.txt
+
+part "the folder of the service is deleted while it is on"
+mine="/Library/Application Support/iogrid-vpn"
+iogrid-vpn on "$first"; sudo rm -r "$mine"; iogrid-vpn off; check "off" is "$? $(field state)" "0 off"
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
+network >build/folder.txt; check "everything is as before" diff build/before.txt build/folder.txt
+iogrid-vpn on "$first"; sudo rm -r "$mine"; sudo pkill -9 -f 'io.iogrid.vpn serve'; sleep 3
+read -r back _ < <(asks "$me"); check "killed in that state: the own address too" same "$back" "$home"
+check "it is off, as a new computer" is "$(field state)" off
+grep -q '^Enabled' build/before.txt || sudo pfctl -d 2>/dev/null # its token was in the folder
+network >build/folder.txt; check "everything is as before" diff build/before.txt build/folder.txt
+
+part "beside another VPN"
+sudo ifconfig feth77 create; sudo ifconfig feth77 inet 10.77.0.1 netmask 255.255.255.0 up
+sudo route -n add -net 128.0.0.0/1 -interface feth77; sleep 1
+iogrid-vpn on "$first"; check "it does not go on, and says why" is "$? $(field state) $(field reason)" "1 failed no_way_beside"
+check "the other one has its route as before" grep -q feth77 <(route -n get 203.0.113.1)
+sudo route -n delete -net 128.0.0.0/1 >/dev/null; sudo ifconfig feth77 destroy; sleep 1
+
+part "uninstall while it is on"
+number() { sudo sed -E 's/.*"number":"([0-9]*)".*/\1/' "/Library/Application Support/iogrid-vpn/state.json" | shasum; }
+was=$(number); iogrid-vpn on "$first"; sudo cat /var/log/iogrid-vpn.log >build/service.log; sudo iogrid-vpn uninstall; check "uninstalled" is $? 0
+read -r back _ < <(asks "$me"); check "the own address" same "$back" "$home"
+network >build/gone.txt; check "everything is as before" diff build/before.txt build/gone.txt
+check "only the number is left" is "$(sudo ls /Library/Application\ Support/iogrid-vpn)" state.json
+sudo "build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)" install; sleep 1
+check "installed again: the same number, and off" is "$(number) $(field state)" "$was off"
+sudo iogrid-vpn uninstall --forget; check "uninstalled, with the number" is $? 0
+find /Library /usr/local /var/run /var/log -iname '*iogrid*vpn*' -o -iname '*iogrid.vpn*' 2>/dev/null >build/left.txt
+check "no file is left" test ! -s build/left.txt; cat build/left.txt
+check "no process is left" is "$(pgrep -f io.iogrid.vpn | wc -l | tr -d ' ')" 0
+
+part "what the service has said"
+cat build/service.log
+check "no place is in it" is "$(grep -c -E -- "$first|$second" build/service.log)" 0
+# Each run of the service knows only its own last line, and it was killed twice.
+check "it does not repeat itself" test "$(awk '{$1 = $2 = ""; n += $0 == was; was = $0} END {print n + 0}' build/service.log)" -le 2
+part "$bad wrong"
+echo "$bad wrong" >build/result.txt
+[ "$bad" = 0 ]

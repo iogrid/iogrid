@@ -263,6 +263,7 @@ of_vpn() { # <pass|fail> <name> <text> <rule for vpn-svc> [<more in the route>]
 api='Host(`api.iogrid.org`)' silent='observability: {accessLogs: false, tracing: false},'
 of_vpn pass "a paid month that the edge does not write down" ", 0 wrong" "$api"' && (Path(`/v1/vpn/months`) || PathRegexp(`^/v1/vpn/customers/[^/]+/plan$`))' "$silent"
 of_vpn fail "a paid month that it writes down" 'lets the edge write down api.iogrid.org/v1/vpn/months' "$api"' && Path(`/v1/vpn/months`)'
+of_vpn fail "who is taken off a month, written down" 'lets the edge write down api.iogrid.org/v1/vpn/months/take-off' "$api"' && Path(`/v1/vpn/months/take-off`)'
 of_vpn fail "what a customer has, beside his connections" 'lets the edge write down api.iogrid.org/v1/vpn/customers/a/plan' "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/(plan|sessions)$`)'
 of_vpn pass "his connections alone" ", 0 wrong" "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/sessions$`)'
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late

@@ -1,0 +1,431 @@
+// Package computer is the VPN for a whole computer, through a computer of the ioGrid network: everything that leaves the
+// one comes out at the other. It is a service of the system. Whoever sits at the computer switches it on and off over a
+// socket (socket.go); what differs between macOS, Windows and Linux stands behind system (system.go).
+package computer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+)
+
+// Status is what the service says about itself: docs/contracts/vpn-computer-v1.md.
+type Status struct {
+	State     State   `json:"state"`
+	Place     string  `json:"place"`
+	Since     string  `json:"since"`
+	Reason    Problem `json:"reason"`
+	Used      uint64  `json:"used_bytes"`
+	Free      uint64  `json:"free_bytes"`
+	PaidUntil string  `json:"paid_until"`
+	Version   string  `json:"version"`
+}
+
+// State is what the VPN is doing.
+type State string
+
+const (
+	Off        State = "off"
+	Connecting State = "connecting" // also while it finds another computer: then nothing passes beside the tunnel
+	On         State = "on"
+	Failed     State = "failed" // off, and there is a reason
+)
+
+// Engine holds the VPN. One loop compares what is wanted with what there is, and does the next step; nothing else
+// changes the system. So there is one order of things, also when somebody changes their mind in the middle.
+type Engine struct {
+	sys  system
+	ours *server
+	log  *log.Logger
+	poke chan struct{}
+
+	mu     sync.Mutex
+	memory *memory
+	wish   wish
+	status Status
+	asked  time.Time          // when our server was last asked for what is used
+	stop   context.CancelFunc // ends what the loop does for the wish before
+
+	// These are for the loop alone.
+	way       *way
+	card      card
+	isEnded   bool // our server has ended the way, because it has given another one
+	disguised bool // what has worked last
+	pause     time.Duration
+	next      time.Time
+}
+
+// wish is what the person wants. Each has a number, so that a late answer to an earlier one is not taken for this one's.
+type wish struct {
+	isOn  bool
+	place string
+	n     int
+}
+
+// New is the VPN of this computer. The folder keeps what it has to know after its next start.
+func New(server, folder, version string, out *log.Logger) (*Engine, error) {
+	s, err := thisSystem(folder)
+	if err != nil {
+		return nil, err
+	}
+	return newEngine(s, server, folder, version, out)
+}
+
+func newEngine(s system, server, folder, version string, out *log.Logger) (*Engine, error) {
+	// What an earlier run has left behind comes first, before anything else can go wrong.
+	if err := s.release(); err != nil {
+		out.Print("cleaning up after the run before: ", err)
+	}
+	m, err := remember(memoryOf(folder))
+	if err != nil {
+		return nil, err
+	}
+	if m.aside != "" {
+		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
+	}
+	return &Engine{sys: s, ours: newServer(server, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m,
+		status: Status{Version: version, State: Off, Place: m.Place}, stop: func() {}}, nil
+}
+
+// Run does everything until ctx ends. Then the network is as it was without the VPN.
+func (e *Engine) Run(ctx context.Context) {
+	e.resume()
+	changes := e.sys.changes(ctx)
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		e.step(ctx)
+		var gone <-chan struct{}
+		if e.way != nil {
+			gone = e.way.wg.Wait()
+		}
+		select {
+		case <-ctx.Done():
+		case <-gone:
+		case <-e.poke:
+		case <-changes:
+		case <-tick.C:
+		}
+	}
+	e.down()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// This was no accident: after an update it goes on.
+	e.memory.Resumed = time.Time{}
+	e.keep()
+}
+
+// resume goes on where the service was when it ended without being asked. Not twice in a short time: then something is
+// wrong, and the person has their own internet rather than one that comes and goes.
+func (e *Engine) resume() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	m := e.memory
+	switch {
+	case !m.On:
+		return
+	case m.Boot != e.sys.boot():
+		m.On = false
+	case wall().Sub(m.Resumed) < 10*time.Minute:
+		m.On, e.status.State, e.status.Reason = false, Failed, Interrupted
+	default:
+		m.Resumed = wall()
+		e.want(true, m.Place)
+	}
+	e.keep()
+}
+
+// on switches the VPN on, or to another place. Without a place it takes the one of last time, or the nearest.
+func (e *Engine) on(place string) Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if place == "" {
+		place = e.memory.Place
+	}
+	if e.status.Reason = ""; e.wish.isOn && e.wish.place == place {
+		return e.status // it is there, or on its way
+	}
+	e.want(true, place)
+	e.memory.On, e.memory.Place, e.memory.Boot, e.memory.Resumed = true, place, e.sys.boot(), time.Time{}
+	e.keep()
+	return e.status
+}
+
+func (e *Engine) off() Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.status.Reason = ""; e.wish.isOn {
+		e.want(false, e.wish.place)
+	} else {
+		e.status.State = Off
+	}
+	e.memory.On = false
+	e.keep()
+	return e.status
+}
+
+// want needs mu.
+func (e *Engine) want(isOn bool, place string) {
+	e.wish = wish{isOn: isOn, place: place, n: e.wish.n + 1}
+	if isOn {
+		e.status.State, e.status.Place = Connecting, place
+	}
+	e.stop()
+	select {
+	case e.poke <- struct{}{}:
+	default:
+	}
+}
+
+// keep needs mu.
+func (e *Engine) keep() {
+	if err := e.memory.save(); err != nil {
+		e.log.Print("keeping what is wanted: ", err)
+	}
+}
+
+// Status says how it is now, and asks our server for what is used if nobody has for a minute. The answer is in the next one.
+func (e *Engine) Status(ctx context.Context) Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if time.Since(e.asked) > time.Minute {
+		e.asked = time.Now()
+		go func() {
+			p, err := e.ours.plan(ctx, e.memory.who)
+			if err != nil {
+				return
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.status.Used, e.status.Free, e.status.PaidUntil = p.Used, p.Free, p.until()
+		}()
+	}
+	return e.status
+}
+
+// places asks our server where computers are on.
+func (e *Engine) places(ctx context.Context) (Places, error) {
+	there, err := e.ours.places(ctx)
+	if err != nil {
+		return Places{}, err
+	}
+	return list(there), nil
+}
+
+// step does what is missing for the wish.
+func (e *Engine) step(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	e.mu.Lock()
+	want := e.wish
+	e.stop = cancel
+	e.mu.Unlock()
+	if want.isOn && e.way != nil && e.way.isGone() {
+		// The firewall stays closed until there is another one, or none can be had.
+		e.say(want, func(s *Status) { s.State = Connecting })
+		e.way.wg.Close()
+		e.way, e.isEnded = nil, false
+	}
+	if !want.isOn {
+		e.down()
+		return
+	}
+	if e.way != nil {
+		if err := e.follow(); err != nil {
+			e.say(want, func(s *Status) { s.State, s.Reason = Connecting, problem(err) })
+			return
+		}
+		isLost := e.way.pulse.isLost(e.way.counters(), wall()) || e.isEnded
+		isHere := want.place == e.way.asked
+		if isHere && !isLost && wall().Before(e.way.ends) {
+			e.say(want, func(s *Status) {
+				if s.State != On {
+					s.State, s.Reason = On, ""
+				}
+			})
+			return
+		}
+		if isLost {
+			e.say(want, func(s *Status) { s.State = Connecting })
+		}
+		if isHere && wall().Before(e.next) {
+			return
+		}
+	}
+	err := e.seek(ctx, want.place)
+	switch {
+	case err == nil:
+		e.arrived(want)
+	case ctx.Err() != nil:
+		// Another wish, or the end.
+	default:
+		e.log.Print("not there: ", fault(err))
+		if e.way == nil {
+			e.down() // the firewall knew of the tunnel already
+		}
+		e.failed(want, problem(err))
+	}
+}
+
+// say changes the status, unless there is another wish by now.
+func (e *Engine) say(w wish, change func(*Status)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.wish == w {
+		change(&e.status)
+	}
+}
+
+// seek finds a computer at the place, and sends everything through it as soon as it has answered. Until then nothing of
+// this computer has changed.
+func (e *Engine) seek(ctx context.Context, place string) error {
+	c, err := e.sys.card()
+	if err != nil {
+		return errors.Join(Offline, err)
+	}
+	if place == "" {
+		there, err := e.ours.places(ctx)
+		if err != nil {
+			return err
+		}
+		if place = nearest(there, e.sys.zone); place == "" {
+			return NobodyThere
+		}
+	}
+	me := e.memory.who // it never changes
+	ask, err := newSecondKey()
+	if err != nil {
+		return err
+	}
+	got, err := e.ours.session(ctx, me, place, ask.question())
+	if err != nil {
+		return err
+	}
+	// With its answer our server has ended the way before.
+	turn := 1
+	if e.way != nil {
+		e.isEnded, turn = true, e.way.turn+1
+	}
+	var second []byte
+	if got.secondKey != "" {
+		// The other end has mixed it in already, and lets nobody in without it.
+		if second, err = ask.mix(got.secondKey, got.peer, me.public()); err != nil {
+			return err
+		}
+	}
+	w, err := open(e.sys, c, got, turn, me.Key, second)
+	if err != nil {
+		return fmt.Errorf("a tunnel: %w", err)
+	}
+	if err = w.shake(ctx, e.disguised); err != nil {
+		w.wg.Close()
+		return err
+	}
+	if err = e.sys.take(w.routes(c)); err != nil {
+		err = fmt.Errorf("the routes: %w", err)
+		if e.way == nil {
+			err = errors.Join(err, e.sys.release())
+		} else {
+			err = errors.Join(err, e.sys.take(e.way.routes(e.card)))
+		}
+		w.wg.Close()
+		return err
+	}
+	w.asked = place
+	old := e.way
+	e.way, e.card, e.isEnded, e.disguised, e.pause, e.next = w, c, false, w.out.wears.Load() != nil, 0, time.Time{}
+	if old != nil {
+		old.wg.Close()
+	}
+	return nil
+}
+
+func (e *Engine) arrived(w wish) {
+	e.log.Printf("on, second key: %t, in disguise: %t", e.way.isDouble, e.disguised) // not where
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.status.Since == "" {
+		e.status.Since = time.Now().UTC().Format(time.RFC3339)
+	}
+	if e.wish != w {
+		return // the next step begins at once
+	}
+	if w.place == "" {
+		e.wish.place, e.memory.Place = e.way.asked, e.way.asked
+		e.keep()
+	}
+	e.status.State, e.status.Place, e.status.Reason = On, e.way.place, ""
+}
+
+// failed: at the first time it is off, and nothing has changed. Later it stays in the tunnel and looks on; a place that
+// somebody wanted and that is not there is given up for the one before.
+func (e *Engine) failed(w wish, why Problem) {
+	e.pause = min(max(2*e.pause, 5*time.Second), 20*time.Second)
+	e.next = wall().Add(e.pause)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.wish != w {
+		return
+	}
+	e.status.Reason = why
+	switch {
+	case e.way == nil:
+		e.wish = wish{place: w.place, n: w.n + 1}
+		e.status.State, e.memory.On = Failed, false
+		e.keep()
+	case w.place != e.way.asked:
+		e.wish = wish{isOn: true, place: e.way.asked, n: w.n + 1}
+		e.memory.Place, e.status.Place = e.way.asked, e.way.place
+		e.keep()
+		e.next = time.Time{}
+		if !e.isEnded {
+			e.status.State = On
+		}
+	}
+}
+
+// follow goes along when the computer comes into another network, and takes back what somebody else has taken away.
+func (e *Engine) follow() error {
+	c, err := e.sys.card()
+	if err != nil {
+		return errors.Join(Offline, err)
+	}
+	r := e.way.routes(c)
+	if c == e.card && e.sys.holds(r) {
+		return nil
+	}
+	if err := e.sys.take(r); err != nil {
+		return err
+	}
+	if c == e.card {
+		return nil
+	}
+	if err := e.way.move(e.sys.tie(c)); err != nil {
+		return err
+	}
+	e.card, e.way.pulse, e.next = c, pulse{}, time.Time{}
+	e.log.Print("another network")
+	return nil
+}
+
+// down puts everything back.
+func (e *Engine) down() {
+	// Also when there is no way: the last time something may have stayed. With nothing to do it does nothing.
+	if err := e.sys.release(); err != nil {
+		e.log.Print("putting the network back: ", err)
+	}
+	if e.way != nil {
+		e.way.wg.Close()
+		e.way, e.isEnded = nil, false
+		e.log.Print("off")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.status.Since = ""
+	if !e.wish.isOn && e.status.Reason == "" {
+		e.status.State = Off
+	}
+}

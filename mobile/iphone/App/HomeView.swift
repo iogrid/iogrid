@@ -36,9 +36,10 @@ struct HomeView: View {
                 await Pass.shared.refresh()
                 await wallet.refresh()
             }
-            // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why.
+            // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why. Or another
+            // device has paid the next month, and nothing is used up.
             .task(id: vpn.problem) {
-                guard !Pictures.isPlaying, vpn.problem == .stopped || vpn.problem == .silent else { return }
+                guard !Pictures.isPlaying, [.stopped, .silent, .shareUsed].contains(vpn.problem) else { return }
                 await Pass.shared.refresh()
             }
             .sensoryFeedback(trigger: vpn.phase) { (_: Phase, now: Phase) -> SensoryFeedback? in

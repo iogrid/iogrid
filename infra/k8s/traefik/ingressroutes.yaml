@@ -194,7 +194,7 @@ spec:
   # What a customer of the VPN has, and a month that he has paid (ADR 0004, section 10). The same phone has just asked for
   # its balance with a login, so a line here would say whose VPN it is: the edge writes nothing down.
   - kind: Rule
-    match: Host(`api.iogrid.org`) && (Path(`/v1/vpn/months`) || PathRegexp(`^/v1/vpn/customers/[^/]+/plan$`))
+    match: Host(`api.iogrid.org`) && (Path(`/v1/vpn/months`) || Path(`/v1/vpn/months/take-off`) || PathRegexp(`^/v1/vpn/customers/[^/]+/plan$`))
     middlewares:
     - name: from-outside
     observability:
