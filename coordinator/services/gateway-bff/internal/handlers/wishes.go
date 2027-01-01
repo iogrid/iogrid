@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 )
 
@@ -50,6 +52,24 @@ func (a *API) TellMe(w http.ResponseWriter, r *http.Request) {
 		in.Mail = c.PrimaryEmail
 	}
 	a.toWishes(w, r, http.MethodPost, "", &wish{Mail: in.Mail, What: in.What})
+}
+
+// MyWishes is what the person who is signed in hears of on the day it opens, and how they take one back.
+// The address is the one of the login and no other: nobody names one here.
+//
+//	GET    /api/v1/me/wishes        200 {"wishes":["box"]}
+//	DELETE /api/v1/me/wishes/{what} 204, also when there was nothing; 400 no such wish
+func (a *API) MyWishes(w http.ResponseWriter, r *http.Request) {
+	c, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
+		return
+	}
+	if r.Method == http.MethodGet {
+		a.toWishes(w, r, http.MethodPost, "/mine", &wish{Mail: c.PrimaryEmail})
+		return
+	}
+	a.toWishes(w, r, http.MethodPost, "/take-back", &wish{Mail: c.PrimaryEmail, What: chi.URLParam(r, "what")})
 }
 
 // Wishes is for the operators: who has asked, and what they do about it. To invite mails nothing.

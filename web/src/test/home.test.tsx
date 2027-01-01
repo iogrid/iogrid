@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PublicPage, { metadata } from "@/app/page";
 import PhonePage from "@/app/phone/page";
 import { MAX_DAY, ownerDay, phoneDay } from "@/content/products";
+import * as api from "@/lib/api";
 import { COMING, SERVICES } from "@/lib/services";
 import { PriceBox } from "@/outside/price-box";
 import { TellMe } from "@/outside/tell-me";
@@ -187,7 +188,15 @@ it("says what so many hours a day come to", () => {
 });
 
 describe("Tell me when", () => {
-  const vpn = { thing: "vpn", title: "The VPN is not open yet.", lead: "Websites see a home." };
+  const vpn = { thing: "vpn", title: "The VPN is not open yet.", lead: "Websites see a home." } as const;
+  const WISHES = "/api/v1/me/wishes";
+  const get = vi.fn();
+  const del = vi.fn();
+  beforeEach(() => {
+    get.mockReset().mockResolvedValue({ wishes: [] });
+    del.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(api, "browserApi").mockReturnValue({ get, del } as unknown as api.ApiClient);
+  });
   const send = async () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Tell me when" })));
 
   it("takes an address, and says that it is one mail and nothing else", async () => {
@@ -203,6 +212,30 @@ describe("Tell me when", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("We write to you.");
     expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     expect(screen.getByText("eve@example.org").parentElement).toHaveTextContent("One mail to eve@example.org on the day it opens. Nothing else.");
+    expect(screen.queryByRole("button"), "anybody can type an address: who is a stranger takes nothing back").toBeNull();
+    expect(get, "and is told of no list").not.toHaveBeenCalled();
+  });
+
+  it("knows on each device what somebody who is signed in asked for, and takes it back", async () => {
+    get.mockResolvedValue({ wishes: ["gpu", "vpn"] });
+    const tellMe = vi.fn().mockResolvedValue({ mail: "ann@example.org", at: 1 });
+    await act(async () => void render(<TellMe {...vpn} mail="ann@example.org" tellMe={tellMe} />));
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(get).toHaveBeenCalledWith(WISHES);
+    expect(title).toHaveTextContent("We write to you.");
+    expect(title, "he has done nothing yet").not.toHaveFocus();
+    const back = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Do not write to me" })));
+    del.mockRejectedValueOnce(new Error("no network"));
+    await back();
+    expect(screen.getByRole("alert")).toHaveTextContent("Try it again in a minute.");
+    expect(title).toHaveTextContent("We write to you.");
+    await back();
+    expect(del.mock.calls).toEqual([[`${WISHES}/vpn`], [`${WISHES}/vpn`]]);
+    expect(title).toHaveTextContent("The VPN is not open yet.");
+    expect(title).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await send();
+    expect(title).toHaveTextContent("We write to you.");
   });
 
   it("asks nobody who is signed in for an address", async () => {

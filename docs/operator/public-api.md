@@ -208,6 +208,7 @@ else. Handlers are in
 | `GET`, `POST /workspaces/{id}/invitations`, `DELETE …/{invitation}` | workspace id, mail address, role | identity-svc `team.go`: its owner or an admin, and only for a role below their own. The answer never says whether the address has an account |
 | `GET /invitations`, `POST`, `DELETE /invitations/{id}` | id of an invitation | identity-svc: it was sent to an address that the user has proven |
 | `GET`, `POST`, `DELETE /me/leaving` | amount that is given up | only about the user from the login. `DELETE /me` answers 410 and names it |
+| `GET /me/wishes`, `DELETE /me/wishes/{what}` | name of a thing that is not open yet | what the address of the login is told of on the day it opens, and no other address: nobody can name one |
 | `POST /me/identifiers` | e-mail or account that is stored as verified | service token only. The web's server calls it after the sign-in |
 | `DELETE /me/identifiers/{id}` | identifier id | identity-svc: one of the user's own |
 | `DELETE /account/sessions/{id}` | session id | identity-svc: one of the user's own |

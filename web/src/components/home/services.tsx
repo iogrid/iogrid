@@ -6,7 +6,7 @@ import type { Route } from "next";
 
 import type { TellMe } from "@/components/home/home";
 import { SIGNS } from "@/components/home/signs";
-import { SOON, VPN } from "@/content/products";
+import { SOON, VPN, type SoonKey } from "@/content/products";
 import { cn } from "@/lib/utils";
 import { Button, ButtonLink, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
@@ -16,6 +16,7 @@ import { isOpen } from "@/lib/home/words";
 import type { Phone } from "@/lib/phones";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useFresh } from "@/lib/use-while-seen";
+import { useWishes } from "@/lib/use-wishes";
 import { canAsk, COMING, SERVICES, throughMyHome, type Service, type ServiceKey } from "@/lib/services";
 import { VPN_HOME, type VpnHome } from "@/lib/vpn";
 import { Shot } from "@/outside/cards";
@@ -41,7 +42,7 @@ const CAN: Partial<Record<ServiceKey, readonly string[]>> = {
 
 /** The five services as cards: what I get, what I can do with it now, and what my own computers do for it. */
 export function Services({ macs, phones, lines, link, tellMe }: ServicesProps) {
-  const [asked, ask, busy] = useWishes(tellMe);
+  const wish = useWish(tellMe);
   const month = running(useMonth(), lines);
   const vpn = useFresh<VpnHome>(VPN_HOME).value;
   return (
@@ -82,7 +83,7 @@ export function Services({ macs, phones, lines, link, tellMe }: ServicesProps) {
                   </Link>
                 </div>
               ) : (
-                <Next service={s} phones={phones} link={link} asked={asked.includes(s.key)} busy={busy === s.key} ask={ask} />
+                <Next service={s} phones={phones} link={link} wish={wish} />
               )}
             </div>
             {s.key === "vpn" ? <Shot of="app-on" says="The app on an iPhone, online in California" /> : <Picture of={s.key} />}
@@ -118,7 +119,7 @@ function ofMonth({ until, over, here }: Running): string {
 }
 
 /** The one next step of a service. What is coming cannot be bought: there is only one mail on the day it opens. */
-function Next({ service, phones, link, asked, busy, ask }: { service: Service; phones: Phone[] | null; link: (href: string) => string; asked: boolean; busy: boolean; ask: (s: Service) => void }) {
+function Next({ service, phones, link, wish }: { service: Service; phones: Phone[] | null; link: (href: string) => string; wish: ReturnType<typeof useWish> }) {
   if (service.key === "phones") {
     const none = phones?.length === 0;
     return (
@@ -134,47 +135,48 @@ function Next({ service, phones, link, asked, busy, ask }: { service: Service; p
       </ButtonLink>
     );
   }
-  if (!canAsk(service)) return null;
-  return asked ? (
-    <span className="told">We write to you</span>
-  ) : (
-    <Button look="word" about={SOON[service.soon].opens} busy={busy} onClick={() => ask(service)}>
-      Tell me when
-    </Button>
+  if (!canAsk(service) || !wish.settled) return null;
+  const { soon } = service;
+  const asked = wish.has(soon);
+  // One button for both, so that whoever is on it with the keyboard stays there.
+  return (
+    <div className="row">
+      {asked ? <span className="told">We write to you</span> : null}
+      <Button look="word" about={SOON[soon].opens} busy={wish.busy === soon} onClick={() => (asked ? wish.takeBack : wish.ask)(soon)}>
+        {asked ? "Do not write to me" : "Tell me when"}
+      </Button>
+    </div>
   );
 }
 
-/** What somebody asked to be told of. The list is with ioGrid; this browser only remembers it, for each person apart. */
-function useWishes(tellMe: TellMe): [ServiceKey[], (s: Service) => void, ServiceKey | null] {
+/** One step at a time with what somebody waits for, and what came of it in words. */
+function useWish(tellMe: TellMe) {
   const say = useSay();
-  const { person } = useWorkspace();
-  const place = `iogrid-tell-me:${person ?? ""}`;
-  const [asked, setAsked] = React.useState<ServiceKey[]>([]);
-  const [busy, setBusy] = React.useState<ServiceKey | null>(null);
-  React.useEffect(() => {
-    try {
-      const kept: unknown = JSON.parse(window.localStorage.getItem(place) ?? "[]");
-      setAsked(Array.isArray(kept) ? SERVICES.map((s) => s.key).filter((key) => kept.includes(key)) : []);
-    } catch {
-      // Then he is asked once more, and the list has him once all the same.
-    }
-  }, [place]);
-  const ask = async (s: Service) => {
-    if (busy || !canAsk(s)) return;
-    setBusy(s.key);
-    const form = new FormData();
-    form.set("what", s.soon);
-    const told = await tellMe(form).catch(() => null);
+  const { has, settled, wrote, takeBack } = useWishes();
+  const [busy, setBusy] = React.useState<SoonKey | null>(null);
+  const step = async (what: SoonKey, go: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(what);
+    say(await go().catch(() => "This does not work just now. Try it again in a minute."));
     setBusy(null);
-    if (!told?.mail) return say(told?.problem ?? "This does not work just now. Try it again in a minute.");
-    const all = [...asked, s.key];
-    setAsked(all);
-    try {
-      window.localStorage.setItem(place, JSON.stringify(all));
-    } catch {
-      // It is written down with ioGrid.
-    }
-    say(`One mail to ${told.mail} on the day it opens. Nothing else.`);
   };
-  return [asked, (s) => void ask(s), busy];
+  return {
+    has,
+    settled,
+    busy,
+    ask: (what: SoonKey) =>
+      void step(what, async () => {
+        const form = new FormData();
+        form.set("what", what);
+        const { mail, problem } = await tellMe(form);
+        if (!mail) return problem ?? Promise.reject();
+        wrote(what);
+        return `One mail to ${mail} on the day it opens. Nothing else.`;
+      }),
+    takeBack: (what: SoonKey) =>
+      void step(what, async () => {
+        await takeBack(what);
+        return `No mail when ${SOON[what].opens}.`;
+      }),
+  };
 }
