@@ -6,6 +6,7 @@
 -- lock_timeout: whoever waits for providers stops every sign of life of every machine behind him. So the new version ends
 -- and starts again.
 SET LOCAL lock_timeout = '5s';
+-- not-only-adding: our program never sent the two and the version before does nothing with them, so this changes only what somebody made up; and the index is over addresses of some days, one or two for each computer
 UPDATE providers SET asn = NULL, isp = NULL WHERE asn IS NOT NULL OR isp IS NOT NULL;
 
 -- since is empty for an address from before we wrote them down. This is the day from which on we know of it.
