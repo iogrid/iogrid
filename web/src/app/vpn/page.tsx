@@ -5,12 +5,13 @@ import { NO_VALUE_TODAY } from "@/content/owner-yes";
 import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
-import { apiUrl, macVpnDownloadUrl } from "@/lib/hosts";
+import { apiUrl, macVpnDownloadUrl, vpnContainerFolderUrl } from "@/lib/hosts";
 import { deviceOf, WHO_SEES_WHAT } from "@/lib/vpn";
 import { Shot } from "@/outside/cards";
 import { Outside } from "@/outside/frame";
 import { FirstButton, MacDownload } from "@/outside/mac-download";
 import { MacSteps } from "@/outside/mac-steps";
+import { VpnInAContainer } from "@/outside/vpn-container";
 import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
 
 export const generateMetadata = (): Metadata => ({
@@ -29,6 +30,7 @@ const Coming = ({ os, name }: { os: Os; name: string }) => (
 /** /vpn: on which devices there is a VPN, how it comes onto a Mac, where one can go with it, and what holds for it today. */
 export default async function VpnPage() {
   const mac = macVpnDownloadUrl();
+  const containers = vpnContainerFolderUrl();
   const device = deviceOf((await headers()).get("user-agent") ?? "");
   return (
     <Outside>
@@ -67,6 +69,8 @@ export default async function VpnPage() {
         </section>
 
         {mac ? <MacSteps /> : null}
+
+        {containers ? <VpnInAContainer folder={containers} /> : null}
 
         <section className="sec">
           <div className="two mid app2">
