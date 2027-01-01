@@ -1,0 +1,122 @@
+# The application that grows, version 1
+
+How the panel of the VPN adds the parts with which a computer earns, and switches them. Why it is so: [ADR 0036](../adr/0036-the-application-grows.md). The **small one** is `iogrid-vpn` with its panel, the **big one** is `iogridd`. The VPN itself is [another contract](./vpn-computer-v1.md), and nothing of it changes.
+
+Three talk to each other:
+
+```
+panel ── 1. which parts, how are they, on, off, connect ──> iogridd
+  └───── 2. add a part, take all away (asks for the administrator) ──> iogrid-vpn earn ── the system's package manager
+```
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| The socket of `iogridd` | `/run/iogrid/iogridd.sock` | `/Library/Application Support/iogrid/run/iogridd.sock`, there since ADR 0011 | next |
+| Who installs | `/usr/bin/iogrid-vpn earn` | next: the signed package | next: the signed installer |
+| The question for the administrator | polkit, action `org.iogrid.vpn.earn` | of the system | of the system |
+| What was added here | `/var/lib/iogrid-vpn/added.json`, for root alone | next | next |
+
+## The parts
+
+| Word | What | Where |
+|---|---|---|
+| `internet` | Share my internet: people of the VPN go out through this home | Linux, macOS, Windows, from the version on that has ADR 0033 |
+| `programs` | Programs of customers, each locked in, with the graphics card if a program needs one | Linux with systemd. On a Mac `others` of today |
+| `models` | ioGrid's AI models | a Mac with an Apple chip |
+| `iphone`, `android` | Builds and phones | a Mac with an Apple chip |
+
+Whoever does not know a word leaves the part out.
+
+## 1. What the panel asks `iogridd`
+
+The socket is the one of [`control.rs`](../../daemon/crates/core/src/control.rs): one question for each connection, a line of JSON of at most 8 KB. The answer is any number of lines `{"say":"..."}` and a last one, `{"ok":true}` or `{"ok":false,"error":"..."}`. The system says who asks.
+
+| Line | Who | Last line of the answer |
+|---|---|---|
+| `{"cmd":"modules"}` | everybody at the computer | `{"ok":true,"modules":{…}}` |
+| `{"cmd":"switch","module":"programs","on":false}` | root, and who set it up | as `modules`, after the change |
+| `{"cmd":"connect"}` | the same | before it one line `say` with the address for the browser. It counts once, for 30 minutes, in a browser of this computer |
+
+Who may not hears `{"ok":false,"error":"…","code":"not_allowed"}`. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
+
+```json
+{"ok":true,"modules":{
+  "version":"0.1.23","mine":true,"connected":true,"account":"somebody@example.org",
+  "parts":[{"id":"programs","state":"on","words":"waits for a program","cards":[{"name":"NVIDIA GeForce RTX 4090","cannot":""}]}]}}
+```
+
+| Field | |
+|---|---|
+| `mine` | whether the one who asks may change something |
+| `connected` | whether this computer is in an account |
+| `account` | in which one. Empty for who may not change anything |
+| `state` | `off`; `starting`: it has been switched on and is not ready yet; `needs_account`: one step is left, in the browser; `waits`: it is on and takes nothing now, `words` says why; `on`: it runs, looked at just now; `broken`: it is on and does not run, `words` says why |
+| `words` | one short sentence for people, or empty |
+| `cards` | only at `programs`, and only when it runs. `cannot` says why no program can have that card |
+
+**Off counts at once**: what runs for customers in that part is ended within seconds. **On** lets `iogridd` start again. For a few seconds nobody answers then; that is `starting` and no fault.
+
+The settings are those of `iogridd configure`, in the same file. Whoever changes them there sees it here, and the other way round.
+
+## 2. Adding and taking away: `iogrid-vpn earn`
+
+| Command | |
+|---|---|
+| `iogrid-vpn earn` | which parts this computer can have, and how each is |
+| `sudo iogrid-vpn earn programs on` | adds what is missing, starts it, switches it on, and shows the address that connects the computer if it is in no account |
+| `iogrid-vpn earn programs off` | switches it off. What was added stays. With `sudo`, unless one has set it up oneself |
+| `sudo iogrid-vpn earn remove` | switches everything off and takes away what was added here, nothing else |
+
+The panel runs the same file as root, through the system's question, with one more word at the end, `--lines`. Then it says what it does as lines of JSON:
+
+```json
+{"step":"list"}
+{"step":"fetch","percent":40}
+{"step":"install","percent":75}
+{"step":"start"}
+{"step":"done"}
+```
+
+`percent` is of the whole way and never goes back. The last line is `{"step":"done"}` or `{"error":"<code>"}`:
+
+| Code | In words |
+|---|---|
+| `offline` | ioGrid's list of programs cannot be reached. Look at your network, then try again. |
+| `busy` | This computer is installing something else just now. Try again when that is done. |
+| `no_room` | There is not enough free space for this part. |
+| `not_here` | This system cannot have this part. |
+| `other_iogrid` | ioGrid was set up on this computer in another way already. It stays as it is: switch it on your page on iogrid.org. |
+| `not_allowed` | Only an administrator can do that. |
+| `broken` | That did not work, and nothing was switched on. |
+
+Rules for who builds it:
+
+1. It runs as root and takes two words, each from a list that stands in the program. No path, no address, no name of a package, nothing from the surroundings of who called it.
+2. Before it changes anything it writes down what it is going to add. `remove` takes away only what stands there.
+3. It writes the number of the person who asked into `/etc/iogrid/installed-by`, for root alone to change. That person may switch on and off from then on.
+4. It does not touch the service of the VPN, its settings or its tunnel.
+5. Breaking it off does no harm: the next run goes on where that one stopped.
+
+### The packages
+
+| Package | Brings | About |
+|---|---|---|
+| `iogrid` | `iogridd`, and the unit `iogridd.service` for the system, which is off | 20 MB |
+| `iogrid-programs` | gVisor and containerd in `/usr/local/lib/iogrid-programs`, and the unit `iogrid-programs.service`, which is off | 120 MB, 300 MB on the disk |
+
+Both come from `releases.iogrid.org`, signed with the key `iogrid.asc`. The package `iogrid-vpn` brings that key and the entries for apt and dnf in `/usr/share/iogrid-vpn/`. They are laid into `/etc` with the first part, unless such an entry is there.
+
+## 3. What the page asks the panel
+
+Beside `/ask` of the VPN, behind the same door:
+
+| | |
+|---|---|
+| `GET /earn` | `{"can":true,"why":"","there":true,"modules":{…},"offers":["programs"],"work":{"part":"programs","step":"fetch","percent":40},"trouble":"","removable":true}` |
+| `POST /earn` with `{"part":"programs","on":true}` | starts it, and answers as `GET`. What is there is switched on at the socket; what is missing is added first |
+| `POST /earn` with `{"connect":true}` | opens the browser of the person with the address |
+| `POST /earn` with `{"remove":true}` | takes away what was added |
+
+`can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `offers`: the parts that this computer can have. `work` is there while something is being added or taken away; one at a time. `trouble`: the code with which the last one ended.
+
+A new field, a new state or a new code may come in this version. What is here keeps its name and its meaning.
