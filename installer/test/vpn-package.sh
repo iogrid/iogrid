@@ -119,6 +119,18 @@ check "the sign is there" soon sign_runs
 says status
 says on
 
+part "an update that macOS does not let start"
+sudo launchctl disable system/io.iogrid.vpn
+sudo installer -pkg installer/macos/vpn/dist/iogrid-vpn.pkg -target / && failed=0 || failed=1
+check "the installer says that it has failed" [ "$failed" = 1 ]
+check "and that the VPN does not run now" grep -q 'iogrid-vpn. The VPN does not run now' /var/log/install.log
+check "so it is" not vpn_runs
+if [ -n "${ARM64:-}" ]; then check "and this Mac goes out as before" goes_out_at_home; fi
+sudo launchctl enable system/io.iogrid.vpn
+put installer/macos/vpn/dist/iogrid-vpn.pkg
+check "the next one starts it" soon vpn_runs
+says on
+
 part "take it away"
 was=$(its_number)
 sudo "$folder/uninstall"

@@ -11,8 +11,12 @@ was=
 fail() {
     echo "[iogrid-vpn] $1" >&2
     rm -rf "$folder/package"
-    # Nothing stays of a first try. One that was there before is left as it is.
-    [ -n "$was" ] || "$folder/uninstall" || true
+    # Nothing stays of a first try. One that was there before stays, and may have ended for the new one already.
+    if [ -z "$was" ]; then
+        "$folder/uninstall" || true
+    elif ! launchctl print system/io.iogrid.vpn >/dev/null 2>&1; then
+        echo "[iogrid-vpn] The VPN does not run now, and this Mac is on its own connection. Restart the Mac, or install the package again." >&2
+    fi
     exit 1
 }
 
