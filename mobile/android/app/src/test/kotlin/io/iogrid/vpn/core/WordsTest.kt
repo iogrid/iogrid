@@ -31,7 +31,18 @@ class WordsTest {
         assertNull(young.point)
     }
 
-    @Test fun `every large crossing is a known place`() = assertTrue(Place.HUBS.all(Place.isKnown))
+    @Test fun `every large crossing is a known place`() = assertTrue(Place.HUBS.all { Place.isKnown(it) && Place.of(it) != null })
+
+    /** Whoever runs a computer writes its place himself, and a website says T1 for an address of the network Tor. */
+    @Test fun `a country that is none ends nothing`() {
+        for (none in listOf("T1", "1X", "", "xx1", "Ç1", "--")) {
+            assertEquals(none, Place.countryName(none))
+            assertEquals("\uD83C\uDF10", Place.flag(none))
+        }
+        val odd = listOf("1x-hello", "ch_zurich", "CH-Zurich", "c", "", "ch-", "ch-zürich", "ch-zurich\n", "zz-" + "a".repeat(80)).map(::Place)
+        assertEquals(odd.size, odd.sortedWith(compareBy({ it.countryName }, { it.name })).size)
+        assertEquals("", odd.first().country)
+    }
 
     @Test fun `both apps know the same places`() {
         val swift = File("../../iphone").walk().filter { it.extension == "swift" }.map { it.readText() }.first { "static let known" in it }
@@ -98,6 +109,23 @@ class WordsTest {
         val text = """{"regions":[{"region":"ch-zurich","healthy_providers":2},{"region":"fr-paris","healthy_providers":0}]}"""
         assertEquals(mapOf(zurich to 2), Coordinator.places(Answer(200, text)))
         assertEquals(Problem.SERVICE_DOWN, runCatching { Coordinator.places(Answer(502, "")) }.exceptionOrNull()?.let(Problem::of))
+    }
+
+    @Test fun `a place that the app does not understand is left out, and the others stay`() {
+        val odd = listOf("1x-hello", "ch_zurich", "CH-Zurich", "auto", "", "ch-", "ch-zürich", "ch-zurich\\n", "<b>", "zz-" + "a".repeat(80))
+        val rows = (odd + listOf("ch-zurich", "pt-vila-nova", "us")).joinToString { """{"region":"$it","healthy_providers":1}""" }
+        assertEquals(listOf("ch-zurich", "pt-vila-nova", "us"), Coordinator.places(Answer(200, """{"regions":[5,null,$rows]}""")).keys.map { it.id })
+    }
+
+    @Test fun `answers that make no sense are a problem and never an end`() {
+        for (text in listOf("", "null", "[]", "<html>", "{", """{"regions":5}""", """{"regions":[5,null,{"region":5,"healthy_providers":"x"}]}""", """{"peer_public_key":{},"peer_endpoint":[],"customer_inner_cidr":7}""")) {
+            for (status in listOf(200, 301, 403, 429, 503)) {
+                for (read in listOf<() -> Any?>({ Coordinator.session(Answer(status, text)) }, { Coordinator.places(Answer(status, text)) }, { Coordinator.plan(Answer(status, text)) })) {
+                    val error = runCatching { read() }.exceptionOrNull()
+                    assertTrue("$status $text: $error", error == null || error is Trouble)
+                }
+            }
+        }
     }
 
     @Test fun `what is left of the free part`() {

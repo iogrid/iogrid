@@ -39,11 +39,15 @@ class ReadableTest(private val setting: String) {
     private val on = Report(Phase.ON, "jp-tokyo", hasSecondKey = true, isDisguised = true, arrivals = 1)
     private val japan = Seen("203.0.113.9", "JP", 212)
     private val ireland = Seen("203.0.113.9", "IE", 2)
+    /** What a website says of an address of the network Tor. The page has fallen over it. */
+    private val nowhere = Seen("203.0.113.9", "T1", 2)
 
     @Test fun welcome() = readable(atLeast = 3, begun = false)
     @Test fun home() = readable(atLeast = 6)
     @Test fun on() = readable(atLeast = 10, report = on, seen = japan)
     @Test fun failed() = readable(atLeast = 10, report = on, seen = ireland)
+    @Test fun noCountry() = readable(atLeast = 10, report = on, seen = nowhere)
+    @Test fun noCountryProof() = readable(atLeast = 8) { ProofPage(on, nowhere) {} }
     @Test fun trouble() = readable(atLeast = 8, report = Report(problem = Problem.NOBODY_THERE, place = "jp-tokyo"))
     @Test fun places() = readable(atLeast = 6) { PlacesPage(choices, places, chosen, on, false, {}) {} }
     @Test fun protection() = readable(atLeast = 15) { ProtectionPage(choices, chosen) {} }

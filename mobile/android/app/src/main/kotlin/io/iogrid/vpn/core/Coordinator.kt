@@ -50,8 +50,8 @@ object Coordinator {
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
             val computers = row.optInt("healthy_providers")
-            val id = row.optString("region")
-            if (computers > 0 && id.isNotEmpty()) places.merge(Place(id), computers, Int::plus)
+            val place = Place.of(row.optString("region")) ?: continue
+            if (computers > 0) places.merge(place, computers, Int::plus)
         }
         return places
     }

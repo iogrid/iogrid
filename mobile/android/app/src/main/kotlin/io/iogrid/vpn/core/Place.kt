@@ -22,7 +22,7 @@ data class Place(val id: String) {
     private val known = KNOWN[id]
 
     /** Two letters, ISO 3166. */
-    val country: String = known?.country ?: id.substringBefore('-').let { if (it.length == 2) it.uppercase(Locale.ROOT) else "" }
+    val country: String = known?.country ?: id.substringBefore('-').uppercase(Locale.ROOT).takeIf(::isCountry).orEmpty()
 
     /** In English, as our server writes it. */
     val city: String = known?.city ?: id.substringAfter('-', "").split('-').filter { it.isNotEmpty() }
@@ -45,11 +45,19 @@ data class Place(val id: String) {
     }
 
     companion object {
+        private val SPELLING = Regex("[a-z]{2}(-[a-z0-9]+)*")
+
+        /** null: no place that the app understands. Whoever runs a computer writes its place himself. */
+        fun of(id: String): Place? = if (id.length <= 60 && SPELLING.matches(id)) Place(id) else null
+
+        /** Android knows no name for anything else, and says so with an error. A website says "T1" of the network Tor. */
+        private fun isCountry(code: String) = code.length == 2 && code.all { it in 'A'..'Z' }
+
         fun countryName(country: String): String =
-            if (country.length == 2) Locale.Builder().setRegion(country).build().getDisplayCountry(Locale.getDefault()) else country
+            if (isCountry(country)) Locale.Builder().setRegion(country).build().getDisplayCountry(Locale.getDefault()) else country
 
         fun flag(country: String): String =
-            if (country.length == 2) country.map { String(Character.toChars(127_397 + it.code)) }.joinToString("") else "\uD83C\uDF10"
+            if (isCountry(country)) country.map { String(Character.toChars(127_397 + it.code)) }.joinToString("") else "\uD83C\uDF10"
 
         /**
          * Where to go in on the way to a place: at large crossings near the phone, in another country than the place. Six,

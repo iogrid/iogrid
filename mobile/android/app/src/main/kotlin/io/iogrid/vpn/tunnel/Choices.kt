@@ -44,7 +44,7 @@ class Choices private constructor(private val appContext: Context) {
     )
     val chosen: StateFlow<Chosen> = told
 
-    private val toldPlaces = MutableStateFlow(list("places").map(::Place))
+    private val toldPlaces = MutableStateFlow(list("places").mapNotNull(Place::of))
 
     /** Every place where a computer is on. At first the list of the last time. */
     val places: StateFlow<List<Place>> = toldPlaces
