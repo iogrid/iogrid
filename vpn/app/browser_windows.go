@@ -18,6 +18,10 @@ func browse(address string) error {
 	if !strings.HasPrefix(address, "https://") && !strings.HasPrefix(address, "http://") {
 		return errors.New("that is no page") // Windows would start anything
 	}
+	return execute(address)
+}
+
+func execute(what string) error {
 	said := make(chan error)
 	go func() { // some browsers are asked with COM, and that belongs to a thread
 		runtime.LockOSThread() // it goes with us
@@ -25,7 +29,7 @@ func browse(address string) error {
 			defer windows.CoUninitialize()
 		}
 		const showNormal = 1
-		said <- windows.ShellExecute(0, utf16("open"), utf16(address), nil, nil, showNormal)
+		said <- windows.ShellExecute(0, utf16("open"), utf16(what), nil, nil, showNormal)
 	}()
 	return <-said
 }

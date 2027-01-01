@@ -35,6 +35,7 @@ const vpn = {
   isAsking: false, // an order is under way, and a second click would be one too many
   refused: '', // of the last order or the last look, besides what the status says itself
   placesRefused: '',
+  isClosed: false, // the printers and disks here, while the VPN is on. undefined: here they never are
   month: { isAsking: false, refused: '', full: [] },
 }
 
@@ -76,6 +77,7 @@ async function look(order) {
   vpn.isAsking = false
   take(answer)
   show()
+  lookBeside()
   if (!document.hidden && vpn.refused !== 'gone') next = setTimeout(look, 1000 * (vpn.status?.state === 'connecting' ? 0.5 : vpn.status ? 1.5 : 2))
 }
 
@@ -94,6 +96,16 @@ function take(answer) {
     silentSince ||= Date.now()
     if (Date.now() - silentSince < 15000) vpn.refused = ''
   }
+}
+
+/** As often as the status, so that the line goes as soon as the person has said "private". */
+let isLookingBeside = false
+async function lookBeside() {
+  if (isLookingBeside || vpn.isClosed === undefined || vpn.status?.state !== 'on') return
+  isLookingBeside = true
+  vpn.isClosed = await fetch('beside').then((r) => r.json()).then((at) => at.closed).catch(() => vpn.isClosed)
+  isLookingBeside = false
+  show()
 }
 
 const go = (place = now()) => look(place ? { do: 'on', place: place.id } : { do: 'on' })
@@ -207,7 +219,7 @@ function showTimer() {
 
 function show() {
   const s = vpn.status, place = now(), isOn = s?.state === 'on', isGoing = s?.state === 'connecting' || vpn.isAsking
-  const [title, under] = words(s, place), code = vpn.refused || s?.reason || ''
+  const [title, under] = words(s, place), code = vpn.refused || s?.reason || '', isClosed = isOn && !code && !!vpn.isClosed
   text($('title'), title)
   text($('under'), under)
   $('under').hidden = isOn
@@ -221,7 +233,8 @@ function show() {
   button.classList.toggle('going', isGoing)
   showTrouble($('trouble'), code)
   $('sign-in').hidden = code !== 'sign_in'
-  text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? []].filter(Boolean).join('. '))
+  $('closed').hidden = !isClosed
+  text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? [], isClosed && 'Printers and disks here are closed'].filter(Boolean).join('. '))
 
   text($('choice-name'), place?.name ?? 'Choose a place')
   text($('choice-note'), !place ? '' : s?.place ? place.country : 'Suggested')
@@ -356,6 +369,7 @@ $('switch').addEventListener('click', () => {
 })
 $('choice').addEventListener('click', () => open('places'))
 $('to-month').addEventListener('click', () => open('month'))
+$('settings').addEventListener('click', () => fetch('settings', { method: 'POST' }).catch(() => {}))
 for (const back of document.querySelectorAll('.back')) back.addEventListener('click', () => open('home'))
 $('search').addEventListener('input', () => { list(); $('list').scrollTop = 0 })
 $('code').addEventListener('input', show)

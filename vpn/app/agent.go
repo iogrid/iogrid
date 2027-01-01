@@ -62,15 +62,16 @@ type entry struct {
 func newAgent(c Computer, memory string) *agent {
 	a := &agent{c: c, memory: memory, last: recall(memory), poke: make(chan struct{}, 1), stop: func() {},
 		show: func(string) error { return nil }, tell: func(_, words string) { log.Print(words) }}
-	// What the page hears, the sign knows at once.
-	a.door = newDoor(Panel(Computer{Here: c.Here, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
+	page := c
+	page.Ask = func(ctx context.Context, line []byte) ([]byte, error) {
 		n := a.number()
 		answer, err := c.Ask(ctx, line)
 		if s := statusIn(answer); err == nil && s != nil {
-			a.take(n, s, "")
+			a.take(n, s, "") // what the page hears, the sign knows at once
 		}
 		return answer, err
-	}}))
+	}
+	a.door = newDoor(Panel(page))
 	return a
 }
 

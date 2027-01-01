@@ -72,6 +72,24 @@ func (w *win) card() (card, error) {
 	return c, nil
 }
 
+// Beside is the card that leads to the network this computer is in, by the name that Windows has for it, also while the VPN
+// is on.
+func Beside() (id windows.GUID, isWiFi bool, err error) {
+	c, err := (&win{}).card()
+	if err != nil {
+		return windows.GUID{}, false, err
+	}
+	luid, err := winipcfg.LUIDFromIndex(uint32(c.index))
+	if err != nil {
+		return windows.GUID{}, false, err
+	}
+	row, err := luid.Interface()
+	if err != nil {
+		return windows.GUID{}, false, err
+	}
+	return row.InterfaceGUID, row.Type == winipcfg.IfTypeIEEE80211, nil
+}
+
 // From ws2ipdef.h. The number of the card stands in the first one as the network writes it, in the second as this computer.
 const (
 	ipUnicastIf   = 31

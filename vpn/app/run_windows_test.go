@@ -298,6 +298,22 @@ func TestBrowsers(t *testing.T) {
 	t.Log("the browser here: ", filepath.Base(standard()))
 }
 
+// The trial on a Windows says what the network is called, for only an administrator can call it something.
+func TestNetworkIsCalled(t *testing.T) {
+	card, isWiFi, err := computer.Beside()
+	if err != nil {
+		t.Skip("there is no network here: ", err)
+	}
+	isPublic, err := calledPublic(card)
+	t.Logf("public %v, Wi-Fi %v, %v", isPublic, isWiFi, err)
+	if is := os.Getenv("THIS_NETWORK_IS"); is != "" && (err != nil || isPublic != (is == "Public")) {
+		t.Errorf("Windows calls it %s", is)
+	}
+	if _, err := calledPublic(windows.GUID{Data1: 1}); err == nil {
+		t.Error("there is no such card")
+	}
+}
+
 // Another person can lead our folder anywhere. The system, which takes it away, must not follow.
 func TestForgetStaysInThatHome(t *testing.T) {
 	home, other := t.TempDir(), t.TempDir()

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,6 +102,20 @@ func TestAnswersInTheWrongOrder(t *testing.T) {
 	a.take(a.number(), nil, Silent)
 	if !a.isOn || SignOf(a.status) != SignOf(nil) {
 		t.Error("nobody answers: it may still be on, and the sign must not say so")
+	}
+}
+
+// What the system says of the network reaches the page through the agent too.
+func TestAgentHandsOnWhatIsBeside(t *testing.T) {
+	s, opened := &service{}, 0
+	c := s.computer()
+	c.IsClosed, c.Settings = func() bool { return true }, func() error { opened++; return nil }
+	panel := newAgent(c, filepath.Join(t.TempDir(), "places")).door.panel
+	if w := request(panel, "GET", "/beside", ""); strings.TrimSpace(w.Body.String()) != `{"closed":true}` {
+		t.Error("closed: ", w.Body)
+	}
+	if request(panel, "POST", "/settings", ""); opened != 1 {
+		t.Error("the button: ", opened)
 	}
 }
 

@@ -45,7 +45,9 @@ func run(onlySign bool) error {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	a := newAgent(This(), filepath.Join(local, ownFolder, "places"))
+	c := This()
+	c.IsClosed, c.Settings = isClosed, openSettings
+	a := newAgent(c, filepath.Join(local, ownFolder, "places"))
 	d := &desk{}
 	t := &tray{desk: d, opened: func() { _ = a.open("") }, changed: a.look, looks: func() {
 		isAnswered := make(chan struct{})

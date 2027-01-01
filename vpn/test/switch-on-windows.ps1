@@ -17,6 +17,10 @@ Copy-Item (Join-Path $here 'app.test.exe') $dir
 Show (& $new install 2>&1); Check 'the service is installed' ($LASTEXITCODE -eq 0)
 Copy-Item (Join-Path $here 'iogrid-vpn-app.exe') $home_
 Say "LOOK the switch: $([int]((Get-Item $app).Length / 1KB)) KB, version '$((Get-Item $app).VersionInfo.FileVersion)'"
+$net = Get-NetConnectionProfile | Select-Object -First 1 # before ours comes
+function Call($name) { Set-NetConnectionProfile -InterfaceIndex $net.InterfaceIndex -NetworkCategory $name }
+Say "LOOK Windows calls this network $($net.NetworkCategory)"
+Call 'Private'
 $word = People
 if (-not (SignIn 'person' $word)) { Write-Output "WRONG nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')"; Write-Output 'ENDED'; return }
 
@@ -25,13 +29,20 @@ $runtime = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState\{F301722
 $where = (Get-ItemProperty $runtime -ErrorAction SilentlyContinue).EBWebView
 Say "LOOK WebView2 here: $(if ($where) { Split-Path -Leaf $where } else { 'none' })"
 Start-Sleep 20 # the desktop of a new account
-$tests = "cd /d $dir & `"$dir\app.test.exe`" -test.v -test.timeout 180s -test.skip `"OfTheIPhone$`"" # those two read files of the repository
+$tests = "cd /d $dir & set THIS_NETWORK_IS=Private& `"$dir\app.test.exe`" -test.v -test.timeout 180s -test.skip `"OfTheIPhone$`"" # those two read files of the repository
 $r = AtScreen 'person' $tests 200
 Show ($r.lines | Where-Object { "$_" -notmatch '^=== (RUN|PAUSE|CONT)' }) 150
 Check 'they pass' ($r.code -eq 0)
 
 Part 'the person at the screen'
 Stage 'first' 700
+
+Part 'a network that Windows calls public'
+Call 'Public'
+Stage 'closed' 200
+Call 'Private'
+Stage 'own' 60
+Check 'the VPN has stayed on' ((State) -eq 'on')
 
 Part 'an update: it ends for everybody, and begins for everybody'
 Check 'the VPN is on' ((State) -eq 'on')

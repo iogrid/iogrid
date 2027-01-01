@@ -229,6 +229,24 @@ switch ($Stage) {
         Check "the open window grows with the screen: $($b.Right) x $($b.Bottom) at $z" ($z -eq 1.5 -and $b.Right -eq 480)
         PictureOf 'panel-dark-150' (Panel_)
     }
+    'closed' { # with the VPN on, in a network that Windows calls public
+        if (-not (Panel_)) { Start-Process $app }
+        $button = Within 60 { $e = Part_ 'settings'; if ($e -and -not $e.Current.IsOffscreen) { $e } }
+        Check "the panel says that printers and disks are closed, with the way out: $(if ($button) { $button.Current.Name })" ([bool]$button)
+        PictureOf 'panel-closed' (Panel_)
+        $h = Panel_; Press (Within 5 { Part_ 'settings' }) | Out-Null
+        $page = Within 60 { $w = [Hand]::GetForegroundWindow(); if ($w -ne [IntPtr]::Zero -and $w -ne $h -and (Of $w).Current.Name -like '*Settings*') { $w } }
+        Check 'it opens the settings of Windows' ([bool]$page)
+        if (-not $page) { Say "LOOK in front is '$((Of ([Hand]::GetForegroundWindow())).Current.Name)'"; break }
+        $private = Within 20 { All (Of $page) | Where-Object { $_.Current.Name -like '*Private network*' } | Select-Object -First 1 }
+        Check 'there is "Private network"' ([bool]$private)
+        if (-not $private) { Say "LOOK its words: $((All (Of $page) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | ')" }
+        PictureOf 'settings-of-windows' $page
+        [Windows.Forms.SendKeys]::SendWait('%{F4}')
+    }
+    'own' { # it is called private now
+        Check 'the line is gone' ([bool](Within 30 { $e = Part_ 'settings'; -not $e -or $e.Current.IsOffscreen }) -and [bool](Title))
+    }
     'browser' { # without WebView2
         Start-Process $app
         $edge = Within 60 { Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'ioGrid VPN*' } | Select-Object -First 1 }

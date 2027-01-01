@@ -28,6 +28,7 @@ const states = {
   'off': { status: at },
   'going': { status: { ...at, state: 'connecting' } },
   'on': { status: { ...at, state: 'on', since: ago(3725) } },
+  'on-closed': { status: { ...at, state: 'on', since: ago(61) }, beside: { closed: true } },
   'on-far': { status: { ...at, place: 'jp-tokyo', state: 'on', since: ago(61) } },
   'on-month': { status: { ...at, state: 'on', since: ago(5), paid_until: '2027-02-01T00:00:00Z', devices: 3 } },
   'again': { status: { ...at, state: 'connecting', since: ago(100) } },
@@ -66,6 +67,7 @@ async function play(page, state) {
     return route.fulfill({ json: answer })
   })
   const isOff = ['first-start', 'older-service'].includes(state.name)
+  await page.route('**/beside', (route) => route.fulfill({ json: state.beside ?? {} }))
   await page.route('**/here', (route) => route.fulfill({ json: isOff ? {} : { north: 48.1, east: 11.6 } }))
 }
 
