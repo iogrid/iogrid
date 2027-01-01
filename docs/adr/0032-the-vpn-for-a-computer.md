@@ -98,7 +98,7 @@ in a network that stops a VPN.
 **One fault of the driver remains, and it can stop the whole computer.** Wintun 0.14.1, the newest that is signed, lets go of its memory as
 soon as the last packet is back, and writes into it one step later. When its card goes in just that moment, Windows stops with the code 0x50
 and starts again. The dumps of two stopped computers point to that one instruction. So at every end in order the service first ends the
-connections through the tunnel, then waits until the driver has counted all of its packets, and only then takes the card away: 210 such ends
+connections through the tunnel, then waits until the driver has counted all of its packets, and only then takes the card away: 203 such ends
 under traffic without a pause, and no stop. Before, it was twice in about ninety. **An end by force cannot wait:** somebody kills the service
 or switches its card off. That stopped Windows once in about seventy times, under the same kind of traffic. The makers of the driver have
 repaired it in their source (`dd05092`, February 2026), and there is no signed version with it yet. A driver of our own would need
