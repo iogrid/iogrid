@@ -152,7 +152,7 @@ func newGround(t *testing.T) *ground {
 	t.Helper()
 	g := &ground{t: t, internet: newElsewhere(t), container: newElsewhere(t)}
 	dir := t.TempDir()
-	g.l = &linux{names: names{conf: dir + "/resolv.conf", aside: dir + "/aside"}}
+	g.l = &linux{names: namesAt(dir+"/resolv.conf", anotherVPN)}
 	ok(t, put("lo"))
 	pair := func(here, there string, to elsewhere) {
 		ok(t, netlink.LinkAdd(&netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: here}, PeerName: there, PeerNamespace: netlink.NsFd(to)}))

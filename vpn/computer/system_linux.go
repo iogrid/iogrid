@@ -38,7 +38,7 @@ type linux struct {
 
 func thisSystem(string) (system, error) {
 	// An earlier run may have left something: the first release looks.
-	return &linux{names: names{conf: "/etc/resolv.conf", aside: "/etc/resolv.conf.before-iogrid-vpn"}, isLeft: true}, nil
+	return &linux{names: namesAt("/etc/resolv.conf", anotherVPN), isLeft: true}, nil
 }
 
 const (
@@ -362,10 +362,14 @@ func (l *linux) take(r routes) error {
 // would send them into our tunnel, and that one goes through the other.
 func noOther(c card) error {
 	link, err := netlink.LinkByIndex(c.index)
-	if err != nil || slices.Contains([]string{"tun", "tuntap", "wireguard"}, link.Type()) {
+	if err != nil || isTunnel(link) {
 		return errors.Join(NoWayBeside, errors.New("another VPN has the way out"), err)
 	}
 	return nil
+}
+
+func isTunnel(l netlink.Link) bool {
+	return slices.Contains([]string{"tun", "tuntap", "wireguard"}, l.Type())
 }
 
 func (l *linux) holds(r routes) bool { return l.amiss(r) == nil }
@@ -508,7 +512,7 @@ func isSame[T any](a, b []T, key func(T) string) bool {
 
 func (l *linux) release() error {
 	if !l.isLeft {
-		return nil
+		return l.names.back()
 	}
 	// All of it, whatever of it goes wrong: each part that stays would keep the person off the internet.
 	err := errors.Join(putRules(nil), l.names.release(), clear())
