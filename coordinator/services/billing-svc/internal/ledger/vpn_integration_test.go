@@ -14,7 +14,7 @@ func finger() string { return build() + build() }
 
 func (l *Ledger) paysMonth(t *testing.T, ws uuid.UUID, paid string) {
 	t.Helper()
-	if cost, err := l.PayVPNMonth(t.Context(), ws, paid, 60*Grid, "her"); err != nil || cost != 60*Grid {
+	if cost, err := l.PayVPNMonth(t.Context(), ws, paid, 60*Grid, "her", false); err != nil || cost != 60*Grid {
 		t.Fatalf("a month costs %d, %v; want 60 GRID", cost, err)
 	}
 }
@@ -30,15 +30,15 @@ func TestAMonthOfTheVPNIsPaidOnce(t *testing.T) {
 		l.paysMonth(t, ws, paid)
 	}
 	l.has(t, ws, 130, 0)
-	_, err := l.PayVPNMonth(t.Context(), other, paid, 60*Grid, "him")
+	_, err := l.PayVPNMonth(t.Context(), other, paid, 60*Grid, "him", false)
 	refused(t, err, OtherContent, "")
 	l.has(t, other, 250, 0)
-	_, err = l.PayVPNMonth(t.Context(), other, finger(), 60*Grid-1, "him")
+	_, err = l.PayVPNMonth(t.Context(), other, finger(), 60*Grid-1, "him", false)
 	refused(t, err, PriceChanged, "")
 	l.has(t, other, 250, 0)
 
 	l.paysMonth(t, ws, finger())
-	_, err = l.PayVPNMonth(t.Context(), ws, finger(), 60*Grid, "her")
+	_, err = l.PayVPNMonth(t.Context(), ws, finger(), 60*Grid, "her", false)
 	if no := refused(t, err, InsufficientCredit, ""); no.Needed != 60*Grid || no.Available != 5*Grid {
 		t.Errorf("the refusal says %+v", no)
 	}
@@ -51,11 +51,66 @@ func TestAMonthOfTheVPNIsPaidOnce(t *testing.T) {
 	checkSums(t, l.pool)
 }
 
+// Whoever shares their internet has one month for nothing in 30 days, whichever workspace asks and however often.
+func TestWhoSharesHasOneMonthForNothing(t *testing.T) {
+	l := fresh(t, wide)
+	ws, second := l.funded(t, 250), l.funded(t, 250)
+	free := func(who string, want bool) {
+		t.Helper()
+		if is, err := l.FreeVPNMonth(t.Context(), who); err != nil || is != want {
+			t.Errorf("a month for nothing for %s: %v, %v", who, is, err)
+		}
+	}
+	pays := func(ws uuid.UUID, paid string, most int64, who string, shares bool, want int64) {
+		t.Helper()
+		if cost, err := l.PayVPNMonth(t.Context(), ws, paid, most, who, shares); err != nil || cost != want {
+			t.Errorf("it costs %d, %v; want %d", cost, err, want)
+		}
+	}
+	free("her", true)
+	_, err := l.PayVPNMonth(t.Context(), ws, finger(), 0, "her", false)
+	refused(t, err, PriceChanged, "") // she does not share any more since she has seen the price
+
+	months := make([]string, 20)
+	for i := range months {
+		months[i] = finger()
+	}
+	won := 0
+	for _, err := range l.atOnce(t, 20, func(i int) error {
+		_, err := l.PayVPNMonth(t.Context(), []uuid.UUID{ws, second}[i%2], months[i], 0, "her", true)
+		return err
+	}) {
+		if err == nil {
+			won++
+			continue
+		}
+		refused(t, err, PriceChanged, "")
+	}
+	if won != 1 {
+		t.Fatalf("%d months for nothing at once", won)
+	}
+	free("her", false)
+	l.has(t, ws, 250, 0)
+	l.has(t, second, 250, 0)
+	pays(ws, finger(), 60*Grid, "her", true, 60*Grid) // one more costs what it costs
+	l.has(t, ws, 130, 0)
+	free("him", true)
+	mine := finger()
+	pays(ws, mine, 60*Grid, "him", true, 0) // he has seen the price, and has shared since
+	pays(ws, mine, 0, "him", false, 0)      // the answer was lost, and he does not share any more
+	l.has(t, ws, 130, 0)
+
+	l.around(t, `UPDATE credit_entry SET created_at = created_at - interval '30 days'`)
+	free("her", true)
+	pays(ws, finger(), 0, "her", true, 0)
+	checkSums(t, l.pool)
+}
+
 func TestTwentyTapsAtOnceAreOneMonth(t *testing.T) {
 	l := fresh(t, wide)
 	ws, paid := l.funded(t, 1000), finger()
 	for _, err := range l.atOnce(t, 20, func(int) error {
-		_, err := l.PayVPNMonth(t.Context(), ws, paid, 60*Grid, "her")
+		_, err := l.PayVPNMonth(t.Context(), ws, paid, 60*Grid, "her", false)
 		return err
 	}) {
 		if err != nil {
@@ -101,7 +156,7 @@ func TestAFrozenBalancePaysNoMonth(t *testing.T) {
 	if err := l.Freeze(t.Context(), ws, true, "op", "a question"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := l.PayVPNMonth(t.Context(), ws, finger(), 60*Grid, "her")
+	_, err := l.PayVPNMonth(t.Context(), ws, finger(), 60*Grid, "her", false)
 	refused(t, err, AccountFrozen, "")
 	if n := l.count(t, `vpn_month`); n != 0 {
 		t.Errorf("%d months are paid", n)

@@ -33,6 +33,9 @@ type world struct {
 	hub *Hub
 	url string
 
+	// address is where the lines come from that are opened now. "": from this computer.
+	address string
+
 	mu        sync.Mutex
 	computers map[string]ownhome.Computer
 }
@@ -120,7 +123,7 @@ type end struct {
 func (w *world) end(credential, hello string) *end {
 	w.t.Helper()
 	ws, _, err := websocket.Dial(w.t.Context(), w.url+"/v1/vpn/way", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + credential}}, Subprotocols: []string{protocol}})
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + credential}, "X-Real-Ip": {w.address}}, Subprotocols: []string{protocol}})
 	if err != nil {
 		w.t.Fatal(err)
 	}

@@ -20,9 +20,9 @@ const NEW = `${PLACES.macs}/new`;
 
 /**
  * My computers. One: its page. Several: the list, and each has its page. None: the way to connect the first one.
- * `id`: the page of this one. `switches`: see programHasSwitches().
+ * `id`: the page of this one. `switches`: see programHasSwitches(). `version`: of the terms for owners that the website shows.
  */
-export function Macs({ id, switches }: { id?: string; switches: boolean }) {
+export function Macs({ id, switches, version }: { id?: string; switches: boolean; version: string }) {
   const read = useWallet();
   const router = useRouter();
   const pauses = usePauses(read);
@@ -44,7 +44,7 @@ export function Macs({ id, switches }: { id?: string; switches: boolean }) {
   }
   if (none) return <Plain title="One moment" busy />;
   const mac = id ? macs.find((m) => m.id === id) : macs.length === 1 ? macs[0] : undefined;
-  if (mac) return <OneMac key={mac.id} mac={mac} pauses={pauses} switches={switches} others={macs.length > 1} />;
+  if (mac) return <OneMac key={mac.id} mac={mac} pauses={pauses} switches={switches} version={version} others={macs.length > 1} />;
   if (id) {
     return (
       <Plain title="This computer is not in your account.">
@@ -55,7 +55,7 @@ export function Macs({ id, switches }: { id?: string; switches: boolean }) {
       </Plain>
     );
   }
-  return <List macs={macs} pauses={pauses} switches={switches} />;
+  return <List macs={macs} pauses={pauses} version={version} />;
 }
 
 const Plain = ({ title, busy, children }: { title: string; busy?: boolean; children?: React.ReactNode }) => (
@@ -70,7 +70,7 @@ const Plain = ({ title, busy, children }: { title: string; busy?: boolean; child
 /** The silent ones first: somebody has to do something there. */
 const inOrder = (macs: HomeMac[]) => [...macs].sort((a, b) => Number(inTrouble(b)) - Number(inTrouble(a)) || Number(earns(b)) - Number(earns(a)));
 
-function List({ macs, pauses, switches }: { macs: HomeMac[]; pauses: Pauses; switches: boolean }) {
+function List({ macs, pauses, version }: { macs: HomeMac[]; pauses: Pauses; version: string }) {
   const { earnings } = useWallet();
   const ran = useRan();
   const on = macs.some(earns);
@@ -96,7 +96,7 @@ function List({ macs, pauses, switches }: { macs: HomeMac[]; pauses: Pauses; swi
         </div>
       </Head>
       <SameComputer macs={macs} />
-      <NewTerms macs={macs} switches={switches} />
+      <NewTerms macs={macs} version={version} />
       <Section>
         <ul className="list big" aria-label={`${count(macs.length)} of them`}>
           {inOrder(macs).map((m) => {

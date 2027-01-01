@@ -105,8 +105,12 @@ func main() {
 	}
 }
 
-func printUsage() {
-	fmt.Fprintln(os.Stderr, `iogrid — builds of iPhone and Android apps, phones to test them on, your programs on other people's computers, and a P2P VPN
+// vpnPage has the VPN of today: a program of its own on each system, without a key.
+const vpnPage = "https://iogrid.org/vpn"
+
+func printUsage() { fmt.Fprintln(os.Stderr, usage) }
+
+const usage = `iogrid — builds of iPhone and Android apps, phones to test them on, and your programs on other people's computers
 
 Usage:
   iogrid build --command CMD      # build the app in this folder ("iogrid build --help")
@@ -116,26 +120,29 @@ Usage:
   iogrid up IMAGE --port 8080     # your program on somebody's computer, it stays ("iogrid up --help")
   iogrid run IMAGE -- ARGUMENTS   # the same, and it ends by itself
   iogrid ls | logs PROGRAM | stop PROGRAM
-  iogrid login --api-key=KEY --customer-id=ID    # for the VPN; the others take IOGRID_API_KEY
+  iogrid version
+  iogrid help
+
+Your key for them stands in IOGRID_API_KEY. You make one for builds at https://iogrid.org/builds
+
+The VPN for your computer is another program, and needs no key: ` + vpnPage + `
+
+Before that program there was a VPN in this tool. It works on Linux, for somebody who has a key and a customer ID for it:
+  iogrid login --api-key=KEY --customer-id=ID
   iogrid vpn connect              # VPN on, until you press Ctrl-C. It takes the region with the most machines online
   iogrid vpn connect --region R   # the same through the region R
   iogrid vpn regions              # the regions that have a machine online
   iogrid vpn disconnect
   iogrid vpn status
-  iogrid vpn doctor       # connectivity self-check
-  iogrid logout           # forgets the login, and ends the VPN if it is on
-  iogrid version
-  iogrid help
-
-For the VPN run "iogrid login" first, then "iogrid vpn connect".`)
-}
+  iogrid vpn doctor               # connectivity self-check
+  iogrid logout                   # forgets the login, and ends the VPN if it is on`
 
 // --- login / logout ---------------------------------------------------------
 
 func cmdLogin(args []string) {
 	fs := flag.NewFlagSet("login", flag.ExitOnError)
-	apiKey := fs.String("api-key", "", "iog_* API key for the VPN (mint at https://iogrid.org/customer/vpn)")
-	customerID := fs.String("customer-id", "", "your customer UUID (shown beside the key on the same page)")
+	apiKey := fs.String("api-key", "", "your key for the VPN of this tool (iog_...)")
+	customerID := fs.String("customer-id", "", "the customer ID that the key belongs to")
 	coordinator := fs.String("coordinator", defaultCoordinator, "Coordinator base URL")
 	_ = fs.Parse(args)
 
@@ -148,8 +155,9 @@ func cmdLogin(args []string) {
 	*customerID = strings.TrimSpace(*customerID)
 	if *apiKey == "" || *customerID == "" {
 		fmt.Fprintln(os.Stderr, "ERROR: --api-key and --customer-id are required.")
-		fmt.Fprintln(os.Stderr, "       Mint both at https://iogrid.org/customer/vpn")
-		fmt.Fprintln(os.Stderr, "       They are for the VPN. \"iogrid build\" needs another key, in IOGRID_API_KEY:")
+		fmt.Fprintln(os.Stderr, "       They are for the VPN of this tool only. Without them, take the program for the VPN, which needs no key:")
+		fmt.Fprintln(os.Stderr, "       "+vpnPage)
+		fmt.Fprintln(os.Stderr, "       \"iogrid build\" needs no login, but a key in IOGRID_API_KEY:")
 		fmt.Fprintln(os.Stderr, "       "+keyHelp)
 		os.Exit(1)
 	}
@@ -269,7 +277,7 @@ func cmdVPNConnect(args []string) {
 		msg := err.Error()
 		switch {
 		case strings.Contains(msg, "401"):
-			die("api key rejected. Mint a fresh one at https://iogrid.org/customer/vpn and `iogrid login` again.")
+			die("api key rejected. The program for the VPN needs none: %s", vpnPage)
 		case strings.Contains(msg, "503"):
 			die("no providers in region %q. Try `iogrid vpn regions` to see what's online.", region)
 		case strings.Contains(msg, "no candidates to check"):

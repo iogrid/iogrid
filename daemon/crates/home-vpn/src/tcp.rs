@@ -29,8 +29,8 @@ pub const ACK: u8 = 0x10;
 
 /// The least and the most bytes that wait here for the device. In between it is three times what is good for the line:
 /// one part is on the way, one waits behind a gap until what was lost has come again, one is next.
-const OUT_LEAST: usize = 64 << 10;
-const MOST: usize = 4 << 20;
+pub const OUT_LEAST: usize = 64 << 10;
+pub const MOST: usize = 4 << 20;
 /// The window that a device begins with. It grows to `MOST`.
 const LEAST: usize = 256 << 10;
 /// Our window counts in units of 256 bytes.
@@ -153,6 +153,8 @@ pub struct Tcp {
     /// Up to this place the other end may send; it never goes back.
     edge: u64,
     window: usize,
+    /// At most so much waits here in each direction.
+    pub most: usize,
     window_since: (Time, u64),
     ack_now: bool,
     ack_at: Option<Time>,
@@ -197,11 +199,19 @@ impl Tcp {
     /// The answer to the first segment of a device. `mss` is the most that one packet of the tunnel holds for us, `start`
     /// a number that nobody can guess.
     /// `rtt` is how long the tunnel takes there and back, if that is known: then a lost greeting is not missed for long.
-    pub fn answer(now: Time, first: &Segment, mss: usize, start: u32, rtt: Option<Time>) -> Self {
+    /// `most` is between [`OUT_LEAST`] and [`MOST`].
+    pub fn answer(
+        now: Time,
+        first: &Segment,
+        mss: usize,
+        start: u32,
+        rtt: Option<Time>,
+        most: usize,
+    ) -> Self {
         let theirs = first.mss.unwrap_or(536).max(64) as usize;
         let mss = mss.min(theirs);
         let scaled = first.scale.is_some();
-        let window = if scaled { LEAST } else { 65535 };
+        let window = if scaled { LEAST.min(most) } else { 65535 };
         Self {
             our_start: start,
             out: Buffer::default(),
@@ -244,6 +254,7 @@ impl Tcp {
             their_end: None,
             edge: window as u64,
             window,
+            most,
             window_since: (now, 0),
             ack_now: true,
             ack_at: None,
@@ -278,7 +289,7 @@ impl Tcp {
     }
 
     fn may_wait(&self) -> usize {
-        ((3 * self.bbr.window()) as usize).clamp(OUT_LEAST, MOST)
+        ((3 * self.bbr.window()) as usize).clamp(OUT_LEAST, self.most)
     }
 
     pub fn written(&mut self, count: usize) {
@@ -306,8 +317,8 @@ impl Tcp {
         let time = now.saturating_sub(since);
         if time >= round {
             let in_a_round = (self.got - from) as f64 * round as f64 / time as f64;
-            if self.scaled() && in_a_round * 2.0 >= self.window as f64 && self.window < MOST {
-                self.window *= 2;
+            if self.scaled() && in_a_round * 2.0 >= self.window as f64 && self.window < self.most {
+                self.window = (2 * self.window).min(self.most);
             }
             self.window_since = (now, self.got);
         }

@@ -7,6 +7,9 @@ import { LINE_IS_YOURS } from "@/content/products";
 import type { HomeMac } from "@/lib/home/answer";
 import { countsAs, kind, never, press } from "@/lib/home/macs";
 import { leaves } from "@/lib/machine";
+import { useFresh } from "@/lib/use-while-seen";
+import { VPN_SHARES, type VpnShares } from "@/lib/vpn";
+import { SharedLine } from "@/components/vpn/share";
 import type { Pauses } from "@/lib/home/use-pauses";
 
 /**
@@ -24,7 +27,7 @@ export function ShareSwitch({ mac, pauses }: { mac: HomeMac; pauses: Pauses }) {
           <h2>Share this computer</h2>
           <span className="none1" aria-hidden="true" />
         </div>
-        <p>Nothing runs on a Windows or Linux computer yet, so there is nothing to switch on. It is connected, and waits for the day.</p>
+        <p>ioGrid brings no work to a Windows or Linux computer yet, so there is nothing to switch on here. It is connected, and waits for the day.</p>
         <p>
           <ButtonLink look="word" href="/soon/box">
             Tell me when it can earn
@@ -52,6 +55,17 @@ export function InternetLine({ mac }: { mac: HomeMac }) {
   const { does, hears, only } = mac.about;
   const may = leaves(only, "BANDWIDTH");
   const counts = countsAs(mac);
+  const { value: shares, ask: again } = useFresh<VpnShares>(VPN_SHARES);
+  const its = shares?.on && !does.connection ? shares.computers?.find((c) => c.id === mac.id) : undefined;
+  if (its) {
+    return (
+      <div className="line1" data-testid="line">
+        <SharedLine mac={mac} its={its} month={shares?.month} again={again} />
+        {counts ? <p>{counts}</p> : null}
+        <p>{LINE_IS_YOURS}</p>
+      </div>
+    );
+  }
   return (
     <div className="line1" data-testid="line">
       <div className="t1">

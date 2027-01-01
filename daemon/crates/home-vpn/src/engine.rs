@@ -1,9 +1,9 @@
 //! Brings the parts together, on one thread: what comes from the sockets and from our server goes through WireGuard into
 //! the connections of its device, and what those have to send goes back the best way there is.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
-use std::net::{IpAddr, SocketAddr};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,16 +16,18 @@ use serde_json::json;
 use tokio::sync::{mpsc, watch, Notify, Semaphore};
 
 use crate::clock::{took, Step};
+use crate::gives_way::GivesWay;
+use crate::guests::{Bucket, Everybody, Limits, MEMORY};
 use crate::outside::{flow, Ports, Shared, NAMES_AT_ONCE};
-use crate::paths::{Do, Paths, Place, Way, LONG};
+use crate::paths::{is_outside, Do, Paths, Place, Way, LONG};
 use crate::seal::{is_sealed, question, End, Keys, Once, Question, Words, MOST_ADDRESSES};
-use crate::server::{self, Access, Event, FromServer, Line, MESSAGE};
+use crate::server::{self, Access, Event, FromServer, Line, Meet, MESSAGE};
 use crate::socket::{Received, Sender, Socket};
 use crate::stack::{Came, Stack};
 use crate::state::State;
 use crate::stun;
 use crate::tcp::Time;
-use crate::{Clock, Config, DeviceStatus, Status};
+use crate::{Brings, Clock, Config, DeviceStatus, GuestStatus, Open, Status, Takes};
 
 const MS: Time = 1000;
 const S: Time = 1000 * MS;
@@ -33,7 +35,17 @@ const S: Time = 1000 * MS;
 const OLD: Time = 10 * S;
 /// How long a device's connections wait for it when it is gone.
 const WAITS: Time = 300 * S;
+/// A guest's place is needed for others.
+const GUEST_WAITS: Time = 60 * S;
+/// Introductions of the own devices, and of one guest.
 const MOST_CONNS: usize = 64;
+const MOST_GUEST_CONNS: usize = 4;
+/// Addresses that one guest may name at once, and places that he may ask from.
+const MOST_GUEST_ADDRESSES: usize = 6;
+const MOST_GUEST_PLACES: usize = 256;
+/// Greetings a second. Each one costs the home a good deal more than the one who sends it.
+const GREETINGS: u64 = 100;
+const GUEST_GREETINGS: u64 = 10;
 /// How often our address outside is asked for. Many routers forget a port after 30 seconds.
 const STUN_EVERY: Time = 25 * S;
 const STUN_HOLDS: Time = 70 * S;
@@ -53,6 +65,9 @@ const ALONE: Time = 900 * S;
 /// One introduction by our server.
 struct Conn {
     device: String,
+    guest: bool,
+    /// Each guest has one of his own, so that none keeps the others out.
+    limiter: Arc<RateLimiter>,
     keys: Keys,
     theirs: PublicKey,
     psk: [u8; 32],
@@ -86,6 +101,7 @@ impl Conn {
 }
 
 struct Device {
+    /// Empty for a guest.
     name: String,
     shared: Shared,
     ports: Ports,
@@ -100,7 +116,24 @@ struct Device {
     /// The address of this computer from which the packets leave that go directly.
     from: Option<IpAddr>,
     alone_since: Time,
-    bytes: u64,
+    /// The bytes inside of the tunnel, from there and to there.
+    came: u64,
+    went: u64,
+    /// The own devices have 0 and always the first turn; of the guests the one who has waited longest comes next.
+    turn: u64,
+    /// How often a guest may say where he is.
+    says: Bucket,
+}
+
+impl Device {
+    fn is_guest(&self) -> bool {
+        self.shared.limits.is_some()
+    }
+
+    fn end(&self) {
+        self.shared.stack.borrow_mut().end();
+        self.ports.end();
+    }
 }
 
 #[derive(Default)]
@@ -116,6 +149,14 @@ struct Stun {
 struct Engine {
     clock: Clock,
     config: Arc<Config>,
+    open: Rc<Cell<Open>>,
+    /// What our server has heard of that.
+    told: Rc<Cell<Takes>>,
+    everybody: Rc<Everybody>,
+    gives_way: GivesWay,
+    turns: u64,
+    guest_bytes: u64,
+    brings: Brings,
     secret: StaticSecret,
     limiter: Arc<RateLimiter>,
     state: State,
@@ -145,12 +186,15 @@ struct Engine {
     status: watch::Sender<Status>,
 }
 
-/// Runs until `on` says no.
+/// Runs as long as the home is open for anybody.
 pub async fn run(
     config: Arc<Config>,
     status: watch::Sender<Status>,
-    mut on: watch::Receiver<bool>,
+    mut opens: watch::Receiver<Open>,
 ) {
+    let open = Rc::new(Cell::new(*opens.borrow_and_update()));
+    let told: Rc<Cell<Takes>> = Rc::default();
+    let guest_bytes = status.borrow().guest_bytes;
     let state = State::open(config.state.clone());
     let mut sender = Sender::default();
     match config.sockets(state.port) {
@@ -163,26 +207,47 @@ pub async fn run(
     let wake: Rc<Notify> = Rc::default();
     let secret = StaticSecret::from(config.key);
     let public = PublicKey::from(&secret);
-    let hello = json!({
-        "t": "home", "v": 1,
-        "key": BASE64_STANDARD.encode(public.as_bytes()),
-        "version": config.version,
-    });
+    let hello = {
+        let (open, told, version) = (open.clone(), told.clone(), config.version.clone());
+        move || {
+            let mut hello = json!({
+                "t": "home", "v": 1,
+                "key": BASE64_STANDARD.encode(public.as_bytes()),
+                "version": version,
+            });
+            let takes = open.get().takes();
+            let nothing = (0, false, None);
+            if told.replace(takes) != nothing || takes != nothing {
+                (hello["takes"], hello["only_guests"]) = (takes.0.into(), takes.1.into());
+                hello["waits"] = takes.2.into();
+            }
+            hello
+        }
+    };
     let access = Access {
         server: config.server.clone(),
         credential: config.credential.clone(),
-        hello,
+        hello: Box::new(hello),
     };
     let keeps =
         tokio::task::spawn_local(server::keep(access, Rc::clone(&line), events, wake.clone()));
-    // The router is asked for a port when our server is there for the first time: without it nobody would use one.
-    let mut router = None;
+    // The router is asked for a port when our server is there for the first time, without which nobody would use one,
+    // and while somebody may come: a computer that waits may be in a network that is not its owner's.
+    let mut greeted = false;
+    let mut router: Option<portmapper::Client> = None;
     let mut mapped = None;
 
     let mut engine = Engine {
         clock: config.clock,
-        limiter: Arc::new(RateLimiter::new(&public, 100)),
+        limiter: Arc::new(RateLimiter::new(&public, GREETINGS)),
         config,
+        open,
+        told,
+        everybody: Everybody::new(crate::helpers),
+        gives_way: GivesWay::default(),
+        turns: 0,
+        guest_bytes,
+        brings: Brings::Unknown,
         secret,
         state,
         sender,
@@ -209,15 +274,31 @@ pub async fn run(
         status,
     };
     engine.remember_port();
+    engine.opened(engine.open.get());
     let mut received = Received::default();
     let mut stun_servers = tokio::task::JoinSet::new();
     loop {
+        let wants = greeted && engine.open.get().lets_in();
+        if wants && router.is_none() {
+            router = engine.config.router(&engine.sender);
+            mapped = router.as_ref().map(|r| r.watch_external_address());
+        } else if let Some(router) = router.take_if(|_| !wants) {
+            router.deactivate();
+            (mapped, engine.mapped) = (None, None);
+        }
         let now = engine.clock.now();
         let more = engine.work(now);
         let until = if more { now } else { engine.wakes(now) };
         let which = tokio::select! {
             biased;
-            _ = on.wait_for(|on| !on) => break,
+            changed = opens.changed() => {
+                let is = *opens.borrow_and_update();
+                if changed.is_err() || !is.any() {
+                    break;
+                }
+                engine.opened(is);
+                None
+            }
             // Others have their turn, too, when there is always something to send.
             () = engine.clock.until(until) => None,
             () = wake.notified() => None,
@@ -226,10 +307,7 @@ pub async fn run(
             Some(event) = said.recv() => {
                 if let Event::Said(FromServer::Welcome { stun, .. }) = &event {
                     look_up(&mut stun_servers, stun);
-                    if router.is_none() {
-                        router = engine.config.router(&engine.sender);
-                        mapped = router.as_ref().map(|r| r.watch_external_address());
-                    }
+                    greeted = true;
                 }
                 engine.event(event);
                 while let Ok(event) = said.try_recv() {
@@ -315,35 +393,86 @@ impl Engine {
         }
     }
 
+    // ---- For whom it is open ----
+
+    fn opened(&mut self, is: Open) {
+        let was = self.open.replace(is);
+        if let Some(guests) = is.guests {
+            crate::more_files();
+            self.gives_way.most(guests.rate);
+            self.everybody.rate(self.gives_way.rate());
+        }
+        if was.own && !is.own || was.guests.is_some() && is.guests.is_none() {
+            self.out(|_, device| {
+                if device.is_guest() {
+                    is.guests.is_none()
+                } else {
+                    !is.own
+                }
+            });
+        }
+        self.tell_takes();
+    }
+
+    /// Our server hears it when it has changed since the last time.
+    fn tell_takes(&self) {
+        let takes = self.open.get().takes();
+        if self.line.borrow().is_some() && self.told.replace(takes) != takes {
+            self.say(
+                &json!({"t": "takes", "takes": takes.0, "only_guests": takes.1, "waits": takes.2}),
+            );
+        }
+    }
+
     // ---- Our server says something ----
 
     fn event(&mut self, event: Event) {
         let now = self.now();
         match event {
-            Event::Said(FromServer::Welcome { devices, .. }) => {
+            Event::Said(FromServer::Welcome {
+                devices,
+                guests,
+                shares,
+                why,
+                ..
+            }) => {
                 self.alone_since = None;
+                self.brings = match (shares, why.as_str()) {
+                    (true, _) => Brings::Yes,
+                    (false, "not_offered") => Brings::NotHere,
+                    (false, _) => Brings::NotYet,
+                };
                 if let Some(devices) = devices {
-                    self.part_if(now, |conn| !devices.contains(&conn.device));
+                    self.part_if(now, |conn| !conn.guest && !devices.contains(&conn.device));
                     self.state
                         .keep(|device| devices.iter().any(|d| d == device));
                 }
+                self.out(|id, device| device.is_guest() && !guests.iter().any(|g| g == id));
+                self.tell_takes();
             }
-            Event::Said(FromServer::Meet {
-                conn,
-                key,
-                psk,
-                device,
-                name,
-            }) => {
-                if let Err(why) = self.meet(now, conn, &key, &psk, device, name) {
+            Event::Said(FromServer::Meet(meet)) => {
+                let conn = meet.conn;
+                if let Err(why) = self.meet(now, meet) {
                     tracing::warn!(why, "a device was not let in");
                     self.say(&json!({"t": "no", "conn": conn, "why": why}));
                 }
             }
             Event::Said(FromServer::Gone { conn }) => self.part(now, conn),
             Event::Said(FromServer::Removed { device }) => {
+                self.out(|id, d| d.is_guest() && id == device);
                 self.part_if(now, |conn| conn.device == device);
                 self.state.keep(|d| d != device);
+            }
+            Event::Said(FromServer::Stop) => {
+                // The owner has said it to us. It is so at once, and written down before we say that it is.
+                let is = Open {
+                    guests: None,
+                    ..self.open.get()
+                };
+                self.opened(is);
+                if (self.config.stop)() {
+                    self.say(&json!({"t": "stopped"}));
+                }
             }
             Event::Said(FromServer::Other) => {}
             Event::Packets(message) => self.message(&message),
@@ -357,46 +486,67 @@ impl Engine {
         }
     }
 
-    fn meet(
-        &mut self,
-        now: Time,
-        id: u32,
-        key: &str,
-        psk: &str,
-        device: String,
-        name: String,
-    ) -> Result<(), &'static str> {
+    fn meet(&mut self, now: Time, meet: Meet) -> Result<(), &'static str> {
+        let Meet {
+            conn: id,
+            key,
+            psk,
+            device,
+            name,
+            guest,
+        } = meet;
         let bytes =
             |s: &str| -> Option<[u8; 32]> { BASE64_STANDARD.decode(s).ok()?.try_into().ok() };
-        let theirs = PublicKey::from(bytes(key).ok_or("bad_key")?);
-        let psk = bytes(psk).ok_or("bad_key")?;
+        let theirs = PublicKey::from(bytes(&key).ok_or("bad_key")?);
+        let psk = bytes(&psk).ok_or("bad_key")?;
         if device.is_empty() || device.len() > 100 {
             return Err("busy");
         }
-        if self.conns.len() >= MOST_CONNS {
-            let oldest = self.conns.iter().min_by_key(|(_, c)| c.heard_at);
-            if let Some(oldest) = oldest.map(|(id, _)| *id) {
+        // Nobody becomes the other kind by the name of somebody who is here.
+        let there = self.devices.get(&device);
+        if there.is_some_and(|d| d.is_guest() != guest) {
+            return Err("other_key");
+        }
+        if guest {
+            self.room_for(&device)?;
+        } else if !self.open.get().own {
+            return Err("busy");
+        }
+        let same = |c: &Conn| c.guest == guest && (!guest || c.device == device);
+        let most = if guest { MOST_GUEST_CONNS } else { MOST_CONNS };
+        if self.conns.values().filter(|c| same(c)).count() >= most {
+            let all = self.conns.iter().filter(|(_, c)| same(c));
+            if let Some(oldest) = all.min_by_key(|(_, c)| c.heard_at).map(|(id, _)| *id) {
                 self.part(now, oldest);
             }
         }
-        // Our server introduces a device; which key it has, this home remembers by itself.
-        if !self.state.is_known(&device, theirs.as_bytes()) {
+        // Our server introduces a device; which key it has, this home remembers by itself. Of guests it remembers
+        // nothing.
+        if !guest && !self.state.is_known(&device, theirs.as_bytes()) {
             return Err("other_key");
         }
         let keys = Keys::new(End::Home, &self.secret, &theirs, &psk).ok_or("bad_key")?;
         self.slots = (self.slots + 1) & 0x00ff_ffff;
         let slot = self.slots;
+        let limiter = if guest {
+            let public = PublicKey::from(&self.secret);
+            Arc::new(RateLimiter::new(&public, GUEST_GREETINGS))
+        } else {
+            self.limiter.clone()
+        };
         let conn = Conn {
             device: device.clone(),
+            guest,
+            tunn: self.tunn(&theirs, psk, slot, &limiter),
+            limiter,
             keys,
             theirs,
             psk,
             slot,
-            tunn: self.tunn(&theirs, psk, slot),
             confirmed: false,
             ends_at: None,
             heard_at: now,
-            paths: Paths::new(now),
+            paths: Paths::new(now, guest),
             look_at: now,
             help_at: now + HELP_AFTER,
             asked: 0,
@@ -406,15 +556,30 @@ impl Engine {
         self.by_slot.insert(slot, id);
         self.conns.insert(id, conn);
         let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
-        let known = self.devices.entry(device).or_insert_with(|| Device {
-            name: String::new(),
-            shared: Shared {
-                stack: Rc::new(RefCell::new(Stack::default())),
+        let shared = || {
+            let (stack, outside, names, limits) = if guest {
+                (
+                    Stack::small(MEMORY),
+                    &self.config.outside_for_guests,
+                    self.everybody.names.clone(),
+                    Some(Limits::new(&self.everybody)),
+                )
+            } else {
+                let names = Rc::new(Semaphore::new(NAMES_AT_ONCE));
+                (Stack::default(), &self.config.outside, names, None)
+            };
+            Shared {
+                stack: Rc::new(RefCell::new(stack)),
                 wake: self.wake.clone(),
                 clock: self.clock,
-                outside: self.config.outside.clone(),
-                names: Rc::new(Semaphore::new(NAMES_AT_ONCE)),
-            },
+                outside: outside.clone(),
+                names,
+                limits,
+            }
+        };
+        let known = self.devices.entry(device).or_insert_with(|| Device {
+            name: String::new(),
+            shared: shared(),
             ports: Ports::default(),
             conn: None,
             newest: id,
@@ -422,16 +587,42 @@ impl Engine {
             told: (0, None),
             from: None,
             alone_since: now,
-            bytes: 0,
+            came: 0,
+            went: 0,
+            turn: u64::from(guest),
+            says: Bucket::new(10.0, 0.5),
         });
-        known.name = name;
+        if !guest {
+            known.name = name;
+        }
         known.newest = id;
         self.say_where(id);
         Ok(())
     }
 
-    fn tunn(&self, theirs: &PublicKey, psk: [u8; 32], slot: u32) -> Tunn {
-        let limiter = Some(self.limiter.clone());
+    /// Whether one more guest may come in. One who is away gives way.
+    fn room_for(&mut self, guest: &str) -> Result<(), &'static str> {
+        let most = self.open.get().guests.ok_or("busy")?.most;
+        let guests = || self.devices.iter().filter(|(_, d)| d.is_guest());
+        if self.devices.contains_key(guest) || guests().count() < most {
+            return Ok(());
+        }
+        let here: HashSet<_> = self.conns.values().map(|c| &c.device).collect();
+        let away = guests().filter(|(id, _)| !here.contains(id));
+        let away = away.min_by_key(|(_, d)| d.alone_since);
+        let away = away.map(|(id, _)| id.clone()).ok_or("busy")?;
+        self.out(|id, _| id == away);
+        Ok(())
+    }
+
+    fn tunn(
+        &self,
+        theirs: &PublicKey,
+        psk: [u8; 32],
+        slot: u32,
+        limiter: &Arc<RateLimiter>,
+    ) -> Tunn {
+        let limiter = Some(limiter.clone());
         Tunn::new(self.secret.clone(), *theirs, Some(psk), None, slot, limiter)
     }
 
@@ -470,11 +661,19 @@ impl Engine {
 
     // ---- Addresses ----
 
-    fn addresses(&self, now: Time) -> (bool, Vec<SocketAddr>) {
+    /// A guest hears only what every website sees of this home: not how it looks inside, and not that this computer has
+    /// one more address.
+    fn addresses(&self, now: Time, for_guest: bool) -> (bool, Vec<SocketAddr>) {
         let mut all = Vec::new();
-        for ip in &self.inner {
+        for ip in self.inner.iter().filter(|_| !for_guest) {
             let socket = &self.sender.sockets.get(usize::from(ip.is_ipv6()));
             all.extend(socket.map(|s| SocketAddr::new(*ip, s.port())));
+        }
+        if let Some(six) = self.sender.sockets.get(1).filter(|_| for_guest) {
+            // No router puts another address there, so it is the one that packets leave from. Any in the internet will do.
+            let internet = SocketAddr::from((Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 1), 443));
+            let ip = self.config.leaves_from(internet);
+            all.extend(ip.map(|ip| SocketAddr::new(ip, six.port())));
         }
         all.extend(self.mapped);
         let seen = || {
@@ -483,16 +682,16 @@ impl Engine {
         };
         all.extend(seen());
         all.extend(self.observed.iter());
-        let mut known = std::collections::HashSet::new();
-        all.retain(|a| known.insert(*a));
+        let mut known = HashSet::new();
+        all.retain(|a| known.insert(*a) && (!for_guest || is_outside(a)));
         all.truncate(MOST_ADDRESSES);
-        let ports: std::collections::HashSet<_> = seen().filter(SocketAddr::is_ipv4).collect();
+        let ports: HashSet<_> = seen().filter(SocketAddr::is_ipv4).collect();
         (ports.len() > 1, all)
     }
 
     /// Tells each device when something about our addresses has changed.
     fn look_where(&mut self, now: Time) {
-        let is = self.addresses(now);
+        let is = self.addresses(now, false);
         let mut sorted = is.clone();
         sorted.1.sort();
         if sorted == self.here_was {
@@ -507,17 +706,18 @@ impl Engine {
     }
 
     fn say_where(&mut self, id: u32) {
-        let (hard, addresses) = self.addresses(self.now());
-        self.here += 1;
-        let number = self.here;
-        let Some(conn) = self.conns.get_mut(&id) else {
+        let Some(guest) = self.conns.get(&id).map(|c| c.guest) else {
             return;
         };
+        let (hard, addresses) = self.addresses(self.now(), guest);
+        self.here += 1;
+        let number = self.here;
+        let conn = self.conns.get_mut(&id).expect("it is there");
         let words = Words::Here {
             since: self.since,
             number,
             hard,
-            many: self.help_ends.is_some(),
+            many: self.help_ends.is_some() && !guest,
             addresses,
         };
         let sealed = conn.keys.seal(&words, 0);
@@ -578,6 +778,20 @@ impl Engine {
             };
     }
 
+    /// While guests are here: what the home itself needs of its line, seen by how long a question takes.
+    fn look_at_line(&mut self, now: Time) {
+        let Some(id) = self.gives_way.asks(now) else {
+            return;
+        };
+        self.everybody.rate(self.gives_way.rate());
+        if let Some(server) = self.stun.servers.iter().find(|s| s.is_ipv4()) {
+            self.sender.put((*server).into(), 20, |to| {
+                to.copy_from_slice(&stun::question(&id));
+                20
+            });
+        }
+    }
+
     fn look_at_interfaces(&mut self, now: Time) {
         let inner = self.config.own_addresses();
         if inner == self.inner {
@@ -601,6 +815,7 @@ impl Engine {
             tracing::info!("this computer is in another network: looking for the direct way again");
             self.observed.clear();
             self.stun.seen.clear();
+            self.gives_way.moved();
             self.since = seconds().max(self.since + 1);
             for conn in self.conns.values_mut() {
                 conn.paths.we_have_moved(now);
@@ -661,8 +876,10 @@ impl Engine {
         let Some((id, seen)) = stun::read(datagram) else {
             return;
         };
-        if let Some(server) = self.stun.asked.remove(&id) {
-            let now = self.now();
+        let now = self.now();
+        if self.gives_way.answered(now, &id, self.guest_bytes) {
+            self.everybody.rate(self.gives_way.rate());
+        } else if let Some(server) = self.stun.asked.remove(&id) {
             self.stun.seen.insert(server, (seen, now));
             self.look_where(now);
         }
@@ -682,7 +899,11 @@ impl Engine {
                 .find_map(|(id, c)| Some((*id, c.keys.open(message)?))),
         };
         let Some((id, words)) = found else { return };
+        if !self.guest_may(now, id, from, &words) {
+            return;
+        }
         let conn = self.conns.get_mut(&id).expect("it was just found");
+        let guest = conn.guest;
         if let Words::Ask { number, .. } = words {
             if !conn.came.is_new(number) {
                 return; // somebody has kept it and sends it again
@@ -692,7 +913,8 @@ impl Engine {
         conn.look_at = now;
         if let Words::Ask { since, .. } | Words::Here { since, .. } = words {
             let long = message.len() >= LONG;
-            self.they_are_there_since(now, id, since, from.filter(|_| long));
+            // Of a guest only the answer to a question of ours shows where he is.
+            self.they_are_there_since(now, id, since, from.filter(|_| long && !guest));
         }
         let conn = self.conns.get_mut(&id).expect("it was just found");
         match words {
@@ -712,8 +934,8 @@ impl Engine {
             Words::Yes(question, seen) => {
                 if let Some(from) = from {
                     conn.paths.was_answered(now, from, question);
-                    // How a socket is seen that only helps means nothing for others.
-                    if let Some(seen) = seen.filter(|_| from.socket == 0) {
+                    // How a socket is seen that only helps means nothing for others, and what a guest says even less.
+                    if let Some(seen) = seen.filter(|_| from.socket == 0 && !guest) {
                         self.observed(now, seen);
                     }
                 }
@@ -722,12 +944,44 @@ impl Engine {
                 number,
                 hard,
                 many,
-                addresses,
+                mut addresses,
                 ..
-            } => conn
-                .paths
-                .they_are_at(now, number, (hard, many), &addresses),
+            } => {
+                if guest {
+                    let outside = &self.config.outside_for_guests;
+                    addresses.retain(|at| outside.may_be_at(at.ip()));
+                    addresses.truncate(MOST_GUEST_ADDRESSES);
+                }
+                conn.paths
+                    .they_are_at(now, number, (hard, many), &addresses);
+            }
             Words::Bye => self.part(now, id),
+        }
+    }
+
+    /// Whether these words of a guest count. He may have made them up, and packets of this home go where they say.
+    fn guest_may(&mut self, now: Time, id: u32, from: Option<Place>, words: &Words) -> bool {
+        let Some(conn) = self.conns.get(&id).filter(|c| c.guest) else {
+            return true;
+        };
+        match (words, from) {
+            (Words::Here { .. }, _) => {
+                let Some(guest) = self.devices.get_mut(&conn.device) else {
+                    return false;
+                };
+                let may = guest.says.has(now);
+                if may {
+                    guest.says.take(1.0);
+                }
+                may
+            }
+            (Words::Ask { .. }, Some(from)) if self.by_place.get(&from) != Some(&id) => {
+                if self.by_place.values().filter(|c| **c == id).count() >= MOST_GUEST_PLACES {
+                    self.by_place.retain(|_, c| *c != id);
+                }
+                self.config.outside_for_guests.may_be_at(from.at.ip())
+            }
+            _ => true,
         }
     }
 
@@ -773,6 +1027,11 @@ impl Engine {
             return;
         };
         let is_data = datagram.first() == Some(&4);
+        // The answer to anything else goes where it seems to come from.
+        let is_known = from.is_none_or(|from| self.by_place.get(&from) == Some(&id));
+        if conn.guest && !is_data && !is_known {
+            return;
+        }
         let mut input = datagram;
         loop {
             let ip = from.map(|f| f.at.ip());
@@ -798,7 +1057,11 @@ impl Engine {
                         conn.look_at = now;
                     }
                     if let Some(device) = self.devices.get_mut(&conn.device) {
-                        device.bytes += length as u64;
+                        device.came += length as u64;
+                        if conn.guest {
+                            self.guest_bytes += length as u64;
+                            self.gives_way.guests_are_here(now);
+                        }
                         let s = &device.shared;
                         let came = took(Step::Came, || s.stack.borrow_mut().came(now, packet));
                         match came {
@@ -839,7 +1102,7 @@ impl Engine {
         }
         if let Some(device) = self.devices.get_mut(&name) {
             if device.conn.is_none_or(|c| c < id) {
-                let again = device.conn.replace(id).is_some() || device.bytes > 0;
+                let again = device.conn.replace(id).is_some() || device.came > 0;
                 if again {
                     device.shared.stack.borrow_mut().another_way(now);
                 }
@@ -856,6 +1119,7 @@ impl Engine {
             self.every_second(now);
         }
         self.ask_stun(now);
+        self.look_at_line(now);
         self.work_helpers(now);
         self.look_at_paths(now);
         let more = self.pump(now);
@@ -873,6 +1137,9 @@ impl Engine {
 
     fn every_second(&mut self, now: Time) {
         self.limiter.reset_count();
+        for conn in self.conns.values().filter(|c| c.guest) {
+            conn.limiter.reset_count();
+        }
         if now >= self.look_at {
             self.look_at = now + LOOK_EVERY;
             self.look_at_interfaces(now);
@@ -897,7 +1164,8 @@ impl Engine {
                 TunnResult::Err(_) => {
                     // Nothing for minutes. It begins anew when the device comes back.
                     let (theirs, psk, slot) = (conn.theirs, conn.psk, conn.slot);
-                    let new = self.tunn(&theirs, psk, slot);
+                    let limiter = conn.limiter.clone();
+                    let new = self.tunn(&theirs, psk, slot, &limiter);
                     let conn = self.conns.get_mut(&id).expect("it is there");
                     conn.tunn = new;
                     conn.confirmed = false;
@@ -905,17 +1173,20 @@ impl Engine {
                 _ => {}
             }
         }
-        let here: std::collections::HashSet<_> =
-            self.conns.values().map(|c| c.device.clone()).collect();
+        let here: HashSet<_> = self.conns.values().map(|c| c.device.clone()).collect();
         self.devices.retain(|name, device| {
             if here.contains(name) {
                 device.alone_since = now;
                 return true;
             }
-            let stays = now < device.alone_since + WAITS;
+            let waits = if device.is_guest() {
+                GUEST_WAITS
+            } else {
+                WAITS
+            };
+            let stays = now < device.alone_since + waits;
             if !stays {
-                device.shared.stack.borrow_mut().end();
-                device.ports.end();
+                device.end();
             }
             stays
         });
@@ -926,25 +1197,39 @@ impl Engine {
     }
 
     fn tell_status(&mut self) {
-        let mut devices: Vec<_> = self
-            .devices
-            .iter()
-            .map(|(id, d)| {
-                let used = used(&self.conns, d);
-                DeviceStatus {
-                    id: id.clone(),
+        let (mut devices, mut guests) = (Vec::new(), Vec::new());
+        for (id, d) in &self.devices {
+            let used = used(&self.conns, d);
+            let (id, direct) = (id.clone(), d.conn.map(|_| used.is_some()));
+            let (rtt_us, connections) = (used.map(|u| u.1), d.shared.stack.borrow().len());
+            if d.is_guest() {
+                guests.push(GuestStatus {
+                    id,
+                    direct,
+                    rtt_us,
+                    came: d.came,
+                    went: d.went,
+                    connections,
+                });
+            } else {
+                devices.push(DeviceStatus {
+                    id,
                     name: d.name.clone(),
-                    direct: d.conn.map(|_| used.is_some()),
-                    rtt_us: used.map(|u| u.1),
-                    bytes: d.bytes,
-                    connections: d.shared.stack.borrow().len(),
-                }
-            })
-            .collect();
+                    direct,
+                    rtt_us,
+                    bytes: d.came + d.went,
+                    connections,
+                });
+            }
+        }
         devices.sort_by(|a, b| a.id.cmp(&b.id));
+        guests.sort_by(|a, b| a.id.cmp(&b.id));
         let new = Status {
             server: self.line.borrow().is_some(),
             devices,
+            guests,
+            guest_bytes: self.guest_bytes,
+            brings: self.brings,
         };
         self.status.send_if_modified(|old| {
             let changed = *old != new;
@@ -984,7 +1269,7 @@ impl Engine {
         for conn in self.conns.values_mut().filter(|c| now >= c.help_at) {
             conn.help_at = now + 2 * S; // looks again then, if it is not needed now
         }
-        if wants.is_empty() || !self.addresses(now).0 {
+        if wants.is_empty() || !self.addresses(now, false).0 {
             return;
         }
         let most = crate::helpers(HELPERS);
@@ -1033,7 +1318,7 @@ impl Engine {
     /// Closes the sockets that help, but not those that have found somebody.
     fn close_helpers(&mut self) {
         let left = self.conns.values().flat_map(|c| c.paths.helping());
-        let left: std::collections::HashSet<u16> = left.collect();
+        let left: HashSet<u16> = left.collect();
         for (socket, i) in self.sender.helpers.iter_mut().zip(1..) {
             if !left.contains(&i) {
                 *socket = None;
@@ -1101,10 +1386,18 @@ impl Engine {
 
     /// Takes packets out of the connections, as long as the way takes them.
     fn pump(&mut self, now: Time) -> bool {
+        let lost = self.everybody.take_lost();
+        if lost > 0 {
+            self.guest_bytes += lost;
+            self.gives_way.guests_are_here(now);
+        }
         let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
         let mut more = false;
-        for device in self.devices.values_mut() {
+        let mut in_turn: Vec<_> = self.devices.values_mut().collect();
+        in_turn.sort_unstable_by_key(|d| d.turn);
+        for device in in_turn {
             let Some(id) = device.conn else { continue };
+            let guest = device.is_guest();
             let (way, newest) = (way(&self.conns, device, now), device.newest);
             // It is put back below.
             let message = self
@@ -1123,6 +1416,9 @@ impl Engine {
                 if way.direct.is_none() && !server || self.sender.is_full() {
                     break; // `wakes` or the line itself calls again
                 }
+                if guest && self.everybody.waits(now).is_some() {
+                    break; // `wakes` knows until when
+                }
                 if turn == TURN {
                     more = true;
                     break;
@@ -1130,7 +1426,12 @@ impl Engine {
                 let Some(n) = took(Step::Next, || stack.next(now, &mut self.plain)) else {
                     break;
                 };
-                device.bytes += n as u64;
+                device.went += n as u64;
+                if guest {
+                    self.guest_bytes += n as u64;
+                    self.gives_way.guests_are_here(now);
+                    self.everybody.went(n);
+                }
                 went = true;
                 let Some(conn) = self.conns.get_mut(&id) else {
                     break;
@@ -1162,6 +1463,10 @@ impl Engine {
             }
             if let Some(conn) = self.conns.get_mut(&newest) {
                 conn.message = message;
+            }
+            if guest && went {
+                self.turns += 1;
+                device.turn = self.turns;
             }
             for id in [id, newest] {
                 if let Some(conn) = self.conns.get_mut(&id).filter(|_| went) {
@@ -1207,6 +1512,7 @@ impl Engine {
         if !self.stun.servers.is_empty() && self.line.borrow().is_some() {
             at = at.min(self.stun.next_at);
         }
+        at = at.min(self.gives_way.wakes(now).unwrap_or(Time::MAX));
         let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
         for conn in self.conns.values() {
             at = at.min(conn.look_at).min(conn.help_at);
@@ -1221,18 +1527,37 @@ impl Engine {
             let blocked = self.sender.is_full()
                 || (line_full && way(&self.conns, device, now).direct.is_none());
             if !blocked {
-                at = at.min(device.shared.stack.borrow().wakes().unwrap_or(Time::MAX));
+                let stack = device.shared.stack.borrow();
+                at = at.min(stack.wakes().unwrap_or(Time::MAX));
+                if device.is_guest() && stack.waits() {
+                    at = at.min(self.everybody.waits(now).unwrap_or(now));
+                }
             }
         }
         at.max(now)
     }
 
-    /// The owner has switched it off: every device hears it at once.
+    /// The owner has switched it off.
     fn bye(&mut self) {
-        let mut ids: Vec<_> = self.conns.keys().copied().collect();
+        self.out(|_, _| true);
+        self.status.send_replace(Status {
+            guest_bytes: self.guest_bytes,
+            ..Default::default()
+        });
+    }
+
+    /// These are out: each of them hears it at once, and nothing of theirs stays open.
+    fn out(&mut self, which: impl Fn(&str, &Device) -> bool) {
+        let all = self.devices.iter().filter(|(id, d)| which(id, d));
+        let all: HashSet<_> = all.map(|(id, _)| id.clone()).collect();
+        if all.is_empty() {
+            return;
+        }
+        let theirs = self.conns.iter().filter(|(_, c)| all.contains(&c.device));
+        let mut ids: Vec<_> = theirs.map(|(id, _)| *id).collect();
         ids.sort_unstable();
-        for id in ids {
-            let conn = self.conns.get_mut(&id).expect("it is there");
+        for id in &ids {
+            let conn = self.conns.get_mut(id).expect("it is there");
             let sealed = conn.keys.seal(&Words::Bye, 0);
             let direct = conn.paths.used().map(|u| u.0);
             put(
@@ -1240,17 +1565,23 @@ impl Engine {
                 direct,
                 true,
                 &mut conn.message,
-                id,
+                *id,
                 &sealed,
             );
         }
         self.sender.flush(&mut Vec::new());
         self.hand_over();
-        for device in self.devices.values() {
-            device.shared.stack.borrow_mut().end();
-            device.ports.end();
+        let now = self.now();
+        for id in ids {
+            self.part(now, id);
         }
-        self.status.send_replace(Status::default());
+        self.devices.retain(|id, device| {
+            let stays = !all.contains(id);
+            if !stays {
+                device.end();
+            }
+            stays
+        });
     }
 }
 

@@ -47,6 +47,16 @@ pub struct Order {
     /// and only when the person has changed it.
     #[serde(default)]
     pub awake: Option<bool>,
+    /// "Share my internet": whether people at the VPN may go out through this computer (ADR 0033), how fast all of
+    /// them together, and how many gigabytes in a month. The page sends these as the two above.
+    #[serde(default)]
+    pub share: Option<bool>,
+    /// See `share`: megabits a second.
+    #[serde(default)]
+    pub mbits: Option<u32>,
+    /// See `share`: gigabytes in a month.
+    #[serde(default)]
+    pub gb: Option<u32>,
 }
 
 impl Order {
@@ -64,6 +74,9 @@ impl std::fmt::Debug for Order {
             .field("android", &self.android)
             .field("own", &self.own)
             .field("awake", &self.awake)
+            .field("share", &self.share)
+            .field("mbits", &self.mbits)
+            .field("gb", &self.gb)
             .finish_non_exhaustive()
     }
 }
@@ -272,12 +285,16 @@ mod tests {
         assert!(heard[0].wants_something());
         assert_eq!(
             format!("{:?}", heard[0]),
-            "Order { iphone: Some(true), android: None, own: None, awake: None, .. }"
+            "Order { iphone: Some(true), android: None, own: None, awake: None, share: None, mbits: None, gb: None, .. }"
         );
-        let more = r#"{"secret":"s","own":false,"awake":false}"#;
+        let more = r#"{"secret":"s","own":false,"awake":false,"share":true,"mbits":50,"gb":7}"#;
         let more: Order = serde_json::from_str(more).unwrap();
         assert!(!more.wants_something());
         assert_eq!((more.own, more.awake), (Some(false), Some(false)));
+        assert_eq!(
+            (more.share, more.mbits, more.gb),
+            (Some(true), Some(50), Some(7))
+        );
     }
 
     #[tokio::test]

@@ -219,6 +219,8 @@ type scene struct {
 	t        testing.TB
 	w        *world
 	server   string // without a delay
+	hub      *server.Hub
+	guests   *server.MemoryGuests
 	home     *exec.Cmd
 	stdin    io.WriteCloser
 	mu       sync.Mutex
@@ -240,6 +242,13 @@ type told struct {
 			RTT    int64  `json:"rtt_us"`
 			Bytes  uint64 `json:"bytes"`
 		} `json:"devices"`
+		Guests []struct {
+			ID     string `json:"id"`
+			Direct *bool  `json:"direct"`
+			Came   uint64 `json:"came"`
+			Went   uint64 `json:"went"`
+		} `json:"guests"`
+		GuestBytes uint64 `json:"guest_bytes"`
 	} `json:"status"`
 	Processor int64 `json:"processor_ms"`
 	// Clock is the answer to the word "clock": the time of each step since the last one.
@@ -258,7 +267,7 @@ func (s *scene) clock() map[string]step {
 
 // setUp starts our server and the home's program. home nil: the real network of this computer. toServer is how long the
 // way of each end to our server is.
-func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene {
+func setUp(t testing.TB, w *world, home *network, toServer time.Duration, changes ...func(*server.Config)) *scene {
 	t.Helper()
 	program := os.Getenv("HOME_PROGRAM")
 	if program == "" {
@@ -271,14 +280,18 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration) *scene
 		stun = append(stun, "127.0.0.1:9")
 	}
 	log := slog.New(slog.DiscardHandler)
-	s := &scene{t: t, w: w, clocks: make(chan map[string]step, 1)}
+	s := &scene{t: t, w: w, guests: &server.MemoryGuests{}, clocks: make(chan map[string]step, 1)}
 	s.computer(ownhome.Computer{Owner: "ann", Country: "DE"})
-	hub := server.New(server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
-		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond,
+	cfg := server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
+		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond, Guests: s.guests,
 		Home:     func(_ context.Context, credential string) (string, error) { return credential, nil },
-		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }})
+		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }}
+	for _, change := range changes {
+		change(&cfg)
+	}
+	s.hub = server.New(cfg)
 	r := chi.NewRouter()
-	hub.Mount(r)
+	s.hub.Mount(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
@@ -386,11 +399,15 @@ type device struct {
 // device starts it; p nil: with the real sockets of this computer.
 func (s *scene) device(p *phone) *device {
 	s.t.Helper()
+	return s.start(s.cfg, p)
+}
+
+func (s *scene) start(cfg way.Config, p *phone) *device {
+	s.t.Helper()
 	n, err := inside.New(way.Device, way.Home, way.MTU)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	cfg := s.cfg
 	if p != nil {
 		cfg.Sockets, cfg.Addresses, cfg.LeavesFrom = p, p.addresses, p.leavesFrom
 		cfg.More = func() (net.PacketConn, error) { return p.open(0), nil }
@@ -406,6 +423,11 @@ func (s *scene) device(p *phone) *device {
 // ask opens a connection to the internet behind the home and says what is wanted.
 func (s *scene) ask(d *device, what string) net.Conn {
 	s.t.Helper()
+	return s.askAt(d, "203.0.113.80:80", what)
+}
+
+func (s *scene) askAt(d *device, where, what string) net.Conn {
+	s.t.Helper()
 	select {
 	case <-d.Ready():
 	case <-time.After(20 * time.Second):
@@ -413,7 +435,7 @@ func (s *scene) ask(d *device, what string) net.Conn {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := d.net.DialContext(ctx, "tcp", "203.0.113.80:80")
+	c, err := d.net.DialContext(ctx, "tcp", where)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -435,8 +457,13 @@ type got struct {
 // get loads n bytes and compares their hash. each is called after every part.
 func (s *scene) get(d *device, n int64, each func(done int64)) got {
 	s.t.Helper()
+	return s.getAt(d, "203.0.113.80:80", n, each)
+}
+
+func (s *scene) getAt(d *device, where string, n int64, each func(done int64)) got {
+	s.t.Helper()
 	began := time.Now()
-	c := s.ask(d, fmt.Sprintf("get %d", n))
+	c := s.askAt(d, where, fmt.Sprintf("get %d", n))
 	defer func() { _ = c.Close() }()
 	hash := sha256.New()
 	b := make([]byte, 64<<10)

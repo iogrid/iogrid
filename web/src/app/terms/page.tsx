@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ownerTerms, ownerTermsVersion } from "@/content/owner-terms";
-import { programHasSwitches } from "@/lib/hosts";
+import { homesArePlaces, programHasSwitches } from "@/lib/hosts";
 import { KEEPING_PRICE, KEPT_DAYS, PRODUCTS, VPN } from "@/content/products";
 import { WHO_SEES_WHAT } from "@/lib/vpn";
 import { Outside } from "@/outside/frame";
@@ -77,8 +77,9 @@ const AUP = [
 ];
 
 export default function TermsPage() {
-  const switches = programHasSwitches();
-  const lastUpdated = [LAST_UPDATED, ownerTermsVersion(switches)].sort().at(-1);
+  const is = [programHasSwitches(), homesArePlaces()] as const;
+  const version = ownerTermsVersion(...is);
+  const lastUpdated = [LAST_UPDATED, version].sort().at(-1);
   return (
     <Outside>
       <Head
@@ -90,9 +91,9 @@ export default function TermsPage() {
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
             Terms for owners of machines
           </h2>
-          <p className="mt-2 text-sm text-muted-foreground">Version of {ownerTermsVersion(switches)}</p>
+          <p className="mt-2 text-sm text-muted-foreground">Version of {version}</p>
           <dl className="mt-8 space-y-8">
-            {ownerTerms(switches).map((row) => (
+            {ownerTerms(...is).map((row) => (
               <div key={row.h}>
                 <dt className="text-base font-semibold text-foreground">
                   {row.h}

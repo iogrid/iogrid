@@ -81,7 +81,12 @@ func byGuessing(home, device int) bool {
 }
 
 // Which ends reach each other directly, and how soon.
-func TestRouters(t *testing.T) {
+func TestRouters(t *testing.T) { routers(t, false) }
+
+// The same for a guest. Ports are not guessed for somebody whom the home does not know, so these pairs go through us.
+func TestRoutersForAGuest(t *testing.T) { routers(t, true) }
+
+func routers(t *testing.T, guest bool) {
 	runs := 5
 	places := make(chan struct{}, 8)
 	type row struct {
@@ -97,7 +102,7 @@ func TestRouters(t *testing.T) {
 				r := &row{home: h, device: d}
 				rows[[2]int{h, d}] = r
 				times, wait := runs, 3*time.Second
-				if byGuessing(h, d) {
+				if byGuessing(h, d) && !guest {
 					times, wait = 20, 6*time.Second
 				}
 				for i := range times {
@@ -110,8 +115,14 @@ func TestRouters(t *testing.T) {
 						up, down := line(between/2, 100, 0)
 						s := setUp(t, w, home.make(w, up, down), toServer)
 						up, down = line(between/2, 100, 0)
-						dev := s.device(newPhone(phone.make(w, up, down)))
-						c := s.ask(dev, "echo")
+						p, where := newPhone(phone.make(w, up, down)), "203.0.113.80:80"
+						start := s.device
+						if guest {
+							s.opens(false, 1, 10_000_000)
+							start, where = s.guest, shop
+						}
+						dev := start(p)
+						c := s.askAt(dev, where, "echo")
 						connected := time.Since(dev.began)
 						b := []byte("x")
 						if _, err := c.Write(b); err != nil {
@@ -152,6 +163,8 @@ func TestRouters(t *testing.T) {
 			fmt.Fprintf(&out, "%-28s %-32s %4d/%-3d %12v %12v\n", homes[h].name, devices[d].name, r.direct, r.runs, round(median(r.first)), round(median(r.open)))
 			least := r.runs
 			switch {
+			case byGuessing(h, d) && guest:
+				least = 0
 			case byGuessing(h, d):
 				least = r.runs * 4 / 5
 			case d == 4, h == 3 && d != 1:
