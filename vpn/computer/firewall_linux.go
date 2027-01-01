@@ -242,7 +242,7 @@ func (c closed) chains() []chain {
 	}
 
 	// Those who go out here through ioGrid's program never go into our tunnel.
-	others := ifName(expr.MetaKeyIIFNAME, exits+"\x00")
+	others := from(exits + "\x00")
 	forward = append(forward, then(others, to(tunnels), drop), then(others, accept))
 	forward = append(forward, then(to(tunnels), is(expr.MetaKeyL4PROTO, []byte{unix.IPPROTO_TCP}), rule{
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 13, Len: 1}, // SYN, not RST
@@ -290,6 +290,20 @@ func (c closed) chains() []chain {
 		}
 	}
 
+	past := []rule{
+		then(to(tunnels), v4, saddr(expr.CmpOpNeq, own), drop),
+		then(to(tunnels), is(expr.MetaKeyNFPROTO, []byte{unix.NFPROTO_IPV6}), drop),
+	}
+	// A rule of the person's own can send a question for a name to somebody else, after "out" has let it into the tunnel. The
+	// system then looks for its way once more, and only here it is known which one that is.
+	elsewhere := then(isNot(expr.MetaKeyMARK, word(mark)), notFrom(exits+"\x00"), notTo(tunnels), notTo("lo\x00"))
+	for _, name := range c.inside {
+		elsewhere = append(elsewhere, notTo(name+"\x00")...)
+	}
+	for _, p := range namePorts {
+		past = append(past, then(elsewhere, port(unix.IPPROTO_UDP, 2, p), drop), then(elsewhere, port(unix.IPPROTO_TCP, 2, p), drop))
+	}
+
 	return []chain{
 		// A program hears at once that this way is closed, and a connection from before the tunnel ends.
 		{nftables.Chain{Name: "refuse"}, []rule{
@@ -310,13 +324,12 @@ func (c closed) chains() []chain {
 		base("in", filter, nftables.ChainHookInput, 0, in...),
 		base("forward", filter, nftables.ChainHookForward, 0, forward...),
 		base("out", filter, nftables.ChainHookOutput, 0, then(marked, accept), rule{&expr.Verdict{Kind: expr.VerdictGoto, Chain: "card"}}),
-		// In the tunnel there is one address. What ioGrid's program of a person sends has it too, and cannot have it outside.
+		// In the tunnel there is one address, and it is nowhere else. What ioGrid's program of a person sends began with it, and
+		// so did what a rule of the person's own has sent somewhere else.
 		base("address", nat, nftables.ChainHookPostrouting, *nftables.ChainPriorityNATSource,
 			then(to(tunnels), v4, saddr(expr.CmpOpNeq, own), rule{&expr.Masq{}}),
-			then(marked, v4, saddr(expr.CmpOpEq, own), rule{&expr.Masq{}})),
-		base("past", filter, nftables.ChainHookPostrouting, *nftables.ChainPriorityConntrackHelper,
-			then(to(tunnels), v4, saddr(expr.CmpOpNeq, own), drop),
-			then(to(tunnels), is(expr.MetaKeyNFPROTO, []byte{unix.NFPROTO_IPV6}), drop)),
+			then(notTo(tunnels), notTo("lo\x00"), v4, saddr(expr.CmpOpEq, own), rule{&expr.Masq{}})),
+		base("past", filter, nftables.ChainHookPostrouting, *nftables.ChainPriorityConntrackHelper, past...),
 	}
 }
 
@@ -329,19 +342,18 @@ var (
 
 func then(parts ...rule) rule { return slices.Concat(parts...) }
 
-func is(key expr.MetaKey, data []byte) rule {
-	return rule{&expr.Meta{Key: key, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: data}}
+func is(key expr.MetaKey, data []byte) rule    { return meta(key, expr.CmpOpEq, data) }
+func isNot(key expr.MetaKey, data []byte) rule { return meta(key, expr.CmpOpNeq, data) }
+
+func meta(key expr.MetaKey, op expr.CmpOp, data []byte) rule {
+	return rule{&expr.Meta{Key: key, Register: 1}, &expr.Cmp{Op: op, Register: 1, Data: data}}
 }
 
 // from and to fit every card whose name begins so; with a zero at the end, the one that is called so.
-func from(name string) rule { return ifName(expr.MetaKeyIIFNAME, name) }
-func to(name string) rule   { return ifName(expr.MetaKeyOIFNAME, name) }
-
-func notFrom(name string) rule {
-	return rule{&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1}, &expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte(name)}}
-}
-
-func ifName(key expr.MetaKey, name string) rule { return is(key, []byte(name)) }
+func from(name string) rule    { return is(expr.MetaKeyIIFNAME, []byte(name)) }
+func to(name string) rule      { return is(expr.MetaKeyOIFNAME, []byte(name)) }
+func notFrom(name string) rule { return isNot(expr.MetaKeyIIFNAME, []byte(name)) }
+func notTo(name string) rule   { return isNot(expr.MetaKeyOIFNAME, []byte(name)) }
 
 // answer: the packet belongs to something that began here.
 func answer() rule {

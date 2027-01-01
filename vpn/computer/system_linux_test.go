@@ -805,11 +805,65 @@ func TestBesideAnExitOnLinux(t *testing.T) {
 		if f.comes("udp 10.66.77.77>1.1.1.1:53", 0, time.Second) == nil {
 			t.Error("a question for a name is not in the tunnel: ", err)
 		}
-		guest := segment(netip.MustParseAddrPort("10.66.5.5:40000"), netip.MustParseAddrPort(site), header.TCPFlagSyn, 7, 0, "")
-		_, err = exit.Write([][]byte{append(make([]byte, 16), guest...)}, 16)
+		for _, to := range []string{site, "1.1.1.1:53"} {
+			guest := segment(netip.MustParseAddrPort("10.66.5.5:40000"), netip.MustParseAddrPort(to), header.TCPFlagSyn, 7, 0, "")
+			_, err = exit.Write([][]byte{append(make([]byte, 16), guest...)}, 16)
+			ok(t, err)
+			if len(g.at("tcp 10.66.5.5>"+to)) == 0 {
+				t.Error("somebody who goes out here does not get to ", to)
+			}
+		}
+	})
+}
+
+// The person has a rule that sends every question for a name somewhere else.
+func TestTheirRuleForNamesOnLinux(t *testing.T) {
+	inItsOwn(t, func(g *ground) {
+		c, err := nftables.New()
 		ok(t, err)
-		if len(g.at("tcp 10.66.5.5>"+site)) == 0 {
-			t.Error("somebody who goes out here does not get out")
+		theirs := c.AddTable(&nftables.Table{Name: "theirs", Family: nftables.TableFamilyIPv4})
+		out := c.AddChain(&nftables.Chain{Name: "out", Table: theirs, Type: nat, Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityNATDest})
+		asks := func(server string) (said string) {
+			c.FlushChain(out)
+			for _, proto := range []byte{unix.IPPROTO_UDP, unix.IPPROTO_TCP} {
+				c.AddRule(&nftables.Rule{Table: theirs, Chain: out, Exprs: then(port(proto, 2, 53), rule{
+					&expr.Immediate{Register: 1, Data: netip.MustParseAddr(server).AsSlice()},
+					&expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1},
+				})})
+			}
+			ok(t, c.Flush())
+			for _, network := range []string{"udp", "tcp"} {
+				if q, err := call(network, "1.1.1.1:53", nil); err == nil {
+					_, _ = q.Write([]byte("names"))
+					_ = q.SetReadDeadline(time.Now().Add(time.Second))
+					b := make([]byte, 20)
+					n, _ := q.Read(b)
+					_ = q.Close()
+					said += string(b[:n])
+				}
+			}
+			return said
+		}
+		asks(router)
+		if seen := g.at(">" + router + ":53"); len(seen) < 2 {
+			t.Fatal("without the VPN their rule does nothing, so this test would prove nothing: ", seen)
+		}
+		g.take(g.dig("10.66.77.77", 1))
+		g.at("")
+		asks(router)
+		if seen := g.at(":53"); len(seen) > 0 {
+			t.Error("a question for a name goes out at the card: ", seen)
+		}
+		// Their own name server in a container of this computer answers as before.
+		g.container.do(t, func() error {
+			l, err := net.Listen("tcp4", ":53")
+			if err == nil {
+				go answerAll(l)
+			}
+			return err
+		})
+		if said := asks(inside4); said != "names" {
+			t.Errorf("their name server in a container says %q", said)
 		}
 	})
 }
