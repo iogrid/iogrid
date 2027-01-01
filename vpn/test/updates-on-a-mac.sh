@@ -2,7 +2,7 @@
 # The VPN of a Mac takes its next version by itself (docs/adr/0035), tried with real packages on a Mac that is thrown away
 # afterwards, with the live VPN. Our key is not here, so the lists are signed with one that is made for this trial, and the
 # versions come from this Mac itself. Apple signs nothing for a trial either: in the packages that are made here pkgutil
-# and codesign are asked everything but Apple's part. That part is asked of a package that people have, in the first trial.
+# and codesign are asked everything but Apple's part. That part is asked of a package that people have, in the first two.
 #
 # It changes the system, so never on a Mac that is used. Needs Homebrew, sudo without a password, and installer/ and
 # daemon/Cargo.toml beside vpn/. Addresses are homes: none is printed.
@@ -89,9 +89,12 @@ build() { # <file> <folder> <-X ...>: for both kinds of Mac, as programs.sh does
 ours() { # <version> [-X ...]: our program, as a release has it but for a faster clock, and where it looks
   build "$1" ./cmd/iogrid-vpn "-X main.version=$1 -X $its.signer=$key -X $its.versions=http://$here -X $its.pace=6s ${2:--X $its.team=$team -X $its.kit=$PWD/build/kit}"
 }
-list() { ../installer/list.sh "$1" "$2" >"build/www/v$1/iogrid-vpn.json"; build/versions sign build/key "build/www/v$1/iogrid-vpn.json"; }
-newest() { mkdir -p build/www/latest; cp "build/www/v$1/iogrid-vpn.json" build/www/latest/; }
-pack() { # <version>: its package, its list and our signature, where the service looks for them
+list() { # <version>: as for every version, and the VPN is not in it
+  mkdir -p build/programs; echo "$1" >build/programs/iogridd-linux-amd64
+  ../installer/list.sh "$1" build/programs >"build/www/v$1/iogridd.json"; build/versions sign build/key "build/www/v$1/iogridd.json"
+}
+newest() { mkdir -p build/www/latest; cp "build/www/v$1/iogridd.json" build/www/latest/; }
+pack() { # <version>: its package, the list of the version and our signature, where the service looks for them
   mkdir -p "build/www/v$1" build/iogridd.app/Contents/MacOS
   cp build/versions build/iogridd.app/Contents/MacOS/iogridd-statusbar
   plutil -create xml1 build/iogridd.app/Contents/Info.plist
@@ -102,7 +105,7 @@ pack() { # <version>: its package, its list and our signature, where the service
   tar -czf build/app.tar.gz -C build iogridd.app
   make -C $made program package VERSION="$1" ARM64="$PWD/build/$1-arm64" AMD64="$PWD/build/$1-amd64" APPS="$PWD/build/app.tar.gz" >build/make.log 2>&1 ||
     { tail -n 30 build/make.log; exit 1; }
-  cp $made/dist/iogrid-vpn.pkg "build/www/v$1/"; list "$1" "build/www/v$1/iogrid-vpn.pkg"
+  cp $made/dist/iogrid-vpn.pkg "build/www/v$1/"; list "$1"
 }
 place() { build/versions serve $here build/www >>build/asked.txt 2>&1 & place=$!; } # of the versions
 install() { sudo installer -pkg "$1" -target / >/dev/null || { tail -n 40 /var/log/install.log; exit 1; }; }
@@ -137,13 +140,21 @@ for v in 0.1.93:ends 0.1.94:hangs; do build "${v%:*}" ./test/versions "-X main.i
 place
 
 part "a package that people have, and what macOS itself says of it"
-list "$published" "build/www/v$published/iogrid-vpn.pkg"; newest "$published"
+list "$published"; newest "$published"
 ours 0.0.1 "-X $its.team=ABCDE12345"; ours 0.0.2 "-X $its.team=$team"
 kind=$(uname -m | sed s/x86_64/amd64/)
 mark; sudo "build/0.0.1-$kind" install; hash -r
 check "a program of another team does not take it" within 60 logged "the package is not signed by us"
 check "and is still here" runs "0.0.1 off"
+cp "build/www/v$published/iogrid-vpn.pkg" build/whole.pkg
+perl -e 'open F, "+<", $ARGV[0]; seek F, 9e6, 0; read F, $b, 1; seek F, 9e6, 0; print F chr(ord($b) ^ 1)' "build/www/v$published/iogrid-vpn.pkg"
+check "one byte of it is another one" is "$(cmp -l build/whole.pkg "build/www/v$published/iogrid-vpn.pkg" | wc -l | tr -d ' ')" 1
 sudo "build/0.0.2-$kind" install; look_in 0
+check "so ours does not take it" within 60 logged "macOS says: Status: package is invalid (checksum did not verify)"
+check "and is still here" runs "0.0.2 off"
+rm "build/www/v$published/iogrid-vpn.pkg"; look_in 0
+check "the version is out and its package is not yet" within 60 logged "$published: the place of the versions answers 404 for /v$published/iogrid-vpn.pkg"
+mv build/whole.pkg "build/www/v$published/iogrid-vpn.pkg"; look_in 0
 check "ours does" within 60 runs "$published off"
 check "it stays" within 30 codesign --verify --strict "-R=anchor apple generic and certificate leaf[subject.OU] = \"$team\"" /Library/PrivilegedHelperTools/io.iogrid.vpn
 sudo cat $journal; sudo iogrid-vpn uninstall --forget; check "uninstalled" is $? 0
@@ -154,28 +165,27 @@ check "it runs" within 10 runs "$now off"
 sign() { launchctl print "gui/$(id -u)/io.iogrid.statusbar" 2>/dev/null | awk '$1 == "pid" {print $3}'; }
 check "and the sign" within 10 test -n "$(sleep 2; sign)"
 : >build/asked.txt; check "it looks for the newest" within 20 grep -q latest build/asked.txt
-sleep 5; check "has it, and takes nothing" is "$(sort -u build/asked.txt)" /latest/iogrid-vpn.json
+sleep 5; check "has it, and takes nothing" is "$(sort -u build/asked.txt)" /latest/iogridd.json
 
-part "a package with another sum"
-newest 0.1.91; cp build/www/v0.1.91/iogrid-vpn.pkg build/whole.pkg
-printf x | dd of=build/www/v0.1.91/iogrid-vpn.pkg bs=1 seek=5000 conv=notrunc 2>/dev/null
-on_and_look; refused "a byte is another one" "0.1.91: its SHA-256 is not the one in its list"
-echo more >>build/www/v0.1.91/iogrid-vpn.pkg; on_and_look; refused "it is longer" "0.1.91: it has not the"
-cp build/whole.pkg build/www/v0.1.91/iogrid-vpn.pkg
+part "a package with another one in it"
+newest 0.1.91; mv build/www/v0.1.91/iogrid-vpn.pkg build/whole.pkg
+cp build/www/v0.1.90/iogrid-vpn.pkg build/www/v0.1.91/; on_and_look; refused "an older one of ours" "0.1.91: there is another version in it: 0.1.90"
+mkfile 90m build/www/v0.1.91/iogrid-vpn.pkg; on_and_look; refused "one without an end" "0.1.91: its package is too long"
+mv -f build/whole.pkg build/www/v0.1.91/iogrid-vpn.pkg
 
 part "a list that we have not signed"
-cp build/www/v0.1.91/iogrid-vpn.json.sig build/right.sig
-build/versions key build/other >/dev/null; build/versions sign build/other build/www/v0.1.91/iogrid-vpn.json
+cp build/www/v0.1.91/iogridd.json.sig build/right.sig
+build/versions key build/other >/dev/null; build/versions sign build/other build/www/v0.1.91/iogridd.json
 on_and_look; refused "with another key" "0.1.91: its list is not signed by us"
-rm build/www/v0.1.91/iogrid-vpn.json.sig; on_and_look; refused "not yet signed" "answers 404 for /v0.1.91/iogrid-vpn.json.sig"
+rm build/www/v0.1.91/iogridd.json.sig; on_and_look; refused "not yet signed" "answers 404 for /v0.1.91/iogridd.json.sig"
 
 part "an older version"
 newest "$published"; : >build/asked.txt; on_and_look; check "it has looked" within 20 grep -q latest build/asked.txt
 sleep 3; check "the newest is older than this one: nothing more is asked" not grep -q "/v" build/asked.txt; is_still $now
-newest 0.1.91; cp build/www/v0.1.91/iogrid-vpn.json build/right.json
-cp "build/www/v$published/iogrid-vpn.json" "build/www/v$published/iogrid-vpn.json.sig" build/www/v0.1.91/
+newest 0.1.91; cp build/www/v0.1.91/iogridd.json build/right.json
+cp "build/www/v$published/iogridd.json" "build/www/v$published/iogridd.json.sig" build/www/v0.1.91/
 on_and_look; refused "an older list of ours, under a new address" "0.1.91: its list is that of $published"
-cp build/right.json build/www/v0.1.91/iogrid-vpn.json; cp build/right.sig build/www/v0.1.91/iogrid-vpn.json.sig
+cp build/right.json build/www/v0.1.91/iogridd.json; cp build/right.sig build/www/v0.1.91/iogridd.json.sig
 
 part "a package of another team"
 cp build/kit/says build/says; sed "s/$team/ABCDE12345/" build/says >build/kit/says

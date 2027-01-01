@@ -281,7 +281,7 @@ class Release:
             env["SOURCE"] = self.source
         if step == "check":
             env["SHA256"] = self.sum
-        if step in ("list", "publish"):
+        if step == "publish":
             env["SHA256"] = given.read_text().removeprefix("sha256=").strip()
         if step in ("notarize", "look"):
             given.write_text("")
@@ -506,7 +506,6 @@ def publishes(new):
     def ready(**tale):
         one = new()
         assert one.run("check")[0] == one.run("notarize")[0] == 0
-        assert one.run("list")[0] == (0 if one.name == "iogrid-vpn" else 1)
         one.tale(**tale)
         return one
 
@@ -516,15 +515,9 @@ def publishes(new):
     there = one.stage / "published"
     name = f"{one.name}.pkg"
     whole = one.get(f"{one.name}-signed.pkg") + TICKET
-    files = {name: whole}
-    if one.name == "iogrid-vpn":
-        files["iogrid-vpn.json"] = (one.out / "iogrid-vpn.json").read_bytes()
-        says = {"system": "vpn-darwin", "name": name, "size": len(whole), "sha256": sha256(whole)}
-        assert json.loads(files["iogrid-vpn.json"]) == {"version": "0.1.7", "files": [says]}
-    assert {file.name for file in there.iterdir()} == set(files) | {f"{file}.sha256" for file in files}
-    for file, data in files.items():
-        assert (there / file).read_bytes() == data
-        assert (there / f"{file}.sha256").read_text().split() == [sha256(data), file]
+    assert {file.name for file in there.iterdir()} == {name, f"{name}.sha256"}
+    assert (there / name).read_bytes() == whole
+    assert (there / f"{name}.sha256").read_text().split() == [sha256(whole), name]
     assert one.name == "iogrid" or json.loads((one.stage / "asked").read_text()) == {"do": "status"}
 
     refused(ready(), "publish", {"iogrid": "does not run", "iogrid-vpn": "does not answer"}[one.name], RUNS="1")
@@ -538,12 +531,6 @@ def publishes(new):
     (one.out / name).write_bytes(package({**one.texts, "old": "one"}, one.keys["ours"][2]) + TICKET)
     refused(one, "publish", "not the package that Apple's ticket was put on")
     refused(ready(), "publish", "not the package that Apple's ticket was put on", SHA256="")
-    if one.name == "iogrid-vpn":
-        one = ready()
-        refused(one, "list", "not the package that Apple's ticket was put on", SHA256=one.sum)
-        for told in ("", '{"version":"0.1.7","files":[]}'):
-            (one.out / "iogrid-vpn.json").write_text(told)
-            refused(one, "publish", "not the list of this package")
     print("passed: everybody gets this package, once it runs on a Mac")
 
 
@@ -630,12 +617,6 @@ def workflow():
     assert last["needs"] == "notarize"
     # The signing service gets a file only with a statement about it.
     states(jobs["add"], ["made/${{ env.PACKAGE }}-unsigned.pkg"], "signed.sh add")
-    # And the list of the VPN alone, for its signature.
-    states(last, ["${{ runner.temp }}/out/iogrid-vpn.json"], "signed.sh publish")
-    lists, said = last["steps"][2:4]
-    assert lists["run"] == 'installer/macos/signed.sh list "$VERSION"' and said["uses"].startswith("actions/attest@")
-    assert lists["if"] == said["if"] == "env.PACKAGE == 'iogrid-vpn'"
-    assert lists["env"] == {name: value for name, value in last["steps"][-1]["env"].items() if name != "GH_TOKEN"}
     # What builds may not write, and what writes builds nothing: it takes the files of the job before it.
     assert {name for name, job in jobs.items() if "permissions" in job} == {"add", "publish"} and jobs["add"]["needs"] == "package"
     assert [step["run"] for step in jobs["add"]["steps"] if "run" in step] == ['installer/macos/signed.sh add "$VERSION"']

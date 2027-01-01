@@ -21,21 +21,16 @@ func signed(by ed25519.PrivateKey, list string) string {
 	return base64.StdEncoding.EncodeToString(ed25519.Sign(by, []byte(list)))
 }
 
-const abcList = `{"version":"0.1.23","files":[{"system":"vpn-other","name":"o","size":1,"sha256":"00"},` +
-	`{"system":"vpn-darwin","name":"iogrid-vpn.pkg","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}`
+// As installer/list.sh writes it. The VPN is not in it.
+const abcList = `{"version":"0.1.23","files":[
+  {"system":"linux-amd64","name":"iogridd-linux-amd64","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+]}`
 
 func TestOnlyAListOfOurs(t *testing.T) {
 	first, ours := newKey(t)
 	second, next := newKey(t)
 	_, other := newKey(t)
 	want, _ := releaseOf("0.1.23")
-	in := func(list, signature string, keys ...string) error {
-		e, err := entryIn([]byte(list), []byte(signature), keys, want, listed)
-		if err == nil && (e.Size != 3 || !strings.HasPrefix(e.SHA256, "ba7816bf")) {
-			t.Errorf("another file: %+v", e)
-		}
-		return err
-	}
 	for name, one := range map[string]struct {
 		list, signature string
 		keys            []string
@@ -52,10 +47,9 @@ func TestOnlyAListOfOurs(t *testing.T) {
 		"no key":                 {abcList, signed(ours, abcList), []string{"", "AAAA"}, "its list is not signed by us"},
 		"a newer one has more":   {`{"new":1,` + abcList[1:], signed(ours, `{"new":1,`+abcList[1:]), []string{first}, ""},
 		"an older one":           {strings.Replace(abcList, "0.1.23", "0.1.6", 1), signed(ours, strings.Replace(abcList, "0.1.23", "0.1.6", 1)), []string{first}, "its list is that of 0.1.6"},
-		"nothing for a Mac":      {strings.Replace(abcList, "vpn-darwin", "vpn-amiga", 1), signed(ours, strings.Replace(abcList, "vpn-darwin", "vpn-amiga", 1)), []string{first}, "there is no program for vpn-darwin in its list"},
 		"something else, signed": {"abc", signed(ours, "abc"), []string{first}, "this program does not understand its list: invalid character 'a' looking for beginning of value"},
 	} {
-		err := in(one.list, one.signature, one.keys...)
+		err := released([]byte(one.list), []byte(one.signature), one.keys, want)
 		if got := ""; err != nil {
 			if got = err.Error(); got != one.no {
 				t.Errorf("%s: %q", name, got)
@@ -83,7 +77,8 @@ func TestAVersionHasOneName(t *testing.T) {
 	}
 }
 
-// What macOS says of our package, of one that Apple has not seen, of one without a signature, and of no package at all.
+// What macOS says of our package, of one that Apple has not seen, of one without a signature, of ours with another byte in
+// it, and of no package at all.
 const (
 	saidOurs = `Package "iogrid-vpn.pkg":
    Status: signed by a developer certificate issued by Apple for distribution
@@ -103,6 +98,9 @@ const (
 	saidNone = `Package "iogrid-vpn.pkg":
    Status: no signature
 `
+	saidChanged = `Package "iogrid-vpn.pkg":
+   Status: package is invalid (checksum did not verify)
+`
 	saidBroken = "2026-12-01 10:00:00.000 pkgutil[1]\nCould not open package: iogrid-vpn.pkg\n"
 )
 
@@ -110,7 +108,7 @@ func TestItReadsWhatMacOSSays(t *testing.T) {
 	if !isFrom("ABCDE12345", saidOurs) {
 		t.Error("ours is not ours")
 	}
-	for _, one := range [][2]string{{"ZZZZZ99999", saidOurs}, {"", saidOurs}, {"ABCDE12345", saidUnseen}, {"ABCDE12345", saidNone}, {"ABCDE12345", saidBroken},
+	for _, one := range [][2]string{{"ZZZZZ99999", saidOurs}, {"", saidOurs}, {"ABCDE12345", saidUnseen}, {"ABCDE12345", saidNone}, {"ABCDE12345", saidChanged}, {"ABCDE12345", saidBroken},
 		// The company can choose its name, but not where it stands.
 		{"ABCDE12345", strings.Replace(saidOurs, "Some Company (ABCDE12345)", "1. Developer ID Installer: (ABCDE12345) (ZZZZZ99999)", 1)}} {
 		if isFrom(one[0], one[1]) {

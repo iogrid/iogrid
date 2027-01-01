@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -127,12 +126,11 @@ func (s *shop) offer(version string, inside map[string]string) {
 
 // sell needs mu.
 func (s *shop) sell(version string, inside map[string]string) {
-	pack := packed(inside)
-	list := fmt.Sprintf(`{"version":%q,"files":[{"system":%q,"name":"iogrid-vpn.pkg","size":%d,"sha256":"%x"}]}`, version, listed, len(pack), sha256.Sum256(pack))
+	list := fmt.Sprintf(`{"version":%q,"files":[{"system":"linux-amd64","name":"iogridd-linux-amd64","size":1,"sha256":"00"}]}`, version)
 	s.files["/latest/"+listName] = fmt.Appendf(nil, `{"version":%q}`, version)
 	s.files["/v"+version+"/"+listName] = []byte(list)
 	s.files["/v"+version+"/"+listName+".sig"] = []byte(signed(s.key, list))
-	s.files["/v"+version+"/"+packageName] = pack
+	s.files["/v"+version+"/"+packageName] = packed(inside)
 }
 
 // says is what stands in a package: a program that says this version, and what belongs to it.
@@ -216,15 +214,18 @@ func TestWhatIsNotOursIsRefused(t *testing.T) {
 		no     string
 		isLong bool // the next try is in a day
 	}{
-		"another sum": {func(_ *testing.T, s *shop) { s.files["/v"+want+"/"+packageName][600] ^= 1 }, "its SHA-256 is not the one in its list", true},
-		"longer than it should be": {func(_ *testing.T, s *shop) {
-			s.files["/v"+want+"/"+packageName] = append(s.files["/v"+want+"/"+packageName], 0)
-		}, "it has not the", true},
+		"a byte is another one": {func(t *testing.T, s *shop) {
+			s.put(t, "kit/said", saidChanged)
+			s.put(t, "kit/code", "1")
+		}, "macOS says: Status: package is invalid (checksum did not verify)", true},
+		"a package without an end": {func(_ *testing.T, s *shop) { s.files["/v"+want+"/"+packageName] = make([]byte, mostPackage+1) }, "its package is too long", true},
+		// Apple has not seen it yet, or we have taken it back.
+		"no package yet": {func(_ *testing.T, s *shop) { delete(s.files, "/v"+want+"/"+packageName) }, "answers 404 for /v0.1.23/iogrid-vpn.pkg", false},
 		"another signature": {func(t *testing.T, s *shop) {
 			_, other := newKey(t)
 			s.files["/v"+want+"/"+listName+".sig"] = []byte(signed(other, string(s.files["/v"+want+"/"+listName])))
 		}, "its list is not signed by us", true},
-		"not signed yet": {func(_ *testing.T, s *shop) { delete(s.files, "/v"+want+"/"+listName+".sig") }, "answers 404 for /v0.1.23/iogrid-vpn.json.sig", false},
+		"not signed yet": {func(_ *testing.T, s *shop) { delete(s.files, "/v"+want+"/"+listName+".sig") }, "answers 404 for /v0.1.23/iogridd.json.sig", false},
 		"an older version under a newer name": {func(_ *testing.T, s *shop) {
 			s.sell("0.1.21", says("0.1.21"))
 			for _, file := range []string{listName, listName + ".sig", packageName} {
@@ -240,7 +241,7 @@ func TestWhatIsNotOursIsRefused(t *testing.T) {
 		}, "it does not run on this computer: no such processor", true},
 		"a list without an end": {func(_ *testing.T, s *shop) { s.files["/v"+want+"/"+listName] = make([]byte, mostList+1) }, "its list is too long", true},
 		"no number":             {func(_ *testing.T, s *shop) { s.files["/latest/"+listName] = []byte(`{"version":"new"}`) }, "the newest version has no number", false},
-		"no list":               {func(_ *testing.T, s *shop) { s.files = nil }, "answers 404 for /latest/iogrid-vpn.json", false},
+		"no list":               {func(_ *testing.T, s *shop) { s.files = nil }, "answers 404 for /latest/iogridd.json", false},
 		"a package of another team": {func(t *testing.T, s *shop) {
 			s.put(t, "kit/said", strings.ReplaceAll(saidOurs, shopTeam, "ZZZZZ99999"))
 		}, "the package is not signed by us. macOS says: Status: signed by", true},

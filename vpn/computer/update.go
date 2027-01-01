@@ -3,8 +3,6 @@ package computer
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,11 +26,11 @@ var (
 )
 
 const (
-	listName    = "iogrid-vpn.json"
+	listName    = "iogridd.json"
 	packageName = "iogrid-vpn.pkg"
-	listed      = "vpn-darwin" // its system in the list
-	mostList    = 64 << 10     // bytes, as in daemon/crates/update
-	needed      = 200 << 20    // bytes: the package, what is in it, and something for the computer itself
+	mostList    = 64 << 10  // bytes, as in daemon/crates/update
+	mostPackage = 80 << 20  // bytes, and it has 17 MB: one without an end does not fill the disk
+	needed      = 200 << 20 // bytes: the package, what is in it, and something for the computer itself
 	day         = 24 * time.Hour
 	// So long the whole ioGrid has run with a version before the VPN takes it too. Its own updater goes back to the one
 	// before within ten minutes.
@@ -178,7 +176,7 @@ func (u *updates) followed(ctx context.Context) (release, error) {
 	}
 }
 
-// get: the list first, so that nothing is loaded that we have not signed.
+// get: the list first, so that nothing is loaded that we have not released.
 func (u *updates) get(ctx context.Context, want release) (program string, err error) {
 	if free, err := u.free(filepath.Dir(u.folder)); err != nil || free < needed {
 		return "", errors.Join(errors.New("the disk is full"), err)
@@ -192,15 +190,14 @@ func (u *updates) get(ctx context.Context, want release) (program string, err er
 	if err != nil {
 		return "", err
 	}
-	its, err := entryIn(list, signature, u.keys, want, listed)
-	if err != nil {
+	if err := released(list, signature, u.keys, want); err != nil {
 		return "", err
 	}
 	if err := errors.Join(os.RemoveAll(u.folder), os.MkdirAll(u.folder, 0o700)); err != nil {
 		return "", err
 	}
 	file := filepath.Join(u.folder, packageName)
-	if err := u.load(ctx, address+packageName, file, its); err != nil {
+	if err := u.load(ctx, address+packageName, file); err != nil {
 		return "", err
 	}
 	if err := u.unpack(ctx, file, want); err != nil {
@@ -246,9 +243,7 @@ func (u *updates) read(ctx context.Context, address string) ([]byte, error) {
 	return b, nil
 }
 
-// load brings the file of the list. It takes one byte more at most than the list says: a file without an end does not fill
-// the disk.
-func (u *updates) load(ctx context.Context, address, to string, its entry) error {
+func (u *updates) load(ctx context.Context, address, to string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	body, err := u.ask(ctx, address)
@@ -260,26 +255,22 @@ func (u *updates) load(ctx context.Context, address, to string, its entry) error
 	if err != nil {
 		return err
 	}
-	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, sum), io.LimitReader(body, its.Size+1))
+	n, err := io.Copy(f, io.LimitReader(body, mostPackage+1))
 	if err = errors.Join(err, f.Close()); err != nil {
 		if disk := (*fs.PathError)(nil); errors.As(err, &disk) {
 			return err
 		}
 		return errNoVersions
 	}
-	if n != its.Size {
-		return notOurs(fmt.Sprintf("it has not the %d bytes of its list", its.Size))
-	}
-	if hex.EncodeToString(sum.Sum(nil)) != its.SHA256 {
-		return notOurs("its SHA-256 is not the one in its list")
+	if n > mostPackage {
+		return notOurs("its package is too long")
 	}
 	return nil
 }
 
-// unpack checks the package and what is in it. First the whole: Apple has accepted it and it is of our team, so what
-// unpacks it gets no file of a stranger. Then the program and the app in it, by an exit code of macOS and not by words.
-// Then its version, which nothing else says: our own older package would pass all the rest.
+// unpack checks the package and what is in it. First the whole: no byte has changed since our team has signed it, and Apple
+// has accepted it, so what unpacks it gets no file of a stranger. Then the program and the app in it, by an exit code of
+// macOS and not by words. Then its version, which nothing else says: our own older package would pass all the rest.
 func (u *updates) unpack(ctx context.Context, file string, want release) error {
 	words, code := hear(ctx, u.tool(pkgutil), "--check-signature", file)
 	if code < 0 {

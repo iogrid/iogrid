@@ -15,13 +15,14 @@ program that works for customers onto a Mac whose owner only wants a VPN.
    that runs. It is a small part in Go (`vpn/computer/release.go`, `update.go`, `handover.go`), and its tests have the cases of the one in Rust.
    *Pattern: two implementations of one protocol, kept equal by the same cases; the bounded contexts of ADR 0032 stay apart.*
 2. **Before anything is taken over, each of these has to be right:** there is room; the version is higher than the one that runs; the list is
-   signed by us, is the list of this version and names this system; size and SHA-256 are those of the list; macOS says that the package is
-   signed by our team and accepted by Apple; the program and the app in it have our name and our team; the program runs here and says this
-   version. It is loaded into a folder that only the system can open, and its program runs for the first time when all the rest is right.
-   *Pattern: defence in depth, fail closed.*
-3. **The list is its own, `iogrid-vpn.json`, in the form and with the key of ADR 0029.** The one of the whole ioGrid is signed before the
-   package of the Mac exists, and it is signed once. The newest list is asked only for a number; everything else comes from the address of
-   that version. The signature is the moment from which Macs take the version, and as long as it is not there nothing happens.
+   signed by us and is the list of this version; macOS says that the package is as our team has signed it, byte for byte, and accepted by
+   Apple; the program and the app in it have our name and our team; the program runs here and says this version. It is loaded into a folder
+   that only the system can open, and its program runs for the first time when all the rest is right. *Pattern: defence in depth, fail closed.*
+3. **The list is the one of the whole version, `iogridd.json` ([ADR 0029](./0029-a-linux-computer-updates-itself.md)), as it is, and nothing more
+   is signed.** Our signature over it says that the version may come by itself. What is in the package the package says: the list is made with the
+   tag, and the package has its last bytes only when Apple has accepted it, an hour or more later. Until both are there nothing happens. The
+   newest list is asked only for a number; everything else comes from the address of that version. *Pattern: one source of truth for what is out;
+   the artefact carries the proof of its own content.*
 4. **Not everybody at once.** The first look is at a moment by chance within four hours, and each next one two to six hours later. What we have
    not signed, or what did not work here, is tried again after a day. *Pattern: jitter.*
 5. **The process stays and becomes the next program** (`exec`), so launchd's one job goes on. The program on the disk stays the old one until
@@ -49,7 +50,9 @@ versions were made there and their lists signed with a key made for the trial. W
 | What | Result |
 |---|---|
 | The published package, asked with macOS's own tools | a program with our team takes it, one with another team does not |
-| Another sum, a longer file, a list signed with another key, one that is not signed yet, an older version as the newest, an older list of ours under a new address, a package of another team | each refused, and the VPN stays on |
+| The same with one byte changed, in the table, in each page, in what is installed, in the scripts; and packed again with another script in it | macOS says "package is invalid" and unpacks nothing, so the VPN does not take it |
+| The list is signed, and the package is not there yet | the VPN looks again a few hours later |
+| An older package of ours under a new address, one without an end, a list signed with another key, one that is not signed yet, an older version as the newest, an older list of ours under a new address, a package of another team | each refused, and the VPN stays on |
 | Nobody answers, or the line breaks in the middle | the same |
 | No room, or the disk is full in the middle | the same. What had come is gone, and the VPN can be switched off |
 | A new version that ends at once | the old one is back and on again within a second |
@@ -68,8 +71,8 @@ whole ioGrid stood a small program that answers as it does. Not tried: a Mac wit
 | Who has | can | cannot |
 |---|---|---|
 | our download server, the releases, or the network | hold updates back; serve another file, which is refused | run anything of his, or bring an older version |
-| the signing key of our lists alone | name another package | run anything of his: Apple and our team are asked as well |
-| our name at Apple alone | sign a package | give it to these Macs: our list is asked as well |
+| the signing key of our lists alone | say that a version is out | run anything of his: Apple and our team are asked as well |
+| our name at Apple alone | sign a package | put it where these Macs look. With the releases too he can: to the Macs with the whole ioGrid for a version that they are told to take, to these for one whose list we have signed |
 | our signing service | everything, as with the whole ioGrid | |
 | the account of `iogridd` on a Mac with both | keep the VPN at its version, or send it to a genuine, newer one that we have signed | name an address or a file |
 | a program of the person at the screen | switch the VPN off and on while it changes hands; take the app away | reach the folder in which the next version is made ready |
@@ -78,8 +81,8 @@ whole ioGrid stood a small program that answers as it does. Not tried: a Mac wit
 
 The version that runs decides about the next one, so these stay for ever:
 
-- the addresses `https://releases.iogrid.org/latest/iogrid-vpn.json` and `https://releases.iogrid.org/v<version>/` with `iogrid-vpn.json`,
-  `iogrid-vpn.json.sig` and `iogrid-vpn.pkg`; in the list `version`, and `files` with `system`, `size` and `sha256`. This system is `vpn-darwin`;
+- the addresses `https://releases.iogrid.org/latest/iogridd.json` and `https://releases.iogrid.org/v<version>/` with `iogridd.json`,
+  `iogridd.json.sig` and `iogrid-vpn.pkg`, and in the list `version`;
 - in the package the component `iogrid-vpn-component.pkg`, in it the program, the script `uninstall` and the app at the places that
   `installer/macos/vpn/Makefile` gives them, and the names `io.iogrid.vpn` and `org.iogrid.statusbar` in their signatures;
 - `version` prints the version and nothing else, `serve` is the service, and `guard` is for the one that leaves;
@@ -88,15 +91,22 @@ The version that runs decides about the next one, so these stay for ever:
 
 ## What is not done
 
-- **Nothing of it reaches the versions up to 0.1.22.** Whoever has one of them opens the next package once.
-- **No share of the Macs first.** These Macs are in no account, and our server does not know which version they have. To take the signature away stops a
-  version for those that do not have it yet; those that have it get a higher one.
+- **Nothing of it reaches the versions up to 0.1.23.** Whoever has one of them opens the next package once.
+- **No share of the Macs first.** These Macs are in no account, and our server does not know which version they have. To take the package out of its
+  release stops a version for those that do not have it yet; those that have it get a higher one.
 - **Nobody of us reads why a Mac has refused a version.** It stands in the log of that Mac.
 - macOS goes on naming the version of the package that a person has opened last (`pkgutil --pkg-info`), because no installer runs.
-- Windows and Linux: the order of the checks and the hand-over are there, the files of these systems are not.
+- On Linux the package manager brings the versions of the VPN ([ADR 0032](./0032-the-vpn-for-a-computer.md)). On Windows the order of the checks and
+  the hand-over are there, the files of the system are not.
 
 ## Not chosen
 
+- **A list of its own for the package, with its size and sum:** a second signature for each version, later than the first, to say what Apple's seal
+  says already. It would stop only somebody who has our name at Apple and the releases but not the key of our lists, and the same signing service
+  keeps both.
+- **The package as one more entry in the one list:** the list could not be signed before Apple has answered, and Linux and Windows would wait for a Mac.
+  An entry without its sum would be worse: tried with the program of 0.1.22, it does not understand such a list and takes no version any more. More
+  entries that are whole do not disturb it, so what is built with the tag can stand there one day.
 - **Apple's installer:** it ends the service before the new one has shown anything, and going back would need the old package.
 - **Two services, where the new one starts beside the old one:** both would want the same firewall, name servers and routes, and it needs a second job.
 - **A job of its own that runs from time to time:** it would be one more thing that runs as the system, for a few minutes of work in a week.

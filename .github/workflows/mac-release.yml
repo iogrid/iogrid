@@ -203,9 +203,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
-      # For the statement about the list.
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -214,17 +211,6 @@ jobs:
         with:
           name: mac-package
           path: ${{ runner.temp }}/out
-      # By this list a Mac with the VPN alone takes the version by itself, once the signing service has signed it
-      # (docs/adr/0035). As for the package above, that one can ask GitHub who has made it.
-      - if: env.PACKAGE == 'iogrid-vpn'
-        run: installer/macos/signed.sh list "$VERSION"
-        env:
-          SHA256: ${{ needs.notarize.outputs.sha256 }}
-          OUT: ${{ runner.temp }}/out
-      - if: env.PACKAGE == 'iogrid-vpn'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/out/iogrid-vpn.json
       - run: installer/macos/signed.sh publish "$VERSION"
         env:
           SHA256: ${{ needs.notarize.outputs.sha256 }}

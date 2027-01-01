@@ -25,8 +25,6 @@
 #   VPN-signed.tar.gz       the signing service made it of that
 #   vpn.json                and what it says of that order
 #   iogrid-vpn-unsigned.pkg, iogrid-vpn-signed.pkg and the files beside them, iogrid-vpn.pkg    as above
-#   iogrid-vpn.json         the size and the sum of iogrid-vpn.pkg. The signing service puts iogrid-vpn.json.sig beside it, and
-#                           from then on Macs with the VPN alone take this version by themselves (docs/adr/0035)
 #
 # This script runs as it is on main. SOURCE is another folder, with the source of the release:
 # "order" takes it from there, and "check" compares with it. A tag can be put on any commit and moved,
@@ -40,7 +38,7 @@
 #                                  and signed by us? Then it makes the package. Needs no gh
 #   signed.sh add <version>        puts what came back to OUT into the release. Needs gh
 #
-# The last file takes three calls, and that of the VPN four. They hand it on in the folder OUT:
+# The last file takes three calls. They hand it on in the folder OUT:
 #
 #   signed.sh check <version>      is it the package that was ordered? SHA256 is its sum in the
 #                                  log of the signing service. Needs gh
@@ -48,7 +46,6 @@
 #                                  APP_STORE_CONNECT_KEY_ID, _ISSUER_ID and _PRIVATE_KEY, the
 #                                  .p8 file as base64. Gives the sum of iogrid.pkg to the
 #                                  workflow as sha256
-#   signed.sh list <version>       iogrid-vpn alone: writes iogrid-vpn.json. SHA256 as for "publish"
 #   signed.sh publish <version>    installs it here, and gives it to everybody. SHA256 is the
 #                                  sum that "notarize" gave. Needs gh
 #
@@ -284,27 +281,10 @@ vpn_answers() {
     return 1
 }
 
-has_the_ticket() { # <package>
-    [ "$(sum_of "$1")" = "${SHA256:-}" ] || fail "this is not the package that Apple's ticket was put on: '${SHA256:-}'"
-}
-
-# Not earlier: the ticket belongs to the bytes that a Mac compares.
-list_package() {
-    [ "$package" = iogrid-vpn ] || fail "$package.pkg has no list"
-    has_the_ticket "$OUT/$package.pkg"
-    "$here/../list.sh" "$version" "$OUT/$package.pkg" >"$OUT/$package.json"
-}
-
 publish_package() {
-    local pkg=$OUT/$package.pkg rc=0 one
-    has_the_ticket "$pkg"
+    local pkg=$OUT/$package.pkg rc=0
+    [ "$(sum_of "$pkg")" = "${SHA256:-}" ] || fail "this is not the package that Apple's ticket was put on: '${SHA256:-}'"
     would_open "$pkg"
-    mkdir "$work/files"
-    cp "$pkg" "$work/files/"
-    if [ "$package" = iogrid-vpn ]; then
-        "$here/../list.sh" "$version" "$pkg" | cmp - "$OUT/$package.json" || fail "this is not the list of this package"
-        cp "$OUT/$package.json" "$work/files/"
-    fi
     sudo installer -pkg "$pkg" -target / || { tail -n 60 /var/log/install.log; exit 1; }
     if [ "$package" = iogrid ]; then
         /usr/local/iogrid/iogridd status || rc=$?
@@ -313,7 +293,9 @@ publish_package() {
         vpn_answers || fail "the installed VPN does not answer"
     fi
 
-    (cd "$work/files" && for one in *; do shasum -a 256 "$one" >"$one.sha256"; done)
+    mkdir "$work/files"
+    cp "$pkg" "$work/files/$package.pkg"
+    (cd "$work/files" && shasum -a 256 "$package.pkg" >"$package.pkg.sha256")
     "$here/../publish.sh" "$version" "$work/files"
 }
 
@@ -333,10 +315,9 @@ case "$step" in
     check) check_package ;;
     notarize) notarize_package ;;
     look) look_at_apple ;;
-    list) list_package ;;
     publish) publish_package ;;
     *)
-        echo "usage: signed.sh order|package|add|check|notarize|list|publish|look <version>" >&2
+        echo "usage: signed.sh order|package|add|check|notarize|publish|look <version>" >&2
         exit 2
         ;;
 esac

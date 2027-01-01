@@ -45,34 +45,24 @@ func releaseOf(text string) (r release, isOne bool) {
 func (r release) String() string            { return fmt.Sprintf("%d.%d.%d", r[0], r[1], r[2]) }
 func (r release) isNewer(than release) bool { return slices.Compare(r[:], than[:]) > 0 }
 
-// entry is the file for a system in the list of a version.
-type entry struct {
-	System string `json:"system"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
-}
-
-// entryIn finds it, if we have signed this list. The version stands in the list because a right signature stays right for
-// ever: under the address of a newer version, an older list would be the way back to a fault that is repaired.
-func entryIn(list, signature []byte, keys []string, want release, system string) (entry, error) {
+// released: our signature over the list of a version is our word that computers may take it by themselves. The version stands
+// in the list because a right signature stays right for ever: under the address of a newer version, an older list would be
+// the way back to a fault that is repaired. The package is not in it, because Apple sees that one later: it has to show by
+// itself whose it is (unpack).
+func released(list, signature []byte, keys []string, want release) error {
 	if !isSigned(list, signature, keys) {
-		return entry{}, notOurs("its list is not signed by us")
+		return notOurs("its list is not signed by us")
 	}
-	var all struct {
-		Version string  `json:"version"`
-		Files   []entry `json:"files"`
+	var its struct {
+		Version string `json:"version"`
 	}
-	if err := json.Unmarshal(list, &all); err != nil {
-		return entry{}, notOurs("this program does not understand its list: " + err.Error())
+	if err := json.Unmarshal(list, &its); err != nil {
+		return notOurs("this program does not understand its list: " + err.Error())
 	}
-	if all.Version != want.String() {
-		return entry{}, notOurs("its list is that of " + all.Version)
+	if its.Version != want.String() {
+		return notOurs("its list is that of " + its.Version)
 	}
-	i := slices.IndexFunc(all.Files, func(e entry) bool { return e.System == system })
-	if i < 0 {
-		return entry{}, notOurs("there is no program for " + system + " in its list")
-	}
-	return all.Files[i], nil
+	return nil
 }
 
 func isSigned(list, signature []byte, keys []string) bool {

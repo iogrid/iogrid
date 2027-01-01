@@ -21,7 +21,7 @@ if printf '%s\n' "x=\$(case a in a) echo b ;; esac)" | "${old[@]}" -n 2>/dev/nul
 fi
 
 bad=0
-for file in installer/install.sh installer/install-cli.sh installer/list.sh installer/publish.sh installer/macos/scripts/postinstall \
+for file in installer/install.sh installer/install-cli.sh installer/macos/scripts/postinstall \
     installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall \
     installer/macos/*.sh installer/macos/vpn/*.sh installer/test/e2e.sh installer/test/on-a-mac.sh installer/test/mac-package.sh \
     installer/test/mac-menu.sh installer/test/vpn-package.sh \
