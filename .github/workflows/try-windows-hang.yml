@@ -17,26 +17,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { leg: standin-1, kind: standin, os: windows-latest }
-          - { leg: standin-2, kind: standin, os: windows-latest }
-          - { leg: standin-3, kind: standin, os: windows-latest }
-          - { leg: standin-4, kind: standin, os: windows-latest }
-          - { leg: standin-5, kind: standin, os: windows-latest }
-          - { leg: standin-6, kind: standin, os: windows-latest }
           - { leg: ours-1, kind: ours, os: windows-latest }
           - { leg: ours-2, kind: ours, os: windows-latest }
           - { leg: ours-3, kind: ours, os: windows-latest }
           - { leg: ours-4, kind: ours, os: windows-latest }
-          - { leg: nohv-1, kind: nohv, os: windows-latest }
-          - { leg: nohv-2, kind: nohv, os: windows-latest }
-          - { leg: nohv-3, kind: nohv, os: windows-latest }
-          - { leg: nohv-4, kind: nohv, os: windows-latest }
-          - { leg: nohv-5, kind: nohv, os: windows-latest }
-          - { leg: nohv-6, kind: nohv, os: windows-latest }
-          - { leg: again-1, kind: again, os: windows-latest }
-          - { leg: again-2, kind: again, os: windows-latest }
-          - { leg: again-3, kind: again, os: windows-latest }
-          - { leg: again-4, kind: again, os: windows-latest }
+          - { leg: ours-5, kind: ours, os: windows-latest }
+          - { leg: ours-6, kind: ours, os: windows-latest }
+          - { leg: ours-7, kind: ours, os: windows-latest }
+          - { leg: fixed-1, kind: fixed, os: windows-latest }
+          - { leg: fixed-2, kind: fixed, os: windows-latest }
+          - { leg: fixed-3, kind: fixed, os: windows-latest }
+          - { leg: fixed-4, kind: fixed, os: windows-latest }
+          - { leg: fixed-5, kind: fixed, os: windows-latest }
+          - { leg: fixed-6, kind: fixed, os: windows-latest }
+          - { leg: fixed-7, kind: fixed, os: windows-latest }
+          - { leg: fixed-8, kind: fixed, os: windows-latest }
+          - { leg: fixed-9, kind: fixed, os: windows-latest }
+          - { leg: fixed-10, kind: fixed, os: windows-latest }
+          - { leg: fixed-11, kind: fixed, os: windows-latest }
+          - { leg: fixed-12, kind: fixed, os: windows-latest }
     defaults: { run: { shell: pwsh } }
     env:
       LEG: ${{ matrix.leg }}
@@ -52,22 +51,26 @@ jobs:
           gh api "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -f state=pending -f "context=hang/$env:LEG/machine" -f "description=$words" --silent
           try/boot.ps1 -Prepare
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.kind != 'standin' && matrix.kind != 'idle'
+        if: matrix.kind != 'standin' && matrix.kind != 'idle' && matrix.kind != 'other'
         with: { name: iogridd-windows-amd64.exe, run-id: "53062643636", github-token: "${{ github.token }}" }
       - name: Stand-in
         if: matrix.kind == 'standin'
         run: |
           & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /platform:x64 /r:System.ServiceProcess.dll /out:iogridd-windows-amd64.exe try\standin.cs
+      - name: Other
+        if: matrix.kind == 'other'
+        run: gh release download --repo prometheus-community/windows_exporter --pattern '*-amd64.msi' --dir other
       - name: WiX
-        if: matrix.kind != 'idle'
+        if: matrix.kind != 'idle' && matrix.kind != 'other'
         run: |
           dotnet tool install --global wix --version 4.0.6
           $wixExe = Join-Path $env:USERPROFILE '.dotnet\tools\wix.exe'
           & $wixExe extension add -g WixToolset.UI.wixext/4.0.6
           & $wixExe extension add -g WixToolset.Util.wixext/4.0.6
       - name: Build
-        if: matrix.kind != 'idle'
+        if: matrix.kind != 'idle' && matrix.kind != 'other'
         run: |
+          if ($env:KIND -eq 'fixed') { Copy-Item try\fixed.wxs installer\windows\iogrid.wxs }
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.20 -OutDir dist
           ./installer/windows/build.ps1 -DaemonExe iogridd-windows-amd64.exe -Arch x64 -Version 0.1.21 -OutDir next
       - name: Start again
@@ -84,40 +87,40 @@ jobs:
         run: try/idle.ps1
       - name: Round 1
         if: matrix.kind != 'idle'
-        run: try/round.ps1 1
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 1
       - name: Round 2
         if: matrix.kind != 'idle'
-        run: try/round.ps1 2
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 2
       - name: Round 3
         if: matrix.kind != 'idle'
-        run: try/round.ps1 3
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 3
       - name: Round 4
         if: matrix.kind != 'idle'
-        run: try/round.ps1 4
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 4
       - name: Round 5
         if: matrix.kind != 'idle'
-        run: try/round.ps1 5
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 5
       - name: Round 6
         if: matrix.kind != 'idle'
-        run: try/round.ps1 6
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 6
       - name: Round 7
         if: matrix.kind != 'idle'
-        run: try/round.ps1 7
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 7
       - name: Round 8
         if: matrix.kind != 'idle'
-        run: try/round.ps1 8
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 8
       - name: Round 9
         if: matrix.kind != 'idle'
-        run: try/round.ps1 9
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 9
       - name: Round 10
         if: matrix.kind != 'idle'
-        run: try/round.ps1 10
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 10
       - name: Round 11
         if: matrix.kind != 'idle'
-        run: try/round.ps1 11
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 11
       - name: Round 12
         if: matrix.kind != 'idle'
-        run: try/round.ps1 12
+        run: ${{ matrix.kind == 'other' && 'try/other.ps1' || 'try/round.ps1' }} 12
       - run: Copy-Item C:\watch\seen.txt logs\seen.txt
         if: always() && matrix.kind != 'idle'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

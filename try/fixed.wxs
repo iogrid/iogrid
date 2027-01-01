@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows package (.msi), WiX 4. build.ps1 builds it.
+
+  It installs iogridd.exe in "Program Files\iogrid", registers the service
+  "iogridd" and opens https://iogrid.org/onboard. It does not pair the machine:
+  the command on that page does. The same command sets up the service that gets
+  new versions, "iogrid-update"; this package only takes it away again.
+
+  install.ps1 sets up the same folder, service, account and state folder. A
+  change here belongs there too.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+    <Package Name="iogrid"
+             Manufacturer="iogrid"
+             Version="$(var.Version)"
+             UpgradeCode="d3f9a7b2-9c44-4f0e-8c91-3e6f7b8c1234"
+             Scope="perMachine"
+             InstallerVersion="500"
+             Compressed="yes">
+
+        <MediaTemplate EmbedCab="yes"/>
+
+        <!-- The old version goes only after the new one is in place. -->
+        <MajorUpgrade
+            Schedule="afterInstallExecute"
+            DowngradeErrorMessage="A newer version of iogrid is already installed. Setup will now exit."
+            AllowSameVersionUpgrades="yes"/>
+
+        <!-- Without this, Windows ends every program that has one of our files open when somebody
+             updates or removes this package with /qn, and asks nobody. On the machines of GitHub
+             that is their own agent, and the machine is lost. Our service is stopped below. -->
+        <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+        <!-- A file that is still open then goes at the next start of the computer. Without this,
+             Windows would start the computer again at once. -->
+        <Property Id="REBOOT" Value="ReallySuppress"/>
+
+        <StandardDirectory Id="ProgramFiles64Folder">
+            <Directory Id="INSTALLDIR" Name="iogrid">
+
+                <Component Id="DaemonExe" Guid="*">
+                    <File Id="iogridd.exe"
+                          Source="staging/iogridd.exe"
+                          KeyPath="yes"/>
+
+                    <ServiceInstall
+                        Id="iogriddService"
+                        Type="ownProcess"
+                        Name="iogridd"
+                        DisplayName="iogrid provider"
+                        Description="Shares what this computer does not use with iogrid."
+                        Start="auto"
+                        Account="NT AUTHORITY\LocalService"
+                        ErrorControl="normal"
+                        Arguments="run"
+                        Vital="yes">
+                        <util:ServiceConfig
+                            FirstFailureActionType="restart"
+                            SecondFailureActionType="restart"
+                            ThirdFailureActionType="restart"
+                            RestartServiceDelayInSeconds="10"
+                            ResetPeriodInDays="1"/>
+                        <!-- Restart also after an exit with an error, not only after a crash. -->
+                        <ServiceConfig
+                            FailureActionsWhen="failedToStopOrReturnedError"
+                            OnInstall="yes"
+                            OnReinstall="yes"/>
+                    </ServiceInstall>
+
+                    <ServiceControl
+                        Id="StartiogriddService"
+                        Name="iogridd"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes"/>
+                </Component>
+
+                <Component Id="LicenseTxt" Guid="*">
+                    <File Id="LICENSE.txt" Source="staging/LICENSE.txt" KeyPath="yes"/>
+                </Component>
+
+            </Directory>
+        </StandardDirectory>
+
+        <StandardDirectory Id="ProgramMenuFolder">
+            <Directory Id="ProgramMenuDir" Name="iogrid">
+                <Component Id="OnboardShortcut" Guid="*">
+                    <Shortcut Id="OnboardShortcutFile"
+                              Name="Pair this computer with iogrid"
+                              Target="https://iogrid.org/onboard"
+                              Description="Sign in and get the command that pairs this computer"/>
+                    <RemoveFolder Id="RemoveOnboardMenuDir" On="uninstall"/>
+                    <RegistryValue
+                        Root="HKCU"
+                        Key="Software\iogrid"
+                        Name="installed"
+                        Type="integer"
+                        Value="1"
+                        KeyPath="yes"/>
+                </Component>
+            </Directory>
+        </StandardDirectory>
+
+        <Feature Id="Daemon" Title="iogrid" Level="1">
+            <ComponentRef Id="DaemonExe"/>
+            <ComponentRef Id="LicenseTxt"/>
+            <ComponentRef Id="OnboardShortcut"/>
+        </Feature>
+
+        <!-- The state folder holds the key of the machine: only the service, the system and
+             administrators may read it. It stays after an uninstall. Every account may make a
+             folder in ProgramData, and Windows Installer would set the rights of whatever is
+             there, also of a link to a folder of the system. So this sets them only on a new
+             folder, in the moment it is made. A link or a folder of another account gets another
+             name first. One of ours stays as it is; the command that pairs the computer looks
+             at its rights. Windows says nothing when another account was faster and has made the
+             folder, so this looks once more after it. -->
+        <CustomAction Id="MakeStateFolder"
+                      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference='Stop'; $s='[CommonAppDataFolder]iogrid'; $i=Get-Item $s -Force -ErrorAction SilentlyContinue; if ($i -and ($i.Attributes -match 'ReparsePoint' -or (Get-Acl $s).Sddl -notmatch '^O:(BA|SY|LS)')) { Rename-Item $s ('iogrid.'+(Get-Date -Format yyyyMMddHHmmss)); $i=$null }; if (-not $i) { $r=New-Object Security.AccessControl.DirectorySecurity; $r.SetSecurityDescriptorSddlForm('O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)'); (New-Object IO.DirectoryInfo $s).Create($r); $i=Get-Item $s -Force; if ($i.Attributes -match 'ReparsePoint' -or (Get-Acl $s).Sddl -notmatch '^O:BA') { throw ('Another account makes the folder '+$s) } }&quot;"
+                      Directory="INSTALLDIR"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="check"/>
+        <!-- After the first installation, open the page with the last step. -->
+        <CustomAction Id="OpenOnboardPage"
+                      ExeCommand='[SystemFolder]cmd.exe /c start "" "https://iogrid.org/onboard"'
+                      Directory="INSTALLDIR"
+                      Execute="immediate"
+                      Impersonate="yes"
+                      Return="ignore"/>
+        <!-- What install.ps1 has set up beside the program goes with it, but not when a
+             newer package takes the place of this one. -->
+        <CustomAction Id="RemoveUpdates"
+                      ExeCommand='"[INSTALLDIR]iogridd.exe" update-host --remove'
+                      Directory="INSTALLDIR"
+                      Execute="deferred"
+                      Impersonate="no"
+                      Return="ignore"/>
+        <InstallExecuteSequence>
+            <Custom Action="MakeStateFolder"
+                    Before="InstallServices"
+                    Condition="REMOVE&lt;&gt;&quot;ALL&quot;"/>
+            <Custom Action="RemoveUpdates"
+                    Before="StopServices"
+                    Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>
+            <Custom Action="OpenOnboardPage"
+                    After="InstallFinalize"
+                    Condition="NOT Installed AND NOT REMOVE AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 4"/>
+        </InstallExecuteSequence>
+
+        <!-- Minimal UI: license + progress + finish. -->
+        <ui:WixUI Id="WixUI_Minimal" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"/>
+        <WixVariable Id="WixUILicenseRtf" Value="staging/License.rtf"/>
+
+    </Package>
+</Wix>

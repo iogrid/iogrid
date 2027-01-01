@@ -11,6 +11,11 @@ if ($Prepare) {
     $do = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $at\boot.ps1"
     $how = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -Priority 4
     Register-ScheduledTask watch -Action $do -Settings $how -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
+    Copy-Item "$PSScriptRoot\outside.ps1" "$at\outside.ps1"
+    $do = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $at\outside.ps1"
+    Register-ScheduledTask outside -Action $do -Settings $how -User SYSTEM -RunLevel Highest | Out-Null
+    Start-ScheduledTask outside
+    Get-CimInstance Win32_Process | Where-Object { $_.Name -notmatch '^svchost' } | ForEach-Object { "$($_.ProcessId) < $($_.ParentProcessId) $($_.Name) $($_.ExecutablePath)" }
     "debuggers: $(Test-Path "$kits\kd.exe") $(Test-Path "$kits\cdb.exe")"
     Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' | Select-Object CrashDumpEnabled, AutoReboot, DumpFile, MinidumpDir, DedicatedDumpFile | Format-List | Out-String
     Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize | Format-List | Out-String
