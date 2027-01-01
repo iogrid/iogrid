@@ -105,6 +105,8 @@ jobs:
       - name: The list of the programs of a release is right
         run: installer/test/list.sh
 
+      - name: A version has one list of its programs, which is signed once
+        run: installer/test/one-list.sh
       - name: Only the programs that were sent come back with a signature
         run: installer/test/same.py
 
