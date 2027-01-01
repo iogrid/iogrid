@@ -228,7 +228,7 @@ func TestMonthDevices_TakenOff(t *testing.T) {
 
 // Whatever is open after a device was taken off began after it, so it counts against the free share.
 func TestMonthDevices_TakenOffWhileItConnects(t *testing.T) {
-	tr, p, machine, connect := traffic(t)
+	tr, p, machine, _ := traffic(t)
 	for range 30 {
 		ann, months := uuid.New(), placesFor(1)
 		if err := p.AddMonth(t.Context(), ann, months[0][0], "", ""); err != nil {
@@ -237,7 +237,13 @@ func TestMonthDevices_TakenOffWhileItConnects(t *testing.T) {
 		var ids [4]uuid.UUID
 		var wg sync.WaitGroup
 		for i := range ids {
-			wg.Go(func() { ids[i] = connect(ann) })
+			ids[i] = uuid.New()
+			wg.Go(func() {
+				one := &Session{ID: ids[i], CustomerID: ann, Region: "de-frankfurt", PrimaryProvider: machine, CurrentProvider: machine, CreatedAt: time.Now(), LastActivityAt: time.Now()}
+				if err := p.CreateSession(t.Context(), one); err != nil {
+					t.Error(err)
+				}
+			})
 		}
 		wg.Go(func() {
 			if found, err := p.TakeOffMonths(t.Context(), months, func(one MonthDevice) bool { return one.Customer == ann }); err != nil || !found {
