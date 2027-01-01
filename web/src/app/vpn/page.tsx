@@ -11,7 +11,7 @@ import { Shot } from "@/outside/cards";
 import { Outside } from "@/outside/frame";
 import { FirstButton, MacDownload } from "@/outside/mac-download";
 import { MacSteps } from "@/outside/mac-steps";
-import { Globe, HowMany, LivePlaces, PlaceList } from "@/outside/world/world";
+import { Globe, HowMany, LivePlaces, PlaceList, WhoNeedsWhich } from "@/outside/world/world";
 
 export const generateMetadata = (): Metadata => ({
   title: "VPN: online from another country",
@@ -91,7 +91,7 @@ export default async function VpnPage() {
 
         <section className="sec" id="places">
           <h2 className="h1">Where to?</h2>
-          <p className="lead mt-3">Each of these places is a data center today, and the computers in it are ioGrid’s own.</p>
+          <WhoNeedsWhich>Each of these places is a data center today, and the computers in it are ioGrid’s own.</WhoNeedsWhich>
           <PlaceList />
         </section>
       </LivePlaces>

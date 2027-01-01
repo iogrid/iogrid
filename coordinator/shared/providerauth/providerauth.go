@@ -37,6 +37,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 const prefix = "iogridp1."
@@ -365,6 +366,18 @@ func (r *Remote) Held(id string) bool {
 	return r.nothingNew(r.cache[id].PublicKey)
 }
 
+// Uplink is what the internet connection of the provider counts as. Like Held it is from the last answer and asks nobody;
+// false: that one did not say it.
+func (r *Remote) Uplink(id string) (uplink.Uplink, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u := r.cache[id].Uplink
+	if u == nil {
+		return uplink.Uplink{}, false
+	}
+	return u.OrUnknown(), true
+}
+
 // nothingNew: a provider that got a limit since it was let in is still known to the service.
 func (r *Remote) nothingNew(p PublicKey) bool { return p.Held || r.leavesOut(p) }
 
@@ -450,4 +463,6 @@ type PublicKey struct {
 	Limits bool `json:"limits"`
 	// OnlyKinds is what the provider may do. Without it there is no limit.
 	OnlyKinds Limit `json:"only_kinds,omitzero"`
+	// Uplink is what its internet connection counts as, as providers-svc measures it. Without it the answer does not say.
+	Uplink *uplink.Uplink `json:"uplink,omitempty"`
 }

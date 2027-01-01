@@ -36,7 +36,7 @@ func NewPicker(st store.Store) *Picker {
 }
 
 // Pick chooses a peer in the requested region, OR geo-nearest if
-// region == "auto" (per #588 DoD).
+// region == "auto" (per #588 DoD). The kind is that of store.SelectProviderForSession.
 //
 // Returns the provider UUID + the region the picker ultimately
 // committed to. Returns ErrNoPeer if no healthy provider is
@@ -47,16 +47,16 @@ func NewPicker(st store.Store) *Picker {
 // used by the cross-region path to bias toward geo-nearest. When
 // empty (e.g. direct-from-tests), the picker degenerates to
 // "least-loaded across all regions" — correct, just less locality-aware.
-func (p *Picker) Pick(ctx context.Context, region, clientIPHint string) (uuid.UUID, string, error) {
+func (p *Picker) Pick(ctx context.Context, region, kind, clientIPHint string) (uuid.UUID, string, error) {
 	if region == "" || region == "auto" {
-		id, chosenRegion, err := p.st.SelectProviderAcrossRegions(ctx, clientIPHint)
+		id, chosenRegion, err := p.st.SelectProviderAcrossRegions(ctx, kind, clientIPHint)
 		if err != nil {
 			return uuid.Nil, "", noPeer(err)
 		}
 		return id, chosenRegion, nil
 	}
 
-	id, err := p.st.SelectProviderForSession(ctx, region)
+	id, err := p.st.SelectProviderForSession(ctx, region, kind)
 	if err != nil {
 		return uuid.Nil, "", noPeer(err)
 	}

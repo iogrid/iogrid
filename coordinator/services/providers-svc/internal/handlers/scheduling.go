@@ -334,11 +334,18 @@ func (h *SchedulingHandler) applyHeartbeatGeo(ctx context.Context, providerID, i
 	return nil
 }
 
-// setAddress writes down where a computer is. Without a result its place stays as recorded.
+// setAddress writes down where a computer is. Without a result its place stays as recorded. The network does not stay
+// when the address is another one: a laptop that leaves a data center is not in it any more.
 func setAddress(n *store.NetworkInfo, ip string, res *geoip.Result) {
-	n.PublicIP = ip
-	if res != nil {
-		n.CountryCode, n.RegionName, n.RegionSlug = res.CountryCode, res.RegionName, res.RegionSlug
+	if n.PublicIP != ip {
+		n.PublicIP, n.ASN = ip, 0
+	}
+	if res == nil {
+		return
+	}
+	n.CountryCode, n.RegionName, n.RegionSlug = res.CountryCode, res.RegionName, res.RegionSlug
+	if res.ASN != 0 {
+		n.ASN = res.ASN
 	}
 }
 
