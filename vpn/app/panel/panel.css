@@ -1,1 +1,137 @@
-/* */
+/* The colours are those of the panel on the Mac (installer/macos/statusbar, Look.swift): deep blue, and warm lights as
+   those of a town. night: the ground; dusk: light on the ground; sun: what one clicks; lamp: the lights of the places and
+   the way to them; ice: the land. globe.js reads them here. */
+:root {
+  --night: #f1f6fe; --dusk: #b9d3f8; --sun: #0b63c8; --sun-light: #2f8df0; --on-sun: #ffffff; --lamp: #e58a00; --lamp-light: #f09a10;
+  --ice: #3f6cc0; --ink: #0a1738; --soft: #4a5a7e; --trouble: #b3261e; --veil: 10 23 56; --spark: #0a1738; --earth-near: #fcfdff; --earth-far: #bdd4f5;
+  color: var(--ink);
+  background: var(--night);
+  font: 13px/1.35 system-ui, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --night: #050a1c; --dusk: #14357f; --sun: #38b6ff; --sun-light: #a9e2ff; --on-sun: #04102b; --lamp: #f3a52a; --lamp-light: #ffcf7b;
+    --ice: #6c8fdc; --ink: #eef3ff; --soft: #a8b6d4; --trouble: #ffa396; --veil: 255 255 255; --spark: #ffffff; --earth-near: #10265a; --earth-far: #060e24;
+  }
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { min-height: 100vh; display: flex; }
+button, input { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+button, a { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button { text-align: left; }
+a { color: inherit; text-decoration: none; }
+b { font-weight: 600; }
+svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }
+ul { list-style: none; padding: 0; }
+.soft { color: var(--soft); }
+.lamp { color: var(--lamp); }
+.small { color: var(--soft); font-size: 12px; }
+.red { color: var(--trouble); }
+.blue { color: var(--sun); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.flag { font-size: 24px; line-height: 1; min-width: 30px; text-align: center; }
+.flag.letters { font-size: 11px; font-weight: 600; line-height: 20px; border-radius: 5px; background: rgb(var(--veil) / .12); }
+
+main { width: 100%; max-width: 380px; margin: auto; min-height: min(100vh, 620px); display: flex; flex-direction: column; overflow: hidden; position: relative; }
+section { flex: 1; display: flex; flex-direction: column; }
+/* In a tab there is room around it. */
+@media (min-width: 480px) {
+  main { border-radius: 22px; box-shadow: 0 0 0 1px rgb(var(--veil) / .12), 0 24px 70px rgb(0 0 0 / .18); }
+}
+
+.top { position: relative; flex: 1 0 300px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
+  background: linear-gradient(color-mix(in srgb, var(--dusk) 55%, transparent), transparent); }
+#globe { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Words and switch stand on solid ground. */
+.shade { position: absolute; inset: auto 0 0; height: 222px; pointer-events: none;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--night) 90%, transparent) 40%, var(--night) 62%); }
+.brand { position: absolute; top: 11px; left: 16px; font-size: 12px; font-weight: 600; color: var(--soft); pointer-events: none; }
+.state { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 0 20px 18px; text-align: center; pointer-events: none; }
+.state button { pointer-events: auto; }
+.state p { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.state p svg { width: 11px; height: 11px; }
+h1 { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: .01em; }
+
+#switch { width: 96px; height: 52px; margin-top: 13px; border-radius: 26px; position: relative; background: rgb(var(--veil) / .16);
+  box-shadow: inset 0 0 0 1px rgb(var(--veil) / .34); transition: background-color .2s, box-shadow .2s; }
+#switch i { position: absolute; top: 4px; left: 4px; width: 44px; height: 44px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / .32); transition: transform .25s cubic-bezier(.3, 1.3, .6, 1); }
+#switch[aria-checked=true] { background: linear-gradient(var(--sun-light), var(--sun)); box-shadow: 0 4px 22px color-mix(in srgb, var(--sun) 45%, transparent); }
+#switch[aria-checked=true] i { transform: translateX(44px); }
+#switch[aria-disabled=true] { cursor: default; }
+#switch.none { opacity: .5; }
+#switch:focus-visible { outline-offset: 3px; }
+#switch.going i::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; border: 3px solid #0b63c8; border-right-color: transparent; animation: turn .9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+.below { display: flex; flex-direction: column; gap: 12px; padding: 0 16px; }
+.trouble { display: flex; gap: 10px; padding: 12px; border-radius: 14px; background: color-mix(in srgb, var(--trouble) 10%, transparent); }
+.trouble svg { color: var(--trouble); margin-top: 1px; }
+.trouble b, .trouble span, .trouble a { display: block; }
+.trouble span { color: var(--soft); font-size: 12px; margin-top: 2px; }
+.trouble a { color: var(--sun); font-weight: 600; margin-top: 7px; width: fit-content; }
+.card { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 14px; border-radius: 14px; background: rgb(var(--veil) / .07); box-shadow: inset 0 0 0 1px rgb(var(--veil) / .1); }
+.card:hover { background: rgb(var(--veil) / .11); }
+.card > svg.lamp { width: 20px; height: 20px; }
+.two { flex: 1; min-width: 0; }
+.two > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card b { font-size: 14px; }
+.two span { color: var(--soft); font-size: 12px; }
+.go { width: 12px; height: 12px; color: var(--soft); }
+.line { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 0 2px; font-variant-numeric: tabular-nums; }
+.line > :first-child { flex: 1; color: var(--soft); }
+#to-month.new > :first-child { color: var(--sun); }
+#to-month.bad > :first-child { color: var(--trouble); }
+.bar { height: 5px; border-radius: 3px; margin-top: 7px; background: rgb(var(--veil) / .12); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--lamp), var(--lamp-light)); }
+#earn { align-self: center; color: var(--soft); font-size: 12px; padding: 4px 10px; margin: 11px 0; border-radius: 6px; }
+#earn:hover, .plain:hover { text-decoration: underline; }
+
+.page { padding: 14px 14px 0; gap: 12px; flex: 0 0 min(100vh, 620px); min-height: 0; }
+.page header { display: flex; align-items: center; gap: 6px; }
+.page h1 { font-size: 16px; }
+.back { width: 24px; height: 24px; display: grid; place-items: center; transform: scaleX(-1); border-radius: 6px; }
+.back:hover, .row:hover { background: rgb(var(--veil) / .08); }
+.back svg { width: 14px; height: 14px; }
+.field { display: flex; align-items: center; gap: 8px; flex: none; height: 34px; padding: 0 12px; border-radius: 17px; background: rgb(var(--veil) / .08); box-shadow: inset 0 0 0 1px rgb(var(--veil) / .1); }
+.field:focus-within, .field:focus { box-shadow: inset 0 0 0 2px var(--sun); outline: none; }
+.field svg { color: var(--soft); width: 14px; height: 14px; }
+.field input { flex: 1; min-width: 0; outline: none; appearance: none; }
+::placeholder { color: var(--soft); opacity: 1; }
+.list { flex: 1; overflow-y: auto; margin: 0 -14px; padding: 0 14px 12px; scrollbar-width: thin; scrollbar-color: rgb(var(--veil) / .25) transparent; }
+.list h2 { font-size: 11px; font-weight: 600; color: var(--soft); padding: 8px 0 4px; }
+.row { display: flex; align-items: center; gap: 10px; width: calc(100% + 12px); min-height: 40px; margin: 0 -6px; padding: 2px 6px; border-radius: 8px; }
+.row:focus-visible { outline-offset: -2px; }
+.row .flag { font-size: 20px; }
+.row .flag.letters { font-size: 11px; }
+.row b { font-weight: 500; }
+.row .two span { font-size: 11px; }
+.row svg { width: 13px; height: 13px; color: var(--sun); }
+.list .small { padding: 8px 0; }
+
+.code { width: 100%; font-family: ui-monospace, Consolas, monospace; }
+#entry, #mine { display: flex; flex-direction: column; gap: 12px; }
+.main { height: 34px; border-radius: 17px; text-align: center; font-weight: 600; background: var(--sun); color: var(--on-sun); }
+.main[aria-disabled=true] { background: rgb(var(--veil) / .08); color: var(--soft); cursor: default; }
+#devices { padding: 4px 0; }
+#devices li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+#devices svg { color: var(--sun); }
+#devices .mark { flex: 1; font: 11px ui-monospace, Consolas, monospace; color: var(--soft); }
+.plain { width: fit-content; padding: 2px; border-radius: 4px; }
+#leaving .plain { margin: 10px 16px 0 0; }
+.asking { opacity: .6; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  #switch.going i::after { animation-duration: 4s; }
+}
+/* Somebody who has set colours of their own sees them, and the switch needs an edge then. */
+@media (forced-colors: active) {
+  #switch, .card, .field, .main { border: 1px solid; }
+  #switch i { background: ButtonText; forced-color-adjust: none; }
+  .bar i { background: Highlight; forced-color-adjust: none; }
+}

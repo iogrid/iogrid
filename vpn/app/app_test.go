@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,7 +81,7 @@ func TestFilesOfThePage(t *testing.T) {
 		}
 		// The rules above forbid it, and then a part of the page would be missing.
 		for _, outside := range []string{"<style", "style=", "<script>", "onclick=", "@import", "url("} {
-			if strings.HasSuffix(path, ".js") || f.Name() == "land.bin" {
+			if !strings.HasSuffix(f.Name(), ".css") && path != "/" {
 				break
 			}
 			if strings.Contains(w.Body.String(), outside) {
@@ -89,6 +91,22 @@ func TestFilesOfThePage(t *testing.T) {
 	}
 	if w := request(h, "GET", "/../app.go", ""); w.Code == http.StatusOK {
 		t.Error("it serves other files")
+	}
+}
+
+// The places and the large crossings are those of the iPhone.
+func TestPlacesAreThoseOfTheIPhone(t *testing.T) {
+	theirs, err := os.ReadFile("../../mobile/iphone/Common/Place.swift")
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("only vpn/ is here")
+	}
+	ours, _ := files.ReadFile("panel/places.js")
+	hub, place := regexp.MustCompile(`"[a-z]{2}-[a-z-]+",`), regexp.MustCompile(`"([a-z]{2}-[a-z-]+"): [\[(]("[^\])]+)[\])],`)
+	hubs := slices.Equal(hub.FindAllString(string(theirs), -1), hub.FindAllString(string(ours), -1))
+	a, b := place.FindAllStringSubmatch(string(theirs), -1), place.FindAllStringSubmatch(string(ours), -1)
+	same := slices.EqualFunc(a, b, func(a, b []string) bool { return slices.Equal(a[1:], b[1:]) })
+	if !hubs || !same || len(a) < 30 {
+		t.Errorf("hubs %v, places %v: %d there, %d here", hubs, same, len(a), len(b))
 	}
 }
 

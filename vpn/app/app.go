@@ -23,16 +23,17 @@ var kinds = map[string]string{
 	"globe.js":   "text/javascript; charset=utf-8",
 	"places.js":  "text/javascript; charset=utf-8",
 	"land.bin":   "application/octet-stream",
+	"icon.png":   "image/png",
 }
 
 // The page needs so much room. With less it scrolls.
 const (
 	Width  = 320
-	Height = 590
+	Height = 620
 )
 
 // Nothing comes from elsewhere, nothing goes elsewhere, and nobody can put the page into another one.
-const rules = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const rules = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 const mostLine = 256 // bytes, as in the contract
 
