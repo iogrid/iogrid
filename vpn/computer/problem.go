@@ -31,7 +31,7 @@ var words = map[Problem]string{
 	ServiceDown:   "ioGrid does not answer. Try again in a minute.",
 	Broken:        "That did not work. Try once more. If it stays so, restart the computer.",
 	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
-	NoWayBeside:   "The VPN cannot share this computer with ioGrid. Another program has changed its firewall. Restart the computer, then try again.",
+	NoWayBeside:   "The VPN cannot protect this computer. Another program has changed its firewall. Restart the computer, then try again.",
 	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
 	NotAllowed:    "Only the person who sits at this computer can do that.",
 	NotUnderstood: "The VPN does not know that.",

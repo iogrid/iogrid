@@ -252,6 +252,9 @@ func (e *Engine) step(ctx context.Context) {
 		// Another wish, or the end.
 	default:
 		e.log.Print("not there: ", err)
+		if e.way == nil {
+			e.down() // the firewall knew of the tunnel already
+		}
 		e.failed(want, problem(err))
 	}
 }

@@ -36,6 +36,7 @@ type mac struct {
 	token  string // pf counts who wants it on
 	names  *held
 	led    string // the tunnel that the routes lead into
+	rules  string // what the firewall has of us
 }
 
 func thisSystem(folder string) (system, error) {
@@ -109,6 +110,10 @@ func (m *mac) tunnel(own netip.Addr, turn int) (tun.Device, error) {
 	}
 	name, err := t.Name()
 	if err == nil {
+		// From the moment it has an address, whoever is at the other end could knock at this computer.
+		err = m.put(m.rules + "block quick on " + name + " all\n")
+	}
+	if err == nil {
 		err = errors.Join(
 			run("", "/sbin/ifconfig", name, "inet", own.String(), own.String(), "netmask", "255.255.255.255", "mtu", strconv.Itoa(mtu), "up"),
 			// The same as on the iPhone. Two tunnels side by side cannot have the same one.
@@ -134,31 +139,40 @@ func lead(how, tunnel string, turn int) error {
 }
 
 func (m *mac) take(r routes) error {
-	if err := m.wall(r); err != nil {
+	rules, err := rulesFor(r)
+	if err != nil {
+		return err
+	}
+	if m.led != "" && m.led != r.tunnel {
+		rules += "block in quick on " + m.led + " all\n" // it is there for a moment longer; holds sees that this can go then
+	}
+	if err := m.put(rules); err != nil {
 		return err
 	}
 	if m.names == nil || m.names.hasEnded() {
-		var err error
 		if m.names, err = holdNames(); err != nil {
 			return err
 		}
 	}
 	// route complains about what is there already. Whether it is right is looked at below.
-	err := lead("add", r.tunnel, r.turn)
+	err = lead("add", r.tunnel, r.turn)
 	if m.led != "" && m.led != r.tunnel {
 		_ = lead("delete", m.led, r.turn+1)
 	}
 	m.led = r.tunnel
-	if !m.holds(r) {
+	if !leads(r) {
 		return errors.Join(errors.New("the routes do not lead into the tunnel"), err)
 	}
 	return nil
 }
 
 func (m *mac) holds(r routes) bool {
-	if m.names == nil || m.names.hasEnded() {
-		return false
-	}
+	rules, err := rulesFor(r)
+	return err == nil && rules == m.rules && m.names != nil && !m.names.hasEnded() && leads(r)
+}
+
+// leads: what leaves this computer goes into the tunnel.
+func leads(r routes) bool {
 	// One address in each part. To "connect" like this sends nothing; the system only chooses the way.
 	v4, _ := parts(r.turn)
 	for _, part := range v4 {
@@ -175,18 +189,13 @@ func (m *mac) holds(r routes) bool {
 	return true
 }
 
-// wall are the rules of the firewall.
-func (m *mac) wall(r routes) error {
+// rulesFor are the rules of the firewall while everything goes into this tunnel. The first that fits counts.
+func rulesFor(r routes) (string, error) {
 	var rules strings.Builder
 	if u, err := user.Lookup(provider); err == nil {
 		id, err := strconv.ParseUint(u.Uid, 10, 32)
 		if err != nil {
-			return err
-		}
-		for _, kind := range []string{"nat", "rules"} {
-			if said, err := output("", "/sbin/pfctl", "-s", kind); err != nil || !strings.Contains(said, `anchor "com.apple/*"`) {
-				return errors.Join(NoWayBeside, err)
-			}
+			return "", err
 		}
 		out := r.card.name
 		if r.card.router.IsValid() {
@@ -203,17 +212,30 @@ func (m *mac) wall(r routes) error {
 		fmt.Fprintf(&rules, "pass out quick on %s route-to (%s) inet proto { tcp udp } from any to any user %d no state tag iogrid\n", r.tunnel, out, id)
 		fmt.Fprintf(&rules, "pass out quick on %s reply-to (lo0 127.0.0.1) inet all tagged iogrid keep state (if-bound)\n", r.card.name)
 	}
-	// A connection from before would go on for minutes without an answer. Like this it hears at once that its way has gone.
-	fmt.Fprintf(&rules, "block return out quick on %s inet from ! %s to any\nblock return out quick on %s inet6 all\n", r.tunnel, r.own, r.tunnel)
+	// Out goes what has our address, and in comes only the answer to it: at the other end is somebody's computer, and no
+	// router stands between that one and what listens here. A connection from before hears that its way has gone.
+	fmt.Fprintf(&rules, "pass out quick on %s inet from %s to any keep state (if-bound)\n", r.tunnel, r.own)
+	fmt.Fprintf(&rules, "block return out quick on %s all\nblock in quick on %s all\n", r.tunnel, r.tunnel)
+	return rules.String(), nil
+}
+
+// put gives the firewall these rules in the place of those before, in one step.
+func (m *mac) put(rules string) error {
+	for _, kind := range []string{"nat", "rules"} {
+		if said, err := output("", "/sbin/pfctl", "-s", kind); err != nil || !strings.Contains(said, `anchor "com.apple/*"`) {
+			return errors.Join(NoWayBeside, err)
+		}
+	}
 	if !m.isLeft {
 		if err := write(m.left, nil); err != nil {
 			return err
 		}
 		m.isLeft = true
 	}
-	if err := run(rules.String(), "/sbin/pfctl", "-a", anchor, "-f", "-"); err != nil {
+	if err := run(rules, "/sbin/pfctl", "-a", anchor, "-f", "-"); err != nil {
 		return err
 	}
+	m.rules = rules
 	if m.token != "" {
 		return nil
 	}
@@ -252,7 +274,7 @@ func (m *mac) release() error {
 		// After a restart of the computer nobody knows it any more.
 		_ = run("", "/sbin/pfctl", "-X", string(token))
 	}
-	m.token = ""
+	m.token, m.rules = "", ""
 	if err := os.Remove(m.left); err != nil {
 		return err
 	}

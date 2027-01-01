@@ -53,6 +53,10 @@ watch names.txt "port 53 or port 853"; dscacheutil -q host -a name "a$RANDOM.exa
 check "without the VPN a name is seen at the card, so the look below can see one" grep -q ' IP' build/names.txt
 network >build/before.txt
 
+part "what needs a tunnel of the test's own"
+CGO_ENABLED=0 go test -c -o build/on-a-mac ./computer && sudo env ON_A_MAC_TO_THROW_AWAY=yes build/on-a-mac -test.v -test.run OnAMac
+check "nobody comes in through the tunnel, and the rest of system_darwin_test.go" is $? 0
+
 part "install"
 sudo "build/iogrid-vpn-$(uname -m | sed s/x86_64/amd64/)" install; echo "exit $?"; sleep 1; hash -r
 iogrid-vpn status --json; ls -l /var/run/iogrid-vpn.sock /usr/local/bin/iogrid-vpn

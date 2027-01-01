@@ -1,0 +1,142 @@
+package computer
+
+import (
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/tun"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+)
+
+// These change the network of the computer and need root: test/on-a-mac.sh runs them on a Mac that is thrown away.
+
+// far is a tunnel whose other end is the test itself.
+type far struct {
+	t    *testing.T
+	m    *mac
+	r    routes
+	tun  tun.Device
+	came chan []byte
+}
+
+func dig(t *testing.T) *far {
+	t.Helper()
+	if os.Getenv("ON_A_MAC_TO_THROW_AWAY") == "" {
+		t.Skip("only on a Mac that is thrown away")
+	}
+	f := &far{t: t, m: &mac{left: filepath.Join(t.TempDir(), "firewall")}, came: make(chan []byte, 1000)}
+	c, err := f.m.card()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.r = routes{own: netip.MustParseAddr("10.66.77.77"), card: c, turn: 1}
+	if f.tun, err = f.m.tunnel(f.r.own, 1); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.m.release(); err != nil {
+			t.Error(err)
+		}
+		_ = f.tun.Close()
+	})
+	f.r.tunnel, _ = f.tun.Name()
+	go func() {
+		for {
+			b, sizes := make([]byte, 2048), []int{0}
+			if _, err := f.tun.Read([][]byte{b}, sizes, 16); err != nil {
+				return
+			}
+			f.came <- b[16 : 16+sizes[0]]
+		}
+	}()
+	return f
+}
+
+func (f *far) send(from, to netip.AddrPort, flags header.TCPFlags, ack uint32) {
+	f.t.Helper()
+	b := make([]byte, 16+40)
+	src, dst := tcpip.AddrFrom4(from.Addr().As4()), tcpip.AddrFrom4(to.Addr().As4())
+	ip, tcp := header.IPv4(b[16:]), header.TCP(b[36:])
+	ip.Encode(&header.IPv4Fields{TotalLength: 40, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: src, DstAddr: dst})
+	ip.SetChecksum(^ip.CalculateChecksum())
+	tcp.Encode(&header.TCPFields{SrcPort: from.Port(), DstPort: to.Port(), SeqNum: 7, AckNum: ack, DataOffset: 20, Flags: flags, WindowSize: 65535})
+	tcp.SetChecksum(^tcp.CalculateChecksum(header.PseudoHeaderChecksum(header.TCPProtocolNumber, src, dst, 20)))
+	if _, err := f.tun.Write([][]byte{b}, 16); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// comes waits for a packet of this computer that begins a connection, or takes one.
+func (f *far) comes(flags header.TCPFlags, within time.Duration) header.IPv4 {
+	for end := time.After(within); ; {
+		select {
+		case <-end:
+			return nil
+		case b := <-f.came:
+			ip := header.IPv4(b)
+			if b[0]>>4 == 4 && ip.Protocol() == uint8(header.TCPProtocolNumber) && header.TCP(ip.Payload()).Flags()&(header.TCPFlagSyn|header.TCPFlagAck) == flags {
+				return ip
+			}
+		}
+	}
+}
+
+func TestOnAMacNobodyComesIn(t *testing.T) {
+	f := dig(t)
+	l, err := net.Listen("tcp4", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	at := netip.AddrPortFrom(f.r.own, uint16(l.Addr().(*net.TCPAddr).Port))
+	stranger := netip.MustParseAddr("10.66.0.1")
+	if err := run("", "/sbin/route", "-q", "-n", "add", "-inet", stranger.String()+"/32", "-interface", f.r.tunnel); err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(40000)
+	isLetIn := func() bool {
+		port++ // a new connection each time
+		f.send(netip.AddrPortFrom(stranger, port), at, header.TCPFlagSyn, 0)
+		return f.comes(header.TCPFlagSyn|header.TCPFlagAck, time.Second) != nil
+	}
+	if isLetIn() {
+		t.Error("before anything goes into the tunnel, the other end comes in")
+	}
+	if err := f.m.take(f.r); err != nil {
+		t.Fatal(err)
+	}
+	if isLetIn() {
+		t.Error("the other end comes in")
+	}
+
+	// The answer to what this computer asks comes in.
+	site := netip.MustParseAddrPort("198.51.100.7:80")
+	done := make(chan error, 1)
+	go func() {
+		c, err := net.DialTimeout("tcp4", site.String(), 5*time.Second)
+		if err == nil {
+			_ = c.Close()
+		}
+		done <- err
+	}()
+	if ask := f.comes(header.TCPFlagSyn, 4*time.Second); ask != nil {
+		tcp := header.TCP(ask.Payload())
+		f.send(site, netip.AddrPortFrom(f.r.own, tcp.SourcePort()), header.TCPFlagSyn|header.TCPFlagAck, tcp.SequenceNumber()+1)
+	}
+	if err := <-done; err != nil {
+		t.Error("an answer does not come in: ", err)
+	}
+
+	// Without the rules it does come in. Otherwise this test would prove nothing.
+	if err := run("", "/sbin/pfctl", "-a", anchor, "-F", "rules"); err != nil {
+		t.Fatal(err)
+	}
+	if !isLetIn() {
+		t.Error("the test does not see it when somebody comes in")
+	}
+}
