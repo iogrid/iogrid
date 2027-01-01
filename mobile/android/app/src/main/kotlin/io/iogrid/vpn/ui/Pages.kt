@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -81,6 +82,7 @@ import io.iogrid.vpn.core.Numbers
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
+import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Shield
@@ -103,9 +105,9 @@ private fun Group(content: @Composable ColumnScope.() -> Unit) {
 
 /** One line of a page: a sign, a text, and what stands at its end. */
 @Composable
-private fun Line(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, isSoft: Boolean = false, end: @Composable () -> Unit = {}) {
+private fun Line(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier, isSoft: Boolean = false, tint: Color = Look.sun, end: @Composable () -> Unit = {}) {
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Sign(icon)
+        Sign(icon, tint)
         if (isSoft) Text(text, Modifier.weight(1f), color = Look.soft, fontSize = 14.sp, lineHeight = 20.sp) else Text(text, Modifier.weight(1f), fontSize = 16.sp)
         end()
     }
@@ -286,6 +288,7 @@ fun ProofPage(report: Report, seen: Seen?, close: () -> Unit) = Page(stringResou
     val context = LocalContext.current
     val place = Place(report.place)
     val isOn = report.phase == Phase.ON
+    val proof = Proof.of(report, seen)
     Scrolled {
         Column(Modifier.fillMaxWidth().heightIn(min = 190.dp).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
             if (seen == null) {
@@ -297,8 +300,12 @@ fun ProofPage(report: Report, seen: Seen?, close: () -> Unit) = Page(stringResou
             }
         }
         Group {
-            Check(isOn, stringResource(R.string.all_through))
-            Check(seen != null && seen.country == place.country, stringResource(R.string.websites_see, place.countryName))
+            if (proof == Proof.FAILED) {
+                Line(R.drawable.ic_warning, stringResource(R.string.check_failed_advice), tint = Look.trouble)
+            } else {
+                Check(proof == Proof.GOOD, stringResource(R.string.all_through))
+            }
+            Check(proof == Proof.GOOD, stringResource(R.string.websites_see, place.countryName))
             if (isOn) {
                 report.entry?.let { Check(true, stringResource(R.string.in_at, Place(it).title(context), place.title(context))) }
                 if (report.isDisguised) Check(true, stringResource(R.string.in_disguise))

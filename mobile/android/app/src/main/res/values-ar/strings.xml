@@ -17,6 +17,9 @@
     <string name="go_instead">اذهب إلى %1$s بدلًا من ذلك</string>
     <string name="websites_see">ترى المواقع: %1$s</string>
     <string name="checking">جارٍ فحص اتصالك</string>
+    <string name="not_in">لست في %1$s</string>
+    <string name="check_failed">فشل الفحص</string>
+    <string name="check_failed_advice">لا يخرج إنترنتك من المكان الذي اخترته. لا تعتمد على الـ VPN الآن واختر مكانًا آخر.</string>
     <string name="download">التنزيل</string>
     <string name="upload">الرفع</string>
     <string name="protection">الحماية</string>

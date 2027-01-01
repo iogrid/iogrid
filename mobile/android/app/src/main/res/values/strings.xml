@@ -19,6 +19,9 @@
     <string name="go_instead">Go to %1$s instead</string>
     <string name="websites_see">Websites see %1$s</string>
     <string name="checking">Checking your connection</string>
+    <string name="not_in">You are not in %1$s</string>
+    <string name="check_failed">The check has failed</string>
+    <string name="check_failed_advice">Your internet does not come out where you picked. Do not rely on the VPN now, and pick another place.</string>
     <string name="download">Download</string>
     <string name="upload">Upload</string>
     <string name="protection">Protection</string>

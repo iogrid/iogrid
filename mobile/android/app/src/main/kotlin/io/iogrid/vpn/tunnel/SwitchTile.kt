@@ -10,13 +10,14 @@ import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
+import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.ui.title
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** The switch in the quick settings of Android. */
@@ -26,7 +27,10 @@ class SwitchTile : TileService() {
     override fun onStartListening() {
         looking?.cancel()
         looking = CoroutineScope(Dispatchers.Main.immediate).also { scope ->
-            scope.launch { Vpn.report.map { it.phase to it.place }.distinctUntilChanged().collect { show(Vpn.report.value) } }
+            scope.launch {
+                combine(Vpn.report, Vpn.seen) { report, seen -> Triple(report.phase, report.place, Proof.of(report, seen)) }
+                    .distinctUntilChanged().collect { (_, _, proof) -> show(Vpn.report.value, proof) }
+            }
         }
     }
 
@@ -35,12 +39,16 @@ class SwitchTile : TileService() {
         looking = null
     }
 
-    private fun show(report: Report) {
+    private fun show(report: Report, proof: Proof) {
         val tile = qsTile ?: return
         val goal = report.place.takeIf { report.phase != Phase.OFF && it.isNotEmpty() }?.let(::Place) ?: Choices.of(this).goal
         tile.state = if (report.phase == Phase.OFF) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
         tile.label = getString(R.string.app_name)
-        tile.subtitle = if (report.phase == Phase.CONNECTING) getString(R.string.one_moment) else goal.title(this)
+        tile.subtitle = when {
+            proof == Proof.FAILED -> getString(R.string.check_failed)
+            report.phase == Phase.CONNECTING -> getString(R.string.one_moment)
+            else -> goal.title(this)
+        }
         tile.updateTile()
     }
 

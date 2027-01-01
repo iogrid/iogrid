@@ -17,6 +17,9 @@
     <string name="go_instead">Stattdessen nach %1$s</string>
     <string name="websites_see">Websites sehen: %1$s</string>
     <string name="checking">Deine Verbindung wird geprüft</string>
+    <string name="not_in">Du bist nicht in %1$s</string>
+    <string name="check_failed">Die Prüfung ist fehlgeschlagen</string>
+    <string name="check_failed_advice">Dein Internet kommt nicht dort heraus, wo du es gewählt hast. Verlass dich jetzt nicht auf das VPN und nimm einen anderen Ort.</string>
     <string name="download">Download</string>
     <string name="upload">Upload</string>
     <string name="protection">Schutz</string>

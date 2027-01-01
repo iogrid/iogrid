@@ -14,6 +14,9 @@ buying, no advertisement, no library that reports to anybody.
   brings WireGuard up, and finds another computer when one goes away. It knows Android only through `Wire` and `Ground`.
 - **Nothing goes past the tunnel.** It takes all of IPv4 and IPv6, and names are asked through it. The sockets of the engine and our
   own calls to our server go over the phone's network (`protect`, `Web.kt`).
+- **"Protected" has to be proven.** A website is asked over the tunnel where it sees the phone (`Web.look`, `core/Proof.kt`). Another
+  country than the chosen one is a failed check, and the page, the notification and the tile say so.
+- **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.
 - **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android
   Keystore, and no backup takes it along (`tunnel/Identity.kt`).
 

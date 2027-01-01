@@ -37,6 +37,7 @@ android {
     androidResources { generateLocaleConfig = true }
     packaging { resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "kotlin/**", "**/*.kotlin_builtins") }
     dependenciesInfo { includeInApk = false }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint {
         warningsAsErrors = true
         // Newer versions appear by themselves, and must not stop a build that was good yesterday.
@@ -57,6 +58,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    // Draws the pages without a phone, for ReadableTest.
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 /** WireGuard out of the Go code that the iPhone app has too. */

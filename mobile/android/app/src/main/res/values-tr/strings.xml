@@ -17,6 +17,9 @@
     <string name="go_instead">Bunun yerine %1$s konumuna git</string>
     <string name="websites_see">Siteler şunu görüyor: %1$s</string>
     <string name="checking">Bağlantın kontrol ediliyor</string>
+    <string name="not_in">%1$s konumunda değilsin</string>
+    <string name="check_failed">Kontrol başarısız oldu</string>
+    <string name="check_failed_advice">İnternetin seçtiğin yerden çıkmıyor. Şimdilik VPN’e güvenme ve başka bir yer seç.</string>
     <string name="download">İndirme</string>
     <string name="upload">Yükleme</string>
     <string name="protection">Koruma</string>

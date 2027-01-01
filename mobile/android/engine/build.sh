@@ -7,6 +7,9 @@ shift 3
 cd "$(dirname "$0")"
 mkdir -p "$work"
 
+# A library of an earlier build for more processors would still go into the package.
+rm -rf "$out"/arm64-v8a "$out"/x86_64
+
 # Go's clock stands still while a phone sleeps. Then WireGuard takes a key for young that the other end has thrown away
 # hours ago, and says nothing for 15 seconds after waking up. So this copy of Go looks at the clock that goes on, as the
 # iPhone app and WireGuard's own app for Android do.

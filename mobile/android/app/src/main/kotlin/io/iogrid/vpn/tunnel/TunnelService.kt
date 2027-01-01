@@ -15,6 +15,7 @@ import io.iogrid.vpn.core.Ground
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Session
@@ -27,6 +28,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
@@ -112,16 +114,22 @@ class TunnelService : VpnService(), Ground {
         scope.launch {
             var last = Report()
             driver.report.drop(1).collect { now ->
+                val isNew = now.arrivals != last.arrivals || now.phase == Phase.OFF
+                // What was seen at the last place says nothing about this one.
+                if (isNew) unprove()
                 // Nobody has answered through this place, and the one before the change did not say so.
                 Vpn.told.value = if (now.problem == null && now.phase == Phase.ON && Vpn.told.value.problem == Problem.SILENT && now.arrivals == last.arrivals) {
                     now.copy(problem = Problem.SILENT)
                 } else {
                     now
                 }
-                if (now.phase != last.phase || now.place != last.place) Notice.show(this@TunnelService, now)
-                if (now.arrivals != last.arrivals || now.phase == Phase.OFF) prove(now)
+                if (isNew) prove(now)
                 last = now
             }
+        }
+        scope.launch {
+            combine(Vpn.report, Vpn.seen) { report, seen -> Triple(report.phase, report.place, Proof.of(report, seen)) }
+                .distinctUntilChanged().drop(1).collect { Notice.show(this@TunnelService, Vpn.report.value) }
         }
     }
 
@@ -169,22 +177,28 @@ class TunnelService : VpnService(), Ground {
         super.onDestroy()
     }
 
-    internal fun prove(now: Report) {
+    private fun unprove() {
         proof?.cancel()
         Vpn.toldSeen.value = null
+    }
+
+    internal fun prove(now: Report) {
+        unprove()
         if (now.phase != Phase.ON) return
         proof = scope.launch {
             var tries = 0
             while (isActive) {
                 delay(if (tries == 0) 200 else (tries * 2_000L).coerceAtMost(15_000))
-                val seen = Web.look()
+                val seen = ways.inside()?.let { Web.look(it) }
+                tries++
                 if (seen != null) {
                     Vpn.toldSeen.value = seen
                     if (Vpn.told.value.problem == Problem.SILENT) Vpn.told.value = Vpn.told.value.copy(problem = null)
-                    return@launch
+                    // Another country is asked about a few times more, and then it stands.
+                    if (tries >= 4 || Proof.of(now, seen) == Proof.GOOD) return@launch
+                } else if (tries == 3 && Vpn.told.value.phase == Phase.ON) {
+                    Vpn.told.value = Vpn.told.value.copy(problem = Problem.SILENT)
                 }
-                tries++
-                if (tries == 3 && Vpn.told.value.phase == Phase.ON) Vpn.told.value = Vpn.told.value.copy(problem = Problem.SILENT)
             }
         }
     }

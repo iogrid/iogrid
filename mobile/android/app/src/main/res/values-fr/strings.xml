@@ -17,6 +17,9 @@
     <string name="go_instead">Aller plutôt ici : %1$s</string>
     <string name="websites_see">Les sites voient : %1$s</string>
     <string name="checking">Vérification de votre connexion</string>
+    <string name="not_in">Vous n’êtes pas ici : %1$s</string>
+    <string name="check_failed">La vérification a échoué</string>
+    <string name="check_failed_advice">Votre Internet ne sort pas là où vous l’avez choisi. Ne comptez pas sur le VPN pour l’instant et choisissez un autre lieu.</string>
     <string name="download">Téléchargement</string>
     <string name="upload">Envoi</string>
     <string name="protection">Protection</string>

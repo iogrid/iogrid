@@ -78,6 +78,7 @@ import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
 import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Shield
@@ -167,14 +168,14 @@ fun App(go: (Place) -> Unit) = Theme {
                 }
                 val above: @Composable ColumnScope.() -> Unit = {
                     Above(plan, chosen.shield != Shield.OFF, { page = Page.SHARE }, { page = Page.PROTECTION })
-                    Headline(report)
+                    Headline(report, seen)
                 }
                 val below: @Composable ColumnScope.() -> Unit = {
                     Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
                     Plate(Modifier.heightIn(max = most), report) {
                         report.problem?.let { Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), go) }
                         PlaceRow(place, entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
-                        if (report.phase == Phase.ON) Live(seen, history) { page = Page.PROOF }
+                        if (report.phase == Phase.ON) Live(seen, isThere = Proof.of(report, seen) == Proof.GOOD, history) { page = Page.PROOF }
                         when (report.phase) {
                             Phase.OFF -> MainButton(stringResource(R.string.connect)) { go(place) }
                             Phase.CONNECTING -> MainButton(stringResource(R.string.cancel), isQuiet = true) { Vpn.leave() }
@@ -247,14 +248,15 @@ private fun Above(plan: Plan?, isShielded: Boolean, openShare: () -> Unit, openP
 }
 
 @Composable
-private fun Headline(report: Report) {
+private fun Headline(report: Report, seen: Seen?) {
     val context = LocalContext.current
     val name = report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }.orEmpty()
     val isLost = report.phase == Phase.MOVING && !report.isAsked
+    val hasFailed = Proof.of(report, seen) == Proof.FAILED
     val title = when (report.phase) {
         Phase.OFF -> stringResource(R.string.where_to)
         Phase.CONNECTING -> stringResource(R.string.going_to, name)
-        Phase.ON -> stringResource(R.string.you_are_in, name)
+        Phase.ON -> stringResource(if (hasFailed) R.string.not_in else R.string.you_are_in, name)
         Phase.MOVING -> if (isLost) stringResource(R.string.looking_for_another_way) else stringResource(R.string.moving_to, name)
     }
     val dark = TextStyle(shadow = Shadow(Look.night.copy(alpha = 0.8f), blurRadius = 24f))
@@ -266,15 +268,15 @@ private fun Headline(report: Report) {
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (report.phase == Phase.ON) Sign(R.drawable.ic_lock, size = 16.dp)
+            if (hasFailed) Sign(R.drawable.ic_warning, Look.trouble, 16.dp) else if (report.phase == Phase.ON) Sign(R.drawable.ic_lock, size = 16.dp)
             val text = when (report.phase) {
                 Phase.OFF -> stringResource(R.string.tap_a_light)
                 Phase.CONNECTING -> stringResource(R.string.one_moment)
                 Phase.MOVING -> stringResource(if (isLost) R.string.nothing_leaves else R.string.stay_protected)
-                Phase.ON -> stringResource(R.string.protected_)
+                Phase.ON -> stringResource(if (hasFailed) R.string.check_failed else R.string.protected_)
             }
-            Text(text, color = Look.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, style = dark)
-            if (report.phase == Phase.ON) Clock(report.since)
+            Text(text, color = if (hasFailed) Look.trouble else Look.soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, style = dark)
+            if (report.phase == Phase.ON && !hasFailed) Clock(report.since)
         }
     }
 }
@@ -339,7 +341,7 @@ private fun PlaceRow(place: Place, entry: Place?, distance: Double?, open: () ->
 }
 
 @Composable
-private fun Live(seen: Seen?, history: List<Speed>, open: () -> Unit) {
+private fun Live(seen: Seen?, isThere: Boolean, history: List<Speed>, open: () -> Unit) {
     val now = history.lastOrNull() ?: Speed()
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClickLabel = stringResource(R.string.your_connection), role = Role.Button, onClick = open).padding(4.dp),
@@ -356,7 +358,7 @@ private fun Live(seen: Seen?, history: List<Speed>, open: () -> Unit) {
                 CircularProgressIndicator(Modifier.size(14.dp), Look.soft, 2.dp)
                 Text(stringResource(R.string.checking), Modifier.weight(1f), color = Look.soft, fontSize = 13.sp)
             } else {
-                Sign(R.drawable.ic_verified, size = 16.dp)
+                Sign(R.drawable.ic_verified, if (isThere) Look.sun else Look.soft, 16.dp)
                 Text(stringResource(R.string.websites_see, Place.countryName(seen.country)), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 Text(seen.address, Modifier.weight(1f), color = Look.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }

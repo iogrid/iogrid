@@ -12,6 +12,7 @@ import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
+import io.iogrid.vpn.core.Proof
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.ui.title
 
@@ -26,7 +27,7 @@ object Notice {
             NotificationChannel(CHANNEL, context.getString(R.string.notice_channel), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
         )
         val title = when (report.phase) {
-            Phase.ON -> R.string.protected_
+            Phase.ON -> if (Proof.of(report, Vpn.seen.value) == Proof.FAILED) R.string.check_failed else R.string.protected_
             Phase.MOVING -> R.string.stay_protected
             else -> R.string.one_moment
         }

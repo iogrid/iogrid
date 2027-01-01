@@ -16,13 +16,14 @@ import io.iogrid.vpn.core.Session
 import io.iogrid.vpn.core.Trouble
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
-import java.net.Socket
 import java.net.URL
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -32,14 +33,25 @@ import kotlin.coroutines.resumeWithException
 class Ways private constructor(context: Context) {
     private val all = LinkedHashMap<Network, NetworkCapabilities>()
     private val told = MutableStateFlow<Network?>(null)
+    private val manager = context.getSystemService(ConnectivityManager::class.java)
 
     /** null: the phone is offline. */
     val best: StateFlow<Network?> = told
 
+    /** The tunnel, as a network. Android leads the app into a new one a little later than it opens. null: not in five seconds. */
+    suspend fun inside(): Network? = withTimeoutOrNull(5_000) {
+        fun now() = manager.activeNetwork?.takeIf { manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+        var tunnel = now()
+        while (tunnel == null) {
+            delay(50)
+            tunnel = now()
+        }
+        tunnel
+    }
+
     init {
         val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
-        val manager = context.getSystemService(ConnectivityManager::class.java)
         manager.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = change { all[network] = capabilities }
             override fun onLost(network: Network) = change { all.remove(network) }
@@ -90,16 +102,16 @@ class Web(context: Context) {
     companion object {
         private val hands = Executors.newCachedThreadPool()
 
-        /** Asks a server in the internet, through the tunnel, whom it sees. */
-        suspend fun look(): Seen? = coroutineScope {
-            val delay = async { delay() }
+        /** Asks a server in the internet whom it sees, over the tunnel and nothing else. */
+        suspend fun look(tunnel: Network): Seen? = coroutineScope {
+            val delay = async { delay(tunnel) }
             try {
                 // Whose name server the tunnel asks anyway, unless something is blocked.
                 val answer = carry(null) {
-                    (URL("https://1.1.1.1/cdn-cgi/trace").openConnection() as HttpURLConnection).apply {
+                    (tunnel.openConnection(URL("https://1.1.1.1/cdn-cgi/trace")) as HttpURLConnection).apply {
                         connectTimeout = 6_000
                         readTimeout = 6_000
-                        // A connection of before would show the place of before.
+                        // One that is kept would show the place of before the next time.
                         setRequestProperty("Connection", "close")
                     }
                 }
@@ -111,8 +123,8 @@ class Web(context: Context) {
         }
 
         /** How long a word takes to the internet and back. */
-        private suspend fun delay(): Int? = suspendCancellableCoroutine { done ->
-            val socket = Socket()
+        private suspend fun delay(tunnel: Network): Int? = suspendCancellableCoroutine { done ->
+            val socket = tunnel.socketFactory.createSocket()
             done.invokeOnCancellation { hands.execute { socket.close() } }
             hands.execute {
                 val begun = System.nanoTime()

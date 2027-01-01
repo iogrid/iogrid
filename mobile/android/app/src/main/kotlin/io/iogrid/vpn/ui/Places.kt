@@ -61,7 +61,7 @@ import io.iogrid.vpn.tunnel.Chosen
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Page(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF0B1430), contentColor = Look.ink) {
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Look.sheet, contentColor = Look.ink) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             IconButton(close) { Sign(R.drawable.ic_close, Look.soft, says = stringResource(R.string.close)) }

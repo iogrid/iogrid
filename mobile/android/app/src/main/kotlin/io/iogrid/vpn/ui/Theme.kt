@@ -65,6 +65,11 @@ object Look {
     val earthNear = Color(0xFF10265A)
     val earthFar = Color(0xFF060E24)
 
+    // The grounds of texts: a plate and a bead let the globe shine through, a sheet does not.
+    val plate = Color(0xD9131E3D)
+    val bead = Color(0xB3131E3D)
+    val sheet = Color(0xFF0B1430)
+
     /** From ice (0) to sun (1). */
     fun glow(t: Double): Color = lerp(ice, sun, t.toFloat())
 }
@@ -91,13 +96,13 @@ fun Theme(content: @Composable () -> Unit) {
 fun Modifier.plate(radius: Dp = 32.dp): Modifier {
     val shape = RoundedCornerShape(radius)
     return dropShadow(shape, Shadow(radius = 24.dp, color = Look.night.copy(alpha = 0.5f), offset = DpOffset(0.dp, 8.dp))).clip(shape)
-        .background(Color(0xD9131E3D)).border(1.dp, Look.veil.copy(alpha = 0.1f), shape)
+        .background(Look.plate).border(1.dp, Look.veil.copy(alpha = 0.1f), shape)
 }
 
 @Composable
 fun Bead(onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color? = null, label: String? = null, content: @Composable () -> Unit) {
     Box(
-        modifier.clip(CircleShape).background(tint ?: Color(0xB3131E3D)).border(1.dp, Look.veil.copy(alpha = 0.1f), CircleShape)
+        modifier.clip(CircleShape).background(tint ?: Look.bead).border(1.dp, Look.veil.copy(alpha = 0.1f), CircleShape)
             .clickable(onClickLabel = label, role = Role.Button, onClick = onClick).heightIn(min = 48.dp),
         contentAlignment = Alignment.Center,
     ) { content() }
