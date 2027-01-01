@@ -93,8 +93,11 @@ func (a point) to(b point) float64 {
 
 // whereIs looks a time zone up in zone.tab, which every Unix has: "CH	+4723+00832	Europe/Zurich".
 func whereIs(zone, file string) (point, bool) {
+	if zone == "" {
+		return point{}, false
+	}
 	f, err := os.Open(file)
-	if err != nil || zone == "" {
+	if err != nil {
 		return point{}, false
 	}
 	defer func() { _ = f.Close() }()

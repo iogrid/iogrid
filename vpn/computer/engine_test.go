@@ -548,25 +548,38 @@ func TestTheSocket(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	// Every field that the contract names is there, also an empty one.
-	text, err := os.ReadFile("../../docs/contracts/vpn-computer-v1.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, example, _ := strings.Cut(string(text), "```json\n")
-	example, _, _ = strings.Cut(example, "\n")
-	var want, is map[string]any
-	if json.Unmarshal([]byte(example), &want) != nil || json.Unmarshal([]byte(got[1]), &is) != nil || len(want) != len(is) {
-		t.Errorf("%v, not %v", is, want)
-	}
-	for name := range want {
-		if _, ok := is[name]; !ok {
-			t.Error("missing:", name)
+	t.Run("the contract", func(t *testing.T) {
+		text, err := os.ReadFile("../../docs/contracts/vpn-computer-v1.md")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for code, said := range words {
-		if row := fmt.Sprintf("| `%s` | %s |", string(code), said); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
-			t.Error("the contract does not have", row)
+		_, example, _ := strings.Cut(string(text), "```json\n")
+		example, _, _ = strings.Cut(example, "\n")
+		var want, is map[string]any
+		if json.Unmarshal([]byte(example), &want) != nil || json.Unmarshal([]byte(got[1]), &is) != nil || len(want) != len(is) {
+			t.Errorf("%v, not %v", is, want)
 		}
+		for name := range want {
+			if _, ok := is[name]; !ok {
+				t.Error("missing:", name)
+			}
+		}
+		for code, said := range words {
+			if row := fmt.Sprintf("| `%s` | %s |", string(code), said); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
+				t.Error("the contract does not have", row)
+			}
+		}
+	})
+	// Those who say nothing keep nobody out.
+	for range mostAtOnce + 4 {
+		silent, err := dial(t.Context(), w.client.Socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = silent.Close() }()
+	}
+	if _, err := w.client.Off(t.Context()); err != nil {
+		t.Error("so many say nothing that nobody can switch it off:", err)
 	}
 	// Somebody else sits down at the screen: the program of the one before may not go on.
 	before, err := dial(t.Context(), w.client.Socket)

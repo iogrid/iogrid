@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -30,7 +32,7 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 		return err
 	}
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
-	room := make(chan struct{}, mostAtOnce)
+	var here guests
 	for {
 		c, err := l.Accept()
 		if ctx.Err() != nil {
@@ -45,16 +47,35 @@ func (e *Engine) Serve(ctx context.Context, socket string) error {
 			refuse(c)
 			continue
 		}
-		select {
-		case room <- struct{}{}:
-			go func() {
-				defer func() { <-room }()
-				e.talk(ctx, c)
-			}()
-		default:
-			_ = c.Close()
-		}
+		here.heard(c)
+		go func() {
+			defer here.left(c)
+			e.talk(ctx, c, &here)
+		}()
 	}
+}
+
+// guests are the connections that stand, and first the one that has said nothing for the longest time. It has to go when there
+// are too many: whoever only keeps the places busy would keep the person from "off".
+type guests struct {
+	mu  sync.Mutex
+	all []net.Conn
+}
+
+func (g *guests) heard(c net.Conn) {
+	g.left(c)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.all = append(g.all, c); len(g.all) > mostAtOnce {
+		_ = g.all[0].SetDeadline(time.Now()) // it closes itself: somebody may just be looking who is at its other end
+		g.all = g.all[1:]
+	}
+}
+
+func (g *guests) left(c net.Conn) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.all = slices.DeleteFunc(g.all, func(other net.Conn) bool { return other == c })
 }
 
 type refusal struct {
@@ -67,7 +88,7 @@ func refuse(c net.Conn) {
 	_ = c.Close()
 }
 
-func (e *Engine) talk(ctx context.Context, c net.Conn) {
+func (e *Engine) talk(ctx context.Context, c net.Conn, here *guests) {
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	lines := bufio.NewReaderSize(c, mostLine)
@@ -81,6 +102,7 @@ func (e *Engine) talk(ctx context.Context, c net.Conn) {
 			refuse(c)
 			return
 		}
+		here.heard(c)
 		if json.NewEncoder(c).Encode(e.answer(ctx, line)) != nil || err != nil {
 			return
 		}

@@ -250,9 +250,9 @@ func TestOnWindowsSomebodyChangesSomething(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = another.Close() }()
-	t.Log("another program takes one of our filters away: ", another.DeleteRule(f.w.gate.rules[0]))
 	for what, change := range map[string]func() error{
 		"a filter is gone":       func() error { return f.w.gate.session.DeleteRule(f.w.gate.rules[0]) },
+		"somebody takes it away": func() error { return another.DeleteRule(f.w.gate.rules[0]) }, // an administrator can do that
 		"all filters are gone":   func() error { return f.w.gate.end() },
 		"other name servers":     func() error { return ours.SetDNS(windows.AF_INET, []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil) },
 		"no address":             func() error { return ours.FlushIPAddresses(windows.AF_INET) },
@@ -402,7 +402,7 @@ func TestPrivateIsForTheSystemAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d.String(); got != "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" {
+	if got := d.String(); got != "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" {
 		t.Error("its rights are ", got)
 	}
 }

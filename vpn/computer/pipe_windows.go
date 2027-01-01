@@ -29,7 +29,8 @@ func listen(socket string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return (&namedpipe.ListenConfig{SecurityDescriptor: d}).Listen(socket)
+	// Without room in the pipe a word waits until the other side reads it: two that speak at the same time would both wait.
+	return (&namedpipe.ListenConfig{SecurityDescriptor: d, InputBufferSize: 4096, OutputBufferSize: 4096}).Listen(socket)
 }
 
 // dial lets the service see who asks, and do nothing in their name.

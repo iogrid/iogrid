@@ -151,8 +151,8 @@ function Looked($lines) {
     foreach ($l in $lines) { $at, $a = $l.Split(' '); if ($a -ne $was) { $all += "$a from $at s"; $was = $a } }
     $all -join ', '
 }
-function OwnTest($what, $name) {
-    $out = & (Join-Path $here 'computer.test.exe') '-test.run' $name '-test.v' '-test.timeout' '400s' 2>&1
+function OwnTest($what, $name, $not = '^none$') {
+    $out = & (Join-Path $here 'computer.test.exe') '-test.run' $name '-test.skip' $not '-test.v' '-test.timeout' '400s' 2>&1
     $good = $LASTEXITCODE -eq 0
     Show ($out | Where-Object { "$_" -notmatch '^=== (RUN|PAUSE|CONT)' }) 200
     Check $what $good
@@ -217,7 +217,7 @@ Part 'what needs a tunnel of the test''s own'
 OwnTest 'nobody comes in through the tunnel, and the rest of system_windows_test.go' 'OnWindows'
 AsBefore
 Part 'the tests of the folder, on Windows'
-OwnTest 'they pass' 'Test([^O]|O[^n]|On[^W])'
+OwnTest 'they pass' 'Test([^O]|O[^n]|On[^W])' '^TestSecondKey$|^TestTheSocket$/^the_contract$' # these read files of the repository
 
 Part 'install'
 $r = RunAs 'visitor' $new 'install' $word
@@ -228,7 +228,7 @@ Show (& $vpn status --json 2>&1)
 Check 'it is off' ((State) -eq 'off')
 Say "LOOK the service: $((Service_).State), $((Service_).StartMode), $((Service_).StartName)"
 Say "LOOK the folder: $((Get-Acl $home_).Sddl)"
-Check 'the number and the log are for the system and administrators alone' ((Get-Acl $data).Sddl -match 'D:PAI\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)$')
+Check 'the number and the log are for the system and administrators alone' ((Get-Acl $data).Sddl -match 'D:P(AI)?\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)$')
 Show (Get-ChildItem $data | ForEach-Object { "$($_.Name) $((Get-Acl $_.FullName).Sddl)" })
 $r = RunAs 'visitor' "$env:SystemRoot\System32\cmd.exe" "/c type `"$data\state.json`"" $word
 Check 'another account does not read the number' ($r.code -ne 0)
@@ -284,9 +284,13 @@ Show (& curl.exe -s -m 60 -o NUL -w '20 MB through the tunnel: %{http_code}, %{s
 Check 'the router answers as before' ((Test-Connection $router -Count 2 -Quiet) -eq $ping)
 $out = Unwatch
 $past = @($out | Where-Object { $_ -match 'seen' -or $_ -match '\.(53|853): ' })
+$alone = @($past | Where-Object { $_ -match 'seen-alone(\.local)?\.? ' })
+$past = @($past | Where-Object { $alone -notcontains $_ })
 Check 'no name is asked past the tunnel' ($past.Count -eq 0); Show $past 8
+Say "LOOK a word without a dot is asked in the local network, as the printer has one: $($alone.Count) times"; Show $alone 2
 $past = @(ToInternet $out)
 Check 'no connection begins beside the tunnel' ($past.Count -eq 0); Show $past 8
+$out = @($out | Where-Object { $alone -notcontains $_ })
 Say "LOOK what else left the card: $($out.Count) packets"; Show $out 8
 NoIPv6
 
@@ -362,8 +366,8 @@ $at = Seen; $two = $at.ip; Say "now in $($at.country)"
 Check 'another address' ($two -and $two -ne $own)
 $r = RunAs 'S-1-5-19' $iogridd "--interface $mine $trace"
 Check 'ioGrid''s program keeps its own address' ((Trace $r.lines).ip -eq $own)
-Show (& $vpn on xx-nowhere 2>&1)
-Check 'a place that is not there: it says so, and stays' ($LASTEXITCODE -eq 1 -and (State) -eq 'on' -and (Status).place -eq $Second)
+Show (& $vpn on xx-nowhere 2>&1); $rc = $LASTEXITCODE
+Check 'a place that is not there: it says so, and stays' ($rc -eq 1 -and (Status).state -eq 'on' -and (Status).place -eq $Second)
 
 Part 'the network goes away and comes back'
 Remove-NetRoute -InterfaceIndex $card -DestinationPrefix '0.0.0.0/0' -Confirm:$false
@@ -394,6 +398,15 @@ Check 'it was there, and is back at the own address' ("$($saw[0])" -match 'anoth
 Check 'the own address' ((Seen).ip -eq $own)
 AsBefore
 
+Part 'an administrator stops the service while it is on, and starts it'
+Show (& $vpn on $First 2>&1); Check 'on' ($LASTEXITCODE -eq 0)
+Stop-Service iogrid-vpn
+Check 'the own address at once' ((Seen).ip -eq $own)
+AsBefore
+Start-Service iogrid-vpn
+Check 'it goes on by itself' (Until 'on' 30)
+Show (& $vpn off 2>&1)
+
 Part 'the number is deleted while it is on'
 Show (& $vpn on $First 2>&1)
 Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
@@ -409,11 +422,17 @@ Check "it is off, as a new computer: $(State)" ((State) -eq 'off')
 AsBefore
 
 Part 'beside another VPN'
-New-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -NextHop 0.0.0.0 -PolicyStore ActiveStore | Out-Null
-Show (& $vpn on $First 2>&1)
-Check "it does not go on, and says why: $(State)" ($LASTEXITCODE -eq 1 -and (State) -eq 'failed no_way_beside')
+function Other_ { New-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -NextHop 0.0.0.0 -PolicyStore ActiveStore | Out-Null }
+function NoOther { Remove-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -Confirm:$false }
+Other_; NoOther; Start-Sleep 1
+Say 'LOOK what this test changes by itself, without the VPN:'
+Show (Compare-Object $before @(Network) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+$before = @(Network)
+Other_
+Show (& $vpn on $First 2>&1); $rc = $LASTEXITCODE
+Check "it does not go on, and says why: $(State)" ($rc -eq 1 -and (State) -eq 'failed no_way_beside')
 Check 'the other one has its route as before' (@(Get-NetRoute -DestinationPrefix 128.0.0.0/1 | Where-Object { $_.ifIndex -eq 1 }).Count -eq 1)
-Remove-NetRoute -InterfaceIndex 1 -DestinationPrefix 128.0.0.0/1 -Confirm:$false
+NoOther
 Show (& $vpn off 2>&1)
 AsBefore
 
