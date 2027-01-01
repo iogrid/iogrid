@@ -122,7 +122,8 @@ test("\"Buy\" on the empty Home stays where it is when the balance arrives", asy
       const { context, page } = await whoHas({ grid: amount, noPhone: true }, width);
       let answer = () => {};
       const asked = new Promise<void>((go) => (answer = go));
-      await context.route(`${web.site}/api/home?*`, async (route) => {
+      // First Home hears which balance is his, and then what is in it.
+      await context.route(/\/api\/(?:customer\/workspaces\/init$|home\?)/, async (route) => {
         await asked;
         await route.fallback();
       });
@@ -132,9 +133,11 @@ test("\"Buy\" on the empty Home stays where it is when the balance arrives", asy
       await expect(balance.getByRole("status")).toHaveText("One moment, we look it up");
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       const before = await buy.boundingBox();
+      await buy.evaluate((link: HTMLElement) => link.focus({ preventScroll: true }));
       answer();
       await expect(page.getByTestId("balance")).toHaveText(says);
       await expect(page.getByRole("link", { name: "Add a computer" }).first()).toBeVisible();
+      await expect(buy, "it is still the same link").toBeFocused();
       expect(await buy.boundingBox(), `${says} GRID at ${width} px`).toEqual(before);
       await context.close();
     }
