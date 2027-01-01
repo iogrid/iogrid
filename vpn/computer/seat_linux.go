@@ -2,11 +2,13 @@ package computer
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os/user"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/godbus/dbus/v5"
@@ -26,32 +28,70 @@ type sitting struct {
 	isActive, isAway bool
 }
 
-// mayAsk: the system says who is at the other end, and who sits at the screen.
-func (l *linux) mayAsk(c *net.UnixConn) bool {
-	raw, err := c.SyscallConn()
+// peer: the system says who is at the other end, and in which groups.
+func peer(c net.Conn) (uid uint32, in []uint32, err error) {
+	raw, err := c.(*net.UnixConn).SyscallConn()
 	if err != nil {
-		return false
+		return 0, nil, err
 	}
-	var who *unix.Ucred
-	var in []uint32
 	out := raw.Control(func(fd uintptr) {
+		var who *unix.Ucred
 		if who, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED); err == nil {
+			uid = who.Uid
 			in, err = peerGroups(fd)
 		}
 	})
-	if out != nil || err != nil {
+	return uid, in, errors.Join(out, err)
+}
+
+func (l *linux) account(c net.Conn) string {
+	uid, _, err := peer(c)
+	if err != nil {
+		return ""
+	}
+	return strconv.Itoa(int(uid))
+}
+
+// mayAsk: the system says who is at the other end, and who sits at the screen.
+func (l *linux) mayAsk(c net.Conn) bool {
+	uid, in, err := peer(c)
+	if err != nil {
 		return false
 	}
-	if who.Uid == 0 {
+	if uid == 0 {
 		return true
 	}
-	all, err := sessions()
+	all, err := l.seats.look()
 	if err != nil {
 		return false
 	}
 	g, err := user.LookupGroup(Group)
 	isIn := err == nil && slices.ContainsFunc(in, func(gid uint32) bool { return strconv.Itoa(int(gid)) == g.Gid })
-	return sits(all, who.Uid) || isIn && !hasScreen(all)
+	return sits(all, uid) || isIn && !hasScreen(all)
+}
+
+// seats is one question to logind for all who wait for its answer: however many knock, the person at the screen waits for
+// two of them at most.
+type seats struct {
+	mu  sync.Mutex
+	now func() ([]sitting, error)
+}
+
+func (s *seats) look() ([]sitting, error) {
+	s.mu.Lock()
+	if s.now == nil {
+		s.now = sync.OnceValues(func() ([]sitting, error) {
+			defer func() {
+				s.mu.Lock()
+				s.now = nil
+				s.mu.Unlock()
+			}()
+			return sessions()
+		})
+	}
+	ask := s.now
+	s.mu.Unlock()
+	return ask()
 }
 
 // sits: the person at this computer now. Who comes over the network does not.

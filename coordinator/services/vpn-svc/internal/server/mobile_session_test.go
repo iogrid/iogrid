@@ -415,7 +415,7 @@ func TestRequestMobileSession_CreatedResponseShape(t *testing.T) {
 		"customer_id":       uuid.New().String(),
 		"client_public_key": "CLIENTPUBKEY1111AAAA2222BBBB3333CCCC4444DDA=",
 		"region":            "us-east-1",
-	}, nil)
+	}, map[string]string{"X-Forwarded-For": "198.51.100.4"})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("status=%d body=%s, want 201", resp.StatusCode, body)
 	}
@@ -446,6 +446,9 @@ func TestRequestMobileSession_CreatedResponseShape(t *testing.T) {
 	}
 	if out["allowed_ips"] != "0.0.0.0/0" {
 		t.Errorf("allowed_ips=%v, want 0.0.0.0/0", out["allowed_ips"])
+	}
+	if out["your_address"] != "198.51.100.4" {
+		t.Errorf("your_address=%v, want the address the phone comes from", out["your_address"])
 	}
 
 	// #738: inner_ip must be the BARE IP the client reads (coordinator.ts
@@ -556,7 +559,7 @@ func codeOf(body []byte) string {
 // awayStore is a database that gives no answer.
 type awayStore struct{ store.Store }
 
-func (awayStore) SelectProviderForSession(context.Context, string) (uuid.UUID, error) {
+func (awayStore) SelectProviderForSession(context.Context, string, string) (uuid.UUID, error) {
 	return uuid.Nil, fault.Away("the database is away")
 }
 
@@ -656,7 +659,7 @@ type hintStore struct {
 	hints map[string]int
 }
 
-func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, clientIP string) (uuid.UUID, string, error) {
+func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, _, clientIP string) (uuid.UUID, string, error) {
 	s.hints[clientIP]++
 	return uuid.Nil, "", store.ErrNoProvider
 }

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -18,10 +20,19 @@ import (
 // while the VPN is on. What was there, a file or a link, lies beside it, moved there whole.
 type names struct {
 	conf, aside string
-	card        int // the one that systemd-resolved has heard of
+	first       string      // what the person had, when what lies aside is of another VPN
+	beside      func() bool // another VPN has a tunnel now
+	card        int         // the one that systemd-resolved has heard of
 }
 
-const nameHeader = "# Written by the VPN of ioGrid while it is on. What was here comes back: it is in resolv.conf.before-iogrid-vpn."
+func namesAt(conf string, beside func() bool) names {
+	return names{conf: conf, aside: conf + ".before-iogrid-vpn", first: conf + ".before-every-vpn", beside: beside}
+}
+
+const (
+	nameHeader = "# Written by the VPN of ioGrid while it is on. What was here comes back: it is in resolv.conf.before-iogrid-vpn."
+	lostHeader = "# Written by the VPN of ioGrid, which is off now. Nobody knows any more what was here before."
+)
 
 const (
 	resolved     = "org.freedesktop.resolve1"
@@ -132,23 +143,14 @@ func (n *names) write() error {
 	if isOurFile(n.conf) {
 		return nil
 	}
-	// What lies aside is older than what somebody has put there meanwhile.
-	if err := removed(n.aside); err != nil {
-		return err
-	}
-	text := nameHeader + "\n"
-	for _, s := range nameServers {
-		text += "nameserver " + s.String() + "\n"
-	}
-	if err := os.WriteFile(n.aside, []byte(text), 0o644); err != nil {
-		return err
-	}
-	if err := os.Chmod(n.aside, 0o644); err != nil { // whatever the umask says: everybody has to read it
-		return err
+	for _, step := range []func() error{n.mend, n.makeRoom, func() error { return writeOurs(n.aside, nameHeader) }} {
+		if err := step(); err != nil {
+			return err
+		}
 	}
 	err := unix.Renameat2(unix.AT_FDCWD, n.conf, unix.AT_FDCWD, n.aside, unix.RENAME_EXCHANGE)
-	if errors.Is(err, unix.ENOENT) { // there was none
-		return os.Rename(n.aside, n.conf)
+	if errors.Is(err, unix.ENOENT) { // there was none, and that ours lies aside as well says so
+		return writeOurs(n.conf, nameHeader)
 	}
 	if err != nil {
 		return errors.Join(&os.PathError{Op: "exchange", Path: n.conf, Err: err}, removed(n.aside))
@@ -156,18 +158,77 @@ func (n *names) write() error {
 	return nil
 }
 
-// back puts the file there again that was there, and works without knowing what happened: ours has our first line.
-func (n *names) back() error {
-	_, err := os.Lstat(n.aside)
-	isAside := err == nil
-	switch {
-	case !isOurFile(n.conf): // never there, or somebody has written a newer one
-		return removed(n.aside)
-	case isAside && !isOurFile(n.aside):
-		return os.Rename(n.aside, n.conf)
-	default:
-		return errors.Join(removed(n.conf), removed(n.aside))
+// makeRoom is for the file that is about to be replaced. What lies aside is older, and goes. Not when the newer one is of
+// another VPN: that one goes with its tunnel, and then the person needs again what they had before.
+func (n *names) makeRoom() error {
+	if !n.beside() {
+		return errors.Join(removed(n.aside), removed(n.first))
 	}
+	if isTheirs(n.aside) && !isTheirs(n.first) {
+		return os.Rename(n.aside, n.first)
+	}
+	return removed(n.aside)
+}
+
+// before is what belongs into our place when the VPN is off, or "".
+func (n *names) before() string {
+	isFirst := isTheirs(n.first)
+	switch {
+	case isTheirs(n.aside) && (!isFirst || n.beside()):
+		return n.aside
+	case isFirst:
+		return n.first
+	}
+	return ""
+}
+
+// mend: after a power cut our place can be empty, or hold something that is no text. Then what was there comes back.
+func (n *names) mend() error {
+	if before := n.before(); before != "" && !isOurFile(n.conf) && len(asked(n.conf)) == 0 {
+		return os.Rename(before, n.conf)
+	}
+	return nil
+}
+
+// back puts the file there again that was there, and works without knowing what happened: ours has our first line. It may
+// be there although the VPN is off: another VPN that has found it puts it back when it ends.
+func (n *names) back() error {
+	if err := n.mend(); err != nil {
+		return err
+	}
+	if isOurFile(n.conf) {
+		var err error
+		if before := n.before(); before != "" {
+			err = os.Rename(before, n.conf)
+		} else if isOurFile(n.aside) { // there was none
+			err = removed(n.conf)
+		} else if err = errors.Join(writeOurs(n.aside, lostHeader), os.Rename(n.aside, n.conf)); err == nil { // better than none
+			err = errors.New("nobody knows any more what was in " + n.conf + ", so our name servers stay there")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	err := removed(n.aside)
+	if isTheirs(n.first) && !n.beside() {
+		err = errors.Join(err, removed(n.first))
+	}
+	return err
+}
+
+// writeOurs makes a new file with our name servers. What is in it is on the disk before anything else happens.
+func writeOurs(path, header string) error {
+	text := header + "\n"
+	for _, s := range nameServers {
+		text += "nameserver " + s.String() + "\n"
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(text)
+	// Whatever the umask says: everybody has to read it.
+	return errors.Join(err, f.Chmod(0o644), f.Sync(), f.Close())
 }
 
 func isOurFile(path string) bool {
@@ -178,22 +239,37 @@ func isOurFile(path string) bool {
 	return err == nil && bytes.HasPrefix(text, []byte(nameHeader))
 }
 
-// asksResolved: the file names systemd-resolved and nobody else.
-func asksResolved(path string) bool {
-	text, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	is := false
+// isTheirs: something is there, and it is not ours.
+func isTheirs(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil && !isOurFile(path)
+}
+
+// anotherVPN: a tunnel is there that is neither ours nor the one of ioGrid's program. The card of a virtual machine is of
+// the same kind, but looks like a wire.
+func anotherVPN() bool {
+	links, _ := netlink.LinkList()
+	return slices.ContainsFunc(links, func(l netlink.Link) bool {
+		a := l.Attrs()
+		return isTunnel(l) && a.EncapType != "ether" && a.Name != exits && !strings.HasPrefix(a.Name, tunnels)
+	})
+}
+
+// asked are the name servers in such a file.
+func asked(path string) (servers []string) {
+	text, _ := os.ReadFile(path)
 	for line := range strings.Lines(string(text)) {
 		if f := strings.Fields(line); len(f) > 1 && f[0] == "nameserver" {
-			if f[1] != "127.0.0.53" && f[1] != "127.0.0.54" {
-				return false
-			}
-			is = true
+			servers = append(servers, f[1])
 		}
 	}
-	return is
+	return servers
+}
+
+// asksResolved: the file names systemd-resolved and nobody else.
+func asksResolved(path string) bool {
+	servers := asked(path)
+	return len(servers) > 0 && !slices.ContainsFunc(servers, func(s string) bool { return s != "127.0.0.53" && s != "127.0.0.54" })
 }
 
 // onBus does something with a service of the system, if it runs. None is started for us.

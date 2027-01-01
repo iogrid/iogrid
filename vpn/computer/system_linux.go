@@ -33,12 +33,13 @@ import (
 type linux struct {
 	fire   firewall
 	names  names
+	seats  seats
 	isLeft bool
 }
 
 func thisSystem(string) (system, error) {
 	// An earlier run may have left something: the first release looks.
-	return &linux{names: names{conf: "/etc/resolv.conf", aside: "/etc/resolv.conf.before-iogrid-vpn"}, isLeft: true}, nil
+	return &linux{names: namesAt("/etc/resolv.conf", anotherVPN), isLeft: true}, nil
 }
 
 const (
@@ -66,8 +67,8 @@ const (
 // The account under which the program of ioGrid works as a service of the system (installer/install.sh).
 const provider = "iogrid"
 
-// As the service of a person it has the account of that person, and its programs of customers are started by root. Those
-// two are known by the name of their service.
+// The firewall knows that program by its service. As the one of a person it has the account of that person, its programs of
+// customers are started by root, and the number of its own account is that of many a container too (999).
 var providerGroups = []string{
 	"system.slice/iogridd.service",
 	"system.slice/iogrid-programs.service",
@@ -80,7 +81,7 @@ var anywhere6 = netip.MustParseAddr("2606:4700:4700::1111")
 // card asks the system where it sends what has our mark: the way that there is without our rules.
 func (l *linux) card() (card, error) {
 	for _, to := range []netip.Addr{nameServers[0], anywhere6} {
-		r, err := wayTo(to, mark)
+		r, err := wayTo(to, netlink.RouteGetOptions{Mark: mark})
 		if err != nil {
 			continue
 		}
@@ -97,8 +98,8 @@ func (l *linux) card() (card, error) {
 	return card{}, errNoCard
 }
 
-func wayTo(to netip.Addr, mark uint32) (netlink.Route, error) {
-	r, err := netlink.RouteGetWithOptions(to.AsSlice(), &netlink.RouteGetOptions{Mark: mark})
+func wayTo(to netip.Addr, how netlink.RouteGetOptions) (netlink.Route, error) {
+	r, err := netlink.RouteGetWithOptions(to.AsSlice(), &how)
 	if err == nil && len(r) == 0 {
 		err = unix.ENETUNREACH
 	}
@@ -129,7 +130,7 @@ func (l *linux) tunnel(own netip.Addr, _ int) (tun.Device, error) {
 	}
 	l.isLeft = true
 	// From the moment it has an address, whoever is at the other end could knock at this computer.
-	if err := l.fire.shut(); err != nil {
+	if err := l.fire.shut(own); err != nil {
 		return nil, err
 	}
 	t, err := tun.CreateTUN(tunnels+"%d", mtu)
@@ -170,16 +171,20 @@ func (l *linux) wants(r routes) (wants, error) {
 	}
 	outside, inside := sides(links, r.card.index)
 	w := wants{tunnel: t.Index, fire: closed{own: r.own, outside: outside, inside: inside, account: -1, groups: groups(groupsDir)}}
+	account := -1
 	if u, err := user.Lookup(provider); err == nil {
-		if w.fire.account, err = strconv.Atoi(u.Uid); err != nil {
+		if account, err = strconv.Atoi(u.Uid); err != nil {
 			return wants{}, err
 		}
+	}
+	if _, err := os.Stat(groupsDir + "system.slice"); err != nil {
+		w.fire.account = account
 	}
 	from, err := ownAddresses(outside)
 	if err != nil {
 		return wants{}, err
 	}
-	w.routes, w.rules = ways(r, t.Index, w.fire.account, from)
+	w.routes, w.rules = ways(r, t.Index, account, from)
 	return w, nil
 }
 
@@ -224,7 +229,7 @@ func ways(r routes, tunnel, account int, from []netip.Prefix) (routes []netlink.
 		// What these fit jumps over our table. The rule at the end is where they land, so it is the first one there.
 		rule(family, pastOurs, unix.FR_ACT_NOP, nil)
 		rule(family, first, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Mark = mark })
-		if account >= 0 {
+		if account >= 0 { // it has the address of the card from the start, and so its UDP keeps its port
 			rule(family, first+1, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.UIDRange = netlink.NewRuleUIDRange(uint32(account), uint32(account)) })
 		}
 		// Connections from before have the address of the card. They end there, in the firewall, and the program hears it.
@@ -232,11 +237,13 @@ func ways(r routes, tunnel, account int, from []netip.Prefix) (routes []netlink.
 		// rules the answer does.
 		for _, p := range from {
 			if (family == netlink.FAMILY_V4) == p.Addr().Is4() {
-				rule(family, first+2, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Src = network(p) })
+				rule(family, first+5, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Src = network(p) })
 			}
 		}
 		if family == netlink.FAMILY_V4 { // what ioGrid's program of a person sends began with our address (firewall_linux.go)
 			rule(family, backIn, unix.FR_ACT_GOTO, func(n *netlink.Rule) { n.Src, n.Tos = network(netip.PrefixFrom(r.own, 32)), returned })
+			// Our address is in the range that ioGrid's program gives to those who go out here, and that one is in from.
+			rule(family, first+4, unix.FR_ACT_TO_TBL, func(n *netlink.Rule) { n.Src, n.Table = network(netip.PrefixFrom(r.own, 32)), table })
 		}
 		rule(family, intoOurs, unix.FR_ACT_TO_TBL, func(n *netlink.Rule) { n.Table = table })
 	}
@@ -357,10 +364,14 @@ func (l *linux) take(r routes) error {
 // would send them into our tunnel, and that one goes through the other.
 func noOther(c card) error {
 	link, err := netlink.LinkByIndex(c.index)
-	if err != nil || slices.Contains([]string{"tun", "tuntap", "wireguard"}, link.Type()) {
+	if err != nil || isTunnel(link) {
 		return errors.Join(NoWayBeside, errors.New("another VPN has the way out"), err)
 	}
 	return nil
+}
+
+func isTunnel(l netlink.Link) bool {
+	return slices.Contains([]string{"tun", "tuntap", "wireguard"}, l.Type())
 }
 
 func (l *linux) holds(r routes) bool { return l.amiss(r) == nil }
@@ -399,11 +410,15 @@ func (l *linux) amiss(r routes) error {
 
 // leads: the system itself says that the internet is in the tunnel, and nowhere over IPv6.
 func leads(r routes, tunnel int) bool {
-	way, err := wayTo(nameServers[0], 0)
+	way, err := wayTo(nameServers[0], netlink.RouteGetOptions{})
 	if err != nil || way.LinkIndex != tunnel || !way.Src.Equal(r.own.AsSlice()) {
 		return false
 	}
-	_, err = wayTo(anywhere6, 0)
+	// A connection asks once more when it has its address.
+	if way, err = wayTo(nameServers[0], netlink.RouteGetOptions{SrcAddr: r.own.AsSlice()}); err != nil || way.LinkIndex != tunnel {
+		return false
+	}
+	_, err = wayTo(anywhere6, netlink.RouteGetOptions{})
 	return err != nil
 }
 
@@ -499,7 +514,7 @@ func isSame[T any](a, b []T, key func(T) string) bool {
 
 func (l *linux) release() error {
 	if !l.isLeft {
-		return nil
+		return l.names.back()
 	}
 	// All of it, whatever of it goes wrong: each part that stays would keep the person off the internet.
 	err := errors.Join(putRules(nil), l.names.release(), clear())

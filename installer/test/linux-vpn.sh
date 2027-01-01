@@ -112,7 +112,7 @@ if [ "${package%.deb}" = "$package" ]; then systemctl is-enabled --quiet "$servi
 runs "back again"
 same "back again"
 
-# By hand before, and then the package.
+# By hand before, and then the package, which was there once.
 take
 case "$package" in *.deb) dpkg --purge iogrid-vpn >"$said" 2>&1 || fail "purge" ;; *) rm -r /var/lib/iogrid-vpn ;; esac
 [ ! -e /var/lib/iogrid-vpn ] || fail "purge leaves the number"
@@ -121,13 +121,13 @@ put
 cp /usr/bin/iogrid-vpn /root/by-hand
 if /root/by-hand install 2>"$said"; then fail "a second one beside the package"; fi
 take
-case "$package" in *.deb) dpkg --purge iogrid-vpn >"$said" 2>&1 || fail "purge" ;; esac
 /root/by-hand install
 runs "by hand"
 was=$(sha256sum <"$number")
 put
 runs "the package over it"
 same "the package over it"
+systemctl is-enabled --quiet "$service" || fail "the package over it does not start with the computer"
 [ "$(readlink "/proc/$(process)/exe")" = /usr/bin/iogrid-vpn ] || fail "the one from before runs"
 if [ -e /usr/local/bin/iogrid-vpn ] || [ -e "/etc/systemd/system/$service" ]; then fail "the one from before is still there"; fi
 take

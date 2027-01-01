@@ -14,12 +14,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// firewall is one table of our own. It belongs to the connection that made it: no other program can change it or empty it,
-// and the system takes it away when this process is gone.
+// firewall is a table of our own, and a small one beside it for the questions of the neighbours. They belong to the
+// connection that made them: no other program can change them or empty them, and the system takes them away when this process
+// is gone.
 type firewall struct {
 	conn *nftables.Conn
 	line *nl.Conn // what conn speaks over
 	has  closed
+	next netip.Addr // of the tunnel that is made while the one before is still in use
 }
 
 // closed is what the firewall is made of. The zero value lets nobody in from the tunnel, and does no more.
@@ -27,13 +29,19 @@ type closed struct {
 	own     netip.Addr
 	outside []int    // the cards behind which another network begins
 	inside  []string // those that end in this computer
-	account int      // of ioGrid's program, or -1
-	groups  []group  // its services
+	groups  []group  // the services of ioGrid's program
+	account int      // of that program where there are no such groups, or -1
 }
 
-var ourTable = &nftables.Table{Name: tunnels, Family: nftables.TableFamilyINet}
+var (
+	ourTable = &nftables.Table{Name: tunnels, Family: nftables.TableFamilyINet}
+	arpTable = &nftables.Table{Name: tunnels, Family: nftables.TableFamilyARP}
+)
 
-const isOwned = 2 // NFT_TABLE_F_OWNER, since Linux 5.12
+const (
+	isOwned = 2 // NFT_TABLE_F_OWNER, since Linux 5.12
+	arpIn   = 0 // NF_ARP_IN
+)
 
 // The ports of names, plain and encrypted. Whoever asks there asks somebody else than we do.
 var namePorts = []uint16{53, 853}
@@ -42,11 +50,10 @@ var namePorts = []uint16{53, 853}
 // the tunnel is.
 const mss = mtu - 40
 
-func (f *firewall) shut() error {
-	if f.conn != nil {
-		return nil
-	}
-	return f.put(closed{account: -1})
+// shut is for before the next tunnel has its address.
+func (f *firewall) shut(next netip.Addr) error {
+	f.next = next
+	return f.put(f.has)
 }
 
 // put replaces all rules in one step. Where that fails those from before are still there.
@@ -55,7 +62,7 @@ func (f *firewall) put(c closed) error {
 	if isNew {
 		conn, err := nftables.New(nftables.AsLasting(), nftables.WithSockOptions(func(c *nl.Conn) error {
 			f.line = c
-			return makeTable(c)
+			return makeTables(c)
 		}))
 		if err != nil {
 			return err
@@ -63,11 +70,14 @@ func (f *firewall) put(c closed) error {
 		f.conn = conn
 	}
 	f.conn.FlushTable(ourTable)
-	for _, ch := range c.chains() {
-		ch.Table = ourTable
+	f.conn.FlushTable(arpTable)
+	for _, ch := range append(c.chains(), hidden(c.own, f.next)...) {
+		if ch.Table == nil {
+			ch.Table = ourTable
+		}
 		f.conn.AddChain(&ch.Chain)
 		for _, r := range ch.rules {
-			f.conn.AddRule(&nftables.Rule{Table: ourTable, Chain: &ch.Chain, Exprs: r})
+			f.conn.AddRule(&nftables.Rule{Table: ch.Table, Chain: &ch.Chain, Exprs: r})
 		}
 	}
 	if err := errors.Join(f.conn.Flush(), f.settle()); err != nil {
@@ -114,15 +124,20 @@ func (f *firewall) stands() error {
 	if f.conn == nil {
 		return errors.New("the firewall is not there")
 	}
-	t, err := f.conn.ListTableOfFamily(ourTable.Name, ourTable.Family)
-	// The library reads the number in the order of this computer; it comes in that of the network.
-	if err == nil && binary.BigEndian.Uint32(binaryutil.NativeEndian.PutUint32(t.Flags))&isOwned == 0 {
-		err = errors.New("it is not ours")
+	for _, table := range []*nftables.Table{ourTable, arpTable} {
+		t, err := f.conn.ListTableOfFamily(table.Name, table.Family)
+		// The library reads the number in the order of this computer; it comes in that of the network.
+		if err == nil && binary.BigEndian.Uint32(binaryutil.NativeEndian.PutUint32(t.Flags))&isOwned == 0 {
+			err = errors.New("it is not ours")
+		}
+		if err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
-// open takes the table away, with everything in it.
+// open takes the tables away, with everything in them.
 func (f *firewall) open() error {
 	if f.conn == nil {
 		return nil // it went with the process that made it
@@ -132,29 +147,29 @@ func (f *firewall) open() error {
 	return c.CloseLasting()
 }
 
-// makeTable makes the table, in the name of the very connection that will fill it. The library cannot say that.
-func makeTable(c *nl.Conn) error {
+// makeTables makes them in the name of the very connection that will fill them. The library cannot say that.
+func makeTables(c *nl.Conn) error {
 	header := func(family byte, of uint16) []byte {
 		return binary.BigEndian.AppendUint16([]byte{family, unix.NFNETLINK_V0}, of)
 	}
-	message := func(kind int, more nl.HeaderFlags, flags uint32) nl.Message {
+	message := func(table *nftables.Table, kind int, more nl.HeaderFlags, flags uint32) nl.Message {
 		data, _ := nl.MarshalAttributes([]nl.Attribute{
-			{Type: unix.NFTA_TABLE_NAME, Data: append([]byte(ourTable.Name), 0)},
+			{Type: unix.NFTA_TABLE_NAME, Data: append([]byte(table.Name), 0)},
 			{Type: unix.NFTA_TABLE_FLAGS, Data: binary.BigEndian.AppendUint32(nil, flags)},
 		})
 		return nl.Message{
 			Header: nl.Header{Type: nl.HeaderType(unix.NFNL_SUBSYS_NFTABLES<<8 | kind), Flags: nl.Request | nl.Acknowledge | more},
-			Data:   append(header(byte(ourTable.Family), 0), data...),
+			Data:   append(header(byte(table.Family), 0), data...),
 		}
 	}
 	edge := func(kind nl.HeaderType) nl.Message {
 		return nl.Message{Header: nl.Header{Type: kind, Flags: nl.Request}, Data: header(0, unix.NFNL_SUBSYS_NFTABLES)}
 	}
-	steps := []nl.Message{
+	var steps []nl.Message
+	for _, t := range []*nftables.Table{ourTable, arpTable} {
 		// One that stands there without an owner is not in use: with the first line the second one always finds something.
-		message(unix.NFT_MSG_NEWTABLE, nl.Create, 0),
-		message(unix.NFT_MSG_DELTABLE, 0, 0),
-		message(unix.NFT_MSG_NEWTABLE, nl.Create, isOwned),
+		steps = append(steps, message(t, unix.NFT_MSG_NEWTABLE, nl.Create, 0), message(t, unix.NFT_MSG_DELTABLE, 0, 0),
+			message(t, unix.NFT_MSG_NEWTABLE, nl.Create, isOwned))
 	}
 	_, err := c.SendMessages(slices.Concat([]nl.Message{edge(unix.NFNL_MSG_BATCH_BEGIN)}, steps, []nl.Message{edge(unix.NFNL_MSG_BATCH_END)}))
 	for range steps {
@@ -176,12 +191,34 @@ type chain struct {
 	rules []rule
 }
 
-func (c closed) chains() []chain {
-	base := func(name string, kind nftables.ChainType, hook *nftables.ChainHook, at nftables.ChainPriority, rules ...rule) chain {
-		return chain{nftables.Chain{Name: name, Type: kind, Hooknum: hook, Priority: &at}, rules}
-	}
-	const filter, nat, route = nftables.ChainTypeFilter, nftables.ChainTypeNAT, nftables.ChainTypeRoute
+const filter, nat, route = nftables.ChainTypeFilter, nftables.ChainTypeNAT, nftables.ChainTypeRoute
 
+func base(name string, kind nftables.ChainType, hook *nftables.ChainHook, at nftables.ChainPriority, rules ...rule) chain {
+	return chain{nftables.Chain{Name: name, Type: kind, Hooknum: hook, Priority: &at}, rules}
+}
+
+// hidden: nobody in the same network hears that an address in the tunnel is here, and nothing that somebody sends to it
+// comes in. He could find out who is connected where, and speak into connections (CVE-2019-14899): for the system a packet
+// belongs to one by its addresses, at whatever card it comes. Answers to ioGrid's program come to the address of the card,
+// and get ours later.
+func hidden(ours ...netip.Addr) []chain {
+	var packets, questions []rule
+	for _, a := range slices.Compact(ours) {
+		if !a.IsValid() {
+			continue
+		}
+		packets = append(packets, then(notFrom(tunnels), notFrom("lo\x00"), daddr(netip.PrefixFrom(a, 32)), drop))
+		questions = append(questions, then(rule{
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 24, Len: 4}, // whom it asks for
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: a.AsSlice()},
+		}, drop))
+	}
+	arp := base("in", filter, nftables.ChainHookRef(arpIn), 0, questions...)
+	arp.Table = arpTable
+	return []chain{base("hidden", filter, nftables.ChainHookPrerouting, *nftables.ChainPriorityRaw, packets...), arp}
+}
+
+func (c closed) chains() []chain {
 	// In the tunnel only answers come back.
 	in := []rule{then(answer(), accept), then(from(tunnels), drop)}
 	forward := []rule{then(answer(), from(tunnels), accept), then(from(tunnels), drop)}
@@ -204,11 +241,8 @@ func (c closed) chains() []chain {
 		}, setMark))
 	}
 
-	// Somebody knocks at our address in the tunnel from another side: it is not meant to be known there.
-	in = append([]rule{then(from("lo\x00"), accept)}, append(in, then(daddr(netip.PrefixFrom(c.own, 32)), drop))...)
-
 	// Those who go out here through ioGrid's program never go into our tunnel.
-	others := ifName(expr.MetaKeyIIFNAME, exits+"\x00")
+	others := from(exits + "\x00")
 	forward = append(forward, then(others, to(tunnels), drop), then(others, accept))
 	forward = append(forward, then(to(tunnels), is(expr.MetaKeyL4PROTO, []byte{unix.IPPROTO_TCP}), rule{
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 13, Len: 1}, // SYN, not RST
@@ -240,7 +274,7 @@ func (c closed) chains() []chain {
 	card = append(card, refused)
 
 	// A container asks the router for names, as it was told when it started. It gets ours.
-	container := then(v4, rule{&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1}, &expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte(exits + "\x00")}})
+	container := then(v4, notFrom(exits+"\x00"))
 	for _, index := range c.outside {
 		container = append(container, &expr.Meta{Key: expr.MetaKeyIIF, Register: 1}, &expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: word(uint32(index))})
 	}
@@ -256,6 +290,20 @@ func (c closed) chains() []chain {
 		}
 	}
 
+	past := []rule{
+		then(to(tunnels), v4, saddr(expr.CmpOpNeq, own), drop),
+		then(to(tunnels), is(expr.MetaKeyNFPROTO, []byte{unix.NFPROTO_IPV6}), drop),
+	}
+	// A rule of the person's own can send a question for a name to somebody else, after "out" has let it into the tunnel. The
+	// system then looks for its way once more, and only here it is known which one that is.
+	elsewhere := then(isNot(expr.MetaKeyMARK, word(mark)), notFrom(exits+"\x00"), notTo(tunnels), notTo("lo\x00"))
+	for _, name := range c.inside {
+		elsewhere = append(elsewhere, notTo(name+"\x00")...)
+	}
+	for _, p := range namePorts {
+		past = append(past, then(elsewhere, port(unix.IPPROTO_UDP, 2, p), drop), then(elsewhere, port(unix.IPPROTO_TCP, 2, p), drop))
+	}
+
 	return []chain{
 		// A program hears at once that this way is closed, and a connection from before the tunnel ends.
 		{nftables.Chain{Name: "refuse"}, []rule{
@@ -267,9 +315,7 @@ func (c closed) chains() []chain {
 		base("names", nat, nftables.ChainHookPrerouting, *nftables.ChainPriorityNATDest, names...),
 		// Answers to what ioGrid's program of a person has sent. Some systems would throw them away (rp_filter): the way to
 		// where they come from leads into the tunnel for everything else with this address.
-		base("back", filter, nftables.ChainHookPrerouting, *nftables.ChainPriorityNATDest+1, then(answer(), daddr(netip.PrefixFrom(c.own, 32)), rule{
-			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
-			&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte(tunnels)},
+		base("back", filter, nftables.ChainHookPrerouting, *nftables.ChainPriorityNATDest+1, then(answer(), daddr(netip.PrefixFrom(c.own, 32)), notFrom(tunnels), rule{
 			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 0, Len: 2},
 			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 2, Mask: []byte{0xff, 0x03}, Xor: []byte{0, returned}},
 			&expr.Payload{OperationType: expr.PayloadWrite, SourceRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 0, Len: 2,
@@ -278,13 +324,12 @@ func (c closed) chains() []chain {
 		base("in", filter, nftables.ChainHookInput, 0, in...),
 		base("forward", filter, nftables.ChainHookForward, 0, forward...),
 		base("out", filter, nftables.ChainHookOutput, 0, then(marked, accept), rule{&expr.Verdict{Kind: expr.VerdictGoto, Chain: "card"}}),
-		// In the tunnel there is one address. What ioGrid's program of a person sends has it too, and cannot have it outside.
+		// In the tunnel there is one address, and it is nowhere else. What ioGrid's program of a person sends began with it, and
+		// so did what a rule of the person's own has sent somewhere else.
 		base("address", nat, nftables.ChainHookPostrouting, *nftables.ChainPriorityNATSource,
 			then(to(tunnels), v4, saddr(expr.CmpOpNeq, own), rule{&expr.Masq{}}),
-			then(marked, v4, saddr(expr.CmpOpEq, own), rule{&expr.Masq{}})),
-		base("past", filter, nftables.ChainHookPostrouting, *nftables.ChainPriorityConntrackHelper,
-			then(to(tunnels), v4, saddr(expr.CmpOpNeq, own), drop),
-			then(to(tunnels), is(expr.MetaKeyNFPROTO, []byte{unix.NFPROTO_IPV6}), drop)),
+			then(notTo(tunnels), notTo("lo\x00"), v4, saddr(expr.CmpOpEq, own), rule{&expr.Masq{}})),
+		base("past", filter, nftables.ChainHookPostrouting, *nftables.ChainPriorityConntrackHelper, past...),
 	}
 }
 
@@ -297,15 +342,18 @@ var (
 
 func then(parts ...rule) rule { return slices.Concat(parts...) }
 
-func is(key expr.MetaKey, data []byte) rule {
-	return rule{&expr.Meta{Key: key, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: data}}
+func is(key expr.MetaKey, data []byte) rule    { return meta(key, expr.CmpOpEq, data) }
+func isNot(key expr.MetaKey, data []byte) rule { return meta(key, expr.CmpOpNeq, data) }
+
+func meta(key expr.MetaKey, op expr.CmpOp, data []byte) rule {
+	return rule{&expr.Meta{Key: key, Register: 1}, &expr.Cmp{Op: op, Register: 1, Data: data}}
 }
 
 // from and to fit every card whose name begins so; with a zero at the end, the one that is called so.
-func from(name string) rule { return ifName(expr.MetaKeyIIFNAME, name) }
-func to(name string) rule   { return ifName(expr.MetaKeyOIFNAME, name) }
-
-func ifName(key expr.MetaKey, name string) rule { return is(key, []byte(name)) }
+func from(name string) rule    { return is(expr.MetaKeyIIFNAME, []byte(name)) }
+func to(name string) rule      { return is(expr.MetaKeyOIFNAME, []byte(name)) }
+func notFrom(name string) rule { return isNot(expr.MetaKeyIIFNAME, []byte(name)) }
+func notTo(name string) rule   { return isNot(expr.MetaKeyOIFNAME, []byte(name)) }
 
 // answer: the packet belongs to something that began here.
 func answer() rule {

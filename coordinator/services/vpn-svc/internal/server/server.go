@@ -10,6 +10,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
+	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
 // Mount registers all VPN service routes on the chi router.
@@ -121,6 +122,21 @@ func respondError(w http.ResponseWriter, status int, message string) {
 // to pick another place then, and only then: every other 503 is about us.
 func respondNoProvider(w http.ResponseWriter, message string) {
 	svcauth.Error(w, http.StatusServiceUnavailable, "no_provider", message)
+}
+
+// badKind answers a kind that there is not.
+const badKind = `kind is "home" or "datacenter", or is left out`
+
+// noneThere says that no computer is there, and of which kind when somebody asked for one: he never gets the other one
+// without a word.
+func noneThere(kind, anyKind string) string {
+	switch kind {
+	case uplink.Home:
+		return "no computer in a home is there right now: choose another place, or leave out the kind"
+	case uplink.DataCenter:
+		return "no computer in a data center is there right now: choose another place, or leave out the kind"
+	}
+	return anyKind
 }
 
 // respondFault answers r when err came of it, which is no fault of the caller. Package fault

@@ -34,6 +34,13 @@ field() { iogrid-vpn status --json | sed -E "s/.*\"$1\":\"?([^\",}]*).*/\1/"; }
 until_() { for _ in {1..40}; do sleep 1; [ "$(field state 2>/dev/null)" = "$1" ] && return; done; } # a slow computer needs its time
 has() { command -v "$1" >/dev/null; }
 systemd() { [ -d /run/systemd/system ]; }
+provider() { # as ioGrid's program, a service of the system. The VPN needs a moment to hear of it. SELinux: only into a pipe
+  if systemd; then
+    systemd-run --quiet --pipe --wait --collect --unit=iogridd -p User=iogrid bash -c 'sleep 5; "$@"' - "$@"
+  else
+    runuser -u iogrid -- "$@"
+  fi
+}
 log=/var/log/iogrid-vpn.log
 said() { if systemd; then journalctl -u iogrid-vpn --no-pager -o cat _COMM=iogrid-vpn; else cat $log; fi; }
 me=person
@@ -143,7 +150,7 @@ read -r there in < <(asks $me); echo "a website sees $([ "$there" = "$home" ] &&
 check "a website sees another address" isnt "$there" "$home"
 read -r root _ < <(asks root); check "root goes out there too" same "$root" "$there"
 read -r inside _ < <(box curl -s -m 15 $trace | seen); check "the container goes out there too" same "$inside" "$there"
-read -r beside _ < <(asks iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
+read -r beside _ < <(provider curl -s -m 15 $trace | seen); check "ioGrid's program keeps its own address" same "$beside" "$home"
 network | diff build/before.txt - | head -150
 
 part "nothing goes past the tunnel"
@@ -196,13 +203,14 @@ check "the VPN is on" is "$(field state)" on
 read -r again _ < <(asks $me); check "at the same address" same "$again" "$there"
 
 part "ioGrid's program"
-runuser -u iogrid -- curl -s -m 60 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt
-check "5 MB come to its account" grep -q '200, 5000000 bytes' build/5mb.txt
+provider curl -s -m 60 -o /dev/null -w '5 MB: %{http_code}, %{size_download} bytes, %{speed_download} bytes a second\n' 'https://speed.cloudflare.com/__down?bytes=5000000' | tee build/5mb.txt
+check "5 MB come to it" grep -q '200, 5000000 bytes' build/5mb.txt
 watch port.txt "udp and host 8.8.8.8"
-runuser -u iogrid -- dig -b 0.0.0.0#45678 +time=5 +tries=2 +short @8.8.8.8 example.com >build/dig.txt; sleep 1; unwatch
+provider dig -b 0.0.0.0#45678 +time=5 +tries=2 +short @8.8.8.8 example.com | cat >build/dig.txt; sleep 1; unwatch
 check "UDP works for it" grep -q '^[0-9]' build/dig.txt
 check "and keeps its port" grep -q '\.45678 > ' build/port.txt
 if systemd; then
+  read -r beside _ < <(asks iogrid); check "who only has the number of its account, as a container can, does not go past" test "$beside" != "$home"
   loginctl enable-linger $me; for _ in {1..30}; do [ -S "/run/user/$uid/systemd/private" ] && break; sleep 1; done
   # The service of a person, which has the account of that person.
   asPerson() {
@@ -224,6 +232,24 @@ fi
 part "who may ask"
 for who in iogrid nobody $me; do runuser -u "$who" -- iogrid-vpn off; check "$who may not switch it off" is $? 1; done
 check "it is still on" is "$(field state)" on
+# Eight accounts that may not ask connect again and again, each as fast as it can, and keep what they have got.
+python3 -c '
+import os, resource, socket
+resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
+for number in range(65534, 65542):
+    if os.fork() == 0:
+        os.setgroups([]); os.setgid(number); os.setuid(number)
+        held = []
+        while True:
+            s = socket.socket(socket.AF_UNIX); s.settimeout(5)
+            try: s.connect("/run/iogrid-vpn/iogrid-vpn.sock")
+            except OSError: pass
+            held = held[-900:] + [s]
+os.wait()' &
+sleep 10; begun=$(now); through=0
+for _ in 1 2 3 4 5; do iogrid-vpn status >/dev/null && through=$((through + 1)); done
+echo "asked five times while eight accounts knock: $(since "$begun")"
+check "root gets through" is $through 5
 if systemd && [ -e /dev/tty1 ]; then
   # shellcheck disable=SC2016 # expanded by the shell of that session
   systemd-run --quiet --pipe --wait --collect -p User=$me -p PAMName=login -p TTYPath=/dev/tty1 \
@@ -232,6 +258,7 @@ if systemd && [ -e /dev/tty1 ]; then
 fi
 usermod -aG iogrid-vpn $me
 runuser -u $me -- iogrid-vpn status; check "without a screen: who is in the group may" is $? 0
+check "and the eight still knock" is "$(pgrep -fc 'range[(]65534')" 9; pkill -f 'range[(]65534'; wait %% 2>/dev/null
 python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect("/run/iogrid-vpn/iogrid-vpn.sock"); s.sendall(b"{\"do\":\"on\",\"place\":\"../x\"}\n{\"do\":\"x\"}\n"); print(s.recv(4096).decode())'
 
 look() { # one line for each request, as fast as they come: whose address a website sees
@@ -251,7 +278,7 @@ check "moved to $second" is $rc 0
 echo "what a website saw: $(looked build/move.txt)"
 check "never the own address" is "$(grep -c own build/move.txt)" 0
 read -r two in < <(asks $me); echo "now in $in"; check "another address again" isnt "$two" "$home"
-read -r beside _ < <(asks iogrid); check "the account of ioGrid's program keeps its own address" same "$beside" "$home"
+read -r beside _ < <(provider curl -s -m 15 $trace | seen); check "ioGrid's program keeps its own address" same "$beside" "$home"
 iogrid-vpn on xx-nowhere; check "a place that is not there: it says so, and stays" is "$? $(field state) $(field place)" "1 on $second"
 
 part "an update while it is on"

@@ -9,7 +9,11 @@ export interface Place {
   /** Two letters, ISO 3166. */
   country: string;
   at?: readonly [latitude: number, longitude: number];
+  /** Where its computers are. Undefined: our server has not said it, or does not know it. */
+  kind?: Kind;
 }
+
+export type Kind = "home" | "datacenter" | "both";
 
 const KNOWN: Record<string, readonly [city: string, country: string, latitude: number, longitude: number]> = {
   "ae-dubai": ["Dubai", "AE", 25.2, 55.3],
@@ -94,9 +98,22 @@ const EMPTY = ["ae-dubai", "bh-manama", "in-hyderabad", "in-mumbai"];
 /** What stands on the globe until our server has answered. It is a picture, so no number is taken from it. */
 export const USUAL: readonly Place[] = Object.keys(KNOWN).filter((id) => !EMPTY.includes(id)).map(place);
 
+/** What our server has measured of the computers that are on in one place. What it does not know is no home. */
+function kindOf(kinds: unknown): Kind | undefined {
+  const has = (kind: Kind) => Array.isArray(kinds) && kinds.some((k) => k?.kind === kind && Number(k.computers) > 0);
+  const [home, datacenter] = [has("home"), has("datacenter")];
+  return home && datacenter ? "both" : home ? "home" : datacenter ? "datacenter" : undefined;
+}
+
 /** The answer of `GET /v1/vpn/regions`: where a computer is there now. Null: it is not one. */
 export function placesOf(answer: unknown): Place[] | null {
-  const regions = (answer as { regions?: { region?: unknown; healthy_providers?: unknown }[] } | null)?.regions;
+  const regions = (answer as { regions?: { region?: unknown; healthy_providers?: unknown; kinds?: unknown }[] } | null)?.regions;
   if (!Array.isArray(regions)) return null;
-  return regions.filter((r) => typeof r.region === "string" && Number(r.healthy_providers) > 0).map((r) => place(r.region as string));
+  return regions
+    .filter((r) => typeof r.region === "string" && Number(r.healthy_providers) > 0)
+    .map((r) => ({ ...place(r.region as string), kind: kindOf(r.kinds) }));
 }
+
+/** Homes and data centers: only then does it matter to anybody which is which. */
+export const hasBothKinds = (places: readonly Place[]) =>
+  ["home", "datacenter"].every((kind) => places.some((p) => p.kind === kind || p.kind === "both"));

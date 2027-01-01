@@ -25,7 +25,7 @@ func newMemoryWithProvider(t *testing.T, region, status string) (store.Store, uu
 func TestPicker_RegionSpecific(t *testing.T) {
 	st, want := newMemoryWithProvider(t, "us-east-1", "healthy")
 	p := NewPicker(st)
-	got, region, err := p.Pick(context.Background(), "us-east-1", "")
+	got, region, err := p.Pick(context.Background(), "us-east-1", "", "")
 	if err != nil {
 		t.Fatalf("pick: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestPicker_RegionSpecific(t *testing.T) {
 func TestPicker_AutoFallsBackToCrossRegion(t *testing.T) {
 	st, _ := newMemoryWithProvider(t, "eu-west-1", "healthy")
 	p := NewPicker(st)
-	got, region, err := p.Pick(context.Background(), "auto", "")
+	got, region, err := p.Pick(context.Background(), "auto", "", "")
 	if err != nil {
 		t.Fatalf("pick auto: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestPicker_AutoFallsBackToCrossRegion(t *testing.T) {
 func TestPicker_EmptyRegionCoercesToAuto(t *testing.T) {
 	st, _ := newMemoryWithProvider(t, "ap-south-1", "healthy")
 	p := NewPicker(st)
-	got, region, err := p.Pick(context.Background(), "", "203.0.113.1")
+	got, region, err := p.Pick(context.Background(), "", "", "203.0.113.1")
 	if err != nil {
 		t.Fatalf("pick empty: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestPicker_EmptyRegionCoercesToAuto(t *testing.T) {
 func TestPicker_NoHealthyReturnsErrNoPeer(t *testing.T) {
 	st, _ := newMemoryWithProvider(t, "us-east-1", "offline")
 	p := NewPicker(st)
-	_, _, err := p.Pick(context.Background(), "us-east-1", "")
+	_, _, err := p.Pick(context.Background(), "us-east-1", "", "")
 	if !errors.Is(err, ErrNoPeer) {
 		t.Fatalf("want ErrNoPeer got %v", err)
 	}
@@ -82,7 +82,7 @@ func TestPicker_NoHealthyReturnsErrNoPeer(t *testing.T) {
 func TestPicker_AutoNoPeerAnywhere(t *testing.T) {
 	st := store.NewMemory()
 	p := NewPicker(st)
-	_, _, err := p.Pick(context.Background(), "auto", "")
+	_, _, err := p.Pick(context.Background(), "auto", "", "")
 	if !errors.Is(err, ErrNoPeer) {
 		t.Fatalf("want ErrNoPeer got %v", err)
 	}
