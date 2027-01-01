@@ -24,7 +24,7 @@ const (
 	knocks       = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;AU)"
 )
 
-func listen(socket string) (net.Listener, error) {
+func listen(_ context.Context, _ system, socket string) (net.Listener, error) {
 	d, err := windows.SecurityDescriptorFromString(knocks)
 	if err != nil {
 		return nil, err

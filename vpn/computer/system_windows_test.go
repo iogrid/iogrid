@@ -202,10 +202,10 @@ func TestOnWindowsNobodyComesIn(t *testing.T) {
 	}
 
 	// Without the filters they do come in. Otherwise this test would prove nothing.
-	if err := f.w.gate.end(); err != nil {
+	if err := f.w.filters.end(); err != nil {
 		t.Fatal(err)
 	}
-	f.w.gate = nil
+	f.w.filters = nil
 	for _, from := range strangers {
 		if !isLetIn(from) {
 			t.Error("the test does not see it when somebody comes in as ", from)
@@ -417,13 +417,13 @@ func TestOnWindowsSomebodyChangesSomething(t *testing.T) {
 	}
 	defer func() { _ = another.Close() }()
 	for what, change := range map[string]func() error{
-		"a filter is gone":       func() error { return f.w.gate.session.DeleteRule(f.w.gate.rules[0]) },
-		"somebody takes it away": func() error { return another.DeleteRule(f.w.gate.rules[0]) }, // an administrator can do that
-		"all filters are gone":   func() error { return f.w.gate.end() },
+		"a filter is gone":       func() error { return f.w.filters.session.DeleteRule(f.w.filters.rules[0]) },
+		"somebody takes it away": func() error { return another.DeleteRule(f.w.filters.rules[0]) }, // an administrator can do that
+		"all filters are gone":   func() error { return f.w.filters.end() },
 		"other name servers":     func() error { return ours.SetDNS(windows.AF_INET, []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil) },
 		"no address":             func() error { return ours.FlushIPAddresses(windows.AF_INET) },
 		"a route is gone":        func() error { return ours.DeleteRoute(netip.MustParsePrefix("128.0.0.0/1"), netip.IPv4Unspecified()) },
-		"ioGrid's program comes": func() error { f.w.gate.of.iogrid.file = "another"; return nil },
+		"ioGrid's program comes": func() error { f.w.filters.of.iogrid.file = "another"; return nil },
 	} {
 		if !f.w.holds(f.r) {
 			t.Fatal("nobody has changed anything, and it does not hold; next would be: ", what)
@@ -503,12 +503,12 @@ func TestOnWindowsWhatIsTaken(t *testing.T) {
 
 func TestOnWindowsAnotherUnderTheSameName(t *testing.T) {
 	onWindows(t)
-	l, err := listen(Socket)
+	l, err := listen(t.Context(), nil, Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
-	if second, err := listen(Socket); err == nil {
+	if second, err := listen(t.Context(), nil, Socket); err == nil {
 		_ = second.Close()
 		t.Error("a second service gets the same pipe")
 	}
@@ -516,7 +516,7 @@ func TestOnWindowsAnotherUnderTheSameName(t *testing.T) {
 
 func TestWhoIsAtTheOtherEnd(t *testing.T) {
 	socket := socketIn(t.TempDir())
-	l, err := listen(socket)
+	l, err := listen(t.Context(), nil, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestWhoIsAtTheOtherEnd(t *testing.T) {
 
 func TestSomebodyKnocksAndGoes(t *testing.T) {
 	socket := socketIn(t.TempDir())
-	l, err := listen(socket)
+	l, err := listen(t.Context(), nil, socket)
 	if err != nil {
 		t.Fatal(err)
 	}

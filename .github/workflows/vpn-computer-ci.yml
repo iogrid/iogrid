@@ -1,76 +1,67 @@
 name: vpn-computer-ci
 
-# The VPN of a whole computer and its switch (vpn/): one source for Windows, Linux and the Mac. Each of them has files that
-# the others never compile, so all three are looked at here. The packages are made in installer-ci.yml.
-#
-# Refs #1206.
+# The VPN for a whole computer: its service for every system and its switch for Linux and Windows (vpn/), and for the Mac the
+# menu and the package with it (installer/macos). Only by hand, for somebody who has no machines: ours do the same before a push, and
+# a release does not need it, because installer-ci.yml builds the VPN itself. The trial on a real Mac against the live VPN,
+# vpn/test/on-a-mac.sh, runs on a Mac of ioGrid.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'vpn/**'
-      - '.github/workflows/vpn-computer-ci.yml'
-  pull_request:
-    paths:
-      - 'vpn/**'
-      - '.github/workflows/vpn-computer-ci.yml'
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
+concurrency:
+  group: vpn-computer-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  system:
-    name: ${{ matrix.system }}
+  service:
+    name: the service and the switch, for every system
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [windows, linux, darwin]
+    defaults:
+      run:
+        working-directory: vpn
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: vpn/go.mod
-          cache: false
-
-      - name: Vet and build
-        working-directory: vpn
-        env:
-          CGO_ENABLED: '0'
-          GOOS: ${{ matrix.system }}
+          cache-dependency-path: vpn/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - name: It builds for every system
         run: |
-          for arch in amd64 arm64; do
-            GOARCH=$arch go vet ./computer ./app ./cmd/...
-            GOARCH=$arch go build -o /dev/null ./cmd/iogrid-vpn
+          for to in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
+            echo "$to"
+            export GOOS=${to%/*} GOARCH=${to#*/} CGO_ENABLED=0
+            go vet ./computer ./app ./cmd/...
+            go build -o /dev/null ./cmd/iogrid-vpn
             # The Mac has a switch of its own (installer/macos/statusbar).
-            [ "$GOOS" = darwin ] || GOARCH=$arch go build -o /dev/null ./cmd/iogrid-vpn-app
+            [ "$GOOS" = darwin ] || go build -o /dev/null ./cmd/iogrid-vpn-app
           done
+      - name: Tests
+        run: go test -race -timeout 240s ./...
+      - name: shellcheck
+        run: shellcheck test/*.sh
 
-  test:
-    name: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  mac:
+    name: the menu and the package of a Mac
+    runs-on: macos-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The menu
+        run: installer/test/mac-menu.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
         with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with:
-          go-version-file: vpn/go.mod
-          cache: false
-
-      - name: Test
-        working-directory: vpn
-        run: |
-          test -z "$(gofmt -l .)"
-          go mod tidy -diff
-          go test -race -count=1 ./...
+          name: pictures-of-the-menu
+          path: build/pictures
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: The package
+        run: installer/test/vpn-package.sh

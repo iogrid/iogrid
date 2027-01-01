@@ -46,23 +46,31 @@ const vpn = {
 const pause = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000))
 
 // Once our program has ended, any account of this computer can have its port and answer here. So each answer has to prove
-// that it knows the secret that came with the page (door.go). In a window without a port there is none.
+// that it knows the secret that came with the page (door.go). In a window without a port there is none, and needs none.
 const bytes = (words) => new TextEncoder().encode(words)
 const secret = $('secret') && crypto.subtle.importKey('raw', bytes($('secret').value), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])
+const seal = $('secret') && crypto.subtle.digest('SHA-256', bytes($('secret').value)).then((key) => crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']))
 $('secret')?.remove()
 
 /** What our program answers. null: nobody does, or somebody else. */
 async function call(path, order) {
   if (vpn.hasEnded) return null
   const question = crypto.getRandomValues(new Uint32Array(4)).join()
+  let body = order && JSON.stringify(order)
   try {
+    // A browser sends an order again by itself when the connection breaks, to whoever has the port by then.
+    if (order?.code && seal) {
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      body = new Blob([iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await seal, bytes(body))])
+    }
     const r = await fetch(path, {
-      headers: { 'Iogrid-Question': question, ...order && { 'Content-Type': 'application/json' } },
-      ...order && { method: 'POST', body: JSON.stringify(order) },
+      headers: { 'Iogrid-Question': question, ...order && { 'Content-Type': 'application/json' }, ...body instanceof Blob && { 'Iogrid-Sealed': '1' } },
+      ...order && { method: 'POST', body },
       signal: AbortSignal.timeout(45000), // ours gives up before that
     })
     const proof = Uint8Array.from(r.headers.get('Iogrid-Proof')?.match(/../g) ?? [], (two) => parseInt(two, 16))
-    if (r.ok && (!secret || await crypto.subtle.verify('HMAC', await secret, proof, bytes(question)))) return await r.json()
+    const isOurs = secret ? await crypto.subtle.verify('HMAC', await secret, proof, bytes(question)) : location.protocol !== 'http:'
+    if (r.ok && isOurs) return await r.json()
   } catch (e) {
     if (e.name === 'TimeoutError') end()
   }

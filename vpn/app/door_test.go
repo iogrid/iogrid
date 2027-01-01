@@ -3,7 +3,11 @@
 package app
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -197,6 +201,48 @@ func TestDoorProvesItself(t *testing.T) {
 		var err error
 		if address, err = d.address(); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// The code of a month comes sealed. Why is in stranger.mjs.
+func TestDoorOpensWhatIsSealed(t *testing.T) {
+	d, address := openDoor(t)
+	mine := browser()
+	get(t, mine, address)
+	const order, no = `{"do":"month","code":"AB12"}`, `{"error":"not_understood"}`
+	sealed := func(secret string) []byte {
+		key := sha256.Sum256([]byte(secret))
+		b, err := aes.NewCipher(key[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, err := cipher.NewGCM(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		once := []byte(rand.Text()[:box.NonceSize()])
+		return box.Seal(once, once, []byte(order), nil)
+	}
+	for _, c := range []struct {
+		what   string
+		body   []byte
+		answer string
+	}{{"ours", sealed(d.secret), order}, {"of another page", sealed("another"), no}, {"not sealed", []byte(order), no}, {"nothing", nil, no}} {
+		r, err := http.NewRequest("POST", "http://"+d.host+"/ask", bytes.NewReader(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Origin", "http://"+d.host)
+		r.Header.Set("Iogrid-Sealed", "1")
+		got, err := mine.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(got.Body)
+		_ = got.Body.Close()
+		if strings.TrimSpace(string(b)) != c.answer {
+			t.Errorf("%s: %s %s", c.what, got.Status, b)
 		}
 	}
 }

@@ -66,6 +66,7 @@ use std::net::Ipv4Addr;
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -716,6 +717,8 @@ pub struct Runner {
     direct: Box<dyn Fn() -> bool + Send + Sync>,
     /// See [`mac::only_dozes`], and when that was seen.
     dozes: Mutex<(Option<SystemTime>, bool)>,
+    /// See [`mac::has_vpn`], as it was at the last look.
+    has_vpn: AtomicBool,
     changes: Arc<dyn Changes>,
     tart: Tart,
     native: Native,
@@ -804,6 +807,7 @@ impl Runner {
             may_sleep: Box::new(|| false),
             direct: Box::new(|| true),
             dozes: Mutex::default(),
+            has_vpn: AtomicBool::default(),
             changes: Arc::new(Never),
             tart: Tart::new(settings),
             native: Native::new(settings),
@@ -892,6 +896,29 @@ impl Runner {
             })
     }
 
+    /// The same for builds and phones alone: the others need no internet in their machines.
+    fn why_no_builds(&self) -> Option<NotReady> {
+        let has_vpn = || self.has_vpn.load(Relaxed).then_some(NotReady::VpnIsOn);
+        self.why_none().or_else(has_vpn)
+    }
+
+    async fn look_at_vpn(&self) -> bool {
+        // What runs without a machine runs in this account, and that goes past the VPN.
+        let is_on = self.kind == RunnerKind::Tart && mac::has_vpn(&self.tart.images.tools).await;
+        self.has_vpn.store(is_on, Relaxed);
+        is_on
+    }
+
+    /// Ends when the owner switches his VPN on: from then on a running machine has no internet.
+    async fn loses_internet(&self) -> String {
+        loop {
+            tokio::time::sleep(self.limits.vpn).await;
+            if self.look_at_vpn().await {
+                return tart::NO_INTERNET.into();
+            }
+        }
+    }
+
     /// Look at the cable and the lid, now and then. This asks the clock: [`tokio::time::Instant`]
     /// does not count the time that a Mac has slept.
     async fn look_at_power(&self) {
@@ -906,7 +933,7 @@ impl Runner {
 
     /// What this Mac can take. An error says why it cannot build now.
     async fn ready(&self) -> Result<Offer, NotReady> {
-        if let Some(why) = self.why_none() {
+        if let Some(why) = self.why_no_builds() {
             return Err(why);
         }
         match self.kind {
@@ -1044,7 +1071,7 @@ impl Runner {
         measured: &mut Measured,
     ) -> End {
         if let Err(why) = self.ready().await {
-            return End::NotBegun(format!("this Mac cannot build: {}", why.why()));
+            return End::NotBegun(format!("this Mac cannot build: {}", why.for_others()));
         }
         let mut full = false;
         match self.kind {
@@ -1097,6 +1124,7 @@ impl Runner {
                         tokio::select! {
                             end = self.while_there_is_space(&mut full, steps) => end,
                             why = self.tart.home_moves(&vm) => Err(End::Fault(Who::Machine, why)),
+                            why = self.loses_internet() => Err(End::Fault(Who::Machine, why)),
                         }
                     };
                     until_stopped(stop, work).await

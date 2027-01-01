@@ -92,14 +92,14 @@ func accountOf(name string) string {
 	return id.String()
 }
 
-// gate are the filters, in a session of their own. Windows takes them away when it ends, or this process.
-type gate struct {
+// filters are in a session of their own. Windows takes them away when it ends, or this process.
+type filters struct {
 	of      layout
 	session *wf.Session
 	rules   []wf.RuleID
 }
 
-func newGate(l layout) (g *gate, err error) {
+func newFilters(l layout) (f *filters, err error) {
 	if _, err := l.iogrid.match(); err != nil {
 		l.iogrid = program{} // it has just gone; the engine looks again soon
 	}
@@ -107,27 +107,27 @@ func newGate(l layout) (g *gate, err error) {
 	if err != nil {
 		return nil, err
 	}
-	g = &gate{of: l}
-	if g.session, err = wf.New(&wf.Options{Name: adapter, Dynamic: true}); err != nil {
+	f = &filters{of: l}
+	if f.session, err = wf.New(&wf.Options{Name: adapter, Dynamic: true}); err != nil {
 		return nil, err
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, g.end())
+			err = errors.Join(err, f.end())
 		}
 	}()
 	id, err := windows.GenerateGUID()
 	if err != nil {
 		return nil, err
 	}
-	all, err := g.session.BeginTransaction()
+	all, err := f.session.BeginTransaction()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = all.Abort() }()
 	// Before every other firewall. What one of them blocks is blocked all the same.
 	where := wf.SublayerID(id)
-	if err := g.session.AddSublayer(&wf.Sublayer{ID: where, Name: adapter, Weight: 0xffff}); err != nil {
+	if err := f.session.AddSublayer(&wf.Sublayer{ID: where, Name: adapter, Weight: 0xffff}); err != nil {
 		return nil, err
 	}
 	for i, r := range rules {
@@ -135,15 +135,15 @@ func newGate(l layout) (g *gate, err error) {
 			return nil, err
 		}
 		r.ID, r.Sublayer, r.Weight = wf.RuleID(id), where, uint64(len(rules)-i)
-		if err := g.session.AddRule(r); err != nil {
+		if err := f.session.AddRule(r); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Name, err)
 		}
-		g.rules = append(g.rules, r.ID)
+		f.rules = append(f.rules, r.ID)
 	}
-	return g, all.Commit()
+	return f, all.Commit()
 }
 
-func (g *gate) end() error { return g.session.Close() }
+func (f *filters) end() error { return f.session.Close() }
 
 var (
 	fwpuclnt    = windows.NewLazySystemDLL("fwpuclnt.dll")
@@ -154,16 +154,16 @@ var (
 )
 
 // stands: Windows itself still has all of them.
-func (g *gate) stands() bool {
+func (f *filters) stands() bool {
 	const withWindows = 10 // RPC_C_AUTHN_WINNT
 	var engine windows.Handle
 	if code, _, _ := engineOpen.Call(0, withWindows, 0, 0, uintptr(unsafe.Pointer(&engine))); code != 0 {
 		return false
 	}
 	defer func() { _, _, _ = engineClose.Call(uintptr(engine)) }()
-	for i := range g.rules {
+	for i := range f.rules {
 		var found unsafe.Pointer
-		if code, _, _ := filterGet.Call(uintptr(engine), uintptr(unsafe.Pointer(&g.rules[i])), uintptr(unsafe.Pointer(&found))); code != 0 {
+		if code, _, _ := filterGet.Call(uintptr(engine), uintptr(unsafe.Pointer(&f.rules[i])), uintptr(unsafe.Pointer(&found))); code != 0 {
 			return false
 		}
 		_, _, _ = freeMemory.Call(uintptr(unsafe.Pointer(&found)))

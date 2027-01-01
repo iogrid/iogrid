@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func listen(socket string) (net.Listener, error) {
+func listen(ctx context.Context, s system, socket string) (net.Listener, error) {
 	// What an earlier run has left. Only the system can write in this folder.
 	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -20,8 +20,25 @@ func listen(socket string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Everybody may knock. Who it is decides, and that the system says.
-	if err := os.Chmod(socket, 0o666); err != nil {
+	// Who may order is asked of the system, for each line. The rights of the file only keep the crowd away.
+	if d, ok := s.(doorkeeper); ok {
+		err = errors.Join(os.Chmod(socket, 0o600), d.opens(socket))
+		go func() {
+			look := time.NewTicker(time.Second)
+			defer look.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-look.C:
+					_ = d.opens(socket) // somebody else may have sat down
+				}
+			}
+		}()
+	} else {
+		err = os.Chmod(socket, 0o666)
+	}
+	if err != nil {
 		return nil, errors.Join(err, l.Close())
 	}
 	return l, nil

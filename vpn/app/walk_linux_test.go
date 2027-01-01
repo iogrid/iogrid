@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,11 +81,20 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 	if folder == "" {
 		t.Skip("PANEL_WALK is not set")
 	}
-	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "month": 0, "hidden": 0, "mute": 0} {
+	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "month": 0, "under-way": 0, "hidden": 0, "mute": 0} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			other := &stranger{isMute: name == "mute"}
-			panel := Panel(Computer{Here: pretend().Here, Ask: func(context.Context, []byte) ([]byte, error) { return []byte(isOn), nil }})
+			var end func()
+			var isTaken atomic.Bool
+			panel := Panel(Computer{Here: pretend().Here, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
+				if strings.Contains(string(line), `"code":"WALK-MONTH-CODE"`) {
+					isTaken.Store(true)
+					end()
+					<-ctx.Done()
+				}
+				return []byte(isOn), nil
+			}})
 			d := newDoor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if proof := w.Header().Get("Iogrid-Proof"); proof != "" {
 					other.mu.Lock()
@@ -99,8 +109,7 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 			}
 			ours := d.server
 			t.Cleanup(func() { _ = ours.Close() })
-			all := http.NewServeMux()
-			all.HandleFunc("/end", func(http.ResponseWriter, *http.Request) {
+			end = func() {
 				_ = ours.Close()
 				go func() {
 					time.Sleep(wait)
@@ -115,7 +124,9 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 					}
 					t.Error("the port does not get free")
 				}()
-			})
+			}
+			all := http.NewServeMux()
+			all.HandleFunc("/end", func(http.ResponseWriter, *http.Request) { end() })
 			all.HandleFunc("/heard", func(w http.ResponseWriter, _ *http.Request) {
 				other.mu.Lock()
 				defer other.mu.Unlock()
@@ -127,6 +138,9 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 			c.Dir, c.Stdout, c.Stderr = folder, os.Stdout, os.Stderr
 			if err := c.Run(); err != nil {
 				t.Error(fmt.Sprintf("%s: %s", name, err))
+			}
+			if name == "under-way" && !isTaken.Load() {
+				t.Error("our own program has not read the code")
 			}
 		})
 	}

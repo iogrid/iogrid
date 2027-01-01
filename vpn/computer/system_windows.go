@@ -31,8 +31,8 @@ import (
 //   - The filters, which are in a dynamic session of the Windows Filtering Platform. With them nothing goes out to the
 //     internet at any other card.
 type win struct {
-	wire *shared // the card, while there is one
-	gate *gate
+	wire    *shared // the card, while there is one
+	filters *filters
 }
 
 func thisSystem(string) (system, error) { return &win{}, nil }
@@ -170,7 +170,7 @@ func (w *win) take(r routes) error {
 
 func (w *win) holds(r routes) bool {
 	ours, number, err := ourCard()
-	if err != nil || w.wire == nil || !w.wire.has(r.turn) || !asks(ours) || w.gate == nil || w.gate.of != layoutOf(ours, number, r.own) || !w.gate.stands() {
+	if err != nil || w.wire == nil || !w.wire.has(r.turn) || !asks(ours) || w.filters == nil || w.filters.of != layoutOf(ours, number, r.own) || !w.filters.stands() {
 		return false
 	}
 	if a, err := addresses(ours); err != nil || !slices.Equal(a, []netip.Addr{r.own}) {
@@ -183,17 +183,17 @@ func (w *win) holds(r routes) bool {
 // close puts the filters there, if they are not. The ones before go after them, so that there is never a moment without.
 func (w *win) close(ours winipcfg.LUID, number int, own netip.Addr) error {
 	l := layoutOf(ours, number, own)
-	if w.gate != nil && w.gate.of == l && w.gate.stands() {
+	if w.filters != nil && w.filters.of == l && w.filters.stands() {
 		return nil
 	}
-	g, err := newGate(l)
+	f, err := newFilters(l)
 	if err != nil {
 		return fmt.Errorf("the filters: %w", err)
 	}
-	if w.gate != nil {
-		_ = w.gate.end()
+	if w.filters != nil {
+		_ = w.filters.end()
 	}
-	w.gate = g
+	w.filters = f
 	return nil
 }
 
@@ -203,8 +203,8 @@ func (w *win) release() error {
 	if w.wire != nil && w.empty() != nil {
 		err = w.Close() // and with it goes what is still at it
 	}
-	if w.gate != nil {
-		err, w.gate = errors.Join(err, w.gate.end()), nil
+	if w.filters != nil {
+		err, w.filters = errors.Join(err, w.filters.end()), nil
 	}
 	return err
 }

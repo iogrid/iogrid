@@ -100,7 +100,7 @@ func pieces(from, to netip.AddrPort, text string) (all [][]byte) {
 // forget takes one of the filters away.
 func (f *far) forget(name string) {
 	f.t.Helper()
-	all, err := f.w.gate.session.Rules()
+	all, err := f.w.filters.session.Rules()
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func (f *far) forget(name string) {
 	for _, r := range all {
 		if r.Name == adapter+": "+name {
 			isThere = true
-			if err := f.w.gate.session.DeleteRule(r.ID); err != nil {
+			if err := f.w.filters.session.DeleteRule(r.ID); err != nil {
 				f.t.Fatal(err)
 			}
 		}
