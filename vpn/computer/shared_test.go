@@ -90,6 +90,7 @@ func TestOneCardForAllTunnels(t *testing.T) {
 	}
 
 	card.out <- []byte("nobody has it")
+	card.out <- nil // it is taken only when the one before has been dealt with
 	if s.has(1) || s.has(2) || comesIn(first, "10.66.0.9") {
 		t.Error("something passes before anybody has the card")
 	}
