@@ -372,6 +372,8 @@ final class PanelHost: NSObject, NSPopoverDelegate {
         let content = NSHostingController(rootView: make())
         content.sizingOptions = [.preferredContentSize]
         popover.contentViewController = content
+        // Else it takes that of the menu bar, which is dark over a dark wallpaper.
+        popover.appearance = NSApp.effectiveAppearance
         // Else a click into another program would not close it, and nobody could type into the search.
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

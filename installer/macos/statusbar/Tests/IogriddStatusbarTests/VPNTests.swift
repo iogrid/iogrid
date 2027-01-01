@@ -122,6 +122,11 @@ final class VPNTests: XCTestCase {
         vpn.isThere = false
     }
 
+    func testMacOSUnderstandsTheRemoval() {
+        var wrong: NSDictionary?
+        XCTAssertEqual(NSAppleScript(source: VPNService.removal)?.compileAndReturnError(&wrong), true, "\(wrong ?? [:])")
+    }
+
     // MARK: pictures
 
     @MainActor
@@ -176,6 +181,7 @@ final class VPNTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(1))
             let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
             XCTAssertGreaterThan(window.frame.height, 400)
+            XCTAssertEqual(window.contentView?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), scheme)
             let picture = try XCTUnwrap(CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming))
             try write(NSBitmapImageRep(cgImage: picture), "\(folder)/real-\(scheme == .aqua ? "light" : "dark").png")
             host.close()

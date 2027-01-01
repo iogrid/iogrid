@@ -164,14 +164,9 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        // macOS asks for the password, as it did when the VPN was installed. The script belongs to root. On a Mac with
-        // the VPN alone it also ends this app.
         let script = Process()
         script.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        script.arguments = ["-e", """
-            do shell script "'/Library/Application Support/iogrid-vpn/uninstall'" \
-            with prompt "ioGrid takes the VPN off this Mac." with administrator privileges
-            """]
+        script.arguments = ["-e", VPNService.removal]
         let errors = Pipe()
         script.standardError = errors
         script.terminationHandler = { script in

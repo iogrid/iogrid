@@ -93,6 +93,13 @@ enum VPNService {
     /// Is it on this Mac at all?
     static var isThere: Bool { FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/io.iogrid.vpn.plist") }
 
+    /// For osascript: macOS asks for the password, as it did when the VPN was installed. The script of the package belongs
+    /// to root. On a Mac with the VPN alone it also ends this app.
+    static let removal = """
+        do shell script "'/Library/Application Support/iogrid-vpn/uninstall'" \
+        with prompt "ioGrid takes the VPN off this Mac." with administrator privileges
+        """
+
     /// Anything but an answer: a code of `VPNTrouble`.
     struct Refusal: Error, Equatable { let code: String }
 
