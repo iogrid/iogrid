@@ -219,6 +219,31 @@ describe("the page that connects a program", () => {
   });
 });
 
+describe("the page with the code of a month of the VPN", () => {
+  const get = async (path: string, cookie = "") =>
+    (await middleware(
+      new NextRequest(`http://localhost:3000${path}`, {
+        headers: { host: "localhost:3000", "x-forwarded-proto": "http", ...(cookie && { cookie: `${COOKIE}=${cookie}` }) },
+      }),
+      {} as NextFetchEvent,
+    ))!;
+
+  it("runs only our scripts, and asks nobody but this website", async () => {
+    const { headers } = await get("/balance/vpn", await session("identity-svc"));
+    const nonce = headers.get("x-middleware-request-x-nonce")!;
+    expect(nonce).toHaveLength(24);
+    const policy = headers.get("content-security-policy")!.split("; ");
+    for (const rule of ["default-src 'none'", `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`, "connect-src 'self'", "frame-ancestors 'none'"])
+      expect(policy).toContain(rule);
+    expect(headers.get("referrer-policy")).toBe("no-referrer");
+  });
+
+  it("is for whoever is signed in only, and the pages beside it stay as they are", async () => {
+    expect((await get("/balance/vpn")).headers.get("location")).toBe("http://localhost:3000/in?to=%2Fbalance%2Fvpn");
+    expect((await get("/balance/buy", await session("identity-svc"))).headers.get("content-security-policy")).toBeNull();
+  });
+});
+
 describe("the page of an install link", () => {
   const get = async (path: string) =>
     (await middleware(

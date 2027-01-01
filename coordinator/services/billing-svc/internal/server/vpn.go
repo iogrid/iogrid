@@ -37,6 +37,25 @@ func (d *CreditDeps) payVPNMonth(w http.ResponseWriter, r *http.Request) {
 	}{cost}, err)
 }
 
+// vpnMonthPaid says whether a month is paid, for the page that makes it longer: it pays the first one that is not. It
+// does not say by whom, and it answers also when none is sold any more.
+func (d *CreditDeps) vpnMonthPaid(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Paid string `json:"paid"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if !fingerprint.MatchString(in.Paid) {
+		badRequest(w, "paid (64 hex) is needed")
+		return
+	}
+	yes, err := d.Ledger.VPNMonthPaid(r.Context(), in.Paid)
+	d.answer(w, r, struct {
+		Paid bool `json:"paid"`
+	}{yes}, err)
+}
+
 // claimVPNMonth uses a paid month, for vpn-svc. It works also when none is sold any more: whoever has paid gets it.
 func (d *CreditDeps) claimVPNMonth(w http.ResponseWriter, r *http.Request) {
 	var in struct {

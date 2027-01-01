@@ -44,13 +44,16 @@ const soFar = (l: Line): Line => (l.kind === "run" ? { ...l, more: `${l.more ?? 
 /** A month as a table for the books (RFC 4180): every line, also those that the page has not shown yet. */
 export const table = (month: Month): string => [HEAD, ...month.lines.map(soFar).map(row), ""].join("\r\n");
 
-/** Gives him the file. The mark in front tells a spreadsheet that names may have any letter. */
-export function save(month: Month): void {
-  const url = URL.createObjectURL(new Blob(["\uFEFF", table(month)], { type: "text/csv;charset=utf-8" }));
+/** Gives him a file with a text. */
+export function give(name: string, type: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `iogrid-${month.name.toLowerCase().replaceAll(" ", "-")}.csv`;
+  a.download = name;
   a.click();
   // Not at once: some browsers read it only after the click is over.
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/** The table as a file. The mark in front tells a spreadsheet that names may have any letter. */
+export const save = (month: Month) => give(`iogrid-${month.name.toLowerCase().replaceAll(" ", "-")}.csv`, "text/csv", `\uFEFF${table(month)}`);
