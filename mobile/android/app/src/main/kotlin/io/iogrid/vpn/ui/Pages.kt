@@ -231,7 +231,11 @@ fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your
                 trouble = refusal.why.words
                 devices = refusal.devices
             } catch (error: Trouble) {
-                trouble = if (error.problem == Problem.SERVICE_DOWN) R.string.nothing_lost else error.problem.title
+                trouble = when (error.problem) {
+                    Problem.SERVICE_DOWN -> R.string.nothing_lost
+                    Problem.MANY_NEW -> R.string.many_new_advice
+                    else -> error.problem.title
+                }
             } finally {
                 isBusy = false
             }

@@ -113,11 +113,16 @@ class WordsTest {
         }
     }
 
+    private val MANY = """{"code":"too_many_new","message":"x"}"""
+
     @Test fun `every no of our server has its words`() {
         assertEquals(Problem.NOBODY_THERE, problem("""{"code":"no_provider","message":"x"}""", 503))
         assertEquals(Problem.NOBODY_THERE, problem("""{"error":"no_peer_available","retry_after_sec":5}""", 503))
         assertEquals(Problem.SERVICE_DOWN, problem("""{"code":"unavailable","message":"x"}""", 503))
         assertEquals(Problem.SERVICE_DOWN, problem("no available server", 503))
+        assertEquals(Problem.MANY_NEW, problem(MANY, 503))
+        assertEquals(Problem.MANY_NEW, runCatching { Coordinator.month(Answer(503, MANY)) }.exceptionOrNull()?.let(Problem::of))
+        assertEquals(Problem.SERVICE_DOWN, runCatching { Coordinator.month(Answer(503, "")) }.exceptionOrNull()?.let(Problem::of))
         assertEquals(Problem.SHARE_USED, problem("{}", 429))
         assertEquals(Problem.STOPPED, problem("""{"code":"vpn_stopped","error":"x"}""", 403))
         assertEquals(Problem.SERVICE_DOWN, problem("""{"code":"forbidden"}""", 403))

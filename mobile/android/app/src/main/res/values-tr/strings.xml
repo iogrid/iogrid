@@ -43,6 +43,8 @@
     <string name="no_entry">İlk bilgisayar yok</string>
     <string name="stopped">VPN’ini durdurduk</string>
     <string name="stopped_advice">Soruların mı var? support@iogrid.org adresine yaz.</string>
+    <string name="many_new">Şu anda çok kişi katılıyor</string>
+    <string name="many_new_advice">Birkaç dakika sonra yeniden dene ya da Wi-Fi ile mobil veri arasında geçiş yap.</string>
     <string name="suggested">Önerilen</string>
     <string name="nearest_hub">En yakın merkez</string>
     <string name="kind_home">ev</string>

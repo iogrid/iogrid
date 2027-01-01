@@ -43,6 +43,8 @@
     <string name="no_entry">Kein erster Computer ist da</string>
     <string name="stopped">Wir haben dein VPN gestoppt</string>
     <string name="stopped_advice">Fragen? Schreib an support@iogrid.org.</string>
+    <string name="many_new">Gerade kommen sehr viele dazu</string>
+    <string name="many_new_advice">Versuch es in ein paar Minuten noch einmal oder wechsle zwischen WLAN und mobilen Daten.</string>
     <string name="suggested">Vorschlag</string>
     <string name="nearest_hub">Nächster Knoten</string>
     <string name="kind_home">Haushalt</string>
