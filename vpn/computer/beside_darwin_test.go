@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -352,7 +354,8 @@ func TestOnAMacPiecesOfAGuest(t *testing.T) {
 	}
 }
 
-// A program of the person sends more than fits into the tunnel at once, as a game or another VPN does.
+// A program of the person sends more than fits into the tunnel at once and gets as much, as in a game or a call. What nobody
+// has asked for stays outside, whole or in pieces.
 func TestOnAMacALargePacket(t *testing.T) {
 	f := dig(t)
 	if err := f.m.take(f.r); err != nil {
@@ -378,18 +381,54 @@ func TestOnAMacALargePacket(t *testing.T) {
 			}
 		}
 	}
-	hears := func(size int) bool {
-		for _, piece := range pieces(datagram(site, c.LocalAddr().(*net.UDPAddr).AddrPort(), make([]byte, 1200)), size) {
+	open, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Close() }()
+	port := netip.AddrPortFrom(f.r.own, uint16(open.LocalAddr().(*net.UDPAddr).Port))
+	send := func(to netip.AddrPort, length, size int, isBackward bool) {
+		all := pieces(datagram(site, to, make([]byte, length)), size)
+		if isBackward {
+			slices.Reverse(all)
+		}
+		for _, piece := range all {
 			f.sendIP(piece)
 		}
+	}
+	comes := func(length int) error {
 		_ = c.SetReadDeadline(time.Now().Add(time.Second))
-		n, err := c.Read(make([]byte, 4000))
-		return err == nil && n == 1200
+		if n, err := c.Read(make([]byte, 10000)); err != nil || n != length {
+			return fmt.Errorf("%d bytes, %v", n, err)
+		}
+		return nil
 	}
-	if !hears(1400) {
-		t.Error("the answer does not come")
+	asked := c.LocalAddr().(*net.UDPAddr).AddrPort()
+	// macOS gets the memory for the pieces when the first large packet comes, and that for the joined packets at the second
+	// (xnu, pf_normalize_ip and pf_reassemble: PR_NOWAIT). Both are lost. Whoever sends such packets sends again.
+	lost := 0
+	for send(asked, 1200, 504, false); comes(1200) != nil; send(asked, 1200, 504, false) {
+		if lost++; lost > 2 {
+			t.Fatal("no answer in pieces comes")
+		}
 	}
-	t.Logf("an answer in pieces comes: %v", hears(504))
+	t.Logf("%d are lost before the first one comes", lost)
+	for _, one := range []struct {
+		name       string
+		length     int
+		size       int
+		isBackward bool
+	}{{"whole", 1200, 1400, false}, {"in pieces", 1200, 504, false}, {"larger than any packet", 9000, 1256, false}, {"from the last piece to the first", 3000, 1256, true}} {
+		send(asked, one.length, one.size, one.isBackward)
+		send(port, one.length, one.size, one.isBackward)
+		if err := comes(one.length); err != nil {
+			t.Errorf("an answer %s: %v", one.name, err)
+		}
+		_ = open.SetReadDeadline(time.Now().Add(time.Second))
+		if n, _, err := open.ReadFrom(make([]byte, 10000)); err == nil {
+			t.Errorf("nobody has asked for it, and %d bytes come in %s", n, one.name)
+		}
+	}
 }
 
 func (f *far) sendIP(packet []byte) {
