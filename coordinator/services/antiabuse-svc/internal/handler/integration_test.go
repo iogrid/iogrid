@@ -49,7 +49,7 @@ func TestIntegration_EndToEnd(t *testing.T) {
 	defer pt.Close()
 	// Mock Destroylist.
 	dl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("# Destroylist | 2027-01-01 20:15 UTC\nwallet.example\n"))
+		_, _ = w.Write([]byte("# Destroylist | 1 domains | 2027-01-01 20:15 UTC\nwallet.example\n"))
 	}))
 	defer dl.Close()
 

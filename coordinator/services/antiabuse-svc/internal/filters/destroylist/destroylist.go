@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,11 +103,14 @@ func (f *Feed) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// read takes one name from each line. The first line says when it was written:
+var saysHowMany = regexp.MustCompile(`\| *([0-9][0-9,]{0,11}) domains *\|`)
+
+// read takes one name from each line. The first line says how many there are and when it was written:
 //
 //	# Destroylist - Primary Active | plain | 124,947 domains | 2027-01-01 20:15 UTC
 //
-// Without that nobody knows how old it is, and then it is none.
+// Without the one nobody knows whether it is the whole list, and without the other how old it is: then it is none. Nor is
+// it one with fewer than nine tenths of them, because something has cut it off on its makers' side.
 func read(from io.Reader) ([]string, time.Time, error) {
 	lines := bufio.NewScanner(from)
 	lines.Scan()
@@ -116,6 +121,13 @@ func read(from io.Reader) ([]string, time.Time, error) {
 	}
 	if now := time.Now(); written.After(now) {
 		written = now
+	}
+	says := 0
+	if count := saysHowMany.FindStringSubmatch(head); count != nil {
+		says, _ = strconv.Atoi(strings.ReplaceAll(count[1], ",", ""))
+	}
+	if says == 0 {
+		return nil, time.Time{}, errors.New("its first line does not say how many names it has")
 	}
 	var names []string
 	for lines.Scan() {
@@ -128,6 +140,9 @@ func read(from io.Reader) ([]string, time.Time, error) {
 	}
 	if err := lines.Err(); err != nil {
 		return nil, time.Time{}, err
+	}
+	if len(names) < says-says/10 {
+		return nil, time.Time{}, fmt.Errorf("it has %d names and says that there are %d", len(names), says)
 	}
 	return names, written, nil
 }

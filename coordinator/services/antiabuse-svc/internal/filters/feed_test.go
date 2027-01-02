@@ -79,7 +79,7 @@ func TestAListThatIsTooShortIsNone(t *testing.T) {
 		}, "[", `{"url":"https://h%d.example/x"}`, ",", "]", 3_000, " ", 64 << 20},
 		"destroylist": {func(url string, least int, open ...string) feed {
 			return destroylist.New(destroylist.Options{FeedURL: url, Least: least, Open: open})
-		}, "# Destroylist | 2027-01-01 20:15 UTC\n", "h%d.example", "\n", "\n", 30_000, "#\n", 8 << 20},
+		}, "# Destroylist | 1 domains | 2027-01-01 20:15 UTC\n", "h%d.example", "\n", "\n", 30_000, "#\n", 8 << 20},
 	} {
 		var hosts atomic.Int64
 		fill := ""
