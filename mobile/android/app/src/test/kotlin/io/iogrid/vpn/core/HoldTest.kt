@@ -1,6 +1,9 @@
 package io.iogrid.vpn.core
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -196,6 +199,37 @@ class HoldTest {
         driver.torn()
         pass(0)
         assertTrue(world.isOpen)
+    }
+
+    @Test fun `who changes what is blocked reads that the phone is open for a moment, and who changes the place does not`() = trial { world, driver ->
+        on(world, driver)
+        world.isAwake = false
+        driver.go(order("it-milan"))
+        pass(1)
+        assertEquals(Standing.MOVING, Standing.of(driver.report.value, null))
+        world.isAwake = true
+        pass(5)
+        world.isAwake = false
+        driver.go(order("it-milan").copy(shield = Shield.ADS))
+        pass(1)
+        assertEquals(Standing.CHANGING, Standing.of(driver.report.value, null))
+        world.isAwake = true
+        pass(5)
+        assertEquals(Standing.CHECKING, Standing.of(driver.report.value, null))
+    }
+
+    /** Android can end the service between an order to stop and the thread that carries it out. */
+    @Test fun `no engine goes on when the service has ended`() = runTest {
+        val world = World(this)
+        val service = CoroutineScope(coroutineContext + Job())
+        val driver = Driver(world, world, service)
+        on(world, driver)
+        driver.stop()
+        service.cancel()
+        driver.end()
+        pass(1)
+        assertEquals(1, world.times("stop"))
+        assertFalse(world.isOpen)
     }
 
     @Test fun `a change whose engine does not start leaves no open phone behind`() = trial { world, driver ->

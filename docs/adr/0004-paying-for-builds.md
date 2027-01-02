@@ -567,6 +567,44 @@ one of the ten places, and the same browser would be signed in here and known th
 would have to wait for the other, and it needs a limit of tries; a table of groups, which is the list of who belongs
 together that we do not want to have; one free share for all devices of a month, which needs the same list.
 
+**A number that is deleted.** The app asks for no name, so whoever wants to be forgotten has only the number that it shows,
+and whoever has read that number once has as much. So the deletion and what was paid are kept apart (`POST /v1/vpn/forget`):
+
+- At once goes what says whose it is: the number in `billing-svc`, and the customer, the keys, the address in the tunnel and the
+  reason of every connection. What let somebody into a home ([ADR 0033](0033-a-home-is-a-place-of-the-vpn.md)) goes as well, and with
+  it the connection there is over. What a computer has carried stays, so its owner still gets what it has earned, under a
+  number by chance, the same for the connections of one day. Its time goes after 31 days as for every other one.
+- A paid month that runs stays until 31 days after its end, whoever asks. Only its secret takes a device off it. So
+  somebody who knows a number can end a connection with it and nothing that was paid, and the next time that the phone connects
+  it has its month again. A stop by an administrator stays as long as it holds, or a deletion would lift it, and 31 days longer.
+- No message to `billing-svc` names a number: it waits there for 14 days, or for 30 as a dead letter, and one that came after the
+  deletion would bring the number back. The connection's own number stands in its place (`earnings/batcher.go`), and
+  `billing-svc` does the same with a message from before. Rejected: a mark for 31 days that a number was deleted, which would
+  itself say so of everybody who was.
+- What administrators did is kept for a year, in `identity-svc`, with the customer whom they looked at or stopped. The database
+  deletes nothing of it earlier.
+- Two steps, first `billing-svc`, then `vpn-svc`, each in one transaction and each good to repeat: a saga that only goes forward. Until both
+  are done the answer is an error and the page says that it has to be tried again.
+- It gives a new free share, as a new number does. So that no program makes them without end, each network has a store of 200 new
+  numbers that fills again with ten an hour (a token bucket, `VPN_NEW_FROM_ONE_NETWORK` and `VPN_NEW_IN_AN_HOUR`), and all whose
+  network nobody can tell have one of 5,000 that fills with 250 an hour. The store is large, for many phones share one address of
+  a phone company. It fills slowly, for each number has a free share: one address gets at most 440 shares on its first day and
+  240 on each day after, about half a terabyte. With two a minute it was 6 TB a day, more than all our exits carry in a month.
+  The price: on a day when a whole phone company finds us, whoever comes after the store is empty waits for some minutes, or
+  longer while others wait as well. Rejected: a limit that grows with what is normal for a network. A program would raise it by itself.
+- `vpn-svc` counts in memory, writes nothing down and forgets a network a day after its last new number. Until then the console
+  names it, once it has brought as many as a store holds: also one that stays below ten an hour for days and is never turned
+  away. An administrator reads the address there, and the log of what administrators did says who has looked. Nothing stops by
+  itself: only a person can tell a phone company from a program.
+- Who shows the code of a paid month does not count for the network: that code has a store of its own, of 20, twice its places,
+  that fills in the same 20 hours. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
+- Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop
+  of that one reaches nobody: who it was has a number that nobody knows any more.
+
+*Rejected:* a proof that the phone is there, for instance a signature: whoever has taken the app off has none any more, and
+is the one who asks. A wait of some days with a sign in the app, to take the month away as well: it would keep for days what
+somebody wants gone, and the month would still go to whoever looks at the app less often.
+
 What is left, for somebody who can read both databases:
 - the rows of the current day, until they are written anew;
 - the backups: they keep every change for 30 days, in its order;

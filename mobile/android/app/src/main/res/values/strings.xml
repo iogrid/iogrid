@@ -10,6 +10,7 @@
     <string name="looking_for_another_way">Looking for another way</string>
     <string name="one_moment">One moment</string>
     <string name="stay_protected">You stay protected on the way</string>
+    <string name="open_for_a_moment">Not protected for a moment</string>
     <string name="protected_">Protected</string>
     <string name="not_protected">Not protected right now</string>
     <string name="through">through %1$s</string>
@@ -44,8 +45,14 @@
     <string name="no_entry">No first computer is there</string>
     <string name="stopped">We have stopped your VPN</string>
     <string name="stopped_advice">Questions? Write to support@iogrid.org.</string>
+    <string name="many_new">Many are joining right now</string>
+    <string name="many_new_advice">Try again in a few minutes, or switch between Wi-Fi and mobile data.</string>
     <string name="suggested">Suggested</string>
     <string name="nearest_hub">Nearest hub</string>
+    <string name="kind_home">home</string>
+    <string name="kind_datacenter">data center</string>
+    <string name="kind_both">home and data center</string>
+    <string name="who_needs_which">Some websites work only from a home; for the others a data center does as well.</string>
     <string name="favourites">Favourites</string>
     <string name="recent">Recent</string>
     <string name="found">Found</string>
@@ -79,6 +86,8 @@
     <string name="copied">Copied</string>
     <string name="version">Version</string>
     <string name="number_note">Support asks for this number. The VPN does not know your name.</string>
+    <string name="privacy">Privacy</string>
+    <string name="delete_number">Delete your number</string>
     <string name="your_connection">Your connection</string>
     <string name="all_through">Everything goes through the VPN</string>
     <string name="in_at">In at %1$s: the computer in %2$s does not see your address</string>
@@ -95,6 +104,7 @@
     <string name="welcome_no_name">No sign-up, no name, no e-mail</string>
     <string name="welcome_free">2 GB free every month</string>
     <string name="welcome_no_list">ioGrid keeps no list of what you open</string>
+    <string name="we_get">ioGrid gets a number that this app makes up, and for each connection the computer, the time and the amount. A month later it no longer knows which computer.</string>
     <string name="start">Start</string>
     <string name="globe_hint">The same places are in the list below.</string>
     <string name="free_this_month">Free this month</string>
@@ -132,7 +142,7 @@
     <string name="double_">Extra privacy</string>
     <string name="double_text">Your VPN is already encrypted. This adds a second stop.</string>
     <string name="always_on">Always on</string>
-    <string name="always_on_note">If this app stops by itself, nothing leaves your phone for the few seconds until the VPN is back. While the phone starts or the app is updated, only Android can see to that: tap the wheel beside ioGrid VPN there and switch both on.</string>
+    <string name="always_on_note">If the VPN falls, nothing leaves your phone until it is back. The app cannot see to that while the phone starts, while the app is updated, when Android ends the whole app (for a minute or longer, and the notification may still say “Protected”), and for a moment when you change what is blocked. Android can: tap the wheel beside ioGrid VPN there and switch both on.</string>
     <string name="add_tile">Add a switch to the quick settings</string>
     <string name="welcome_note">When you connect for the first time, Android asks whether ioGrid may set up a VPN. Choose OK.</string>
     <string name="nothing_found">No place with this name</string>

@@ -64,8 +64,8 @@ export interface SharedComputer {
 }
 
 export type Kind = "iPhone" | "iPad" | "Mac";
-/** What can be in front of somebody: a device of Apple, or a computer with Linux or Windows. */
-export type Here = Kind | "Linux" | "Windows";
+/** What can be in front of somebody: a device of Apple, one with Android, or a computer with Linux or Windows. */
+export type Here = Kind | "Android" | "Linux" | "Windows";
 type Says = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">;
 
 /** Which device of Apple this browser runs on, or null. An iPad says that it is a Mac, but no Mac has a touch screen. */
@@ -81,14 +81,21 @@ const isLinux = ({ userAgent, platform, maxTouchPoints }: Says) =>
   /X11;.*\bLinux\b/.test(userAgent) && !(maxTouchPoints > 1 && /arm|aarch/i.test(platform));
 
 /** What this browser runs on, where the VPN can have something for it, or null. */
-export const whatIsHere = (says: Says = navigator): Here | null =>
-  thisDevice(says) ?? (isLinux(says) ? "Linux" : /Windows NT/.test(says.userAgent) ? "Windows" : null);
+export function whatIsHere(says: Says = navigator): Here | null {
+  const apple = thisDevice(says);
+  if (apple) return apple;
+  // An old phone with Windows says that it is one with Android too.
+  if (says.userAgent.includes("Windows")) return says.userAgent.includes("Windows NT") ? "Windows" : null;
+  if (says.userAgent.includes("Android")) return "Android";
+  return isLinux(says) ? "Linux" : null;
+}
 
 /** The same as far as a request says it, so that the page begins with the right button. An iPad is a Mac here. */
 export const deviceOf = (userAgent: string) => whatIsHere({ userAgent, platform: userAgent.includes("Macintosh") ? "Mac" : "", maxTouchPoints: 0 });
 
-/** The place on /vpn that says how it comes onto a Mac. */
+/** The places on /vpn that say how it comes onto a Mac and onto an Android phone. */
 export const MAC_STEPS = "mac";
+export const ANDROID_STEPS = "android";
 /** The same for Linux and for Windows. Who comes with another device gets them only when the address asks. */
 export const LINUX_STEPS = "linux";
 export const LINUX_PAGE = `/vpn?on=linux#${LINUX_STEPS}`;
