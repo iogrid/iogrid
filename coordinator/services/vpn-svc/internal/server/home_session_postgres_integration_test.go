@@ -56,7 +56,7 @@ func TestPostgresAGuestStaysAtTheHomeThatWasGivenToHim(t *testing.T) {
 		},
 	}
 	r := chi.NewRouter()
-	if err := MountGuarded(r, st, slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil, Access{ServiceToken: svcToken, Customers: v, Homes: homes}); err != nil {
+	if err := MountGuarded(r, st, slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil, Access{ServiceToken: svcToken, Customers: v, IsExit: anyExit, Homes: homes}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(r)

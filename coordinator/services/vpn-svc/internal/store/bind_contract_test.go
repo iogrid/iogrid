@@ -388,6 +388,11 @@ func runProviderSelectionContract(t *testing.T, newStore func(*testing.T) Store)
 				t.Errorf("region %s: %d healthy providers, want 0", r.Region, r.HealthyProviders)
 			}
 		}
+		register(t, st, "offline", time.Second)
+		alive := register(t, st, "healthy", time.Second)
+		if ids, err := st.HealthyProviders(ctx); err != nil || len(ids) != 1 || ids[0] != alive {
+			t.Errorf("HealthyProviders: %v, %v; want %v alone", ids, err, alive)
+		}
 	})
 }
 
